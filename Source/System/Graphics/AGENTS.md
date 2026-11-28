@@ -62,15 +62,25 @@
   the compositor only reads it, so an empty submission signals the loader's semaphore and fence. Anything that starts
   writing a swapchain buffer from outside must clear that flag.
 - The instance `apiVersion` the guest requested (`VkApplicationInfo.apiVersion`,
-  offset 44, read at `vkCreateInstance` before pointer translation) is the version the
-  Khronos loader built the device dispatch tables for. A newer core **device** command
-  makes the loader tail-jump a null slot and the host dies at `pc=0` (seen with
-  `vkGetBufferMemoryRequirements2` on a 1.0 instance and `vkMapMemory2`, 1.4 core, on a
-  1.1 one). `Dispatch::dispatch` rejects those calls with `VK_ERROR_FEATURE_NOT_PRESENT`
-  using the generated `vk_core_version` table. Instance commands are resolved from the
-  ICD regardless of version and are not gated; extension-only commands are absent from
-  the table. The most recent `vkCreateInstance` wins, and `test_vulkan` covers both the
-  1.4 path and the rejection on a 1.0 instance.
+  offset 44, read at `vkCreateInstance` before pointer translation) bounds the core
+  device commands the host may call by their core names: for a newer one
+  `vkGetDeviceProcAddr` may answer NULL and the loader slot is null, so the host dies at
+  `pc=0` (seen with `vkGetBufferMemoryRequirements2` on a 1.0 instance and `vkMapMemory2`,
+  1.4 core, on a 1.1 one). Android's loader hands the guest the core name for an alias
+  (`vkCreateRenderPass2KHR` arrives as `vkCreateRenderPass2`), so such a call is legal
+  when the device enabled the extension that adds it. `DisplayThunkImpl::vk_version_allows`
+  (`DisplayThunk/VulkanExtensionRoutes.cpp`) decides, from the generated `vk_core_version`
+  and `kVkExtensionAliases` tables: a covered command keeps its entry; a newer one goes to
+  `vkGetDeviceProcAddr(device, alias)`, resolved at `vkCreateDevice` for each enabled
+  extension; without a route a `VkDevice` command is refused with
+  `VK_ERROR_FEATURE_NOT_PRESENT` and a command-buffer or queue command keeps its core entry
+  (they were never gated). The device of a command buffer or queue is recorded at
+  `vkAllocateCommandBuffers` / `vkGetDeviceQueue(2)`. `Dispatch::dispatch` and the
+  `vkMapMemory2`/`vkUnmapMemory2` arms (which run before it) both ask. Instance commands
+  are not gated. The most recent `vkCreateInstance` wins. `test_vulkan` covers the 1.4 path
+  and the rejection on a 1.0 instance; `vulkan_extension_alias` covers routed device,
+  command-buffer and queue commands on a 1.1 instance and the rejection without the
+  extension.
 - GL binding state is per context. `GraphicThunkImpl::tracker()` returns the
   calling thread's current EGL context's `GLStateTracker` (switched after a
   successful `eglMakeCurrent`), else the default tracker for SDL/GLFW GL.

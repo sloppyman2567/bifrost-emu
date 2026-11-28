@@ -66,6 +66,9 @@ Fixed:
 - A game's Google sign-in window overwrote the size saved for the game.
 - A loop left through `cbz`, `cbnz`, `tbz` or `tbnz` could pass on wrong condition flags.
 - `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.
+- A Vulkan game that starts at version 1.1 and turns on an extension for a newer feature had those calls refused. Animal
+  Revolt Battle Simulator could not create any render pass and stayed on a black screen. The calls now go to the
+  extension, the way a phone's driver handles them.
 - Sparse host tables no longer take transparent huge pages when the system is set to `always`. The JIT's fault-recovery table
   could keep hundreds of megabytes, sometimes gigabytes, resident for a few thousand used chunks. In the two games measured,
   peak memory fell by 2.5 to 4.5 GB. If you changed the system to `madvise` as a workaround, you can set it back. On a host

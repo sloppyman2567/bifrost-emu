@@ -9067,11 +9067,13 @@ inline const VkCmdPlan* vk_find_cmd_plan(const char* name) {
 // registry (sorted ascending; binary search). Unknown sTypes are not
 // present — callers truncate the chain there.
 // Minimum core API version of each command (extension-only commands
-// are absent). The loader builds its DEVICE dispatch table for the
-// apiVersion the guest instance was created with, so a newer core
-// device command jumps through a null slot and the host dies at
-// pc=0. Instance commands are resolved from the ICD directly and
-// are never gated.
+// are absent). A device-level core command newer than the instance
+// apiVersion must not be called by that name: vkGetDeviceProcAddr may
+// answer NULL for it, and the loader slot is then null (the host dies
+// at pc=0). `device` marks the VkDevice commands that are refused
+// unless an enabled extension adds them (kVkExtensionAliases).
+// Instance commands are resolved from the ICD directly and are never
+// gated.
 struct VkCoreVersion {
     const char* name;
     uint8_t major;
@@ -9335,6 +9337,149 @@ inline bool vk_core_version(const char* name, uint8_t* major,
         return true;
     }
     return false;
+}
+
+// The extension names of device-level commands promoted to core after
+// 1.0, sorted by core name (a command can come from more than one
+// extension). An instance older than the promotion reaches the command
+// only through an enabled extension, by the alias name, so the host
+// entry is vkGetDeviceProcAddr(device, alias).
+enum : uint8_t {
+    VK_OWNER_DEVICE = 0,           // first parameter is the VkDevice
+    VK_OWNER_COMMAND_BUFFER = 1,
+    VK_OWNER_QUEUE = 2,
+};
+
+struct VkExtensionAlias {
+    const char* command;    // core name
+    const char* alias;      // the extension's name for it
+    const char* extension;  // device extension that adds `alias`
+    uint8_t owner;          // VK_OWNER_*
+};
+
+inline constexpr VkExtensionAlias kVkExtensionAliases[] = {
+    {"vkBindBufferMemory2", "vkBindBufferMemory2KHR", "VK_KHR_bind_memory2", 0},
+    {"vkBindImageMemory2", "vkBindImageMemory2KHR", "VK_KHR_bind_memory2", 0},
+    {"vkCmdBeginRenderPass2", "vkCmdBeginRenderPass2KHR", "VK_KHR_create_renderpass2", 1},
+    {"vkCmdBeginRendering", "vkCmdBeginRenderingKHR", "VK_KHR_dynamic_rendering", 1},
+    {"vkCmdBindDescriptorSets2", "vkCmdBindDescriptorSets2KHR", "VK_KHR_maintenance6", 1},
+    {"vkCmdBindIndexBuffer2", "vkCmdBindIndexBuffer2KHR", "VK_KHR_maintenance5", 1},
+    {"vkCmdBindVertexBuffers2", "vkCmdBindVertexBuffers2EXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdBindVertexBuffers2", "vkCmdBindVertexBuffers2EXT", "VK_EXT_shader_object", 1},
+    {"vkCmdBlitImage2", "vkCmdBlitImage2KHR", "VK_KHR_copy_commands2", 1},
+    {"vkCmdCopyBuffer2", "vkCmdCopyBuffer2KHR", "VK_KHR_copy_commands2", 1},
+    {"vkCmdCopyBufferToImage2", "vkCmdCopyBufferToImage2KHR", "VK_KHR_copy_commands2", 1},
+    {"vkCmdCopyImage2", "vkCmdCopyImage2KHR", "VK_KHR_copy_commands2", 1},
+    {"vkCmdCopyImageToBuffer2", "vkCmdCopyImageToBuffer2KHR", "VK_KHR_copy_commands2", 1},
+    {"vkCmdDispatchBase", "vkCmdDispatchBaseKHR", "VK_KHR_device_group", 1},
+    {"vkCmdDrawIndexedIndirectCount", "vkCmdDrawIndexedIndirectCountAMD", "VK_AMD_draw_indirect_count", 1},
+    {"vkCmdDrawIndexedIndirectCount", "vkCmdDrawIndexedIndirectCountKHR", "VK_KHR_draw_indirect_count", 1},
+    {"vkCmdDrawIndirectCount", "vkCmdDrawIndirectCountAMD", "VK_AMD_draw_indirect_count", 1},
+    {"vkCmdDrawIndirectCount", "vkCmdDrawIndirectCountKHR", "VK_KHR_draw_indirect_count", 1},
+    {"vkCmdEndRenderPass2", "vkCmdEndRenderPass2KHR", "VK_KHR_create_renderpass2", 1},
+    {"vkCmdEndRendering", "vkCmdEndRenderingKHR", "VK_KHR_dynamic_rendering", 1},
+    {"vkCmdNextSubpass2", "vkCmdNextSubpass2KHR", "VK_KHR_create_renderpass2", 1},
+    {"vkCmdPipelineBarrier2", "vkCmdPipelineBarrier2KHR", "VK_KHR_synchronization2", 1},
+    {"vkCmdPushConstants2", "vkCmdPushConstants2KHR", "VK_KHR_maintenance6", 1},
+    {"vkCmdPushDescriptorSet", "vkCmdPushDescriptorSetKHR", "VK_KHR_push_descriptor", 1},
+    {"vkCmdPushDescriptorSet2", "vkCmdPushDescriptorSet2KHR", "VK_KHR_maintenance6", 1},
+    {"vkCmdPushDescriptorSetWithTemplate", "vkCmdPushDescriptorSetWithTemplateKHR", "VK_KHR_descriptor_update_template", 1},
+    {"vkCmdPushDescriptorSetWithTemplate", "vkCmdPushDescriptorSetWithTemplateKHR", "VK_KHR_push_descriptor", 1},
+    {"vkCmdPushDescriptorSetWithTemplate2", "vkCmdPushDescriptorSetWithTemplate2KHR", "VK_KHR_maintenance6", 1},
+    {"vkCmdResetEvent2", "vkCmdResetEvent2KHR", "VK_KHR_synchronization2", 1},
+    {"vkCmdResolveImage2", "vkCmdResolveImage2KHR", "VK_KHR_copy_commands2", 1},
+    {"vkCmdSetCullMode", "vkCmdSetCullModeEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetCullMode", "vkCmdSetCullModeEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetDepthBiasEnable", "vkCmdSetDepthBiasEnableEXT", "VK_EXT_extended_dynamic_state2", 1},
+    {"vkCmdSetDepthBiasEnable", "vkCmdSetDepthBiasEnableEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetDepthBoundsTestEnable", "vkCmdSetDepthBoundsTestEnableEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetDepthBoundsTestEnable", "vkCmdSetDepthBoundsTestEnableEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetDepthCompareOp", "vkCmdSetDepthCompareOpEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetDepthCompareOp", "vkCmdSetDepthCompareOpEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetDepthTestEnable", "vkCmdSetDepthTestEnableEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetDepthTestEnable", "vkCmdSetDepthTestEnableEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetDepthWriteEnable", "vkCmdSetDepthWriteEnableEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetDepthWriteEnable", "vkCmdSetDepthWriteEnableEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetDeviceMask", "vkCmdSetDeviceMaskKHR", "VK_KHR_device_group", 1},
+    {"vkCmdSetEvent2", "vkCmdSetEvent2KHR", "VK_KHR_synchronization2", 1},
+    {"vkCmdSetFrontFace", "vkCmdSetFrontFaceEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetFrontFace", "vkCmdSetFrontFaceEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetLineStipple", "vkCmdSetLineStippleEXT", "VK_EXT_line_rasterization", 1},
+    {"vkCmdSetLineStipple", "vkCmdSetLineStippleKHR", "VK_KHR_line_rasterization", 1},
+    {"vkCmdSetPrimitiveRestartEnable", "vkCmdSetPrimitiveRestartEnableEXT", "VK_EXT_extended_dynamic_state2", 1},
+    {"vkCmdSetPrimitiveRestartEnable", "vkCmdSetPrimitiveRestartEnableEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetPrimitiveTopology", "vkCmdSetPrimitiveTopologyEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetPrimitiveTopology", "vkCmdSetPrimitiveTopologyEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetRasterizerDiscardEnable", "vkCmdSetRasterizerDiscardEnableEXT", "VK_EXT_extended_dynamic_state2", 1},
+    {"vkCmdSetRasterizerDiscardEnable", "vkCmdSetRasterizerDiscardEnableEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetRenderingAttachmentLocations", "vkCmdSetRenderingAttachmentLocationsKHR", "VK_KHR_dynamic_rendering_local_read", 1},
+    {"vkCmdSetRenderingInputAttachmentIndices", "vkCmdSetRenderingInputAttachmentIndicesKHR", "VK_KHR_dynamic_rendering_local_read", 1},
+    {"vkCmdSetScissorWithCount", "vkCmdSetScissorWithCountEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetScissorWithCount", "vkCmdSetScissorWithCountEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetStencilOp", "vkCmdSetStencilOpEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetStencilOp", "vkCmdSetStencilOpEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetStencilTestEnable", "vkCmdSetStencilTestEnableEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetStencilTestEnable", "vkCmdSetStencilTestEnableEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdSetViewportWithCount", "vkCmdSetViewportWithCountEXT", "VK_EXT_extended_dynamic_state", 1},
+    {"vkCmdSetViewportWithCount", "vkCmdSetViewportWithCountEXT", "VK_EXT_shader_object", 1},
+    {"vkCmdWaitEvents2", "vkCmdWaitEvents2KHR", "VK_KHR_synchronization2", 1},
+    {"vkCmdWriteTimestamp2", "vkCmdWriteTimestamp2KHR", "VK_KHR_synchronization2", 1},
+    {"vkCopyImageToImage", "vkCopyImageToImageEXT", "VK_EXT_host_image_copy", 0},
+    {"vkCopyImageToMemory", "vkCopyImageToMemoryEXT", "VK_EXT_host_image_copy", 0},
+    {"vkCopyMemoryToImage", "vkCopyMemoryToImageEXT", "VK_EXT_host_image_copy", 0},
+    {"vkCreateDescriptorUpdateTemplate", "vkCreateDescriptorUpdateTemplateKHR", "VK_KHR_descriptor_update_template", 0},
+    {"vkCreatePrivateDataSlot", "vkCreatePrivateDataSlotEXT", "VK_EXT_private_data", 0},
+    {"vkCreateRenderPass2", "vkCreateRenderPass2KHR", "VK_KHR_create_renderpass2", 0},
+    {"vkCreateSamplerYcbcrConversion", "vkCreateSamplerYcbcrConversionKHR", "VK_KHR_sampler_ycbcr_conversion", 0},
+    {"vkDestroyDescriptorUpdateTemplate", "vkDestroyDescriptorUpdateTemplateKHR", "VK_KHR_descriptor_update_template", 0},
+    {"vkDestroyPrivateDataSlot", "vkDestroyPrivateDataSlotEXT", "VK_EXT_private_data", 0},
+    {"vkDestroySamplerYcbcrConversion", "vkDestroySamplerYcbcrConversionKHR", "VK_KHR_sampler_ycbcr_conversion", 0},
+    {"vkGetBufferDeviceAddress", "vkGetBufferDeviceAddressEXT", "VK_EXT_buffer_device_address", 0},
+    {"vkGetBufferDeviceAddress", "vkGetBufferDeviceAddressKHR", "VK_KHR_buffer_device_address", 0},
+    {"vkGetBufferMemoryRequirements2", "vkGetBufferMemoryRequirements2KHR", "VK_KHR_get_memory_requirements2", 0},
+    {"vkGetBufferOpaqueCaptureAddress", "vkGetBufferOpaqueCaptureAddressKHR", "VK_KHR_buffer_device_address", 0},
+    {"vkGetDescriptorSetLayoutSupport", "vkGetDescriptorSetLayoutSupportKHR", "VK_KHR_maintenance3", 0},
+    {"vkGetDeviceBufferMemoryRequirements", "vkGetDeviceBufferMemoryRequirementsKHR", "VK_KHR_maintenance4", 0},
+    {"vkGetDeviceGroupPeerMemoryFeatures", "vkGetDeviceGroupPeerMemoryFeaturesKHR", "VK_KHR_device_group", 0},
+    {"vkGetDeviceImageMemoryRequirements", "vkGetDeviceImageMemoryRequirementsKHR", "VK_KHR_maintenance4", 0},
+    {"vkGetDeviceImageSparseMemoryRequirements", "vkGetDeviceImageSparseMemoryRequirementsKHR", "VK_KHR_maintenance4", 0},
+    {"vkGetDeviceImageSubresourceLayout", "vkGetDeviceImageSubresourceLayoutKHR", "VK_KHR_maintenance5", 0},
+    {"vkGetDeviceMemoryOpaqueCaptureAddress", "vkGetDeviceMemoryOpaqueCaptureAddressKHR", "VK_KHR_buffer_device_address", 0},
+    {"vkGetImageMemoryRequirements2", "vkGetImageMemoryRequirements2KHR", "VK_KHR_get_memory_requirements2", 0},
+    {"vkGetImageSparseMemoryRequirements2", "vkGetImageSparseMemoryRequirements2KHR", "VK_KHR_get_memory_requirements2", 0},
+    {"vkGetImageSubresourceLayout2", "vkGetImageSubresourceLayout2EXT", "VK_EXT_host_image_copy", 0},
+    {"vkGetImageSubresourceLayout2", "vkGetImageSubresourceLayout2EXT", "VK_EXT_image_compression_control", 0},
+    {"vkGetImageSubresourceLayout2", "vkGetImageSubresourceLayout2KHR", "VK_KHR_maintenance5", 0},
+    {"vkGetPrivateData", "vkGetPrivateDataEXT", "VK_EXT_private_data", 0},
+    {"vkGetRenderingAreaGranularity", "vkGetRenderingAreaGranularityKHR", "VK_KHR_maintenance5", 0},
+    {"vkGetSemaphoreCounterValue", "vkGetSemaphoreCounterValueKHR", "VK_KHR_timeline_semaphore", 0},
+    {"vkMapMemory2", "vkMapMemory2KHR", "VK_KHR_map_memory2", 0},
+    {"vkQueueSubmit2", "vkQueueSubmit2KHR", "VK_KHR_synchronization2", 2},
+    {"vkResetQueryPool", "vkResetQueryPoolEXT", "VK_EXT_host_query_reset", 0},
+    {"vkSetPrivateData", "vkSetPrivateDataEXT", "VK_EXT_private_data", 0},
+    {"vkSignalSemaphore", "vkSignalSemaphoreKHR", "VK_KHR_timeline_semaphore", 0},
+    {"vkTransitionImageLayout", "vkTransitionImageLayoutEXT", "VK_EXT_host_image_copy", 0},
+    {"vkTrimCommandPool", "vkTrimCommandPoolKHR", "VK_KHR_maintenance1", 0},
+    {"vkUnmapMemory2", "vkUnmapMemory2KHR", "VK_KHR_map_memory2", 0},
+    {"vkUpdateDescriptorSetWithTemplate", "vkUpdateDescriptorSetWithTemplateKHR", "VK_KHR_descriptor_update_template", 0},
+    {"vkWaitSemaphores", "vkWaitSemaphoresKHR", "VK_KHR_timeline_semaphore", 0},
+};
+
+inline constexpr size_t kVkExtensionAliasCount =
+    sizeof(kVkExtensionAliases) / sizeof(kVkExtensionAliases[0]);
+
+// First row for `command`, or kVkExtensionAliasCount.
+inline size_t vk_extension_alias_first(const char* command) {
+    size_t lo = 0, hi = kVkExtensionAliasCount;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        int c = __builtin_strcmp(kVkExtensionAliases[mid].command, command);
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    if (lo < kVkExtensionAliasCount &&
+        __builtin_strcmp(kVkExtensionAliases[lo].command, command) == 0)
+        return lo;
+    return kVkExtensionAliasCount;
 }
 
 

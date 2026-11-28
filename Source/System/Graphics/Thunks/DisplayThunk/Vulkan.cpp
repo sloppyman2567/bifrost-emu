@@ -407,6 +407,12 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
     // (and explicit flush/invalidate ranges).
     if (entry.spec && entry.spec->policy == thunk::Policy::VK_MAP_MEMORY) {
         if (!entry.host_fn) { cpu.regs[0] = 0xFFFFFFFDu; return true; }
+        // This arm runs before dispatch's version gate: the same rule here.
+        void* host_fn = entry.host_fn;
+        if (!impl_->vk_version_allows(entry.name, cpu.regs[0], &host_fn, trace)) {
+            cpu.regs[0] = static_cast<uint64_t>(static_cast<uint32_t>(-8));
+            return true;
+        }
         // vkMapMemory  (device, memory, offset, size, flags, ppData)
         // vkMapMemory2 (device, pMemoryMapInfo, ppData) — the 1.1 form keeps
         // the same range inside a struct. The arm owns the ABI, so the info
@@ -565,9 +571,9 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
             hi.offset = offset;
             hi.size = size;
             ret = reinterpret_cast<uint64_t (*)(uint64_t, const void*, void**)>(
-                entry.host_fn)(cpu.regs[0], &hi, &host_ptr);
+                host_fn)(cpu.regs[0], &hi, &host_ptr);
         } else {
-            ret = reinterpret_cast<uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, void**)>(entry.host_fn)(
+            ret = reinterpret_cast<uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, void**)>(host_fn)(
                 cpu.regs[0], mem_handle, offset, size, flags, &host_ptr);
         }
         if (ret != 0 || !host_ptr) {
@@ -627,6 +633,12 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
     // range, then unmap on the host.
     if (entry.spec && entry.spec->policy == thunk::Policy::VK_UNMAP_MEMORY) {
         if (!entry.host_fn) { cpu.regs[0] = 0xFFFFFFFDu; return true; }
+        // This arm runs before dispatch's version gate: the same rule here.
+        void* host_fn = entry.host_fn;
+        if (!impl_->vk_version_allows(entry.name, cpu.regs[0], &host_fn, trace)) {
+            cpu.regs[0] = static_cast<uint64_t>(static_cast<uint32_t>(-8));
+            return true;
+        }
         // vkUnmapMemory  (device, memory)
         // vkUnmapMemory2 (device, pMemoryUnmapInfo) — memory is inside the
         // info struct; its pNext/placement flags are not expressible here.
@@ -680,10 +692,10 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
             hi.sType = 1000271001u;  // VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO
             hi.memory = mem_handle;
             uret = reinterpret_cast<uint64_t (*)(uint64_t, const void*)>(
-                entry.host_fn)(cpu.regs[0], &hi);
+                host_fn)(cpu.regs[0], &hi);
         } else {
             uret = reinterpret_cast<uint64_t (*)(uint64_t, uint64_t)>(
-                entry.host_fn)(cpu.regs[0], mem_handle);
+                host_fn)(cpu.regs[0], mem_handle);
         }
         cpu.regs[0] = static_cast<uint64_t>(static_cast<uint32_t>(uret));
         if (trace) fprintf(stderr, "[display-thunk] vkUnmapMemory → 0\n");

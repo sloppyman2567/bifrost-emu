@@ -659,14 +659,17 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // ── Instance version: record + core-version gate ────────────────
     // Both must run before pointer translation: vkCreateInstance's args[0]
     // is the guest VkInstanceCreateInfo here and a host bounce pointer
-    // after it. The Khronos loader builds a DEVICE dispatch table only for
-    // the apiVersion the instance was created with, so a newer core device
-    // entry point jumps through a null slot and the host dies at pc=0
-    // (vkGetBufferMemoryRequirements2 on 1.0, vkMapMemory2 on 1.1).
-    // Instance commands are resolved from the ICD directly and are left
-    // alone. Extension commands are absent from the table.
-    // VkInstanceCreateInfo.pApplicationInfo is at offset 24 and
+    // after it. A device-level core command newer than the instance's
+    // apiVersion must not be called by its core name: the driver may give
+    // the loader a null slot for it and the host dies at pc=0
+    // (vkGetBufferMemoryRequirements2 on 1.0, vkMapMemory2 on 1.1). When an
+    // enabled extension adds the command the call goes to that extension's
+    // entry instead (VulkanExtensionRoutes.cpp); otherwise a VkDevice
+    // command is refused. Instance commands are resolved from the ICD
+    // directly and are left alone. Extension commands are absent from the
+    // table. VkInstanceCreateInfo.pApplicationInfo is at offset 24 and
     // VkApplicationInfo.apiVersion at offset 44 (LP64, sizeof(app) = 48).
+    void* host_fn = entry.host_fn;
     if (entry.spec && entry.spec->lib == thunk::LibFamily::VK) {
         if (entry.name == "vkCreateInstance" && args[0] && impl_->mem) {
             uint64_t app_info = 0;
@@ -684,17 +687,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 }
             }
         }
-        uint8_t vmaj = 0, vmin = 0;
-        bool vdev = false;
-        const uint32_t have = impl_->vk_instance_api_version_;
-        if (thunk::vk_core_version(entry.name.c_str(), &vmaj, &vmin, &vdev) &&
-            vdev && ((static_cast<uint32_t>(vmaj) << 8) | vmin) > have) {
-            if (trace)
-                fprintf(stderr, "[display-thunk] %s needs Vulkan %u.%u, "
-                        "instance is %u.%u — rejected "
-                        "(VK_ERROR_FEATURE_NOT_PRESENT)\n",
-                        entry.name.c_str(), vmaj, vmin,
-                        have >> 8, have & 0xFFu);
+        if (!impl_->vk_version_allows(entry.name, args[0], &host_fn, trace)) {
             cpu.regs[0] = static_cast<uint64_t>(static_cast<uint32_t>(-8));
             return 0;
         }
@@ -1291,6 +1284,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // reserved) before the driver can munmap them.
     if (entry.host_fn && impl_->mem && entry.name == "vkDestroyDevice")
         impl_->vk_placed_release_device(args[0]);
+    if (entry.name == "vkDestroyDevice") impl_->vk_routes_release(args[0]);
 
     // Submits execute GPU work that reads the host mappings (vkMapMemory
     // / persistent-coherent bounces) — push them before any submit
@@ -1317,7 +1311,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 "a0=0x%llx a1=0x%llx a2=0x%llx a3=0x%llx "
                 "a8=0x%llx ptrs=0x%x stack=%u\n",
                 (unsigned long)pthread_self(),
-                entry.name.c_str(), entry.host_fn,
+                entry.name.c_str(), host_fn,
                 static_cast<unsigned long long>(args[0]),
                 static_cast<unsigned long long>(args[1]),
                 static_cast<unsigned long long>(args[2]),
@@ -1354,6 +1348,8 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 fprintf(stderr, "[vk-reg] -%u %s\n", n,
                         entry.name.c_str());
         }
+        if (arr && n && entry.name == "vkFreeCommandBuffers")
+            impl_->vk_routes_forget_owned(arr, n);
     }
     if (entry.name == "vkCmdBindDescriptorSets") {
         uint32_t n = static_cast<uint32_t>(args[4]);
@@ -1409,7 +1405,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // that exports neither the name nor resolves it through
     // vkGetInstanceProcAddr). Never jump through null: report
     // VK_ERROR_FEATURE_NOT_PRESENT the way the hand arms do.
-    if (!entry.host_fn) {
+    if (!host_fn) {
         cpu.regs[0] = 0xFFFFFFFDu;
         return 0;
     }
@@ -1420,7 +1416,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                                    uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t);
-        ret = reinterpret_cast<Fn15>(entry.host_fn)(
+        ret = reinterpret_cast<Fn15>(host_fn)(
             args[0], args[1], args[2], args[3],
             args[4], args[5], args[6], args[7],
             args[8], args[9], args[10], args[11],
@@ -1429,7 +1425,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         using Fn12 = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t);
-        ret = reinterpret_cast<Fn12>(entry.host_fn)(
+        ret = reinterpret_cast<Fn12>(host_fn)(
             args[0], args[1], args[2], args[3],
             args[4], args[5], args[6], args[7],
             args[8], args[9], args[10], args[11]);
@@ -1437,7 +1433,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         using Fn11 = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t);
-        ret = reinterpret_cast<Fn11>(entry.host_fn)(
+        ret = reinterpret_cast<Fn11>(host_fn)(
             args[0], args[1], args[2], args[3],
             args[4], args[5], args[6], args[7],
             args[8], args[9], args[10]);
@@ -1445,7 +1441,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         using Fn10 = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t);
-        ret = reinterpret_cast<Fn10>(entry.host_fn)(
+        ret = reinterpret_cast<Fn10>(host_fn)(
             args[0], args[1], args[2], args[3],
             args[4], args[5], args[6], args[7],
             args[8], args[9]);
@@ -1453,17 +1449,18 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         using Fn9 = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t);
-        ret = reinterpret_cast<Fn9>(entry.host_fn)(
+        ret = reinterpret_cast<Fn9>(host_fn)(
             args[0], args[1], args[2], args[3],
             args[4], args[5], args[6], args[7], args[8]);
     } else {
         using Fn8 = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t);
-        ret = reinterpret_cast<Fn8>(entry.host_fn)(
+        ret = reinterpret_cast<Fn8>(host_fn)(
             args[0], args[1], args[2], args[3],
             args[4], args[5], args[6], args[7]);
     }
 
+    uint64_t device_info_used = args[1];
     if (create_device && placed_request.active) {
         using CreateDevice = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t);
         // A driver that refuses the extended create info gets the app's own.
@@ -1471,10 +1468,22 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             DisplayThunkImpl::vk_placed_note("device refused the placed-map extension: created without it");
             ret = reinterpret_cast<CreateDevice>(entry.host_fn)(
                 args[0], device_info_from_app, args[2], args[3]);
+            device_info_used = device_info_from_app;
         }
         else if (args[3])
             impl_->vk_placed_register(*reinterpret_cast<const uint64_t*>(args[3]),
                                       placed_request.alignment);
+    }
+    // The extensions the device was created with decide its routes for
+    // core commands newer than the instance (VulkanExtensionRoutes.cpp).
+    if (create_device && static_cast<int32_t>(ret) == 0 && args[3])
+        impl_->vk_routes_register(*reinterpret_cast<const uint64_t*>(args[3]),
+                                  reinterpret_cast<const uint8_t*>(device_info_used));
+    // A queue command's route is its device's. args[3] / args[2] (pQueue)
+    // is a host pointer here: the bounce or the staged OUT handle.
+    if (entry.name == "vkGetDeviceQueue" || entry.name == "vkGetDeviceQueue2") {
+        const uint64_t out = args[entry.name == "vkGetDeviceQueue" ? 3 : 2];
+        if (out) impl_->vk_routes_note_owned(args[0], reinterpret_cast<const uint64_t*>(out), 1);
     }
 
     if (astc) astc->after(entry.vk_hook, args, ret, astc_call);
@@ -1606,6 +1615,12 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                             entry.name.c_str(),
                             (unsigned long long)hs[0]);
                 }
+                // The extension route of a command-buffer command is the
+                // device's: remember which device each buffer belongs to.
+                if (entry.name == "vkAllocateCommandBuffers")
+                    impl_->vk_routes_note_owned(
+                        args[0], reinterpret_cast<const uint64_t*>(rec.staged),
+                        rec.staged_elems);
             }
         }
     }}
@@ -1721,7 +1736,10 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t h = 0;
                 try { impl_->mem->read(g_arr + (uint64_t)k * 8, &h, 8); }
                 catch (...) { break; }
-                if (h) impl_->vk_cmd_bufs_.insert(h);
+                if (h) {
+                    impl_->vk_cmd_bufs_.insert(h);
+                    impl_->vk_routes_note_owned(args[0], &h, 1);
+                }
             }
             if (trace) {
                 uint64_t first = 0;

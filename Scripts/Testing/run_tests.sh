@@ -813,6 +813,12 @@ INTEGRATION_TESTS=(
     # net for the enum-sized-array layout bug vkQuake exposed (no other
     # suite test touches this path). Headless-capable; 77 = no Vulkan.
     "vulkan_pnext|Tests/Apps/test_vulkan_pnext.elf||30|VK PNEXT TEST PASSED"
+    # A core command newer than the instance, reached through an enabled
+    # extension (issue #8 root cause): a 1.1 instance with
+    # VK_KHR_create_renderpass2 creates, begins and submits a render pass by
+    # the core names and reads its clear colour back; without the extension
+    # vkCreateRenderPass2 stays refused. Headless; 77 = no Vulkan/extension.
+    "vulkan_extension_alias|Tests/Apps/test_vulkan_extension_alias.elf||30|EXTENSION ALIAS TEST PASSED"
     # GL state tracker regression: verifies GLStateTracker
     # mirrors guest GL state and answers queries (glIsEnabled,
     # glGetIntegerv, glGetFloatv, glGetBooleanv) consistently. Headless —

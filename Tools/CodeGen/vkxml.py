@@ -285,7 +285,23 @@ def parse_registry(xml_path):
             import copy
             dst = copy.deepcopy(src)
             dst.name = aname
+            dst.alias = alias
             commands[aname] = dst
+
+    # Device extensions that add each command (<extension type="device">).
+    # A promoted command keeps its extension name as an alias, and that name
+    # is what an app whose instance predates the promotion may call.
+    extension_commands = {}
+    for ext in root.find('extensions').iter('extension'):
+        if ext.get('type') != 'device' or 'vulkan' not in [
+                a.strip() for a in (ext.get('supported') or '').split(',')]:
+            continue
+        for req in ext.findall('require'):
+            for ce in req.findall('command'):
+                cname = ce.get('name')
+                if cname and ext.get('name') not in \
+                        extension_commands.setdefault(cname, []):
+                    extension_commands[cname].append(ext.get('name'))
 
     structs = {}
     for sname, st in struct_elems.items():
@@ -351,6 +367,7 @@ def parse_registry(xml_path):
         'union_names': union_names,
         'stypes': stypes,
         'core_versions': core_versions,
+        'extension_commands': extension_commands,
         'bitfield_structs': bitfield_structs,
     }
     # resolve struct aliases AFTER member parsing (aliases may chain)

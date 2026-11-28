@@ -794,13 +794,33 @@ def main():
 
     version_rows = sorted((k, v[0], v[1], _device_level(k))
                           for k, v in reg.get('core_versions', {}).items())
+    # Extension names of promoted device-level commands: (core name, alias,
+    # extension, owner). Owner is the first parameter, the object the call's
+    # device is found from.
+    owners = {'VkDevice': 0, 'VkCommandBuffer': 1, 'VkQueue': 2}
+    ext_cmds = reg.get('extension_commands', {})
+    alias_rows = []
+    for aname, c in cmds.items():
+        target = c.alias
+        if not target or aname not in ext_cmds:
+            continue
+        ver = reg.get('core_versions', {}).get(target)
+        if not ver or ver <= (1, 0) or not c.params or \
+                c.params[0].type not in owners:
+            continue
+        for ext in ext_cmds[aname]:
+            alias_rows.append((target, aname, ext, owners[c.params[0].type]))
+    alias_rows.sort()
+
     version_table = (
         '// Minimum core API version of each command (extension-only commands\n'
-        '// are absent). The loader builds its DEVICE dispatch table for the\n'
-        '// apiVersion the guest instance was created with, so a newer core\n'
-        '// device command jumps through a null slot and the host dies at\n'
-        '// pc=0. Instance commands are resolved from the ICD directly and\n'
-        '// are never gated.\n'
+        '// are absent). A device-level core command newer than the instance\n'
+        '// apiVersion must not be called by that name: vkGetDeviceProcAddr may\n'
+        '// answer NULL for it, and the loader slot is then null (the host dies\n'
+        '// at pc=0). `device` marks the VkDevice commands that are refused\n'
+        '// unless an enabled extension adds them (kVkExtensionAliases).\n'
+        '// Instance commands are resolved from the ICD directly and are never\n'
+        '// gated.\n'
         'struct VkCoreVersion {\n'
         '    const char* name;\n'
         '    uint8_t major;\n'
@@ -829,6 +849,41 @@ def main():
         '        return true;\n'
         '    }\n'
         '    return false;\n'
+        '}\n\n'
+        '// The extension names of device-level commands promoted to core after\n'
+        '// 1.0, sorted by core name (a command can come from more than one\n'
+        '// extension). An instance older than the promotion reaches the command\n'
+        '// only through an enabled extension, by the alias name, so the host\n'
+        '// entry is vkGetDeviceProcAddr(device, alias).\n'
+        'enum : uint8_t {\n'
+        '    VK_OWNER_DEVICE = 0,           // first parameter is the VkDevice\n'
+        '    VK_OWNER_COMMAND_BUFFER = 1,\n'
+        '    VK_OWNER_QUEUE = 2,\n'
+        '};\n\n'
+        'struct VkExtensionAlias {\n'
+        '    const char* command;    // core name\n'
+        '    const char* alias;      // the extension\'s name for it\n'
+        '    const char* extension;  // device extension that adds `alias`\n'
+        '    uint8_t owner;          // VK_OWNER_*\n'
+        '};\n\n'
+        'inline constexpr VkExtensionAlias kVkExtensionAliases[] = {\n' +
+        ''.join(f'    {{"{n}", "{a}", "{e}", {o}}},\n'
+                for n, a, e, o in alias_rows) +
+        '};\n\n'
+        'inline constexpr size_t kVkExtensionAliasCount =\n'
+        '    sizeof(kVkExtensionAliases) / sizeof(kVkExtensionAliases[0]);\n\n'
+        '// First row for `command`, or kVkExtensionAliasCount.\n'
+        'inline size_t vk_extension_alias_first(const char* command) {\n'
+        '    size_t lo = 0, hi = kVkExtensionAliasCount;\n'
+        '    while (lo < hi) {\n'
+        '        size_t mid = (lo + hi) / 2;\n'
+        '        int c = __builtin_strcmp(kVkExtensionAliases[mid].command, command);\n'
+        '        if (c < 0) lo = mid + 1; else hi = mid;\n'
+        '    }\n'
+        '    if (lo < kVkExtensionAliasCount &&\n'
+        '        __builtin_strcmp(kVkExtensionAliases[lo].command, command) == 0)\n'
+        '        return lo;\n'
+        '    return kVkExtensionAliasCount;\n'
         '}\n')
 
     out = HEADER

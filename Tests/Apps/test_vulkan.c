@@ -347,8 +347,9 @@ int main(void) {
         VkInstance old_instance = VK_NULL_HANDLE;
         VkResult old_r = vkCreateInstance(&old_ici, NULL, &old_instance);
         CHECK(old_r == VK_SUCCESS, "vkCreateInstance (1.0 probe)");
-        // Device level: the loader's device dispatch table is built for the
-        // instance's apiVersion, so a 1.1 device command has a null slot.
+        // Device level: the driver may answer NULL for a core command newer
+        // than the instance's apiVersion, which leaves the loader slot null.
+        // The device enables no extension, so there is no route either.
         PFN_vkEnumeratePhysicalDevices probe_enum_devs =
             (PFN_vkEnumeratePhysicalDevices)vkGetInstanceProcAddr(
                 old_instance, "vkEnumeratePhysicalDevices");
