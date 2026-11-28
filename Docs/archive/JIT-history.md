@@ -43,13 +43,24 @@ work on the workers is what got cheap.
 Still one run on each side, and GC ran more often in this session (54 events against 38), which moves the frame
 tail. Treat the symbol shares and the instruction total as the result and the frame numbers as indicative.
 
-One row moved the other way and is not explained yet: `jit_excl_lock_slow`, the slow path of the bucket lock behind
-`LDXR`/`STXR`/`STLR`, went from 0.16% to 3.87% of the profile, about 1.9 to 42.5 billion instructions in the window.
-Either the guest contends more now that it renders more frames and collects more often, or the lock spins longer
-than the work it protects. The two profiles also counted differently: the saved run sampled every 50,021
-instructions, this one asked for 4,000 Hz and let the kernel pick the period. Both totals are whole-window sums
-with no lost samples, but the denser sampling in the saved run perturbs its frame times a little, so the 17% frame
-rate gain is an upper bound.
+One row moved the other way, and it belongs to this change: `jit_excl_lock_slow`, the slow path of the bucket lock
+behind `LDXR`/`STXR`/`STLR`, went from 0.27% to 3.90% of the profile. The same scene for 60 s on the binary from
+before the change is the A/B: `native_structure` 7.23% → 0.00%, total host instructions 659 → 568 billion, frames
+49.3 → 50.4 a second, p50 16.05 → 15.33 ms. That scene is bound by other work, so 14% fewer instructions bought 2%
+more frames. The spin is spread evenly over the eight job workers and UnityMain in both runs, so it is one shared
+guest word rather than one thread's trouble, and every thread keeps making progress, so no lock bit is left set.
+
+The shape is measured, not inferred. Eight guest threads incrementing one word with store-exclusive pairs spend 85%
+of their instructions in `jit_excl_lock_slow`, at 247 ns an operation against 6.9 ns with no contention and 85 ns at
+four threads (probe: N threads, one word, CAS in a loop). A lane copy no longer ends the block, so a worker reaches
+the guest's counter sooner and in step with the other seven, and this lock's wait climbs far faster than its arrival
+rate; 14x the spin is what that buys. It spends the workers' spare cycles rather than frame time. Which guest word it
+is, is not known: the hottest guest block here (`pc=0x9949baf4`, 7,446 JIT samples, body 93%) has the shape of a spin
+loop, but the session kept no map dump, so the address has no name.
+
+The two 90 s profiles also counted differently: the saved run sampled every 50,021 instructions, the later one asked
+for 4,000 Hz and let the kernel pick the period. Both totals are whole-window sums with no lost samples, but the
+denser sampling in the saved run perturbs its frame times a little, so the 17% frame rate gain is an upper bound.
 
 ## A native lane ld1/st1 path that read `cpu.v` was wrong (2026-11-28)
 

@@ -28,6 +28,8 @@ Speed:
 - NEON narrowing instructions are cheaper, and code with `ldar`, `stlr`, `ldxr` or `stxr` reloads fewer registers.
 - NEON `ld1` and `st1` that copy one lane of a register run inside the translated block now, instead of calling a helper and
   ending the block. A loop made only of those two instructions takes about a thirteenth of the host instructions it did.
+- That makes the emulator's own lock behind `ldxr`/`stxr`/`stlr` spin more in a busy scene, 0.3% of host instructions before
+  and 3.9% after, because the workers get back to the game's shared counters sooner. Frame times held in the same run.
   In a 90 s Solar Smash run, on the same scene and beam as the saved profile, the helper dropped out of the profile
   (6.8% to 0.0% of instructions) and the process ran 7.5% fewer host instructions while showing more frames. One run
   each, so treat that as indicative.
