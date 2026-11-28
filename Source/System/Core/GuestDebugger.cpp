@@ -56,11 +56,23 @@ struct Shared {
 };
 struct Lock {
     pthread_mutex_t* mutex;
-    explicit Lock(Shared* s) : mutex(&s->mutex) {
+    bool held = true;
+    // A lock the pre-fork window takes: created once, unlocked, so that
+    // before_fork() never allocates.
+    struct Unlocked {};
+    Lock(Shared* s, Unlocked) : mutex(&s->mutex), held(false) {}
+    explicit Lock(Shared* s) : mutex(&s->mutex) { acquire(); }
+    void acquire() {
         int r = pthread_mutex_lock(mutex);
         if (r == EOWNERDEAD) pthread_mutex_consistent(mutex);
+        held = true;
     }
-    ~Lock() { pthread_mutex_unlock(mutex); }
+    void release() {
+        if (!held) return;
+        pthread_mutex_unlock(mutex);
+        held = false;
+    }
+    ~Lock() { release(); }
 };
 void wake(Shared* shared) {
     shared->epoch.fetch_add(1, std::memory_order_release);
@@ -134,6 +146,7 @@ struct GuestDebugger::Impl {
         pthread_mutexattr_setrobust(&attr, PTHREAD_MUTEX_ROBUST);
         pthread_mutex_init(&shared->mutex, &attr);
         pthread_mutexattr_destroy(&attr);
+        fork_lock = std::make_unique<Lock>(shared, Lock::Unlocked{});
     }
     ~Impl() { ::munmap(shared, sizeof(Shared)); }
     Task* own(CPU& cpu) {
@@ -368,14 +381,27 @@ bool GuestDebugger::register_task(CPU& cpu) {
 }
 void GuestDebugger::before_fork() {
     impl_->shared->forked.store(true);
-    impl_->start_service();
+    // Nothing here may throw or allocate: the caller is the guest's fork, and
+    // an escape used to reach std::unexpected and kill the process (a thread
+    // that could not be created, EAGAIN, was enough). The service thread is
+    // optional; the guest's fork is not.
+    try {
+        impl_->start_service();
+    } catch (const std::exception&) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            fprintf(stderr, "[bifrost-emu] guest debugger service unavailable; continuing without it\n");
+        }
+    }
     // Quiesce service access to process-private signal-table/pending locks
     // while fork copies them. The shared lock itself remains process-shared.
-    impl_->fork_lock = std::make_unique<Lock>(impl_->shared);
+    if (impl_->fork_lock) impl_->fork_lock->acquire();
 }
 void GuestDebugger::fork_return(bool child) {
+    if (!impl_->fork_lock) return;
     if (child) (void)impl_->fork_lock.release(); // only the parent owns/unlocks it
-    else impl_->fork_lock.reset();
+    else impl_->fork_lock->release();            // unlock, keep the slot for the next fork
 }
 void GuestDebugger::after_fork(CPU& cpu) {
     auto& d = *impl_;
