@@ -56,6 +56,11 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
             // FRINTN/M/P/Z map to ROUNDPS modes; FRINTA/I/X (U=1) need ties-away
             // or FPCR.RMode and keep the helper.
             return !((w >> 29) & 1) && has_sse41();
+        case NativeSimdKind::RoundConvertFp:
+            // FCVTN/P/M on the single-precision arrangements. FCVTA rounds ties
+            // away from zero, which no ROUNDPS mode does, and .2d has no SSE
+            // conversion to 64-bit integers; both keep the helper.
+            return !((w >> 22) & 1) && (w & 0x9FBFFC00u) != 0x0E21C800u;
         case NativeSimdKind::HalfFp:
             return cpu_features_.has_f16c();
         case NativeSimdKind::VariableShift:
@@ -636,6 +641,66 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             load_vec(1, rd);
             sse2_op(0xFC + static_cast<int>(sz), 0, 1);                   // paddb/w/d
             store_vec(0, rd, q);
+            return true;
+        }
+        case NativeSimdKind::RoundConvertFp: {
+            // FCVTN/P/M .4s/.2s: round each lane to an integer, then cvttps2dq.
+            // That pair is exact for an in-range lane, so the lanes that need
+            // ARM's saturation or its IOC bit take the interpreter step: any
+            // NaN, any |rounded| >= 2^31, and for the unsigned forms any
+            // negative lane (their low bound is 0 and the sign bit is the test;
+            // -0 goes the same way, which costs a step and nothing else). The
+            // unsigned forms give up their 2^31..2^32 half this way because a
+            // float32 cannot subtract 2^31 exactly, and buys exactness with it.
+            // FPCR.FZ
+            // also takes the step, because it flushes denormal inputs to zero
+            // and reports IDC, which the in-range path below does not model.
+            const bool is_unsigned = (w >> 29) & 1;
+            const uint32_t form = w & 0x9FBFFC00u;
+            const uint8_t mode = form == 0x0EA1A800u ? 2    // FCVTP: roundps up
+                               : form == 0x0E21B800u ? 1    // FCVTM: roundps down
+                               : 0;                         // FCVTN: nearest even
+            const uint32_t lanes = q ? 15u : 3u;
+            clobber_flags();
+            flush_invalidate_host_regs(1u << RAX);   // the FPCR test below uses EAX
+            clobber_host_reg(RAX);
+            load_vec(0, rn);
+            if (!q) { emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x7E); emit_byte(0xC0); } // movq: lanes 2-3 are not part of .2s
+            auto roundps = [&](int dst, int src) {
+                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A); emit_byte(0x08);
+                emit_byte(static_cast<uint8_t>(0xC0 | (dst << 3) | src));
+                emit_byte(static_cast<uint8_t>(mode | 8));   // precision exception off
+            };
+            // Guard mask in XMM1: |rounded| >= bound (NLT_US, so NaN too).
+            roundps(1, 0);
+            sse2_imm(0x72, 1, 6, 1);                                // pslld xmm1, 1
+            sse2_imm(0x72, 1, 2, 1);                                // psrld xmm1, 1: |rounded|
+            emit_mask(2, 0x4F0000004F000000ull);                    // 2^31 in every lane
+            fp_compare(1, 2, 5, false);
+            if (is_unsigned) {
+                roundps(2, 0);
+                sse2_imm(0x72, 2, 4, 31);                           // psrad: sign lanes
+                sse2_op(0xEB, 1, 2);                                // por
+            }
+            emit_byte(0x8B); emit_modrm_disp(0, CPU_REG, FPCR_OFF); // mov eax, [cpu+FPCR]
+            emit_byte(0x25); emit_u32(1u << 24);                    // and eax, FZ
+            emit_byte(0xC1); emit_byte(0xE0); emit_byte(7);         // shl eax, 7: 0x80000000
+            emit_vmovq_gpr_to_xmm(2, RAX);
+            sse2_op(0xEB, 1, 2);                                    // por: FZ set -> step
+            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, 4, q, true);
+            // Every lane is in range: only the inexact bit can be added.
+            roundps(1, 0);
+            movdqa(2, 1);
+            fp_compare(2, 0, 4, false);                             // rounded != x
+            emit_byte(0x0F); emit_byte(0x50); emit_byte(0xC2);      // movmskps eax, xmm2
+            emit_byte(0x25); emit_u32(lanes);
+            emit_byte(0xF7); emit_byte(0xD8);                       // neg eax
+            emit_byte(0x19); emit_byte(0xC0);                       // sbb eax, eax: 1 if any
+            emit_byte(0x83); emit_byte(0xE0); emit_byte(16);        // and eax, IXC
+            emit_byte(0x09); emit_modrm_disp(0, CPU_REG, FPSR_OFF); // or [cpu+FPSR], eax
+            emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x5B); emit_byte(0xC9); // cvttps2dq xmm1, xmm1 (F3 0F 5B /r)
+            store_vec(1, rd, q);
+            finish_simd_fp_guard(special_done);
             return true;
         }
         case NativeSimdKind::RoundFp: {

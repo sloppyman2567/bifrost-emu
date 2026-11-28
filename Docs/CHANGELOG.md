@@ -32,6 +32,9 @@ Speed:
   and 3.9% after, because the workers get back to the game's shared counters sooner. Frame times held in the same run.
 - Round-to-integer conversions (`fcvtns` and the other seven) and the reciprocal estimates no longer call libm to save
   and restore the host's floating-point environment. Each one costs about 140 host instructions less.
+- `fcvtns`, `fcvtps` and `fcvtms` on 32-bit lanes are compiled directly instead of calling the emulator's
+  conversion helper, at about 250 host instructions less each. Values that saturate, the `fcvta*` forms and the
+  double-precision forms still take the slower path.
   In a 90 s Solar Smash run, on the same scene and beam as the saved profile, the helper dropped out of the profile
   (6.8% to 0.0% of instructions) and the process ran 7.5% fewer host instructions while showing more frames. One run
   each, so treat that as indicative.

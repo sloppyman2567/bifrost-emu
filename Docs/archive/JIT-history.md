@@ -2,6 +2,53 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## The vector fcvt* forms without the helper (2026-11-28)
+
+`run<RoundConvertFp>` was 2.89% of the game's host instructions on the beam scene and 1.95% on the planet
+scene after the change below. FCVTN, FCVTP and FCVTM on `.4s` and `.2s` are now compiled in the block.
+
+The body rounds with `ROUNDPS` (mode N, P, M) and converts with `CVTTPS2DQ`, which is exact for a lane that
+is in range. Everything else takes the interpreter step through the existing exception guard, which already
+gets ARM's result and FPSR bits right:
+
+- any NaN, or `|rounded| >= 2^31`;
+- for the unsigned forms, any negative lane (their low bound is 0), so both forms share one range test. The
+  price is that unsigned lanes in `2^31..2^32` take the step: a float32 cannot subtract `2^31` exactly, so
+  the usual bias trick loses the low bits (measured: 1.5 came back as 0);
+- any input at all when FPCR.FZ is set, because flushing denormal inputs to zero and reporting IDC is not in
+  the fast path. With FZ clear a denormal input is exact in the fast path: it rounds to 0, +1 or -1 and
+  sets IXC, as ARM does.
+
+In range the only bit left is IXC, set from one `cmpneqps` plus `movmskps`. FCVTA's ties-away rounding has no
+`ROUNDPS` mode and the `.2d` forms have no SSE conversion to 64-bit integers, so both keep the helper, as
+`native_simd_inlinable` states.
+
+Workload: 5,000,000 iterations of `fcvtns` and nothing else in the loop (`ldr q1` / `fcvtns` / `str q0` /
+`subs` / `b.ne`), `perf stat -e instructions:u`, on this build: 379,078,640 with the inlined `.4s` form,
+1,129,047,837 with the `.2d` form that still calls the helper, and 253,991,355 for the same loop without the
+conversion. That is about 25 host instructions an iteration for the inlined form, 175 for the helper — which
+converts half as many lanes — over a floor of 51.
+
+Two earlier versions of this probe were wrong and their numbers are not results about this change. The first
+put `3e9` in one lane, above `2^31`, so every iteration took the interpreter step (1,702 an iteration). The
+second mixed the conversion with an `fadd`, which the interpreter serves through `exec_simd_three`, so the add
+owning 46% of the profile hid what the conversion cost; its 1,196 → 944 across the two builds is a true A/B of
+this change only because the add is the same in both.
+
+Two encoding errors were caught before that number, both by assembling the bytes with `as` and reading them
+back with `objdump` instead of trusting the opcode from memory: `CVTTPS2DQ` is `F3 0F 5B /r` (written as `F3
+0F 2B`, which is `MOVNTSS` and took a SIGILL), and `psrld` then `pslld` restores the sign bit, so taking the
+absolute value needs `pslld` first.
+
+Checks: `jit_fcvt_fpsr` (648 cases: eight encodings, three arrangements, FPCR.FZ clear and set, boundaries,
+NaN, subnormals) matches QEMU under the JIT and `--no-jit`; `jit_native_simd_gen` passes all 2,208 encodings;
+`make test-native-simd-helpers` 2,208; `jit_simd_fixconv` 35/35; `jit_simd_recip` 45/45;
+`run_tests.sh --unit --filter jit --strict` 57/57.
+
+Not measured: the game. The helper's share of a game profile has not been re-measured with this change. The
+number above is a tight loop; a scene with many out-of-range values, or negative ones converted as unsigned,
+pushes more of its work into the interpreter step.
+
 ## The host FP environment without libm (2026-11-28)
 
 `RecipFpEnv` kept the host FP environment private to one instruction with `feholdexcept`, `fesetround`,
