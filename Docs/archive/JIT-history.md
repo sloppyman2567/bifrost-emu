@@ -2,6 +2,65 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Solar Smash: a Unity game's profile, and what a Carry region would be worth (2026-11-28)
+
+Question: on a real game, is the register traffic across block edges worth a Carry region, and what else is in the profile? Workload: the installed
+`com.paradyme.solarsmash`, started on the repo build with
+`BIFROST_PROF=1 BIFROST_PC_HIST=1 BIFROST_STATS_PERIOD=60 asgard --emu <repo build> start`, two minutes on one screen (the first minute mostly
+loading, the second playing), the window closed at the end. One run, two periodic dumps 60 s apart. `BIFROST_STATS_PERIOD` is what makes an Android
+session print anything: `Emulator::run`'s exit path, which dumps the report for a desktop run, never runs when a session is stopped or its window closes.
+
+| SIGPROF samples | 0-60 s | 60-120 s |
+|---|---|---|
+| JIT | 45.7% | 43.0% |
+| dispatch | 29.2% | 33.2% |
+| interpreter | 8.4% | 7.8% |
+| translate | 4.9% | 3.1% |
+| other | 11.8% | 12.9% |
+
+| JIT samples | 0-60 s | 60-120 s |
+|---|---|---|
+| entry | 22.2% | 23.4% |
+| body | 58.0% | 58.3% |
+| exit | 9.1% | 8.8% |
+| cold and shared stubs | 10.6% | 9.4% |
+
+Body time by operation, second window: guest state moves 30.6%, memory with guards 29.0%, FP and SIMD 17.4%, integer ALU 12.4%, branches 8.7%,
+flags 1.7%, helpers 0.2%; 14.1% of body samples are in code with spills or reloads.
+
+Carry's loop report (`[carry]`): 200 hot blocks cover 35.6% of the JIT samples in the first window and 39.4% in the second, of which multi-block
+loops are 3.8% then 5.2%, single-block loops (already pinned) 11.1% then 16.2%, and everything else (calls, returns, straight line) 20.7% then
+17.9%. The loops it lists: 3 blocks and 68 instructions at 4.7% of the JIT samples with 4 registers and 7 moves per pass; 2 blocks and 19
+instructions at 0.3% with 7 registers and 10 moves; 2 blocks and 6 instructions at 0.3% with 4 registers and 6 moves.
+
+Register passing by the end of the run: 296,380 chain edges into the register entry, 72,987 into a partial-entry stub and 218,282 into the plain
+entry of a block that has one (50.4% / 12.4% / 37.1%). CoreMark's same stat line, one 30-iteration run on the same build, is 298 / 16 / 179
+(60.4% / 3.2% / 36.3%), so the one-third of edges that cannot hand over registers is not a benchmark artifact.
+
+Translation: the first minute compiled 814,497 blocks and reported 12,715.78 ms of it (15.6 us a block, longest 236.1 ms), with 8,099.44 ms waiting
+for the compile lock and 62,710 recompiles; the second minute 133,591 blocks in 1,881.08 ms (14.1 us), 979.52 ms of lock wait and 17,368
+recompiles. By the end the cache held 839,981 blocks and 6,279,600 guest instructions (65.6 bytes an instruction, 7.5 instructions a block) in
+495 MB of its 512 MB limit, with no generation retired yet, 1,151,445 MT edges, 382,499 side-exit blocks (46%), 9,495 self-loops, 64,407 taken
+chain slots, 335,446 blocks profiled for carry follow (67,713 trips, 26,642 branches flipped) and 430.3 MiB of metadata. The syscall histogram is
+1,120,220 calls to syscall 4096, the thunk number (31.8% of 3.5 million, 18.7 thousand a second), 919,763 `clock_gettime`, 678,048 `futex`,
+201,704 `read`.
+
+What it says:
+
+- Register traffic is about 43% x (23.4 + 8.8)% plus 43% x 58.3% x 30.6%, which is 21.5% of CPU samples, but the entry share carries the block
+  counters that `BIFROST_STATS_PERIOD` switches on (24.6% against 10.6% in the 2026-10-24 comparison), so read it as 12-16%.
+- A Carry region would reach 5.2% of the JIT samples, about 2.2% of CPU, and the one big multi-block loop about 2%. Against that, 37.1% of chain
+  edges already fail to hand registers over at all, and matching them is a far smaller change than a region backend.
+- Dispatch is the largest slice after the JIT's own code, 33.2%, more than every register idea together. The game also makes 18.7 thousand thunk
+  calls a second.
+- The code cache is 92% full after two minutes of play with nothing retired yet, so the next full cache retranslates the hot set from scratch; it
+  is also why 62,710 blocks were recompiled in the first minute with 8.1 s of compile-lock wait inside a 60 s window.
+
+Limits: one run, one screen, and which screen is unknown; the entry share carries the counter overhead; 808 and 1,069 SIGPROF samples were lost;
+`perf` call graphs are not available here (`perf_event_paranoid` 2), so nothing is attributed past the emitter's own rows; no frame times were
+recorded and the game was not timed. The code-cache and edge numbers printed by two dumps are process totals, while the `compile:` line is per
+period.
+
 ## Scalar SSA: a fix in input sinking and a cheaper pipeline (2026-11-28)
 
 The scalar SSA pass (`IR/SSA/`) does not run in Lean unless `BIFROST_LEAN_SSA=1`, but its per-block and per-value allocations were still where its time went.
