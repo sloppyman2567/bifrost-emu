@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## The host FP environment without libm (2026-11-28)
+
+`RecipFpEnv` kept the host FP environment private to one instruction with `feholdexcept`, `fesetround`,
+`fetestexcept` and `fesetenv` — four libm calls each time, for every reciprocal estimate and every vector
+round-to-integer conversion (`fcvtns` and the other seven). MXCSR already holds the rounding control, the status
+flags and the flush-to-zero bits, so `stmxcsr`/`ldmxcsr` do the same work in two instructions. FPCR.RMode
+{nearest, +inf, -inf, zero} maps onto MXCSR.RC {nearest, down, up, zero}; the status flags are cleared on entry, so
+what the destructor reads is this instruction's own exceptions, and bits 6-15 (including flush-to-zero) are carried
+over as they were.
+
+Workload: a loop of 5,000,000 `fcvtns v0.4s, v1.4s` with a dependent add, host instructions from
+`perf stat -e instructions:u`: 6,749,204,999 → 6,049,081,160. That is 1,350 → 1,210 instructions an operation, 140
+fewer each.
+
+On the game (planet scene, no beam, 45 s): the four libm symbols and their PLT stubs are gone from the profile,
+where the same scene spent 5.22% of its host instructions in them before. Frame numbers are not comparable between
+these runs (p99 moved from 83 to 311 ms on GC), so this is the symbol and per-operation result, not a frame-rate
+claim.
+
+Checks: the generated `jit_native_simd_gen` fixture — QEMU-recorded hashes over every enumerated encoding, with
+FPCR.DN clear and set — is byte-identical under the JIT, under `--no-jit` and under QEMU. `jit_simd_recip` passes its
+45 checks, the FPSR ones included, and `jit_simd_fixconv` matches QEMU. QEMU still disagrees with `jit_simd_recip`
+on three undefined encodings that the emulator traps and QEMU does not; that predates this change.
+
+Still in the helper: the conversion body itself — round to the opcode's mode, saturate, NaN to zero, and the IOC/IXC
+bits — and the `.2d` forms, which have no SSE conversion to 64-bit integers. Inlining those is the next step.
+
 ## Single-lane ld1/st1 run in the block (2026-11-28)
 
 Workload: a loop of `ld1 {v0.s}[1]` and `st1 {v0.s}[1]` run 5,000,000 times (`perf stat -e instructions:u`), and

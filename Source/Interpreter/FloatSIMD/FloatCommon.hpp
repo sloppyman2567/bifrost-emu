@@ -11,7 +11,6 @@
 #include "Interpreter/FloatSIMD/Crypto.hpp"
 #include "Generated/FixedPointTable.hpp"
 #include <cmath>
-#include <cfenv>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -315,26 +314,40 @@ template <typename T> static inline T arm_fp_sqrt(T a, bool dn = false) {
     if (a < 0) return fp_default_nan<T>();
     return std::sqrt(a);
 }
-// Reciprocal estimate/refinement instructions use FPCR, rather than the
-// ambient host rounding mode. Keep the host environment private to this
-// instruction and accumulate its exceptions in the guest FPSR.
+// MXCSR carries the rounding mode, the exception status flags and the
+// flush-to-zero bits, so the host FP environment costs two instructions to
+// save and take instead of four libm calls.
+static inline unsigned read_mxcsr() { unsigned v; __asm__ volatile("stmxcsr %0" : "=m"(v)); return v; }
+static inline void write_mxcsr(unsigned v) { __asm__ volatile("ldmxcsr %0" : : "m"(v)); }
+constexpr unsigned kMxcsrStatus = 0x3Fu;    // bits 0-5: invalid, denormal, div-zero, overflow, underflow, inexact
+constexpr unsigned kMxcsrRound  = 0x6000u;  // bits 13-14: rounding control
+
+// Reciprocal estimate/refinement instructions and the vector FCVT* forms take
+// their rounding mode from FPCR, not from the ambient host one. Keep the host
+// environment private to this instruction and accumulate its exceptions in the
+// guest FPSR.
 struct RecipFpEnv {
     CPU& cpu;
-    fenv_t saved;
+    unsigned saved;
     explicit RecipFpEnv(CPU& c) : cpu(c) {
-        feholdexcept(&saved);
-        const int modes[] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
-        fesetround(modes[(cpu.fpcr >> 22) & 3]);
+        saved = read_mxcsr();
+        take_rounding((cpu.fpcr >> 22) & 3);
     }
     ~RecipFpEnv() {
-        int flags = fetestexcept(FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW |
-                                 FE_UNDERFLOW | FE_INEXACT);
-        if (flags & FE_INVALID) cpu.fpsr |= 1u;
-        if (flags & FE_DIVBYZERO) cpu.fpsr |= 2u;
-        if (flags & FE_OVERFLOW) cpu.fpsr |= 4u;
-        if (flags & FE_UNDERFLOW) cpu.fpsr |= 8u;
-        if (flags & FE_INEXACT) cpu.fpsr |= 16u;
-        fesetenv(&saved);
+        const unsigned raised = read_mxcsr() & kMxcsrStatus;
+        if (raised & 0x01u) cpu.fpsr |= 1u;   // invalid (IOC)
+        if (raised & 0x04u) cpu.fpsr |= 2u;   // divide by zero (DZC)
+        if (raised & 0x08u) cpu.fpsr |= 4u;   // overflow (OFC)
+        if (raised & 0x10u) cpu.fpsr |= 8u;   // underflow (UFC)
+        if (raised & 0x20u) cpu.fpsr |= 16u;  // inexact (IXC)
+        write_mxcsr(saved);
+    }
+    // FPCR.RMode {nearest, +inf, -inf, zero} → MXCSR.RC {nearest, down, up, zero}.
+    // The status flags start clear, so what the destructor reads is this
+    // instruction's own exceptions.
+    void take_rounding(unsigned mode) {
+        static const unsigned kRc[4] = {0u, 2u, 1u, 3u};
+        write_mxcsr((saved & ~(kMxcsrStatus | kMxcsrRound)) | (kRc[mode & 3] << 13));
     }
 };
 template <typename T> static inline T recip_input(CPU& cpu, T value) {
@@ -529,7 +542,7 @@ static inline bool exec_vector_fcvt_round(uint32_t op, CPU& cpu) {
         memcpy(source, &cpu.v[rn].lo, 8);
         memcpy(source + 8, &cpu.v[rn].hi, 8);
         RecipFpEnv environment(cpu);
-        fesetround(FE_TONEAREST);
+        environment.take_rounding(0);  // FCVT* rounds to nearest whatever FPCR says
         const int bytes = dbl ? 8 : 4;
         const double limit = dbl ? 18446744073709551616.0 : 4294967296.0;
         for (int i = 0; i < (Q ? 16 : 8) / bytes; ++i) {
