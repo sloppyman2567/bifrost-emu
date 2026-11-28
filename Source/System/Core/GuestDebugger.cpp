@@ -165,13 +165,19 @@ struct GuestDebugger::Impl {
         if (service) return;
         service = std::make_unique<std::thread>([this] {
             while (!shutdown.load(std::memory_order_acquire)) {
+                // A process keeps one pid for its lifetime, so read it once per pass instead of
+                // once per task slot: glibc has not cached getpid since 2.25, and three syscalls
+                // per slot on every pass was about 8% of the process. after_fork() restarts this
+                // service in a fork child, so the read happens again there (the header is
+                // per-process; Task::host_pid is what differs between parent and child).
+                const pid_t self = ::getpid();
                 uint32_t epoch = shared->epoch.load(std::memory_order_acquire);
                 std::vector<int> kicks;
                 {
                     Lock lock(shared);
                     for (unsigned i = 0; i < shared->count; ++i) {
                         auto& t = shared->tasks[i];
-                        if (t.host_pid == ::getpid() && t.state != kExited && t.child_notification && local_cpus[i]) {
+                        if (t.host_pid == self && t.state != kExited && t.child_notification && local_cpus[i]) {
                             t.child_notification = false;
                             auto act = emu.signals().lookup(SIGCHLD);
                             CPU* tracer = local_cpus[i];
@@ -182,7 +188,7 @@ struct GuestDebugger::Impl {
                                 if (t.host_tid) kicks.push_back(t.host_tid);
                             }
                         }
-                        if (t.host_pid == ::getpid() && t.tracer && t.state != kExited) {
+                        if (t.host_pid == self && t.tracer && t.state != kExited) {
                             bool gone = t.tracer_slot < 0 || shared->tasks[t.tracer_slot].state == kExited || dead_process(t.tracer);
                             if (gone) {
                                 if ((t.options & kExitKill) && local_cpus[i]) {
@@ -196,13 +202,13 @@ struct GuestDebugger::Impl {
                                 wake(shared);
                             }
                         }
-                        if (t.host_pid == ::getpid() && t.state == kStopRequested && t.host_tid)
+                        if (t.host_pid == self && t.state == kStopRequested && t.host_tid)
                             kicks.push_back(t.host_tid);
                     }
                 }
                 if (!kicks.empty()) {
                     emu.wake_all_futexes();
-                    for (int tid : kicks) ::syscall(SYS_tgkill, ::getpid(), tid, Emulator::KICK_SIGNAL);
+                    for (int tid : kicks) ::syscall(SYS_tgkill, self, tid, Emulator::KICK_SIGNAL);
                 }
                 pause(shared, epoch);
             }

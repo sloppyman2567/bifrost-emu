@@ -35,6 +35,8 @@ Speed:
 - `fcvtns`, `fcvtps` and `fcvtms` on 32-bit lanes are compiled directly instead of calling the emulator's
   conversion helper, at about 250 host instructions less each. Values that saturate, the `fcvta*` forms and the
   double-precision forms still take the slower path.
+- The background helper that watches guest threads for the debugger no longer asks the kernel for the process
+  id on every pass. It was about 8% of the CPU time in Solar Smash.
 - Showing a window costs less CPU. The emulator no longer copies each frame out of the app's memory first, it
   prepares eight pixels at a time on a CPU with AVX2 (four without it), and it skips the work entirely when the
   window is fully opaque.
