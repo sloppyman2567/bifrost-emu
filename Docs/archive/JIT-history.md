@@ -40,7 +40,8 @@ entry of a block that has one (50.4% / 12.4% / 37.1%). CoreMark's same stat line
 Translation: the first minute compiled 814,497 blocks and reported 12,715.78 ms of it (15.6 us a block, longest 236.1 ms), with 8,099.44 ms waiting
 for the compile lock and 62,710 recompiles; the second minute 133,591 blocks in 1,881.08 ms (14.1 us), 979.52 ms of lock wait and 17,368
 recompiles. By the end the cache held 839,981 blocks and 6,279,600 guest instructions (65.6 bytes an instruction, 7.5 instructions a block) in
-495 MB of its 512 MB limit, with no generation retired yet, 1,151,445 MT edges, 382,499 side-exit blocks (45.5%), 9,495 self-loops, 64,407 taken
+472.5 MiB of its 512 MiB limit (495,452,160 of 536,870,912 bytes, 92.3%), with no generation retired yet, 1,151,445 MT edges, 382,499 side-exit
+blocks (45.5%), 9,495 self-loops, 64,407 taken
 chain slots, 335,446 blocks profiled for carry follow (67,713 trips, 26,642 branches flipped) and 430.3 MiB of metadata. The syscall histogram is
 1,120,220 calls to syscall 4096, the thunk number (31.8% of 3.5 million, 18.7 thousand a second), 919,763 `clock_gettime`, 678,048 `futex`,
 201,704 `read`.
@@ -54,7 +55,7 @@ What it says:
   edges already fail to hand registers over at all, and matching them is a far smaller change than a region backend.
 - Dispatch is the largest slice after the JIT's own code, 33.2%, more than every register idea together. The game also makes 18.7 thousand thunk
   calls a second.
-- The code cache is 92% full after two minutes of play with nothing retired yet, so the next full cache retranslates the hot set from scratch; it
+- The code cache is 92.3% full after two minutes of play with nothing retired yet, so the next full cache retranslates the hot set from scratch; it
   is also why 62,710 blocks were recompiled in the first minute with 8.1 s of compile-lock wait inside a 60 s window.
 
 Limits: one run, one screen, and which screen is unknown; the entry share carries the counter overhead; 808 and 1,069 SIGPROF samples were lost;
