@@ -34,10 +34,14 @@ Game: the same Solar Smash scene, 90 s, with `perf record -e ibs_op/cnt_ctl=1,sw
 Frames over the same 90 s: p50 15.0 ms (was 16.6), p95 34.9 (37.6), p99 39.7 (69.7), max 347 (1,243), over 33 ms
 12.0% (10.4%), over 100 ms 18 (43).
 
-This is one run on each side, not a controlled A/B, and the thread mix differs: UnityMain carries 32% of the
-instructions where the saved run had 20%, the job workers 2.4-3.6% where they had 4.5-5.4%. The change itself makes
-a worker's lane work cheaper, which moves shares this way, but where the player was also matters. Treat the symbol
-shares as the solid result and the frame numbers as indicative.
+Both runs are the same scene: planet Earth with the beam held for the whole window. Total host instructions over
+the 90 s fell from 1.187 to 1.099 trillion, 7.5% fewer, while the guest presented 5,011 frames against 4,771 over a
+slightly longer window — the extra guest work offsets part of the removal. The thread mix moved the way the change
+predicts: UnityMain 20% → 32% of the instructions, the eight job workers 34% → 20%, because the per-particle lane
+work on the workers is what got cheap.
+
+Still one run on each side, and GC ran more often in this session (54 events against 38), which moves the frame
+tail. Treat the symbol shares and the instruction total as the result and the frame numbers as indicative.
 
 ## A native lane ld1/st1 path that read `cpu.v` was wrong (2026-11-28)
 
