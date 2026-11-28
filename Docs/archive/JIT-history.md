@@ -43,6 +43,14 @@ work on the workers is what got cheap.
 Still one run on each side, and GC ran more often in this session (54 events against 38), which moves the frame
 tail. Treat the symbol shares and the instruction total as the result and the frame numbers as indicative.
 
+One row moved the other way and is not explained yet: `jit_excl_lock_slow`, the slow path of the bucket lock behind
+`LDXR`/`STXR`/`STLR`, went from 0.16% to 3.87% of the profile, about 1.9 to 42.5 billion instructions in the window.
+Either the guest contends more now that it renders more frames and collects more often, or the lock spins longer
+than the work it protects. The two profiles also counted differently: the saved run sampled every 50,021
+instructions, this one asked for 4,000 Hz and let the kernel pick the period. Both totals are whole-window sums
+with no lost samples, but the denser sampling in the saved run perturbs its frame times a little, so the 17% frame
+rate gain is an upper bound.
+
 ## A native lane ld1/st1 path that read `cpu.v` was wrong (2026-11-28)
 
 Attempted: emit single-structure lane accesses (`ld1 {v0.s}[1]`, 97.8% of the structure helper's calls) in-block as
