@@ -1310,6 +1310,14 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     // bucket is held across the check and the write, and bumped
                     // after a successful write (ExclusiveMonitor.hpp).
                     uint64_t v = cpu.regs[d.rt] & mask;
+                    if (use_monitor && (!cpu.excl_check(base, width_bytes) ||
+                                        g_exclusive_monitor.version(base) != cpu.excl_ver)) {
+                        // Stale reservation: same result as below, without taking
+                        // the bucket (most stores on a contended word fail).
+                        if (d.rs != 31) cpu.regs[d.rs] = 1;
+                        cpu.excl_clear();
+                        return;
+                    }
                     ExclusiveMonitor::Hold hold(g_exclusive_monitor.bucket(base));
                     if (use_monitor) {
                         // The reservation must be this CPU's, still current in
@@ -1393,8 +1401,15 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     cpu.excl_value_hi = x_pair ? words[1] : 0;
                     return;
                 }
+                if (!cpu.excl_check(base, bytes) ||
+                    g_exclusive_monitor.version(base) != cpu.excl_ver) {
+                    // Stale reservation: fail before taking the bucket.
+                    if (d.rs != 31) cpu.regs[d.rs] = 1;
+                    cpu.excl_clear();
+                    return;
+                }
                 ExclusiveMonitor::Hold hold(g_exclusive_monitor.bucket(base));
-                bool ok = cpu.excl_check(base, bytes) && hold.version() == cpu.excl_ver;
+                bool ok = hold.version() == cpu.excl_ver;
                 if (ok) {
                     if (x_pair) {
                         ok = mem_.compare_exchange_16(base, cpu.excl_value, cpu.excl_value_hi,

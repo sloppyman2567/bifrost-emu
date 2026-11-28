@@ -147,7 +147,7 @@ show that. Tests: `test_userfaultfd`, `test_mem_guard`, `jit_guard_stubs`.
 ### Atomics and exclusives
 
 LSE atomics are native. `LDXR` and `STXR` follow one protocol everywhere (`ExclusiveMonitor.hpp`), and the pair versions run in the interpreter. A store must reach memory
-exactly once.
+exactly once. A store whose reservation is already stale fails before it takes the bucket, and the version is read again once it holds it.
 
 ### Guest memory barriers
 

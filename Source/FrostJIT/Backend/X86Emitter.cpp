@@ -26,10 +26,14 @@
 #include "System/Core/ExclusiveMonitor.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <fcntl.h>
+#include <unistd.h>
 namespace arm64emu {
 bool FrostJIT::ensure_code_space(size_t bytes) {
     if (bytes > code_lease_end_ - code_buf_used_) return false;
@@ -582,6 +586,77 @@ uint8_t FrostJIT::resolve_arm_cond_with_carry(uint8_t arm_cond, bool& need_cmc) 
 // handler is installed, force_signal sets up the handler frame and
 // the JIT run loop resumes at the handler's PC. Otherwise (or when the
 // signal is blocked/ignored) the default action ends the process.
+namespace {
+// BIFROST_EXCL_STATS: what the contended path of the exclusive-monitor bucket
+// lock costs. One guest word (a Unity job counter, say) hashes to one bucket,
+// so every thread doing LL/SC on it queues here; these counters tell a long
+// queue from a lock that is barely contended.
+struct ExclLockCounters {
+    std::atomic<uint64_t> acquisitions{0};  // the inline `lock bts` found the bucket held
+    std::atomic<uint64_t> won_at_once{0};   // ...and the first fetch_or then took it
+    std::atomic<uint64_t> pauses{0};
+    std::atomic<uint64_t> yields{0};
+    std::atomic<uint64_t> waited_ns{0};
+    std::atomic<uint64_t> next_report{1};
+    std::atomic<uint64_t> last_report_ns{0};
+    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+};
+ExclLockCounters g_excl_lock;
+
+uint64_t process_cpu_ns() {
+    timespec ts{};
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
+}
+
+// One line per second at most, and only after a fresh batch of acquisitions.
+void note_excl_lock(uint64_t waited_ns, uint64_t pauses, uint64_t yields, bool won_at_once) {
+    ExclLockCounters& c = g_excl_lock;
+    c.acquisitions.fetch_add(1, std::memory_order_relaxed);
+    c.pauses.fetch_add(pauses, std::memory_order_relaxed);
+    c.yields.fetch_add(yields, std::memory_order_relaxed);
+    c.waited_ns.fetch_add(waited_ns, std::memory_order_relaxed);
+    if (won_at_once) c.won_at_once.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t acquisitions = c.acquisitions.load(std::memory_order_relaxed);
+    if (acquisitions == 1)
+        fprintf(stderr, "[bifrost-emu] excl lock: counters on (BIFROST_EXCL_STATS)\n");
+    if (acquisitions < c.next_report.load(std::memory_order_relaxed)) return;
+    c.next_report.store(acquisitions + 65536, std::memory_order_relaxed);
+    const uint64_t elapsed = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - c.start).count());
+    if (elapsed < c.last_report_ns.load(std::memory_order_relaxed) + 1000000000ull) return;
+    c.last_report_ns.store(elapsed, std::memory_order_relaxed);
+    const uint64_t won = c.won_at_once.load(std::memory_order_relaxed);
+    const uint64_t waited = c.waited_ns.load(std::memory_order_relaxed);
+    const uint64_t cpu = process_cpu_ns();
+    char line[320];
+    const int length = snprintf(line, sizeof(line),
+        "[bifrost-emu] excl lock: %llu contended in %.1f s, %.0f%% won at once, %.2f yields/acq, "
+        "%.0f pauses/acq, waited %.2f s (mean %.0f ns) = %.1f%% of %.1f s process CPU\n",
+        static_cast<unsigned long long>(acquisitions), static_cast<double>(elapsed) * 1e-9,
+        100.0 * static_cast<double>(won) / static_cast<double>(acquisitions),
+        static_cast<double>(c.yields.load(std::memory_order_relaxed)) / static_cast<double>(acquisitions),
+        static_cast<double>(c.pauses.load(std::memory_order_relaxed)) / static_cast<double>(acquisitions),
+        static_cast<double>(waited) * 1e-9,
+        static_cast<double>(waited) / static_cast<double>(acquisitions),
+        cpu ? 100.0 * static_cast<double>(waited) / static_cast<double>(cpu) : 0.0,
+        static_cast<double>(cpu) * 1e-9);
+    // An Android app's stderr is a logd socket that drops these, so keep a copy
+    // in a file: BIFROST_EXCL_LOG, default /tmp/bifrost-excl-<pid>.log.
+    static const int log_fd = [] {
+        const char* path = std::getenv("BIFROST_EXCL_LOG");
+        char fallback[96];
+        if (!path || !*path) {
+            snprintf(fallback, sizeof(fallback), "/tmp/bifrost-excl-%d.log", static_cast<int>(::getpid()));
+            path = fallback;
+        }
+        return ::open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    }();
+    if (log_fd >= 0 && length > 0)
+        (void)!::write(log_fd, line, static_cast<size_t>(std::min<int>(length, sizeof(line) - 1)));
+    fputs(line, stderr);
+}
+} // namespace
 extern "C" {
     uint64_t jit_load_mem_slow(Emulator* emu, CPU* cpu, uint64_t addr, int width) {
         uint64_t val = 0;
@@ -671,8 +746,16 @@ extern "C" {
     }
     // STXR: returns 0=success, 1=failure. val is in R8 (passed as 5th arg).
     uint64_t jit_stxr(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
+        // A reservation that is already stale (tag, address, width or bucket
+        // version) fails without taking the bucket: on a contended word most
+        // stores fail, and each failure used to pay a full lock cycle.
+        if (!cpu->excl_check(addr, width) ||
+            g_exclusive_monitor.version(addr) != cpu->excl_ver) {
+            cpu->excl_clear();
+            return 1;
+        }
         ExclusiveMonitor::Hold hold(g_exclusive_monitor.bucket(addr));
-        bool ok = cpu->excl_check(addr, width) && hold.version() == cpu->excl_ver;
+        bool ok = hold.version() == cpu->excl_ver;
         if (ok) {
             try {
                 // Attribute the store to the current guest pc for BIFROST_WATCH
@@ -707,13 +790,22 @@ extern "C" {
     // Slow path of the inline bucket lock (CodeGen/Integer/Atomics.cpp): the
     // `lock bts` found the lock held. Returns holding it.
     void jit_excl_lock_slow(std::atomic<uint64_t>* word) {
-        for (unsigned spins = 0;; ) {
-            if (!(word->fetch_or(1, std::memory_order_acquire) & 1)) return;
+        static const bool stats = dbg().excl_stats;
+        const auto begin = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        unsigned spins = 0;
+        uint64_t pauses = 0, yields = 0;
+        bool won_at_once = true;
+        for (;;) {
+            if (!(word->fetch_or(1, std::memory_order_acquire) & 1)) break;
+            won_at_once = false;
             while (word->load(std::memory_order_relaxed) & 1) {
                 __builtin_ia32_pause();
-                if (++spins >= 2048) { spins = 0; sched_yield(); }
+                if (stats) ++pauses;
+                if (++spins >= 2048) { spins = 0; ++yields; sched_yield(); }
             }
         }
+        if (stats) note_excl_lock(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - begin).count()), pauses, yields, won_at_once);
     }
 }
 // ── Register allocator ──────────────────────────────────────────────────

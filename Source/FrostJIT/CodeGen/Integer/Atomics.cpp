@@ -127,8 +127,18 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         emit_byte(0x83); emit_modrm_disp(7, CPU_REG, kTagSize); emit_byte(w);        // cmp dword [tag_size], w
         fail.push_back(emit_jcc_rel32_placeholder(5));
         bucket_address();
-        take_lock(true);
+        // A version that already differs fails without taking the bucket. On a
+        // contended word most stores fail, and each failure used to pay a full
+        // lock cycle (two locked instructions plus the release) for a store that
+        // could not land. This read is shared and invalidates nothing.
         emit_load(RDX, R9, 0);
+        emit_alu_imm(RDX, 4, -2);
+        emit_byte(rex(true, false, false, false)); emit_byte(0x3B);                  // cmp rdx, [excl_ver]
+        emit_modrm_disp(RDX, CPU_REG, kVersion);
+        std::vector<size_t> fail_before_lock;
+        fail_before_lock.push_back(emit_jcc_rel32_placeholder(5));
+        take_lock(true);
+        emit_load(RDX, R9, 0);                                                       // and check again under it
         emit_alu_imm(RDX, 4, -2);
         emit_byte(rex(true, false, false, false)); emit_byte(0x3B);                  // cmp rdx, [excl_ver]
         emit_modrm_disp(RDX, CPU_REG, kVersion);
@@ -154,6 +164,7 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         unlock_keep();
         const size_t fail_at = code_buf_used_;
         for (size_t f : fail) patch_jcc_rel32(f, static_cast<int32_t>(fail_at - (f + 6)));
+        for (size_t f : fail_before_lock) patch_jcc_rel32(f, static_cast<int32_t>(fail_at - (f + 6)));
         mov_byte_cpu(kTagValid, 0);
         emit_mov_imm32_zext(RDX, 1);
         patch_jmp_rel32(done, static_cast<int32_t>(code_buf_used_ - (done + 5)));
