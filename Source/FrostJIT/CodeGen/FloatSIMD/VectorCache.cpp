@@ -1,4 +1,6 @@
 // VectorCache.cpp — XMM vector register cache.
+#include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <algorithm>
 #include <vector>
@@ -22,6 +24,19 @@ namespace arm64emu {
 // (If a whitelisted GPR op does fall through to emit_call_interp, the
 // guard inside emit_call_interp writes back + reloads the pinned XMM
 // regs around the host call, so the cache stays correct.)
+// BIFROST_PROF: which operations make a block a vector-cache boundary. One line
+// per operation, so the answer is short and needs no per-block IR dump.
+static void note_vec_boundary(IROp op) {
+    static const bool prof = dbg().cpu_profile;
+    if (!prof) return;
+    static std::atomic<uint64_t> count[512] = {};
+    const unsigned k = static_cast<unsigned>(op) & 511u;
+    const uint64_t n = count[k].fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n % 2000 == 0)
+        fprintf(stderr, "[bifrost-emu] vec cache boundary: op %u x%llu\n",
+                k, static_cast<unsigned long long>(n));
+}
+
 static bool vec_cache_compatible_op(IROp op) {
     switch (op) {
         case IROp::SIMD_FP_FMA:
@@ -33,7 +48,8 @@ static bool vec_cache_compatible_op(IROp op) {
         case IROp::SIMD_ORRIMM:   // dest read-modify-write — cached fast path
         case IROp::SIMD_ST16:     // 16-byte guest store — cached fast path
         case IROp::SIMD_LD16:     // 16-byte guest load — cached fast path
-        case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::IMM: case IROp::MOV:
+        case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::MEMORY_BARRIER:
+        case IROp::IMM: case IROp::MOV:
         case IROp::LOAD_REG: case IROp::STORE_REG:
         case IROp::LOAD_MEM: case IROp::STORE_MEM:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
@@ -159,7 +175,10 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         // and FP control/status; they neither access guest memory nor change
         // control flow. Other helpers retain the unknown-effects boundary.
         if (kind != NativeSimdKind::Select && kind != NativeSimdKind::RoundFp &&
-            kind != NativeSimdKind::VariableShift) return false;
+            kind != NativeSimdKind::VariableShift) {
+            note_vec_boundary(inst.op);
+            return false;
+        }
         read((word >> 5) & 31);
         if (kind != NativeSimdKind::RoundFp) read((word >> 16) & 31);
         if (kind == NativeSimdKind::Select) read(word & 31);
@@ -219,6 +238,7 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         case IROp::FMOV_G2F:
             write(inst.dest); break;
         default:
+            note_vec_boundary(inst.op);
             return false;
     }
     // Scalar cold steps currently rejoin inline after the commit. Keep their
@@ -537,7 +557,8 @@ static bool fp_cache_compatible_op(IROp op) {
         // Calls with the writeback+reload guard:
         case IROp::BL_CALL: case IROp::BLR_CALL:
         // GPR-only ops (mirrors vec_cache_compatible_op's integer whitelist):
-        case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::IMM: case IROp::MOV:
+        case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::MEMORY_BARRIER:
+        case IROp::IMM: case IROp::MOV:
         case IROp::LOAD_MEM: case IROp::STORE_MEM:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
         case IROp::AND: case IROp::OR: case IROp::XOR:

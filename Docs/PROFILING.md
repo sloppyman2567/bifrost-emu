@@ -220,3 +220,7 @@ by method rather than by fixed address ranges.
 to `/tmp/bifrost-block-<pc>.bin` when it is published, and `BIFROST_CODE_DUMP=large` writes every block of
 4 KiB or more, up to forty files. Disassemble one with `objdump -D -b binary -m i386:x86-64 FILE`. This needs
 no root and no ptrace, unlike reading the block back out of `/proc/<pid>/mem`.
+
+**Vector-cache boundaries (`BIFROST_PROF`).** With `BIFROST_PROF` set, each IR operation that
+ends a block's vector cache prints `vec cache boundary: op <n> x<count>` every 2000 occurrences,
+so a workload names the operations that cost the cache. The number is the `IROp` ordinal.
