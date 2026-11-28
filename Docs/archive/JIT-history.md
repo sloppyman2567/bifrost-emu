@@ -4115,3 +4115,28 @@ blocks that chain do reference it (52 references in the game's hot block). The v
 already allocates slots by next use with dirty tracking (`VectorCache.cpp`), so the game's
 `movups` are boundary synchronisation, not a missing lazy path. `BIFROST_LEAN_SSA` on CoreMark
 is inside noise: 20,371 and 20,392 without it, 20,555 and 20,115 with it.
+
+### The per-operation split, game against CoreMark
+
+`BIFROST_PROF=1 BIFROST_STATS_PERIOD=5`. The report prints to stderr, which under Asgard is the
+app's logd socket; `asgard logs` truncates it, but the full session is
+`$XDG_DATA_HOME/bifrost/android/<pkg>/managed/last-run.log`, and that is where these lines come
+from.
+
+| body time by operation | CoreMark | Solar Smash |
+|---|---|---|
+| guest state moves | 22.3% | 30.4–31.7% |
+| memory (with guards) | 26.0% | 31.2–31.7% |
+| integer ALU | 22.0% | 19.3–22.0% |
+| flag setting | 11.3% | 1.4–1.5% |
+| branches | 17.4% | 7.5–7.9% |
+| FP and SIMD | 0% | 6.1–9.0% |
+| helper calls | 0% | 0.2% |
+| in code with spills or reloads | **0.9%** | **15.2%** |
+
+Sections: CoreMark entry 10.4% / body 84.6% / exit 3.5%; Solar Smash entry 18.1% / body 64.0% /
+exit 9.6% / shared stubs 6.3%, over 2,963 samples on 149 threads (65 lost).
+
+So the allocator is not under pressure in CoreMark (0.9%) and is in the game (15.2%), and block
+entry costs 18.1% in the game against 10.4% in CoreMark. Any claim that spills do not matter,
+made from CoreMark, is wrong for the game.
