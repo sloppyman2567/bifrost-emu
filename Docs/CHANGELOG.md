@@ -43,7 +43,9 @@ Windows and games:
 - Geometry Dash Lite and Family Island keep the shape they opened at and scale when you resize the window.
 - A game that rotates now turns inside its window instead of resizing it off the screen. `asgard config APP rotation reshape` brings the old behaviour back.
 - SpongeBob: Krusty Cook-Off gets past the age question with an adult age.
-- Melon Sandbox is playable (slow to load), and Hungry Shark World connects to Play Games. 18 of 21 games are playable ([list](COMPATIBILITY.md)).
+- Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) and Solar Smash (2.7.5)
+  are playable at about 30 and 60 FPS; Solar Smash's frame times are erratic, and maximising it while pressing Play can freeze it.
+  20 of 23 games are playable ([list](COMPATIBILITY.md)).
 - The stats overlay has a new look, modelled on MangoHud.
 
 Fixed:
@@ -52,6 +54,10 @@ Fixed:
 - A game's Google sign-in window overwrote the size saved for the game.
 - A loop left through `cbz`, `cbnz`, `tbz` or `tbnz` could pass on wrong condition flags.
 - `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.
+- Sparse host tables no longer take transparent huge pages when the system is set to `always`. The JIT's fault-recovery table
+  could keep hundreds of megabytes, sometimes gigabytes, resident for a few thousand used chunks. In the two games measured,
+  peak memory fell by 2.5 to 4.5 GB. If you changed the system to `madvise` as a workaround, you can set it back. On a host
+  that runs `always`, this is worth taking even if you only play one game.
 
 Other changes:
 
