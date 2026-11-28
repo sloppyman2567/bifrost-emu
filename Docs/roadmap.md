@@ -101,8 +101,13 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.
 - Lower memory use.
-- Solar Smash sometimes quits with `terminate called without an active exception`, usually a few seconds after its ad
-  SDK starts. It doesn't happen every time, and the saved core dumps are truncated, so there is no stack for it yet.
+- Solar Smash quits in one of two ways that look alike and are both rare and timing-dependent: `terminate called
+  without an active exception` a few seconds after its ad SDK starts (7 of 66 recorded sessions), and ART's
+  `Runtime aborting` after the ad's video decoder fails to allocate a buffer (1 of those sessions). The saved cores
+  are truncated, so neither has a usable stack yet. The emulator now writes the host stack of any abort to
+  `/tmp/bifrost-abort-<pid>.log`, which is where to start when one is caught.
+- The ART abort's own trace names a binder pool thread that read `BR_TRANSACTION_COMPLETE` where its loop does not
+  accept it; our binder driver is the likely source of that stray command, and nothing in the media layer is involved.
 
 ### Input
 

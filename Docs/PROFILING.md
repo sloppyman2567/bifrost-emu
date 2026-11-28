@@ -157,6 +157,7 @@ BIFROST_FAULT_TRACE=1 ./bifrost-emu app.elf
 BIFROST_BLOCK_TRACE=0x400000-0x401000 ./bifrost-emu app.elf
 BIFROST_FWD_RANGES=0x400000-0x480000,0x500000-0x500100 ./bifrost-emu app.elf
 BIFROST_JIT_DISPATCH_STATS=1 ./bifrost-emu app.elf
+BIFROST_EXCL_STATS=1 ./bifrost-emu app.elf
 BIFROST_FRAME_TRACE=1 ./bifrost-emu app.elf
 ```
 
@@ -186,6 +187,20 @@ BIFROST_FRAME_TRACE=1 ./bifrost-emu app.elf
   set. Use it to tell cache churn from real indirect traffic; a wipe count that
   climbs with no indirect work in between means retirement is invalidating too
   broadly.
+- `BIFROST_EXCL_STATS=1` counts the contended path of the exclusive-monitor
+  bucket lock (`jit_excl_lock_slow`), where guest LL/SC sequences wait. Guest
+  words hash to a bucket, so several threads using one counter (a Unity job
+  system does) queue on the same word: the line reports contended
+  acquisitions for how long, the share that won the lock at once, yields and
+  pauses per acquisition, and the thread-time waited as a share of process
+  CPU time (over 100% means several threads were queued at once). It prints at
+  most once a second, from the lock itself, so a long wait climbs the count.
+- `BIFROST_EXCL_LOG`, together with `BIFROST_EXCL_STATS`, writes those lines to that file instead of relying on stderr
+  (default `/tmp/bifrost-excl-<pid>.log`). An Android app's stderr is a logd socket, so a trace printed there is lost.
+- `BIFROST_ABORT_LOG` names the file the emulator writes the host stack of an abort to (default
+  `/tmp/bifrost-abort-<pid>.log`). Both `std::terminate` and a plain `abort()` (a failed `assert`, a library giving
+  up) are recorded, and then the process dies as it would have. Cores from `systemd-coredump` arrive truncated and
+  cannot be symbolized, so this file is how an intermittent abort gets a stack.
 - `BIFROST_STRUCT_SHAPES=1` counts the descriptor shapes that reach
   `native_structure`, printing a census to stderr every 200k calls and at exit:
   count, structure, single, replicate, whether a lane is named, Q, element size

@@ -38,9 +38,33 @@
 #include "System/Core/DebugFlags.hpp"
 #include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <csignal>
+#include <exception>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <cstdio>
 #include <ucontext.h>
+
+namespace {
+// A host abort says why on stderr ("Assertion ... failed"), which an Android
+// app's logd socket swallows, and the core is usually truncated. Keep the host
+// stack in a file: BIFROST_ABORT_LOG, default /tmp/bifrost-abort-<pid>.log.
+int g_abort_log_fd = -1;
+void report_host_abort(int) {
+    static const char heading[] = "[bifrost-emu] host abort (SIGABRT); host stack:\n";
+    if (g_abort_log_fd >= 0) {
+        (void)!::write(g_abort_log_fd, heading, sizeof(heading) - 1);
+        void* frames[48];
+        const int count = backtrace(frames, 48);
+        backtrace_symbols_fd(frames, count, g_abort_log_fd);
+        (void)!::write(g_abort_log_fd, "-- end --\n", 10);
+    }
+    ::signal(SIGABRT, SIG_DFL);
+    ::raise(SIGABRT);
+}
+}  // namespace
 namespace arm64emu {
 // Static instance pointer for the host signal handler. Only one Emulator
 // can be "active" for host signal forwarding at a time — bifrost-emu runs
@@ -1021,6 +1045,39 @@ void Emulator::install_host_signal_handlers() {
     // Pre-map the sigreturn trampoline so the first signal delivery
     // doesn't pay a map_range cost on the hot path. Idempotent.
     map_sigreturn_trampoline(mem_);
+    // std::terminate is host C++ misuse — a joinable std::thread destroyed, or
+    // a noexcept function throwing — never a guest fault, and the abort only
+    // says "terminate called without an active exception" while the core is
+    // often truncated. Print the host stack that got there.
+    std::set_terminate([] {
+        static const char heading[] =
+            "[bifrost-emu] std::terminate: host C++ error, not a guest fault; host stack:\n";
+        void* frames[48];
+        const int count = backtrace(frames, 48);
+        (void)!::write(2, heading, sizeof(heading) - 1);
+        backtrace_symbols_fd(frames, count, 2);
+        if (g_abort_log_fd >= 0) {  // an app's stderr is a logd socket: keep a copy
+            (void)!::write(g_abort_log_fd, heading, sizeof(heading) - 1);
+            backtrace_symbols_fd(frames, count, g_abort_log_fd);
+        }
+        std::abort();
+    });
+    // The same for a plain abort(): a failed assert or a library giving up.
+    char abort_path[96];
+    const char* configured = ::getenv("BIFROST_ABORT_LOG");
+    if (!configured || !*configured) {
+        snprintf(abort_path, sizeof(abort_path), "/tmp/bifrost-abort-%d.log", static_cast<int>(::getpid()));
+        configured = abort_path;
+    }
+    g_abort_log_fd = ::open(configured, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (g_abort_log_fd >= 0) {
+        struct sigaction ab;
+        memset(&ab, 0, sizeof(ab));
+        ab.sa_handler = &report_host_abort;
+        ab.sa_flags = SA_RESETHAND;  // one report, then the default action
+        sigfillset(&ab.sa_mask);
+        ::sigaction(SIGABRT, &ab, nullptr);
+    }
 }
 bool Emulator::drain_host_signals(CPU& cpu) {
     // Lock-free MPMC dequeue. Each pop() atomically claims a distinct slot
