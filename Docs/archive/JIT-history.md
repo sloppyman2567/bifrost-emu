@@ -4059,3 +4059,59 @@ register/memory verification run with `BIFROST_NO_DIRECT_CALL=1` so the helper
 wrapper is exercised even in a single-threaded process. The gate runs that mode for differential checks and separately runs the
 original three-thread workload against its arithmetic/NZCV oracle. Concurrent
 replay is suspended rather than restoring shared memory underneath workers.
+
+## 2026-11-28 — IBS on Solar Smash, and what the hot block contains
+
+First profile with AMD IBS (`perf record -a -e ibs_op/cnt_ctl=0/ -c 100000`) instead of the
+in-process 100 Hz sampler, so the reported instruction is the one that retired and JIT code
+is not skipped as "unknown". `perf_event_paranoid` was -1 and `kernel.yama.ptrace_scope` 1
+for these runs. Blocks were resolved by joining samples to `/tmp/perf-<pid>.map`
+(`BIFROST_PERF_MAP=1`, written by `CodeCache.cpp`) with a script in `/tmp`; perf itself
+does not read that map.
+
+Run: 45 s of gameplay, pid 702913, 85,265 samples.
+
+| where | share of the process |
+|---|---|
+| JIT blocks we generate | 49.4% |
+| `[unknown]` (thunked host libs) | 15.5% |
+| bifrost-emu (C++) | 10.6% |
+| kernel | 10.5% |
+
+Named host symbols: `FrostJIT::run_block` 2.07%, `Memory::mremap_dontunmap` 1.17%,
+`translate_block` 0.64%, `lock_table_shared` 0.57%, `optimize_ir` 0.48%, `bind_ibl` 0.32%.
+About 2% is compilation, not execution.
+
+The guest side is flat: no block above 0.70%. The tightest cluster is three blocks 0xE0 apart
+(`0x70086744ec`, `0x700867454c`, `0x70086745cc`) at 1.71% of the process together.
+
+BIFROST_CODE_DUMP was added for this (perf cannot read the code back: `/proc/<pid>/mem` needs
+root or ptrace). A 90 s run with `BIFROST_CODE_DUMP=large` wrote 844 blocks. 94 blocks of 200
+instructions or more: the share of instructions that touch the CPU struct is 6% at the low end,
+13% at the median, 41% at the top.
+
+The block of 9,113 bytes — the size IBS ranked hottest, 2,404 host instructions — is 576
+`movups` of guest vector registers to and from the CPU struct: **24% of the whole block**.
+Integer guest-register traffic is 81 instructions, helper calls 26, own-stack references 52.
+The reloads come in bursts: eleven `movups 0x1xx(%rbx),%xmmN` in a row at block entry, and
+vectors that were never modified are written back too.
+
+So the fat is vector register materialisation at block boundaries, not integer spilling. The
+guest pc is not stable across runs (the guest library base is randomised), so blocks are
+identified by size and by the size match against a profiled run.
+
+### CoreMark on the same day
+
+`Tests/Unit/coremark.elf`, recorded the same way (IBS period 20000 over one full run):
+20,123 iterations/s, 98.3% of 506,027 samples inside JIT blocks, and 87% of the run in three
+guest pages (`0x401000` 37.5%, `0x402000` 31.4%, `0x400000` 18.4%). The hottest block
+(`0x401f84`, 8.15%) is 378 bytes and 92 host instructions: 31 of them (34%) touch the CPU
+struct, 2 are helper calls, none are float. Its prologue is nine instructions (six `push`,
+`mov %rsp,%rbp`, `sub $0x8000,%rsp`) and the block never references that frame.
+
+Two claims were checked against the emitter before acting on them, and both were wrong. The
+`0x8000` frame is the chain-skip arena (`X86Emitter.cpp`, allocator comment), not waste, and
+blocks that chain do reference it (52 references in the game's hot block). The vector cache
+already allocates slots by next use with dirty tracking (`VectorCache.cpp`), so the game's
+`movups` are boundary synchronisation, not a missing lazy path. `BIFROST_LEAN_SSA` on CoreMark
+is inside noise: 20,371 and 20,392 without it, 20,555 and 20,115 with it.
