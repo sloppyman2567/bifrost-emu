@@ -17,6 +17,9 @@
 #include <map>
 #include <string>
 #include <vector>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #if defined(BIFROST_USE_SDL3)
 #include <SDL3/SDL.h>
 #include <sys/mman.h>
@@ -256,6 +259,29 @@ inline uint32_t premultiply(uint32_t p) {
   return (a << 24) | (channel((p >> 16) & 255) << 16) | (channel((p >> 8) & 255) << 8) |
          channel(p & 255);
 }
+// Rows to a premultiplied destination. A window is nearly always opaque, and
+// premultiply() is the identity then, so four pixels are tested at once and
+// copied whole; the per-pixel path only runs for a block with real alpha. The
+// result is identical either way.
+inline void premultiply_rows(uint32_t *out, const uint32_t *in, size_t n) {
+#if defined(__SSE2__)
+  const __m128i alpha = _mm_set1_epi32(static_cast<int>(0xFF000000u));
+  size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in + i));
+    const __m128i opaque = _mm_cmpeq_epi32(_mm_and_si128(x, alpha), alpha);
+    if (_mm_movemask_epi8(opaque) == 0xFFFF) {
+      _mm_storeu_si128(reinterpret_cast<__m128i *>(out + i), x);
+    } else {
+      out[i] = premultiply(in[i]); out[i + 1] = premultiply(in[i + 1]);
+      out[i + 2] = premultiply(in[i + 2]); out[i + 3] = premultiply(in[i + 3]);
+    }
+  }
+  for (; i < n; ++i) out[i] = premultiply(in[i]);
+#else
+  for (size_t i = 0; i < n; ++i) out[i] = premultiply(in[i]);
+#endif
+}
 class PixelLayer {
 public:
   virtual ~PixelLayer() = default;
@@ -355,7 +381,7 @@ public:
         if (!buffer.busy) { release(buffer); if (!allocate(buffer, w, h)) return -ENOMEM; target = &buffer; break; }
     if (!target) return -EAGAIN;  // both buffers are still on screen; redraw next frame
     auto *out = static_cast<uint32_t *>(target->data);
-    for (size_t i = 0, n = size_t(w) * h; i < n; ++i) out[i] = premultiply(argb[i]);
+    premultiply_rows(out, argb, size_t(w) * h);
     target->busy = true;
     geometry(x, y, w, h);
     wl_surface_attach(surface_, target->buffer, 0, 0);

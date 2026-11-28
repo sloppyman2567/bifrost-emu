@@ -229,9 +229,14 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                     }
                     uint64_t handle = manager.surface_handle(record[0]);
                     if (!handle) { ret_host(-ENODEV); return 0; }
-                    std::vector<uint32_t> pixels(static_cast<size_t>(w * h));
-                    emu.mem().read(record[5], pixels.data(), pixels.size() * 4);
-                    ret_host(manager.present_pixels(handle, record[1], record[2], w, h, pixels.data()));
+                    // The rows are the guest's own memory: hand the present path the
+                    // host address of that range instead of copying it out first.
+                    const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+                    const uint8_t *rows = emu.mem().guest_to_host_ptr(
+                            static_cast<uint64_t>(record[5]), Memory::GUEST_PROT_READ, bytes);
+                    if (!rows) { ret_host(-EFAULT); return 0; }
+                    ret_host(manager.present_pixels(handle, record[1], record[2], w, h,
+                                                    reinterpret_cast<const uint32_t *>(rows)));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 17) { // Real window's corresponding host reference, when attached.
