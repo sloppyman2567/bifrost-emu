@@ -186,6 +186,11 @@ BIFROST_FRAME_TRACE=1 ./bifrost-emu app.elf
   set. Use it to tell cache churn from real indirect traffic; a wipe count that
   climbs with no indirect work in between means retirement is invalidating too
   broadly.
+- `BIFROST_STRUCT_SHAPES=1` counts the descriptor shapes that reach
+  `native_structure`, printing a census to stderr every 200k calls and at exit:
+  count, structure, single, replicate, whether a lane is named, Q, element size
+  and the call total. The emitter handles the common shapes in the block, so
+  what is left here is what is still worth emitting.
 - `BIFROST_FRAME_TRACE=1` prints one line per presented frame with the wall
   clock and the frame time, then a summary every 100 frames: rate, mean, max and
   the share of frames over 33, 50 and 100 ms. It sits in the desktop library's

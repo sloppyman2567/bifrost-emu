@@ -152,6 +152,7 @@ struct DebugFlags {
     // real Linux never stops a spinning program, so it is off by default.
     bool hang_watchdog = false;
     bool jit_dispatch_stats = false; // BIFROST_JIT_DISPATCH_STATS — TLS cache telemetry
+    bool struct_shapes = false;  // BIFROST_STRUCT_SHAPES — which descriptor shapes reach native_structure
     bool no_code_page_filter = false; // BIFROST_NO_CODE_PAGE_FILTER — invalidation A/B control
     bool jit_perf_map = false; // BIFROST_PERF_MAP — /tmp/perf-<pid>.map guest block names
     // ── crash / decode diagnostics ───────────────────────────────────
@@ -404,6 +405,7 @@ struct DebugFlags {
         f.no_code_page_filter = env("BIFROST_NO_CODE_PAGE_FILTER");
         f.jit_perf_map = env("BIFROST_PERF_MAP");
         f.jit_dispatch_stats = env("BIFROST_JIT_DISPATCH_STATS");
+        f.struct_shapes = env("BIFROST_STRUCT_SHAPES");
         f.crash_dump = all || env("BIFROST_CRASH_DUMP");
         f.dbg_guard  = all || env("BIFROST_DBG_GUARD");
         f.trace_crash = all || env("BIFROST_TRACE_CRASH");

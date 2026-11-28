@@ -2,6 +2,17 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## What still reaches `native_structure` (2026-11-28)
+
+Workload: Solar Smash, 110 s, with `BIFROST_STRUCT_SHAPES`. 591.8M calls to the structure helper. One shape is 97.8% of them: single structure,
+one register, lane 1, 32-bit element, 128-bit arrangement — `ld1 {v0.s}[1]` and its store twin — at 578.6M calls. Then `4h` lane 1 (Q=0) 6.13M,
+`2s` lane 1 (Q=0) 5.15M, `1d` lane 1 (Q=1) 1.44M, `ld4r` with four registers 184k, and under 150k for every lane-0, 8-bit and 16-bit shape
+together.
+
+Each of those calls ends its block, flushes every vector register and goes back through the dispatcher, so the helper's own work is the smaller
+half of the cost. The emitter's LD2-LD4/ST2-ST4 path and the guarded `ld1r` path do not cover these; a single-structure lane access needs one
+element inserted into (or extracted from) the named lane and the rest of the register left alone.
+
 ## Retirement stopped wiping every thread's dispatch cache (2026-11-28)
 
 Workload: Solar Smash on the repo build, two runs of the same scene (85 s and 80 s). With `BIFROST_JIT_DISPATCH_STATS` the dispatch cache
