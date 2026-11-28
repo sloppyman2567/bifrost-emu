@@ -215,3 +215,8 @@ Ranges are guest pcs, `[lo, hi)`. They are only stable when the code's load
 address is: Android's ART relocates its boot image on every run, even with
 `BIFROST_NO_ASLR=1`. To compare two modes, diff their fault and block traces
 by method rather than by fixed address ranges.
+
+**Generated code (`BIFROST_CODE_DUMP`).** `BIFROST_CODE_DUMP=0x<guest pc>` writes that block's machine code
+to `/tmp/bifrost-block-<pc>.bin` when it is published, and `BIFROST_CODE_DUMP=large` writes every block of
+4 KiB or more, up to forty files. Disassemble one with `objdump -D -b binary -m i386:x86-64 FILE`. This needs
+no root and no ptrace, unlike reading the block back out of `/proc/<pid>/mem`.

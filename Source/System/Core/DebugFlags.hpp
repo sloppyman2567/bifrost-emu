@@ -156,6 +156,11 @@ struct DebugFlags {
     bool struct_shapes = false;  // BIFROST_STRUCT_SHAPES — which descriptor shapes reach native_structure
     bool no_code_page_filter = false; // BIFROST_NO_CODE_PAGE_FILTER — invalidation A/B control
     bool jit_perf_map = false; // BIFROST_PERF_MAP — /tmp/perf-<pid>.map guest block names
+    // BIFROST_CODE_DUMP — write generated code to /tmp/bifrost-block-<pc>.bin:
+    // a guest pc, or "large" for every block of 4 KiB or more (40 files, then stop).
+    bool code_dump = false;
+    bool code_dump_large = false;
+    uint64_t code_dump_pc = 0;
     // ── crash / decode diagnostics ───────────────────────────────────
     bool crash_dump = false;  // BIFROST_CRASH_DUMP  — detailed crash report
     bool dbg_guard  = false;  // BIFROST_DBG_GUARD   — decode-error backtraces
@@ -405,6 +410,11 @@ struct DebugFlags {
         f.hang_watchdog = env("BIFROST_HANG_WATCHDOG");
         f.no_code_page_filter = env("BIFROST_NO_CODE_PAGE_FILTER");
         f.jit_perf_map = env("BIFROST_PERF_MAP");
+        if (const char* dump = std::getenv("BIFROST_CODE_DUMP"); dump && *dump) {
+            f.code_dump = true;
+            if (std::strcmp(dump, "large") == 0) f.code_dump_large = true;
+            else f.code_dump_pc = std::strtoull(dump, nullptr, 0);
+        }
         f.jit_dispatch_stats = env("BIFROST_JIT_DISPATCH_STATS");
         f.excl_stats = all || env("BIFROST_EXCL_STATS");
         f.struct_shapes = env("BIFROST_STRUCT_SHAPES");
