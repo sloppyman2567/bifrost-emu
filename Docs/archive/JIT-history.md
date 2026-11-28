@@ -2,6 +2,23 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A native lane ld1/st1 path that read `cpu.v` was wrong (2026-11-28)
+
+Attempted: emit single-structure lane accesses (`ld1 {v0.s}[1]`, 97.8% of the structure helper's calls) in-block as
+`SIMD_STRUCT_MEM`, one element inserted with `movd`/`movq` + `pslldq` + `por` and extracted with `psrldq` + `movd`, leaving the
+rest of the register to a raw `cpu.v` read-modify-write. `jit_neon_struct` grew lane value cases first (1731 checks, QEMU as the
+reference), which caught it.
+
+Result: every lane *load* broke and every lane *store* was correct. The element landed in the right lane, but the lanes the op
+did not touch came back zeroed or as unrelated data, and for the 8-byte form the low dword differed between runs
+(`69 2e 37 7e` vs `69 2e 7f 7e` for the same case), i.e. uninitialised data rather than a stale architectural value. A full
+`vec_cache_writeback_all()` before the read did not change it, so the problem is not the dirty-tracking of one vreg: reading
+`cpu.v` and rewriting it is not how a cached block exposes a guest vector. The destination has to be the XMM slot the allocator
+holds (`vec_prepare_operands`), with the result left in that slot and marked dirty, and the scratch XMM choices must then avoid
+whatever slot it hands out.
+
+The code was reverted; the lane cases and the shape census stayed.
+
 ## What still reaches `native_structure` (2026-11-28)
 
 Workload: Solar Smash, 110 s, with `BIFROST_STRUCT_SHAPES`. 591.8M calls to the structure helper. One shape is 97.8% of them: single structure,

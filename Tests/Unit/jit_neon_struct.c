@@ -334,6 +334,44 @@ static void ld1_cases(void) {
     ST1_CHECK("st1 {v0.2s, v1.2s},", 2, 4, 0);
 }
 
+// ---- one element of one register ------------------------------------------------------------------
+// ld1 {v0.s}[1] installs the element in the named lane and leaves the rest of the register alone; st1 is
+// the reverse. Both are encoded by the assembler, so QEMU is the reference for the lane numbering.
+#define LANE_CHECK(text, size, lane, is_load)                                                        \
+    do {                                                                                             \
+        uint8_t mem[16] __attribute__((aligned(16))), reg[16] __attribute__((aligned(16)));            \
+        for (int i = 0; i < 16; i++) { mem[i] = (uint8_t)(i * 23 + 9); reg[i] = (uint8_t)(i * 7 + 0x40); } \
+        if (is_load) {                                                                                \
+            __asm__ volatile("ldr q0, [%[r]]\n" text " [%[m]]\n str q0, [%[r]]\n"                  \
+                             : : [r] "r"(reg), [m] "r"(mem) : "memory", "v0");                         \
+            int ok = 1;                                                                               \
+            for (int i = 0; i < 16; i++) {                                                            \
+                if (i / (size) == (lane)) { if (reg[i] != mem[i % (size)]) ok = 0; }                   \
+                else if (reg[i] != (uint8_t)(i * 7 + 0x40)) ok = 0;                                   \
+            }                                                                                         \
+            if (!ok) { printf("  reg:"); for (int i = 0; i < 16; i++) printf(" %02x", reg[i]); printf("\n  mem:"); for (int i = 0; i < 16; i++) printf(" %02x", mem[i]); printf("\n"); }                                                                                        \
+            CHECK(ok, "ld1 lane %s: wrong", text);                                                    \
+        } else {                                                                                      \
+            __asm__ volatile("ldr q0, [%[r]]\n" text " [%[m]]\n str q0, [%[r]]\n"                  \
+                             : : [r] "r"(reg), [m] "r"(mem) : "memory", "v0");                 \
+            int ok = !memcmp(reg, (const uint8_t[16]){0}, 0);                                          \
+            for (int i = 0; i < (size); i++) if (mem[i] != reg[(lane) * (size) + i]) ok = 0;            \
+            for (int i = (size); i < 16; i++) if (mem[i] != (uint8_t)(i * 23 + 9)) ok = 0;              \
+            for (int i = 0; i < 16; i++) if (reg[i] != (uint8_t)(i * 7 + 0x40)) ok = 0;                 \
+            CHECK(ok, "st1 lane %s: wrong", text);                                                    \
+        }                                                                                             \
+    } while (0)
+static void lane_cases(void) {
+    LANE_CHECK("ld1 {v0.s}[0],", 4, 0, 1);
+    LANE_CHECK("ld1 {v0.s}[1],", 4, 1, 1);
+    LANE_CHECK("ld1 {v0.s}[3],", 4, 3, 1);
+    LANE_CHECK("ld1 {v0.d}[1],", 8, 1, 1);
+    LANE_CHECK("st1 {v0.s}[1],", 4, 1, 0);
+    LANE_CHECK("st1 {v0.s}[2],", 4, 2, 0);
+    LANE_CHECK("st1 {v0.d}[0],", 8, 0, 0);
+    LANE_CHECK("st1 {v0.d}[1],", 8, 1, 0);
+}
+
 int main(int argc, char **argv) {
     // "no-fault": skip the section that faults on purpose, which BIFROST_JIT_VERIFY replay cannot follow.
     const int faults = !(argc > 1 && !strcmp(argv[1], "no-fault"));
@@ -362,6 +400,7 @@ int main(int argc, char **argv) {
     pressure_case();
     x30_cases();
     ld1_cases();
+    lane_cases();
     if (fails) { printf("jit_neon_struct: FAILED (%d of %d)\n", fails, checks); return 1; }
     printf("jit_neon_struct: ALL PASS (%d checks)\n", checks);
     return 0;
