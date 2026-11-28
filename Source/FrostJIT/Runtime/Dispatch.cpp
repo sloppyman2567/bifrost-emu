@@ -323,7 +323,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, Emulator& emu) {
                 wit->second.interp_only = true;
                 wit->second.interp_only_count = wit->second.instr_count;
                 wit->second.fn = nullptr;
-                invalidate_dispatch_cache();
+                invalidate_dispatch_cache(4);
                 wit->second.chained = false;
                 wit->second.taken_chained = false;
             }

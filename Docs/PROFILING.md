@@ -156,6 +156,8 @@ threads do not interleave.
 BIFROST_FAULT_TRACE=1 ./bifrost-emu app.elf
 BIFROST_BLOCK_TRACE=0x400000-0x401000 ./bifrost-emu app.elf
 BIFROST_FWD_RANGES=0x400000-0x480000,0x500000-0x500100 ./bifrost-emu app.elf
+BIFROST_JIT_DISPATCH_STATS=1 ./bifrost-emu app.elf
+BIFROST_FRAME_TRACE=1 ./bifrost-emu app.elf
 ```
 
 - `BIFROST_FAULT_TRACE` prints one `[fault]` line per delivered
@@ -178,6 +180,16 @@ BIFROST_FWD_RANGES=0x400000-0x480000,0x500000-0x500100 ./bifrost-emu app.elf
   Self-loop iterations re-enter past the prologue and are not logged.
 - `BIFROST_FWD_RANGES=lo-hi[,...]` restricts FWD to blocks starting in those
   ranges.
+- `BIFROST_JIT_DISPATCH_STATS=1` adds a per-thread dispatch-cache line to the
+  stats report: indirect probes, misses by how full the probe's set looked,
+  generation and owner wipes, the per-call-site generation bumps and the largest
+  set. Use it to tell cache churn from real indirect traffic; a wipe count that
+  climbs with no indirect work in between means retirement is invalidating too
+  broadly.
+- `BIFROST_FRAME_TRACE=1` prints one line per presented frame with the wall
+  clock and the frame time, then a summary every 100 frames: rate, mean, max and
+  the share of frames over 33, 50 and 100 ms. It sits in the desktop library's
+  present path, so it only prints for a guest that presents there.
 
 Ranges are guest pcs, `[lo, hi)`. They are only stable when the code's load
 address is: Android's ART relocates its boot image on every run, even with

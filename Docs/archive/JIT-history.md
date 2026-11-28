@@ -2,6 +2,27 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Retirement stopped wiping every thread's dispatch cache (2026-11-28)
+
+Workload: Solar Smash on the repo build, two runs of the same scene (85 s and 80 s). With `BIFROST_JIT_DISPATCH_STATS` the dispatch cache
+showed 46,128 retirements bumping the global generation in 85 s (`bumps=46128,0,1,0,0`, about 576 a second). Seven threads dispatch, so the
+generation moved under nearly every probe: 318,458 wipes in 85 s, 67.5M table probes, and 89% of the misses found an empty set.
+
+Retirement now publishes each victim's pc on a lock-free ring (`note_retired_pc`) and erases the retiring thread's own IBL entry.
+`invalidate_dispatch_cache(0)` advances `g_jit_preempt_epoch` only, so it no longer changes `cache_generation_`; the other threads drain the
+ring in `sync_dispatch_cache` and erase just those pcs (`ibl_erase`). Reasons 1 and up (replacement, mode changes) still bump the generation
+and still drop every cache.
+
+After, same scene, 80 s: `wipes_gen=1`, 4,519,990 table probes (was 67.5M, -93%), 1,673,871 empty-set misses (was 60.7M, -97%), and the share
+of wall time in slow dispatches fell from 42% to 3.7%. `run_tests.sh --unit --filter jit --strict` passed 57/57, including
+`jit_mt_publication` and `jit_cache_invalidation`.
+
+`Tests/Unit/jit_neon_struct.c` gained LD1/ST1 value coverage (24 shapes, 1723 checks in all), and the same ELF is run under `qemu-aarch64` as
+the reference. Three rounds of failures were needed to land it and every one was a bug in the test's model — a store reads register j's lane l
+at `j*16 + l*e`, the inverse of a load's packed-memory layout; a store writes only the span; registers past the count must not be compared —
+while QEMU, the JIT and the interpreter agreed on each run. QEMU clears the upper half of a 64-bit destination, which is what
+`native_structure` does.
+
 ## Solar Smash: a Unity game's profile, and what a Carry region would be worth (2026-11-28)
 
 Question: on a real game, is the register traffic across block edges worth a Carry region, and what else is in the profile? Workload: the installed

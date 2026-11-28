@@ -168,12 +168,17 @@ void FrostJIT::emit_guest_stat(uint32_t instructions) {
 }
 
 void FrostJIT::flush_stat_tls(CPU* cpu) {
-    const uint64_t live_instr = cpu ? cpu->jit_stat_instr_total() : 0;
-    const uint64_t live_blocks = cpu ? cpu->jit_stat_blocks_total() : 0;
-    if (live_instr | live_blocks) {
-        blocks_executed.fetch_add(live_blocks, std::memory_order_relaxed);
-        instructions_executed.fetch_add(live_instr, std::memory_order_relaxed);
-        for (size_t i = 0; i < CPU::JIT_STAT_SLOTS; ++i) cpu->jit_stat_blocks[i] = cpu->jit_stat_instr[i] = 0;
+    // Only a block prologue's emit_guest_stat() writes the CPU's slot arrays, and only when block_stats_
+    // is on. With it off (the default) they are always zero: skip the 64 loads and the clear, which is
+    // otherwise paid on every slow-path dispatch.
+    if (block_stats_ && cpu) {
+        const uint64_t live_instr = cpu->jit_stat_instr_total();
+        const uint64_t live_blocks = cpu->jit_stat_blocks_total();
+        if (live_instr | live_blocks) {
+            blocks_executed.fetch_add(live_blocks, std::memory_order_relaxed);
+            instructions_executed.fetch_add(live_instr, std::memory_order_relaxed);
+            for (size_t i = 0; i < CPU::JIT_STAT_SLOTS; ++i) cpu->jit_stat_blocks[i] = cpu->jit_stat_instr[i] = 0;
+        }
     }
     if (tls_stat_instr_) {
         instructions_executed.fetch_add(tls_stat_instr_, std::memory_order_relaxed);
@@ -181,12 +186,18 @@ void FrostJIT::flush_stat_tls(CPU* cpu) {
     }
     tls_stat_exec_ = 0;
     if (dispatch_stats_enabled_ && (tls_dispatch_stats_.last | tls_dispatch_stats_.way0 |
-        tls_dispatch_stats_.way1 | tls_dispatch_stats_.table | tls_dispatch_stats_.evictions)) {
+        tls_dispatch_stats_.way1 | tls_dispatch_stats_.table | tls_dispatch_stats_.evictions |
+        tls_dispatch_stats_.indirect | tls_dispatch_stats_.miss_empty | tls_dispatch_stats_.miss_half |
+        tls_dispatch_stats_.miss_full)) {
         dispatch_last_hits_.fetch_add(tls_dispatch_stats_.last, std::memory_order_relaxed);
         dispatch_way0_hits_.fetch_add(tls_dispatch_stats_.way0, std::memory_order_relaxed);
         dispatch_way1_hits_.fetch_add(tls_dispatch_stats_.way1, std::memory_order_relaxed);
         dispatch_table_lookups_.fetch_add(tls_dispatch_stats_.table, std::memory_order_relaxed);
         dispatch_evictions_.fetch_add(tls_dispatch_stats_.evictions, std::memory_order_relaxed);
+        dispatch_indirect_lookups_.fetch_add(tls_dispatch_stats_.indirect, std::memory_order_relaxed);
+        dispatch_miss_empty_.fetch_add(tls_dispatch_stats_.miss_empty, std::memory_order_relaxed);
+        dispatch_miss_half_.fetch_add(tls_dispatch_stats_.miss_half, std::memory_order_relaxed);
+        dispatch_miss_full_.fetch_add(tls_dispatch_stats_.miss_full, std::memory_order_relaxed);
         tls_dispatch_stats_ = DispatchStats{};
     }
 }
@@ -252,7 +263,7 @@ void FrostJIT::flush_cache() {
     side_exit_table_.clear();
     code_index_.clear();
     back_refs_.clear();
-    invalidate_dispatch_cache();
+    invalidate_dispatch_cache(3);
     tls_hot_pc_counts_.clear();  // clear hotness tracker (thread-local)
     // Retain code bytes; live function pointers must remain valid.
 }

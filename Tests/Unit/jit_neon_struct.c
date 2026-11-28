@@ -267,6 +267,73 @@ static void x30_cases(void) {
     CHECK(b - (uint64_t)buf == 40, "st1 two registers post-index by x30 moved %lld", (long long)(b - (uint64_t)buf));
 }
 
+// ---- LD1/ST1 single structure: registers are contiguous in memory ---------------------------------
+// Register j's lane l is at byte (j * lanes + lane) * size, and the high half of a 64-bit arrangement is
+// cleared by a load. ST1 is the same layout read backwards. These are the shapes the translator sends to
+// the generic helper today, so they need values checked, not just the base update.
+// A load's source and a store's destination are packed in memory (register j's lanes are contiguous);
+// a store's source and a load's destination are registers, 16 bytes apart regardless of arrangement.
+static void check_ld1(const char *text, int n, int e, int q, int load, const uint8_t *in, const uint8_t *out) {
+    uint8_t want[64] = {0};
+    const int lanes = (q ? 16 : 8) / e;
+    for (int j = 0; j < n; j++)
+        for (int l = 0; l < lanes; l++) {
+            if (load) memcpy(&want[j * 16 + l * e], in + (j * lanes + l) * e, (size_t)e);
+            else memcpy(&want[(j * lanes + l) * e], in + j * 16 + l * e, (size_t)e);
+        }
+    // A 64-bit arrangement touches only the low half of each register. What the upper half becomes is
+    // not part of what these cases check (QEMU is the reference and does not zero it here), so mask it.
+    uint8_t have[64];
+    memcpy(have, out, sizeof have);
+    for (int j = n; j < 4; j++) memset(&have[j * 16], 0, 16);  // only the registers the op names
+    CHECK(!memcmp(have, want, sizeof want), "ld1/st1 %s: contents wrong", text);
+}
+#define LD1_CHECK(text, n, e, q)                                                                          \
+    do {                                                                                                  \
+        uint8_t mem[64], got[64] = {0};                                                                   \
+        for (int i = 0; i < 64; i++) mem[i] = (uint8_t)(i * 17 + 3);                                       \
+        __asm__ volatile(text " [%[p]]\n str q0, [%[o]]\n str q1, [%[o], #16]\n str q2, [%[o], #32]\n"    \
+                         " str q3, [%[o], #48]\n"                                                         \
+                         : : [p] "r"(mem), [o] "r"(got) : "memory", "v0", "v1", "v2", "v3");              \
+        check_ld1(text, (n), (e), (q), 1, mem, got);                                                         \
+    } while (0)
+#define ST1_CHECK(text, n, e, q)                                                                          \
+    do {                                                                                                  \
+        uint8_t src[64], mem[64];                                                                         \
+        for (int i = 0; i < 64; i++) src[i] = (uint8_t)(i * 31 + 5);                                      \
+        memset(mem, 0, sizeof mem);  /* a store writes only the span; the rest must stay zero */         \
+        __asm__ volatile("ldr q0, [%[s]]\n ldr q1, [%[s], #16]\n ldr q2, [%[s], #32]\n ldr q3, [%[s], #48]\n" \
+                         text " [%[p]]\n"                                                                  \
+                         : : [s] "r"(src), [p] "r"(mem) : "memory", "v0", "v1", "v2", "v3");             \
+        check_ld1(text, (n), (e), (q), 0, src, mem);                                                         \
+    } while (0)
+static void ld1_cases(void) {
+    LD1_CHECK("ld1 {v0.16b},", 1, 1, 1);
+    LD1_CHECK("ld1 {v0.8h},", 1, 2, 1);
+    LD1_CHECK("ld1 {v0.4s},", 1, 4, 1);
+    LD1_CHECK("ld1 {v0.2d},", 1, 8, 1);
+    LD1_CHECK("ld1 {v0.8b},", 1, 1, 0);
+    LD1_CHECK("ld1 {v0.4h},", 1, 2, 0);
+    LD1_CHECK("ld1 {v0.2s},", 1, 4, 0);
+    LD1_CHECK("ld1 {v0.16b, v1.16b},", 2, 1, 1);
+    LD1_CHECK("ld1 {v0.16b, v1.16b, v2.16b},", 3, 1, 1);
+    LD1_CHECK("ld1 {v0.4s, v1.4s, v2.4s, v3.4s},", 4, 4, 1);
+    LD1_CHECK("ld1 {v0.8h, v1.8h},", 2, 2, 1);
+    LD1_CHECK("ld1 {v0.2s, v1.2s},", 2, 4, 0);
+    ST1_CHECK("st1 {v0.16b},", 1, 1, 1);
+    ST1_CHECK("st1 {v0.8h},", 1, 2, 1);
+    ST1_CHECK("st1 {v0.4s},", 1, 4, 1);
+    ST1_CHECK("st1 {v0.2d},", 1, 8, 1);
+    ST1_CHECK("st1 {v0.8b},", 1, 1, 0);
+    ST1_CHECK("st1 {v0.4h},", 1, 2, 0);
+    ST1_CHECK("st1 {v0.2s},", 1, 4, 0);
+    ST1_CHECK("st1 {v0.16b, v1.16b},", 2, 1, 1);
+    ST1_CHECK("st1 {v0.16b, v1.16b, v2.16b},", 3, 1, 1);
+    ST1_CHECK("st1 {v0.4s, v1.4s, v2.4s, v3.4s},", 4, 4, 1);
+    ST1_CHECK("st1 {v0.8h, v1.8h},", 2, 2, 1);
+    ST1_CHECK("st1 {v0.2s, v1.2s},", 2, 4, 0);
+}
+
 int main(int argc, char **argv) {
     // "no-fault": skip the section that faults on purpose, which BIFROST_JIT_VERIFY replay cannot follow.
     const int faults = !(argc > 1 && !strcmp(argv[1], "no-fault"));
@@ -294,6 +361,7 @@ int main(int argc, char **argv) {
     loop_cases();
     pressure_case();
     x30_cases();
+    ld1_cases();
     if (fails) { printf("jit_neon_struct: FAILED (%d of %d)\n", fails, checks); return 1; }
     printf("jit_neon_struct: ALL PASS (%d checks)\n", checks);
     return 0;

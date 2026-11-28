@@ -278,18 +278,75 @@ public:
     static thread_local uint64_t tls_cache_generation_;
     static std::atomic<uint64_t> next_cache_generation_;
     std::atomic<uint64_t> cache_generation_{next_cache_generation_.fetch_add(1, std::memory_order_relaxed)};
-    void invalidate_dispatch_cache() {
-        cache_generation_.store(next_cache_generation_.fetch_add(1, std::memory_order_relaxed),
-                                std::memory_order_release);
+    // ── Targeted dispatch-cache invalidation ───────────────────────
+    // Retiring a block used to advance cache_generation_, and every thread answered that by
+    // std::fill_n-ing its whole inline cache (8192 sets, 256 KiB) and its IBL on its next dispatch.
+    // A game retires blocks continuously (carry-follow flips and recompiles: ~600/s measured on
+    // Solar Smash), so with ~7 dispatching threads the caches were emptied ~4,000 times a second and
+    // 89% of the resulting misses found an empty set. Retirements now publish their pcs here and each
+    // thread erases exactly those entries when it next syncs. The preemption epoch still advances on
+    // every retirement, so running MT code leaves the retired translation at its next back-edge or
+    // probe, and a thread that falls more than RETIRE_RING entries behind (it did not dispatch for
+    // seconds) takes the old full wipe.
+    static constexpr size_t RETIRE_RING = 4096;  // power of two
+    std::atomic<uint64_t> retire_ring_[RETIRE_RING]{};
+    std::atomic<uint64_t> retire_head_{0};
+    static thread_local uint64_t tls_retire_seen_;
+    void invalidate_dispatch_cache(int reason) {
+        cache_bumps_[reason].fetch_add(1, std::memory_order_relaxed);
+        // Reason 0 is a block retirement: its pcs go through retire_ring_, so the "drop everything"
+        // generation stays put and the caches keep their other entries.
+        if (reason != 0) {
+            cache_generation_.store(next_cache_generation_.fetch_add(1, std::memory_order_relaxed),
+                                    std::memory_order_release);
+        }
         // Running MT loops and probes poll this epoch: they leave the retired
         // translation at their next back-edge rather than at the next tick.
         g_jit_preempt_epoch.fetch_add(1, std::memory_order_release);
     }
+    // Every retired pc, with the table lock held, so one producer at a time.
+    void note_retired_pc(uint64_t pc) {
+        const uint64_t head = retire_head_.load(std::memory_order_relaxed);
+        retire_ring_[head & (RETIRE_RING - 1)].store(pc, std::memory_order_relaxed);
+        retire_head_.store(head + 1, std::memory_order_release);
+    }
+    void ibl_erase(uint64_t pc) {
+        IblTable* table = tls_ibl_.get();
+        if (!table) return;
+        IblEntry* e = &table->entries[(pc >> 2) & table->mask];
+        if (e->pc == pc) e->pc = ~0ULL;
+    }
+    void drain_retired_pcs() {
+        const uint64_t head = retire_head_.load(std::memory_order_acquire);
+        uint64_t seen = tls_retire_seen_;
+        if (__builtin_expect(seen == head, 1)) return;
+        if (__builtin_expect(!tls_inline_cache_, 0)) { tls_retire_seen_ = head; return; }
+        if (__builtin_expect(head - seen > RETIRE_RING, 0)) {  // fell behind: drop everything
+            clear_inline_cache();
+            tls_last_block_ = LastBlockCache{};
+            if (tls_ibl_) reset_ibl(tls_ibl_->generation);
+            tls_retire_seen_ = head;
+            return;
+        }
+        for (; seen != head; ++seen) {
+            const uint64_t pc = retire_ring_[seen & (RETIRE_RING - 1)].load(std::memory_order_relaxed);
+            if (tls_last_block_.pc == pc) tls_last_block_ = LastBlockCache{};
+            inline_cache_erase(pc);
+            ibl_erase(pc);
+        }
+        tls_retire_seen_ = head;
+    }
     void sync_dispatch_cache() {
+        drain_retired_pcs();
         const uint64_t generation = cache_generation_.load(std::memory_order_acquire);
         if (tls_cache_owner_ == this && tls_cache_generation_ == generation) return;
         // Never attribute another JIT owner's pending diagnostic counts here.
-        if (tls_cache_owner_ != this) tls_dispatch_stats_ = DispatchStats{};
+        const bool owner_changed = tls_cache_owner_ != this;
+        if (owner_changed) tls_dispatch_stats_ = DispatchStats{};
+        if (__builtin_expect(dispatch_stats_enabled_, 0)) {
+            if (owner_changed) dispatch_wipes_owner_.fetch_add(1, std::memory_order_relaxed);
+            else dispatch_wipes_gen_.fetch_add(1, std::memory_order_relaxed);
+        }
         wipe_local_dispatch_caches(generation);
         tls_cache_owner_ = this;
         tls_cache_generation_ = generation;
@@ -419,12 +476,29 @@ public:
         if (tls_inline_cache_) std::fill_n(tls_inline_cache_, tls_inline_cache_mask_ + 1, InlineCacheSet{});
     }
     struct DispatchStats {
-        uint64_t last = 0, way0 = 0, way1 = 0, table = 0, evictions = 0;
+        // `table` counts run_block's own slow path (last-block and inline-cache misses); `indirect`
+        // counts lookup_call_target_slow (an indirect branch that missed the IBL). They are separate
+        // paths with separate costs, so they must not share one counter.
+        // miss_empty/half/full classify an inline-cache miss by what its set held: nothing (this thread
+        // has not run that code), one other pc, or both ways taken (conflict or eviction).
+        uint64_t last = 0, way0 = 0, way1 = 0, table = 0, evictions = 0, indirect = 0;
+        uint64_t miss_empty = 0, miss_half = 0, miss_full = 0;
     };
     static thread_local DispatchStats tls_dispatch_stats_;
     bool dispatch_stats_enabled_ = false;
     std::atomic<uint64_t> dispatch_last_hits_{0}, dispatch_way0_hits_{0}, dispatch_way1_hits_{0};
     std::atomic<uint64_t> dispatch_table_lookups_{0}, dispatch_evictions_{0};
+    std::atomic<uint64_t> dispatch_indirect_lookups_{0};
+    std::atomic<uint64_t> dispatch_miss_empty_{0}, dispatch_miss_half_{0}, dispatch_miss_full_{0};
+    // Wipes and per-thread cache allocations: an empty set means "never seen" only if the cache was
+    // not wiped underneath it. Counted into atomics because a wipe can reset the TLS counters.
+    // Split by cause: a generation change is a real invalidation; an owner change means the thread
+    // dispatched through a different FrostJIT instance and threw its whole cache away.
+    std::atomic<uint64_t> dispatch_wipes_gen_{0}, dispatch_wipes_owner_{0};
+    // Which call site bumped the dispatch-cache generation: retire, invalidate_all, the MT clear,
+    // flush_cache, watchdog. Reported on the dispatch-cache line.
+    static std::atomic<uint64_t> cache_bumps_[5];
+    static std::atomic<uint64_t> dispatch_caches_;  // ensure_inline_cache is static
     static size_t inline_cache_set(uint64_t pc) {
         return ((pc >> 2) ^ (pc >> 17)) & tls_inline_cache_mask_;
     }
@@ -433,6 +507,9 @@ public:
     }
     void note_table_lookup() {
         if (__builtin_expect(dispatch_stats_enabled_, 0)) ++tls_dispatch_stats_.table;
+    }
+    void note_indirect_lookup() {
+        if (__builtin_expect(dispatch_stats_enabled_, 0)) ++tls_dispatch_stats_.indirect;
     }
     void inline_cache_insert(uint64_t pc, uint64_t (*fn)(CPU*, Emulator*), int count,
                              uint64_t (*chain)(CPU*, Emulator*) = nullptr) {
@@ -486,6 +563,11 @@ public:
             instr_count = set.ways[0].instr_count;
             if (chain) *chain = set.ways[0].chain;
             return true;
+        }
+        if (__builtin_expect(dispatch_stats_enabled_, 0)) {
+            if (set.ways[0].pc == ~0ULL) ++tls_dispatch_stats_.miss_empty;
+            else if (set.ways[1].pc == ~0ULL) ++tls_dispatch_stats_.miss_half;
+            else ++tls_dispatch_stats_.miss_full;
         }
         return false;
     }

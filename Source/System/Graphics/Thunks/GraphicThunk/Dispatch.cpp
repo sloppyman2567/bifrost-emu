@@ -2123,26 +2123,48 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     if (impl_->tracker() && entry.tracks_state) {
         impl_->tracker()->track_state_change(entry.name, args, nullptr, 0);
     }
-    // Lightweight frame counter: print every 5 present/swap calls when
-    // BIFROST_FRAME_TRACE=1 (avoids the heavy per-call dispatch trace).
-    // Gate is cached in dbgf — getenv() on every dispatch was measurable.
+    // Per-frame timing: one line per present/swap when BIFROST_FRAME_TRACE=1, so a stutter shows up
+    // as one long dt instead of being averaged into an fps figure, plus a summary every 100 frames.
+    // Off by default: a line per frame is a lot of output. Gate is cached in dbgf — getenv() on
+    // every dispatch was measurable.
     if (dbgf.frame_trace && entry.spec &&
         entry.spec->policy == thunk::Policy::PRESENT) {
+        static constexpr uint64_t FRAME_WINDOW = 100;
         static uint64_t frame_count = 0;
-        static uint64_t t0 = 0;
+        static uint64_t t0 = 0, last_us = 0;
+        static uint64_t sum_dt = 0, max_dt = 0, over33 = 0, over50 = 0, over100 = 0;
         auto now_us = []() -> uint64_t {
             return std::chrono::duration_cast<std::chrono::microseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
                 .count();
         };
-        if (frame_count == 0) t0 = now_us();
-        if (++frame_count % 5 == 0) {
-            uint64_t dt = now_us() - t0;
-            fprintf(stderr, "[frame] %s: %llu frames in %.2fs (%.2f fps)\n",
-                    entry.name.c_str(),
-                    static_cast<unsigned long long>(frame_count),
-                    dt / 1e6,
-                    frame_count * 1e6 / static_cast<double>(dt));
+        const uint64_t now = now_us();
+        if (frame_count == 0) t0 = last_us = now;
+        const uint64_t dt = now - last_us;
+        last_us = now;
+        ++frame_count;
+        // Wall-clock milliseconds so a frame can be lined up with logcat lines (GC, monitor
+        // contention) from the same session.
+        const uint64_t at_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::system_clock::now().time_since_epoch())
+                                   .count();
+        fprintf(stderr, "[frame] %s n=%llu at=%llu dt=%.2fms\n", entry.name.c_str(),
+                static_cast<unsigned long long>(frame_count),
+                static_cast<unsigned long long>(at_ms), dt / 1000.0);
+        sum_dt += dt;
+        if (dt > max_dt) max_dt = dt;
+        if (dt > 33'000) ++over33;
+        if (dt > 50'000) ++over50;
+        if (dt > 100'000) ++over100;
+        if (frame_count % FRAME_WINDOW == 0) {
+            const uint64_t span = now - t0;
+            fprintf(stderr, "[frame] %s last %llu: fps=%.1f mean=%.2fms max=%.2fms over33ms=%llu over50ms=%llu over100ms=%llu\n",
+                    entry.name.c_str(), static_cast<unsigned long long>(FRAME_WINDOW),
+                    frame_count * 1e6 / static_cast<double>(span),
+                    sum_dt / 1000.0 / static_cast<double>(FRAME_WINDOW), max_dt / 1000.0,
+                    static_cast<unsigned long long>(over33), static_cast<unsigned long long>(over50),
+                    static_cast<unsigned long long>(over100));
+            sum_dt = max_dt = over33 = over50 = over100 = 0;
         }
     }
     return 0;

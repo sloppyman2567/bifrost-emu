@@ -122,6 +122,8 @@ thread_local FrostJIT::InlineCacheSet* FrostJIT::tls_inline_cache_ = nullptr;
 thread_local uint32_t FrostJIT::tls_inline_cache_mask_ = 0;
 thread_local uint32_t FrostJIT::tls_inline_cache_evictions_ = 0;
 std::atomic<size_t> FrostJIT::inline_cache_bytes_{0};
+std::atomic<uint64_t> FrostJIT::dispatch_caches_{0};
+std::atomic<uint64_t> FrostJIT::cache_bumps_[5];
 // The hot path reads a plain TLS pointer (no TLS-init call); a pthread key
 // destructor frees the sets when a dispatching thread exits.
 static pthread_key_t inline_cache_key() {
@@ -155,6 +157,7 @@ FrostJIT::IblTable::~IblTable() {
 void FrostJIT::ensure_inline_cache() {
     if (tls_inline_cache_) return;
     tls_inline_cache_ = new InlineCacheSet[INLINE_CACHE_MIN_SETS];
+    dispatch_caches_.fetch_add(1, std::memory_order_relaxed);  // rare: one per thread that dispatches
     tls_inline_cache_mask_ = INLINE_CACHE_MIN_SETS - 1;
     tls_inline_cache_evictions_ = 0;
     inline_cache_bytes_.fetch_add(INLINE_CACHE_MIN_SETS * sizeof(InlineCacheSet), std::memory_order_relaxed);

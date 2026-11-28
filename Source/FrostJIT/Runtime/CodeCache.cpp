@@ -44,6 +44,7 @@ namespace arm64emu {
 std::atomic<uint64_t> FrostJIT::next_cache_generation_{1};
 thread_local const FrostJIT* FrostJIT::tls_cache_owner_ = nullptr;
 thread_local uint64_t FrostJIT::tls_cache_generation_ = 0;
+thread_local uint64_t FrostJIT::tls_retire_seen_ = 0;
 thread_local std::unique_ptr<FrostJIT::IblTable> FrostJIT::tls_ibl_;
 uint64_t (*FrostJIT::lookup_or_translate(Emulator& emu, uint64_t pc))(CPU*, Emulator*) {
     {
@@ -177,7 +178,7 @@ bool FrostJIT::compile_entry(Emulator& emu, uint64_t pc, BlockEntry& out) {
 }
 uint64_t (*FrostJIT::lookup_call_target_slow(Emulator& emu, uint64_t pc,
                                            int& instr_count))(CPU*, Emulator*) {
-    note_table_lookup();
+    note_indirect_lookup();
     // MT promotion is driven by atomic entry counters. Read-only table hits
     // need only a shared lock; a miss compiles through translate_entry.
     // The dispatch generation was synced before this lookup, so a later
@@ -295,12 +296,24 @@ void FrostJIT::dump_code_cache_stats() {
         fprintf(stderr, "[JIT] register passing: edges into the register entry=%llu, into a partial-entry stub=%llu, into a plain entry of a block that has one=%llu\n",
                 (unsigned long long)rp_edges_passed_.load(), (unsigned long long)rp_edges_partial_.load(), (unsigned long long)rp_edges_plain_.load());
     if (dispatch_stats_enabled_) {
-        fprintf(stderr, "[JIT] dispatch-cache: last=%llu way0=%llu way1=%llu table=%llu evictions=%llu sets=%d ways=2\n",
+        fprintf(stderr, "[JIT] dispatch-cache: last=%llu way0=%llu way1=%llu table=%llu indirect=%llu evictions=%llu miss_empty=%llu miss_half=%llu miss_full=%llu wipes_gen=%llu wipes_owner=%llu caches=%llu bumps=%llu,%llu,%llu,%llu,%llu sets_max=%d ways=2\n",
                 (unsigned long long)dispatch_last_hits_.load(std::memory_order_relaxed),
                 (unsigned long long)dispatch_way0_hits_.load(std::memory_order_relaxed),
                 (unsigned long long)dispatch_way1_hits_.load(std::memory_order_relaxed),
                 (unsigned long long)dispatch_table_lookups_.load(std::memory_order_relaxed),
+                (unsigned long long)dispatch_indirect_lookups_.load(std::memory_order_relaxed),
                 (unsigned long long)dispatch_evictions_.load(std::memory_order_relaxed),
+                (unsigned long long)dispatch_miss_empty_.load(std::memory_order_relaxed),
+                (unsigned long long)dispatch_miss_half_.load(std::memory_order_relaxed),
+                (unsigned long long)dispatch_miss_full_.load(std::memory_order_relaxed),
+                (unsigned long long)dispatch_wipes_gen_.load(std::memory_order_relaxed),
+                (unsigned long long)dispatch_wipes_owner_.load(std::memory_order_relaxed),
+                (unsigned long long)dispatch_caches_.load(std::memory_order_relaxed),
+                (unsigned long long)cache_bumps_[0].load(std::memory_order_relaxed),
+                (unsigned long long)cache_bumps_[1].load(std::memory_order_relaxed),
+                (unsigned long long)cache_bumps_[2].load(std::memory_order_relaxed),
+                (unsigned long long)cache_bumps_[3].load(std::memory_order_relaxed),
+                (unsigned long long)cache_bumps_[4].load(std::memory_order_relaxed),
                 INLINE_CACHE_SETS);
     }
 }
@@ -887,7 +900,10 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
         for (uint64_t pc : selected) side_exit_table_.erase(pc);
     }
     const std::vector<uint64_t>& victims = with_stubs.empty() ? selected : with_stubs;
-    invalidate_dispatch_cache();
+    // Publish the victims before the epoch bump: each thread erases exactly these pcs on its next
+    // sync instead of dropping its whole dispatch cache (see retire_ring_).
+    for (uint64_t vpc : victims) note_retired_pc(vpc);
+    invalidate_dispatch_cache(0);
     auto unpatch_slot = [&](size_t off) {
         if (off + 5 > CODE_BUF_SIZE) return;
         if (code_buf_[off] != 0xE9) return;  // not patched — leave alone
@@ -932,6 +948,7 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
         // 4. Drop this thread's fast-path entries for the victim.
         if (tls_last_block_.pc == vpc) tls_last_block_ = LastBlockCache{};
         inline_cache_erase(vpc);
+        ibl_erase(vpc);
     }
     std::atomic_thread_fence(std::memory_order_release);
     if (!mt_active()) make_executable();
@@ -939,7 +956,7 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
 void FrostJIT::invalidate_all() {
     log_invalidation_for_compiles(0, UINT64_MAX);
     std::unique_lock<std::shared_mutex> g(blocks_mutex_);
-    invalidate_dispatch_cache();
+    invalidate_dispatch_cache(1);
     code_index_.clear();
     side_stubs_.clear();
     side_exit_table_.clear();
@@ -1019,7 +1036,7 @@ void FrostJIT::enter_multithreaded() {
                     CODENAME, strerror(errno));
         }
     }
-    invalidate_dispatch_cache();
+    invalidate_dispatch_cache(2);
     for (const auto& kv : blocks_) retired_pcs_.insert(kv.first);
     blocks_.clear(); back_refs_.clear(); reg_pass_.clear(); reg_stubs_.clear();
     code_index_.clear();

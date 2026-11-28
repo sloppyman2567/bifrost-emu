@@ -293,7 +293,11 @@ A new history section can make an older "not measured" or "next section" line wr
 - MT code stays bounded through `g_jit_preempt_epoch` (`Runtime/Preemption.hpp`), polled with loads only by
   backward edges and IBL probes; new native entries must call `jit_grant_lease(cpu)`, and before `bind_ibl`: MT
   probes have no generation check, so a lease taken after the table sync could accept a stale entry. Anything that retires or
-  replaces code advances the epoch (`invalidate_dispatch_cache`), which also makes every thread drop all of its dispatch caches and IBL.
+  replaces code advances the epoch (`invalidate_dispatch_cache`). A retirement passes reason 0: it advances the epoch only, publishes
+  the victims' pcs on a ring (`note_retired_pc`) and erases the retiring thread's own IBL entries, so every other thread drains those
+  pcs in `sync_dispatch_cache` and erases just them (`ibl_erase`) instead of wiping its whole cache. Every other reason bumps
+  `cache_generation_`, which does make every thread drop all of its dispatch caches and IBL; keep that for anything a stale entry
+  could still name.
   Forward static edges carry no poll; ST code keeps the 256-edge budget. MT `BL` calls through a revocable cell.
 - Several threads compile at once in MT code ([guide](../../Docs/JIT.md#several-compilers-at-once)). Codegen reads the core's tables only through
   `with_table`, keeps nothing that points into one, and changes none: what a compile creates goes into the compiler's own containers and
