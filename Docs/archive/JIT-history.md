@@ -25,9 +25,19 @@ census reports only 2 calls, the `.1D` form. `jit_neon_struct` passes 1,749 chec
 the benchmark and on the test appear unchanged with the lane instructions replaced by `ldr q0`/`str q0`, so they are
 the harness's, not this op's.
 
-Not measured: a game. The Solar Smash beam profile put `native_structure` at 6.8% of instructions, and 97.8% of its
-calls were this shape, so the scene should lose most of that row — a re-run of the same profile decides how much,
-and `BIFROST_FRAME_TRACE` decides whether the tail moves.
+Game: the same Solar Smash scene, 90 s, with `perf record -e ibs_op/cnt_ctl=1,swfilt=1/u -p <pid>` and
+`BIFROST_FRAME_TRACE=1`. The helper left the profile — `native_structure` 6.83% → 0.00%, `Memory::check_access`
+5.27% → 0.26%, `Memory::read` 0.92% → 0.07% — and so did the block ends it caused: `run_block` 7.12% → 0.40%,
+`bind_ibl` 2.10% → 0.11%. The freed share went to SIMD helpers (4.05% → 4.41%), fenv (3.46% → 3.53%), present
+(2.95% → 4.55%) and the rest.
+
+Frames over the same 90 s: p50 15.0 ms (was 16.6), p95 34.9 (37.6), p99 39.7 (69.7), max 347 (1,243), over 33 ms
+12.0% (10.4%), over 100 ms 18 (43).
+
+This is one run on each side, not a controlled A/B, and the thread mix differs: UnityMain carries 32% of the
+instructions where the saved run had 20%, the job workers 2.4-3.6% where they had 4.5-5.4%. The change itself makes
+a worker's lane work cheaper, which moves shares this way, but where the player was also matters. Treat the symbol
+shares as the solid result and the frame numbers as indicative.
 
 ## A native lane ld1/st1 path that read `cpu.v` was wrong (2026-11-28)
 
