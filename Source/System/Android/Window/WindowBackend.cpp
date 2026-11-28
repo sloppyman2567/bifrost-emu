@@ -20,6 +20,12 @@
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
+// The wide premultiply loop carries a target attribute and is chosen at run
+// time, so the build needs no -mavx2 and a host without it keeps working.
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define BIFROST_WINDOW_AVX2 1
+#endif
 #if defined(BIFROST_USE_SDL3)
 #include <SDL3/SDL.h>
 #include <sys/mman.h>
@@ -260,26 +266,72 @@ inline uint32_t premultiply(uint32_t p) {
          channel(p & 255);
 }
 // Rows to a premultiplied destination. A window is nearly always opaque, and
-// premultiply() is the identity then, so four pixels are tested at once and
-// copied whole; the per-pixel path only runs for a block with real alpha. The
-// result is identical either way.
+// premultiply() is the identity then, so a block of pixels is tested at once
+// and copied whole; only a block with real alpha is converted. The result is
+// the same either way.
+inline void premultiply_scalar_tail(uint32_t *out, const uint32_t *in, size_t from, size_t n) {
+  for (size_t i = from; i < n; ++i) out[i] = premultiply(in[i]);
+}
+#if defined(BIFROST_WINDOW_AVX2)
+// Eight pixels at a time: each channel times its pixel's alpha, then the exact
+// rounded division by 255 that premultiply() spells out per channel. Alpha is
+// put back untouched, since (a * a + 127) / 255 is not a.
+__attribute__((target("avx2"))) inline void premultiply_rows_avx2(uint32_t *out, const uint32_t *in,
+                                                                 size_t n) {
+  const __m256i zero = _mm256_setzero_si256();
+  const __m256i round = _mm256_set1_epi16(127);
+  const __m256i one = _mm256_set1_epi16(1);
+  // Within each 32-bit lane the bytes are B, G, R, A; spread A over all four.
+  const __m256i spread = _mm256_setr_epi8(3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15,
+                                          3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
+  const __m256i keep_alpha = _mm256_set1_epi32(static_cast<int>(0xFF000000u));
+  const __m256i keep_rgb = _mm256_set1_epi32(0x00FFFFFF);
+  size_t i = 0;
+  for (; i + 8 <= n; i += 8) {
+    const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(in + i));
+    if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(_mm256_and_si256(x, keep_alpha), keep_alpha)) == -1) {
+      _mm256_storeu_si256(reinterpret_cast<__m256i *>(out + i), x);
+      continue;
+    }
+    const __m256i a = _mm256_shuffle_epi8(x, spread);
+    __m256i lo = _mm256_mullo_epi16(_mm256_unpacklo_epi8(x, zero), _mm256_unpacklo_epi8(a, zero));
+    __m256i hi = _mm256_mullo_epi16(_mm256_unpackhi_epi8(x, zero), _mm256_unpackhi_epi8(a, zero));
+    lo = _mm256_add_epi16(lo, round);
+    hi = _mm256_add_epi16(hi, round);
+    // floor(t / 255) == (t + (t >> 8) + 1) >> 8 for the t this can produce.
+    lo = _mm256_srli_epi16(_mm256_add_epi16(_mm256_add_epi16(lo, _mm256_srli_epi16(lo, 8)), one), 8);
+    hi = _mm256_srli_epi16(_mm256_add_epi16(_mm256_add_epi16(hi, _mm256_srli_epi16(hi, 8)), one), 8);
+    const __m256i v = _mm256_packus_epi16(lo, hi);
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(out + i),
+                        _mm256_or_si256(_mm256_and_si256(v, keep_rgb),
+                                        _mm256_and_si256(x, keep_alpha)));
+  }
+  premultiply_scalar_tail(out, in, i, n);
+}
+// The host it runs on decides this, not the build: an AVX2 host gets the wide
+// loop, everything else keeps the scalar one.
+inline bool host_has_avx2() {
+  static const bool yes = __builtin_cpu_supports("avx2") != 0;
+  return yes;
+}
+#endif
 inline void premultiply_rows(uint32_t *out, const uint32_t *in, size_t n) {
+#if defined(BIFROST_WINDOW_AVX2)
+  if (host_has_avx2()) { premultiply_rows_avx2(out, in, n); return; }
+#endif
 #if defined(__SSE2__)
   const __m128i alpha = _mm_set1_epi32(static_cast<int>(0xFF000000u));
   size_t i = 0;
   for (; i + 4 <= n; i += 4) {
     const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(in + i));
-    const __m128i opaque = _mm_cmpeq_epi32(_mm_and_si128(x, alpha), alpha);
-    if (_mm_movemask_epi8(opaque) == 0xFFFF) {
+    if (_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(x, alpha), alpha)) == 0xFFFF)
       _mm_storeu_si128(reinterpret_cast<__m128i *>(out + i), x);
-    } else {
-      out[i] = premultiply(in[i]); out[i + 1] = premultiply(in[i + 1]);
-      out[i + 2] = premultiply(in[i + 2]); out[i + 3] = premultiply(in[i + 3]);
-    }
+    else
+      premultiply_scalar_tail(out, in, i, i + 4);
   }
-  for (; i < n; ++i) out[i] = premultiply(in[i]);
+  premultiply_scalar_tail(out, in, i, n);
 #else
-  for (size_t i = 0; i < n; ++i) out[i] = premultiply(in[i]);
+  premultiply_scalar_tail(out, in, 0, n);
 #endif
 }
 class PixelLayer {

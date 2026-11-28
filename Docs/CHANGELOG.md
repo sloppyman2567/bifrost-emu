@@ -35,8 +35,9 @@ Speed:
 - `fcvtns`, `fcvtps` and `fcvtms` on 32-bit lanes are compiled directly instead of calling the emulator's
   conversion helper, at about 250 host instructions less each. Values that saturate, the `fcvta*` forms and the
   double-precision forms still take the slower path.
-- Showing a window costs less CPU. The emulator no longer copies each frame out of the app's memory first, and it
-  prepares four pixels at a time, skipping the work entirely when the window is fully opaque.
+- Showing a window costs less CPU. The emulator no longer copies each frame out of the app's memory first, it
+  prepares eight pixels at a time on a CPU with AVX2 (four without it), and it skips the work entirely when the
+  window is fully opaque.
   In a 90 s Solar Smash run, on the same scene and beam as the saved profile, the helper dropped out of the profile
   (6.8% to 0.0% of instructions) and the process ran 7.5% fewer host instructions while showing more frames. One run
   each, so treat that as indicative.
