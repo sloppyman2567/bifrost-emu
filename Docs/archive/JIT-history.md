@@ -2,6 +2,55 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Scalar SSA: a fix in input sinking and a cheaper pipeline (2026-11-28)
+
+The scalar SSA pass (`IR/SSA/`) does not run in Lean unless `BIFROST_LEAN_SSA=1`, but its per-block and per-value allocations were still where its time went.
+This branch rebuilt those, and fixed two defects found on the way.
+
+- **Wrong value after a slot overwrite.** `lower_ssa` places each entry input's `LOAD_REG` at its first use in the entry block. The check that keeps it ahead of a
+  `STORE_REG` to the same architectural slot indexed the array by `SSAVariable` (`SSA_GPR + slot`, so `0x10000` and up) while the array is indexed by dense
+  `SSAValue`, so the check could never match. A `LOAD_REG` that copy propagation removed, whose input was then read after the block had overwritten that guest
+  register, loaded the overwritten value: a silent miscompilation in any block that used both. The first store to each of the 64 architectural slots is now
+  tracked separately. `Tests/Host/ir_ssa.cpp` sinks an input past a store to its own slot and compares execution with the oracle; a build without the fix fails it.
+- `optimize_ir_ssa` did not pass its `check` argument to `build_ssa` and `lower_ssa`, so asking for no validation still validated twice.
+- A `constants[]` reference left over from the rename to `constant_value[]` did not compile.
+
+What the pass no longer does per block or per value:
+
+- `dominators` gets reverse postorder and reachability from one traversal (it ran a BFS first, then walked the same graph again).
+- The builder's current-definition-per-block map is one open-addressing table for the whole graph, keyed by block and variable, instead of a
+  `std::unordered_map` per block. Sealing finds a block's unsealed phis by their empty input list, so the per-block `incomplete` lists are gone, and a duplicate
+  successor is rejected with a stamp array instead of a `std::set` per block.
+- `validate_ssa` compares each block's predecessors against the successor list through a counting sort of the edges and stamp arrays, instead of scanning every
+  block for each block and allocating a `std::set` per block and per phi.
+- `optimize_ssa` propagates `MOV` copies in one pass before the phi fixed point (a copy does not change when a phi collapses, and `resolve` follows the chain), so
+  that loop no longer walks every instruction in the graph per collapse. Dead-code marking records each live value's definition site and reads its operands in
+  place, instead of keeping a `std::vector<SSAValue>` of dependencies per value.
+- `lower_ssa` keeps pending entry loads as stably sorted `(position, instruction)` pairs rather than a vector per entry instruction. Edge copies are emitted
+  without a temporary when no copy writes a register another reads (the cyclic case keeps the save-all-then-assign form), and a constant whose every reader
+  takes a rematerialized copy is no longer emitted.
+
+Pass-level time, five alternating pairs of runs, a throwaway harness outside the repository (`build_ssa` + `optimize_ssa` + `lower_ssa`, and
+`optimize_ir_ssa`, `-O3`, `check = false`):
+
+| Workload | Before (`d1c19701`) | Now |
+|---|---|---|
+| 32-instruction straight-line block through `optimize_ir_ssa` | 8.52 us | 5.41 us |
+| 4-block diamond through build + optimize + lower | 4.44 us | 2.86 us |
+
+**Not done:** a separate single-block optimizer, which would skip SSA for straight-line blocks entirely. It cannot show a guest gain while Lean runs this pass
+only behind `BIFROST_LEAN_SSA=1`, and running it on every block was already measured at 34% of translation time (2026-11-23, below). It is worth writing only if
+Lean gives the pass a job again.
+
+Checked: `make test-ir-ssa` (22,097 checks), and the same test under `-fsanitize=address,undefined`. `run_tests.sh --unit` with `BIFROST_LEAN_SSA=1`: 225 of 225.
+Six of those tests fail the same way under `BIFROST_JIT_VERIFY=1` with and without the pass on this machine (`jit_neon_struct`, `jit_disk_cache`,
+`jit_native_libc`, `jit_side_exit`, `jit_reg_pass`, `jit_carry_follow`), so the pass was also run without verify; with verify on, the other 49 JIT tests compared
+their SSA-optimized blocks with the interpreter and matched.
+
+Not measured: guest translation time (`[JIT] compile:`). The pass is off in Lean by default, and the ART bootstrap that measured it in 2026-11-23 was not set up
+for this change; the table above is the pass alone. Not tested: `SSAPhiLowering::ArchitecturalState` and multi-block `build_ssa`/`lower_ssa` outside the host
+test (nothing else calls them yet), and any game or Android app.
+
 ## Several threads translate at once (2026-11-25)
 
 MT compiles no longer wait for each other ([guide](../JIT.md#several-compilers-at-once)). Ryzen 5800X3D; a Debian VM and browsers were open.

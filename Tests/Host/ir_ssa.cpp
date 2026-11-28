@@ -208,6 +208,27 @@ int main() {
         State s{}; s[5] = n * 3 + 1; s[6] = n << 20;
         check(execute({{sunk_before, {}}}, s) == execute({{sunk, {}}}, s), "sunk input execution");
     }
+    // The same sink must stop at a store to the slot it reads: this LOAD_REG
+    // is copied away, so its input's first use comes after x5 is overwritten.
+    IRBlock overwritten;
+    overwritten.insts = {IRInst::make_load_reg(33, 5, false), IRInst::make_imm(34, 7),
+        IRInst::make_store_reg(5, 34, false), IRInst::make(IROp::ADD, 35, 33, 34),
+        IRInst::make_store_reg(9, 35, false)};
+    IRBlock overwritten_before = overwritten;
+    check(optimize_ir_ssa(overwritten, true), "slot overwrite adapter");
+    int overwrite_load = -1, overwrite_store = -1;
+    for (size_t k = 0; k < overwritten.insts.size(); ++k) {
+        const auto& i = overwritten.insts[k];
+        if (i.op == IROp::LOAD_REG && i.src1 == 5) overwrite_load = static_cast<int>(k);
+        if (i.op == IROp::STORE_REG && i.dest == 5) overwrite_store = static_cast<int>(k);
+    }
+    check(overwrite_load >= 0 && overwrite_store >= 0 && overwrite_load < overwrite_store,
+          "input load stays ahead of a store to its own slot");
+    for (uint64_t n = 0; n < 256; ++n) {
+        State s{}; s[5] = n * 9 + 1;
+        check(execute({{overwritten_before, {}}}, s) == execute({{overwritten, {}}}, s),
+              "overwritten slot input execution");
+    }
     auto invalid = before;
     invalid.insts[0] = IRInst::make(IROp::MOV, 33, 200);
     SSAFunction sentinel;

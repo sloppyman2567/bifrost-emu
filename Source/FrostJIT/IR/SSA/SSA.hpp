@@ -46,7 +46,7 @@ struct SSAFunction {
 // Unsupported op contracts and undefined temporary reads fail transactionally.
 // Block 0 is the sole entry and must have no predecessors; all blocks reachable.
 bool build_ssa(const std::vector<SSASourceBlock>& source, SSAFunction& result,
-               std::string* error = nullptr);
+               std::string* error = nullptr, bool check = true);
 bool validate_ssa(const SSAFunction& function, std::string* error = nullptr);
 void optimize_ssa(SSAFunction& function);
 // Destroy SSA using parallel copies in split edges (including critical edges).
@@ -58,7 +58,7 @@ enum class SSAPhiLowering { EdgeCopies, ArchitecturalState };
 // true loop SSA without inventing scratch homes across its backedge.
 bool lower_ssa(const SSAFunction& function, std::vector<SSASourceBlock>& result,
                std::string* error = nullptr,
-               SSAPhiLowering phis = SSAPhiLowering::EdgeCopies);
+               SSAPhiLowering phis = SSAPhiLowering::EdgeCopies, bool check = true);
 // Current backend adapter: scalar, straight-line blocks. Guest state stores,
 // trapping accesses and flags keep their original order. Unsupported blocks
 // retain the existing pipeline; whole-region SSA codegen is a separate step.
