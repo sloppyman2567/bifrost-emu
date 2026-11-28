@@ -176,10 +176,15 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                         w > 8192 || h > 8192 || std::abs(record[1]) > 65536 || std::abs(record[2]) > 65536) {
                         ret_host(-EINVAL); return 0;
                     }
-                    std::vector<uint32_t> pixels(static_cast<size_t>(w * h));
-                    emu.mem().read(static_cast<uint64_t>(record[5]), pixels.data(), pixels.size() * 4);
+                    // The rows are the guest's own memory: hand the popup the host address of
+                    // that range instead of copying a whole frame out of it first.
+                    const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+                    const uint8_t *rows = emu.mem().guest_to_host_ptr(
+                            static_cast<uint64_t>(record[5]), Memory::GUEST_PROT_READ, bytes);
+                    if (!rows) { ret_host(-EFAULT); return 0; }
                     ret_host(manager.show_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
-                                                int32_t(record[2]), int32_t(w), int32_t(h), pixels.data()));
+                                                int32_t(record[2]), int32_t(w), int32_t(h),
+                                                reinterpret_cast<const uint32_t *>(rows)));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 10) { // Framework popup window removed.
