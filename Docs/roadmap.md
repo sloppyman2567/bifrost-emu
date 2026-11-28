@@ -101,6 +101,8 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.
 - Lower memory use.
+- Solar Smash sometimes quits with `terminate called without an active exception`, usually a few seconds after its ad
+  SDK starts. It doesn't happen every time, and the saved core dumps are truncated, so there is no stack for it yet.
 
 ### Input
 
