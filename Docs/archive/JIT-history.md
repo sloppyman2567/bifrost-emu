@@ -26,6 +26,14 @@ FPCR.DN clear and set — is byte-identical under the JIT, under `--no-jit` and 
 45 checks, the FPSR ones included, and `jit_simd_fixconv` matches QEMU. QEMU still disagrees with `jit_simd_recip`
 on three undefined encodings that the emulator traps and QEMU does not; that predates this change.
 
+The new `jit_fcvt_fpsr` fixture — the eight encodings, the `.4s`/`.2s`/`.2d` arrangements, FPCR.FZ clear and set,
+and inputs on the boundaries — found a bug that predates this work: `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative
+number set IXC as well as IOC, in 32 of 648 cases; the lane values were right and the pre-change build printed the
+same 32 lines. The lanes mark such a value invalid and skip the inexact branch, but `RecipFpEnv` merged the host's
+own inexact flag for the conversion on top. The FCVT forms now build their FPSR bits themselves and pass
+`collect_host = false`, so nothing of the host's leaks into the guest; that also means no `fesetround`-style dance is
+needed before the conversions. Fixture and emulator now agree with QEMU on all 648 cases, JIT and `--no-jit` alike.
+
 Still in the helper: the conversion body itself — round to the opcode's mode, saturate, NaN to zero, and the IOC/IXC
 bits — and the `.2d` forms, which have no SSE conversion to 64-bit integers. Inlining those is the next step.
 

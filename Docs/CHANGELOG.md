@@ -51,6 +51,7 @@ Fixed:
 - Maximising a window, or moving it to another display, could be ignored on Wayland.
 - A game's Google sign-in window overwrote the size saved for the game.
 - A loop left through `cbz`, `cbnz`, `tbz` or `tbnz` could pass on wrong condition flags.
+- `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.
 
 Other changes:
 

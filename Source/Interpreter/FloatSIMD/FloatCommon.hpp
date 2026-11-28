@@ -329,17 +329,24 @@ constexpr unsigned kMxcsrRound  = 0x6000u;  // bits 13-14: rounding control
 struct RecipFpEnv {
     CPU& cpu;
     unsigned saved;
-    explicit RecipFpEnv(CPU& c) : cpu(c) {
+    bool collect;
+    // `collect_host` is for the instructions whose guest FPSR bits come from the
+    // host conversions. The vector FCVT* forms work theirs out from the lanes
+    // instead (see exec_vector_fcvt_round) and pass false: the host raises
+    // inexact for a negative input the guest reports as invalid only.
+    explicit RecipFpEnv(CPU& c, bool collect_host = true) : cpu(c), collect(collect_host) {
         saved = read_mxcsr();
         take_rounding((cpu.fpcr >> 22) & 3);
     }
     ~RecipFpEnv() {
         const unsigned raised = read_mxcsr() & kMxcsrStatus;
-        if (raised & 0x01u) cpu.fpsr |= 1u;   // invalid (IOC)
-        if (raised & 0x04u) cpu.fpsr |= 2u;   // divide by zero (DZC)
-        if (raised & 0x08u) cpu.fpsr |= 4u;   // overflow (OFC)
-        if (raised & 0x10u) cpu.fpsr |= 8u;   // underflow (UFC)
-        if (raised & 0x20u) cpu.fpsr |= 16u;  // inexact (IXC)
+        if (collect) {
+            if (raised & 0x01u) cpu.fpsr |= 1u;   // invalid (IOC)
+            if (raised & 0x04u) cpu.fpsr |= 2u;   // divide by zero (DZC)
+            if (raised & 0x08u) cpu.fpsr |= 4u;   // overflow (OFC)
+            if (raised & 0x10u) cpu.fpsr |= 8u;   // underflow (UFC)
+            if (raised & 0x20u) cpu.fpsr |= 16u;  // inexact (IXC)
+        }
         write_mxcsr(saved);
     }
     // FPCR.RMode {nearest, +inf, -inf, zero} → MXCSR.RC {nearest, down, up, zero}.
@@ -541,7 +548,9 @@ static inline bool exec_vector_fcvt_round(uint32_t op, CPU& cpu) {
         uint8_t source[16], result[16] = {};
         memcpy(source, &cpu.v[rn].lo, 8);
         memcpy(source + 8, &cpu.v[rn].hi, 8);
-        RecipFpEnv environment(cpu);
+        // The lanes below decide IOC and IXC themselves; the host's flags for
+        // these conversions are not the guest's.
+        RecipFpEnv environment(cpu, false);
         environment.take_rounding(0);  // FCVT* rounds to nearest whatever FPCR says
         const int bytes = dbl ? 8 : 4;
         const double limit = dbl ? 18446744073709551616.0 : 4294967296.0;

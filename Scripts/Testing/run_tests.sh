@@ -367,6 +367,8 @@ UNIT_TESTS=(
     "simd_recip|Tests/Unit/jit_simd_recip.elf||10|45/45 checks passed"
     "simd_faddp|Tests/Unit/jit_simd_faddp.elf||5|14/14 checks passed"
     "simd_fixconv|Tests/Unit/jit_simd_fixconv.elf||5|35/35 checks passed"
+    # Vector FCVT*: lane results and FPSR in every mode and arrangement, hashed under QEMU.
+    "fcvt_fpsr|Tests/Unit/jit_fcvt_fpsr.elf||10|cases passed"
     # Vector FP NaN/zero rules, including native exceptional exits.
     "simd_fp_nan|Tests/Unit/jit_simd_fp_nan.elf||10|checks passed"
     "simd_widen_reduce|Tests/Unit/jit_simd_widen_reduce.elf||5|checks passed"
