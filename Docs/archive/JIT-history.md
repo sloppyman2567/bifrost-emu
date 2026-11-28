@@ -40,15 +40,16 @@ entry of a block that has one (50.4% / 12.4% / 37.1%). CoreMark's same stat line
 Translation: the first minute compiled 814,497 blocks and reported 12,715.78 ms of it (15.6 us a block, longest 236.1 ms), with 8,099.44 ms waiting
 for the compile lock and 62,710 recompiles; the second minute 133,591 blocks in 1,881.08 ms (14.1 us), 979.52 ms of lock wait and 17,368
 recompiles. By the end the cache held 839,981 blocks and 6,279,600 guest instructions (65.6 bytes an instruction, 7.5 instructions a block) in
-495 MB of its 512 MB limit, with no generation retired yet, 1,151,445 MT edges, 382,499 side-exit blocks (46%), 9,495 self-loops, 64,407 taken
+495 MB of its 512 MB limit, with no generation retired yet, 1,151,445 MT edges, 382,499 side-exit blocks (45.5%), 9,495 self-loops, 64,407 taken
 chain slots, 335,446 blocks profiled for carry follow (67,713 trips, 26,642 branches flipped) and 430.3 MiB of metadata. The syscall histogram is
 1,120,220 calls to syscall 4096, the thunk number (31.8% of 3.5 million, 18.7 thousand a second), 919,763 `clock_gettime`, 678,048 `futex`,
 201,704 `read`.
 
 What it says:
 
-- Register traffic is about 43% x (23.4 + 8.8)% plus 43% x 58.3% x 30.6%, which is 21.5% of CPU samples, but the entry share carries the block
-  counters that `BIFROST_STATS_PERIOD` switches on (24.6% against 10.6% in the 2026-10-24 comparison), so read it as 12-16%.
+- Register traffic is 13.8% of CPU samples at block edges (43.0% x 32.2% for entry and exit) and 7.7% in the body (43.0% x 58.3% x 30.6%), 21.5%
+  together. The entry share carries the block counters that `BIFROST_STATS_PERIOD` switches on; at the 10.6% of the 2026-10-24 comparison the two
+  parts are 8.3% and 7.7%, 16.0% together.
 - A Carry region would reach 5.2% of the JIT samples, about 2.2% of CPU, and the one big multi-block loop about 2%. Against that, 37.1% of chain
   edges already fail to hand registers over at all, and matching them is a far smaller change than a region backend.
 - Dispatch is the largest slice after the JIT's own code, 33.2%, more than every register idea together. The game also makes 18.7 thousand thunk
@@ -92,10 +93,12 @@ What the pass no longer does per block or per value:
 Pass-level time, five alternating pairs of runs, a throwaway harness outside the repository (`build_ssa` + `optimize_ssa` + `lower_ssa`, and
 `optimize_ir_ssa`, `-O3`, `check = false`):
 
-| Workload | Before (`d1c19701`) | Now |
+| Workload (mean of five alternating pairs) | Before (`d1c19701`) | Now |
 |---|---|---|
-| 32-instruction straight-line block through `optimize_ir_ssa` | 8.52 us | 5.41 us |
-| 4-block diamond through build + optimize + lower | 4.44 us | 2.86 us |
+| 48-instruction straight-line block through `optimize_ir_ssa` | 8.53 us | 5.42 us |
+| 4-block, 12-instruction diamond through build + optimize + lower | 4.52 us | 2.86 us |
+
+That is 36.4% and 36.7% less.
 
 **Not done:** a separate single-block optimizer, which would skip SSA for straight-line blocks entirely. It cannot show a guest gain while Lean runs this pass
 only behind `BIFROST_LEAN_SSA=1`, and running it on every block was already measured at 34% of translation time (2026-11-23, below). It is worth writing only if
