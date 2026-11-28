@@ -370,6 +370,62 @@ static void lane_cases(void) {
     LANE_CHECK("st1 {v0.s}[2],", 4, 2, 0);
     LANE_CHECK("st1 {v0.d}[0],", 8, 0, 0);
     LANE_CHECK("st1 {v0.d}[1],", 8, 1, 0);
+    // 1- and 2-byte elements, and a 64-bit arrangement's low lane: every lane index the
+    // translator accepts, both widths. A Q=0 load keeps the upper half (QEMU's answer).
+    LANE_CHECK("ld1 {v0.b}[0],", 1, 0, 1);
+    LANE_CHECK("ld1 {v0.b}[7],", 1, 7, 1);
+    LANE_CHECK("ld1 {v0.b}[15],", 1, 15, 1);
+    LANE_CHECK("ld1 {v0.h}[3],", 2, 3, 1);
+    LANE_CHECK("ld1 {v0.h}[4],", 2, 4, 1);
+    LANE_CHECK("ld1 {v0.d}[0],", 8, 0, 1);
+    LANE_CHECK("st1 {v0.b}[5],", 1, 5, 0);
+    LANE_CHECK("st1 {v0.b}[15],", 1, 15, 0);
+    LANE_CHECK("st1 {v0.h}[2],", 2, 2, 0);
+    LANE_CHECK("st1 {v0.h}[6],", 2, 6, 0);
+}
+
+// ---- LD2/ST2 single structure: one element per register, contiguous in memory ---------------
+// Register j's element is at base + j*size; both registers keep their other lanes.
+static void lane_pair_cases(void) {
+    uint8_t mem[8] __attribute__((aligned(16))), reg[32] __attribute__((aligned(16)));
+    for (int i = 0; i < 8; i++) mem[i] = (uint8_t)(0x20 + i);
+    for (int i = 0; i < 32; i++) reg[i] = (uint8_t)(0x80 + i);
+    __asm__ volatile("ldr q0, [%0]\n ldr q1, [%0, #16]\n ld2 {v0.s, v1.s}[1], [%1]\n str q0, [%0]\n str q1, [%0, #16]"
+                     : : "r"(reg), "r"(mem) : "memory", "v0", "v1");
+    CHECK(reg[4] == 0x20 && reg[5] == 0x21 && reg[6] == 0x22 && reg[7] == 0x23,
+          "ld2 {v0.s,v1.s}[1]: v0 lane 1 wrong");
+    CHECK(reg[20] == 0x24 && reg[21] == 0x25 && reg[22] == 0x26 && reg[23] == 0x27,
+          "ld2 {v0.s,v1.s}[1]: v1 lane 1 wrong (element layout)");
+    CHECK(reg[0] == 0x80 && reg[3] == 0x83 && reg[16] == 0x90 && reg[31] == 0x9F,
+          "ld2 {v0.s,v1.s}[1]: touched a lane it does not name");
+    memset(mem, 0xEE, sizeof mem);
+    __asm__ volatile("ldr q0, [%0]\n ldr q1, [%0, #16]\n st2 {v0.h, v1.h}[1], [%1]"
+                     : : "r"(reg), "r"(mem) : "memory", "v0", "v1");
+    CHECK(mem[0] == 0x82 && mem[1] == 0x83, "st2 {v0.h,v1.h}[1]: first register wrong");
+    CHECK(mem[2] == 0x92 && mem[3] == 0x93, "st2 {v0.h,v1.h}[1]: second register wrong");
+    CHECK(mem[4] == 0xEE, "st2 {v0.h,v1.h}[1]: wrote past the span");
+}
+
+// ---- a lane load in a loop, with vectors live across it --------------------------------------
+// The destination's other lanes come from the cache, and the accumulators stay valid across the op.
+static void lane_loop_case(void) {
+    uint32_t mem[16];
+    for (int i = 0; i < 16; i++) mem[i] = (uint32_t)(i * 7 + 1);
+    // The loop does float arithmetic on these words as bit patterns, so compare bits, not floats.
+    uint32_t got1[4], got3[4];
+    const uint32_t *p = mem;
+    __asm__ volatile(
+        "movi v0.4s, #0\n movi v2.4s, #1\n movi v3.4s, #0\n movi v4.4s, #2\n mov x9, #8\n"
+        "1: ld1 {v0.s}[1], [%[p]], #4\n"
+        "fadd v1.4s, v0.4s, v2.4s\n"
+        "fadd v3.4s, v3.4s, v4.4s\n"
+        "subs x9, x9, #1\n b.ne 1b\n"
+        "str q1, [%[a]]\n str q3, [%[b]]\n"
+        : [p] "+r"(p) : [a] "r"(got1), [b] "r"(got3)
+        : "memory", "cc", "x9", "v0", "v1", "v2", "v3", "v4");
+    CHECK(got1[0] == 1 && got1[1] == 51 && got1[2] == 1 && got1[3] == 1,
+          "lane load in a loop: other lanes wrong (%u %u %u %u)", got1[0], got1[1], got1[2], got1[3]);
+    CHECK(got3[0] == 16 && got3[3] == 16, "lane load in a loop: live vector wrong (%u)", got3[0]);
 }
 
 int main(int argc, char **argv) {
@@ -401,6 +457,8 @@ int main(int argc, char **argv) {
     x30_cases();
     ld1_cases();
     lane_cases();
+    lane_pair_cases();
+    lane_loop_case();
     if (fails) { printf("jit_neon_struct: FAILED (%d of %d)\n", fails, checks); return 1; }
     printf("jit_neon_struct: ALL PASS (%d checks)\n", checks);
     return 0;

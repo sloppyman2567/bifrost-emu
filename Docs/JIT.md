@@ -165,7 +165,7 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
 - Fused operations use one FMA3 instruction.
 - `fcmp` followed by `b.cond` is one compare and one or two jumps.
 - Vectors stay in XMM registers within a block when every operation allows it.
-- `LD2` to `LD4`, `ST2` to `ST4` and `LD1R` are native. If one faults, no register has changed.
+- `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.
 - The other SIMD instructions call helpers in `CodeGen/Native/`. They must preserve R10.
 
 ## Multithreaded code

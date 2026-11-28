@@ -181,6 +181,16 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         effects.xmm_clobbers = 0xF007;
         return true;
     }
+    if (inst.op == IROp::SIMD_STRUCT_LANE) {
+        // One lane of each named register; the other lanes stay in their XMM. Deliberately not a
+        // memory boundary: a load reads its destination so the lanes it does not touch survive.
+        const NativeStructureParams params = inst.native_structure_params();
+        for (unsigned i = 0; i < params.count; ++i) {
+            read(params.first + i);
+            if (params.load) write(params.first + i);
+        }
+        return true;
+    }
     effects.scalar = true;
     switch (inst.op) {
         case IROp::FP_BINOP: case IROp::FP_CSEL:

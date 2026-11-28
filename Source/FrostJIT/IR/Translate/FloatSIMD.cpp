@@ -89,6 +89,22 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                         block.insts.push_back(IRInst::make(IROp::CALL_INTERP,0,0,0,0,cur_pc));
                         return true;
                     }
+                    // One element per named register, at base + i*size; every other lane keeps its
+                    // value (QEMU keeps the upper half of a 64-bit arrangement). The block stays
+                    // alive: the guard steps the instruction on a fault, so no register has changed.
+                    // `.1D` (Q=0) has no encoding, and a list wrapping past V31 keeps the helper.
+                    if((p.size!=8 || p.q) && unsigned(p.first)+p.count<=32) {
+                        const uint16_t base=load_arm_reg(block,d.rn,true);
+                        block.insts.push_back(IRInst::make_struct_lane(base,p,cur_pc));
+                        if(p.post) {
+                            const unsigned total=p.count*p.size;
+                            const uint16_t off=d.rm==31 ? load_imm(block,total) : load_arm_reg(block,d.rm);
+                            const uint16_t nb=g_alloc.alloc();
+                            block.insts.push_back(IRInst::make(IROp::ADD,nb,base,off));
+                            store_arm_reg(block,d.rn,nb,true);
+                        }
+                        return true;
+                    }
                 }
                 // LD2-LD4 / ST2-ST4 multiple structures stay in the block: one guard over the whole
                 // span (any failure steps the guest instruction), a native de-interleave or

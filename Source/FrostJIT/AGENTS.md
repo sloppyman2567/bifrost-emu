@@ -155,13 +155,20 @@ A new history section can make an older "not measured" or "next section" line wr
 - Vector FMLA/FMLS by element are `SIMD_FP_FMA` with a lane (`fp_decode::vector_fp_fma_by_element`,
   checked before the native SIMD table). Single-register LD1R is `LOAD_MEM` + `SIMD_DUP`.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`
-  helper that still serves lane and replicate forms, `.1D` and register lists that wrap past V31. The translator emits the
+  helper that still serves the replicate loads (`LD2R`-`LD4R`), `.1D` and register lists that wrap past V31. The translator emits the
   post-index base update as separate IR after it, so the op itself never writes a GPR. Its guard covers the whole span with
   software checks and steps the guest instruction on any failure, and `compile_ir_inst` emits it before the vector cache is
   switched off (`struct_guard_emitted_`): the fault exit publishes dirty pinned vectors only while the cache is active.
   `compile_simd_structure_` uses XMM0-2 and XMM12-15 only; `vec_inst_effects` declares that clobber set (0xF007) and the
   registers read or written, so change them together. A post-index `Rm` is any of X0-X30 and only 31
   selects the immediate: the interpreter, the helper and the translator agree, and `jit_neon_struct` checks X30.
+- `SIMD_STRUCT_LANE` is the single-lane `LD1`/`ST1` and the LD2-LD4/ST2-ST4 single-structure form: one element of each named
+  register at `base + i*size`, with the post-index as separate IR. It is a cached vector op, not a memory boundary: a load
+  reads *and* writes its destination so the other lanes stay in the allocator's XMM, and `compile_simd_lane_` inserts with
+  `pinsrd`/`pinsrw`/`pinsrb` or extracts with `pextr*` in the live slot. QEMU is the reference for the semantics: only the
+  named lane changes, a 64-bit arrangement keeps its upper half (it is not cleared), and the post-index moves by `count*size`;
+  `jit_neon_struct` checks all four element sizes and both widths. Hosts without SSE4.1 step the instruction through
+  `emit_call_interp`. XMM0 is its only scratch; adding a clobber set or `memory_operands` would turn it back into a boundary.
 - `SMADDL`/`UMADDL`/`SMSUBL`/`UMSUBL` (and `smull`, `umull`, `smnegl`, `umnegl`) are not IR ops: the translator lowers them to `SEXT`/`ZEXT`
   32, `MUL` and `ADD`/`SUB`, so the allocator sees them. Do not bring back a fixed-register emitter for a multiply form. `IRInst::aux`
   carries SIMD element and lane numbers; no op keeps a vreg in it. `jit_maddl` compares against a multiply-free reference: a C

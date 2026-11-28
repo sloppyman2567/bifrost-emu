@@ -26,6 +26,9 @@ Speed:
 - Code that reads and writes a lot of memory runs a bit faster, most of all in Android apps.
 - `fmax(x, 0)` and `fmin` no longer fall back to the slow interpreter when the result is zero.
 - NEON narrowing instructions are cheaper, and code with `ldar`, `stlr`, `ldxr` or `stxr` reloads fewer registers.
+- NEON `ld1` and `st1` that copy one lane of a register run inside the translated block now, instead of calling a helper and
+  ending the block. A loop made only of those two instructions takes about a thirteenth of the host instructions it did.
+  No game has been timed with it yet.
 
 Windows and games:
 

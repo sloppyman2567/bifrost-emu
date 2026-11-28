@@ -138,6 +138,11 @@ enum class IROp : uint8_t {
     SIMD_STRUCT_MEM, // LD2-LD4/ST2-ST4 multiple structures, native, does not end the block:
                      // src1 = base address vreg, imm = NativeStructureParams (first register,
                      // count, element size, q, load). Post-index writeback is separate IR.
+    SIMD_STRUCT_LANE, // single-lane LD1/ST1 and LD2-LD4/ST2-ST4 single structure, native, does not
+                     // end the block: src1 = base address vreg, imm = NativeStructureParams (first
+                     // register, count, element size, lane, q, load). Register i takes or gives the
+                     // element at base + i*size; every other lane keeps its value (QEMU keeps the
+                     // upper half of a 64-bit arrangement). Post-index writeback is separate IR.
     SIMD_NATIVE_EXTRA, // dedicated compiled SIMD helper (no interpreter dispatch)
     SIMD_SCALAR_DUP, // SimdScalarDupParams: copy one lane, clear remaining bits
     SIMD_DUP,      // v[dest].lo = v[dest].hi = src1 (broadcast 64-bit)
@@ -506,6 +511,7 @@ struct IRInst {
     struct SimdArithParams arith_params() const;
     static IRInst make_native_structure(const NativeStructureParams&, uint64_t arm_pc);
     static IRInst make_struct_mem(uint16_t base, const NativeStructureParams&, uint64_t arm_pc);
+    static IRInst make_struct_lane(uint16_t base, const NativeStructureParams&, uint64_t arm_pc);
     NativeStructureParams native_structure_params() const { return NativeStructureParams::unpack(imm); }
     static IRInst make_native_simd(uint32_t opcode, uint64_t arm_pc);
     uint32_t native_simd_opcode() const { return static_cast<uint32_t>(imm); }

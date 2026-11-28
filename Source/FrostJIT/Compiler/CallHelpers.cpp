@@ -60,6 +60,15 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
             access = p.load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE;
             break;
         }
+        case IROp::SIMD_STRUCT_LANE: {
+            // The elements are contiguous, so one check covers every named register. As above, the
+            // step on failure is what keeps the destination's other lanes unchanged.
+            const auto p = inst.native_structure_params();
+            address = inst.src1; offset = 0;
+            size = p.count * p.size;
+            access = p.load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE;
+            break;
+        }
         case IROp::ATOMIC:
             address = inst.src1; size = inst.atomic_params().width;
             access = Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE;

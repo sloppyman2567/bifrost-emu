@@ -1,4 +1,5 @@
-// SIMD multiple-structure memory ops (LD2-LD4, ST2-ST4), native and inside the block.
+// SIMD multiple-structure memory ops (LD2-LD4, ST2-ST4) and the single-lane forms, native and
+// inside the block.
 //
 // SIMD_STRUCT_MEM runs in memory mode: the allocator publishes the vector registers it reads and any pinned
 // vector living in an XMM it clobbers (see vec_inst_effects), so v_lo/v_hi are authoritative for it. The guard
@@ -67,6 +68,51 @@ bool scatter_mask(int n, int e, bool q, int s, int j, uint8_t m[16]) {
     return any;
 }
 }  // namespace
+
+// Single-lane LD1/ST1 and the LD2-LD4/ST2-ST4 single-structure lane forms: register i takes or
+// gives the element at base + i*size, and every other lane keeps its value (QEMU keeps the upper
+// half of a 64-bit arrangement). Unlike SIMD_STRUCT_MEM this runs inside the vector cache:
+// vec_inst_effects says a load reads and writes its destination, so the allocator has already made
+// that register resident and the lane is inserted into or taken out of the live XMM, with no
+// writeback, no dispatcher round trip and no block end.
+bool FrostJIT::compile_simd_lane_(const IRInst& inst) {
+    if (inst.op != IROp::SIMD_STRUCT_LANE) return false;
+    const NativeStructureParams p = inst.native_structure_params();
+    if (!has_sse41()) {
+        // pinsr*/pextr* are SSE4.1. An older host runs the instruction itself instead.
+        emit_call_interp(inst.arm_pc, false);
+        return true;
+    }
+    clobber_flags();
+    flush_invalidate_host_regs((1u << RAX));
+    load_vreg_to_reg(RAX, inst.src1);
+    emit_untag_data_address(RAX);
+    for (unsigned i = 0; i < p.count; ++i) {
+        const int reg = (p.first + i) & 31;
+        int xmm = (vec_cache_active_ && !fp_cache_active_) ? vec_xmm(reg) : -1;
+        const bool cached = xmm >= 0;
+        if (!cached) {  // no vector cache in this block: cpu.v is authoritative, XMM0 is scratch
+            xmm = 0;
+            load_v16(0, reg);
+        }
+        emit_byte(0x66);
+        emit_byte(rex(p.size == 8, xmm >= 8, false, true));
+        if (p.load && p.size == 2) {
+            emit_byte(0x0F); emit_byte(0xC4);                    // pinsrw xmm, m16, imm8
+        } else {
+            emit_byte(0x0F); emit_byte(0x3A);
+            emit_byte(p.load ? (p.size == 1 ? 0x20 : 0x22)       // pinsrb / pinsrd, pinsrq
+                             : (p.size == 1 ? 0x14 : p.size == 2 ? 0x15 : 0x16));  // pextr*
+        }
+        emit_modrm_sib_win(xmm, RAX, static_cast<int32_t>(i * p.size));
+        emit_byte(static_cast<uint8_t>(p.lane));
+        if (p.load) {
+            if (cached) vec_cache_mark_dirty(reg);
+            else store_v16(0, reg);
+        }
+    }
+    return true;
+}
 
 bool FrostJIT::compile_simd_structure_(const IRInst& inst) {
     if (inst.op != IROp::SIMD_STRUCT_MEM) return false;

@@ -15,6 +15,8 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
     switch (inst.op) {
         case IROp::SIMD_STRUCT_MEM:
             return compile_simd_structure_(inst);
+        case IROp::SIMD_STRUCT_LANE:
+            return compile_simd_lane_(inst);
         case IROp::SIMD_LDST: {
             // width=1 (load): src1=lo vreg, src2=hi vreg → v[dest].lo, v[dest].hi
             // width=0 (store): v[dest].lo → src1 vreg, v[dest].hi → src2 vreg

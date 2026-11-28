@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Single-lane ld1/st1 run in the block (2026-11-28)
+
+Workload: a loop of `ld1 {v0.s}[1]` and `st1 {v0.s}[1]` run 5,000,000 times (`perf stat -e instructions:u`), and
+`Tests/Unit/jit_neon_struct.c` for values and faults. Before: 7,287,308,000 host instructions and 464 ms. After:
+567,049,000 and 60 ms. That is 1,457 → 113 instructions an iteration, about 670 fewer for each lane op — most of it
+the block end and dispatcher round trip that every helper call cost, not the helper's body. The loop is nothing but
+those two instructions, so this is the ceiling; a game gains only its share of them.
+
+The IR op is `SIMD_STRUCT_LANE`: one element of each named register at `base + i*size`, with the post-index as separate
+IR. It is a cached vector op, not a memory boundary — a load reads and writes its destination, so the allocator has the
+register in an XMM and the lane goes in with `pinsrd`/`pinsrw`/`pinsrb` (or comes out with `pextr*`) with no writeback
+and no dispatcher round trip. Hosts without SSE4.1 step the instruction in the interpreter instead.
+
+QEMU was the reference for the semantics, and settled one thing the earlier entry got wrong for this form: a 64-bit
+arrangement keeps its upper half on a lane load, it is not cleared (that clearing belongs to the multiple-structure
+`ld1`). Only the named lane changes, and the post-index immediate is `count*size` (4 for one register, 8 for two).
+
+`LD2R`-`LD4R`, `.1D` (Q=0) and register lists that wrap past V31 still reach `native_structure`; on this test the shape
+census reports only 2 calls, the `.1D` form. `jit_neon_struct` passes 1,749 checks under QEMU, under the JIT and under
+`--no-jit`, and 1,581 under `BIFROST_JIT_VERIFY=1 ... no-fault`. Two guest-register divergences that verify mode logs on
+the benchmark and on the test appear unchanged with the lane instructions replaced by `ldr q0`/`str q0`, so they are
+the harness's, not this op's.
+
+Not measured: a game. The Solar Smash beam profile put `native_structure` at 6.8% of instructions, and 97.8% of its
+calls were this shape, so the scene should lose most of that row — a re-run of the same profile decides how much,
+and `BIFROST_FRAME_TRACE` decides whether the tail moves.
+
 ## A native lane ld1/st1 path that read `cpu.v` was wrong (2026-11-28)
 
 Attempted: emit single-structure lane accesses (`ld1 {v0.s}[1]`, 97.8% of the structure helper's calls) in-block as
@@ -28,7 +55,8 @@ together.
 
 Each of those calls ends its block, flushes every vector register and goes back through the dispatcher, so the helper's own work is the smaller
 half of the cost. The emitter's LD2-LD4/ST2-ST4 path and the guarded `ld1r` path do not cover these; a single-structure lane access needs one
-element inserted into (or extracted from) the named lane and the rest of the register left alone.
+element inserted into (or extracted from) the named lane and the rest of the register left alone. That is what the entry above built; the
+replicate loads, `.1D` and lists that wrap past V31 are what still reach the helper.
 
 ## Retirement stopped wiping every thread's dispatch cache (2026-11-28)
 

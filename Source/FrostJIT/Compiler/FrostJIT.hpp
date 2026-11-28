@@ -2035,6 +2035,7 @@ private:
     bool compile_simd_moves_(const IRInst& inst);
     bool compile_simd_memory_(const IRInst& inst);
     bool compile_simd_structure_(const IRInst& inst);  // SIMD_STRUCT_MEM: LD2-LD4 / ST2-ST4
+    bool compile_simd_lane_(const IRInst& inst);       // SIMD_STRUCT_LANE: single-lane LD1/ST1
     bool compile_simd_shifts_(const IRInst& inst);
     bool compile_simd_elements_(const IRInst& inst);
     bool compile_simd_widening_(const IRInst& inst);
