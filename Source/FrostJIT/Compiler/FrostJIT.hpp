@@ -2270,6 +2270,10 @@ private:
     static bool pin_readable(const IRInst& inst, uint16_t v);
     int scaled_vreg_ = -1;
     int scaled_shift_ = 0;
+    // The register holding the unshifted value when that value is a pinned guest register: the fused
+    // SHL then moves nothing, and the ADD names the pin as its SIB index (`lea d, [base + pin*2^n]`).
+    // -1 when the SHL allocated a register of its own for the shifted value, as before.
+    int scaled_index_reg_ = -1;
     void materialize_scaled();
     // ── Block-local constant tracking ────────────────────────────────
     // jit_consts_[v] = constant value of scratch vreg `v`, populated when

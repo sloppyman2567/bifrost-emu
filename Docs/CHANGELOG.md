@@ -43,6 +43,8 @@ Speed:
   In a 90 s Solar Smash run, on the same scene and beam as the saved profile, the helper dropped out of the profile
   (6.8% to 0.0% of instructions) and the process ran 7.5% fewer host instructions while showing more frames. One run
   each, so treat that as indicative.
+- An address that scales a register a loop keeps in the CPU, like `[x1, x2, lsl #3]`, is built with one instruction
+  instead of two. CoreMark runs 0.8% fewer host instructions for it.
 
 Windows and games:
 

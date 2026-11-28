@@ -97,6 +97,9 @@ A loop keeps up to four guest registers in R12 to R15 for its whole run (`select
 `BIFROST_NO_PIN_INPLACE=1` turns the direct use off. Memory can be behind these registers, so every exit and every fault writes them back. Tests:
 `jit_selfloop_pins`, `jit_pin_inplace`.
 
+An address that scales a pinned register, such as `[x1, x2, lsl #3]`, names the pin as the `lea`'s index. The shift is fused into that
+`lea` and no longer copies the register into a scratch one first.
+
 #### Mid-block exits
 
 A `cbz`, `cbnz`, `tbz`, `tbnz` or `b.cond` that leaves such a loop becomes an exit in the middle of the block (`SideExit.cpp`). Its code is placed after the block and uses the

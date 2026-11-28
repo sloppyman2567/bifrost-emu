@@ -1170,6 +1170,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         scaled_add_.assign(n, 0);
         lazy_load_vreg_ = -1;
         scaled_vreg_ = -1;
+        scaled_index_reg_ = -1;
         for (size_t i = 0; i + 1 < n; i++) {
             const IRInst& op = ir_block.insts[i];
             const IRInst& nx = ir_block.insts[i + 1];

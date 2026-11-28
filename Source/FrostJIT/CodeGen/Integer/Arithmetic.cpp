@@ -58,10 +58,20 @@ uint64_t crc32_software(uint64_t seed, uint64_t data, uint64_t bytes, uint64_t c
 void FrostJIT::materialize_scaled() {
     if (scaled_vreg_ < 0) return;
     const int v = scaled_vreg_;
+    const int from = scaled_index_reg_;
     scaled_vreg_ = -1;
+    scaled_index_reg_ = -1;
     clobber_flags();  // may spill v; the shift below overwrites host flags
-    const int r = ensure_vreg(v);
+    int r;
+    if (from >= 0) {
+        // The unshifted value was left in the pin: copy it out before shifting it in place.
+        r = alloc_reg_excluding(from, -1);
+        emit_mov_reg(r, from);
+    } else {
+        r = ensure_vreg(v);
+    }
     emit_shift_imm8(r, 4, static_cast<uint8_t>(scaled_shift_));
+    set_vreg_reg(v, r);
     vreg_dirty_[v] = true;
     dirty_host_regs_ |= (1u << r);
 }
@@ -256,7 +266,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // emitter then read src2's register as src1. ensure_two_vregs
             // re-reads both homes after the last evicting call.
             int s1, s2;
-            ensure_two_vregs(inst.src1, inst.src2, &s1, &s2);
+            if (scaled && scaled_index_reg_ >= 0) {
+                // The shifted operand never left its pin (see the SHL case): name it directly.
+                s1 = ensure_vreg(inst.src1);
+                s2 = scaled_index_reg_;
+            } else {
+                ensure_two_vregs(inst.src1, inst.src2, &s1, &s2);
+            }
             int d;
             if (inst.op == IROp::ADD) {
                 // dest == src1 computes in place (a pinned register's update must stay in its pin).
@@ -268,6 +284,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 if (scaled) {
                     // lea d, [s1 + s2*2^n]: s2 holds the unshifted operand.
                     scaled_vreg_ = -1;
+                    scaled_index_reg_ = -1;
                     const bool disp = (s1 & 7) == 5;
                     emit_alu_rex(d >= 8, s2 >= 8, s1 >= 8);
                     emit_byte(0x8D);
@@ -349,11 +366,23 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     const int count = static_cast<int>(cit->second);
                     kill_vreg(inst.src2);
                     const int s1 = ensure_vreg(inst.src1);
+                    if (inst.src1 <= 30 && arch_pin_[inst.src1] == s1) {
+                        // A pinned guest register is already in a register the ADD can name as its
+                        // SIB index, and the pin survives until then: no copy. The result vreg stays
+                        // unmapped, since its only reader is the ADD (scaled_add_). materialize_scaled()
+                        // copies the pin out if the ADD does not take it after all.
+                        drop_vreg(inst.dest);
+                        scaled_vreg_ = inst.dest;
+                        scaled_shift_ = count;
+                        scaled_index_reg_ = s1;
+                        return 0;
+                    }
                     const int d = result_reg(inst.src1, s1);
                     if (d != s1) emit_mov_reg(d, s1);
                     set_vreg_reg(inst.dest, d);
                     scaled_vreg_ = inst.dest;
                     scaled_shift_ = count;
+                    scaled_index_reg_ = -1;
                     return 0;
                 }
             }
