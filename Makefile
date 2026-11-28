@@ -445,7 +445,7 @@ test: $(TARGET)
 
 # Differential replay plus separate threaded oracle runs (no shared-memory replay).
 SHELL := /bin/bash
-verify: $(TARGET) test-ir-ssa test-native-simd-helpers
+verify: $(TARGET) test-ir-ssa test-native-simd-helpers test-guest-debugger-before-fork
 	@bash Scripts/Testing/verify_jit.sh "$(TARGET)"
 
 
@@ -772,6 +772,12 @@ test-native-simd-helpers:
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CXXFLAGS) Tests/Host/native_simd_helpers.cpp Source/FrostJIT/CodeGen/Native/NativeSIMD.cpp Source/System/Core/DecodeCache.cpp -o $(OBJDIR)/native_simd_helpers $(LDFLAGS)
 	./$(OBJDIR)/native_simd_helpers Tools/CodeGen/native_simd_expected.txt
+
+.PHONY: test-guest-debugger-before-fork
+test-guest-debugger-before-fork: $(LIB)
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CXXFLAGS) Tests/Host/guest_debugger_before_fork.cpp $(LIB) -o $(OBJDIR)/guest_debugger_before_fork $(LDFLAGS)
+	./$(OBJDIR)/guest_debugger_before_fork
 
 .PHONY: test-host-timezone
 test-host-timezone:

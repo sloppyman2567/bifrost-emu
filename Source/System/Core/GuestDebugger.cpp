@@ -380,23 +380,29 @@ bool GuestDebugger::register_task(CPU& cpu) {
     return true;
 }
 void GuestDebugger::before_fork() {
-    impl_->shared->forked.store(true);
-    // Nothing here may throw or allocate: the caller is the guest's fork, and
-    // an escape used to reach std::unexpected and kill the process (a thread
-    // that could not be created, EAGAIN, was enough). The service thread is
-    // optional; the guest's fork is not.
+    // Nothing here may throw: the caller is the guest's fork, and an escape reaches
+    // std::unexpected and takes the process with it. Seen in Solar Smash, from inside this
+    // function. The debugger is optional; the guest's fork is not, so catch at the boundary
+    // and say what happened.
     try {
+        impl_->shared->forked.store(true);
+        // Quiesce service access to process-private signal-table/pending locks while fork
+        // copies them. The shared lock itself remains process-shared.
         impl_->start_service();
-    } catch (const std::exception&) {
+        if (impl_->fork_lock) impl_->fork_lock->acquire();
+    } catch (const std::exception& e) {
         static bool warned = false;
         if (!warned) {
             warned = true;
-            fprintf(stderr, "[bifrost-emu] guest debugger service unavailable; continuing without it\n");
+            fprintf(stderr, "[bifrost-emu] guest debugger before_fork: %s; forking without it\n", e.what());
+        }
+    } catch (...) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            fprintf(stderr, "[bifrost-emu] guest debugger before_fork: non-std exception; forking without it\n");
         }
     }
-    // Quiesce service access to process-private signal-table/pending locks
-    // while fork copies them. The shared lock itself remains process-shared.
-    if (impl_->fork_lock) impl_->fork_lock->acquire();
 }
 void GuestDebugger::fork_return(bool child) {
     if (!impl_->fork_lock) return;
