@@ -91,13 +91,22 @@ void FrostJIT::rp_select_entry(const IRBlock& block, uint64_t start_pc) {
     rp_stub_n_ = 0;
     std::vector<uint64_t>& pred_layouts = rp_pred_scratch_;
     const bool have_preds = rp_pred_layouts(start_pc, pred_layouts) > 0;
+    // The host register most predecessor slots hold each register in: a slot that holds it elsewhere loads it in a stub instead,
+    // so the host the most slots agree on leaves the fewest loads (and the most edges that cover the entry outright).
     int8_t pred_host[31];
+    uint16_t pred_votes[31][8] = {};
     for (int g = 0; g < 31; g++) pred_host[g] = -1;
     for (uint64_t layout : pred_layouts)
         for (int i = 1; i <= static_cast<int>(layout & 0xFF); i++) {
             const uint8_t entry = static_cast<uint8_t>(layout >> (8 * i));
-            if (pred_host[entry >> 3] < 0) pred_host[entry >> 3] = static_cast<int8_t>(RP_HOSTS[entry & 7]);
+            if ((entry >> 3) < 31) ++pred_votes[entry >> 3][entry & 7];
         }
+    for (int g = 0; g < 31; g++) {
+        int best = -1, votes = 0;
+        for (int h = 0; h < 8; h++)
+            if (pred_votes[g][h] > votes) { votes = pred_votes[g][h]; best = h; }
+        if (best >= 0) pred_host[g] = static_cast<int8_t>(RP_HOSTS[best]);
+    }
     // The registers every translated predecessor slot holds, in one host register: handing one of those on costs no edge a load.
     const bool pass_through = have_preds && dbg().reg_pass_through;
     int8_t all_host[31];

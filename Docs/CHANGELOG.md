@@ -23,6 +23,8 @@ Speed:
   10% fewer CPU cycles. Translating takes longer with it, so big Android apps use more CPU and memory while they start. You can turn it off for an app with
   "JIT Carry" in its settings (`asgard config APP jit_carry off`), or everywhere with `BIFROST_CARRY=0`.
 - Tight loops and loops that search for something run with fewer instructions.
+- A block now picks up a register at its start from the host register most of the blocks that jump to it agree on, instead of the first one seen, so fewer
+  of those jumps load it again. CoreMark uses 0.06% fewer instructions; no game has been timed with it.
 - Code that reads and writes a lot of memory runs a bit faster, most of all in Android apps.
 - `fmax(x, 0)` and `fmin` no longer fall back to the slow interpreter when the result is zero.
 - NEON narrowing instructions are cheaper, and code with `ldar`, `stlr`, `ldxr` or `stxr` reloads fewer registers.
