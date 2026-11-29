@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2040" height="1040" viewBox="0 0 2040 1040">
+  <!-- A generic ultrawide monitor for gameplay clips. The screen (x 160, y 100, 1720 x 720: 3440 x 1440 at half size)
+       is cut out, so a clip placed under the frame shows through it. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3036"/>
+      <stop offset="1" stop-color="#14181c"/>
+    </linearGradient>
+    <linearGradient id="neck" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f1215"/>
+      <stop offset="0.35" stop-color="#22282e"/>
+      <stop offset="1" stop-color="#1a1f24"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c3238"/>
+      <stop offset="1" stop-color="#161a1e"/>
+    </linearGradient>
+    <linearGradient id="bridge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#93c9f2" stop-opacity="0"/>
+      <stop offset="0.2" stop-color="#93c9f2"/>
+      <stop offset="0.5" stop-color="#a8e6bd"/>
+      <stop offset="0.8" stop-color="#f6b48f"/>
+      <stop offset="1" stop-color="#f6b48f" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#000" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Shadow on the desk -->
+  <ellipse cx="1020" cy="1012" rx="440" ry="20" fill="url(#shadow)"/>
+
+  <!-- Stand -->
+  <path d="M962 856 L1078 856 L1106 972 L934 972 Z" fill="url(#neck)"/>
+  <rect x="760" y="966" width="520" height="30" rx="15" fill="url(#base)"/>
+  <rect x="772" y="968" width="496" height="3" rx="1.5" fill="#ffffff" fill-opacity="0.08"/>
+
+  <!-- Body with the screen cut out (even-odd: the inner rectangle is a hole) -->
+  <path fill="url(#body)" fill-rule="evenodd"
+        d="M148 60 H1892 A28 28 0 0 1 1920 88 V832 A28 28 0 0 1 1892 860 H148 A28 28 0 0 1 120 832 V88 A28 28 0 0 1 148 60 Z
+           M160 100 V820 H1880 V100 Z"/>
+  <!-- Rim light along the top edge and a hairline around the screen -->
+  <path d="M121.5 88 A26.5 26.5 0 0 1 148 61.5 H1892 A26.5 26.5 0 0 1 1918.5 88" fill="none" stroke="#ffffff"
+        stroke-opacity="0.10" stroke-width="3"/>
+  <rect x="159" y="99" width="1722" height="722" fill="none" stroke="#000000" stroke-opacity="0.6" stroke-width="2"/>
+
+  <!-- The bridge: a thin line in the project colours under the screen -->
+  <rect x="720" y="835" width="600" height="4" rx="2" fill="url(#bridge)"/>
+</svg>

@@ -168,7 +168,8 @@ def performance():
 
 
 def screenshots(output, url):
-    """The screenshots of Docs/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page)."""
+    """The screenshots of Docs/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
+    one (a gameplay loop) is copied as it is."""
     try:
         from PIL import Image
     except ImportError:
@@ -181,11 +182,18 @@ def screenshots(output, url):
         source = ROOT / "Docs" / src
         stem = source.parent.name.lower() + "-" + source.stem
         with Image.open(source) as image:
-            image = image.convert("RGB")
-            image.thumbnail((960, 960))
-            image.save(images / f"{stem}.webp", quality=80, method=6)
-            width, height = image.size
-        shots.append(f'    <figure><img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
+            animated = getattr(image, "is_animated", False)
+            if animated:
+                # A gameplay loop is already sized and encoded for the page: re-encoding would keep one frame.
+                width, height = image.size
+                shutil.copyfile(source, images / f"{stem}.webp")
+            else:
+                image = image.convert("RGB")
+                image.thumbnail((960, 960))
+                image.save(images / f"{stem}.webp", quality=80, method=6)
+                width, height = image.size
+        figure = '<figure class="wide">' if animated else "<figure>"
+        shots.append(f'    {figure}<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
                      f'height="{height}" loading="lazy" decoding="async"><figcaption>{html.escape(caption)}'
                      f"</figcaption></figure>")
     if not shots:

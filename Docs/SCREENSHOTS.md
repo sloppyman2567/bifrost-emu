@@ -4,6 +4,8 @@ User-supplied captures, not benchmarks, from October and November 2026. More are
 [SpongeBob](Apps/spongebob.md#screenshots-2026-11-01), [Azur Lane](Apps/azur-lane.md#screenshots-2026-10-14) and
 [Umamusume](Apps/umamusume.md#screenshots-2026-11-01) galleries. The project site shows the same pictures.
 
+<img src="Images/SpongeBob-2026-11-29/gameplay-loop.webp" alt="SpongeBob Krusty Cook-Off gameplay loop" width="960"><br><sub>SpongeBob: Krusty Cook-Off, 14 seconds of play on a 3440x1440 monitor (Android)</sub>
+
 <table>
 <tr>
 <td><img src="Images/SpongeBob-2026-11-01/gameplay.png" alt="SpongeBob cooking gameplay" width="320"><br><sub>SpongeBob: Krusty Cook-Off (Android)</sub></td>
