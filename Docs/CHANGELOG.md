@@ -33,6 +33,9 @@ Speed:
   compare, now runs as one block. That saves 4% to 10% more cycles on three of the test loops.
 - Code that compares, then reads or writes memory, then compares again no longer saves the CPU flags in between: if the access faults,
   its exit works them out again. CoreMark uses about 1.3% fewer cycles.
+- Linux programs no longer check every memory access against the end of guest memory: CoreMark runs about 7% faster. The catch: a
+  program that follows a wild pointer far outside its memory may now overwrite the emulator's own memory instead of crashing cleanly. Android
+  apps still check every access.
 - New code gets the quick translation first, and only code that runs 2,048 times gets Carry's slower one. The Android runtime's start-up
   takes about 2% fewer cycles and 8% less translation time, and CoreMark runs about as fast as before. `BIFROST_CARRY_AFTER=0` gives every
   block Carry at once, as before.

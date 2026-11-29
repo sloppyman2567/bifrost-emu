@@ -150,9 +150,14 @@ A normal load or store checks the address against the end of guest memory and th
 handled. Android's pointer tags are removed from a copy of the address. A second access to an address that was just checked skips the check (`scan_covered_guards`).
 Pairs check everything first.
 
+A Linux program (no Android pointer tags) skips the check altogether until it opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
+reaches whatever the host has mapped there, and faults only if nothing is. Opening a userfaultfd replaces the JIT with one that checks again, because a page
+registered as missing reads zero on the host. Android always checks. Tests: `jit_wild_pointer`, `test_userfaultfd`.
+
 ### Registered native memory faults
 
-The signal handler only accepts a fault from a known instruction, inside a `FaultScope`, with the right memory base and an address in guest memory. It then jumps to that
+The signal handler only accepts a fault from a known instruction, inside a `FaultScope`, with the right memory base and an address in guest memory; a SIGSEGV
+from such an instruction is taken even outside guest memory, since an unchecked access can fault there. It then jumps to that
 instruction's recovery code, which puts the guest state back and runs the instruction in the interpreter. Each 256 KiB chunk of code has its own sorted list of
 these instructions. The lists are a sparse reservation and opt out of transparent huge pages (`HostPagePolicy.hpp`), so one fault site does not commit 2 MiB.
 Test: `jit_host_fault`.

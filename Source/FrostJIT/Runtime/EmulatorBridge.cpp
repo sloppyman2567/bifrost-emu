@@ -189,12 +189,12 @@ void Emulator::enable_jit() {
         }
     }
 }
-bool Emulator::renew_jit(FrostJIT* full) {
+bool Emulator::renew_jit(FrostJIT* full, const char* reason) {
     if (jit_generations::unreleased() >= jit_generations::kMaxUnreleased) return false;
     std::lock_guard<std::mutex> g(jit_renew_mu_);
     if (jit_.get() != full) return true;  // another thread already replaced it
     if (jit_generations::unreleased() >= jit_generations::kMaxUnreleased) return false;
-    BIFROST_INSTANT("jit code cache full: replaced");
+    BIFROST_INSTANT("jit replaced by a fresh instance");
     auto fresh = std::make_unique<FrostJIT>();
     configure_jit(*fresh);
     // Join multithreaded mode before any thread can run it (the ticker is already running).
@@ -205,10 +205,21 @@ bool Emulator::renew_jit(FrostJIT* full) {
     if (verbose_) {
         size_t retired = 0, released = 0;
         jit_generations::counts(retired, released);
-        fprintf(stderr, "[%s] frostJIT: code cache full (%zu KiB, %zu blocks): replaced by a fresh one "
-                "(%zu retired, %zu released)\n", CODENAME, used >> 10, blocks, retired, released);
+        fprintf(stderr, "[%s] frostJIT: %s (%zu KiB, %zu blocks): replaced by a fresh one "
+                "(%zu retired, %zu released)\n", CODENAME, reason, used >> 10, blocks, retired, released);
     }
     return true;
+}
+// The new instance compiles every access with its gate compare (uffd tracking is on). Code of the old one can still run until each
+// thread passes a dispatch boundary, so a page registered missing within that window could be read natively; ART opens its userfaultfd
+// long before it registers missing pages, and an Android process never compiles unguarded code (access_unguarded).
+void Emulator::require_jit_guards() {
+    if (!jit_ || !jit_enabled_) return;
+    FrostJIT* current = jit_.get();
+    if (!current || !current->unguarded_access_count()) return;
+    if (renew_jit(current, "a userfaultfd needs checked accesses")) return;
+    // A previous instance is still waiting to be released: drop this one's translations instead.
+    current->invalidate_range(0, mem_.window_size(), CodeInvalidation::Map);
 }
 void Emulator::restart_jit_for_exec() {
     if (!jit_ && !jit_wanted_) return;

@@ -295,6 +295,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                 ret_err(EINVAL); return 0;
             }
             mem_.enable_uffd_tracking();
+            emu.require_jit_guards();  // registered missing pages read zero on the host: plain accesses must check them again
             const int flags = O_RDONLY | static_cast<int>(a0 & (O_CLOEXEC | O_NONBLOCK));
             ret_host(static_cast<uint64_t>(static_cast<int64_t>(
                 emu.fds().allocate(std::make_shared<yggdrasil::UffdNode>(flags)))));

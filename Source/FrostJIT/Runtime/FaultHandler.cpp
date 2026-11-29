@@ -225,8 +225,11 @@ bool FrostJIT::redirect_memory_fault(int signo, void* raw_info, void* context) {
     const uintptr_t win = reinterpret_cast<uintptr_t>(jit->window_base_);
     const uintptr_t addr = reinterpret_cast<uintptr_t>(info->si_addr);
     if (rip < base || rip - base >= jit->code_buf_limit_ ||
-        static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_R10]) != win ||
-        addr < win || addr - win >= jit->guest_memory_->window_size()) return false;
+        static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_R10]) != win) return false;
+    // An unguarded access (access_unguarded) can fault past the window, or on a non-canonical address (si_addr 0). At a registered
+    // site that is still the guest's access: the interpreter replays it and raises the guest's SIGSEGV with the guest address.
+    // SIGBUS is delivered with the address below, so it keeps the window test.
+    if ((addr < win || addr - win >= jit->guest_memory_->window_size()) && signo != SIGSEGV) return false;
     const uint32_t offset = static_cast<uint32_t>(rip - base);
     const size_t chunk = offset / kCodeChunk;
     const std::atomic<uint64_t>* sites = jit->fault_sites_ + chunk * kFaultSitesPerChunk;

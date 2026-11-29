@@ -135,6 +135,13 @@ first: `-v` must report blocks given Carry and chain edges into a register entry
 x19 of the signal frame. It also covers a load that overwrites a compare input, a fault on the second access, and a control whose input is rewritten
 before the access. It runs 3,000 rounds, so the probes are translated with Carry too. `-v` prints how many fault exits recompute the flags; QEMU passes it.
 
+### Wild pointers without a bound check (2026-11-29)
+
+`Tests/Unit/jit_wild_pointer.c` (`run_tests.sh` entry `jit_wild_pointer`, also a threaded oracle in `make verify`) loads and stores through addresses
+above the 48-bit user range with a zero top byte, 3,000 times each, and checks that every one raises SIGSEGV with that address and pc and that the
+program goes on. QEMU agrees on the faults and pcs but reports address 0 (it passes on the host's non-canonical fault). `test_userfaultfd` warms its
+hot loop before it opens the first userfaultfd, so the JIT must replace that loop's unchecked code; without the replacement three checks fail.
+
 ### Carry loop report (2026-11-24)
 
 `Tests/Unit/carry_loop.c` and `Scripts/Testing/test_carry_report.sh` (`run_tests.sh` entry `carry_report`) run a hand-written four-block loop over five

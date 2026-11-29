@@ -2,6 +2,32 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Linux guests without the bound check (2026-11-29)
+
+The maintainer chose the fastest form of the guard ceiling above: no check at all, accepting that a wild pointer past guest memory reaches host memory
+(and faults only where nothing is mapped). `access_unguarded` compiles every plain scalar access as covered for a guest without Android pointer tags, in
+the shared JIT, before any userfaultfd: the 64 TiB window is `PROT_NONE` where nothing is mapped, so guest pages still fault through host protection.
+`redirect_memory_fault` now takes a SIGSEGV at a registered site whatever the address (a non-canonical one arrives with si_addr 0); `jit_fault_step`
+replays the access in the interpreter, which raises the guest's SIGSEGV with the guest address. A page registered missing with userfaultfd reads zero on
+the host, so the userfaultfd syscall renews the JIT (`Emulator::require_jit_guards`; with a retired instance still unreleased it invalidates everything
+instead); waiting for the release there would deadlock when the syscall runs below native call frames (`jit_call_depth`), so code still running until
+a thread's next dispatch boundary is the remaining window. Android opens its userfaultfd when libart loads, and never compiles unguarded code anyway
+(the ART bootstrap reports 0 unguarded accesses).
+
+CoreMark `0 0 0 200000`, six `TMPPAD` placements alternating against e5b6a52b (`perf stat`, a busier desktop than the earlier sweeps): cycles median
+42.18 G -> 39.72 G (-5.8%), lower at all six; instructions 156.46 G -> 132.43 G (-15.4%); iterations per second median 19,703 -> 20,830 (+5.7%).
+Five alternating unpadded runs without `perf` on a quieter desktop: 21,052 -> 22,616 iterations per second median (+7.4%; ranges 20,397-21,202 and
+22,343-22,802), about 58.7% of the native 38,400-38,700 of 2026-11-25.
+
+Tests: `jit_wild_pointer` (new) faults through addresses above the 48-bit user range; QEMU agrees on faults and pcs but reports si_addr 0 (it forwards
+the host's non-canonical fault). `test_userfaultfd` now warms its hot loop before the first userfaultfd; without the renewal three of its checks fail.
+`make verify` (114 differential fixtures, 18 threaded oracles), 68 JIT, userfaultfd and guard tests, 65 toybox and real-world tests pass.
+
+Found on the way, not changed: for a Linux guest the emulator reports a tagged address's full value in si_addr, while Linux on arm64 strips the top
+byte (TBI); QEMU follows Linux. Android guests already strip it.
+
+Not measured: games (all Android, unchanged), Linux games, the game-style kernels.
+
 ## NZCV in self-loops: tried and dropped (2026-11-29)
 
 Built on 5890c7a2 and not committed (the diff is gone with the job's temp directory). A self-loop's head on the second and later passes holds the flags

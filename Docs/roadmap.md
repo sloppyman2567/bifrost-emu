@@ -36,7 +36,8 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
 - **Loops:** stop reloading values that don't change and storing ones that get overwritten. Keep two more registers across loops, and align loop bodies.
 - **Between blocks:** merge blocks that only have one way in, and make jumps and returns cheaper.
 - **Vectors:** use three-operand AVX-128 instructions to avoid copies, and stop using 256-bit instructions for 128-bit shifts.
-- **Memory checks:** measure how much they cost in a game, then do register pairs.
+- **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
+  protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, some narrowing shifts, and whatever else shows up while Android starts.
 - **Carry regions:** keep registers loaded across loops made of several blocks ([design](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
 

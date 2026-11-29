@@ -202,6 +202,13 @@ static void check_readonly_move(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     page = (size_t)sysconf(_SC_PAGESIZE);
+    // Warm sum_pages before any userfaultfd exists: under bifrost-emu a Linux guest's JIT then compiles plain accesses without their
+    // check, and opening the userfaultfd below must replace that code, or the hot loop over missing pages reads zeros instead of faulting.
+    char *early = mmap(NULL, PAGES * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    long early_sum = 0;
+    for (int i = 0; i < PAGES; i++) early[i * page + 8] = 1;
+    for (int r = 0; r < 20000; r++) early_sum += sum_pages(early);
+    CHECK(early_sum == 20000L * PAGES);
     errno = 0;
     // Unknown flags (with USER_MODE_ONLY: the permission check runs first).
     CHECK(syscall(SYS_userfaultfd, 0x40000000 | UFFD_USER_MODE_ONLY) == -1 && errno == EINVAL);

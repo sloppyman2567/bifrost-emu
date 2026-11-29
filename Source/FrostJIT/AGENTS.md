@@ -131,6 +131,14 @@ A new history section can make an older "not measured" or "next section" line wr
   `guard_checked_` records that the earlier access really emitted its compare. A covered access is still a registered fault site
   with its fault exit (`DeferredGuard::covered` drops only the compare and the page checks); an acquire load is never covered.
   Add an op to the scan's list only if it cannot branch, call, fault or write the base. `jit_guard_stubs` has the pair cases.
+- Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without Android pointer tags in
+  the shared JIT, while `Memory::uffd_tracking()` is off, outside recording, verification and store tracing. It relies on two things: guest pages
+  fault through host protection, and `redirect_memory_fault` takes a SIGSEGV at a registered site whatever its address (the interpreter replays the
+  access; SIGBUS keeps the window test, as it trusts the address). The userfaultfd syscall calls `Emulator::require_jit_guards`, which renews the JIT
+  (or invalidates it all when a retired instance still waits) so code that skipped the check stops being entered; code still running in a thread
+  until its next dispatch boundary is the remaining window, which no test covers. A new path that reads the gate or software checks must not assume
+  unguarded code checked. `jit_wild_pointer` covers wild addresses; `test_userfaultfd` warms its hot loop before opening the userfaultfd, and fails
+  without the renewal.
 - A single-thread self-loop's conditional jump is retargeted past the patchable slot when nothing sits between them
   (`note_selfloop_jcc`, patched in `translate_block`). Anything that rewrites or NOPs the slot must treat the jump too: replay
   in `Dispatch.cpp` uses `BlockEntry::selfloop_jcc_back`, and the disk cache records it (`NativeBody`, format version in

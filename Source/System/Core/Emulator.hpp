@@ -360,7 +360,9 @@ public:
     // A JIT whose code budget ran out asks for a successor (FrostJIT::translate_entry). Makes a
     // fresh instance current and retires `full`; false when too many retired instances are
     // still unreleased, and `full` then stays the current (interpreter-falling-back) one.
-    bool            renew_jit(FrostJIT* full);
+    bool            renew_jit(FrostJIT* full, const char* reason = "code cache full");
+    // A userfaultfd now exists: replace a JIT that compiled unguarded accesses (FrostJIT::access_unguarded).
+    void            require_jit_guards();
     // After execve: give the new image a fresh JIT. A fork child inherits the parent's FrostJIT
     // copy-on-write with the JIT switched off (its code buffer and locks belong to threads that
     // do not exist here), and an exec in the same process leaves the old one stopped; either way

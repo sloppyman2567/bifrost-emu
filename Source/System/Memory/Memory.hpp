@@ -235,6 +235,7 @@ public:
     // Missing-page tracking starts with the first userfaultfd and stays on.
     // The state lives in direct_page_flags_ for every guest page.
     void enable_uffd_tracking();
+    bool uffd_tracking() const { return uffd_tracking_.load(std::memory_order_acquire); }
     // For the periodic statistics: pages that need software checks now, how
     // often the flag went on, and whether it is sticky.
     struct SoftwareCheckStats {

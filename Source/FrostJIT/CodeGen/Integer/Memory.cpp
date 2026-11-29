@@ -18,6 +18,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/Emulator.hpp"
 #include "FrostJIT/IR/IR.hpp"
+#include "System/Core/DebugFlags.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -25,6 +26,10 @@ namespace arm64emu {
 // Scalar native accesses use allocator-selected scratch registers. Only the
 // cold exit spills live state for a C call; successful accesses retain all
 // other mappings.
+bool FrostJIT::access_unguarded() const {
+    return core_->renewable_ && fault_sites_ && guest_memory_ && !data_tbi() && !guest_memory_->uffd_tracking() &&
+           !recording_ && !record_oracle_ && !dbg().jit_verify && !dbg().need_store_pc();
+}
 bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16) return compile_guarded_vec16(inst);
     if (inst.op == IROp::LDXR_FAST && !inst.llsc_exclusive()) {
@@ -61,9 +66,12 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     // An earlier access of this block already checked this address (scan_covered_guards): no gate compare.
     // The access stays a registered fault site, so a host fault still recovers through its fault exit. An
     // acquire load keeps its alignment check, which is not part of the gate.
-    const bool covered = defer_guards_ && cur_op_index_ < guard_cover_.size() &&
+    // In unguarded mode (access_unguarded) every plain access is compiled the same way.
+    const bool unguarded = defer_guards_ && decoded.cls != InstClass::LDAR && access_unguarded();
+    const bool covered = unguarded || (defer_guards_ && cur_op_index_ < guard_cover_.size() &&
         guard_cover_[cur_op_index_] != UINT32_MAX && guard_checked_[guard_cover_[cur_op_index_]] &&
-        decoded.cls != InstClass::LDAR;
+        decoded.cls != InstClass::LDAR);
+    if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
     memory_fault_stub_ = 0;
     clobber_flags(false, /*rdx_only=*/true);

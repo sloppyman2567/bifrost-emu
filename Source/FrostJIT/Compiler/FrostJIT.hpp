@@ -723,6 +723,7 @@ public:
     // per-block metadata and leaves the object (generated code addresses its members).
     // Only the emulator's shared instance is renewable.
     void set_renewable(bool on) { renewable_ = on; }
+    uint64_t unguarded_access_count() const { return unguarded_accesses.load(std::memory_order_relaxed); }
     bool renewable() const { return renewable_; }
     bool retired() const { return retired_.load(std::memory_order_acquire); }
     bool released() const { return released_.load(std::memory_order_acquire); }
@@ -1459,6 +1460,12 @@ private:
     // the window base here) it is one `and reg, [WIN_REG + JIT_UNTAG_MASK_OFF]`;
     // without it, `shl reg, 8; shr reg, 8`, which needs no register.
     bool data_tbi() const { return guest_memory_ && guest_memory_->data_top_byte_ignore(); }
+    // Plain scalar loads and stores without the gate compare (compile_guarded_mem): a Linux guest (no Android pointer tags) in the
+    // shared JIT, before any userfaultfd exists. Guest pages fault through host protection as always, and an address past the window
+    // reaches the host's memory beyond it: a wild pointer faults only if nothing is mapped there (redirect_memory_fault takes any
+    // SIGSEGV at a registered site). Emulator::require_jit_guards replaces the JIT when the guest opens a userfaultfd.
+    bool access_unguarded() const;  // CodeGen/Integer/Memory.cpp
+    std::atomic<uint64_t> unguarded_accesses{0};  // accesses compiled without the gate compare (-v), on the core
     void emit_untag_data_address(int reg, bool window_valid = false);
     void emit_mov_reg(int dst, int src);
     void emit_load(int dst, int base, int32_t off);
