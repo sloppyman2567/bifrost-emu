@@ -22,7 +22,7 @@ A new history section can make an older "not measured" or "next section" line wr
   records differential replay footprints. Prediction must track actual fallback
   support, but final fallback counts come from optimized IR.
 - `Carry/` is the planned register-resident second JIT ([design](../../Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
-  Today it holds `HotSide.cpp` (the exit profile and flip, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
+  Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
   written under the compile lock or the exclusive table lock, so the reader takes `compile_mutex_` (try-lock, as `dump_memory_stats` does) and then the table lock.
   `carry_report` covers it.
@@ -40,10 +40,17 @@ A new history section can make an older "not measured" or "next section" line wr
   `inlined_ranges_`, so nothing may assume `start_pc + count * 4` for it, and a loop exit that leaves the block early (the two-call limit) must first move `cur_pc` to the
   first untranslated instruction, because a non-contiguous block takes its next pc from it. The profile structs live until the JIT is released, because retired code still
   addresses them. `jit_carry_follow` covers it.
+- Lean first, Carry when hot (`BIFROST_CARRY_AFTER`, `carry_promote` in `Carry/HotSide.cpp`): a Lean block that Carry would translate differently gets a
+  budget (one `int32_t` in `lean_budgets_`, never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
+  an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without
+  queueing on the lock, then adds the pc to `carry_hot_` and retires the block like `carry_trip` (`retire_for_retranslation_locked` keeps
+  `back_refs_[pc]`). A hot block compiles with `merge_known`: splitting at known starts there stops at the Lean blocks around it and gave CoreMark +3.5%
+  cycles. Recording, verification and disk-cache installs never count. `jit_carry_follow` and `jit_reg_pass` (last run of each) cover it.
 - `fold_ahead_kind_` 4 (a constant stored by the next eager `STORE_REG`) is decided by the pre-scan under the same guards the `STORE_REG` case re-checks
   (not `keep_store_dest_`, GPR/SP destination, imm32 fit): a skipped `mov` whose consumer then stores a register leaves the vreg unmapped. Do not
   defer stores into RAX/RCX/RDX/R8 for a block that is not a loop to save the eager store: it was tried and added instructions (a spill at each clobber).
-  Carry is on by default; only `BIFROST_CARRY=0` turns it off, so a test that needs Lean's blocks must set that, not unset the variable.
+  Carry is on by default; only `BIFROST_CARRY=0` turns it off, so a test that needs Lean's blocks must set that, not unset the variable, and a test
+  that needs Carry on a block's first translation sets `BIFROST_CARRY_AFTER=0`.
   Carry formation stays off while the persistent cache records, as its blocks are unrecordable.
 - Register passing (`BIFROST_CARRY`, `Compiler/RegisterPassing.cpp`; off with `BIFROST_NO_REG_PASS`): a chain edge may enter its target past the loads
   of the guest registers the predecessor already holds. The predecessor's copies are clean arch-vreg mappings (`vreg_home_[a]` clean, equal to
@@ -337,8 +344,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - Keep work under the exclusive table lock small, and never let one container grow by moving everything (`Sharded`, `SegmentedArray`). `Sharded` picks the
   shard by guest page: keys of one page must stay together, or lookups of neighbours miss the cache (11% slower translation). Allocate and copy before the
   lock (`prepare_publication`). Do not add a shared-lock read to the cold path of a compile: at eight threads one costs 1,300 to 4,200 cycles.
-- `PcFilter` bits (`block_starts_`, `carry_tripped_`) are set under the exclusive lock before the insertion (and, in `carry_trip`, before the invalidation is
-  logged) and never cleared: whoever inserts into `blocks_`, `carry_rounds_`, `carry_done_` or `carry_follow_taken_` adds the pc first. Side-exit stub keys are the exception (ST only,
+- `PcFilter` bits (`block_starts_`, `carry_tripped_`, `carry_hot_starts_`) are set under the exclusive lock before the insertion (and, in `carry_trip` and
+  `carry_promote`, before the invalidation is logged) and never cleared: whoever inserts into `blocks_`, `carry_rounds_`, `carry_done_`,
+  `carry_follow_taken_` or `carry_hot_` adds the pc first. Side-exit stub keys are the exception (ST only,
   never looked up through the filter).
 - `mt_targets_` records keep their address until `release_resources` (in-flight compiles hold pointers): empty them with `reset`, never `clear`, while the JIT runs. Whatever
   removes an entry from `blocks_` must clear `EdgeTarget::block`. A shard lock is taken inside the table lock or alone, and nothing is locked inside it.

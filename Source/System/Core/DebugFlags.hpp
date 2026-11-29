@@ -64,6 +64,7 @@ struct DebugFlags {
     bool no_reg_pass = false;  // BIFROST_NO_REG_PASS: with Carry, chain edges enter the successor through its normal entry (no guest registers passed in host registers)
     bool reg_pass_through = false;  // BIFROST_REG_PASS_THROUGH=1: with Carry, a block also loads registers it does not touch when every predecessor holds them, to hand them on (a loss on CoreMark and the small benchmarks)
     bool no_carry_follow = false;  // BIFROST_NO_CARRY_FOLLOW: with Carry, a block never profiles its exits or follows the taken side of one
+    uint32_t carry_after = 2048;  // BIFROST_CARRY_AFTER=N: with Carry, a new block is translated the Lean way and again with Carry after N entries (0: with Carry at once)
     bool no_reg_pass_partial = false;  // BIFROST_NO_REG_PASS_PARTIAL: an edge that covers only some entry registers enters the plain entry
     bool no_side_exit = false;  // BIFROST_NO_SIDE_EXIT: a loop whose only inner branches are CBZ/CBNZ exits stays split into blocks
     bool no_selfloop = false;  // BIFROST_NO_SELFLOOP: keep self-loop blocks as ordinary blocks (no pinned loop body)
@@ -308,6 +309,7 @@ struct DebugFlags {
         f.reg_pass_through = env("BIFROST_REG_PASS_THROUGH");
         f.no_reg_pass_partial = env("BIFROST_NO_REG_PASS_PARTIAL");
         f.no_carry_follow = env("BIFROST_NO_CARRY_FOLLOW");
+        if (const char* after = std::getenv("BIFROST_CARRY_AFTER")) f.carry_after = static_cast<uint32_t>(std::min<unsigned long>(std::strtoul(after, nullptr, 10), 1u << 30));
         f.no_side_exit = env("BIFROST_NO_SIDE_EXIT");
         f.no_selfloop = env("BIFROST_NO_SELFLOOP");
         f.no_native_libc = env("BIFROST_NO_NATIVE_LIBC");

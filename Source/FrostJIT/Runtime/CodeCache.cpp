@@ -289,6 +289,9 @@ void FrostJIT::dump_code_cache_stats() {
     }
     fprintf(stderr, "[JIT] MT publication: edges=%llu\n", (unsigned long long)mt_edges_published_.load());
     fprintf(stderr, "[JIT] side-exit blocks: %llu\n", (unsigned long long)side_exit_blocks.load());
+    if (dbg().carry && dbg().carry_after)
+        fprintf(stderr, "[JIT] carry when hot: Lean blocks counted=%llu, given Carry=%llu\n", (unsigned long long)lean_budgeted.load(std::memory_order_relaxed),
+                (unsigned long long)carry_promotions.load());
     if (dbg().carry && !dbg().no_carry_follow)
         fprintf(stderr, "[JIT] carry follow: blocks profiled=%zu, trips=%llu, branches flipped=%llu\n", static_cast<size_t>(carry_profiled.load(std::memory_order_relaxed)),
                 (unsigned long long)carry_trips.load(), (unsigned long long)carry_flips.load());

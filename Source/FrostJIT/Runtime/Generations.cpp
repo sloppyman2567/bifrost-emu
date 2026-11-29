@@ -221,6 +221,7 @@ void FrostJIT::release_resources() {
     clear(blocks_);
     block_starts_.release();
     carry_tripped_.release();
+    carry_hot_starts_.release();
     clear(code_index_);
     clear(back_refs_);
     clear(pending_call_sites_);
@@ -239,6 +240,8 @@ void FrostJIT::release_resources() {
     clear(carry_done_);
     clear(carry_toggles_);
     clear(carry_rounds_);
+    clear(lean_budgets_);
+    clear(carry_hot_);
     clear(retired_pcs_);
     clear(compile_invalidations_);
     clear(allocation_events_);

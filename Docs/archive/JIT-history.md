@@ -2,6 +2,49 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Lean first, Carry when hot (2026-11-29)
+
+Question: can new code take Lean's translation and only hot code Carry's, so code that runs a few times stops paying for Carry? Built on the exit
+profile's budget and trip: a Lean block that Carry would translate differently (a register entry, or formation outside a single-block loop) gets an
+`int32_t` budget of `BIFROST_CARRY_AFTER` entries (default 2,048); the trip retires it and marks the pc hot, and the next translation is a Carry one.
+
+Measured on this machine (Ryzen 7 5800X3D), CoreMark `0 0 0 200000` pinned to one core with `perf stat` user cycles, alternating builds, against a
+`git archive` build of 096500a3:
+
+| CoreMark | Instructions | Cycles (best of 3-5) |
+|---|---|---|
+| 096500a3 | 158.25 G | 42.07 G |
+| first version (split at every known start) | 158.00 G | 43.51 G (+3.4%) |
+| first version, `BIFROST_CARRY_AFTER=0` | 158.26 G | 42.07 G (same) |
+| with `merge_known` for hot blocks (committed) | 158.45 G | 42.78 G (+1.7%) |
+
+- The first version's loss grew with the threshold (1: +0.7%, 64: +2.3%, 2,048: +3.6%, 16,384: about +3.3%) at equal instructions, and held across eight
+  code placements (a throwaway `TMPPAD` of 0 to 1,104 bytes before the cold stubs: base median 42.24 G, new 43.69 G). The cause: a hot block was translated
+  when the Lean blocks around it existed, and formation stopped at each of their starts (the shorter-retranslation problem the exit profile's
+  `merge_known` already fixed). With `merge_known` for hot blocks the loss halved.
+- What is left comes from register passing: with `BIFROST_NO_REG_PASS=1` on both builds the new one is 1.8% faster (43.87 G against 44.69 G). A block that
+  gets Carry while its predecessors are still Lean picks its register entry and its partial-entry stubs without their layouts (CoreMark: 139 edges
+  into a register entry against 370, 2 stubs against 19). Not fixed.
+- Front-end counters did not explain the first version (fewer i-cache misses, 1.0e7 against 1.75e7); store-to-load forwards were up 10% and branch
+  mispredictions 8%.
+
+ART JNI bootstrap (window-free, `BIFROST_NO_ASLR=1 -v`, all threads, 3-4 alternating runs):
+
+| ART bootstrap | Translation | User cycles |
+|---|---|---|
+| Carry off (`BIFROST_CARRY=0`) | 461-478 ms | 3.96-3.99 G |
+| Lean first, 2,048 (committed) | 547-554 ms | 4.24-4.28 G |
+| Lean first, 256 | 605-611 ms | 4.47-4.53 G |
+| 096500a3 (Carry at once) | 594-615 ms | 4.30-4.43 G |
+
+About 2,970 of 88,800 counted blocks were given Carry. Lean blocks are smaller (no formation), so the run translates 96k blocks against 65k. Most of the
+remaining gap to Carry off is translation: the promotions plus about 1,600 exit-profile trips, each another Carry translation.
+
+Checked: `make verify` (114 differential fixtures, 16 threaded oracles), the 63 JIT tests, and `jit_carry_follow` / `jit_reg_pass` with a new last run at
+the default (blocks given Carry, a branch flipped, register entries used, four threads included). Differential replay runs under `BIFROST_JIT_VERIFY`,
+which never uses Carry, so it checks no promoted block. Not measured: any game, the game-style kernels, memory at the cache limit, contention when
+several threads promote at once.
+
 ## Exits that complete a successor's register entry (2026-11-28)
 
 Question: why does one chain edge in three miss Carry's register entry (37% in this morning's Solar Smash run), and can that be

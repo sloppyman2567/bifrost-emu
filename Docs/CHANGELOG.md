@@ -31,6 +31,9 @@ Speed:
   operation no longer waits for the one before it. Game-style test loops take 8% to 25% fewer cycles; no game has been timed yet.
 - More loops stay in one piece. A loop that another piece of code had already cut in two, or one that leaves early on a float
   compare, now runs as one block. That saves 4% to 10% more cycles on three of the test loops.
+- New code gets the quick translation first, and only code that runs 2,048 times gets Carry's slower one. The Android runtime's start-up
+  takes about 2% fewer cycles and 8% less translation time. CoreMark loses about 2% for now. `BIFROST_CARRY_AFTER=0` gives every block
+  Carry at once, as before.
 - NEON narrowing instructions are cheaper, and code with `ldar`, `stlr`, `ldxr` or `stxr` reloads fewer registers.
 - NEON `ld1` and `st1` that copy one lane of a register run inside the translated block now, instead of calling a helper and
   ending the block. A loop made only of those two instructions takes about a thirteenth of the host instructions it did.

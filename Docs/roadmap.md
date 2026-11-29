@@ -46,8 +46,9 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
 - **Lag inside ads.** Ads load without much stutter, but games lag once the ad itself is running, such as a playable ad. This hasn't been profiled yet, so the
   first step is a frame-time log of one.
 - **Frame times.** Nothing records them today, and an average FPS hides hitches. Add a log that can be switched on.
-- **Translating new code.** Several threads can do it at once now, but no game's loading time has been measured with it. Next is Lean first, Carry when hot: new
-  code gets the quick translation (4.8 µs a block instead of 9.0 µs in Android's start-up), and only code that runs a lot gets the better one.
+- **Translating new code.** Several threads can do it at once now, and new code gets Carry only once it's hot. No game's loading time has been measured with
+  either. Lean first still costs CoreMark about 2%: a block that gets Carry before the blocks around it picks its register entry without knowing what they'll
+  hand it.
 - **Keeping translations.** Turn the disk cache on by default once a game shows a gain, and keep hot code when the code cache fills up.
 - **Textures.** A faster ASTC to BC7 encoder, and a cache that survives a restart.
 - **Vulkan frames.** Every frame is copied through the CPU. Share buffers with the GPU instead (dma-buf).

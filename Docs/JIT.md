@@ -36,7 +36,7 @@ AArch64 word
 
 - **Lean** compiles one block at a time, up to 32 instructions, or 64 for a loop body. The history calls it "Tier-1".
 - **Carry** adds to Lean: blocks can go on past a forward branch, and registers are handed from one block to the next. It's on by default; `BIFROST_CARRY=0`
-  turns it off.
+  turns it off. New code is translated the Lean way first, and a block gets Carry once it's hot (below).
 
 The interpreter decides what's correct. It also runs any instruction the JIT can't.
 
@@ -112,6 +112,14 @@ replay and aren't stored in the disk cache. Test: `jit_side_exit`.
 With Carry, any forward conditional branch can become a mid-block exit, up to six in a block, except a `b.cond` right after an `fcmp` outside a loop
 (its exit costs more than the edge it saves there). The block continues with the instruction after the branch.
 Backward branches still end it. It's off while the disk cache is recording. For an Android app it's "JIT Carry" on the settings page.
+
+### Lean first, Carry when hot
+
+With Carry on, a new block is translated the Lean way. If Carry would translate it differently, it counts its entries, and after 2,048
+(`BIFROST_CARRY_AFTER`; 0 gives every block Carry at once) it leaves for the dispatcher before it runs. `carry_promote` marks it hot and throws it away,
+and the next translation uses Carry. That translation goes on through code that has a block of its own by now, as a first translation would; stopping
+there made the blocks short and lost most of Carry's gain. Loops that stay one block don't count, and neither do recording or verification. Tests: the
+last run of `jit_carry_follow` and of `jit_reg_pass`.
 
 ### Following the hot side of an exit
 
@@ -199,7 +207,7 @@ Several threads can translate at the same time (`Runtime/Compilers.cpp`). The **
 compiler per CPU, at most 16, and a thread gets the one it had last if it's free.
 
 - Everything a compile creates stays in its compiler until it's published. Generated code never refers to a compiler, only to the core.
-- Use `with_table` to read the core's tables. Two filters (`block_starts_` and `carry_tripped_`, both `PcFilter`) say without a lock that an address isn't in a table, which is the usual answer.
+- Use `with_table` to read the core's tables. Three filters (`block_starts_`, `carry_tripped_` and `carry_hot_starts_`, all `PcFilter`) say without a lock that an address isn't in a table, which is the usual answer.
 - `mt_targets_` has one record per jump target, with its own small locks. A compile finds its records before it takes the table lock.
 - Publishing is the only part that can't overlap, so as much as possible is prepared before it.
 - The tables grow in pieces (`GrowingTables.hpp`, `CodeIndex.hpp`), because growing one big table used to stop every thread for 26 ms.
@@ -234,10 +242,8 @@ interpreter until it calls `execve`. Test: `test_fork_jit`.
 
 ## Planned codegen: retaining guest state across regions
 
-Not built yet. The goal is Lean first, Carry when hot: new code gets the quick translation, and only code that runs a lot gets the better one. Today everything gets
-Carry at once, and code that runs once pays for it (9.0 µs a block instead of 4.8 µs when Android starts, 2026-11-25).
-
-After that come regions: loops of several blocks that keep their registers the whole time. Decided so far:
+Not built yet. Lean first, Carry when hot is in (above), so code is already translated again once it's hot. Next come regions: loops of several blocks
+that keep their registers the whole time. Decided so far:
 
 - Find hot code by sampling or by counting backward jumps. No counters at block entries and no timed trials.
 - Write registers back only at exits, calls and faults. Each of those needs to know which register is where.

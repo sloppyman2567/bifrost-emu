@@ -7,6 +7,10 @@
 // dispatcher before it runs (nothing is dirty at an entry), carry_trip picks the first exit taken more than half of the time, and the
 // block is retired. The next translation follows that branch's target instead (BlockCompiler.cpp): the exit leaves on the fall-through
 // side, and the hot code is copied in even where a block already starts, so the register state stays in host registers across it.
+//
+// The same budget and trip serve Lean first, Carry when hot (BIFROST_CARRY_AFTER): a new block that Carry would translate differently is
+// first translated the Lean way with a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry.
+// Code that runs a few times never pays for Carry's translation.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <algorithm>
@@ -14,24 +18,32 @@
 namespace arm64emu {
 
 extern "C" void jit_carry_trip(FrostJIT* jit, FrostJIT::CarryProfile* profile) { jit->carry_trip(profile); }
+extern "C" void jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc) { jit->carry_promote(budget, pc); }
 
-// The entry budget: `sub dword [rax], 1; jle trip`. RAX is free at an entry.
+// The entry budget, an exit profile's or a Lean block's (a block has one or the other): `sub dword [rax], 1; jle trip`. RAX is free at an entry.
 void FrostJIT::emit_carry_budget_check() {
-    if (!carry_profile_) return;
-    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&carry_profile_->budget));
+    int32_t* const budget = carry_profile_ ? &carry_profile_->budget : lean_budget_;
+    if (!budget) return;
+    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(budget));
     emit_byte(0x83); emit_byte(0x28); emit_byte(0x01);
     carry_trip_jcc_ = emit_jcc_rel32_placeholder(0xE);
 }
 
-// The out-of-line half: the block gives up its entry, hands the profile to carry_trip and returns to the dispatcher at its own pc.
-// Nothing has run, so no guest state is held in the host registers a copy does not mirror.
+// The out-of-line half: the block gives up its entry, hands the profile to carry_trip (or its budget to carry_promote) and returns to the
+// dispatcher at its own pc. Nothing has run, so no guest state is held in the host registers a copy does not mirror.
 void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
     if (carry_trip_jcc_ == SIZE_MAX) return;
     patch_jcc_rel32(carry_trip_jcc_, static_cast<int32_t>(code_buf_used_ - (carry_trip_jcc_ + 6)));
-    const bool calls_out = block_calls_out_;  // the helper reads no cpu.pc: no entry of this block needs to store it
+    const bool calls_out = block_calls_out_;  // the helpers read no cpu.pc: no entry of this block needs to store it
     emit_mov_imm64(RDI, reinterpret_cast<uint64_t>(core_));
-    emit_mov_imm64(RSI, reinterpret_cast<uint64_t>(carry_profile_));
-    emit_call_aligned(reinterpret_cast<void*>(&jit_carry_trip), 0, false);
+    if (carry_profile_) {
+        emit_mov_imm64(RSI, reinterpret_cast<uint64_t>(carry_profile_));
+        emit_call_aligned(reinterpret_cast<void*>(&jit_carry_trip), 0, false);
+    } else {
+        emit_mov_imm64(RSI, reinterpret_cast<uint64_t>(lean_budget_));
+        emit_mov_imm64(RDX, start_pc);
+        emit_call_aligned(reinterpret_cast<void*>(&jit_carry_promote), 0, false);
+    }
     block_calls_out_ = calls_out;
     emit_mov_imm_to_rax(start_pc);
     emit_store(CPU_REG, PC_OFF, RAX);
@@ -71,13 +83,28 @@ void FrostJIT::carry_trip(CarryProfile* p) {
     // A block whose last round changed nothing, or that had its rounds, is translated without profile code from now on.
     if (!changed || rounds >= 3) carry_done_.insert(block_pc);
     log_invalidation_for_compiles(block_pc, block_pc + 4);
-    if (blocks_.count(block_pc)) {
-        // Retiring unchains the predecessors and forgets them; they are chained again only if the new translation finds them in back_refs_.
-        std::vector<uint64_t> predecessors;
-        if (const auto refs = back_refs_.find(block_pc); refs != back_refs_.end()) predecessors = refs->second;
-        retire_blocks_locked({block_pc});
-        if (!predecessors.empty()) back_refs_[block_pc] = std::move(predecessors);
-    }
+    retire_for_retranslation_locked(block_pc);
+}
+
+void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {
+    // The first entry to find the budget spent takes it; the others (other threads, or entries before the block is retired) just leave.
+    if (__atomic_exchange_n(budget, int32_t{1} << 30, __ATOMIC_RELAXED) > 0) return;
+    lock_table();
+    std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
+    carry_hot_starts_.add(pc);
+    if (!carry_hot_.insert(pc).second) return;
+    carry_promotions.fetch_add(1, std::memory_order_relaxed);
+    log_invalidation_for_compiles(pc, pc + 4);
+    retire_for_retranslation_locked(pc);
+}
+
+void FrostJIT::retire_for_retranslation_locked(uint64_t pc) {
+    if (!blocks_.count(pc)) return;
+    // Retiring unchains the predecessors and forgets them; they are chained again only if the new translation finds them in back_refs_.
+    std::vector<uint64_t> predecessors;
+    if (const auto refs = back_refs_.find(pc); refs != back_refs_.end()) predecessors = refs->second;
+    retire_blocks_locked({pc});
+    if (!predecessors.empty()) back_refs_[pc] = std::move(predecessors);
 }
 
 }  // namespace arm64emu

@@ -1005,6 +1005,13 @@ public:
     // Called from a block's trip stub (jit_carry_trip): decides, then retires the block.
     void carry_trip(CarryProfile* profile);
     std::atomic<uint64_t> carry_trips{0}, carry_flips{0};
+    // ── Lean first, Carry when hot (BIFROST_CARRY_AFTER; Carry/HotSide.cpp) ──────────────────────────────────────
+    // With Carry on, a new block is translated the Lean way with an entry budget (one int32 in lean_budgets_) when Carry would translate it
+    // differently. When the budget runs out the block leaves for the dispatcher before running, carry_promote adds its pc to carry_hot_ and
+    // retires it, and the next translation is a Carry one (which may then profile its exits as above).
+    // Called from a Lean block's trip stub (jit_carry_promote).
+    void carry_promote(int32_t* budget, uint64_t pc);
+    std::atomic<uint64_t> carry_promotions{0};
 private:
     std::deque<CarryProfile> carry_profiles_;  // addressed by generated code: never freed before the JIT
     CarryProfile* carry_profile_ = nullptr;    // this compile
@@ -1013,8 +1020,15 @@ private:
     std::unordered_set<uint64_t> carry_follow_taken_, carry_done_;  // under blocks_mutex_
     std::unordered_map<uint64_t, uint8_t> carry_toggles_, carry_rounds_;
     PcFilter<11> carry_tripped_;  // the blocks in carry_rounds_ (and so carry_done_) and the branches in carry_follow_taken_
+    std::deque<int32_t> lean_budgets_;         // addressed by generated code: never freed before the JIT
+    int32_t* lean_budget_ = nullptr;           // this compile
+    std::atomic<uint64_t> lean_budgeted{0};    // budgets made, on the core
+    std::unordered_set<uint64_t> carry_hot_;   // under blocks_mutex_: block pcs translated with Carry from now on
+    PcFilter<14> carry_hot_starts_;            // the pcs in carry_hot_
     void emit_carry_budget_check();
     void emit_carry_trip_stub(uint64_t start_pc);
+    // Retires the block at pc so the next dispatch translates it again, keeping the predecessors it is chained from (under the table lock).
+    void retire_for_retranslation_locked(uint64_t pc);
     std::atomic<uint64_t> side_exit_blocks{0};  // blocks translated with a mid-block exit (-v)
     static constexpr uint64_t kSideExitKeyBit = 1ull << 63;
     static uint64_t side_exit_key(uint64_t pc, size_t index) { return kSideExitKeyBit | (pc << 8) | index; }

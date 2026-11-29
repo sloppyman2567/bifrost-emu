@@ -127,6 +127,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     block_has_side_exit_ = false;
     carry_exits_.clear();
     carry_profile_ = nullptr;
+    lean_budget_ = nullptr;
     carry_trip_jcc_ = SIZE_MAX;
     compiled_side_exits_.clear();
     deferred_side_exits_.clear();
@@ -244,15 +245,21 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                                     !(mt_active() && dbg().no_chain) && !recording_ && !record_oracle_;
     bool side_exit_scanned = false;
     std::vector<uint64_t> side_exit_pcs;
+    // Lean first, Carry when hot (Carry/HotSide.cpp): with BIFROST_CARRY_AFTER above 0 a block gets Carry's translation only after it ran
+    // that many entries as a Lean block. Recording and verification compiles never use Carry, so they never count either.
+    const bool lean_first = dbg().carry && dbg().carry_after > 0 && !recording_ && !record_oracle_ && !dbg().jit_verify;
+    const bool carry_hot = lean_first && core_->carry_hot_starts_.may_contain(start_pc) &&
+                           with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
+    const bool carry_now = dbg().carry && (!lean_first || carry_hot);
     // Carry formation (on unless BIFROST_CARRY=0): past any forward conditional branch the block goes on along its fall-through, the taken side
     // becomes a mid-block exit, and the guest registers stay in host registers across what used to be a block edge.
-    const bool carry_formation = dbg().carry && side_exits_allowed;
+    const bool carry_formation = carry_now && side_exits_allowed;
     int carry_exits = 0;
-    // A block translated again after its profile (Carry/HotSide.cpp) goes on through code that has a block of its own by now, as it
-    // did the first time: otherwise the later translation, made when more of the code exists, comes out shorter than the one measured.
-    bool merge_known = false, profile_done = false;
+    // A block translated again after its profile (Carry/HotSide.cpp), or given Carry once it is hot, goes on through code that has a block of
+    // its own by now, as a first translation does: otherwise the later translation, made when more of the code exists, comes out shorter.
+    bool merge_known = carry_hot, profile_done = false;
     if (carry_formation && core_->carry_tripped_.may_contain(start_pc)) with_table([&](const FrostJIT& t) {
-        merge_known = t.carry_rounds_.count(start_pc) != 0;
+        merge_known = merge_known || t.carry_rounds_.count(start_pc) != 0;
         profile_done = t.carry_done_.count(start_pc) != 0;
     });
     // What the table says about a pc: no block starts there, or one does, and is a loop tail of this block with that many
@@ -816,14 +823,22 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             loop_block = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
                          last.branch_target() == start_pc;
         }
-        rp_possible = dbg().carry && !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ && !record_oracle_ &&
-                      !dbg().jit_verify && !dbg().jit_slow_stores &&
-                      !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
-                      !(!dbg().no_native_libc && fault_sites_ && emu.native_libc().find(start_pc) != NativeLibcKind::None);
+        const bool rp_eligible = !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ && !record_oracle_ &&
+                                 !dbg().jit_verify && !dbg().jit_slow_stores &&
+                                 !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+                                 !(!dbg().no_native_libc && fault_sites_ && emu.native_libc().find(start_pc) != NativeLibcKind::None);
+        rp_possible = carry_now && rp_eligible;
         if (rp_possible) {
             rp_prepare_hints(ir_block, start_pc);
             rp_select_entry(ir_block, start_pc);
             rp_entry_ = rp_entry_n_ > 0;
+        }
+        // A Lean block that Carry would translate differently (a register entry, or formation outside a loop: a loop that stays one
+        // block comes out the same) counts its entries towards its Carry translation (emit_carry_budget_check, carry_promote).
+        if (lean_first && !carry_hot && (rp_eligible || (side_exits_allowed && !loop_block))) {
+            lean_budgets_.push_back(static_cast<int32_t>(dbg().carry_after));
+            lean_budget_ = &lean_budgets_.back();
+            core_->lean_budgeted.fetch_add(1, std::memory_order_relaxed);
         }
     }
     if (defer_pc_store()) {

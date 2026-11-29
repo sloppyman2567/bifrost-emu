@@ -112,7 +112,8 @@ signals other than its own faults, code-cache renewal (`jit_generations`) or a g
 only, alternating, mostly), in phases so a branch is flipped and flipped back, and a loop that reads a flag set before the branch on both sides of
 it, and a loop with a call before the branch and one at its target (the flipped block reaches the two-call limit at that call), against C, then repeat them on four threads (each with its own pattern array: a shared one made the fixture fail with Carry off). They run with
 `BIFROST_CARRY=1`, with `BIFROST_NO_CARRY_FOLLOW=1`, with Carry off, with chaining off, in the ordinary frame layout, with IR validation and with
-register passing off; with the feature on, `-v` must report at least one flipped branch. `jit_side_exit` gained `flag_live`, `flag_dead`,
+register passing off, all with `BIFROST_CARRY_AFTER=0` (Carry on the first translation); with the feature on, `-v` must report at least one flipped
+branch. A last run keeps the default, Lean first: `-v` must report blocks given Carry and a flipped branch. `jit_side_exit` gained `flag_live`, `flag_dead`,
 `flag_live_bit` and `cover_exit` for the exit flag store and the guard cover. They do not cover a game or the persistent cache (blocks with mid-block
 exits are not recorded).
 
@@ -123,8 +124,9 @@ hand-written block chains (unconditional branches, a diamond, registers moved be
 a block reading registers three predecessors write, a register handed over blocks that do not touch it, a block whose predecessors hold different
 parts of its entry registers, and a loop faulting mid-iteration) against C, check that the signal frame shows the finished
 iterations' registers, and repeat them on four threads. They run with `BIFROST_CARRY=1`, with `BIFROST_NO_REG_PASS=1`, with `BIFROST_REG_PASS_THROUGH=1`, with `BIFROST_NO_REG_PASS_PARTIAL=1`, with Carry off, with
-chaining off, in the ordinary frame layout, with IR validation and with mid-block exits off; with the feature on, `-v` must report at least
-twenty chain edges into a register entry and at least one into a partial-entry stub. It does not cover the persistent cache (blocks with register entries are not recorded) or a game.
+chaining off, in the ordinary frame layout, with IR validation and with mid-block exits off, all with `BIFROST_CARRY_AFTER=0`; with the feature on,
+`-v` must report at least twenty chain edges into a register entry and at least one into a partial-entry stub. A last run keeps the default, Lean
+first: `-v` must report blocks given Carry and chain edges into a register entry. It does not cover the persistent cache (blocks with register entries are not recorded) or a game.
 
 ### Carry loop report (2026-11-24)
 
