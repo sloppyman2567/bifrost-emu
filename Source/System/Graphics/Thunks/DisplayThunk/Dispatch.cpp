@@ -1,6 +1,11 @@
 // DisplayThunk::dispatch — the SVC entry for every display-API symbol.
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
 #include "System/Graphics/Thunks/ThunkCallRecord.hpp"
+// The vendored Vulkan header gives VkRenderPassBeginInfo's layout, so the
+// fail-closed check below reads the members by offsetof() instead of numbers
+// copied from a document. (VulkanAstc.cpp already builds against it.)
+#include <cstddef>
+#include <vulkan/vulkan_core.h>
 namespace arm64emu {
 
 int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
@@ -1343,13 +1348,37 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             auto& s = (entry.name == "vkFreeDescriptorSets")
                           ? impl_->vk_desc_sets_
                           : impl_->vk_cmd_bufs_;
-            for (uint32_t k = 0; k < n; k++) s.erase(arr[k]);
+            for (uint32_t k = 0; k < n; k++) {
+                s.erase(arr[k]);
+                if (entry.name == "vkFreeCommandBuffers")
+                    impl_->vk_cmd_no_pass_.erase(arr[k]);
+            }
             if (trace)
                 fprintf(stderr, "[vk-reg] -%u %s\n", n,
                         entry.name.c_str());
         }
         if (arr && n && entry.name == "vkFreeCommandBuffers")
             impl_->vk_routes_forget_owned(arr, n);
+    }
+    if (entry.name == "vkDestroyRenderPass" ||
+        entry.name == "vkDestroyFramebuffer") {
+        // The handle dies here: a use after this is what killed the host at
+        // renderPass+0x48, so the registry must forget it rather than keep
+        // it looking live.
+        std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
+        auto& s = (entry.name == "vkDestroyRenderPass")
+                      ? impl_->vk_render_passes_
+                      : impl_->vk_framebuffers_;
+        // Erase unconditionally: inside `trace && s.erase(...)` the erase
+        // only runs when tracing, which left the dead handle registered.
+        const bool had = s.erase(args[1]) != 0;
+        if (trace && had)
+            fprintf(stderr, "[vk-reg] -1 %s\n", entry.name.c_str());
+    }
+    if (entry.name == "vkResetCommandBuffer") {
+        // A reset discards the recording that lost its render pass.
+        std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
+        impl_->vk_cmd_no_pass_.erase(args[1]);
     }
     if (entry.name == "vkCmdBindDescriptorSets") {
         uint32_t n = static_cast<uint32_t>(args[4]);
@@ -1365,9 +1394,20 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         }
     }
     if (entry.name.compare(0, 5, "vkCmd", 5) == 0) {
+        // A buffer whose begin-render-pass was refused has no pass to end
+        // or draw into: the driver faults on the cached pass (RADV,
+        // vkCmdEndRenderPass). Record nothing more on it until the next
+        // vkBeginCommandBuffer resets it.
+        bool cmd_no_pass = false;
+        {
+            std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
+            cmd_no_pass = impl_->vk_cmd_no_pass_.count(args[0]) != 0;
+        }
         // All vkCmd* return void: skipping a stale-cmd call only drops
         // one recording step (stale prior state stays bound).
-        if (!vk_known(impl_->vk_cmd_bufs_, args[0])) {
+        if (cmd_no_pass) {
+            vk_skip_call = true;
+        } else if (!vk_known(impl_->vk_cmd_bufs_, args[0])) {
             // Real driver command-buffer handles are 8-aligned host
             // pointers (RADV e.g. 0x55e2_2f2c_4280, verified by
             // BIFROST_THUNK_TRACE). An odd value is guest-heap corruption
@@ -1394,6 +1434,91 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 raise(SIGTRAP);
             }
             vk_skip_call = true;
+        }
+    }
+    if (entry.name == "vkCmdBeginRenderPass" ||
+        entry.name == "vkCmdBeginRenderPass2") {
+        // RADV dereferences VkRenderPassBeginInfo::renderPass and
+        // ::framebuffer before any validation (Mesa 26: mov 0x48(%r12),%r9d
+        // with r12 = renderPass), so a null handle from the guest kills the
+        // host process at address 0x48 and names neither the member nor the
+        // call site. Fail closed on the (void) record call instead, the way
+        // a stale command buffer is skipped: the pass is not begun and the
+        // log names the member and its value. args[1] is the staged host copy
+        // (deep plan) or the bounce (generic pointer arg); both start as a
+        // verbatim copy of the guest struct, so these are the two values
+        // the driver would have read.
+        const bool host_copy = (vk_deep_done & 2u) != 0 || bounce_wb[1];
+        if (host_copy && args[1]) {
+            const uint8_t* info = reinterpret_cast<const uint8_t*>(args[1]);
+            // The staged copy is the guest's struct verbatim, and the
+            // generated plan stages it as kVkStructs[25] (64 bytes). Pin
+            // that to the header's own size so a header or generator change
+            // breaks the build instead of the offsets silently drifting.
+            static_assert(sizeof(VkRenderPassBeginInfo) == 64,
+                          "VkStructs[25] in Generated/VulkanMarshal.hpp");
+            int32_t s_type = 0;
+            uint64_t render_pass = 0, framebuffer = 0;
+            std::memcpy(&s_type,
+                        info + offsetof(VkRenderPassBeginInfo, sType), 4);
+            std::memcpy(&render_pass,
+                        info + offsetof(VkRenderPassBeginInfo, renderPass), 8);
+            std::memcpy(&framebuffer,
+                        info + offsetof(VkRenderPassBeginInfo, framebuffer), 8);
+            const bool is_begin_info =
+                s_type == VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+            if (!is_begin_info) {
+                // Not the struct we staged: the read below would be
+                // meaningless, so say so instead of refusing a good call.
+                static int reported_stype = 0;
+                if (reported_stype++ < 4)
+                    fprintf(stderr,
+                            "[vk-deep] %s: staged struct has sType %d, not "
+                            "VkRenderPassBeginInfo — not checking handles\n",
+                            entry.name.c_str(), s_type);
+            } else {
+                // Both handles come from vkCreateRenderPass(2) /
+                // vkCreateFramebuffer, and those are the only paths a guest
+                // can get one from (the proc-addr lookup resolves registered
+                // rows only), so a handle missing from the registry was
+                // destroyed.
+                auto owned = [&](const std::unordered_set<uint64_t>& set,
+                                 uint64_t h) {
+                    if (!h) return false;
+                    std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
+                    return set.find(h) != set.end();
+                };
+                const bool rp_ok =
+                    owned(impl_->vk_render_passes_, render_pass);
+                const bool fb_ok = owned(impl_->vk_framebuffers_, framebuffer);
+                if (!rp_ok || !fb_ok) {
+                    const uint64_t bad = rp_ok ? framebuffer : render_pass;
+                    // The first four in full, then every five hundredth with
+                    // the running total: a plain "first four" cap hid that a
+                    // game refused every frame (it reads like four bad calls,
+                    // not a broken frame loop).
+                    static unsigned reported = 0;
+                    const unsigned seen = reported++;
+                    if (seen < 4 || seen % 500 == 0)
+                        fprintf(stderr,
+                                "[vk-deep] %s: %s 0x%llx is %s (pc=0x%llx "
+                                "lr=0x%llx) — skipping call (refused %u)\n",
+                                entry.name.c_str(),
+                                rp_ok ? "framebuffer" : "render pass",
+                                (unsigned long long)bad,
+                                bad ? "stale (destroyed, or not created "
+                                      "through this thunk)"
+                                    : "null",
+                                (unsigned long long)cpu.pc,
+                                (unsigned long long)cpu.regs[30],
+                                seen + 1);
+                    {
+                        std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
+                        impl_->vk_cmd_no_pass_.insert(args[0]);
+                    }
+                    vk_skip_call = true;
+                }
+            }
         }
     }
     if (vk_skip_call) {
@@ -1595,25 +1720,33 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                         static_cast<unsigned long long>(rec.guest_array),
                         static_cast<unsigned long long>(first));
             }
-            // Handle registry: every guest-visible descriptor set /
-            // command buffer is born here. Recorded for fail-closed
-            // use-site validation.
-            if (rec.on_success_only && rec.elem_size == 8 &&
-                (entry.name == "vkAllocateDescriptorSets" ||
-                 entry.name == "vkAllocateCommandBuffers")) {
-                std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
-                const uint64_t* hs =
-                    reinterpret_cast<const uint64_t*>(rec.staged);
-                auto& s = (entry.name == "vkAllocateDescriptorSets")
-                              ? impl_->vk_desc_sets_
-                              : impl_->vk_cmd_bufs_;
-                for (uint32_t k = 0; k < rec.staged_elems; k++)
-                    if (hs[k]) s.insert(hs[k]);
-                if (trace && rec.staged_elems) {
-                    fprintf(stderr, "[vk-reg] +%u %s (first=0x%llx)\n",
-                            rec.staged_elems,
-                            entry.name.c_str(),
-                            (unsigned long long)hs[0]);
+            // Handle registry: every guest-visible descriptor set, command
+            // buffer, render pass and framebuffer is born here — each of
+            // these creates is an OUT-handle ref, so the handle exists only
+            // in `staged`. Recorded for fail-closed use-site validation.
+            if (rec.on_success_only && rec.elem_size == 8) {
+                std::unordered_set<uint64_t>* set = nullptr;
+                if (entry.name == "vkAllocateDescriptorSets")
+                    set = &impl_->vk_desc_sets_;
+                else if (entry.name == "vkAllocateCommandBuffers")
+                    set = &impl_->vk_cmd_bufs_;
+                else if (entry.name == "vkCreateRenderPass" ||
+                         entry.name == "vkCreateRenderPass2")
+                    set = &impl_->vk_render_passes_;
+                else if (entry.name == "vkCreateFramebuffer")
+                    set = &impl_->vk_framebuffers_;
+                if (set) {
+                    std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
+                    const uint64_t* hs =
+                        reinterpret_cast<const uint64_t*>(rec.staged);
+                    for (uint32_t k = 0; k < rec.staged_elems; k++)
+                        if (hs[k]) set->insert(hs[k]);
+                    if (trace && rec.staged_elems) {
+                        fprintf(stderr, "[vk-reg] +%u %s (first=0x%llx)\n",
+                                rec.staged_elems,
+                                entry.name.c_str(),
+                                (unsigned long long)hs[0]);
+                    }
                 }
                 // The extension route of a command-buffer command is the
                 // device's: remember which device each buffer belongs to.

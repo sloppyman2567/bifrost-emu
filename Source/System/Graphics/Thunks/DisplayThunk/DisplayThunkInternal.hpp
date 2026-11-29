@@ -127,6 +127,19 @@ struct DisplayThunkImpl {
     // with a loud warn instead of segfaulting the host driver.
     std::unordered_set<uint64_t> vk_desc_sets_;
     std::unordered_set<uint64_t> vk_cmd_bufs_;
+    // Render passes and framebuffers, the two handles a begin-render-pass
+    // hands to the driver without any validation of its own. Created in
+    // vkCreateRenderPass(2) / vkCreateFramebuffer (OUT-handle refs) and
+    // removed again by their destroy, so a handle that is gone reads as
+    // stale instead of looking like a live one.
+    std::unordered_set<uint64_t> vk_render_passes_;
+    std::unordered_set<uint64_t> vk_framebuffers_;
+    // Command buffers whose vkCmdBeginRenderPass was refused (null render
+    // pass or framebuffer): they have no pass to end or draw into, and the
+    // driver faults on the matching end/draw. Every later record call on
+    // them is skipped until vkBeginCommandBuffer (or a reset/free) clears
+    // the entry.
+    std::unordered_set<uint64_t> vk_cmd_no_pass_;
     std::mutex vk_handles_mu;
     // Cached host vkUnmapMemory (resolved in register_known_symbols_ from
     // the VK family handle). The map/unmap/free arms need it directly:

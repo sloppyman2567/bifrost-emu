@@ -819,6 +819,13 @@ INTEGRATION_TESTS=(
     # net for the enum-sized-array layout bug vkQuake exposed (no other
     # suite test touches this path). Headless-capable; 77 = no Vulkan.
     "vulkan_pnext|Tests/Apps/test_vulkan_pnext.elf||30|VK PNEXT TEST PASSED"
+    # Null render pass / framebuffer in VkRenderPassBeginInfo (issue #8,
+    # Animal Revolt Battle Simulator): the driver dereferences both handles
+    # before validating them, so the thunk refuses the begin, stops recording
+    # on that buffer and lets the frame continue instead of dying at 0x48 in
+    # the driver. The test also records a second frame after a re-begin.
+    # Headless; 77 = no Vulkan.
+    "vulkan_null_renderpass|Tests/Apps/test_vulkan_null_renderpass.elf||30|NULL RENDER PASS TEST PASSED"
     # A core command newer than the instance, reached through an enabled
     # extension (issue #8 root cause): a 1.1 instance with
     # VK_KHR_create_renderpass2 creates, begins and submits a render pass by

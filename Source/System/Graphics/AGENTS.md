@@ -149,6 +149,18 @@
   Guest callback pointers require guest runners, not host function invocation.
   Stage Vulkan storage before taking pointers into it; reallocation invalidates
   those pointers. Preserve deep-marshalling bounds and layout checks.
+- The driver validates nothing before it dereferences a handle, so `DisplayThunk/Dispatch.cpp` vets
+  the ones a null or stale value makes fatal. Descriptor sets, command buffers, render passes and
+  framebuffers are registered where their create writes the handle back to the guest (they are
+  OUT-handle refs) and dropped again by their destroy, so a dead handle reads as dead. A descriptor
+  set or command buffer the guest never received is dropped with a warn; a `VkRenderPassBeginInfo`
+  whose `renderPass` or `framebuffer` is null or unregistered skips
+  `vkCmdBeginRenderPass`/`vkCmdBeginRenderPass2` and stops recording on that command buffer until
+  `vkBeginCommandBuffer`, a reset or a free — RADV faults at `renderPass+0x48` and then at `+0x60` in
+  `vkCmdEndRenderPass`, so skipping only the begin moves the crash instead of removing it. The
+  registry is complete because `vkGetDeviceProcAddr` answers registered rows only, on the desktop path
+  and through the Android ICD shim alike. Covered by `vulkan_null_renderpass`; a handle created on a
+  path that skips the thunk would read as stale, and the warn says so.
 - Vulkan maps are placed when the device allows it (`DisplayThunk/VulkanPlacedMemory.cpp`):
   `vkCreateDevice` adds `VK_EXT_map_memory_placed` + `VK_KHR_map_memory2` when the host has
   `memoryMapPlaced` and `memoryUnmapReserve` (alignment at most a page; a refused create is

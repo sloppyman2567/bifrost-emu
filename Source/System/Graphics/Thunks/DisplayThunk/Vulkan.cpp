@@ -922,6 +922,11 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
     if (entry.spec && entry.name == "vkBeginCommandBuffer") {
         if (!entry.host_fn) { cpu.regs[0] = 0xFFFFFFFDu; return true; }
         if (!dbg().vk_no_astc) impl_->astc()->begin_command_buffer(cpu.regs[0]);  // a reset: pending ASTC copies end
+        {
+            // A reset of the recording: a refused begin-render-pass is gone.
+            std::lock_guard<std::mutex> g(impl_->vk_handles_mu);
+            impl_->vk_cmd_no_pass_.erase(cpu.regs[0]);
+        }
         VkStage st;
         uint8_t* top = reinterpret_cast<uint8_t*>(st.bytes(32, 8));
         read_guest_bytes(mem, cpu.regs[1], top, 32);
