@@ -681,7 +681,9 @@ each of that mode on the old and on the new build did not repeat it, so its caus
 ## CoreMark, native and multithreaded (2026-11-25)
 
 The figures of [PERFORMANCE.md](../PERFORMANCE.md). CoreMark v1.01, `-O2 -DPERFORMANCE_RUN=1 -DUSE_PTHREAD -DMULTITHREAD=N`, seeds `0x0 0x0 0x66`: native with gcc 16.2.1
-(no `-march`), the guest with gcc 11.2.1 (musl, static). The compilers differ by several versions, so part of the gap to native is theirs. 400,000 iterations native, 200,000
+(no `-march`), the guest with gcc 11.2.1 (musl, static). Correction (2026-11-29): `Tests/Unit/coremark.elf` reports GCC 15.2.0 and `-O2 -static -O3
+-DPERFORMANCE_RUN=1 -lrt` itself. Native built with exactly those flags (gcc 16.2.1, static) ran 37,485 / 38,157 / 38,458 it/s pinned (400,000
+iterations, CRC 0x65c5), the same range, so the comparison stands. The compilers differ by several versions, so part of the gap to native is theirs. 400,000 iterations native, 200,000
 for bifrost-emu, 100,000 for QEMU 11.1.3, at least ten seconds each, three interleaved rounds. "Correct operation validated" every time, and one `crcfinal` per count (0x65c5, 0x4983, 0xd340). Ryzen 7 5800X3D,
 governor and energy preference on `performance`; one thread pinned to core 5, the others not pinned. The shipped SDL/GL build for rc.1 (its sources before the version bump), a headless build of the tag for beta.3.
 
