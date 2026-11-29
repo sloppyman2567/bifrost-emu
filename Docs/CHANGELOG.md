@@ -16,6 +16,10 @@ thread waits ([numbers](PERFORMANCE.md)). No game has been timed against rc.1 ye
 
 Speed:
 
+- Android games hitch less when the runtime collects garbage. Each collection moved up to a gigabyte of heap by reading
+  and copying it page by page, and every thread that needed memory waited, including the game's render thread: 25 to 30 ms,
+  about every 3 seconds in Subway Surfers. The host kernel now moves the pages itself, in about 1.5 ms. Kernels older
+  than 5.7 still copy. No game has been re-timed with the fix yet.
 - Freeing memory in Android apps is much cheaper. While the Android runtime frees memory, the emulator used to look up every page in the list of
   mapped files while other threads waited; with a gigabyte of files mapped, freeing 512 MB took about 10 ms and now takes
   under 1 ms. In Solar Smash these calls lined up with freezes of a few tenths of a second; the game hasn't been re-run with

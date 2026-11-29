@@ -60,8 +60,14 @@ State shared between them goes in `MemoryInternal.hpp`.
   report successful discard while retaining stale data. Check wrapping lengths.
 - userfaultfd SIGBUS mode supports ART's CMC GC. Preserve MISSING/REGISTERED
   bits, missing-page JIT guards, registration lifetime and precise retry state.
-  DONTUNMAP moves sparse contents without touching every page of ART's large
-  pools; keep its RSS regression and native-kernel comparison. Change page flags
+  DONTUNMAP moves each run of equal permissions with the host's own
+  `mremap(MREMAP_DONTUNMAP)`, so it never reads or copies the pages of ART's
+  512 MiB-1 GiB pools under the exclusive `mu_`; the old range's flags turn
+  MISSING before the move. A run the host refuses (Linux before 5.7, or a run
+  across host VMAs on kernels that cannot move those) is copied page by page;
+  `set_host_page_moves(false)` forces that path for tests. Keep its RSS
+  regression, native-kernel comparison and `memory_dontunmap` (both paths leave
+  the same flags; the move costs under half the copy). Change page flags
   only through `set_page_flags_locked` (it keeps the software-check count and
   flag), and keep `software_check_page` limited to pages whose host protection
   admits a wrong native access. MISSING is exact only on registered pages:
@@ -93,7 +99,8 @@ State shared between them goes in `MemoryInternal.hpp`.
 - Relevant regressions: `test_shared_alias`, `test_madv_remove`,
   `test_userfaultfd`, `test_mem_guard`, `test_lse_inline` (store replay),
   `memory_high_gap` (a 16 GiB reservation in a 512 GiB window whose cursor a hinted
-  mapping pushed to the top; host `Memory` test, JIT run only);
+  mapping pushed to the top; host `Memory` test, JIT run only), `memory_dontunmap`
+  (DONTUNMAP of a 1 GiB pool by host move and by copy; host test, JIT run only);
   rebuild fixtures before comparing modes.
   Known concurrent C++ copy versus mprotect/unmap limitations are documented in
   [the JIT guide](../../../Docs/JIT.md); do not claim native JIT recovery covers them.

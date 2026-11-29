@@ -3868,3 +3868,14 @@ JIT run only), `--strict` ran 365 tests with the JIT, all passing and none skipp
 under QEMU; page-edge faults; `verify_jit.sh` runs it with `no-fault` and again in full) adds one run in each mode. On 2026-11-07 the
 unit, toybox and real-world categories (no windows, `--quick`) ran 266 tests with the JIT and 240 with `--no-jit` (26 skips), all
 passing, and `make verify` passed; the other categories were not run.
+
+## DONTUNMAP by host page-table move (2026-11-29)
+
+A Tracy capture of Subway Surfers put all 28 garbage-collection `mremap` calls over 5 ms (after loading) inside frames over
+33 ms; the render thread's GL bounce allocations waited for the memory lock they held. `memory_dontunmap` (host `Memory` test,
+JIT run only) moves a 1 GiB pool with 64 MiB live, a read-only run and a registered front, once by copy
+(`set_host_page_moves(false)`) and once by host move: both leave the same page flags, contents and host permissions, and the move
+took 1.5 ms against 24.2 ms for the copy. `make generated-check` and `make verify` passed, and the JIT, memory and window-bounds
+selection ran 73 tests, all passing; `jit_mt_publication` and `memory_high_gap` first timed out while their harness rebuilt the
+stale headless library and passed when rerun. The copy path has not run on a kernel without MREMAP_DONTUNMAP, and no game has
+been re-captured with the fix.
