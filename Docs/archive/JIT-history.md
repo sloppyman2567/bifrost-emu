@@ -2,6 +2,35 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## CoreMark by function and by kind of host op (2026-11-29)
+
+Question: is call and return bookkeeping CoreMark's bottleneck? Method: b8a52024, `Tests/Unit/coremark.elf 0 0 0 200000` pinned to one core, `perf
+record -e ibs_op/cnt_ctl=1,swfilt=1/u -c 20011 -p PID` for 4 s of steady state (252,118 ops), each sampled ip joined to its `BIFROST_REGALLOC_PROFILE`
+row (block, guest pc, IR op, entry/exit/cold) and to its instruction, read from `/proc/PID/mem` while the run went on. Throwaway scripts in the job's
+temp directory, not kept. Classes go by instruction shape, so they are approximate (a `cmp` that is guest work and an `add` that forms an address both
+count as guest work).
+
+| Kind of op | All | matrix_test 29.5% | core_bench_list 29.3% | core_state_transition 24.7% | core_bench_state 5.8% |
+|---|---|---|---|---|---|
+| guest work (ALU, compares, branches) | 29.9% | 37.2% | 19.8% | 25.9% | 20.8% |
+| guard compare `cmp -N(%r10)` | 15.7% | 13.2% | 25.2% | 11.3% | 20.0% |
+| guest memory access | 13.1% | 12.3% | 21.2% | 8.5% | 12.6% |
+| guest register stores / loads | 10.2% / 10.1% | 8.5% / 17.3% | 5.6% / 4.6% | 13.4% / 7.2% | 20.3% / 14.3% |
+| NZCV pack or load | 7.2% | 3.1% | 10.1% | 13.1% | 1.1% |
+| register copies | 5.0% | 6.1% | 9.3% | 0.0% | 2.8% |
+| chain and branch jumps | 3.1% | 1.8% | 3.3% | 4.8% | 5.3% |
+| call, return, exit code, frame, pc store | 5.2% | 0.4% | 0.8% | 15.2% | 2.8% |
+
+The crc functions (8.6%) and `cmp_complex` (1.9%) make up the rest; the emulator's C++ is 0.3%.
+
+- Call and return bookkeeping is about 5% of CoreMark, a third of it in the state machine. It is not the bottleneck.
+- NZCV packs: 2.8% of all samples sit at branches, 2.4% before loads, 0.6% at `and`, 0.7% in taken side exits. The two hottest sites are list loops
+  (`0x400f58`-`0x400f6c`: `ldr; cbz; ldr; ldrsh; cmp; b.ne`), which pack every iteration only so that a fault in the next iteration's loads shows the
+  previous `cmp`'s flags. Nothing else reads them, and the compare's inputs are intact at those loads, so fault recovery could recompute them. Not
+  tried.
+- The matrix loops at `0x401f84` (10.9%, a four-block loop in the loop report) and `0x401de0` (6.7%) reload five and four loop-invariant guest
+  registers per pass: about 2.8% of all samples on those loads alone.
+
 ## Register entries under Lean first (2026-11-29)
 
 Cause of the CoreMark loss left in the next section: `rp_select_entry` takes only registers its translated predecessors leave in host registers
