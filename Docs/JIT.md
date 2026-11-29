@@ -169,7 +169,11 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   FPSR flags and floating-point traps don't apply to native arithmetic.
 - Fused operations use one FMA3 instruction.
 - `fcmp` followed by `b.cond` is one compare and one or two jumps.
-- Vectors stay in XMM registers within a block when every operation allows it.
+- Vectors stay in XMM registers within a block when every operation allows it. Blocks with only scalar float code use the same cache: a
+  result zeroes the rest of its register in the XMM, and each changed register is written back once, 16 bytes, when the block leaves. A smaller
+  cache that holds only the low half is kept for blocks the main one turns down.
+- A scalar operation copies a cached operand into its scratch register with a full `movaps`. A `movss` copy would wait for the previous
+  operation's result and turn the whole block into one chain.
 - `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.
 - The other SIMD instructions call helpers in `CodeGen/Native/`. They must preserve R10.
 

@@ -222,5 +222,7 @@ to `/tmp/bifrost-block-<pc>.bin` when it is published, and `BIFROST_CODE_DUMP=la
 no root and no ptrace, unlike reading the block back out of `/proc/<pid>/mem`.
 
 **Vector-cache boundaries (`BIFROST_PROF`).** With `BIFROST_PROF` set, each IR operation that
-ends a block's vector cache prints `vec cache boundary: op <n> x<count>` every 2000 occurrences,
-so a workload names the operations that cost the cache. The number is the `IROp` ordinal.
+ends the vector cache inside a block that keeps vectors in registers prints
+`vec cache boundary: op <n> x<count>` every 2000 occurrences. The number is the `IROp` ordinal.
+It counts operations as they are translated, not how often they run, so it says which operations
+hot code contains only when combined with a profile of where the time goes.

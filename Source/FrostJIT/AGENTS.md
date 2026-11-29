@@ -215,7 +215,15 @@ A new history section can make an older "not measured" or "next section" line wr
   register's cached XMM with `movss`/`movsd` (a registered fault site, slot claimed before the guard captures
   the layout) and the `FMOV_G2F` emits nothing. A scalar result written to a cached XMM leaves every bit above it
   zero (`xorps; movss` or `movq`), so the vector cache's `fp_zero_hi` is free that op (`fp_hi_zeroed_vreg_`, reset
-  per op). Keep a scalar result's `v_hi` zero store as `pxor; movsd`: an immediate `mov qword` made scalar loops ~30% slower.
+  per op). A block whose FP code is all scalar uses the vector cache too (`vec_cache_may_enable` needs only one FP register);
+  the lo-only FP cache, which stores a zero to `v_hi` after every scalar result, is the fallback when the vector cache
+  declines (a conditional skip that needs one fixed layout). Its zero store stays `pxor; movsd`; an immediate `mov qword` has
+  not been re-measured since the operand copies changed (below).
+- `fp_load_operand` copies a pinned operand into scratch XMM0-2 with a full `movaps`. A merging `movss`/`movsd` waits for the
+  scratch's previous value, which chains every scalar op of a block into one dependency (anim kernel +27% cycles once the
+  zero store's `pxor xmm0` no longer broke the chain; that `pxor` is also why `mov qword` once looked 30% slower). Nothing may
+  read a scratch register above the operand's width: results leave through `xorps; movss`, `movq` or a narrow store.
+  `jit_fp_ldst_cache` checks the upper lanes of scalar blocks against QEMU.
   A whole-vector result with Q=0 (`store_vec`) is different: zero it in the XMM (`movq xmm, xmm`) and store 16 bytes, so a later 16-byte
   reload forwards; callers must not use the XMM's upper half afterwards.
 - Vn is `CPU::v[n]`, 16 contiguous bytes (`lo` bits 63:0, then `hi`), addressed as `vlo_off(n)`/`vhi_off(n)`; byte `b` of

@@ -548,8 +548,9 @@ void FrostJIT::emit_call_vdso_clock(uint64_t arm_pc) {
 // from C++ (FrostJIT::run_pending_svc), which also advances cpu.pc, so the
 // semantics match the interpreter's SVC_IMM case: the PC is already the return
 // address while the syscall runs, and the syscall may change cpu.pc.
-// SVC never coexists with the vec cache (SVC disqualifies the block in
-// vec_cache_may_enable), so no writeback/reload round-trip is needed here.
+// SVC is a vector-cache boundary with unknown effects: compile_ir_inst writes
+// the pinned vectors back and switches the cache off before this is emitted,
+// so no writeback/reload round-trip is needed here.
 void FrostJIT::emit_call_native_svc(uint64_t arm_pc) {
     flush_all_vregs();
     if (flags_in_host_) {

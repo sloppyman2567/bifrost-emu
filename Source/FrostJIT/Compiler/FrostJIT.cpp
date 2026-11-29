@@ -214,6 +214,7 @@ bool FrostJIT::compile_ir_inst(const IRInst& inst) {
         // Unknown effects may read/write any architectural vector and borrow
         // any XMM. Publish the loop core (including loop-carried writes), then
         // emit with memory authoritative. This is a boundary, not a block veto.
+        vec_note_boundary(inst.op);
         vec_cache_writeback_all_pinned();
         vec_drop_dynamic();
         vec_cache_active_ = false;

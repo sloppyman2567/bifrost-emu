@@ -2,6 +2,54 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Scalar float blocks in the vector cache, and operand copies that do not chain (2026-11-28)
+
+The plan was to keep the vector cache alive across `LDXR_FAST` and `STLR_FAST`, which the boundary counter
+ranked first (8,000 of 16,000). That counter turned out to count inside `vec_inst_effects`, which admission
+runs on every op of every block, vector code or not, and emission runs again: it counted exclusives in
+translated code, not cache teardowns in hot code. It now counts in `compile_ir_inst`, once per boundary
+emitted in a block that keeps vectors in registers, and still per translation.
+
+What runs instead was measured on the game-style kernels (IBS ops joined to `BIFROST_REGALLOC_PROFILE` rows
+and the `BIFROST_JIT_DUMP` code). Guest vector-state moves were 15–24% of the samples in generated code
+(audiomix 36%, cull 23%). In the scalar kernels most of it was the lo-only FP cache: `movsd %xmmN, v_hi` after
+every scalar result (anim 8.4% of block samples; about 60% of those repeated a store the block had already
+made to the same register), plus 8-byte entry loads (5.5%) and exit stores (3.2%). The full vector cache already
+compiles scalar ops and zeroes the upper half in the XMM, but `vec_cache_may_enable` required one non-scalar
+op, so pure scalar blocks kept the lo-only cache, a choice made when scalar ops entered the full cache, not a
+measured one.
+
+Dropping that requirement cut host instructions per frame by 13–22% (skinning −21.8%, matmul −21.0%, anim
+−19.9%, particles −16.3%, cull −14.1%, collide −13.0%; audiomix, hash and vm unchanged) but made three kernels
+slower in cycles (anim +27%, skinning +17.7%, matmul +11.1%). Store-forwarding failures fell
+(`ls_bad_status2.stli_other` 2.46M → 1.97M on anim); FP-scheduler-full stalls rose from 1.4M to 227M and
+FP-register-file stalls from 89M to 226M. Every scalar op began with a reg-reg `movss %xmmS, %xmm0`, which
+merges into XMM0's upper bits and so waits for the previous op's result there. The `pxor %xmm0, %xmm0` of each
+`v_hi` zero store had been breaking that chain; without it a whole block was one dependency. The same `pxor` is
+why replacing it with `mov qword [v_hi], 0` measured 30% slower on cull and collide on 2026-11-10, "cause not
+established" until now. `fp_load_operand` now copies with `movaps` (all callers pass scratch XMM0–2, and no
+consumer reads a scratch register above the operand's width).
+
+Cycles, minimum of five alternating runs on one pinned core, against the build before both changes:
+
+| kernel | both changes | `movaps` only |
+|---|---|---|
+| anim | −23.1% | −8.8% |
+| cull | −24.5% | −22.9% |
+| skinning | −10.8% | −2.7% |
+| particles | −8.3% | −1.5% |
+| matmul | −1.6% | −0.4% |
+| collide | −0.8% | −0.1% |
+| audiomix | +0.8% | −0.1% |
+
+Checksums match the native x86 build of the same kernels for both rep counts. `jit_fp_ldst_cache` (QEMU
+hashes of compiler-generated scalar loops, upper lanes included) now runs with no lo-only cache load at all
+(144 before, 0 after) and passes, as do `make verify` (113 fixtures, 16 threaded), the 101 tests of
+`--filter 'jit|simd|fp'` and the NEON/float tests outside that filter. Code placement was not varied (the
+kernel numbers can move several percent with it), no game was measured, and CoreMark was not rerun (it has no
+float code). The `mov qword [v_hi], 0` form and skipping repeated zero stores in the lo-only fallback were not
+tried again.
+
 ## The vector fcvt* forms without the helper (2026-11-28)
 
 `run<RoundConvertFp>` was 2.89% of the game's host instructions on the beam scene and 1.95% on the planet
@@ -2774,7 +2822,9 @@ load or store was disqualified, and real float code is full of them.
   hold a vector's upper half on the first trip), and every publication site would
   need to know; not attempted. Replacing the reg-reg `movsd`/`movss` copies with
   `movaps` (they merge into the scratch register, a false dependency) was measured
-  and was within noise, so it was not kept. Tier-2 is off by default.
+  and was within noise, so it was not kept. (2026-11-28: both are done now, see "Scalar float blocks
+  in the vector cache" at the top; the copies were within noise here because the zero store's `pxor`
+  already broke their chain.) Tier-2 is off by default.
 - **Checked.** `jit_fp_ldst_cache` hashes the architectural result, upper lanes
   included, of compiler-generated D/S loops (arithmetic, conversion, compare, struct
   fields) and of B/H/S/D loads, stores and pairs (offset, pre- and post-index) into

@@ -24,9 +24,11 @@ namespace arm64emu {
 // (If a whitelisted GPR op does fall through to emit_call_interp, the
 // guard inside emit_call_interp writes back + reloads the pinned XMM
 // regs around the host call, so the cache stays correct.)
-// BIFROST_PROF: which operations make a block a vector-cache boundary. One line
-// per operation, so the answer is short and needs no per-block IR dump.
-static void note_vec_boundary(IROp op) {
+// BIFROST_PROF: which operations end the vector cache inside a block that
+// keeps vectors in registers. compile_ir_inst calls this once per such op as
+// it is translated, so the count says what translations contain, not how
+// often the boundary runs. One line per operation every 2000.
+void FrostJIT::vec_note_boundary(IROp op) {
     static const bool prof = dbg().cpu_profile;
     if (!prof) return;
     static std::atomic<uint64_t> count[512] = {};
@@ -175,10 +177,7 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         // and FP control/status; they neither access guest memory nor change
         // control flow. Other helpers retain the unknown-effects boundary.
         if (kind != NativeSimdKind::Select && kind != NativeSimdKind::RoundFp &&
-            kind != NativeSimdKind::VariableShift) {
-            note_vec_boundary(inst.op);
-            return false;
-        }
+            kind != NativeSimdKind::VariableShift) return false;
         read((word >> 5) & 31);
         if (kind != NativeSimdKind::RoundFp) read((word >> 16) & 31);
         if (kind == NativeSimdKind::Select) read(word & 31);
@@ -238,7 +237,6 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         case IROp::FMOV_G2F:
             write(inst.dest); break;
         default:
-            note_vec_boundary(inst.op);
             return false;
     }
     // Scalar cold steps currently rejoin inline after the commit. Keep their
@@ -258,7 +256,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     auto& effects_by_op = vec_effects_by_op_;
     operand_sets.clear();
     effects_by_op.clear();
-    bool boundary = false, skip = false, has_vector = false;
+    bool boundary = false, skip = false;
     for (size_t i = 0; i < block.insts.size(); ++i) {
         const auto& inst = block.insts[i];
         VectorEffects effects;
@@ -271,7 +269,6 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
         skip |= inst.op == IROp::BRCOND_SKIP;
         written |= effects.writes;
         uint32_t touched = effects.reads | effects.writes | effects.recovery_reads;
-        has_vector |= touched && !effects.scalar;
         used |= touched;
         if (touched) operand_sets.push_back(touched);
         while (touched) {
@@ -282,7 +279,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
         }
     }
     const int count = __builtin_popcount(used);
-    if (!count || !has_vector) return false;
+    if (!count) return false;
     constexpr int capacity = VEC_XMM_END - VEC_XMM_START + 1;
     // Leaf-inlined conditional skips need one fixed layout at the join.
     // Retain their existing complete-layout contract until vector CFG
@@ -835,18 +832,23 @@ void FrostJIT::emit_vec_zero_upper(int xmm) {
 }
 
 // ── Scalar-FP-cache helpers ────────────────────────────────────────────
-// Load FP operand `vreg` (raw ARM FP reg 0-31) into XMM `xmm`. When the fp
-// cache is active and the operand is pinned, this is a reg-reg move (no
-// memory access); otherwise it loads cpu.v[vreg].lo exactly like the
-// non-cached codegen. `is_double` selects MOVSD (F2) vs MOVSS (F3).
+// Load FP operand `vreg` (raw ARM FP reg 0-31) into scratch XMM `xmm`
+// (callers pass XMM0-2). When the operand is pinned this is a reg-reg copy
+// (no memory access); otherwise it loads cpu.v[vreg].lo exactly like the
+// non-cached codegen. `is_double` selects MOVSD (F2) vs MOVSS (F3) there.
 void FrostJIT::fp_load_operand(int xmm, int vreg, bool is_double) {
     uint8_t prefix = is_double ? 0xF2 : 0xF3;
     int xs = vec_xmm(vreg);
     if (xs >= 0) {
-        // movsd/movss xmm, xmm_s  (reg-reg; REX for XMM8-15 source/dest)
-        emit_byte(prefix);
+        // movaps xmm, xmm_s. A reg-reg movss/movsd merges into the scratch's
+        // old upper bits, so it waits for the previous op's result there: in a
+        // block of scalar ops every op then waits for the one before it, and the
+        // FP scheduler fills (anim kernel +27% cycles once nothing else broke the
+        // chain). The full copy waits for nothing and is eliminated at rename.
+        // No consumer reads a scratch register above the operand's width: every
+        // result is written with xorps+movss, movq or a narrow store.
         emit_rex_if_needed(xmm >= 8, false, xs >= 8);
-        emit_byte(0x0F); emit_byte(0x10);
+        emit_byte(0x0F); emit_byte(0x28);
         emit_byte(modrm(3, xmm & 7, xs & 7));
     } else {
         emit_byte(prefix);
@@ -936,9 +938,11 @@ void FrostJIT::fp_store_operand(int xmm, int vreg, bool is_double) {
 // Zero v[vreg].hi. A vector-cache XMM holds v_hi in bits 127:64, already
 // zero when this op's fp_store_operand wrote it; otherwise (the lo-only
 // fp cache, or an unpinned register) it is `pxor xmm0, xmm0; movsd [hi],
-// xmm0`. Keep that pair: `mov qword [hi], 0` is one instruction fewer but
-// made two scalar-FP kernels (cull, collide) about 30% slower in cycles
-// (2026-11-10, cause not established). MUST run after the lo result is stored.
+// xmm0`. `mov qword [hi], 0` is one instruction fewer but made two scalar-FP
+// kernels (cull, collide) about 30% slower in cycles (2026-11-10): the pxor
+// was breaking the false dependency of the merging operand copies that
+// fp_load_operand has since replaced with movaps; not re-measured since.
+// MUST run after the lo result is stored.
 void FrostJIT::fp_zero_hi(int vreg) {
     const int pinned = vec_xmm(vreg);
     if (pinned >= 0 && !fp_cache_active_) {

@@ -2475,6 +2475,9 @@ private:
     std::vector<VectorEffects> vec_effects_by_op_;
     void vec_prepare_operands(uint32_t reads, uint32_t writes);
     void vec_drop_dynamic();
+    // BIFROST_PROF: an op with unknown vector effects was emitted in a block that
+    // keeps vectors in registers (counted per translation, not per execution).
+    static void vec_note_boundary(IROp op);
     void vec_writeback_one(int vreg);
     void vec_writeback_dynamic();
     // Pre-scan `block` for the scalar-FP cache. Runs only when the vec
@@ -2484,7 +2487,7 @@ private:
     // into XMM3-15 (partial pinning — the least-used regs stay in memory).
     bool fp_cache_may_enable(const IRBlock& block);
     void vec_cache_reset();
-    void vec_emit_prologue_loads();      // movsd+movhpd loads before body start
+    void vec_emit_prologue_loads();      // one 16-byte load per pinned register before body start
     void vec_cache_writeback_all(bool clear_flags = true);  // dirty XMM → cpu.v_lo/v_hi (epilogue)
     // Flush every pinned XMM that is written ANYWHERE in the block (not
     // just the statically-dirty-at-call set). The static set is computed at
