@@ -4,7 +4,8 @@
     "playable": "A person played it and confirmed gameplay.",
     "title": "Reached its title, login or main menu on screen; gameplay is not confirmed.",
     "runs": "Starts and runs a bounded session to its window and surface without a fatal error; no screen or gameplay confirmation is recorded.",
-    "blocked": "Starts, then the app itself ends the session; the cause is outside the emulator's framework services."
+    "blocked": "Starts, then the app itself ends the session; the cause is outside the emulator's framework services.",
+    "flaky": "A person played it, but it crashes or fails often enough that it is not counted as playable."
   },
   "apps": {
     "com.tiltingpoint.spongebob": {
@@ -174,9 +175,9 @@
     "com.HoYoverse.Nap": {
       "name": "Zenless Zone Zero",
       "tested_version": "3.3.0",
-      "status": "playable",
-      "checked": "2026-11-08",
-      "evidence": "The maintainer played it past login, shader compilation and the loading screen into the city and says it works, with very low-resolution textures and heavy lag. Sampled frames of their screen recording show Sixth Street, dialogue and the map, and one session ran 44 minutes with no crash. It needed the guest-memory fix in the changelog: before it, its WebView aborted within about a minute of every stock run. On 2026-11-08 the maintainer played its story scenes with the ASTC-to-BC7 path; two overlay screenshots read 29 and 30 FPS at 3440x1384, 6.1 GB session RAM and 4.2 to 4.3 of 8.6 GB VRAM, and the maintainer said the image looked the same as before and the models were always very low resolution.",
+      "status": "flaky",
+      "checked": "2026-11-29",
+      "evidence": "Not counted as playable since 2026-11-29: a session on 2.0.0-rc.1 crashed at login when ART's garbage-collector suspend check went unhandled, while a 25-minute session the same day did not crash. Earlier, the maintainer played it past login, shader compilation and the loading screen into the city and says it works, with very low-resolution textures and heavy lag. Sampled frames of their screen recording show Sixth Street, dialogue and the map, and one session ran 44 minutes with no crash. It needed the guest-memory fix in the changelog: before it, its WebView aborted within about a minute of every stock run. On 2026-11-08 the maintainer played its story scenes with the ASTC-to-BC7 path; two overlay screenshots read 29 and 30 FPS at 3440x1384, 6.1 GB session RAM and 4.2 to 4.3 of 8.6 GB VRAM, and the maintainer said the image looked the same as before and the models were always very low resolution.",
       "notes": [
         "Google sign-in through microG works (maintainer-reported 2026-11-23; no capture or log recorded).",
         "The frame rate is low: the overlay read roughly 4 to 30 FPS in the gameplay frames I read, and 0 to 2 FPS on the long loading screen after Press to Play. A 3-minute BIFROST_PROF run (the last 90 s in gameplay) spent 58 to 81% of CPU time in translated code with at most 2.7 of 12 host threads busy. Whether the JIT or something else sets the frame rate is not established.",
@@ -215,6 +216,14 @@
       "notes": [
         "Maximising the window while pressing Play in the menu can freeze it indefinitely (maintainer-reported)."
       ]
+    },
+    "com.coffeestainstudios.goatsimulator.free": {
+      "name": "Goat Simulator Free",
+      "tested_version": "2.21.2",
+      "status": "playable",
+      "checked": "2026-11-29",
+      "evidence": "The maintainer counts it as playable on 2.0.0-rc.2 (2026-11-29): the picture fills the window and touch works after the SurfaceView buffer fixes. Before them, the Unreal Engine 4 renderer drew at a lower resolution into the bottom-left corner of a view-sized buffer.",
+      "notes": ["Unreal Engine 4 (libUE4.so), OpenGL ES; unresizeable, so it plays in a 2.1:1 panel inside a maximised ultrawide window. No capture or frame-time log has been recorded."]
     }
   }
 }

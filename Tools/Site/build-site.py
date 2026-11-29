@@ -71,10 +71,12 @@ def normalized(name):
 
 
 def status_of(text):
-    """The row's status class: playable, blocked, tested (test suites) or starts."""
+    """The row's status class: playable, flaky, blocked, tested (test suites) or starts."""
     lowered = text.lower()
     if lowered.startswith("blocked"):
         return "blocked"
+    if lowered.startswith("flaky"):  # played once, but not counted: the row may still say user-confirmed further on
+        return "flaky"
     if re.search(r"user-(confirmed|reported)( stable)? (gameplay|playable|play|cooking|extended)", lowered):
         return "playable"
     if lowered.startswith(("covered by", "crc-validated")):
@@ -82,7 +84,7 @@ def status_of(text):
     return "starts"
 
 
-LABELS = {"playable": "Playable", "blocked": "Blocked", "tested": "Tested", "starts": "Starts"}
+LABELS = {"playable": "Playable", "flaky": "Flaky", "blocked": "Blocked", "tested": "Tested", "starts": "Starts"}
 
 
 TABLE = re.compile(r"^\| Program \| Kind \| Status \|\n\|[-|]+\|\n((?:\|.*\|\n)+)", re.M)
@@ -97,7 +99,7 @@ def table_rows(text, where):
 
 def games(compat):
     page = (ROOT / "Docs/COMPATIBILITY.md").read_text()
-    summary = re.search(r"\*\*(\d+) games recorded \((\d{4}-\d{2}-\d{2})\): (\d+) playable\*\*.*?(?=\n\n)", page, re.S)
+    summary = re.search(r"\*\*(\d+) Android games recorded \((\d{4}-\d{2}-\d{2})\): (\d+) playable\*\*.*?(?=\n\n)", page, re.S)
     if not summary:
         raise SystemExit("Docs/COMPATIBILITY.md summary line not understood")
     full = table_rows(page, "Docs/COMPATIBILITY.md")
@@ -117,9 +119,9 @@ def games(compat):
         rows.append(f'      <tr><td class="name">{inline(program)}</td><td class="kind">{inline(platform)}</td>'
                     f'<td><span class="pill {state}">{LABELS[state]}</span></td><td class="note"><details><summary>Details'
                     f'</summary><p>{inline(kind)}. {inline(status)}</p></details></td></tr>')
-    # Every playable or blocked app on record has a row, and the row agrees with it.
+    # Every playable, flaky or blocked app on record has a row, and the row agrees with it.
     for package, app in compat["apps"].items():
-        if app["status"] not in ("playable", "blocked"):
+        if app["status"] not in ("playable", "flaky", "blocked"):
             continue
         name = normalized(app["name"])
         found = [state for row, state in statuses if name in row]
@@ -127,6 +129,8 @@ def games(compat):
             raise SystemExit(f"Docs/COMPATIBILITY.md has no row for {app['name']} ({package}, {app['status']})")
         if app["status"] == "playable" and "playable" not in found:
             raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json playable")
+        if app["status"] == "flaky" and "flaky" not in found:
+            raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json flaky")
         if app["status"] == "blocked" and found[0] not in ("blocked", "playable"):
             raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json blocked")
     text = " ".join(summary.group(0).split())
