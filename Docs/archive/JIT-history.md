@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Solar Smash after the scalar-FP and loop-formation commits (2026-11-28)
+
+The installed build (6124d078 and 9867fd92, byte-identical to the repo build), started unattended with
+`BIFROST_PROF=1 BIFROST_STATS_PERIOD=30 asgard start com.paradyme.solarsmash` on the planet scene; the window was
+closed at 74 s, so the usable report is the second one, 30–60 s after launch, which is loading and menu more than
+play. One run, no A/B against the build before the commits (the user asked not to run it), so this is the
+current shape, not a measured change.
+
+JIT samples (9,088 on 149 threads): entry 18.9%, body 62.0%, exit 10.7%, cold 2.4%, shared stubs 6.0%. Body by
+operation: guest state moves 31.8%, memory with guards 34.0%, FP and SIMD 13.2%, integer ALU 11.3%, branches
+7.8%, flags 1.8%, helpers 0.1%; 17.8% of the body is in code with spills or reloads. SIGPROF: JIT 69.0%, dispatch
+16.8%, translate 4.6%, interpreter 3.3%. Blocks average 7.4 guest instructions in the cache and 9.7 executed;
+8,793 self-loops among 776,478 blocks. Register passing: 275,562 edges into the register entry, 66,865 into a
+partial stub, 194,338 into the plain entry of a block that has one.
+
+The section split is the one this morning's runs showed (entry 18.1–23.4%, exit 8.8–9.6%), and guest state
+moves are still about a third of the body: the two commits work inside loops of float code, and this game's
+time is in short non-loop blocks. Block edges (entry plus exit, about 30% of JIT samples) are the cross-block
+cost a region or vector hand-over would go after; raising the loop size limit would not reach most of it.
+
 ## Loops cut by another block's start, and fcmp exits that keep a loop whole (2026-11-28)
 
 Asked to remove block-entry vector loads, the kernel profile (IBS joined to `BIFROST_REGALLOC_PROFILE` rows of
