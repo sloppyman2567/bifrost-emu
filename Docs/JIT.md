@@ -118,8 +118,9 @@ Backward branches still end it. It's off while the disk cache is recording. For 
 With Carry on, a new block is translated the Lean way. If Carry would translate it differently, it counts its entries, and after 2,048
 (`BIFROST_CARRY_AFTER`; 0 gives every block Carry at once) it leaves for the dispatcher before it runs. `carry_promote` marks it hot and throws it away,
 and the next translation uses Carry. That translation goes on through code that has a block of its own by now, as a first translation would; stopping
-there made the blocks short and lost most of Carry's gain. Loops that stay one block don't count, and neither do recording or verification. Tests: the
-last run of `jit_carry_follow` and of `jit_reg_pass`.
+there made the blocks short and lost most of Carry's gain. When it picks its register entry, predecessors that are still Lean don't count; they adapt to
+the entry once they get Carry themselves. Loops that stay one block don't count, and neither do recording or verification. Tests: the last run of
+`jit_carry_follow` and of `jit_reg_pass`.
 
 ### Following the hot side of an exit
 

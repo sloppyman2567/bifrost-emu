@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Register entries under Lean first (2026-11-29)
+
+Cause of the CoreMark loss left in the next section: `rp_select_entry` takes only registers its translated predecessors leave in host registers
+when it has any, and a Lean predecessor is translated but leaves none (layout 0). A block promoted while all its predecessors were still Lean got no
+register entry, so a predecessor promoted later had nothing for `rp_fixup_exit` to aim at. Fix: `rp_pred_layouts` leaves out a slot whose block is
+not in `carry_hot_starts_` (a side-exit stub key maps to its block), as if that predecessor were untranslated. A false "maybe" counts the slot as before.
+
+CoreMark `0 0 0 200000`, pinned, the same six `TMPPAD` placements (throwaway, not kept) for both builds:
+
+| | Cycles, median of 6 (range) | Store-to-load forwards | Mispredictions |
+|---|---|---|---|
+| bfc3a014 | 42.96 G (42.62-44.14) | 5.21-5.34 G | 85-88 M |
+| with the fix | 42.25 G (42.00-43.01) | 5.01-5.14 G | 87-88 M (119 M at pad 0) |
+
+The earlier sweep of 096500a3 (before Lean first) had a median of 42.24 G, so CoreMark is back where it was; that sweep was not interleaved with
+these. Instructions 158.45 G -> 158.48 G. A single unpadded A/B first showed the fix 1-2% slower with mispredictions up 30%: that placement is the
+pad-0 row, the only one with the spike. Register-entry edges at the end of a run: CoreMark 139 -> 185 (but 282 edges into a plain entry of a block
+that has one, against 96: entries now exist that a predecessor cannot cover), ART bootstrap 2,365 -> 2,721. ART bootstrap cycles 4.17-4.20 G before and
+4.18-4.29 G after, translation 535-537 ms and 537-547 ms: overlapping, possibly up to 1% heavier. `make verify` and the 63 JIT tests pass.
+
 ## Lean first, Carry when hot (2026-11-29)
 
 Question: can new code take Lean's translation and only hot code Carry's, so code that runs a few times stops paying for Carry? Built on the exit
@@ -24,7 +44,7 @@ Measured on this machine (Ryzen 7 5800X3D), CoreMark `0 0 0 200000` pinned to on
   `merge_known` already fixed). With `merge_known` for hot blocks the loss halved.
 - What is left comes from register passing: with `BIFROST_NO_REG_PASS=1` on both builds the new one is 1.8% faster (43.87 G against 44.69 G). A block that
   gets Carry while its predecessors are still Lean picks its register entry and its partial-entry stubs without their layouts (CoreMark: 139 edges
-  into a register entry against 370, 2 stubs against 19). Not fixed.
+  into a register entry against 370, 2 stubs against 19). Fixed in the next section, which is above this one.
 - Front-end counters did not explain the first version (fewer i-cache misses, 1.0e7 against 1.75e7); store-to-load forwards were up 10% and branch
   mispredictions 8%.
 

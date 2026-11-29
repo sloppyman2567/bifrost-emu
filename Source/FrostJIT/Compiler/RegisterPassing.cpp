@@ -38,18 +38,28 @@ static bool rp_straight_line(IROp op) {
 
 // The layouts the translated predecessor slots of `pc` leave (0 for a slot that leaves none). Single-thread code finds its
 // predecessors through back_refs_, multithreaded code through its edge cells. Returns how many slots were found.
+// Under Lean first, Carry when hot (BIFROST_CARRY_AFTER) a predecessor that has not been given Carry yet is left out like an untranslated
+// one: it leaves nothing now, but once it is hot its translation hands over what this block's entry asks for (rp_fixup_exit). Counting it
+// as a slot that holds nothing gave a block promoted before its predecessors no register entry at all. The filter's "no" is exact; a false
+// "maybe" counts the slot as before.
 int FrostJIT::rp_pred_layouts(uint64_t pc, std::vector<uint64_t>& layouts) {
     layouts.clear();
+    const bool lean_first = dbg().carry && dbg().carry_after > 0;
+    auto still_lean = [&](uint64_t source_pc) {
+        if (source_pc & kSideExitKeyBit) source_pc = (source_pc & ~kSideExitKeyBit) >> 8;  // a mid-block exit's stub: its block
+        return lean_first && !core_->carry_hot_starts_.may_contain(source_pc);
+    };
     if (mt_active()) {
         core_->mt_targets_.with(pc, [&](const EdgeTarget& target) {
             for (const MtEdge* edge = target.in; edge; edge = edge->next_in)
-                if (edge->live.load(std::memory_order_relaxed)) layouts.push_back(edge->layout);
+                if (edge->live.load(std::memory_order_relaxed) && !still_lean(edge->source_pc)) layouts.push_back(edge->layout);
         });
         return static_cast<int>(layouts.size());
     }
     const auto refs = back_refs_.find(pc);
     if (refs == back_refs_.end()) return 0;
     for (uint64_t key : refs->second) {
+        if (still_lean(key)) continue;
         const auto source = blocks_.find(key);
         if (source == blocks_.end()) continue;
         const BlockEntry& e = source->second;
@@ -75,8 +85,9 @@ int FrostJIT::rp_pred_hosts(uint64_t pc, int8_t host_of[31]) {
 }
 
 // The guest registers this block reads before it writes them, in the order it reads them, at most RP_MAX_ENTRIES: the ones a
-// predecessor's copies can replace the loads of. When translated predecessors exist, only the registers they leave in host registers
-// qualify (a register no predecessor holds would make every edge from them miss the entry, and loads lazily as it always did),
+// predecessor's copies can replace the loads of. When translated predecessors exist (rp_pred_layouts: under Lean first, the ones given
+// Carry), only the registers they leave in host registers qualify (a register no predecessor holds would make every edge from them
+// miss the entry, and loads lazily as it always did),
 // each in the host register they leave it in; with none, the first ones read, in the host register the successors want. No two
 // share a host register.
 //
