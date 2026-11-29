@@ -445,7 +445,7 @@ test: $(TARGET)
 
 # Differential replay plus separate threaded oracle runs (no shared-memory replay).
 SHELL := /bin/bash
-verify: $(TARGET) test-ir-ssa test-native-simd-helpers test-guest-debugger-before-fork
+verify: $(TARGET) test-ir-ssa test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork
 	@bash Scripts/Testing/verify_jit.sh "$(TARGET)"
 
 
@@ -766,6 +766,12 @@ test-ir-ssa:
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CXXFLAGS) Tests/Host/ir_ssa.cpp Source/FrostJIT/IR/SSA/SSA.cpp Source/FrostJIT/IR/Passes/Optimize.cpp -o $(OBJDIR)/ir_ssa_test $(LDFLAGS)
 	./$(OBJDIR)/ir_ssa_test
+
+.PHONY: test-register-passing-plan
+test-register-passing-plan:
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CXXFLAGS) Tests/Host/register_passing_plan.cpp -o $(OBJDIR)/register_passing_plan $(LDFLAGS)
+	./$(OBJDIR)/register_passing_plan
 
 .PHONY: test-native-simd-helpers
 test-native-simd-helpers:

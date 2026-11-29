@@ -13,6 +13,7 @@
 // where its already translated successors expect them, and a guest register's canonical host register (rp_host_for) is the default.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include "FrostJIT/Compiler/RegisterPassingPlan.hpp"
 
 namespace arm64emu {
 
@@ -259,6 +260,10 @@ void FrostJIT::rp_prepare_hints(const IRBlock& block, uint64_t start_pc) {
         }
     });
     for (int t = 0; t < target_count; t++) {
+        rp_target_pc_[t] = targets[t];
+        rp_target_entry_[t] = entry_layouts[t];
+    }
+    for (int t = 0; t < target_count; t++) {
         const uint64_t entry_layout = entry_layouts[t];
         for (int i = 1; i <= static_cast<int>(entry_layout & 0xFF); i++) {
             const uint8_t entry = static_cast<uint8_t>(entry_layout >> (8 * i));
@@ -351,6 +356,29 @@ void FrostJIT::rp_release(int v) {
         rp_unbind_temp(v);
     }
     kill_vreg(v);
+}
+
+// The layout a chain slot to `target_pc`, about to be emitted, leaves. When the target is a static successor already translated with a
+// register entry (rp_prepare_hints), the slot's code first puts what that entry lacks where it expects it: a guest register held in
+// another host register is moved there, one not held is loaded from cpu.regs[] (memory is up to date at an exit, so both are exact).
+// A predecessor translated after its successor otherwise leaves only what it happened to touch, in whatever registers, and its edge
+// falls to the plain entry, which loads every entry register. The fix-ups are emitted only when some entry register is already in place
+// or can be moved, so they never cost more loads than the plain entry would. The allocator's state is not changed: the taken path is
+// emitted while the fall-through path is still being compiled, so the layout is derived from the captured one instead.
+uint64_t FrostJIT::rp_fixup_exit(uint64_t target_pc) {
+    const uint64_t have = rp_capture_layout();
+    if (!rp_mirrors_ || !target_pc) return have;
+    uint64_t want = 0;
+    for (int t = 0; t < 2; t++)
+        if (rp_target_pc_[t] == target_pc) want = rp_target_entry_[t];
+    const RpFixupPlan plan = rp_plan_fixup(have, want);
+    if (!plan.apply) return have;
+    for (int k = 0; k < plan.count; k++) {
+        const RpFixupPlan::Step& step = plan.steps[k];
+        if (step.from >= 0) emit_mov_reg(RP_HOSTS[step.host], RP_HOSTS[step.from]);
+        else emit_load_arm(RP_HOSTS[step.host], step.guest);
+    }
+    return plan.layout;
 }
 
 // The clean copies of guest registers in host registers a chain slot emitted now would leave to its target. RAX (the next pc) and

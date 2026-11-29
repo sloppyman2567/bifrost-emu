@@ -65,6 +65,13 @@ A new history section can make an older "not measured" or "next section" line wr
   and a block that calls out gets none, because the call drops every copy. Verifying a change: a temporary compare of each layout entry with `cpu.regs[]` before every
   slot (a `cmp reg, [rbx+disp]; je; ud2` per entry, not kept) over the JIT tests and CoreMark found a layout recorded for the wrong slot.
   `jit_reg_pass` covers it.
+- Exit fix-ups (`rp_fixup_exit`, plan in `Compiler/RegisterPassingPlan.hpp`): a slot to a static successor already translated with a register
+  entry (the targets `rp_prepare_hints` looked up) first moves the entry registers it holds in other hosts and loads the ones it lacks, so its
+  layout covers the entry. The steps go in front of the slot offset and touch only `RP_HOSTS`; the allocator's state is not changed (the taken path
+  is emitted while the fall-through is still being compiled), so the plan derives the slot's layout from the captured one. Applied only when an
+  entry register is in place or movable. A copy is forgotten when its host is overwritten only if that guest still lives there: clearing it after
+  the guest moved on claimed a garbage host on a register exchange and miscompiled ART. `register_passing_plan` (host, in `make verify`) simulates
+  the steps; a temporary `cmp host, [cpu.regs]; je; ud2` per claimed copy after the fix-ups (not kept) is how that bug was found.
 - `IR/` owns typed instructions, translation, scalar SSA, optimization and
   validation. Factories/readers are the parameter contract. SSA currently models
   scalar values; do not assume MemorySSA or complete vector/FP state coverage.

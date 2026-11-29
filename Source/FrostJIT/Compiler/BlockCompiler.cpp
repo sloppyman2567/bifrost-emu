@@ -152,6 +152,8 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     regs_entry_off_ = 0;
     regs_entry_pc_off_ = SIZE_MAX;
     rp_taken_layout_ = 0;
+    rp_target_pc_[0] = rp_target_pc_[1] = 0;
+    rp_target_entry_[0] = rp_target_entry_[1] = 0;
     rp_unbind_all();
     late_fall_pc_ = 0;
     frame_return_off_ = SIZE_MAX;
@@ -1462,8 +1464,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // the old `ret`+NOPs layout did. RBX/R14 already went to RDI/RSI
         // for the successor's prologue-agnostic body (it reads cpu/emu
         // from RDI/RSI at chain_entry just like fn does).
+        // The fix-ups for the successor's register entry go in front of the slot (rp_fixup_exit).
+        rp_exit_layout = (unchainable_end_ || indirect_exit_) ? 0 : rp_fixup_exit(chain_target_pc_);
         chain_patch_off = code_buf_used_;
-        rp_exit_layout = (unchainable_end_ || indirect_exit_) ? 0 : rp_capture_layout();
         if (mt) emit_mt_chain_slot(unchainable_end_ ? 0 : chain_target_pc_);
         else emit_slot_nop5();
         // A register branch's slot is never patched (dynamic target); try

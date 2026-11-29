@@ -1721,6 +1721,10 @@ private:
     void rp_emit_stubs(size_t target_off);
     std::vector<uint64_t> rp_pred_scratch_;
     uint32_t rp_succ_want_ = 0;  // guest registers a translated successor of the block reads first
+    // The entry layouts of the block's static successors that are translated with a register entry (rp_prepare_hints; 0 for none),
+    // for rp_fixup_exit: a slot to one of them moves or loads what that entry lacks, so the edge takes the register entry.
+    uint64_t rp_target_pc_[2] = {}, rp_target_entry_[2] = {};
+    uint64_t rp_fixup_exit(uint64_t target_pc);
     uint32_t rp_stub_first_ = 0;
     int rp_pred_layouts(uint64_t pc, std::vector<uint64_t>& layouts);
     SegmentedArray<RegPass> reg_pass_;

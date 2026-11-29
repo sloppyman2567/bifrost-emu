@@ -122,7 +122,8 @@ translation follows that side instead. A branch is flipped at most twice and a b
 
 When a block ends, some guest registers are still in host registers. The exit records which ones (its layout, up to seven). If the next block needs exactly those, it's entered past
 its loads. If some are missing, a small stub loads them first. A block that reads a register first takes the host register most of the blocks that jump to it leave it in,
-so fewer of those edges need the stub. Memory is always up to date as well, so faults and signals work as before. It isn't used for loops,
+so fewer of those edges need the stub. A block translated after such a successor knows its entry, so the exit to it first moves the registers it
+holds elsewhere and loads the few it lacks, and the edge takes the register entry too. Memory is always up to date as well, so faults and signals work as before. It isn't used for loops,
 `BIFROST_JIT_VERIFY`, recording or indirect exits. `BIFROST_NO_REG_PASS=1` turns it off. Test: `jit_reg_pass`.
 
 ### Register allocation and peepholes

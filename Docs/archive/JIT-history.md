@@ -2,6 +2,37 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Exits that complete a successor's register entry (2026-11-28)
+
+Question: why does one chain edge in three miss Carry's register entry (37% in this morning's Solar Smash run), and can that be
+fixed cheaply? A temporary classifier in `chain_target_for` (not kept) sorted the plain-entry edges:
+
+| | CoreMark (544 edges) | ART JNI start-up (27,862 edges) |
+|---|---|---|
+| slot leaves no copies | 79 | 2,173 |
+| registers held, wrong host | 57 | 1,462 |
+| registers not held | 66 | 3,132 |
+| mixed | 12 | 461 |
+| some covered, no stub | 3 | 1,957 |
+
+The four-stub limit was hit for only 279 of 18,726 predecessor layouts. The cause is order: 34,008 blocks had a register entry but
+only 18,726 predecessor layouts existed when they were compiled, so most predecessors come later, get no stub, and leave only what they
+happened to touch. Such a predecessor does know the entry (`rp_prepare_hints` already looks up its static successors), so its exit now
+moves the entry registers it holds in other hosts and loads the ones it lacks, when at least one is in place or movable.
+
+The first version cleared a copy whenever its host was overwritten, also when that guest had already been moved to another host; on a
+register exchange the slot then claimed `RP_HOSTS[-1]`. ART failed to verify `core-oj.jar`; the 129 standalone JIT tests never exchange.
+A build with `cmp host, [cpu.regs+8g]; je; ud2` after the fix-ups found it (SIGILL in the JNI run) and passes after the fix, as do the unit
+tests and kernels under it. The plan is now pure (`RegisterPassingPlan.hpp`) and `register_passing_plan` checks it on 201,155 layout
+pairs (swaps, rotations, an exhaustive three-of-four set, random); with the old line it fails 37,473 of them.
+
+Result: on the JNI run the register entry takes 75.2% of edges (61.2%) and the plain entry 20.7% (33.0%); wrong-host misses 1,462 → 334,
+covered-but-no-stub 1,957 → 37. CoreMark plain entries 217 → 159. Run time does not show it on CoreMark: instructions +0.064% (moves
+replace loads one for one), cycles inside the spread of four alternating runs; the game-style kernels are unchanged (their hot code is whole
+loops now). Most loads moved from the successor's entry to the predecessor's exit rather than going away, so the gain, if any, is in code
+with many short blocks; no game was measured. What remains is the two groups this cannot help: slots with no copies, and registers the
+predecessor never held (moving those loads gains nothing).
+
 ## Solar Smash after the scalar-FP and loop-formation commits (2026-11-28)
 
 The installed build (6124d078 and 9867fd92, byte-identical to the repo build), started unattended with
