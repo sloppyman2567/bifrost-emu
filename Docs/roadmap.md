@@ -99,6 +99,9 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 
 ### Android
 
+- An Android app can hang while it quits: after `System.exit`, its process and window stay until it is killed. The app's own exit
+  code is what waits (an Android app's `exit_group` ends the process at once), and what it waits for isn't known yet.
+
 - Settings screens, notifications on the desktop, and network discovery.
 - Alarms and jobs that survive a restart, and a proper permission model.
 - More of Bionic and Android's linker namespaces.
@@ -135,7 +138,6 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - Say which library function is missing instead of crashing later (Doom 3 without OpenAL).
 - Doom 3's frame pacing and save games.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
-- A program hangs at exit when one of its threads is in `pause()`.
 - Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
   Linux game crashes strangely, rule that out first.
 - A Linux program's signal handler sees a tagged address in full, where Linux on arm64 strips the top byte (Android apps already get it stripped).

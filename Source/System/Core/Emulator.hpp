@@ -243,11 +243,10 @@ public:
     }
     // Install host signal handlers for forwarding to the guest.
     void install_host_signal_handlers();
-    // Helper for blocking syscalls that returned -EINTR. Drains pending
-    // host signals (so any guest signal handler runs before the guest
-    // sees -EINTR) and always returns false (the caller should return
-    // -EINTR to the guest). The guest's libc wrapper then decides
-    // whether to retry or propagate the error.
+    // Helper for blocking syscalls that returned -EINTR. Delivers pending
+    // guest signals; true when a handler will run or the CPU has been told
+    // to stop, and the caller must then return at once (Signals.cpp has
+    // the contract).
     bool handle_eintr(CPU& cpu);
     // ── Configuration (public) ────────────────────────────────────────
     void set_verbose(bool v);

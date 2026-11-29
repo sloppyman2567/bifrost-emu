@@ -1161,14 +1161,17 @@ bool Emulator::send_process_signal(CPU& current, int signo) {
 //
 // Returns false if no signal was delivered (queue was empty, or all
 // pending signals were SIG_IGN). cpu.regs[0] is still -EINTR (as pre-set
-// by the caller); the caller should return normally.
+// by the caller). Most callers then return -EINTR, which shells rely on
+// from read()/nanosleep(); ppoll and pselect6 wait again, as Linux does
+// when the interrupting signal was a host-only one (group_exit's kick).
 //
-// We do NOT retry the host syscall: real Linux would let SIG_IGN signals
-// pass without interrupting the syscall, but the host kernel doesn't know
-// about the guest's disposition and always interrupts. Retrying would
-// make the guest never see -EINTR, breaking shells that rely on -EINTR
-// from read()/nanosleep() to detect "user wants to interrupt".
+// Also returns true, without delivering anything, when the CPU has been
+// told to stop (exit_group, a fatal signal, exec): a caller that waited
+// again would swallow group_exit's kick, and joining that thread kept the
+// process alive (a thread in pause(), which musl implements as ppoll).
+// The guest never runs again, so the result it would see does not matter.
 bool Emulator::handle_eintr(CPU& cpu) {
+    if (!cpu.running) return true;
     debugger_poll(cpu);
     return drain_host_signals(cpu) || drain_pending_signals(cpu);
 }

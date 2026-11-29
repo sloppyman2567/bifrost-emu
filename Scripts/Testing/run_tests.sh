@@ -511,6 +511,9 @@ UNIT_TESTS=(
     # with per-thread JITs in the "Per-thread JIT" category below).
     "test_jit_thread_invalidate|Tests/Unit/test_jit_thread_invalidate.elf||60|ALL PASS"
     "test_thread_exit_unmapped_tls|Tests/Unit/test_thread_exit_unmapped_tls.elf||60|ALL PASS"
+    # exit_group while other threads wait in pause(), select(), poll(), sigsuspend() and a condvar; a hang is the failure.
+    "test_exit_waits|Tests/Unit/test_exit_waits.elf||15|exit_waits: ALL PASS"
+    "test_exit_waits_worker|Tests/Unit/test_exit_waits.elf worker||15|exit_waits: ALL PASS"
     "test_memory_permissions|Tests/Unit/test_memory_permissions.elf||30|ALL PASS"
     "jit_host_fault|Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
     "jit_nzcv_fault|Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
