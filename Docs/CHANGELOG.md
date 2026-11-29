@@ -36,8 +36,8 @@ Speed:
   block Carry at once, as before.
 - NEON `ld1` and `st1` that copy one lane of a register run inside the translated block now, instead of calling a helper and
   ending the block. A loop made only of those two instructions takes about a thirteenth of the host instructions it did.
-- That makes the emulator's own lock behind `ldxr`/`stxr`/`stlr` spin more in a busy scene, 0.3% of host instructions before
-  and 3.9% after, because the workers get back to the game's shared counters sooner. Frame times held in the same run.
+  Game threads now reach their shared counters sooner, so the lock behind `ldxr`/`stxr`/`stlr` spins more in a busy
+  scene; frame times stayed the same.
 - Round-to-integer conversions (`fcvtns` and the other seven) and the reciprocal estimates no longer call libm to save
   and restore the host's floating-point environment. Each one costs about 140 host instructions less.
 - `fcvtns`, `fcvtps` and `fcvtms` on 32-bit lanes are compiled directly instead of calling the emulator's
@@ -47,10 +47,7 @@ Speed:
   id on every pass. It was about 8% of the CPU time in Solar Smash.
 - Showing a window costs less CPU. The emulator no longer copies each frame out of the app's memory first, it
   prepares eight pixels at a time on a CPU with AVX2 (four without it), and it skips the work entirely when the
-  window is fully opaque.
-  In a 90 s Solar Smash run, on the same scene and beam as the saved profile, the helper dropped out of the profile
-  (6.8% to 0.0% of instructions) and the process ran 7.5% fewer host instructions while showing more frames. One run
-  each, so treat that as indicative.
+  window is fully opaque. In Solar Smash that work all but disappeared from the CPU profile.
 - An address that scales a register a loop keeps in the CPU, like `[x1, x2, lsl #3]`, is built with one instruction
   instead of two. CoreMark runs 0.8% fewer host instructions for it.
 
