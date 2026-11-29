@@ -31,7 +31,8 @@ Translated code does a lot of extra work around the game's own instructions: loa
 checking memory addresses. In Zenless Zone Zero and Umamusume, loading and storing guest state alone was about a quarter of the translated code's work
 ([numbers](archive/JIT-history.md#game-profiles-zenless-zone-zero-and-umamusume-2026-11-23)).
 
-- **Flags:** stop saving them before every memory access (about 6.5% of CoreMark's translated code).
+- **Flags:** straight-line code no longer saves them before memory accesses. Loops that are one block still save them every pass, and a fault early in
+  such a loop can show the previous pass's flags to a signal handler. Fixing both was tried and made CoreMark slower, so it waits for a cheaper design.
 - **Loops:** stop reloading values that don't change and storing ones that get overwritten. Keep two more registers across loops, and align loop bodies.
 - **Between blocks:** merge blocks that only have one way in, and make jumps and returns cheaper.
 - **Vectors:** use three-operand AVX-128 instructions to avoid copies, and stop using 256-bit instructions for 128-bit shifts.

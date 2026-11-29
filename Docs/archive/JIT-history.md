@@ -2,6 +2,24 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## NZCV in self-loops: tried and dropped (2026-11-29)
+
+Built on 5890c7a2 and not committed (the diff is gone with the job's temp directory). A self-loop's head on the second and later passes holds the flags
+of the previous pass's last setter, but on the first pass those from before the loop, so a recompute there needs to know the pass. A byte in `CPU` padding
+(`jit_nzcv_stale`, offset 277) was cleared on every loop entry and set after the head's last exit or access; the head's fault exits and `cbz`/`tbz` tails
+recomputed when it was set, the back edge stored no NZCV, and its exits (the loop exit, the cold exit after the slot that the MT poll and stop check
+reach) recomputed instead. A counter (`subs x, x, #1` writing its own input) recomputed from the result plus the constant. Loops without such a plan
+stored the flags at the back edge when their head held an access or an exit, which fixes the case below.
+
+`jit_nzcv_fault` gained loop probes (list search and counter, faults and `cbz` exits on the first and a later pass); QEMU passed them, and removing the
+stale test, the side-exit recompute or the counter adjustment each failed them. But CoreMark got slower. Six placements: 21,120 -> 20,080 it/s median,
+cycles +5.2%, instructions +1.56%. Instruction counts per part (CoreMark 50,000, toggles in a scratch build): the old back-edge rule with the plan +0.23%,
+the plan without its stores +0.5%, the stricter back-edge rule alone +3.3%, both off identical to 5890c7a2. So the precise rule costs more than the
+plan saves: loops whose head can fault used to skip the store, and now paid either the store or the marker every pass.
+
+Still open: a self-loop that reads no flags before its first setter skips the back edge's NZCV store, so a fault in its head before that setter, or a
+signal at the dispatcher after the MT poll leaves the loop, sees the flags of an older pass.
+
 ## Guard and loop-flag ceilings on 5890c7a2 (2026-11-29)
 
 Scratch builds in the job's temp directory, not kept. CoreMark `0 0 0 200000` under `perf stat`, pinned, six `TMPPAD` placements alternating, CRC 0x4983
