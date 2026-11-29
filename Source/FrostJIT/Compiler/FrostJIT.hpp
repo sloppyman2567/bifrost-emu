@@ -2,40 +2,41 @@
 // Private to Source/FrostJIT: the rest of the emulator uses Runtime/EmulatorBridge.hpp. Lean's per-block
 // pre-scan tables are in LeanPrescan.hpp.
 //
-// ── Architecture ──────────────────────────────────────────────────────
+// ── Pipeline (Lean) ─────────────────────────────────────────────────────
 //
 //   ARM64 block → translate_to_ir() → IRBlock
 //                → optimize_ir()     → smaller IRBlock
+//                → pre-scans         → per-op plan (LeanPrescan.cpp)
 //                → compile_ir_inst() → native x86-64 code in code_buf_
 //                  (per op, driven by Compiler/BlockCompiler.cpp)
 //
+// A hot block that Carry would translate differently is translated again (Carry/HotSide.cpp).
 // The compiled block is a function:
 //
 //     uint64_t block_fn(CPU* cpu /*RDI*/, Emulator* emu /*RSI*/);
 //
-// Returns the next guest PC.
+// Returns the next guest PC (also left in RAX by every exit).
 //
-// ── Register usage (persistent across block) ──────────────────────────
-//   RBX = CPU*                (callee-saved, set in prologue)
-//   R14 = Emulator*           (callee-saved, set in prologue)
-//   R10 = direct_window base  (callee-saved, set in prologue)
+// ── Host registers ──────────────────────────────────────────────────────
+//   RBX = CPU* (CPU_REG), set by the prologue; chain entries rely on it.
+//   R10 = guest window base (WIN_REG), loaded once per chain. It is
+//         caller-saved, so every C call that returns into generated code
+//         pushes and pops it.
+//   RBP = the block's frame (stack slots of spilled vregs).
+//   RAX, RCX, RDX, R8, R9, R11 and R12-R15 are allocatable (ALLOC_REGS);
+//   a self-loop pins up to four guest registers in R12-R15 (PIN_REGS).
+//   The Emulator* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
-// ── Scratch (per-instruction) ─────────────────────────────────────────
-//   RAX, RCX, RDX, R8, R9, R11
+// ── Guest state in CPU ──────────────────────────────────────────────────
+//   regs[0..30], sp, pc and the NZCV image (nzcv_host) at REGS_OFF, SP_OFF,
+//   PC_OFF and NZCV_OFF; FrostJIT.cpp checks them against CPU with static_assert.
 //
-// ── ARM64 reg layout in CPU struct ────────────────────────────────────
-//   regs[0..30] at offset 0..247  (8 bytes each)
-//   sp          at offset 248
-//   pc          at offset 256
-//   pstate      at offset 264
-//
-// ── Inline interpreter fallback ───────────────────────────────────────
-// For unsupported IR ops (CALL_INTERP for ARM64 instructions we don't
-// model in IR), we spill all dirty vregs, set cpu.pc, call
-// emu->step(cpu), reload vregs, and check if PC changed. The
-// block does NOT split — the interpreter call is inline. This is the
-// "inline interpreter fallback" pattern that avoids block-splitting
-// overhead.
+// ── Interpreter steps inside a block ────────────────────────────────────
+// An instruction the IR does not model is a CALL_INTERP op: the block
+// flushes its dirty vregs and flags, writes back cached vectors, runs that
+// one instruction with jit_interp_step, drops every cached mapping and
+// leaves the block if the PC moved. A block made mostly of such steps runs
+// in the interpreter instead.
 #pragma once
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "FrostJIT/IR/IR.hpp"

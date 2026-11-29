@@ -1,15 +1,16 @@
 // BlockCompiler.cpp — FrostJIT block translation.
 //
-// split out of FrostJIT.cpp. Holds the
-// translate_block() method, which translates one ARM64 basic block to
-// x86-64 code. The method:
+// Holds translate_block(), which translates one ARM64 basic block to
+// x86-64 code, and the publication of the result. translate_block:
 //   1. Decodes ARM64 instructions via the shared decoder.
-//   2. Translates each to IR ops (Integer.cpp).
-//   3. Optimizes the IR (Optimize.cpp).
-//   4. Compiles each IR op to x86 via compile_ir_inst() (FrostJIT.cpp
-//      + Dispatch.cpp).
-//   5. Patches branch targets and block-chaining slots.
-//   6. Returns a function pointer to the compiled block.
+//   2. Translates each to IR ops (IR/Translate/).
+//   3. Optimizes the IR (IR/Passes/Optimize.cpp).
+//   4. Runs Lean's pre-scans (LeanPrescan.cpp; the fold-ahead, FP-load,
+//      lazy-load and scaled-add scans are inline here).
+//   5. Compiles each IR op to x86 via compile_ir_inst() (FrostJIT.cpp,
+//      CodeGen/).
+//   6. Patches branch targets and block-chaining slots.
+//   7. Returns a function pointer to the compiled block.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "System/Core/Emulator.hpp"
