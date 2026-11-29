@@ -451,7 +451,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `vreg_home_[v]` only for `v <= max_vreg_`. Exits taken before a pin's rewrite store every mapped architectural
   register, not only dirty ones (`emit_memory_fault_exit`, `emit_fp_interp_step`); keep that for any new mid-block exit.
   `jit_selfloop_pins` and `jit_fp_ldst_cache` cover both.
-- `fp_load_`, `lazy_load_` and `scaled_add_` are Lean pre-scan requests; `zext32_fused_` and `sext_load_` come from `scan_w32_and_sext_loads`. Every `LOAD_MEM`
+- `fp_load_`, `lazy_load_` and `scaled_add_` are Lean pre-scan requests (all the per-op tables live in `Compiler/LeanPrescan.hpp`, which
+  `FrostJIT` inherits privately); `zext32_fused_` and `sext_load_` come from `scan_w32_and_sext_loads`. Every `LOAD_MEM`
   emitter honours `sext_load_requested` and sets `sext_load_done_`: a load into a pin (`scan_pin_dests`) skips its `SEXT`
   (`jit_pin_inplace_software_guard` covers the paths without fault sites). A lazy
   `LOAD_REG` and an unshifted `SHL` result exist for one op only: `ensure_vreg` and the compile loop materialize a lazy
