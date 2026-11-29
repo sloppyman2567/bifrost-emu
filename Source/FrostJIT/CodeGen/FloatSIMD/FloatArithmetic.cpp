@@ -919,13 +919,15 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // raw ucomis flags in the host and let the branch pick one jcc for its condition, swapping the operands where
             // that saves a second jump (fp_raw_flags_cc). The exits that still need NZCV convert the raw flags
             // themselves (materialize_fp_raw_flags_to_pstate), so the common exit whose successor rewrites the flags
-            // costs the compare and one jump.
+            // costs the compare and one jump. A BRCOND that is a mid-block exit (aux 1) is not fused: the block goes on
+            // after it, so it takes the host flags below, which compile_cond_side_exit and its tail already handle.
             bool raw_swapped = false;
             bool raw_fused = false;
             if (!cp.conditional && cur_insts_ && cur_op_index_ + 1 < cur_insts_->size()) {
                 const IRInst& next = (*cur_insts_)[cur_op_index_ + 1];
                 uint8_t raw_cc = 0;
-                if (next.op == IROp::BRCOND && fp_raw_flags_cc(next.brcond_params().cond, raw_swapped, raw_cc))
+                if (next.op == IROp::BRCOND && next.aux != 1 &&
+                    fp_raw_flags_cc(next.brcond_params().cond, raw_swapped, raw_cc))
                     raw_fused = true;
             }
             // UCOMISD/UCOMISS xmm0, xmm1 (swapped: xmm1, xmm0)

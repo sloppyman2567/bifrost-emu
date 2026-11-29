@@ -96,8 +96,8 @@ int FrostJIT::compile_bit_side_exit(const IRInst& inst) {
 }
 
 // B.cond: the condition code BRCOND would use, but the block goes on. The test may need CF inverted (HI/LS after an ADD or a TST); the
-// hot path undoes that right after the jcc, and the tail does too before it commits NZCV. Formation never marks a branch that
-// follows an FP_CMP (raw ucomis flags have their own exits), so those are not handled here.
+// hot path undoes that right after the jcc, and the tail does too before it commits NZCV. A branch that follows an FP_CMP arrives
+// with SUB-convention host flags like any other: the compare does not fuse raw ucomis flags with a mid-block exit.
 int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     const BrCondParams bp = inst.brcond_params();
     uint32_t direct_mask = 0;

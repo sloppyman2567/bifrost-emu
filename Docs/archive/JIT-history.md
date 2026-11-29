@@ -2,6 +2,45 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Loops cut by another block's start, and fcmp exits that keep a loop whole (2026-11-28)
+
+Asked to remove block-entry vector loads, the kernel profile (IBS joined to `BIFROST_REGALLOC_PROFILE` rows of
+kind `entry`/`exit`) put entry vector loads at 3.9–5.0% of generated-code samples (cull 14.0%) and exit
+stores at 3.0–4.6%. The exit stores must stay (memory is authoritative, as for GPR register passing). Before
+building vector register passing, the hot blocks were read, and the entries were mostly not chain edges at all:
+
+- **anim.** Its 44-instruction loop (`0x401d00`, `b.ne` back at `0x401dac`) ran as three blocks of 9, 32 and 3.
+  The block before the loop ran into it and stopped at the 32-instruction cap at `0x401d24`; the loop head,
+  translated later, stopped at that known start. The existing rule only went on when the block at the split
+  was a tail branching straight back to the head.
+- **cull, particles.** Loops whose early-outs are `fcmp` + `b.cond`. Formation never made such a branch a
+  mid-block exit (the compare fuses raw `ucomis` flags with a block-ending branch), so every compare ended a
+  block of 5–12 instructions, and the cap split above happened here too.
+- **skinning.** A loop body over 64 instructions, cut at the cap: inherent to the block limits, not changed.
+
+Changes: at a known block start the loop head now also asks the words (`selfloop_extent`, and
+`side_exit_loop_extent` for a loop whose inner branches all leave) and goes on when the loop closes on its own
+start within twice the cap; a tail that loops to itself still splits. A `b.cond` after an `FP_CMP` may be a
+mid-block exit, and the compare then takes its SUB-convention host-flag form (`seta`/`setb`/`cmovp`/`cmp`)
+instead of the raw fusion, which `compile_cond_side_exit` and its tail already handle. Allowing it for every
+Carry-formed branch made collide +11.3% instructions and +3.7% cycles (the costlier compare on exits that are
+taken often, with no loop to merge), so outside a loop exit it stays a block end.
+
+Cycles, minimum of five alternating runs on one pinned core, against the build before these changes: anim
+−10.3% (instructions −13.9%), particles −7.6% (−12.7%), cull −3.9% (−5.4%); skinning, matmul, collide and
+audiomix within ±0.5% with unchanged instruction counts. CoreMark (200,000 iterations, CRC 0x4983 every run):
+instructions +0.12%, cycles inside the spread of three alternating runs. Checksums equal the native x86 build.
+
+`jit_mt_publication` required the old split for a 34-instruction loop whose interior block was translated first
+and stopped at the cap (its words were then read only from cached metadata, to avoid speculative guest reads;
+`selfloop_extent` now reads mapped executable pages as a hint). The check now expects the whole loop through
+the known entry (34) and still the split for a tail that loops to itself. New `fcmp_loop_exit`: an fcmp
+early-out loop for all 14 conditions, single and double, over every outcome (unordered, ±0, infinities,
+subnormals), checking the exit index and exact NZCV; 26 nops make the block before the loop stop inside it.
+The old build forms none of its 28 loops as one block, the new one all 28; both pass. `make verify` (114
+fixtures, 16 threaded) and the 117 tests of the JIT/FP/NEON/Carry filter pass. Not done: vector register
+passing across chain edges, no game measured, code placement not varied.
+
 ## Scalar float blocks in the vector cache, and operand copies that do not chain (2026-11-28)
 
 The plan was to keep the vector cache alive across `LDXR_FAST` and `STLR_FAST`, which the boundary counter

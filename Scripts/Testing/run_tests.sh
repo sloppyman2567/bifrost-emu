@@ -279,6 +279,7 @@ UNIT_TESTS=(
     "madd|Tests/Unit/jit_madd.elf||5|PASS"
     "maddl|Tests/Unit/jit_maddl.elf||10|maddl: PASS"
     "fcmp_branch|Tests/Unit/jit_fcmp_branch.elf||20|fcmp_branch: PASS"
+    "fcmp_loop_exit|Tests/Unit/jit_fcmp_loop_exit.elf||20|fcmp_loop_exit: 1092 runs, PASS"
     "neon|Tests/Unit/jit_neon.elf||5|PASS"
     "neon_advanced|Tests/Unit/jit_neon_advanced.elf||5|PASS"
     "neon_cmp|Tests/Unit/jit_neon_cmp.elf||5|checks passed"

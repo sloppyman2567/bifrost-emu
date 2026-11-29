@@ -85,9 +85,10 @@ static bool check_entry_order_loops(bool mt) {
         auto e = std::make_unique<Emulator>();
         if (!e->mem().map_range(head, 4096)) return false;
         std::vector<uint32_t> code(oversized ? 34 : 5, 0xd503201f);
-        // A tail that loops to itself, or one that leaves its 32-instruction block
-        // at the cap instead of branching to the head, must retain the ordinary
-        // split at its known entry. A 33-instruction loop is absorbed (twice the cap).
+        // A tail that loops to itself must retain the ordinary split at its known
+        // entry. One that leaves its 32-instruction block at the cap, in a loop that
+        // branches back to the head within twice the cap, is translated through: the
+        // words show the loop (selfloop_extent), so the head is all 34 instructions.
         code.back() = oversized ? 0x17ffffdf : 0x17fffffd;
         e->mem().write(head, code.data(), code.size() * 4);
         if (!e->mem().mprotect_guest(head, 4096, 5)) return false;
@@ -96,7 +97,12 @@ static bool check_entry_order_loops(bool mt) {
         if (mt) j->enter_multithreaded();
         j->lookup_or_translate(*e, head + 4);
         int count = 0;
-        if (!j->lookup_call_target(*e, head, count) || count != 1) return false;
+        const int want = oversized ? 34 : 1;
+        if (!j->lookup_call_target(*e, head, count) || count != want) {
+            std::fprintf(stderr, "known-entry split mt=%d oversized=%d: count=%d, expected %d\n",
+                         mt, oversized, count, want);
+            return false;
+        }
     }
     std::printf("jit_mt_publication: %s entry-order loop counts, results and dependencies PASS\n",
                 mt ? "MT" : "ST");

@@ -29,6 +29,8 @@ Speed:
 - `fmax(x, 0)` and `fmin` no longer fall back to the slow interpreter when the result is zero.
 - Float math runs faster. Code that does only scalar float math now keeps its registers the way vector code does, and each
   operation no longer waits for the one before it. Game-style test loops take 8% to 25% fewer cycles; no game has been timed yet.
+- More loops stay in one piece. A loop that another piece of code had already cut in two, or one that leaves early on a float
+  compare, now runs as one block. That saves 4% to 10% more cycles on three of the test loops.
 - NEON narrowing instructions are cheaper, and code with `ldar`, `stlr`, `ldxr` or `stxr` reloads fewer registers.
 - NEON `ld1` and `st1` that copy one lane of a register run inside the translated block now, instead of calling a helper and
   ending the block. A loop made only of those two instructions takes about a thirteenth of the host instructions it did.

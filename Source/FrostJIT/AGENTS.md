@@ -26,7 +26,7 @@ A new history section can make an older "not measured" or "next section" line wr
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
   written under the compile lock or the exclusive table lock, so the reader takes `compile_mutex_` (try-lock, as `dump_memory_stats` does) and then the table lock.
   `carry_report` covers it.
-- A mid-block exit (`BRCOND_ZERO`, `BRCOND_BIT` or `BRCOND` with `aux = 1`, `Compiler/SideExit.cpp`; a `BRCOND` after an `FP_CMP` is never one) leaves through a tail emitted after the block from a captured layout: it
+- A mid-block exit (`BRCOND_ZERO`, `BRCOND_BIT` or `BRCOND` with `aux = 1`, `Compiler/SideExit.cpp`; a `BRCOND` after an `FP_CMP` is one only as an exit of a loop that stays one block, and then the compare leaves host flags, not raw ones) leaves through a tail emitted after the block from a captured layout: it
   must store every mapped guest register, not only the dirty ones (a loop pin is statically clean and ahead of memory), and the optimizer's
   branch barriers must stay (dead-store elimination clears at a branch). In ST code its chain slot lives in a stub `BlockEntry` under `side_exit_key`; anything
   that enumerates `blocks_` must tolerate those entries (no guest pc, `fn` null), and anything that retires a block must retire its `side_stubs_`.
@@ -175,7 +175,7 @@ A new history section can make an older "not measured" or "next section" line wr
   32, `MUL` and `ADD`/`SUB`, so the allocator sees them. Do not bring back a fixed-register emitter for a multiply form. `IRInst::aux`
   carries SIMD element and lane numbers; no op keeps a vreg in it. `jit_maddl` compares against a multiply-free reference: a C
   widening multiply compiles into the instruction under test.
-- An `FP_CMP` directly followed by a `BRCOND` (Lean only, any condition but AL/NV) leaves raw `ucomis` flags: the host
+- An `FP_CMP` directly followed by a `BRCOND` that ends the block (Lean only, any condition but AL/NV; not a mid-block exit) leaves raw `ucomis` flags: the host
   flags are in no convention then, only `fp_raw_flags_live()` (the op index of that BRCOND) says so, and the branch picks one jcc
   and swaps the compare's operands where `fp_raw_flags_cc` says. EQ/NE add a `jp` (unordered sets ZF): EQ hops over its `je`, NE
   takes the branch; `note_selfloop_jcc` records only the ZF jump, the `jp` keeps landing on the patchable slot. Nothing but
@@ -194,7 +194,10 @@ A new history section can make an older "not measured" or "next section" line wr
 - A single LD16/ST16 in Lean is `compile_guarded_vec16`. Its 16-byte page checks stay in its own
   tail: the shared cold stubs exist for widths up to 8 (`flush_deferred_guards` checks `g.width`).
 - Block growth past the cap is only for loops (`selfloop_extent`, at most twice the cap); its look-ahead
-  reads mapped executable pages directly and must stay a hint that adds no code-word dependency.
+  reads mapped executable pages directly and must stay a hint that adds no code-word dependency. A known block start inside
+  the loop does not cut it when the words show the loop closing on this block's start (`selfloop_extent`, or
+  `side_exit_loop_extent` for a loop whose inner branches all leave); a tail that loops to itself still splits.
+  `jit_mt_publication` (entry-order loops) and `fcmp_loop_exit` cover it.
 - `WIN_REG` (R10) holds the window base for a whole chain: the cold prologue loads it once, and a chain entry, an IBL probe hit or an MT cell
   jump enters past that load, so nothing reloads it per block. Every path that calls C++ and then continues in generated code must save
   and restore it around the call (`emit_push(WIN_REG)` / `emit_pop(WIN_REG)`, with `emit_call_aligned` told about the push); a path that

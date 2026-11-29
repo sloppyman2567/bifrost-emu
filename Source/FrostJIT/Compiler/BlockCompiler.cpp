@@ -290,11 +290,23 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
             // optimizer. When that tail branches directly back to this block, recompile the bounded loop as one block (it may then
             // reach twice the cap, as selfloop_extent allows). The table's facts are only a growth hint: the actual words are
             // translated as usual, with contiguous code_words_, instruction counts and all complexity caps.
+            // The same holds when the loop is cut into more than two pieces, for instance by a block before the loop that ran into it
+            // and stopped at the cap: then the words themselves must show the branch back to this block (selfloop_extent).
             const int32_t tail_len = block_at(cur_pc);
             if (tail_len != kNoBlock) {
+                int loop_len = tail_len > 0 ? 0 : selfloop_extent(start_pc, cur_pc, instr_count, 2 * max_block_insts);
+                // A loop whose inner branches all leave it (they become mid-block exits) counts too.
+                if (tail_len <= 0 && loop_len <= instr_count && side_exits_allowed && !side_exit_scanned) {
+                    side_exit_scanned = true;
+                    loop_len = side_exit_loop_extent(start_pc, 2 * max_block_insts, side_exit_pcs);
+                }
                 if (tail_len > 0 && tail_len <= 2 * max_block_insts - instr_count) {
                     loop_tail_end = cur_pc + static_cast<uint64_t>(tail_len) * 4;
                     block_cap = std::max(block_cap, instr_count + tail_len);
+                    loop_probed = true;
+                } else if (loop_len > instr_count) {
+                    loop_tail_end = cur_pc + static_cast<uint64_t>(loop_len - instr_count) * 4;
+                    block_cap = std::max(block_cap, loop_len);
                     loop_probed = true;
                 } else {
                     core_->block_profile.entry_point++;
@@ -428,11 +440,14 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
             }
         }
         bool ends = translate_to_ir(ir_block, d, cur_pc);
-        // A B.cond right after an FP_CMP reads raw ucomis flags with exits of its own: it stays a block end.
+        // A B.cond right after an FP_CMP is one only as an exit of a loop that then stays one block: the compare leaves
+        // SUB-convention host flags for it instead of the raw ucomis flags it fuses with a block-ending branch (FP_CMP in
+        // FloatArithmetic.cpp checks the branch's aux), which costs a few instructions per compare. Outside a loop that cost
+        // is not won back (collide kernel +3.7% cycles), so a Carry-formed branch there stays a block end.
         const IROp last_op = ir_block.insts.empty() ? IROp::NOP : ir_block.insts.back().op;
         const bool after_fp_cmp = ir_block.insts.size() >= 2 && ir_block.insts[ir_block.insts.size() - 2].op == IROp::FP_CMP;
         if (side_exit_here && ends && (last_op == IROp::BRCOND_ZERO || last_op == IROp::BRCOND_BIT ||
-                                       (last_op == IROp::BRCOND && !after_fp_cmp))) {
+                                       (last_op == IROp::BRCOND && (!after_fp_cmp || !carry_formed_here)))) {
             IRInst& branch = ir_block.insts.back();
             CarryExit exit{cur_pc, cur_pc + 4, carry_formed_here, false};
             // The profile said this branch is taken more often than not: the block goes on at its target, and the exit leaves on the other side.

@@ -79,7 +79,8 @@ when it's entered.
 ## Blocks
 
 `translate_block` reads instructions until it reaches a branch, the size limit, the start of another block, or its limit of two calls or two interpreter fallbacks. A loop
-that jumps back to its own start stays in one block.
+that jumps back to its own start stays in one block, up to twice the size limit. That holds when another block already starts inside the loop too: a block
+before the loop often runs into it and stops at the limit, and the loop is then translated through that start instead of being cut there.
 
 ### Exits and chaining
 
@@ -102,13 +103,14 @@ An address that scales a pinned register, such as `[x1, x2, lsl #3]`, names the 
 
 #### Mid-block exits
 
-A `cbz`, `cbnz`, `tbz`, `tbnz` or `b.cond` that leaves such a loop becomes an exit in the middle of the block (`SideExit.cpp`). Its code is placed after the block and uses the
+A `cbz`, `cbnz`, `tbz`, `tbnz` or `b.cond` that leaves such a loop becomes an exit in the middle of the block (`SideExit.cpp`), a `b.cond` after an `fcmp` too. Its code is placed after the block and uses the
 registers as they were at the branch. With one thread each exit has a stub entry in `blocks_`; with several it's one more edge. These blocks aren't checked by differential
 replay and aren't stored in the disk cache. Test: `jit_side_exit`.
 
 ### Carry formation
 
-With Carry, any forward conditional branch can become a mid-block exit, up to six in a block. The block continues with the instruction after the branch.
+With Carry, any forward conditional branch can become a mid-block exit, up to six in a block, except a `b.cond` right after an `fcmp` outside a loop
+(its exit costs more than the edge it saves there). The block continues with the instruction after the branch.
 Backward branches still end it. It's off while the disk cache is recording. For an Android app it's "JIT Carry" on the settings page.
 
 ### Following the hot side of an exit
