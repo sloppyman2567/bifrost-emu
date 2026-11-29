@@ -2,6 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Guard and loop-flag ceilings on 5890c7a2 (2026-11-29)
+
+Scratch builds in the job's temp directory, not kept. CoreMark `0 0 0 200000` under `perf stat`, pinned, six `TMPPAD` placements alternating, CRC 0x4983
+in every run.
+
+- Guards: every non-`LDAR` scalar access compiled as covered (no gate compare, no page checks). Iterations per second median 20,111 -> 21,461 (+6.7%),
+  cycles median 42.02 G -> 39.38 G (-6.3%), instructions 156.46 G -> 132.43 G (-15.4%). Close to the 2026-11-25 ceiling (+6.5% / +8.7%); a real
+  replacement keeps part of it.
+- NZCV in loops: dropping the packs before accesses and ALU ops inside self-loop blocks (with or without the back edge's) makes CoreMark trap at its own
+  `brk #1000` (0x401784), so some of those flags are read before the next setter and deletion measures nothing. From the IBS profile of b8a52024: packs in
+  self-loop blocks are 3.97% of host ops (before loads 1.55%, back edge 1.39%, `and` 0.47%, taken side exits 0.43%). A back-edge marker plus recompute
+  in the readers' tails could remove perhaps 2.5-3% of ops; not built.
+
+Both at their ceilings would put CoreMark near 22,000-22,500 it/s, about 57-58% of native; 60% (about 23,200) also needs less guest-register traffic.
+
 ## NZCV recomputed at faults instead of packed before accesses (2026-11-29)
 
 The first lead of the next section. `clobber_flags` packed live host flags before every guarded access (the gate compare overwrites RFLAGS), although
