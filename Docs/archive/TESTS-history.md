@@ -3879,3 +3879,13 @@ took 1.5 ms against 24.2 ms for the copy. `make generated-check` and `make verif
 selection ran 73 tests, all passing; `jit_mt_publication` and `memory_high_gap` first timed out while their harness rebuilt the
 stale headless library and passed when rerun. The copy path has not run on a kernel without MREMAP_DONTUNMAP, and no game has
 been re-captured with the fix.
+
+## GL bounce regions kept per buffer (2026-11-29)
+
+The same Subway Surfers capture had 141 render-thread `glMapBufferRange`/`glUnmapBuffer` calls over 5 ms; 63 ended 0.44-1.0 ms
+after a Chromium thread's `openat`/`lseek` over 1 ms (inferred to be `/proc/self/maps`, rebuilt under Memory's lock and made
+stale by the bounce churn itself), 29 within 0.25 ms of a memory syscall. `test_sdl_gl_mapbuffer` gains seven checks (a short
+map then the whole three-page buffer, a read map after a write-only map, delete and re-create): 33 checks pass natively on the
+host driver and under the emulator in GL and GLES modes with the JIT and with `--no-jit`, and the 15 GL/GLES thunk tests pass.
+The checks guard what reuse could break; they cannot show the lock is gone, since native GL behaves the same. No game has been
+re-captured with the change.

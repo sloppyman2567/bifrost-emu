@@ -284,8 +284,8 @@ struct GraphicThunkImpl {
     void* sdl_cond_broadcast_fn_ = nullptr;
     // glMapBuffer/glMapBufferRange/glUnmapBuffer bounce support. The guest
     // cannot dereference a host mapping, so dispatch() maps the host buffer
-    // as asked and hands the guest a guest-window bounce (Memory::mmap_alloc)
-    // of the same range. The bounce is seeded from the host mapping
+    // as asked and hands the guest a guest-window bounce of the same range,
+    // from the buffer's bounce region (gl_buffer_bounces_). The bounce is seeded from the host mapping
     // (GL_MAP_READ_BIT) and copied into it on flush, unmap and, for
     // persistent mappings, before buffer-consuming calls. Copying through
     // the host mapping works for immutable storage, which rejects
@@ -309,6 +309,18 @@ struct GraphicThunkImpl {
         uint8_t* host = nullptr;  // the host's own mapping of the same range
     };
     std::unordered_map<uint32_t, BufferMapping> gl_buffer_mappings_;
+    // Bounce regions kept per buffer name across maps. A game maps its
+    // streaming buffers dozens of times a frame; allocating and freeing a
+    // bounce each time took Memory's exclusive lock and changed the guest's
+    // mappings (so /proc/self/maps was rebuilt on every read), and the render
+    // thread waited behind any long holder of that lock. A region is replaced
+    // by one twice its size when a longer range is mapped, and freed by
+    // glDeleteBuffers. Guarded by `mu`; Memory calls run outside it.
+    struct BounceRegion {
+        uint64_t addr = 0;      // guest address
+        uint64_t capacity = 0;  // bytes, page-aligned
+    };
+    std::unordered_map<uint32_t, BounceRegion> gl_buffer_bounces_;
     // EGL_NATIVE_BUFFER_ANDROID images over gralloc buffers.
     AndroidBufferImages android_buffer_images;
     AndroidNativeFences android_native_fences;

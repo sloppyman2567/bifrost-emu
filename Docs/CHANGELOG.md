@@ -20,6 +20,9 @@ Speed:
   and copying it page by page, and every thread that needed memory waited, including the game's render thread: 25 to 30 ms,
   about every 3 seconds in Subway Surfers. The host kernel now moves the pages itself, in about 1.5 ms. Kernels older
   than 5.7 still copy. No game has been re-timed with the fix yet.
+- Mapping a GL buffer no longer allocates memory each time. Games map their buffers dozens of times a frame, and each map
+  waited for the same memory lock as the garbage collector and as other threads reading the app's memory map. A buffer now
+  keeps its scratch memory until it's deleted.
 - Freeing memory in Android apps is much cheaper. While the Android runtime frees memory, the emulator used to look up every page in the list of
   mapped files while other threads waited; with a gigabyte of files mapped, freeing 512 MB took about 10 ms and now takes
   under 1 ms. In Solar Smash these calls lined up with freezes of a few tenths of a second; the game hasn't been re-run with
