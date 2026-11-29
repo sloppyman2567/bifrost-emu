@@ -41,7 +41,8 @@ void Emulator::dump_memory_breakdown() {
         bool in_code = false;
         for (const auto& range : code) in_code |= start >= range.first && start < range.second;
         const uint64_t size = end - start;
-        if (start >= window_lo && start < window_hi) guest += kb;
+        // Overlap, not start: the window's first PROT_NONE run begins in the guard gap below it.
+        if (start < window_hi && end > window_lo) guest += kb;
         else if (in_code) jit_code += kb;
         else if (!std::strcmp(path, "[heap]")) heap += kb;
         else if (path[0] == '/') files += kb;

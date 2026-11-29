@@ -50,6 +50,17 @@ Reviewed in the same pass, not changed: the direct `BL_CALL` completion-guard ho
 default turns `BL_CALL` off); `BIFROST_MALLOC_INTERP`'s quarantine is an off-by-default switch whose glibc offsets fit one libc build, and no open
 corruption is on record.
 
+## Guard gap below the window (2026-11-29, later)
+
+`jit_window_bounds` failed 72 of 144 checks after the change below: its first pass runs unguarded code, and the window base plus a guest address in the
+top page of the address space (or a negative offset from zero) landed on the read/write header page directly below the base. Loads returned the JIT's
+own fields, the page-flag table's host address among them, and stores overwrote the software-check flag, the untag mask and the bound tables, all
+without a guest fault. That change was tested with `--filter jit`, which matches entry names only; the entry is `window_bounds`. The header page now
+ends `Memory::WINDOW_GUARD_GAP` (1 GiB) below the base and the gap is `PROT_NONE`, so a guest address from 2^64 - 1 GiB up faults at a registered site
+and the interpreter raises the guest's SIGSEGV with that address (210 checks pass, QEMU 11.1.3 agrees on the new 2^64 - 1 GiB case). The untag `and` and
+the software-check `cmp` lose their 8-bit displacement and grow by 3 bytes; the untag is emitted only for Android, which keeps its checks. Pointers
+further below zero, and wild pointers past the window, still reach whatever the host maps there.
+
 ## Linux guests without the bound check (2026-11-29)
 
 The maintainer chose the fastest form of the guard ceiling above: no check at all, accepting that a wild pointer past guest memory reaches host memory

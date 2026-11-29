@@ -1,13 +1,16 @@
 /*
  * jit_window_bounds.c — guest accesses beyond the emulator's address window.
  *
- * The JIT bounds-checks every native load/store against the window size for
- * its width (now read from the window's header page). Addresses above any
- * window (the top page of the address space, and negative offsets that wrap
- * past zero) must raise SIGSEGV with si_addr at the access and resume
- * through the guest handler, for every width and both directions. QEMU 11.1
- * reports these addresses the same way. (Lower out-of-window addresses such
- * as 2^47 are not used: QEMU reports si_addr 0 for them.)
+ * Addresses above any window (the top page of the address space, negative
+ * offsets that wrap past zero, and 2^64 - 1 GiB) must raise SIGSEGV with
+ * si_addr at the access and resume through the guest handler, for every width
+ * and both directions. QEMU 11.1 reports these addresses the same way. (Lower
+ * out-of-window addresses such as 2^47 are not used: QEMU reports si_addr 0
+ * for them.) Guarded code compares each access with the bound for its width,
+ * read from the window's header page. Unguarded code (a Linux guest before
+ * any userfaultfd) has no compare: base + address wraps below the window, and
+ * these accesses must fault in the PROT_NONE guard gap there
+ * (Memory::WINDOW_GUARD_GAP, 1 GiB) instead of touching the header page.
  *
  * The checks run again while a userfaultfd-registered page is missing: then
  * the header-page gate reads 0, every access takes the checked path, and that
@@ -56,7 +59,8 @@ static void expect_fault(const char* name, int faulted, uintptr_t want) {
     expect_fault(name, faulted, (want)); } while (0)
 
 static void run_checks(void) {
-    const uint64_t bases[] = {0xfffffffffffff000ull, 0xffffffffffffff00ull};
+    /* The last one is the far edge of the guard gap. */
+    const uint64_t bases[] = {0xfffffffffffff000ull, 0xffffffffffffff00ull, 0xffffffffc0000000ull};
     for (unsigned i = 0; i < sizeof(bases) / sizeof(bases[0]); ++i) {
         const uint64_t a = bases[i];
         for (int round = 0; round < 3; ++round) {  // warm the translated block

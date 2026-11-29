@@ -16,14 +16,18 @@ State shared between them goes in `MemoryInternal.hpp`.
   broker's per-endpoint mirrors use `BINDER_REALM_WINDOW_SIZE` (512 GiB, a
   Android 15 GKI's 39-bit address space): one broker process holds up to 128 mirrors,
   and full-size windows exhaust the host's 47-bit user space after eight.
-- The readable page before the window holds the JIT's software-check flag, the
+- The readable header page before the window, `WINDOW_GUARD_GAP` (1 GiB) of
+  `PROT_NONE` below its base, holds the JIT's software-check flag, the
   top-byte mask (`JIT_UNTAG_MASK_OFF`, `DATA_ADDRESS_MASK`) and
   two per-width tables of bounds (`window_size - width + 1`): the gate
   (`JIT_WINDOW_LIMITS_OFF`, 0 while software checks are on) and the real bounds
   (`JIT_WINDOW_BOUNDS_OFF`), plus the address of `direct_page_flags_`
   (`JIT_PAGE_FLAGS_OFF`). Generated code reads them through the window
   register; change the flag and gate only through `set_software_checks`, and keep
-  offsets and contents in step with `window_size_`.
+  offsets and contents in step with `window_size_`. Keep the gap empty and the
+  header outside it: unguarded JIT code adds a guest address to the base with no
+  bound check, so an address just below 2^64 wraps into the gap and must fault
+  (`jit_window_bounds`); offsets must fit a 32-bit displacement.
 - `map_file` calls the exec-map hook (`set_exec_map_hook`) after it releases `mu_`, once per file mapped with
   `PROT_EXEC`; the hook may take Memory locks and read guest memory, and must not retain `fd`.
 - `write()` stores each 2/4/8-byte element (and 16-byte halves) with a single

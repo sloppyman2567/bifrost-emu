@@ -202,7 +202,7 @@ void FrostJIT::emit_load8(int dst, int base, int32_t off) {
     emit_modrm_disp(dst, base, off);
 }
 // cmp byte [WIN_REG + JIT_SOFTWARE_CHECKS_OFF], 0 — the sticky software
-// guard flag lives in the header page just below the guest window base.
+// guard flag lives in the header page below the guest window base.
 // Only flags change; valid wherever WIN_REG holds the window base.
 void FrostJIT::emit_test_software_checks() {
     emit_byte(rex(false, false, false, WIN_REG >= 8));

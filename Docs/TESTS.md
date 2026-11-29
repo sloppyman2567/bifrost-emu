@@ -144,6 +144,14 @@ above the 48-bit user range with a zero top byte, 3,000 times each, and checks t
 program goes on. QEMU agrees on the faults and pcs but reports address 0 (it passes on the host's non-canonical fault). `test_userfaultfd` warms its
 hot loop before it opens the first userfaultfd, so the JIT must replace that loop's unchecked code; without the replacement three checks fail.
 
+### Guard gap below guest memory (2026-11-29)
+
+`Tests/Unit/jit_window_bounds.c` (`run_tests.sh` entry `window_bounds`, also in `make verify`) loads and stores at 0xfffffffffffff000,
+0xffffffffffffff00 and 2^64 - 1 GiB, and through a negative offset from zero, at every width, and checks for SIGSEGV with the guest address. Its first
+pass runs code without the bound check, so these addresses wrap below guest memory into the empty gap there; its second pass runs after a userfaultfd,
+with the check. Before the gap existed the first pass failed 72 of 72 checks: the accesses read and wrote the JIT's header page instead. QEMU passes it.
+`--filter jit` does not select it.
+
 ### Carry loop report (2026-11-24)
 
 `Tests/Unit/carry_loop.c` and `Scripts/Testing/test_carry_report.sh` (`run_tests.sh` entry `carry_report`) run a hand-written four-block loop over five

@@ -254,13 +254,23 @@ public:
     // userfaultfd when libart loads but has registered missing pages only
     // while a compaction runs, so the flag is normally clear. Sticky instead
     // when /proc/self/pagemap is unreadable (refresh_missing_locked).
-    // It lives at JIT_SOFTWARE_CHECKS_OFF below direct_window() (a readable
+    // It lives at JIT_SOFTWARE_CHECKS_OFF below direct_window() (in the readable
     // header page in front of the reservation), so generated code tests it
     // with one `cmp byte [window_base + off], 0` through its window register.
-    static constexpr int32_t JIT_SOFTWARE_CHECKS_OFF = -8;
-    // DATA_ADDRESS_MASK, written once for every window whether or not TBI is on. It sits within a byte
-    // displacement of the window register, so `and reg, [window_base - 16]` is a 4-byte instruction.
-    static constexpr int32_t JIT_UNTAG_MASK_OFF = -16;
+    //
+    // The header page ends WINDOW_GUARD_GAP below the window base, and the gap
+    // stays PROT_NONE. Generated code adds a guest address to the base, and for
+    // a Linux guest it does so without a bound check (access_unguarded), so a
+    // guest address in 2^64 - WINDOW_GUARD_GAP .. 2^64 - 1 (a small negative
+    // offset from zero) lands in the gap and faults; with the header right
+    // below the base it read and wrote the JIT's own fields. Offsets below
+    // must fit a 32-bit displacement.
+    static constexpr uint64_t WINDOW_GUARD_GAP = 1ULL << 30;  // 1 GiB
+    static constexpr int32_t JIT_HEADER_END_OFF = -static_cast<int32_t>(WINDOW_GUARD_GAP);
+    static constexpr int32_t JIT_SOFTWARE_CHECKS_OFF = JIT_HEADER_END_OFF - 8;
+    // DATA_ADDRESS_MASK, written once for every window whether or not TBI is on, so the TBI untag is one
+    // `and reg, [window_base + JIT_UNTAG_MASK_OFF]`.
+    static constexpr int32_t JIT_UNTAG_MASK_OFF = JIT_HEADER_END_OFF - 16;
     // Two tables for access widths 1..64 sit below that in the same header
     // page, so generated code bounds-checks an address with one
     // `cmp reg, [window_base + off]` instead of loading a 64-bit immediate.
@@ -276,6 +286,8 @@ public:
         JIT_WINDOW_LIMITS_OFF - 8 * static_cast<int32_t>(JIT_WINDOW_LIMIT_MAX_WIDTH);
     // The address of direct_page_flags_, for the checked path's flag loads.
     static constexpr int32_t JIT_PAGE_FLAGS_OFF = JIT_WINDOW_BOUNDS_OFF - 8;
+    static_assert(JIT_HEADER_END_OFF - JIT_PAGE_FLAGS_OFF <= static_cast<int32_t>(PAGE_SIZE),
+                  "the JIT's window fields must fit the header page");
     static constexpr int32_t jit_window_limit_off(uint64_t width) {
         return JIT_WINDOW_LIMITS_OFF + 8 * static_cast<int32_t>(width - 1);
     }

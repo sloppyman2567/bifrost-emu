@@ -139,26 +139,27 @@ Memory::Memory(bool start_reporter, uint64_t window_max) {
     // window_max (a power of two, WINDOW_SIZE_MIN..WINDOW_SIZE_MAX). PROT_NONE +
     // MAP_NORESERVE costs only virtual address space (RLIMIT_AS still
     // counts it). The flag mirror is a lazily committed byte per page.
-    // One extra readable page precedes the window: it holds the JIT's
-    // sticky software-check flag (see JIT_SOFTWARE_CHECKS_OFF).
+    // A readable header page for the JIT's fields (JIT_SOFTWARE_CHECKS_OFF and
+    // below) precedes the window, WINDOW_GUARD_GAP of PROT_NONE apart from it.
+    constexpr uint64_t lead = PAGE_SIZE + WINDOW_GUARD_GAP;
     for (uint64_t size = std::min(window_max, WINDOW_SIZE_MAX); size >= WINDOW_SIZE_MIN; size >>= 1) {
-        void* window = ::mmap(nullptr, size + PAGE_SIZE, PROT_NONE,
+        void* window = ::mmap(nullptr, lead + size, PROT_NONE,
                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (window == MAP_FAILED) continue;
         if (::mprotect(window, PAGE_SIZE, PROT_READ | PROT_WRITE) != 0) {
-            ::munmap(window, size + PAGE_SIZE);
+            ::munmap(window, lead + size);
             continue;
         }
         void* flags = ::mmap(nullptr, size / PAGE_SIZE, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (flags == MAP_FAILED) {
-            ::munmap(window, size + PAGE_SIZE);
+            ::munmap(window, lead + size);
             continue;
         }
         // One byte per guest page, so scattered guest mappings touch scattered flag pages: under
         // THP=always each of those would cost 2 MiB.
         host_pages_no_huge(flags, size / PAGE_SIZE);
-        direct_window_ = static_cast<uint8_t*>(window) + PAGE_SIZE;
+        direct_window_ = static_cast<uint8_t*>(window) + lead;
         jit_software_checks_ = new (direct_window_ + JIT_SOFTWARE_CHECKS_OFF)
             std::atomic<bool>(false);
         direct_page_flags_ = static_cast<std::atomic<uint8_t>*>(flags);
@@ -222,7 +223,7 @@ uint64_t Memory::random_offset(uint64_t range) {
     return (entropy % npages) * PAGE_SIZE;
 }
 Memory::~Memory() {
-    if (direct_window_) ::munmap(direct_window_ - PAGE_SIZE, window_size_ + PAGE_SIZE);
+    if (direct_window_) ::munmap(direct_window_ - PAGE_SIZE - WINDOW_GUARD_GAP, PAGE_SIZE + WINDOW_GUARD_GAP + window_size_);
     if (direct_page_flags_) ::munmap(direct_page_flags_, window_size_ / PAGE_SIZE);
 }
 // A guest range must lie inside the reservation, above the NULL page and

@@ -151,8 +151,10 @@ handled. Android's pointer tags are removed from a copy of the address. A second
 Pairs check everything first.
 
 A Linux program (no Android pointer tags) skips the check altogether until it opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
-reaches whatever the host has mapped there, and faults only if nothing is. Opening a userfaultfd replaces the JIT with one that checks again, because a page
-registered as missing reads zero on the host. Android always checks. Tests: `jit_wild_pointer`, `test_userfaultfd`.
+reaches whatever the host has mapped there, and faults only if nothing is. An address up to 1 GiB below zero (a small negative offset from a null pointer)
+wraps to just below guest memory, where a 1 GiB empty gap makes it fault; the JIT's own header page sits below that gap. Opening a userfaultfd replaces the
+JIT with one that checks again, because a page registered as missing reads zero on the host. Android always checks. Tests: `jit_wild_pointer`,
+`jit_window_bounds`, `test_userfaultfd`.
 
 ### Registered native memory faults
 

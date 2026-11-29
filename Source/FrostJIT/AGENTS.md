@@ -141,7 +141,9 @@ A new history section can make an older "not measured" or "next section" line wr
   access; SIGBUS keeps the window test, as it trusts the address). The userfaultfd syscall calls `Emulator::require_jit_guards`, which renews the JIT
   (or invalidates it all when a retired instance still waits) so code that skipped the check stops being entered; code still running in a thread
   until its next dispatch boundary is the remaining window, which no test covers. A new path that reads the gate or software checks must not assume
-  unguarded code checked. `jit_wild_pointer` covers wild addresses; `test_userfaultfd` warms its hot loop before opening the userfaultfd, and fails
+  unguarded code checked. An address within `Memory::WINDOW_GUARD_GAP` below 2^64 wraps into the `PROT_NONE` gap below the window and faults; the
+  header page sits under that gap, so nothing may be mapped in it. `jit_wild_pointer` covers wild addresses, `jit_window_bounds` (entry
+  `window_bounds`, which `--filter jit` misses) the wrap into the gap; `test_userfaultfd` warms its hot loop before opening the userfaultfd, and fails
   without the renewal.
 - A single-thread self-loop's conditional jump is retargeted past the patchable slot when nothing sits between them
   (`note_selfloop_jcc`, patched in `translate_block`). Anything that rewrites or NOPs the slot must treat the jump too: replay
