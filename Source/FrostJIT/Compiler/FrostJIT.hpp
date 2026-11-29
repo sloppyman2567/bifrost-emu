@@ -2245,12 +2245,16 @@ private:
     // Fills zext32_fused_ and sext_load_ for one compile unit; needs vreg_last_use_op_.
     void scan_w32_and_sext_loads(const std::vector<IRInst>& insts);
     // sext_load_[i] = 1: op i is a LOAD_MEM whose only reader is the SEXT of
-    // its own width at i + 1 (LDRSB/LDRSH/LDRSW), so the guarded load may
-    // sign-extend itself. A request only: the SEXT skips its own extension
-    // when sext_load_done_ names the op before it, which the load sets after
-    // emitting that form (the other load paths zero-extend).
+    // its own width at i + 1 (LDRSB/LDRSH/LDRSW), so the load sign-extends
+    // itself. Every LOAD_MEM emitter honours it (sext_load_requested) and sets
+    // sext_load_done_, because a load into a pinned register (scan_pin_dests)
+    // skips the SEXT. A compiled SEXT skips its own extension only when
+    // sext_load_done_ names the op before it.
     std::vector<uint8_t> sext_load_;
     size_t sext_load_done_ = SIZE_MAX;
+    bool sext_load_requested(const IRInst& inst) const {
+        return inst.op == IROp::LOAD_MEM && cur_op_index_ < sext_load_.size() && sext_load_[cur_op_index_];
+    }
     // guard_cover_[i] = j: op i is a LOAD_MEM/STORE_MEM at the same base value and offset as the earlier access j,
     // of at least its width, with only straight-line scalar ops between (scan_covered_guards; empty for a block
     // with BRCOND_SKIP and outside Lean). guard_checked_[j] = 1 once op j's guarded access emitted its gate

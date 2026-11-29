@@ -55,7 +55,9 @@ under the interpreter and the JIT, with and without `BIFROST_NO_PIN_INPLACE`, an
 `ADD` guard in `Arithmetic.cpp` removed. Since 2026-11-25 it also covers pins read without a copy (an old value read after the register is
 rewritten, operands equal to the result, a shift count, `subs` into x0) and results written straight into a pin (every load width, a list walk
 `ldr x0, [x0]`, two written-first registers, each faulting at several iterations); it fails with the write check of `scan_pin_reads`, the shift
-count rule, the x0 rule or `finish_pin_dest` removed. It does not run threads or a game.
+count rule, the x0 rule or `finish_pin_dest` removed. `run_tests.sh` also runs it with `BIFROST_JIT_SOFTWARE_GUARD=1`
+(`jit_pin_inplace_software_guard`), where the guarded load declines; its `sext_pins` checks fail there if a load path ignores `sext_load_`.
+It does not run threads or a game.
 
 ### Stall lines (2026-11-19)
 

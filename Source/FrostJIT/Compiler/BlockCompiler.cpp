@@ -77,9 +77,9 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // resets rsp to the chain root's frame and discards the BL_CALL /
     // jit_call_helper return address on the stack — corrupting the host
     // call chain (busybox id hung in do_wait after printing its output).
-    // Chain-skip is opt-in (the game doesn't use it), so under chain-skip
-    // fall back to the block-end-at-BL behavior (BL ends the block, the
-    // call edge dispatches via chain slots — the pre-1.5.3 path).
+    // Chain-skip is on by default, so BL_CALL runs only under
+    // BIFROST_NO_CHAIN_SKIP=1; otherwise BL ends the block and the call edge
+    // dispatches via chain slots.
     bl_call_disabled_ = chain_skip_enabled();
     // Bisection gates: BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL disable the
     // native call-within-block for that form only (BL/BLR falls back to a

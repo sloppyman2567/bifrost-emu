@@ -753,8 +753,10 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // alloc after both ensures, afab35d contract).
             int d = alloc_reg_excluding(z1 ? -1 : s1, z2 ? -1 : s2);
             // XZR then-value needs a zero REGISTER (cmov has no immediate).
+            // It must not take s2's register: an src2 that dies here scores
+            // as the best eviction, and the else-value copy below reads s2.
             if (z1) {
-                s1 = alloc_reg_excluding(d, -1);
+                s1 = alloc_reg_excluding(d, z2 ? -1 : s2);
                 emit_mov_imm32_zext(s1, 0);
             }
             // Else-value into d.

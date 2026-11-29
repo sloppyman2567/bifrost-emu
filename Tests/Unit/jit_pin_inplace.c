@@ -8,7 +8,9 @@
  *  E. Readers that take the pin itself instead of a copy: a register written between two reads of its old value, operands that
  *     are the result register, a shift count, flags and their result in one register.
  *  F. Results computed or loaded straight into a pin, also in a register that every iteration writes before it reads: a load
- *     that faults must leave the register's last value, and the first iteration the value from before the loop. */
+ *     that faults must leave the register's last value, and the first iteration the value from before the loop. A
+ *     sign-extending load into a pin skips its SEXT, so every load path must extend (run_tests.sh also runs this file with
+ *     BIFROST_JIT_SOFTWARE_GUARD=1, where the guarded load declines). */
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -108,6 +110,20 @@ static void load_pins(uint64_t out[4], const uint8_t* p, uint64_t n) {
         "mov %0, x2\n mov %1, x3\n mov %2, x5\n mov %3, x6\n"
         : "=r"(a), "=r"(b), "=r"(c), "=r"(d) : "r"(p), "r"(n) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "memory", "cc");
     out[0] = a; out[1] = b; out[2] = c; out[3] = d;
+}
+
+/* F: four registers only, so the loaded one is pinned; ldrsw x, ldrsh w and ldrsb w. */
+static void sext_pins(uint64_t out[3], const uint8_t* p, uint64_t n) {
+    uint64_t a, b, c;
+    __asm__ volatile(
+        "mov x0, %3\n mov x1, %4\n mov x3, #0\n"
+        "1: ldrsw x2, [x0]\n add x3, x3, x2\n add x0, x0, #4\n sub x1, x1, #1\n cbnz x1, 1b\n mov %0, x3\n"
+        "mov x0, %3\n mov x1, %4\n mov x3, #0\n"
+        "2: ldrsh w2, [x0]\n add x3, x3, x2\n add x0, x0, #2\n sub x1, x1, #1\n cbnz x1, 2b\n mov %1, x3\n"
+        "mov x0, %3\n mov x1, %4\n mov x3, #0\n"
+        "3: ldrsb w2, [x0]\n add x3, x3, x2\n add x0, x0, #1\n sub x1, x1, #1\n cbnz x1, 3b\n mov %2, x3\n"
+        : "=&r"(a), "=&r"(b), "=&r"(c) : "r"(p), "r"(n) : "x0", "x1", "x2", "x3", "memory");
+    out[0] = a; out[1] = b; out[2] = c;
 }
 
 static sigjmp_buf env;
@@ -221,6 +237,16 @@ int main(void) {
             CHECK(got[0] == w2 && got[1] == w3 && got[2] == w5 && got[3] == w6, "load_pins n=%llu: %llx %llx %llx %llx, expected %llx %llx %llx %llx",
                   (unsigned long long)n, (unsigned long long)got[0], (unsigned long long)got[1], (unsigned long long)got[2], (unsigned long long)got[3],
                   (unsigned long long)w2, (unsigned long long)w3, (unsigned long long)w5, (unsigned long long)w6);
+            uint64_t sw = 0, sh = 0, sb = 0;
+            for (uint64_t i = 0; i < n; ++i) {
+                int32_t w; int16_t h;
+                memcpy(&w, bytes + 4 * i, 4); memcpy(&h, bytes + 2 * i, 2);
+                sw += (uint64_t)(int64_t)w; sh += (uint32_t)(int32_t)h; sb += (uint32_t)(int32_t)(int8_t)bytes[i];
+            }
+            sext_pins(got, bytes, n);
+            CHECK(got[0] == sw && got[1] == sh && got[2] == sb, "sext_pins n=%llu: %llx %llx %llx, expected %llx %llx %llx",
+                  (unsigned long long)n, (unsigned long long)got[0], (unsigned long long)got[1], (unsigned long long)got[2],
+                  (unsigned long long)sw, (unsigned long long)sh, (unsigned long long)sb);
         }
     }
 

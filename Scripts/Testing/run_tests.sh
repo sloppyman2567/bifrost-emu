@@ -1364,6 +1364,14 @@ echo -e "${C_DIM}emulator: $("$EMU" --version 2>/dev/null || echo "$EMU")${C_RST
 START=$(date +%s)
 
 [ "$RUN_UNIT" = "1" ]        && run_category "Unit tests"        "${UNIT_TESTS[@]}"
+# Without fault sites every guarded load declines; a sign-extending load into a pin must still extend.
+if [ "$RUN_UNIT" = "1" ]; then
+    OLD_RUN_ENV=("${RUN_ENV[@]}")
+    RUN_ENV=("BIFROST_JIT_SOFTWARE_GUARD=1" "${RUN_ENV[@]}")
+    run_category "Unit tests (software guards)" \
+        "jit_pin_inplace_software_guard|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS|JIT"
+    RUN_ENV=("${OLD_RUN_ENV[@]}")
+fi
 [ "$RUN_INTEGRATION" = "1" ] && run_category "Integration tests" "${INTEGRATION_TESTS[@]}"
 # Sandbox confinement tests — provision a scratch root with an escaping
 # symlink + outside canary, run with BIFROST_ROOT pointed at it, clean up.

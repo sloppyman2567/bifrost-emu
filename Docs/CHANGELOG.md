@@ -78,6 +78,8 @@ Fixed:
 - A game's Google sign-in window overwrote the size saved for the game.
 - A loop left through `cbz`, `cbnz`, `tbz` or `tbnz` could pass on wrong condition flags.
 - `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.
+- `ldrsb`, `ldrsh` and `ldrsw` in a loop could lose the sign of the value they loaded when the JIT ran without fault recovery
+  (`BIFROST_JIT_SOFTWARE_GUARD=1`, or a host where the emulator couldn't install its fault handler).
 - A Vulkan game that starts at version 1.1 and turns on an extension for a newer feature had those calls refused. Animal
   Revolt Battle Simulator could not create any render pass and stayed on a black screen. The calls now go to the
   extension, the way a phone's driver handles them.

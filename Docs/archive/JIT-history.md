@@ -2,6 +2,30 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Sign-extending loads into a pin, and CSEL's XZR register (2026-11-29)
+
+Two emitter defects from an outside review, checked against the code. `scan_pin_dests` folds `LOAD_MEM`, `SEXT`, `STORE_REG` into one load
+written straight into a pinned register and skips the `SEXT`, trusting `sext_load_`. Only the deferred-guard branch of `compile_guarded_mem`
+honoured the request: its inline-guard branch and `compile_ir_mem`'s `LOAD_MEM` (taken when there are no fault sites, under
+`BIFROST_JIT_SOFTWARE_GUARD=1` or when the SIGSEGV handler or the site table can't be set up) zero-extended, so `ldrsw x2, [x0]` in a self-loop with
+`x2` pinned delivered the zero-extended word. Every `LOAD_MEM` emitter now asks `sext_load_requested` and sets `sext_load_done_`. The default
+configuration was not affected (the Lean loop always defers guards).
+
+`CSEL` with XZR as its first operand allocated the zero register without excluding the second operand's register; an `src2` dying at the op scores
+best for eviction (and a clean dead architectural register can also come back through the register-passing hint), so the else-value copy would read
+zero. Fixed by excluding `s2`. Not reachable today: the translator lowers XZR to `IMM 0` (`load_arm_reg`), `emit_csel` has no other callers and the
+SSA builder rejects slot 32 as an operand, so no test reaches the path.
+
+Tests: `jit_pin_inplace` gains `sext_pins` (four registers, so the loaded one is pinned: `ldrsw x`, `ldrsh w`, `ldrsb w` over negative data), and
+`run_tests.sh` runs the fixture again with `BIFROST_JIT_SOFTWARE_GUARD=1` (`jit_pin_inplace_software_guard`). Before the fix that run fails 63 checks
+(`ldrsw` sum `1f9fe02040`, expected `ffffffff9fe02040`); after it, both runs pass. `make verify` (114 differential fixtures, 18 threaded oracles)
+and the 62 `--filter jit` suite entries pass; `jit_mt_publication` and `jit_profiler` first timed out while their `make lib` rebuilt the headless
+library inside the test budget, and pass on a rerun.
+
+Reviewed in the same pass, not changed: the direct `BL_CALL` completion-guard hole noted in `FrostJIT.cpp` stays inert while chain-skip is on (the
+default turns `BL_CALL` off); `BIFROST_MALLOC_INTERP`'s quarantine is an off-by-default switch whose glibc offsets fit one libc build, and no open
+corruption is on record.
+
 ## Linux guests without the bound check (2026-11-29)
 
 The maintainer chose the fastest form of the guard ceiling above: no check at all, accepting that a wild pointer past guest memory reaches host memory

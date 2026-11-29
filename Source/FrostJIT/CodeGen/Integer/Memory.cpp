@@ -157,8 +157,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
             fp_load_done_ = cur_op_index_;
         } else if (load) {
             // LDRSB/LDRSH/LDRSW: one sign-extending load (see sext_load_).
-            const bool sext = inst.op == IROp::LOAD_MEM && cur_op_index_ < sext_load_.size() &&
-                              sext_load_[cur_op_index_];
+            const bool sext = sext_load_requested(inst);
             // `page` stays the tail's scratch: a pin the load writes must keep its value until the load succeeds.
             const int pin = pin_for_dest(inst.dest);
             const int into = pin >= 0 ? pin : page;
@@ -196,7 +195,9 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     if (load) {
         // The result uses a scratch register, leaving the original address
         // and every mapped architectural value intact if the load faults.
-        emit_load_mem(page, effective, 0, mp.width, false, true);
+        const bool sext = sext_load_requested(inst);
+        emit_load_mem(page, effective, 0, mp.width, sext, true);
+        if (sext) sext_load_done_ = cur_op_index_;
         set_vreg_reg(inst.dest, page);
     } else {
         emit_store_mem(effective, 0, value, mp.width, true);
@@ -711,19 +712,23 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             const bool keep_rax =
                 vreg_fast_keep_candidate(inst.src1, RAX, inst.dest);
             const int ahome = vreg_home_[inst.src1];
+            // A pinned destination skips its SEXT (see sext_load_), so this
+            // path must extend whenever the guarded load would have.
+            const bool sext = sext_load_requested(inst);
             if (!keep_rax && ahome >= R12 && ahome <= R15) {
                 flush_dirty_host_regs(MEM_CLOBBER);
                 flush_scratch_host_regs(MEM_CLOBBER);
                 invalidate_host_regs(MEM_CLOBBER);
                 emit_load_mem(RAX, ahome, static_cast<int32_t>(mp.offset),
-                              mp.width, false);
+                              mp.width, sext);
             } else {
                 uint16_t kept = load_vreg_to_reg_fast(RAX, inst.src1,
                                                       inst.dest, MEM_CLOBBER);
                 emit_load_mem(RAX, RAX, static_cast<int32_t>(mp.offset),
-                              mp.width, false);
+                              mp.width, sext);
                 if (kept & (1u << RAX)) kill_vreg(inst.src1);
             }
+            if (sext) sext_load_done_ = cur_op_index_;
             // Keep dest cached in RAX (set_vreg_reg) instead of storing to
             // memory: the loaded value is usually consumed immediately
             // (STORE_REG / next op), and store_reg_to_vreg would kill the
