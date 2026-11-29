@@ -40,11 +40,16 @@ void Memory::madvise_dontneed(uint64_t addr, uint64_t len) {
         // from the file: exactly the host semantics of the same call.
         (void)::madvise(direct_window_ + a, b - a, MADV_DONTNEED);
         if (!track || !it->second.prot) continue;
-        // Discarded private pages become userfaultfd-missing.
+        // Discarded private pages become userfaultfd-missing. This runs under the exclusive lock over ranges of
+        // hundreds of MiB (ART's GC), so file pages are skipped by walking file_pages_ alongside the pages (one
+        // lookup per mapping, not a search per page: an app maps GiBs of files), and a page already missing is
+        // left alone.
+        auto file = file_pages_.lower_bound(a / PAGE_SIZE);
         for (uint64_t p = a / PAGE_SIZE; p < b / PAGE_SIZE; ++p) {
-            if (file_pages_.count(p)) continue;
-            set_page_flags_locked(p, direct_page_flags_[p].load(std::memory_order_relaxed) |
-                                         GUEST_PAGE_UFFD_MISSING);
+            while (file != file_pages_.end() && file->first < p) ++file;
+            if (file != file_pages_.end() && file->first == p) continue;
+            const uint8_t flags = direct_page_flags_[p].load(std::memory_order_relaxed);
+            if (!(flags & GUEST_PAGE_UFFD_MISSING)) set_page_flags_locked(p, flags | GUEST_PAGE_UFFD_MISSING);
         }
     }
 }

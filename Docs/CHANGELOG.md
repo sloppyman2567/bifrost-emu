@@ -23,6 +23,10 @@ Speed:
   10% fewer CPU cycles. Translating takes longer with it, so big Android apps use more CPU and memory while they start. You can turn it off for an app with
   "JIT Carry" in its settings (`asgard config APP jit_carry off`), or everywhere with `BIFROST_CARRY=0`.
 - Tight loops and loops that search for something run with fewer instructions.
+- Freeing memory in Android apps is much cheaper. While the Android runtime frees memory, the emulator used to look up every page in the list of
+  mapped files while other threads waited; with a gigabyte of files mapped, freeing 512 MB took about 10 ms and now takes
+  under 1 ms. In Solar Smash these calls lined up with freezes of a few tenths of a second; the game hasn't been re-run with
+  the fix yet.
 - A block now picks up a register at its start from the host register most of the blocks that jump to it agree on, instead of the first one seen, so fewer
   of those jumps load it again. CoreMark uses 0.06% fewer instructions; no game has been timed with it.
 - Code that reads and writes a lot of memory runs a bit faster, most of all in Android apps.

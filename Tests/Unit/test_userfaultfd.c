@@ -15,6 +15,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -478,6 +479,38 @@ int main(void) {
     CHECK(ioctl(uffd, UFFDIO_COPY, &copy) == -1 && errno == EEXIST);
     CHECK(ioctl(uffd, UFFDIO_UNREGISTER, &(struct uffdio_range){
         .start = (uintptr_t)heap, .len = PAGES * page}) == 0);
+
+    // One MADV_DONTNEED over anonymous, file and anonymous pages: the file page refaults its contents, and
+    // the anonymous page after it is still emptied, so registered afterwards it faults instead of reading zero.
+    {
+        char path[] = "/tmp/test_userfaultfd_XXXXXX";
+        int fd = mkstemp(path);
+        CHECK(fd >= 0);
+        unlink(path);
+        memset(warm, 'F', page);
+        CHECK(pwrite(fd, warm, page, 0) == (ssize_t)page);
+        memset(warm, 'W', page);  // what the handler copies in
+        char *mixed = mmap(NULL, 3 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(mixed != MAP_FAILED);
+        memset(mixed, 7, 3 * page);
+        CHECK(mmap(mixed + page, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0) == mixed + page);
+        CHECK(madvise(mixed, 3 * page, MADV_DONTNEED) == 0);
+        CHECK(mixed[page] == 'F' && mixed[2 * page - 1] == 'F');
+        char *saved_heap = heap, *saved_from = from;
+        heap = mixed + 2 * page;
+        from = warm;
+        zero_fill = 0;
+        reg = (struct uffdio_register){.range = {.start = (uintptr_t)heap, .len = page},
+                                       .mode = UFFDIO_REGISTER_MODE_MISSING};
+        CHECK(ioctl(uffd, UFFDIO_REGISTER, &reg) == 0);
+        prior_faults = faults;
+        CHECK(mixed[2 * page] == 'W' && faults == prior_faults + 1);
+        CHECK(ioctl(uffd, UFFDIO_UNREGISTER, &(struct uffdio_range){.start = (uintptr_t)heap, .len = page}) == 0);
+        heap = saved_heap;
+        from = saved_from;
+        munmap(mixed, 3 * page);
+        close(fd);
+    }
     CHECK(bad_faults == 0);
     close(uffd);
     check_sparse_move();

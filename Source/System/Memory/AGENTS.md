@@ -66,6 +66,11 @@ State shared between them goes in `MemoryInternal.hpp`.
   PAN (`effective_page_prot`): write or execute implies read. Change host
   protection once per run of equal permissions, not per page; page flags and
   userfaultfd bits stay per page.
+- While tracking is on, MADV_DONTNEED marks every discarded private page MISSING, registered or not: registration only
+  clears the bit (`refresh_missing_locked`), it never sets it. The loop runs under the exclusive `mu_` over ART's pools,
+  so it skips file pages with one ordered walk of `file_pages_` (an entry per mapped file page: a lookup per page made
+  a 512 MiB discard take 10 ms with 1 GiB of files mapped) and leaves pages already missing alone. `test_userfaultfd`
+  covers a file page between discarded anonymous ones.
 - Android leaves guest page zero unmapped for implicit null checks. Linux
   profiles retain their separate zero-page behavior.
 - Allocation reuses freed holes while respecting live mappings and tracked
