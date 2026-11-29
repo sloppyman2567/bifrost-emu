@@ -2,6 +2,30 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Splitting FrostJIT.hpp for maintenance (2026-11-29)
+
+Asked for on maintainability grounds: 61 of the 102 JIT commits of the previous 30 days edited `Compiler/FrostJIT.hpp` (2,626 lines), and ten
+files outside `Source/FrostJIT` included it, so most JIT changes rebuilt syscall, thread, loader and C API code too. Three pure moves, one commit
+each: the emulator now reaches a JIT only through `Runtime/EmulatorBridge.hpp` (free functions forwarding to members, and `FrostJITPtr` with an
+out-of-line deleter so `JitSet` and `GuestThread::jit` can be destroyed without the class); Lean's 21 per-block pre-scan members moved to
+`Compiler/LeanPrescan.hpp`, a struct `FrostJIT` inherits privately so no use was renamed (`FrostJIT.hpp` -83 lines); and the named scans moved
+from `BlockCompiler.cpp` to `Compiler/LeanPrescan.cpp` byte for byte (`BlockCompiler.cpp` 2,068 -> 1,796 lines).
+
+CoreMark `0 0 0 200000`, `instructions:u`, three pinned runs per build, crc 0x4983 throughout: before 132,432,311,999-132,432,474,207; bridge
+132,432,217,197-132,432,320,677; pre-scan struct 132,431,741,479-132,431,868,524 (about 0.0004% lower, slightly outside run-to-run spread: the
+emulator's own code changes with the member layout); scans moved 132,431,735,056-132,431,959,387. After each step `make verify` (114
+differential fixtures, 18 threaded oracles) and the 62 `--filter jit` entries passed, and the headless emulator and library built; after the
+bridge, `test-capi` (57/57) and 24 of 25 fork/exec/thread entries passed (`test_fork_lock_contention` failed once and was set aside by the maintainer).
+
+Trap met on the way: the second step first ran out of memory (4 GB plus 17.9 GB of swap before the OOM kill). Its build folder had been built
+under an absolute and then a relative spelling of the same `BUILD_DIR`; the `.d` files name targets by spelling, so the header change rebuilt
+almost nothing and 19 JIT objects compiled against the old layout were linked with new ones. An empty folder built it correctly. Measure from a
+folder built with one spelling, and cap test runs with `MemorySwapMax=0` as well as `MemoryMax`.
+
+Left for later (roadmap): the register-passing and vector-cache state mix per-compile fields with per-JIT published tables (`reg_pass_`,
+`reg_stubs_`) that the staged-compile adopt and clone paths handle, so moving them needs that reasoning, not just a move; the fold-ahead, FP-load,
+lazy-load and scaled-add scans are still inline in `translate_block`. Not run: the full suite, `--no-jit`, games.
+
 ## Sign-extending loads into a pin, and CSEL's XZR register (2026-11-29)
 
 Two emitter defects from an outside review, checked against the code. `scan_pin_dests` folds `LOAD_MEM`, `SEXT`, `STORE_REG` into one load

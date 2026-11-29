@@ -140,6 +140,11 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
   Linux game crashes strangely, rule that out first.
 - A Linux program's signal handler sees a tagged address in full, where Linux on arm64 strips the top byte (Android apps already get it stripped).
 
+### JIT code layout
+
+- Move the register-passing and vector-cache state out of `FrostJIT.hpp` the way the pre-scan tables went, and pull the four pre-scans that
+  are still inline out of `translate_block`.
+
 ### Testing
 
 - Run the full tests on an AVX-512 machine, and more games on RDNA 4.

@@ -53,7 +53,8 @@ for example `FrostJIT/Compiler/FrostJIT.hpp` and `Bifrost/Emulator.hpp`.
 Read [the JIT guide](JIT.md) before changing the compiler or JIT-facing decoder.
 `Compiler/BlockAnalysis.cpp` predicts fallback boundaries, scans candidate
 inline leaves and decides whether a successor overwrites NZCV first; `BlockCompiler.cpp` orchestrates Lean translation, emission and
-publication, and `LeanPrescan.hpp` holds the per-op plan its pre-scans make for a block (fold requests, pin plan). `VerificationStores.cpp` collects store footprints for differential
+publication; `LeanPrescan.hpp` holds the per-op plan Lean makes for a block before compiling it (fold requests, pin plan) and
+`LeanPrescan.cpp` the scans that fill it. `VerificationStores.cpp` collects store footprints for differential
 replay (only under `BIFROST_JIT_VERIFY`). IR construction, scalar SSA and optimization are in `IR/Builder.*`,
 `IR/SSA/` and `IR/Passes/`; translation is in `IR/Translate/`. `IR/IR.hpp`
 declares `IROp` and `IRInst` and includes the typed parameter structs

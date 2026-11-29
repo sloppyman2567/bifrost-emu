@@ -1,6 +1,6 @@
 // LeanPrescan.hpp — the plan Lean's pre-scans make for one block before it compiles.
 //
-// The scans (FrostJIT members in Compiler/BlockCompiler.cpp) fill these per-op tables from the block's IR; the emitters
+// The scans (FrostJIT members in Compiler/LeanPrescan.cpp) fill these per-op tables from the block's IR; the emitters
 // read them while the block compiles. A table entry is a request; a `_done_` marker says what an emitter really did,
 // because another path may compile the op. Every table is empty outside Lean and is cleared after each block
 // (translate_block). FrostJIT inherits this struct privately, so the members keep their names everywhere.

@@ -1,4 +1,6 @@
 // FrostJIT.hpp — IR → x86-64 JIT for bifrost-emu.
+// Private to Source/FrostJIT: the rest of the emulator uses Runtime/EmulatorBridge.hpp. Lean's per-block
+// pre-scan tables are in LeanPrescan.hpp.
 //
 // ── Architecture ──────────────────────────────────────────────────────
 //

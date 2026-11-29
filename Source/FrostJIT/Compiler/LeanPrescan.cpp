@@ -1,0 +1,285 @@
+// LeanPrescan.cpp — Lean's pre-scans: the per-op plan in LeanPrescan.hpp, filled from a block's IR before it compiles.
+//
+// translate_block (BlockCompiler.cpp) runs these after optimize_ir and the use-scan, and its compile loop reads the
+// tables; the emitters that honour a request record what they did in its `_done_` marker. The fold-ahead, FP-load,
+// lazy-load and scaled-add scans are still inline in translate_block.
+#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "System/Core/DebugFlags.hpp"
+#include "FrostJIT/IR/IR.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+namespace arm64emu {
+// W-form fusion and sign-extending loads, for Lean blocks
+// alike: both are decided from op i and its only reader at i + 1, through the
+// last-use table of the unit being compiled, and need no materializer.
+void FrostJIT::scan_w32_and_sext_loads(const std::vector<IRInst>& insts) {
+    const size_t n = insts.size();
+    // W-form fusion: the translator follows each 32-bit ALU result with
+    // ZEXT 32. When that ZEXT is the result's only reader, the op can
+    // write the 32-bit x86 form instead (low 32 bits are identical for
+    // ADD/SUB/AND/OR/XOR/IMUL, and the 32-bit write clears bits 63:32).
+    zext32_fused_.assign(n, 0);
+    for (size_t i = 0; i + 1 < n; i++) {
+        const IRInst& op = insts[i];
+        switch (op.op) {
+            case IROp::ADD: case IROp::SUB: case IROp::AND:
+            case IROp::OR:  case IROp::XOR: case IROp::MUL: break;
+            // CMOV r32 clears bits 63:32 even when it does not move; the
+            // CSET form's movzx always does.
+            case IROp::CSEL: break;
+            // MOVSX r32 sign-extends into the low 32 bits only.
+            case IROp::SEXT:
+                if (op.sext_bits() != 8 && op.sext_bits() != 16) continue;
+                break;
+            default: continue;
+        }
+        if (!(op.dest > 32 && op.dest < 4096)) continue;
+        if (vreg_last_use_op_[op.dest] != static_cast<int>(i + 1)) continue;
+        const IRInst& nx = insts[i + 1];
+        if (nx.op == IROp::ZEXT && nx.src1 == op.dest && nx.zext_bits() == 32)
+            zext32_fused_[i] = 1;
+    }
+    // emit_load_mem's sign-extending forms: MOVSXD for 4 bytes (to 64 bits),
+    // MOVSX r32 for 1 and 2, which is the value only when the SEXT itself is
+    // the 32-bit fused form.
+    sext_load_.assign(n, 0);
+    sext_load_done_ = SIZE_MAX;
+    for (size_t i = 0; i + 1 < n; i++) {
+        const IRInst& op = insts[i];
+        const IRInst& nx = insts[i + 1];
+        if (op.op != IROp::LOAD_MEM || nx.op != IROp::SEXT || nx.src1 != op.dest) continue;
+        if (!(op.dest > 32 && op.dest < 4096)) continue;
+        if (vreg_last_use_op_[op.dest] != static_cast<int>(i + 1)) continue;
+        const int width = op.load_mem_params().width;
+        if (nx.sext_bits() != width * 8) continue;
+        if (width == 4 || ((width == 1 || width == 2) && zext32_fused_[i + 1]))
+            sext_load_[i] = 1;
+    }
+}
+// A loop-carried update of a pinned register, `add x0, x0, #1` and its kind: the ALU op reads the pin's LOAD_REG copy and the
+// result is copied back by STORE_REG. Marks the op so the compile loop emits it on the pin itself (see pin_inplace_). Only
+// the exact adjacent shape qualifies, so that no op can fault or exit between the pin's rewrite and the end of the guest
+// instruction: OP, an optional ZEXT 32 fused into it (zext32_fused_), then the STORE_REG to the same register. The
+// register's old value may be read by earlier ops (they use the LOAD_REG copy) but not after the OP, and no STORE_REG to
+// the register sits between the LOAD_REG and the OP.
+void FrostJIT::scan_pin_inplace(const std::vector<IRInst>& insts) {
+    pin_inplace_.clear();
+    pin_skip_.clear();
+    pin_result_.clear();
+    if (!keep_store_dest_ || pinned_host_regs_ == 0 || dbg().no_pin_inplace) return;
+    const size_t n = insts.size();
+    pin_inplace_.assign(n, 0);
+    pin_skip_.assign(n, 0);
+    pin_result_.assign(n, 0);
+    for (size_t i = 1; i + 1 < n; i++) {
+        const IRInst& op = insts[i];
+        switch (op.op) {
+            case IROp::ADD: case IROp::SUB: case IROp::AND:
+            case IROp::OR:  case IROp::XOR: case IROp::MUL: break;
+            default: continue;
+        }
+        const uint16_t t = op.src1, y = op.src2;
+        if (!(op.dest > 32 && op.dest < 4096 && t > 32 && t < 4096 && y > 32 && y < 4096) || t == y) continue;
+        // t is the LOAD_REG copy of a pinned register, read last by this op.
+        if (vreg_last_use_op_[t] != static_cast<int>(i)) continue;
+        size_t j = i;
+        while (j-- > 0 && insts[j].dest != t) {}
+        if (j >= i || insts[j].op != IROp::LOAD_REG || insts[j].is_fp_load() || insts[j].src1 > 30) continue;
+        const int a = insts[j].src1;
+        if (arch_pin_[a] < 0) continue;
+        bool rewritten = false;
+        for (size_t k = j + 1; k < i; k++)
+            if (insts[k].op == IROp::STORE_REG && !insts[k].is_fp_store() && insts[k].dest == a) rewritten = true;
+        if (rewritten) continue;
+        // The chain: [ZEXT 32 fused into the op], then STORE_REG a <- result.
+        size_t k = i + 1;
+        uint16_t result = op.dest;
+        if (insts[k].op == IROp::ZEXT) {
+            if (!zext32_fused_[i] || insts[k].src1 != op.dest) continue;
+            result = insts[k].dest;
+            if (!(result > 32 && result < 4096) || ++k >= n) continue;
+        }
+        const IRInst& st = insts[k];
+        if (st.op != IROp::STORE_REG || st.is_fp_store() || st.dest != a || st.src1 != result) continue;
+        // A copy of the new value is needed only for readers after the STORE_REG.
+        const bool later_reader = vreg_last_use_op_[result] > static_cast<int>(k);
+        // The LOAD_REG needs no copy when this op is its only reader.
+        bool only_reader = true;
+        for (uint16_t u : vreg_uses_[t]) if (u != i) only_reader = false;
+        pin_inplace_[i] = static_cast<uint8_t>(a + 1);
+        if (later_reader) pin_result_[i] = result;
+        if (only_reader) pin_skip_[j] = 1;
+        for (size_t m = i + 1; m <= k; m++) pin_skip_[m] = 1;
+        i = k;  // the chain's ops are consumed
+    }
+}
+// An op whose result goes into a pinned register next: the exact adjacent shape OP, the SEXT and ZEXT 32 fused into it
+// (sext_load_, zext32_fused_), STORE_REG a <- result. The OP is compiled with dest = a, so a load that faults leaves the pin
+// alone (x86 writes a load's destination only when it succeeds) and nothing sits between the write and the end of the guest
+// instruction. An op the in-place pass took already writes its pin.
+void FrostJIT::scan_pin_dests(const std::vector<IRInst>& insts) {
+    pin_dest_.clear();
+    if (pin_inplace_.empty()) return;  // no pins, or BIFROST_NO_PIN_INPLACE
+    const size_t n = insts.size();
+    pin_dest_.assign(n, 0);
+    for (size_t i = 0; i + 1 < n; i++) {
+        const IRInst& op = insts[i];
+        if (pin_inplace_[i] || pin_skip_[i] || !(op.dest > 32 && op.dest < 4096)) continue;
+        switch (op.op) {
+            case IROp::ADD: case IROp::SUB: case IROp::AND: case IROp::OR: case IROp::XOR: case IROp::MUL:
+            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+            case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
+            case IROp::UBFM: case IROp::SBFM: case IROp::ADDS: case IROp::SUBS:
+            case IROp::LOAD_MEM: break;
+            default: continue;
+        }
+        size_t k = i + 1;
+        uint16_t result = op.dest;
+        if (op.op == IROp::LOAD_MEM && sext_load_[i]) {
+            result = insts[k].dest;
+            if (++k >= n) continue;
+        }
+        if (insts[k].op == IROp::ZEXT && zext32_fused_[k - 1] && insts[k].src1 == result) {
+            result = insts[k].dest;
+            if (++k >= n) continue;
+        }
+        const IRInst& st = insts[k];
+        if (st.op != IROp::STORE_REG || st.is_fp_store() || st.dest > 30 || st.src1 != result) continue;
+        if (!(result > 32 && result < 4096) || arch_pin_[st.dest] < 0) continue;
+        pin_dest_[i] = static_cast<uint8_t>(st.dest + 1);
+        if (vreg_last_use_op_[result] > static_cast<int>(k)) pin_result_[i] = result;
+        for (size_t m = i + 1; m <= k; m++) pin_skip_[m] = 1;
+        i = k;
+    }
+}
+// Put the result of a pin_dest_ op in its pin, wherever the emitter left it.
+void FrostJIT::finish_pin_dest(int a) {
+    const int pin = arch_pin_[a], home = vreg_home_[a];
+    if (home != pin) {
+        if (home >= 0) {
+            emit_mov_reg(pin, home);
+            reg_vreg_[home] = -1;
+            dirty_host_regs_ &= ~(1u << home);
+        } else {
+            emit_load_arm(pin, a);  // the emitter committed it to cpu.regs[]
+        }
+        vreg_home_[a] = pin;
+        reg_vreg_[pin] = a;
+        if (a > max_vreg_) max_vreg_ = a;
+    }
+    vreg_dirty_[a] = true;
+    dirty_host_regs_ |= 1u << pin;
+    vreg_last_use_[a] = ++regalloc_lru_counter_;
+}
+// Whether `inst` takes vreg `v` as a plain operand that its emitter leaves where it is, so a pinned register can stand in for
+// it. Every emitter below reuses an operand's register only for a dead scratch vreg (> 32) or when dest == src1, and none moves
+// an operand to a fixed register; the count of a variable shift, which goes to RCX, is the exception and is left out.
+bool FrostJIT::pin_readable(const IRInst& inst, uint16_t v) {
+    if (inst.aux == v || inst.dest == v) return false;
+    switch (inst.op) {
+        case IROp::ADD: case IROp::SUB: case IROp::AND: case IROp::OR: case IROp::XOR: case IROp::MUL:
+        case IROp::ADDS: case IROp::SUBS: case IROp::TST:
+        case IROp::CSEL: case IROp::CCMP:
+        case IROp::STORE_MEM:
+            return true;
+        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
+        case IROp::UBFM: case IROp::SBFM:
+        case IROp::LOAD_MEM: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
+            return inst.src2 != v;
+        case IROp::STORE_REG:
+            return !inst.is_fp_store() && inst.src2 != v;
+        default:
+            return false;
+    }
+}
+// Readers of a pinned register take the pin instead of a LOAD_REG copy, and readers of a value an op wrote into the pin
+// (scan_pin_inplace, scan_pin_dests) take it instead of the copy made after the op (pin_alias_). All readers of the value must qualify: one that does not needs the
+// copy anyway. Order is by op index, so a write inside a BRCOND_SKIP region counts as a write.
+void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts) {
+    pin_alias_.clear();
+    if (pin_inplace_.empty()) return;  // no pins, or BIFROST_NO_PIN_INPLACE
+    const size_t n = insts.size();
+    pin_alias_.assign(4096, 0);
+    // Every read of `v` after op `from` is a plain operand, and register `a` keeps its value until the last of them.
+    const auto can_alias = [&](uint16_t v, int a, size_t from) {
+        size_t last = from;
+        for (uint16_t u : vreg_uses_[v]) {
+            if (u <= from) continue;
+            // An in-place update of `a` reads its old value as the pin; as its other operand `v` is a plain one.
+            const bool updates = pin_inplace_[u] && insts[u].src1 == v;
+            if (!updates && !pin_readable(insts[u], v)) return false;
+            last = std::max<size_t>(last, u);
+        }
+        for (size_t k = from + 1; k < last; k++)
+            if (pin_inplace_[k] == a + 1 || pin_dest_[k] == a + 1 ||
+                (insts[k].op == IROp::STORE_REG && !insts[k].is_fp_store() && insts[k].dest == a)) return false;
+        return true;
+    };
+    for (size_t i = 0; i < n; i++) {
+        const IRInst& inst = insts[i];
+        if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 <= 30 && arch_pin_[inst.src1] >= 0 && !pin_skip_[i]) {
+            if (!(inst.dest > 32 && inst.dest < 4096) || !can_alias(inst.dest, inst.src1, i)) continue;
+            pin_alias_[inst.dest] = static_cast<uint8_t>(inst.src1 + 1);
+            pin_skip_[i] = 1;
+        } else if (pin_result_[i]) {
+            const uint8_t written = pin_inplace_[i] ? pin_inplace_[i] : pin_dest_[i];
+            size_t end = i + 1;  // the ops folded into this one: extensions, the STORE_REG
+            while (insts[end].op != IROp::STORE_REG) end++;
+            if (!can_alias(pin_result_[i], written - 1, end)) continue;
+            pin_alias_[pin_result_[i]] = written;
+            pin_result_[i] = 0;
+        }
+    }
+}
+// A guarded scalar access whose address an earlier access of the same block already checked (the same base value
+// and offset, a width no smaller) needs no gate compare of its own: `ldr x3, [x19]; str x4, [x19]`. Only
+// straight-line scalar ops may sit between the two, and none may redefine the base: the check compares the address
+// the earlier access used. A branch, call, fallback or barrier ends the search, except a mid-block exit (its taken side
+// leaves the block, so the path that reaches the second access has passed the first), and a block with BRCOND_SKIP is not
+// scanned because a skip can land between the two. The gate is raised without a handshake, so an access already
+// past its check can run after it closes; skipping the second compare lengthens that window by the straight-line
+// ops between the accesses and nothing else.
+void FrostJIT::scan_covered_guards(const std::vector<IRInst>& insts) {
+    const size_t n = insts.size();
+    guard_cover_.assign(n, UINT32_MAX);
+    guard_checked_.assign(n, 0);
+    for (const IRInst& op : insts)
+        if (op.op == IROp::BRCOND_SKIP) return;
+    const auto straight_line = [](IROp op) {
+        switch (op) {
+            case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR:
+            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::NOT: case IROp::NEG:
+            case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:
+            case IROp::ADDS: case IROp::SUBS: case IROp::TST:
+                return true;
+            default:
+                return false;
+        }
+    };
+    for (size_t i = 1; i < n; i++) {
+        const IRInst& cur = insts[i];
+        const bool cur_load = cur.op == IROp::LOAD_MEM;
+        if (!cur_load && cur.op != IROp::STORE_MEM) continue;
+        const int base = cur.src1;
+        if (!(base > 32 && base < 4096)) continue;  // a scratch value: an architectural vreg can change under it
+        const MemParams mp = cur_load ? cur.load_mem_params() : cur.store_mem_params();
+        for (size_t j = i; j-- > 0;) {
+            const IRInst& prev = insts[j];
+            const bool prev_mem = prev.op == IROp::LOAD_MEM || prev.op == IROp::STORE_MEM;
+            if (prev.aux == 1 && (prev.op == IROp::BRCOND_ZERO || prev.op == IROp::BRCOND_BIT || prev.op == IROp::BRCOND)) continue;
+            if (!prev_mem && !straight_line(prev.op)) break;
+            // A load into the base moves the address under every later access; so does any other write to it.
+            if (prev.dest == base && prev.op != IROp::STORE_MEM) break;
+            if (!prev_mem) continue;
+            const MemParams pm = prev.op == IROp::LOAD_MEM ? prev.load_mem_params() : prev.store_mem_params();
+            if (prev.src1 == base && pm.offset == mp.offset && pm.width >= mp.width) {
+                guard_cover_[i] = static_cast<uint32_t>(j);
+                break;
+            }
+        }
+    }
+}
+} // namespace arm64emu
