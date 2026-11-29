@@ -19,7 +19,8 @@ rc.1 is close, but it isn't production grade:
 - Android is still experimental. Some media and system services are missing, and Google services come from microG.
 - It's mostly been tested on one AMD desktop. CI only covers Ubuntu 24.04 without a display, and the Steam Deck only in Desktop mode.
 - Long sessions need more testing.
-- The new JIT work in rc.1 (translating on several threads, and Carry) hasn't been measured in a game yet.
+- The new JIT work since beta.3 (translating on several threads, Carry and Lean first, fewer flag saves, and Linux programs without the memory check)
+  hasn't been measured in a game yet.
 
 ## Next release priorities
 
@@ -135,6 +136,9 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - Doom 3's frame pacing and save games.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
 - A program hangs at exit when one of its threads is in `pause()`.
+- Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
+  Linux game crashes strangely, rule that out first.
+- A Linux program's signal handler sees a tagged address in full, where Linux on arm64 strips the top byte (Android apps already get it stripped).
 
 ### Testing
 
