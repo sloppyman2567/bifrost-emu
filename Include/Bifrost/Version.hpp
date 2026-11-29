@@ -250,6 +250,9 @@ namespace arm64emu {
 //   targets that find a `make bootstrap` install; see CHANGELOG.md. The v2.0 goals in Docs/roadmap.md are still not complete.
 // 2.0.0-rc.1 (2026-11-25), a release candidate: several threads translate at once, Carry on by default, Tier-2 removed,
 //   windows that keep their shape and rotate inside; see CHANGELOG.md. What keeps it from being production grade is in Docs/roadmap.md.
-constexpr const char* VERSION  = "2.0.0-rc.1";
+// 2.0.0-rc.2 (2026-11-29), the second release candidate: faster float and loop code, Linux programs without the
+//   memory-bounds check, cheaper memory freeing in Android apps, and fixes for exit hangs, Vulkan crashes, memory use
+//   and games drawn in a corner; see CHANGELOG.md. What keeps it from being production grade is in Docs/roadmap.md.
+constexpr const char* VERSION  = "2.0.0-rc.2";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

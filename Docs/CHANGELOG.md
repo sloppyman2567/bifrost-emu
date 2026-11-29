@@ -8,29 +8,20 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
 
-## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
+## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 
-This is a release candidate. Most games tried so far play well, but it isn't production grade yet; see [what's missing](roadmap.md#whats-missing).
-CoreMark now runs at about half of native speed, 28% faster than beta.3 ([numbers](PERFORMANCE.md)). No game has been timed with these changes yet.
+This is the second release candidate. Translated code is faster again: CoreMark runs about 10% faster than rc.1 on the same machine, and
+Linux programs skip the memory-bounds check. Android apps free memory much more cheaply, and a program no longer hangs on exit while a
+thread waits ([numbers](PERFORMANCE.md)). No game has been timed against rc.1 yet; some fixes below were checked in one game only.
 
 Speed:
 
-- Several threads can translate code at the same time. Before, one did it and the others waited. With eight threads a translation test takes 0.39 s instead of
-  3.99 s. Short pauses while the JIT's tables grew are gone too. `BIFROST_JIT_COMPILERS=1` goes back to one at a time.
-- The same change makes the Android runtime's start-up about 10% cheaper in CPU cycles. Carry (below) makes it heavier, and nobody has compared the two together
-  with beta.3 yet.
-- Carry is on by default. It lets translated code run past a branch, and into the next block, without putting registers back in memory. CoreMark uses about
-  10% fewer CPU cycles. Translating takes longer with it, so big Android apps use more CPU and memory while they start. You can turn it off for an app with
-  "JIT Carry" in its settings (`asgard config APP jit_carry off`), or everywhere with `BIFROST_CARRY=0`.
-- Tight loops and loops that search for something run with fewer instructions.
 - Freeing memory in Android apps is much cheaper. While the Android runtime frees memory, the emulator used to look up every page in the list of
   mapped files while other threads waited; with a gigabyte of files mapped, freeing 512 MB took about 10 ms and now takes
   under 1 ms. In Solar Smash these calls lined up with freezes of a few tenths of a second; the game hasn't been re-run with
   the fix yet.
 - A block now picks up a register at its start from the host register most of the blocks that jump to it agree on, instead of the first one seen, so fewer
   of those jumps load it again. CoreMark uses 0.06% fewer instructions; no game has been timed with it.
-- Code that reads and writes a lot of memory runs a bit faster, most of all in Android apps.
-- `fmax(x, 0)` and `fmin` no longer fall back to the slow interpreter when the result is zero.
 - Float math runs faster. Code that does only scalar float math now keeps its registers the way vector code does, and each
   operation no longer waits for the one before it. Game-style test loops take 8% to 25% fewer cycles; no game has been timed yet.
 - More loops stay in one piece. A loop that another piece of code had already cut in two, or one that leaves early on a float
@@ -43,7 +34,6 @@ Speed:
 - New code gets the quick translation first, and only code that runs 2,048 times gets Carry's slower one. The Android runtime's start-up
   takes about 2% fewer cycles and 8% less translation time, and CoreMark runs about as fast as before. `BIFROST_CARRY_AFTER=0` gives every
   block Carry at once, as before.
-- NEON narrowing instructions are cheaper, and code with `ldar`, `stlr`, `ldxr` or `stxr` reloads fewer registers.
 - NEON `ld1` and `st1` that copy one lane of a register run inside the translated block now, instead of calling a helper and
   ending the block. A loop made only of those two instructions takes about a thirteenth of the host instructions it did.
 - That makes the emulator's own lock behind `ldxr`/`stxr`/`stlr` spin more in a busy scene, 0.3% of host instructions before
@@ -66,23 +56,14 @@ Speed:
 
 Windows and games:
 
-- A game you close maximised opens maximised next time. The first start after this update still opens small, so maximise it and close it once. This was
-  confirmed in Hungry Shark World only.
-- Geometry Dash Lite and Family Island keep the shape they opened at and scale when you resize the window.
-- A game that rotates now turns inside its window instead of resizing it off the screen. `asgard config APP rotation reshape` brings the old behaviour back.
-- SpongeBob: Krusty Cook-Off gets past the age question with an adult age.
 - Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) and Solar Smash (2.7.5)
   are playable at about 30 and 60 FPS; Solar Smash's frame times are erratic, and maximising it while pressing Play can freeze it.
   20 of 23 games are playable ([list](COMPATIBILITY.md)).
-- The stats overlay has a new look, modelled on MangoHud.
 
 Fixed:
 
 - Games that draw at a lower resolution than their window, such as Goat Simulator Free (Unreal Engine), showed their
   picture in the bottom-left corner. They now fill the window, and taps land where you aim.
-- Maximising a window, or moving it to another display, could be ignored on Wayland.
-- A game's Google sign-in window overwrote the size saved for the game.
-- A loop left through `cbz`, `cbnz`, `tbz` or `tbnz` could pass on wrong condition flags.
 - `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.
 - A program no longer hangs when it exits while another of its threads waits in `pause()`, `poll()` or `select()`.
 - `ldrsb`, `ldrsh` and `ldrsw` in a loop could lose the sign of the value they loaded when the JIT ran without fault recovery
@@ -90,10 +71,48 @@ Fixed:
 - A Vulkan game that starts at version 1.1 and turns on an extension for a newer feature had those calls refused. Animal
   Revolt Battle Simulator could not create any render pass and stayed on a black screen. The calls now go to the
   extension, the way a phone's driver handles them.
+- Animal Revolt Battle Simulator could take the emulator down when it came back from a paused window: it began drawing
+  without a render pass, and the graphics driver crashed on that. The emulator now refuses that call with a warning
+  and skips the frame's drawing instead.
 - Sparse host tables no longer take transparent huge pages when the system is set to `always`. The JIT's fault-recovery table
   could keep hundreds of megabytes, sometimes gigabytes, resident for a few thousand used chunks. In the two games measured,
   peak memory fell by 2.5 to 4.5 GB. If you changed the system to `madvise` as a workaround, you can set it back. On a host
   that runs `always`, this is worth taking even if you only play one game.
+
+## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
+
+This is a release candidate. Most games tried so far play well, but it isn't production grade yet; see [what's missing](roadmap.md#whats-missing).
+CoreMark now runs at about half of native speed, 28% faster than beta.3 ([numbers](PERFORMANCE.md)). No game has been timed with these changes yet.
+
+Speed:
+
+- Several threads can translate code at the same time. Before, one did it and the others waited. With eight threads a translation test takes 0.39 s instead of
+  3.99 s. Short pauses while the JIT's tables grew are gone too. `BIFROST_JIT_COMPILERS=1` goes back to one at a time.
+- The same change makes the Android runtime's start-up about 10% cheaper in CPU cycles. Carry (below) makes it heavier, and nobody has compared the two together
+  with beta.3 yet.
+- Carry is on by default. It lets translated code run past a branch, and into the next block, without putting registers back in memory. CoreMark uses about
+  10% fewer CPU cycles. Translating takes longer with it, so big Android apps use more CPU and memory while they start. You can turn it off for an app with
+  "JIT Carry" in its settings (`asgard config APP jit_carry off`), or everywhere with `BIFROST_CARRY=0`.
+- Tight loops and loops that search for something run with fewer instructions.
+- Code that reads and writes a lot of memory runs a bit faster, most of all in Android apps.
+- `fmax(x, 0)` and `fmin` no longer fall back to the slow interpreter when the result is zero.
+- NEON narrowing instructions are cheaper, and code with `ldar`, `stlr`, `ldxr` or `stxr` reloads fewer registers.
+
+Windows and games:
+
+- A game you close maximised opens maximised next time. The first start after this update still opens small, so maximise it and close it once. This was
+  confirmed in Hungry Shark World only.
+- Geometry Dash Lite and Family Island keep the shape they opened at and scale when you resize the window.
+- A game that rotates now turns inside its window instead of resizing it off the screen. `asgard config APP rotation reshape` brings the old behaviour back.
+- SpongeBob: Krusty Cook-Off gets past the age question with an adult age.
+- Melon Sandbox is playable (slow to load), and Hungry Shark World connects to Play Games. 18 of 21 games are playable ([list](COMPATIBILITY.md)).
+- The stats overlay has a new look, modelled on MangoHud.
+
+Fixed:
+
+- Maximising a window, or moving it to another display, could be ignored on Wayland.
+- A game's Google sign-in window overwrote the size saved for the game.
+- A loop left through `cbz`, `cbnz`, `tbz` or `tbnz` could pass on wrong condition flags.
 
 Other changes:
 

@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## rc.2 measurements (2026-11-29)
+
+The figures of [PERFORMANCE.md](../PERFORMANCE.md) for 2.0.0-rc.2. Both builds from `git archive` of their commits (HEAD 9895a413 before the version
+bump, and the `v2.0.0-rc.1` tag), full SDL/GL configuration, so no uncommitted work was in either. `Tests/Unit/coremark.elf 0 0 0 250000` (250,000 iterations
+so every run lasts over ten seconds; crc 0x5275 every time), pinned to core 5 with `perf stat -e instructions:u,cycles:u`, three rounds taking turns. The
+desktop was in use (two browsers and the compositor, load average about 5), so iterations per second carry that noise; instructions do not.
+
+| Round | rc.1 it/s | rc.2 it/s | rc.1 instructions | rc.2 instructions | rc.1 cycles | rc.2 cycles |
+|---|---|---|---|---|---|---|
+| 1 | 19,197 | 21,522 | 199.116 G | 165.472 G | 57.69 G | 51.16 G |
+| 2 | 19,821 | 21,768 | 199.116 G | 165.472 G | 55.85 G | 50.90 G |
+| 3 | 20,537 | 22,614 | 199.116 G | 165.472 G | 53.90 G | 48.99 G |
+
+Medians: 19,821 -> 21,768 it/s (+9.8%), instructions -16.9%, cycles -8.9%; rc.2 was ahead in every round. rc.1 itself measured 19,133 on 2026-11-25 with
+200,000 iterations, so the two days differ by about 3.6% for the same build.
+
+`bench_*` on rc.2, three runs per mode pinned to core 5, median of each program's own figure (wall time for `bench_mips`): fib 6.743 s and 0.056 s,
+memcpy 202 and 12,750 MiB/s, qsort 4.248 s and 0.063 s, matrix 12.0 and 1,285.9 MFLOPS, `bench_mips` 15.141 s and 0.176 s. Every run printed its
+VALID line. Not re-measured: CoreMark with several threads, translation time, native and QEMU.
+
 ## Splitting FrostJIT.hpp for maintenance (2026-11-29)
 
 Asked for on maintainability grounds: 61 of the 102 JIT commits of the previous 30 days edited `Compiler/FrostJIT.hpp` (2,626 lines), and ten

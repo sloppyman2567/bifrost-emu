@@ -4,22 +4,24 @@ How fast the JIT is on one PC. These numbers are for comparing builds on the sam
 
 ## CoreMark, one thread
 
-CoreMark (November 25, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
-seconds, pinned to one core. [How it was measured](archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
+CoreMark (November 29, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
+seconds, pinned to one core. The rc.2 and rc.1 rows were measured on November 29, taking turns, while the desktop was in use; the native, beta.3 and QEMU rows are
+from November 25. How it was measured: [rc.2](archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
 
 | Build | Median iterations/s |
 |---|---|
 | Native x86_64 (gcc 16.2.1, `-O2`) | 38,647 |
-| bifrost-emu 2.0.0-rc.1 (JIT) | 19,133 |
+| bifrost-emu 2.0.0-rc.2 (JIT) | 21,768 |
+| bifrost-emu 2.0.0-rc.1 (JIT) | 19,821 |
 | bifrost-emu 2.0.0-beta.3 (JIT, headless build) | 14,898 |
 | QEMU 11.1.3 user mode (TCG) | 7,648 |
 
-That's about half of native speed, 2.5 times QEMU, and 28% faster than beta.3. Runs differ by a few percent, and older versions of this page used a different build of
-CoreMark, so only compare numbers from the same table.
+That's a bit over half of native speed, 2.8 times QEMU, and about 10% faster than rc.1. Runs differ by a few percent, and older versions of this page used a
+different build of CoreMark, so only compare numbers from the same table.
 
 ## CoreMark, several threads
 
-Iterations per second for all threads together.
+Iterations per second for all threads together. These are rc.1's figures from November 25; rc.2 hasn't been measured with several threads yet.
 
 | Threads | Native | bifrost-emu | QEMU | bifrost-emu / native |
 |---|---|---|---|---|
@@ -49,15 +51,15 @@ and uses 10% fewer CPU cycles. Game loading times haven't been measured yet.
 
 ## Small programs
 
-Each benchmark with the interpreter and with the JIT, pinned to one core (median of three runs). The JIT times include translating.
+Each benchmark with the interpreter and with the JIT in rc.2, pinned to one core (median of three runs, November 29). The JIT times include translating.
 
 | Benchmark | Interpreter | JIT | Speedup |
 |---|---|---|---|
-| fib(35) | 6.81 s | 0.064 s | ~106x |
-| memcpy 256 MiB | 201 MiB/s | ~12,071 MiB/s | ~60x |
-| qsort 100K ints | 4.31 s | 0.071 s | ~61x |
-| matrix 256×256 | 13.2 MFLOPS | ~1,091 MFLOPS | ~83x |
-| bench_mips (800M instructions) | ~53 MIPS | ~4,450 MIPS | ~83x |
+| fib(35) | 6.74 s | 0.056 s | ~120x |
+| memcpy 256 MiB | 202 MiB/s | ~12,750 MiB/s | ~63x |
+| qsort 100K ints | 4.25 s | 0.063 s | ~67x |
+| matrix 256×256 | 12.0 MFLOPS | ~1,286 MFLOPS | ~107x |
+| bench_mips (800M instructions) | ~53 MIPS | ~4,545 MIPS | ~86x |
 
 You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT and PCLMULQDQ when the CPU
 has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](Apps/doom3.md).
