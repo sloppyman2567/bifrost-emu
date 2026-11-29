@@ -173,12 +173,12 @@ def performance():
 
 def screenshots(output, url):
     """The screenshots of Docs/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
-    one (a gameplay loop) is copied as it is."""
+    one (a gameplay loop) is copied as it is. Also the home page's figure for the first gameplay loop ("" without one)."""
     try:
         from PIL import Image
     except ImportError:
         raise SystemExit("build-site.py needs Pillow (python3 -m pip install pillow)")
-    shots = []
+    shots, hero = [], ""
     images = output / "images"
     images.mkdir(parents=True, exist_ok=True)
     for src, alt, caption in re.findall(r'<img src="([^"]+)" alt="([^"]+)"[^>]*><br><sub>([^<]+)</sub>',
@@ -197,12 +197,15 @@ def screenshots(output, url):
                 image.save(images / f"{stem}.webp", quality=80, method=6)
                 width, height = image.size
         figure = '<figure class="wide">' if animated else "<figure>"
+        if animated and not hero:  # shown at the top of the home page, so not lazy
+            hero = (f'  <figure class="wide hero-shot"><img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
+                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"></figure>')
         shots.append(f'    {figure}<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
                      f'height="{height}" loading="lazy" decoding="async"><figcaption>{html.escape(caption)}'
                      f"</figcaption></figure>")
     if not shots:
         raise SystemExit("Docs/SCREENSHOTS.md has no screenshots")
-    return "\n".join(shots)
+    return "\n".join(shots), hero
 
 
 def main():
@@ -216,7 +219,7 @@ def main():
         shutil.rmtree(args.output)
     args.output.mkdir(parents=True)
     summary, summary_html, rows, playable = games(compat)
-    shots = screenshots(args.output, url)
+    shots, gameplay = screenshots(args.output, url)
     # The project icon (tab icon and header mark) and the social preview card (link previews).
     branding = ROOT / "Assets/Branding"
     shutil.copyfile(branding / "bifrost-emu-icon.svg", args.output / "icon.svg")
@@ -264,7 +267,7 @@ def main():
     names = "\n".join(f"    <li>{html.escape(name)}</li>" for name in playable)
     render("home.html", "Run Android Games and ARM64 Apps on Linux | bifrost-emu", "", DESCRIPTION, json_ld,
            version=html.escape(version), games=summary.group(1), playable=summary.group(3), summary=summary_html,
-           playable_names=names)
+           playable_names=names, gameplay=gameplay)
     install_description = ("Install bifrost-emu on Linux: one command builds the emulator and Android runtime, plus Debian, "
                            "Ubuntu and Bazzite steps to run Android APKs and ARM64 apps.")
     render("install.html", "Install bifrost-emu: Android APK Emulator for Linux", "install/", install_description,
