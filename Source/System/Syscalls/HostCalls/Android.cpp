@@ -251,15 +251,20 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 else if (cpu.regs[2] > 2) { ret_host(-EINVAL); return 0; }
                 ret_host(handle);
             }
-            else if (cpu.regs[0] == 18) { // Managed SurfaceView's position and pixel size.
+            else if (cpu.regs[0] == 18 || cpu.regs[0] == 28) {
+                // Managed SurfaceView's position and pixel size (18), plus the buffer's own size when the app fixed it
+                // with SurfaceHolder.setFixedSize (28): the buffer is scaled to the frame.
                 try {
-                    int64_t record[5]; emu.mem().read(cpu.regs[1], record, sizeof(record));
+                    int64_t record[7]; const bool scaled = cpu.regs[0] == 28;
+                    emu.mem().read(cpu.regs[1], record, (scaled ? 7 : 5) * sizeof(int64_t));
+                    if (!scaled) { record[5] = record[3]; record[6] = record[4]; }
                     if (record[1] < -65536 || record[1] > 65536 || record[2] < -65536 || record[2] > 65536 ||
-                            record[3] <= 0 || record[3] > 16384 || record[4] <= 0 || record[4] > 16384) {
+                            record[3] <= 0 || record[3] > 16384 || record[4] <= 0 || record[4] > 16384 ||
+                            record[5] <= 0 || record[5] > 16384 || record[6] <= 0 || record[6] > 16384) {
                         ret_host(-EINVAL); return 0;
                     }
                     ret_host(manager.surface_geometry(manager.surface_handle(record[0]),
-                             record[1], record[2], record[3], record[4]));
+                             record[1], record[2], record[3], record[4], record[5], record[6]));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 19) { // Managed window order: surface x1 directly below surface x2.

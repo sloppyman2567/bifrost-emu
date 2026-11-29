@@ -6,6 +6,9 @@
 // surface is created when that becomes true, reported again when its size or
 // format changes, and destroyed when it becomes false or its window goes.
 // Callbacks run in SurfaceView's order: surfaceCreated, then surfaceChanged.
+// A size the app fixed with SurfaceHolder.setFixedSize is the buffer's size, reported to surfaceChanged and in
+// mSurfaceFrame; the host scales that buffer to the view's frame, as SurfaceView.updateSurface does with its
+// SurfaceControl matrix (a game that renders at a lower resolution fills its view, not a corner of it).
 // A window whose ViewRootImpl took its surface (Window.takeSurface: NativeActivity) gets one the same way, sized to the
 // window, with ViewRootImpl's callbacks: surfaceCreated, surfaceChanged with the window's format, then
 // surfaceRedrawNeeded (updateTaken).
@@ -54,6 +57,7 @@ final class FrameworkSurfaces {
         final long window;
         ImageReader reader;
         int width, height, format;  // guarded by FrameworkSurfaces
+        int bufferWidth, bufferHeight;  // the buffer's size: the view's, or the holder's fixed size
         int x = Integer.MIN_VALUE, y = Integer.MIN_VALUE;
         // The part of the view that shows, in view pixels (getGlobalVisibleRect: clipped by every ancestor and the
         // window); empty when scrolled out. Frames convert and present only this part.
@@ -71,6 +75,8 @@ final class FrameworkSurfaces {
 
     private static final Field CALLBACKS = field("mCallbacks");
     private static final Field REQUESTED_FORMAT = field("mRequestedFormat");
+    private static final Field REQUESTED_WIDTH = field("mRequestedWidth");  // SurfaceHolder.setFixedSize, -1 when unset
+    private static final Field REQUESTED_HEIGHT = field("mRequestedHeight");
     private static final Field SURFACE_FRAME = field("mSurfaceFrame");
     private static final Field DRAW_FINISHED = field("mDrawFinished");
     private static final Method DRAW_FINISHED_METHOD = method("performDrawFinished");
@@ -91,6 +97,9 @@ final class FrameworkSurfaces {
     private static native int presentPlanes(long window, int x, int y, int width, int height, int layerWidth, int layerHeight,
             int left, int top, int cropLeft, int cropTop, int cropWidth, int cropHeight, long[] planes, int matrix, int fullRange);
     private static native int geometry(long window, int x, int y, int width, int height);
+    // The frame at (x, y) of width x height window pixels shows a bufferWidth x bufferHeight buffer scaled to it (op 28).
+    private static native int scaledGeometry(long window, int x, int y, int width, int height, int bufferWidth,
+            int bufferHeight);
 
     FrameworkSurfaces(Host host) {
         this.host = host;
@@ -219,18 +228,23 @@ final class FrameworkSurfaces {
             HAVE_FRAME.setBoolean(view, false);
             int format = REQUESTED_FORMAT.getInt(view);
             int width = view.getWidth(), height = view.getHeight();
+            int requestedWidth = REQUESTED_WIDTH.getInt(view), requestedHeight = REQUESTED_HEIGHT.getInt(view);
+            int bufferWidth = requestedWidth > 0 ? requestedWidth : width;
+            int bufferHeight = requestedHeight > 0 ? requestedHeight : height;
             int[] location = new int[2]; view.getLocationInWindow(location);
             int[] clip = visibleClip(view, location, width, height);
             Entry entry;
             boolean changed;
             synchronized (this) {
                 entry = entries.get(view);
-                changed = entry == null || entry.width != width || entry.height != height || entry.format != format;
-                if (!changed && entry.x == location[0] && entry.y == location[1] && entry.clipLeft == clip[0]
+                changed = entry == null || entry.bufferWidth != bufferWidth || entry.bufferHeight != bufferHeight
+                        || entry.format != format;
+                boolean moved = entry == null || entry.width != width || entry.height != height;
+                if (!changed && !moved && entry.x == location[0] && entry.y == location[1] && entry.clipLeft == clip[0]
                         && entry.clipTop == clip[1] && entry.clipRight == clip[2] && entry.clipBottom == clip[3])
                     continue;
             }
-            ((android.graphics.Rect) SURFACE_FRAME.get(view)).set(0, 0, width, height);
+            ((android.graphics.Rect) SURFACE_FRAME.get(view)).set(0, 0, bufferWidth, bufferHeight);
             boolean created = entry == null;
             if (created) {
                 // Keep the pinned framework's real BufferQueue, GraphicBuffer
@@ -239,7 +253,7 @@ final class FrameworkSurfaces {
                 // The queue's reader takes any format (see newReader): the
                 // producer is not known before it connects, and a reader
                 // configured for one format throws on another.
-                ImageReader reader = newReader(width, height);
+                ImageReader reader = newReader(bufferWidth, bufferHeight);
                 Surface target = view.getHolder().getSurface();
                 long window;
                 try {
@@ -264,22 +278,28 @@ final class FrameworkSurfaces {
             synchronized (this) {
                 entry.width = width;
                 entry.height = height;
+                entry.bufferWidth = bufferWidth;
+                entry.bufferHeight = bufferHeight;
                 entry.format = format;
                 entry.x = location[0]; entry.y = location[1];
                 entry.clipLeft = clip[0]; entry.clipTop = clip[1]; entry.clipRight = clip[2]; entry.clipBottom = clip[3];
-                int positioned = entry.cpu ? placeVisible(entry) : geometry(entry.window, entry.x, entry.y, width, height);
+                int positioned = entry.cpu ? placeVisible(entry)
+                        : bufferWidth == width && bufferHeight == height
+                        ? geometry(entry.window, entry.x, entry.y, width, height)
+                        : scaledGeometry(entry.window, entry.x, entry.y, width, height, bufferWidth, bufferHeight);
                 if (positioned != 0) throw new IllegalStateException("Surface geometry: " + positioned);
             }
             SurfaceHolder holder = view.getHolder();
             for (SurfaceHolder.Callback callback : callbacks(view)) {
                 if (created) callback.surfaceCreated(holder);
-                if (changed) callback.surfaceChanged(holder, format, width, height);
+                if (changed) callback.surfaceChanged(holder, format, bufferWidth, bufferHeight);
             }
             // The first frame is drawn: the window now punches the
             // SurfaceView's hole (SurfaceView.performDrawFinished).
             if (created && !DRAW_FINISHED.getBoolean(view)) DRAW_FINISHED_METHOD.invoke(view);
             System.out.println("APP_SURFACE " + view.getClass().getName() + " " + width + "x" + height
                     + " at " + location[0] + "," + location[1] + " format=" + format
+                    + (bufferWidth == width && bufferHeight == height ? "" : " buffer=" + bufferWidth + "x" + bufferHeight)
                     + (clip[0] == 0 && clip[1] == 0 && clip[2] == width && clip[3] == height
                             ? "" : " clip=" + clip[0] + "," + clip[1] + "," + clip[2] + "," + clip[3]));
         }

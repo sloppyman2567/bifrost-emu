@@ -999,9 +999,12 @@ decoded on the host; there are no Java or JNI codec substitutes.
   Not run with a real Vulkan game or in YouTube itself.
   Binding seeds the host surface with the BufferQueue's creation dimensions;
   subsequent SurfaceView geometry controls its size. For an aliased native
-  window, `ANativeWindow_getWidth/Height` report that host surface size,
-  matching EGL after a resize instead of the ImageReader's fixed creation
-  size. The user confirmed clean game-window resizing on 2026-10-14;
+  window, `ANativeWindow_getWidth/Height` report the holder's size (the view's,
+  or `setFixedSize`'s), as the queue's default size does on Android, instead of
+  the ImageReader's fixed creation size. The buffer EGL draws into is that size,
+  or the app's `ANativeWindow_setBuffersGeometry` size, stretched to the view's
+  frame (2026-11-29; Goat Simulator Free renders below its view's resolution
+  that way). The user confirmed clean game-window resizing on 2026-10-14;
   automated backend checks cover dimension seeding, validation and geometry
   updates. Full recreation and callback sequences remain unverified.
   `FrameworkSurfaces` owns each SurfaceView's lifecycle: it detaches
@@ -2686,7 +2689,8 @@ startup value, since a density change would need an Activity configuration
 change, which is not implemented. Loadable window plugins keep 160 dpi.
 `BIFROST_ANDROID_LOGICAL_PIXELS=1` is an A/B control that opens the window at
 its desktop size and 160 dpi (compositor-upscaled), as before this change.
-Zero `ANativeWindow_setBuffersGeometry` restores the window's own pixel size.
+An app's `ANativeWindow_setBuffersGeometry` never resizes the window: on a SurfaceView it sizes the buffer stretched to
+the view, on the window itself it is only recorded, and zero restores the default size.
 
 Max bounds (2026-10-13): `windowConfiguration` max bounds are the pixel size
 of the host display holding the window (private op 12, `displaySize`: SDL3
@@ -3596,10 +3600,9 @@ Window close and Activity.finish drive pause, SurfaceView destruction, stop,
 queued preference writes, destroy and removal of the Activity window.
 This is a bounded launcher, not a complete Android system_server or
 WindowManager implementation. Views draw in software only; SurfaceView
-surfaces are full-window host layers below every View window, so their
-position, size within the window, clipping, `setZOrderOnTop` and
-`setFixedSize` buffer sizes are not composited (surfaces report the View's
-size). The UI loop still polls the host every 4 ms rather than waking from
+surfaces are host layers below every View window, placed and clipped to their
+view, with `setFixedSize` and `setBuffersGeometry` buffers stretched to it;
+`setZOrderOnTop` is not composited. The UI loop still polls the host every 4 ms rather than waking from
 host events. Every service and every Activity transition are not implemented.
 Unsupported service calls remain explicit failures.
 

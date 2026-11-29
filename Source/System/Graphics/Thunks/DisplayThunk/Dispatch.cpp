@@ -532,11 +532,11 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 static_cast<int8_t>(cpu.regs[1]), n == "ANativeWindow_setFrameRate" ? 0 :
                 static_cast<int8_t>(cpu.regs[2])));
         } else if (n == "ANativeWindow_setBuffersGeometry") {
-            // (window, width, height, format); zero restores base settings.
-            cpu.regs[0] = static_cast<uint64_t>(mgr.set_buffers_geometry(
+            // (window, width, height, format): the buffers' size, scaled to the window; zero restores the default.
+            cpu.regs[0] = static_cast<uint64_t>(mgr.native_window_geometry(cpu.regs[0],
                 static_cast<int32_t>(cpu.regs[1]),
                 static_cast<int32_t>(cpu.regs[2]),
-                static_cast<int32_t>(cpu.regs[3]), cpu.regs[0]));
+                static_cast<int32_t>(cpu.regs[3])));
         } else {
             cpu.regs[0] = 0;
         }

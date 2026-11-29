@@ -78,6 +78,8 @@ Windows and games:
 
 Fixed:
 
+- Games that draw at a lower resolution than their window, such as Goat Simulator Free (Unreal Engine), showed their
+  picture in the bottom-left corner. They now fill the window, and taps land where you aim.
 - Maximising a window, or moving it to another display, could be ignored on Wayland.
 - A game's Google sign-in window overwrote the size saved for the game.
 - A loop left through `cbz`, `cbnz`, `tbz` or `tbnz` could pass on wrong condition flags.

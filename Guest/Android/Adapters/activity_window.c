@@ -397,6 +397,14 @@ JNIEXPORT jint JNICALL Java_FrameworkSurfaces_geometry(JNIEnv *env, jclass type,
     int64_t record[] = {window, x, y, width, height};
     return bifrost_window(18, (long)record, 0);
 }
+// SurfaceHolder.setFixedSize: a bufferWidth x bufferHeight buffer scaled to the frame (op 28). Op 18 stays for a buffer
+// of the frame's size, so a host without op 28 only misses the scaling.
+JNIEXPORT jint JNICALL Java_FrameworkSurfaces_scaledGeometry(JNIEnv *env, jclass type, jlong window,
+        jint x, jint y, jint width, jint height, jint bufferWidth, jint bufferHeight) {
+    (void)env; (void)type;
+    int64_t record[] = {window, x, y, width, height, bufferWidth, bufferHeight};
+    return bifrost_window(28, (long)record, 0);
+}
 
 // Window order: host surface `window` directly below `sibling` (op 19).
 JNIEXPORT jint JNICALL Java_FrameworkSurfaces_placeBelow(JNIEnv *env, jclass type, jlong window, jlong sibling) {

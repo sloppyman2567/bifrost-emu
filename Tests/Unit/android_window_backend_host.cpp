@@ -9,6 +9,7 @@ struct State {
   std::string title = "Bifrost Android";
   bool opened = false;
   int width = 0, height = 0;
+  int frame_w = 0, frame_h = 0;  // the last surface_geometry frame (its buffer is width x height)
   bool host_resize = false;
   bool fail_open = false, fail_resize = false;
   uint64_t binding = 0x123;
@@ -58,8 +59,9 @@ public:
     state_->host_resize = host;
     return 0;
   }
-  int surface_geometry(int32_t, int32_t, int32_t w, int32_t h) override {
-    return resize(w, h, false);
+  int surface_geometry(int32_t, int32_t, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h) override {
+    state_->frame_w = w; state_->frame_h = h;
+    return resize(buffer_w, buffer_h, false);
   }
   std::unique_ptr<frost::AndroidWindowBackend> create_surface(int32_t w, int32_t h) override {
     auto child = std::make_shared<State>();
@@ -154,8 +156,36 @@ int main() {
   CHECK(manager.width(primary) == 320 && manager.height(primary) == 240);
   CHECK(manager.bind_native_window(0x7200010000, primary, 64, 64) == 0);
   CHECK(manager.width(primary) == 64 && manager.height(primary) == 64);
-  CHECK(manager.surface_geometry(primary, 0, 0, 320, 240) == 0);
+  CHECK(manager.surface_geometry(primary, 0, 0, 320, 240, 320, 240) == 0);
   CHECK(manager.width(primary) == 320 && manager.height(primary) == 240);
+  // SurfaceHolder.setFixedSize: the buffer (and ANativeWindow_getWidth) is 160x120, scaled to the 320x240 frame.
+  CHECK(manager.surface_geometry(primary, 0, 0, 320, 240, 160, 120) == 0);
+  CHECK(manager.width(primary) == 160 && manager.height(primary) == 120);
+  CHECK(state->children[0]->width == 160 && state->children[0]->frame_w == 320 && state->children[0]->frame_h == 240);
+  CHECK(manager.surface_geometry(primary, 0, 0, 320, 240, 320, 240) == 0);
+  // ANativeWindow_setBuffersGeometry on a SurfaceView with a frame (Unreal's lower render resolution): only the EGL
+  // buffer changes, in any format. The frame stays, later frame updates keep the buffer, zero goes back to the holder's
+  // size, and ANativeWindow_getWidth keeps reporting the holder's size throughout (Unreal maps touches through it).
+  CHECK(manager.native_window_geometry(primary, 200, 150, 4) == 0);
+  CHECK(manager.width(primary) == 320 && manager.height(primary) == 240 && manager.format(primary) == 4);
+  CHECK(state->children[0]->width == 200 && state->children[0]->height == 150);
+  CHECK(state->children[0]->frame_w == 320 && state->children[0]->frame_h == 240);
+  CHECK(manager.surface_geometry(primary, 0, 0, 640, 480, 640, 480) == 0);
+  CHECK(manager.width(primary) == 640 && state->children[0]->width == 200 && state->children[0]->frame_w == 640);
+  CHECK(manager.native_window_geometry(primary, 0, 0, 0) == 0);
+  CHECK(manager.width(primary) == 640 && state->children[0]->width == 640);
+  CHECK(manager.native_window_geometry(primary, 16385, 64, 0) == -EINVAL);
+  CHECK(manager.native_window_geometry(primary, 64, 0, 0) == -EINVAL);
+  // The window itself: its desktop window keeps its size and so does ANativeWindow_getWidth.
+  state->host_resize = false;
+  const int32_t window_w = state->width;
+  CHECK(manager.native_window_geometry(0, 100, 50, 2) == 0);
+  CHECK(state->width == window_w && !state->host_resize && manager.width() == 320 && manager.format() == 2);
+  CHECK(manager.native_window_geometry(0, 0, 0, 1) == 0);
+  // ValidateFrameRate: DEFAULT, FIXED_SOURCE and GTE (2) are an app's choices; others fail.
+  CHECK(manager.set_frame_rate(primary, 60.0f, 2, 0) == 0);
+  CHECK(manager.set_frame_rate(primary, 60.0f, 3, 0) == -EINVAL);
+  CHECK(manager.surface_geometry(primary, 0, 0, 320, 240, 320, 240) == 0);
   auto layer = manager.from_surface(200);
   CHECK(layer != 0 && layer != primary);
   CHECK(!manager.surface_opaque(primary) && !manager.surface_opaque(layer));

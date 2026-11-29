@@ -197,6 +197,8 @@ uint64_t AndroidSurfaceManager::from_surface(uint64_t identity) {
     if (identity || surface_handle_) {
         surface.backend = window_backend_->create_surface(width_, height_);
         if (!surface.backend) return 0;
+        // A layer starts at the window's corner at its size (create_surface); SurfaceView geometry moves it later.
+        surface.frame_w = surface.holder_w = width_; surface.frame_h = surface.holder_h = height_;
     }
     uint64_t handle = kHandleBase + ++next_surface_;
     surfaces_.emplace(handle, std::move(surface));
@@ -211,7 +213,10 @@ int AndroidSurfaceManager::bind_native_window(uint64_t guest_window, uint64_t ha
     if (!guest_window || is_shim(guest_window) || found == surfaces_.end()) return -EINVAL;
     if (width < 0 || height < 0 || width > 16384 || height > 16384 || (width == 0) != (height == 0))
         return -EINVAL;
-    if (width) { found->second.width = width; found->second.height = height; }
+    if (width) {
+        found->second.width = found->second.holder_w = width;
+        found->second.height = found->second.holder_h = height;
+    }
     native_windows_[guest_window] = handle;
     return 0;
 }
@@ -231,12 +236,26 @@ int AndroidSurfaceManager::present_pixels(uint64_t handle, int32_t x, int32_t y,
     if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface");
     return result;
 }
-int AndroidSurfaceManager::surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h) {
+int AndroidSurfaceManager::surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
+                                            int32_t buffer_w, int32_t buffer_h) {
     std::lock_guard<std::mutex> lock(surface_mu_);
     auto found = surfaces_.find(handle);
     if (found == surfaces_.end() || !found->second.backend) return -ENODEV;
-    int result = found->second.backend->surface_geometry(x, y, w, h);
-    if (!result) { found->second.width = w; found->second.height = h; }
+    Surface& surface = found->second;
+    surface.frame_x = x; surface.frame_y = y; surface.frame_w = w; surface.frame_h = h;
+    surface.holder_w = buffer_w; surface.holder_h = buffer_h;
+    return apply_frame_locked(surface);
+}
+// The surface's frame with the buffer in use: the native window's size if the app set one, else the holder's.
+int AndroidSurfaceManager::apply_frame_locked(Surface& surface) {
+    const int32_t buffer_w = surface.user_w ? surface.user_w : surface.holder_w;
+    const int32_t buffer_h = surface.user_h ? surface.user_h : surface.holder_h;
+    int result = surface.backend->surface_geometry(surface.frame_x, surface.frame_y, surface.frame_w, surface.frame_h,
+                                                   buffer_w, buffer_h);
+    // ANativeWindow_getWidth/getHeight report the queue's default size, the holder's (NATIVE_WINDOW_WIDTH falls through
+    // Surface::query to BufferQueueProducer: mDefaultWidth); the app's own size reaches only the buffers EGL draws into,
+    // and an engine that divides by the window's size to map touches must still get the view's.
+    if (!result) { surface.width = surface.holder_w; surface.height = surface.holder_h; }
     return result;
 }
 
@@ -367,11 +386,33 @@ int32_t AndroidSurfaceManager::set_buffers_geometry(int32_t w, int32_t h,
     return 0;
 }
 
+int32_t AndroidSurfaceManager::native_window_geometry(uint64_t handle, int32_t w, int32_t h, int32_t fmt) {
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    if (w < 0 || h < 0 || w > 16384 || h > 16384 || fmt < 0 || (w == 0) != (h == 0)) return -EINVAL;
+    if (!handle || handle == surface_handle_) {
+        // The window itself: Android never resizes a window for its buffers. The host EGL buffer stays the window's
+        // size (stretching it would need a viewport on SDL's own surface); only the bootstrap launcher draws here.
+        if (fmt) format_ = fmt;
+        return 0;
+    }
+    auto it = surfaces_.find(handle);
+    if (it == surfaces_.end() || !it->second.backend) return -EINVAL;
+    // The buffer only, shown scaled to the surface's frame (an engine that renders below the view's resolution);
+    // zero goes back to the holder's size.
+    const int32_t old_w = it->second.user_w, old_h = it->second.user_h;
+    it->second.user_w = w; it->second.user_h = h;
+    int error = apply_frame_locked(it->second);
+    if (error) { it->second.user_w = old_w; it->second.user_h = old_h; return error; }
+    if (fmt) it->second.format = fmt;
+    return 0;
+}
+
 int32_t AndroidSurfaceManager::set_frame_rate(uint64_t handle, float rate,
                                              int8_t compatibility, int8_t strategy) {
     std::lock_guard<std::mutex> lock(surface_mu_);
+    // ValidateFrameRate (libgui FrameRateUtils.cpp) for an unprivileged caller: DEFAULT, FIXED_SOURCE or GTE.
     if (!surfaces_.count(handle) || !std::isfinite(rate) || rate < 0 ||
-            (compatibility != 0 && compatibility != 1) || (strategy != 0 && strategy != 1))
+            (compatibility < 0 || compatibility > 2) || (strategy != 0 && strategy != 1))
         return -EINVAL;
     // Like Surface::setFrameRate when its destination is not SurfaceFlinger,
     // accept the hint without changing the host display's refresh rate.

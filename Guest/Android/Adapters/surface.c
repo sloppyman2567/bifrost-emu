@@ -148,11 +148,19 @@ jobject ANativeWindow_toSurface(JNIEnv *env, void *window) {
     jobject (*call)(JNIEnv *, void *) = bifrost_platform_symbol("ANativeWindow_toSurface");
     return call(env, window);
 }
+// On a framework Surface with a host surface (a SurfaceView) the size is also the host EGL buffer's, scaled to the view
+// as SurfaceFlinger scales it: Unreal renders below the view's resolution this way, and a view-sized host buffer left
+// its picture in the bottom-left corner. The format stays the BufferQueue's (host EGL picks its own).
 int ANativeWindow_setBuffersGeometry(void *window, int w, int h, int format) {
     extern int thunk_ANativeWindow_setBuffersGeometry(void *, int, int, int);
     if (shim(window)) return thunk_ANativeWindow_setBuffersGeometry(window,w,h,format);
     int (*call)(void *,int,int,int) = bifrost_platform_symbol("ANativeWindow_setBuffersGeometry");
-    return call(window,w,h,format);
+    int result = call(window,w,h,format);
+    if (result == 0) {
+        long host = window_call(17, (long)window, 0);
+        if (host > 0) thunk_ANativeWindow_setBuffersGeometry((void *)host, w, h, 0);
+    }
+    return result;
 }
 int ANativeWindow_setFrameRate(void *window, float rate, int compatibility) {
     extern int thunk_ANativeWindow_setFrameRate(void *,float,int);

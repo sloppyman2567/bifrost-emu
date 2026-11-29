@@ -141,7 +141,9 @@ public:
     int bind_native_window(uint64_t guest_window, uint64_t handle, int32_t width = 0, int32_t height = 0);
     uint64_t surface_handle(uint64_t guest_window) const;
     int present_pixels(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels);
-    int surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h);
+    // A surface's frame in window pixels and the size of the buffer scaled to it (SurfaceHolder.setFixedSize; the
+    // frame's size otherwise). width()/height() report that holder size.
+    int surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h);
     // Stack surface `handle` directly below surface `sibling` (window order).
     int surface_place_below(uint64_t handle, uint64_t sibling);
     static bool is_shim(uint64_t handle) {
@@ -162,9 +164,14 @@ public:
     int32_t width(uint64_t handle = 0) const;
     int32_t height(uint64_t handle = 0) const;
     int32_t format(uint64_t handle = 0) const;
-    // ANativeWindow_setBuffersGeometry: both dimensions must be zero or
-    // positive. Zero restores the adapter's base geometry/format.
+    // The launcher's window size (and a layer's, for tests): both dimensions must be
+    // zero or positive. Zero restores the adapter's base geometry/format.
     int32_t set_buffers_geometry(int32_t w, int32_t h, int32_t fmt, uint64_t handle = 0);
+    // The app's ANativeWindow_setBuffersGeometry on a host window (libnativewindow: buffer format and user dimensions,
+    // scaled to the window): any format, and only the buffers EGL draws into change size, stretched to the surface's
+    // frame. Nothing resizes the window and width()/height() keep the default size. Zero restores it. On the window
+    // itself only the format is kept: its EGL buffer stays the window's size.
+    int32_t native_window_geometry(uint64_t handle, int32_t w, int32_t h, int32_t fmt);
     // An advisory content-rate hint; this backend keeps its current display mode.
     int32_t set_frame_rate(uint64_t handle, float rate, int8_t compatibility, int8_t strategy);
 
@@ -461,9 +468,16 @@ public:
         uint64_t identity = 0;
         size_t refs = 1;
         int32_t width = kBaseWidth, height = kBaseHeight, format = kFormatRGBA8888;
+        // A managed SurfaceView's frame (surface_geometry; frame_w 0 until it has one), the buffer size its holder asks
+        // for, and the size the app set on its native window (ANativeWindow_setBuffersGeometry, 0 when unset), which
+        // wins for the buffers EGL draws into, as a Surface's user dimensions do. width/height (ANativeWindow_getWidth)
+        // stays the holder's size, the queue's default.
+        int32_t frame_x = 0, frame_y = 0, frame_w = 0, frame_h = 0;
+        int32_t holder_w = 0, holder_h = 0, user_w = 0, user_h = 0;
         bool opaque = false;
         std::unique_ptr<AndroidWindowBackend> backend;
     };
+    int apply_frame_locked(Surface& surface);
     mutable std::mutex surface_mu_;
     std::map<uint64_t, Surface> surfaces_;
     std::map<uint64_t, uint64_t> egl_surfaces_;

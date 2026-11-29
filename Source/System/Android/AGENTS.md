@@ -178,6 +178,14 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - A video SurfaceView layer is clipped to its view's visible rectangle (`FrameworkSurfaces.visibleClip`): convert and
   present only that part, show a transparent pixel when none shows, and keep host limits on the visible region, never on
   the view's full size. `test_managed_view_window_and_surface_lifecycle` checks the clip.
+- A SurfaceView's buffer size follows AOSP: the holder's fixed size (`setFixedSize`, `mRequestedWidth`) or the view's,
+  reported to `surfaceChanged` and `mSurfaceFrame`, and the app's `ANativeWindow_setBuffersGeometry` size wins for the
+  buffers EGL draws into (`surface.c` passes it to `native_window_geometry`; the launcher's own window sizing stays
+  `set_buffers_geometry`). The host stretches the buffer to the view's frame (op 28 carries both sizes, op 18 stays for
+  equal ones, `wp_viewport` destination), never resizes a window for it, and `ANativeWindow_getWidth/Height` stay the
+  holder's size (the queue's default), which Unreal divides touches by. Goat Simulator Free (UE4) drew in a corner
+  without the stretch and missed touches with the wrong width. `make test-android-window-backend` and
+  `test_managed_view_window_and_surface_lifecycle` cover it.
 - Video frames are converted by the host (`Surface/Yuv420.cpp`, op 25), never per pixel in Java, and handled off the main
   Looper; a new frame path keeps `APP_SURFACE_FRAMES` honest. `Yuv420.cpp` is the one YUV converter (SurfaceView layers
   and the EGL buffer images of `Graphics/`): its AVX2 kernel is runtime-gated, must stay bit-identical to the scalar

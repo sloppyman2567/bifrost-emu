@@ -30,7 +30,9 @@ public:
   virtual std::unique_ptr<AndroidWindowBackend> create_surface(int32_t, int32_t) { return {}; }
   // Pixels for this surface's own backing, below framework window layers.
   virtual int present_pixels(int32_t, int32_t, int32_t, int32_t, const uint32_t*) { return -ENOTSUP; }
-  virtual int surface_geometry(int32_t, int32_t, int32_t, int32_t) { return -ENOTSUP; }
+  // This surface's frame (x, y, w, h in window pixels) and its buffer's pixel size: EGL renders buffer_w x buffer_h,
+  // shown scaled to the frame, as SurfaceFlinger scales a SurfaceView whose holder fixed its size.
+  virtual int surface_geometry(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) { return -ENOTSUP; }
   // Restack this surface directly below another surface of the same window
   // (its native layer handle). Layers otherwise stack in creation order.
   virtual uintptr_t layer() const { return 0; }

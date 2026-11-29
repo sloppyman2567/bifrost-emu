@@ -160,18 +160,22 @@ public:
     compositor_version_ = compositor_version;
     if (viewporter_) viewport_ = wp_viewporter_get_viewport(viewporter_, surface);
   }
-  void apply(int32_t w, int32_t h, double ratio) {
+  // w x h app pixels of frame. `scaled`: the buffer has another size (SurfaceHolder.setFixedSize) and is stretched to
+  // the frame, which needs wp_viewporter; without it such a buffer shows at its own size.
+  void apply(int32_t w, int32_t h, double ratio, bool scaled = false) {
     if (!surface_) return;
     if (viewport_) {
       // -1 unsets the destination: an unscaled layer keeps its buffer size.
-      int32_t dw = ratio == 1.0 ? -1 : std::max<int32_t>(1, int32_t(std::lround(w / ratio)));
-      int32_t dh = ratio == 1.0 ? -1 : std::max<int32_t>(1, int32_t(std::lround(h / ratio)));
+      const bool unset = ratio == 1.0 && !scaled;
+      int32_t dw = unset ? -1 : std::max<int32_t>(1, int32_t(std::lround(w / ratio)));
+      int32_t dh = unset ? -1 : std::max<int32_t>(1, int32_t(std::lround(h / ratio)));
       if (dw != dest_w_ || dh != dest_h_) wp_viewport_set_destination(viewport_, dw, dh);
       dest_w_ = dw; dest_h_ = dh;
       return;
     }
     const long n = std::lround(ratio);
-    const int32_t scale = n >= 1 && std::fabs(ratio - double(n)) < 1e-6 && w % n == 0 && h % n == 0
+    // The buffer must be a multiple of the scale (a protocol error otherwise), and only a frame-sized buffer is known to be.
+    const int32_t scale = !scaled && n >= 1 && std::fabs(ratio - double(n)) < 1e-6 && w % n == 0 && h % n == 0
         ? int32_t(n) : 1;
     if (scale != buffer_scale_ && compositor_version_ >= 3) {
       wl_surface_set_buffer_scale(surface_, scale);
@@ -400,14 +404,18 @@ public:
   }
   // The last geometry again, after the window's fit changed.
   void refit() {
-    if (surface_ && last_w_ > 0) { geometry(last_x_, last_y_, last_w_, last_h_); wl_surface_commit(surface_); wl_display_flush(display_); }
+    if (surface_ && last_w_ > 0) {
+      geometry(last_x_, last_y_, last_w_, last_h_, last_scaled_);
+      wl_surface_commit(surface_); wl_display_flush(display_);
+    }
   }
-  void geometry(int32_t x, int32_t y, int32_t w, int32_t h) {
-    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h;
+  // A frame of w x h app pixels at (x, y); `scaled` when the buffer behind it has another size (EGL layers only).
+  void geometry(int32_t x, int32_t y, int32_t w, int32_t h, bool scaled = false) {
+    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h; last_scaled_ = scaled;
     // Desktop units per app pixel: the window's pixel ratio divided by the fit scale.
     const double fit = g_fit.scale.load();
     const double ratio = ratio_->load() / fit;
-    scale_.apply(w, h, ratio);
+    scale_.apply(w, h, ratio, scaled);
     const double window_ratio = ratio_->load();
     const int32_t dx = int32_t(std::lround((x * fit + g_fit.x.load()) / window_ratio));
     const int32_t dy = int32_t(std::lround((y * fit + g_fit.y.load()) / window_ratio));
@@ -481,6 +489,7 @@ private:
   Buffer buffers_[2];
   int32_t x_ = INT32_MIN, y_ = INT32_MIN; // desktop coordinates
   int32_t last_x_ = 0, last_y_ = 0, last_w_ = 0, last_h_ = 0; // app pixels
+  bool last_scaled_ = false;
 };
 // Opaque black content for a toplevel that nothing else draws into. A Wayland
 // toplevel, and every subsurface below it, stays unmapped until a buffer is
@@ -675,9 +684,11 @@ public:
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
     return pixels_ ? pixels_->show(x, y, w, h, pixels) : -ENODEV;
   }
-  int surface_geometry(int32_t x, int32_t y, int32_t w, int32_t h) override {
+  int surface_geometry(int32_t x, int32_t y, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h) override {
     if (!window_) return -ENODEV;
-    pixels_->geometry(x, y, w, h); egl_.resize(window_, w, h, 0, 0); return 0;
+    pixels_->geometry(x, y, w, h, buffer_w != w || buffer_h != h);
+    egl_.resize(window_, buffer_w, buffer_h, 0, 0);
+    return 0;
   }
 private:
   wl_display* display_;
@@ -712,8 +723,10 @@ public:
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
     return pixels_ ? pixels_->show(x, y, w, h, pixels) : -ENODEV;
   }
-  int surface_geometry(int32_t x, int32_t y, int32_t w, int32_t h) override {
-    return pixels_ ? pixels_->show(x, y, w, h, nullptr) : -ENODEV;
+  // A child X window cannot scale its contents: the EGL buffer is the window, so a fixed buffer size shows unscaled
+  // at the frame's corner, whole rather than drawn into a corner of a frame-sized buffer.
+  int surface_geometry(int32_t x, int32_t y, int32_t, int32_t, int32_t buffer_w, int32_t buffer_h) override {
+    return pixels_ ? pixels_->show(x, y, buffer_w, buffer_h, nullptr) : -ENODEV;
   }
 private:
   Display* display_;

@@ -10,7 +10,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 
 /**
- * An ordinary View Activity; a SurfaceView added, hidden, shown and removed later.
+ * An ordinary View Activity; a SurfaceView added, hidden, shown, given a fixed buffer size and removed later.
  * The button fades in with a legacy view animation, which only ends if the
  * window's draw time advances (a fragment's enter animation is one).
  */
@@ -64,6 +64,9 @@ public final class ManagedViews extends Activity {
         content.addView(surface, 0, params);
         main.postDelayed(() -> surface.setVisibility(View.INVISIBLE), 800);
         main.postDelayed(() -> surface.setVisibility(View.VISIBLE), 1600);
+        // A fixed buffer size (as Unreal and Unity render at a lower resolution): surfaceChanged reports the buffer, which
+        // the host scales to the 400x300 view.
+        main.postDelayed(() -> surface.getHolder().setFixedSize(200, 150), 2000);
         main.postDelayed(() -> content.removeView(surface), 2400);
         main.postDelayed(this::finish, 3200);
     }

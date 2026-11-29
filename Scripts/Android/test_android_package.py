@@ -5127,13 +5127,16 @@ class PackageTests(unittest.TestCase):
         markers = ("MANAGED_VIEWS_RESUMED", "APP_WINDOW_ADDED", "APP_WINDOW_GPU",
                    "MANAGED_VIEWS_SURFACE_CREATED", "MANAGED_VIEWS_SURFACE_CHANGED 400x300",
                    "MANAGED_VIEWS_SURFACE_DESTROYED", "MANAGED_VIEWS_SURFACE_CREATED",
-                   "MANAGED_VIEWS_SURFACE_DESTROYED", "MANAGED_VIEWS_DESTROYED", "APP_POPUP_REMOVED")
+                   "MANAGED_VIEWS_SURFACE_CHANGED 200x150", "MANAGED_VIEWS_SURFACE_DESTROYED", "MANAGED_VIEWS_DESTROYED",
+                   "APP_POPUP_REMOVED")
         position = 0
         for marker in markers:
             position = text.index(marker, position) + len(marker)
         self.assertRegex(text, r"APP_WINDOW_GPU \d+ \[0,0\]\[\d+,\d+\] opaque=\w+ text=Overlay button")
         # The SurfaceView sits 100 px above the window: its host layer is clipped to the visible 200 rows.
         self.assertRegex(text, r"APP_SURFACE android.view.SurfaceView 400x300 at \d+,-100 format=\d+ clip=0,100,400,300")
+        # SurfaceHolder.setFixedSize(200, 150): the 400x300 frame shows a 200x150 buffer (SurfaceView.updateSurface).
+        self.assertRegex(text, r"APP_SURFACE android.view.SurfaceView 400x300 at \d+,-100 format=\d+ buffer=200x150 clip=")
         self.assertEqual(text.count("MANAGED_VIEWS_SURFACE_CREATED"), 2)
         self.assertEqual(text.count("MANAGED_VIEWS_SURFACE_DESTROYED"), 2)
         # A legacy view animation ends: the window's draw time advances with each draw.
