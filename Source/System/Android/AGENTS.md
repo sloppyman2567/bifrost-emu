@@ -179,13 +179,21 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   present only that part, show a transparent pixel when none shows, and keep host limits on the visible region, never on
   the view's full size. `test_managed_view_window_and_surface_lifecycle` checks the clip.
 - A SurfaceView's buffer size follows AOSP: the holder's fixed size (`setFixedSize`, `mRequestedWidth`) or the view's,
-  reported to `surfaceChanged` and `mSurfaceFrame`, and the app's `ANativeWindow_setBuffersGeometry` size wins for the
-  buffers EGL draws into (`surface.c` passes it to `native_window_geometry`; the launcher's own window sizing stays
-  `set_buffers_geometry`). The host stretches the buffer to the view's frame (op 28 carries both sizes, op 18 stays for
-  equal ones, `wp_viewport` destination), never resizes a window for it, and `ANativeWindow_getWidth/Height` stay the
-  holder's size (the queue's default), which Unreal divides touches by. Goat Simulator Free (UE4) drew in a corner
-  without the stretch and missed touches with the wrong width. `make test-android-window-backend` and
-  `test_managed_view_window_and_surface_lifecycle` cover it.
+  reported to `surfaceChanged` and `mSurfaceFrame` (op 28 carries frame and buffer, op 18 stays for equal ones).
+  `ANativeWindow_getWidth/Height` stay that holder size (the queue's default), which Unreal divides touches by.
+- A framework Surface's own buffer state reaches its host surface through one hook (`window_perform.c`): when
+  `bifrost_surface_prepare` binds a host surface it wraps the window's `ANativeWindow::perform` (libgui's
+  `hook_perform`, the one entry every `native_window_*` setter uses), and each successful user size (15), requested
+  size (8), transform (6) or disconnect (14) goes to `native_window_perform` (op 29). Add a mirrored state as a case
+  there and a field in the layer record (`AndroidSurfaceManager::Surface`, applied by `apply_frame_locked` as one
+  `AndroidLayerGeometry`), never as a new NDK interception. The wrapper forwards every other operation by tail
+  branch, registers and stack untouched; mirrored operations take at most two integers. Crop and scaling mode are not
+  mirrored (no NDK setter for crop; without one the mode changes nothing shown). The host draws requested, else user,
+  else holder size, stretched to the frame (`wp_viewport` destination) and turned (`wl_surface.set_buffer_transform`,
+  `BufferTransform.hpp`); it never resizes a window for a buffer, and the launcher's own sizing stays
+  `set_buffers_geometry`. Goat Simulator Free (UE4) drew in a corner without the stretch. `make
+  test-android-window-backend` (state rules, transform table), `SurfaceIdentityTests` (the wrapper on a fake window,
+  JIT and interpreter) and `test_managed_view_window_and_surface_lifecycle` cover it.
 - Video frames are converted by the host (`Surface/Yuv420.cpp`, op 25), never per pixel in Java, and handled off the main
   Looper; a new frame path keeps `APP_SURFACE_FRAMES` honest. `Yuv420.cpp` is the one YUV converter (SurfaceView layers
   and the EGL buffer images of `Graphics/`): its AVX2 kernel is runtime-gated, must stay bit-identical to the scalar

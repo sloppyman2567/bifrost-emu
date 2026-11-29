@@ -267,6 +267,12 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                              record[1], record[2], record[3], record[4], record[5], record[6]));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
+            else if (cpu.regs[0] == 29) {
+                // A framework Surface's perform call (window_perform.c): x1 the host surface, x2 the operation,
+                // x3 its two integer arguments (first << 32 | second).
+                ret_host(manager.native_window_perform(cpu.regs[1], static_cast<int32_t>(cpu.regs[2]),
+                         static_cast<int32_t>(cpu.regs[3] >> 32), static_cast<int32_t>(cpu.regs[3])));
+            }
             else if (cpu.regs[0] == 19) { // Managed window order: surface x1 directly below surface x2.
                 ret_host(manager.surface_place_below(manager.surface_handle(cpu.regs[1]),
                                                      manager.surface_handle(cpu.regs[2])));

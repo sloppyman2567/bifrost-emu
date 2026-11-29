@@ -11,6 +11,13 @@ namespace frost {
 void set_pad_cursor_mode(int mode);
 int pad_cursor_mode_for_name(const std::string &name);
 struct AndroidWindowBinding { uint64_t window = 0; void *display = nullptr; };
+// One layer's place and buffer, the part of SurfaceControl state the host shows: the frame in window pixels, the
+// buffer EGL draws into (scaled to the frame) and the buffer's transform (NATIVE_WINDOW_TRANSFORM_* bits 0-2).
+struct AndroidLayerGeometry {
+  int32_t x = 0, y = 0, w = 0, h = 0;
+  int32_t buffer_w = 0, buffer_h = 0;
+  uint32_t transform = 0;
+};
 using AndroidWindowEvent = bifrost_android_window_event_v2;
 using AndroidWindowText = bifrost_android_window_text_v2;
 using AndroidWindowGamepad = bifrost_android_window_gamepad_v2;
@@ -30,9 +37,9 @@ public:
   virtual std::unique_ptr<AndroidWindowBackend> create_surface(int32_t, int32_t) { return {}; }
   // Pixels for this surface's own backing, below framework window layers.
   virtual int present_pixels(int32_t, int32_t, int32_t, int32_t, const uint32_t*) { return -ENOTSUP; }
-  // This surface's frame (x, y, w, h in window pixels) and its buffer's pixel size: EGL renders buffer_w x buffer_h,
-  // shown scaled to the frame, as SurfaceFlinger scales a SurfaceView whose holder fixed its size.
-  virtual int surface_geometry(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) { return -ENOTSUP; }
+  // This surface's frame and buffer: EGL renders buffer_w x buffer_h, turned by the transform and shown scaled to the
+  // frame, as SurfaceFlinger shows a SurfaceView's buffer.
+  virtual int surface_geometry(const AndroidLayerGeometry &) { return -ENOTSUP; }
   // Restack this surface directly below another surface of the same window
   // (its native layer handle). Layers otherwise stack in creation order.
   virtual uintptr_t layer() const { return 0; }

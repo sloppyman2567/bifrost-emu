@@ -1,4 +1,5 @@
 #include "System/Android/Surface/Surface.hpp"
+#include "System/Android/Window/BufferTransform.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -10,6 +11,7 @@ struct State {
   bool opened = false;
   int width = 0, height = 0;
   int frame_w = 0, frame_h = 0;  // the last surface_geometry frame (its buffer is width x height)
+  uint32_t transform = 0;        // and its buffer transform
   bool host_resize = false;
   bool fail_open = false, fail_resize = false;
   uint64_t binding = 0x123;
@@ -59,9 +61,9 @@ public:
     state_->host_resize = host;
     return 0;
   }
-  int surface_geometry(int32_t, int32_t, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h) override {
-    state_->frame_w = w; state_->frame_h = h;
-    return resize(buffer_w, buffer_h, false);
+  int surface_geometry(const frost::AndroidLayerGeometry &layer) override {
+    state_->frame_w = layer.w; state_->frame_h = layer.h; state_->transform = layer.transform;
+    return resize(layer.buffer_w, layer.buffer_h, false);
   }
   std::unique_ptr<frost::AndroidWindowBackend> create_surface(int32_t w, int32_t h) override {
     auto child = std::make_shared<State>();
@@ -104,6 +106,13 @@ private:
       return 1;                                                                \
     }                                                                          \
   } while (0)
+// Android buffer transforms (FLIP_H 1, FLIP_V 2, ROT_90 4) to wl_surface buffer transforms (90..270 counter-clockwise,
+// 4 + n flipped): rotations map straight, a flip combined with a turn reverses the turn's direction.
+static_assert(frost::wayland_buffer_transform(0) == 0 && frost::wayland_buffer_transform(4) == 1 &&
+              frost::wayland_buffer_transform(3) == 2 && frost::wayland_buffer_transform(7) == 3);
+static_assert(frost::wayland_buffer_transform(1) == 4 && frost::wayland_buffer_transform(2) == 6 &&
+              frost::wayland_buffer_transform(5) == 7 && frost::wayland_buffer_transform(6) == 5);
+static_assert(frost::wayland_buffer_transform(8 | 4) == 1);  // INVERSE_DISPLAY is ignored
 int main() {
   // Window stats are opt-in; the default layout (mode 2) is the title and the in-window overlay.
   setenv("BIFROST_WINDOW_STATS", "1", 1);
@@ -182,6 +191,21 @@ int main() {
   CHECK(manager.native_window_geometry(0, 100, 50, 2) == 0);
   CHECK(state->width == window_w && !state->host_resize && manager.width() == 320 && manager.format() == 2);
   CHECK(manager.native_window_geometry(0, 0, 0, 1) == 0);
+  // The perform hook (op 29), with Surface's rules: the requested size beats the user size, which beats the holder's;
+  // disconnect clears the requested size and the transform and keeps the user size.
+  CHECK(manager.native_window_perform(primary, 15, 300, 200) == 0);  // SET_BUFFERS_USER_DIMENSIONS
+  CHECK(state->children[0]->width == 300 && manager.width(primary) == 640);
+  CHECK(manager.native_window_perform(primary, 8, 100, 50) == 0);    // SET_BUFFERS_DIMENSIONS
+  CHECK(state->children[0]->width == 100 && state->children[0]->height == 50);
+  CHECK(manager.native_window_perform(primary, 6, 4 | 8, 0) == 0);   // SET_BUFFERS_TRANSFORM ROT_90 | INVERSE_DISPLAY
+  CHECK(state->children[0]->transform == 4);
+  CHECK(manager.native_window_perform(primary, 14, 1, 0) == 0);      // API_DISCONNECT
+  CHECK(state->children[0]->width == 300 && state->children[0]->transform == 0);
+  CHECK(manager.native_window_perform(primary, 15, 0, 0) == 0);
+  CHECK(state->children[0]->width == 640 && state->children[0]->frame_w == 640);
+  CHECK(manager.native_window_perform(primary, 15, 10, 0) == -EINVAL);
+  CHECK(manager.native_window_perform(primary, 3, 0, 0) == -EINVAL);  // SET_CROP is not mirrored
+  CHECK(manager.native_window_perform(0x1234, 15, 10, 10) == -EINVAL);
   // ValidateFrameRate: DEFAULT, FIXED_SOURCE and GTE (2) are an app's choices; others fail.
   CHECK(manager.set_frame_rate(primary, 60.0f, 2, 0) == 0);
   CHECK(manager.set_frame_rate(primary, 60.0f, 3, 0) == -EINVAL);

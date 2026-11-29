@@ -614,7 +614,8 @@ def build(runtime, output):
                 wrapper = [str(ROOT / "Guest/Android/Adapters/gles1_oes.c"), str(fixed), str(managed / "libGLESv2.so"),
                            str(bionic / "libc.so")]
             if soname == "libandroid.so":
-                wrapper += [str(ROOT / "Guest/Android/Adapters/managed_looper.c"),
+                wrapper += [str(ROOT / "Guest/Android/Adapters/window_perform.c"),
+                            str(ROOT / "Guest/Android/Adapters/managed_looper.c"),
                             str(bionic / "libdl.so"), str(bionic / "libdl_android.so")]
                 forwards = staging / "managed-libandroid-platform.S"
                 forwards.write_text(shim("re_android.so", platform_forwards(staging, exports),

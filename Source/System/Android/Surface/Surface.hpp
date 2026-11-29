@@ -172,6 +172,11 @@ public:
     // frame. Nothing resizes the window and width()/height() keep the default size. Zero restores it. On the window
     // itself only the format is kept: its EGL buffer stays the window's size.
     int32_t native_window_geometry(uint64_t handle, int32_t w, int32_t h, int32_t fmt);
+    // A perform call that succeeded on the framework Surface behind a host surface (window_perform.c, op 29), with
+    // Surface::perform's meaning: SET_BUFFERS_USER_DIMENSIONS (15) and SET_BUFFERS_DIMENSIONS (8) take a width and a
+    // height (both zero unsets), SET_BUFFERS_TRANSFORM (6) a transform, API_DISCONNECT (14) clears the requested size
+    // and the transform. -EINVAL for any other operation or value.
+    int32_t native_window_perform(uint64_t handle, int32_t operation, int32_t a, int32_t b);
     // An advisory content-rate hint; this backend keeps its current display mode.
     int32_t set_frame_rate(uint64_t handle, float rate, int8_t compatibility, int8_t strategy);
 
@@ -468,12 +473,14 @@ public:
         uint64_t identity = 0;
         size_t refs = 1;
         int32_t width = kBaseWidth, height = kBaseHeight, format = kFormatRGBA8888;
-        // A managed SurfaceView's frame (surface_geometry; frame_w 0 until it has one), the buffer size its holder asks
-        // for, and the size the app set on its native window (ANativeWindow_setBuffersGeometry, 0 when unset), which
-        // wins for the buffers EGL draws into, as a Surface's user dimensions do. width/height (ANativeWindow_getWidth)
-        // stays the holder's size, the queue's default.
+        // The layer's frame (its creation size at the corner until SurfaceView geometry moves it), the buffer size its
+        // holder asks for, and the buffer state the app set on its native window (the perform hook, op 29): the
+        // requested and user sizes (0 when unset) and the transform. EGL draws into requested, else user, else holder
+        // size, as Surface::dequeueBuffer sizes buffers. width/height (ANativeWindow_getWidth) stays the holder's
+        // size, the queue's default.
         int32_t frame_x = 0, frame_y = 0, frame_w = 0, frame_h = 0;
-        int32_t holder_w = 0, holder_h = 0, user_w = 0, user_h = 0;
+        int32_t holder_w = 0, holder_h = 0, user_w = 0, user_h = 0, request_w = 0, request_h = 0;
+        uint32_t transform = 0;
         bool opaque = false;
         std::unique_ptr<AndroidWindowBackend> backend;
     };

@@ -3419,7 +3419,8 @@ int main(void) {
 
 
 class SurfaceIdentityTests(unittest.TestCase):
-    def test_actual_adapter_reuses_jni_identity_and_retires_collected_handles(self):
+    def run_bionic_program(self, name, sources, marker):
+        # Builds the adapter sources with a test program for Bionic and runs it under the emulator, JIT and interpreter.
         runtime = ROOT / "Tools/android-runtime/rootfs"
         if not shutil.which("clang") or not ARGS.emu.is_file() or not (runtime / "system/bin/linker64").is_file():
             self.skipTest("requires clang, provisioned Bionic and emulator")
@@ -3427,15 +3428,15 @@ class SurfaceIdentityTests(unittest.TestCase):
                                                      ROOT / "Tools/Android/android_guest_dependencies.py")
         dependencies = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(dependencies)
-        with tempfile.TemporaryDirectory(prefix="bifrost-surface-identity-") as directory:
+        with tempfile.TemporaryDirectory(prefix="bifrost-" + name + "-") as directory:
             root = Path(directory)
             headers = dependencies.prepare_headers(root / "headers")
-            for name in ("apex/com.android.runtime/bin/linker64",
+            for path in ("apex/com.android.runtime/bin/linker64",
                          "apex/com.android.runtime/lib64/bionic/libc.so",
                          "apex/com.android.runtime/lib64/bionic/libdl.so"):
-                target = root / name
+                target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(runtime / name, target)
+                shutil.copyfile(runtime / path, target)
             (root / "system/bin").mkdir(parents=True)
             (root / "system/bin/linker64").symlink_to("../../apex/com.android.runtime/bin/linker64")
             bionic = root / "apex/com.android.runtime/lib64/bionic"
@@ -3446,19 +3447,31 @@ class SurfaceIdentityTests(unittest.TestCase):
                             "-Wl,-rpath,/apex/com.android.runtime/lib64/bionic",
                             "-Wl,--allow-shlib-undefined", *headers,
                             str(ROOT / "Tests/Unit/android_bionic_start.S"),
-                            str(ROOT / "Tests/Host/android_surface_identity.c"),
-                            str(ROOT / "Guest/Android/Adapters/surface.c"),
-                            str(bionic / "libc.so"), "-o", str(root / "surface_identity")],
+                            *(str(ROOT / source) for source in sources),
+                            str(bionic / "libc.so"), "-o", str(root / name)],
                            check=True, capture_output=True, text=True)
             environment = dict(os.environ)
             environment.pop("BIFROST_ROOT", None)
             environment["BIFROST_GUEST_ENV"] = "LD_LIBRARY_PATH=/apex/com.android.runtime/lib64/bionic"
             for mode in ([], ["--no-jit"]):
                 result = subprocess.run([str(ARGS.emu.resolve()), *mode, "--android-runtime",
-                                         "--rootfs", str(root), "/surface_identity"],
+                                         "--rootfs", str(root), "/" + name],
                                         env=environment, timeout=30, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("android_surface_identity: checks passed", result.stdout)
+                self.assertIn(marker, result.stdout)
+
+    def test_actual_adapter_reuses_jni_identity_and_retires_collected_handles(self):
+        self.run_bionic_program("surface_identity", ("Tests/Host/android_surface_identity.c",
+                                                     "Guest/Android/Adapters/surface.c",
+                                                     "Guest/Android/Adapters/window_perform.c"),
+                                "android_surface_identity: checks passed")
+
+    def test_perform_hook_mirrors_buffer_state_and_forwards_every_argument(self):
+        # The ANativeWindow::perform wrapper reports the buffer size, transform and disconnect calls that succeeded,
+        # and hands every other call (floats, stack arguments) to the real perform untouched.
+        self.run_bionic_program("window_perform", ("Tests/Host/android_window_perform.c",
+                                                   "Guest/Android/Adapters/window_perform.c"),
+                                "android_window_perform: checks passed")
 
 
 class BrowserLinkTests(unittest.TestCase):

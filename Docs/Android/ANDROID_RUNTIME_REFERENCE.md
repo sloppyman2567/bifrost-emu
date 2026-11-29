@@ -1002,9 +1002,11 @@ decoded on the host; there are no Java or JNI codec substitutes.
   window, `ANativeWindow_getWidth/Height` report the holder's size (the view's,
   or `setFixedSize`'s), as the queue's default size does on Android, instead of
   the ImageReader's fixed creation size. The buffer EGL draws into is that size,
-  or the app's `ANativeWindow_setBuffersGeometry` size, stretched to the view's
-  frame (2026-11-29; Goat Simulator Free renders below its view's resolution
-  that way). The user confirmed clean game-window resizing on 2026-10-14;
+  or the size the app set on the window, stretched to the view's frame and
+  turned by the app's buffer transform (2026-11-29; Goat Simulator Free renders
+  below its view's resolution that way). The window's `perform` entry is wrapped
+  once, so every libgui and NDK setter of buffer size and transform reaches the
+  host; crop and scaling mode do not. The user confirmed clean game-window resizing on 2026-10-14;
   automated backend checks cover dimension seeding, validation and geometry
   updates. Full recreation and callback sequences remain unverified.
   `FrameworkSurfaces` owns each SurfaceView's lifecycle: it detaches
@@ -3601,8 +3603,8 @@ queued preference writes, destroy and removal of the Activity window.
 This is a bounded launcher, not a complete Android system_server or
 WindowManager implementation. Views draw in software only; SurfaceView
 surfaces are host layers below every View window, placed and clipped to their
-view, with `setFixedSize` and `setBuffersGeometry` buffers stretched to it;
-`setZOrderOnTop` is not composited. The UI loop still polls the host every 4 ms rather than waking from
+view, with `setFixedSize` and `setBuffersGeometry` buffers stretched to it and
+buffer transforms applied; crop and `setZOrderOnTop` are not composited. The UI loop still polls the host every 4 ms rather than waking from
 host events. Every service and every Activity transition are not implemented.
 Unsupported service calls remain explicit failures.
 

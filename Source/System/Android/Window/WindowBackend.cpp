@@ -1,4 +1,5 @@
 #include "System/Android/Window/WindowBackend.hpp"
+#include "System/Android/Window/BufferTransform.hpp"
 #include "System/Android/Window/PadCursor.hpp"
 #include "System/Android/Window/PanelResolution.hpp"
 #include "System/Android/Window/RememberedSize.hpp"
@@ -182,6 +183,13 @@ public:
       buffer_scale_ = scale;
     }
   }
+  // wl_surface.set_buffer_transform (v2): how the buffer is turned (frost::wayland_buffer_transform). Double-buffered:
+  // the next commit, the layer's or EGL's, applies it with the buffer.
+  void buffer_transform(int32_t transform) {
+    if (!surface_ || transform == buffer_transform_ || compositor_version_ < 2) return;
+    wl_surface_set_buffer_transform(surface_, transform);
+    buffer_transform_ = transform;
+  }
   // A window-pixel coordinate in the parent's desktop coordinates.
   static int32_t to_desktop(int32_t pixels, double ratio) {
     return int32_t(std::lround(pixels / ratio));
@@ -191,7 +199,7 @@ private:
   wp_viewport *viewport_ = nullptr;
   wl_surface *surface_ = nullptr;
   uint32_t compositor_version_ = 1;
-  int32_t dest_w_ = -1, dest_h_ = -1, buffer_scale_ = 1;
+  int32_t dest_w_ = -1, dest_h_ = -1, buffer_scale_ = 1, buffer_transform_ = 0;
 };
 // An SDL gamepad button as Android reports it for an Xbox 360 pad
 // (Vendor_045e_Product_028e.kl, android-15.0.0_r1); 0 for the d-pad, which is
@@ -398,6 +406,7 @@ public:
   }
   bool ready() const { return surface_ != nullptr; }
   wl_surface* surface() const { return surface_; }
+  void buffer_transform(int32_t transform) { scale_.buffer_transform(transform); }
   uintptr_t native_layer() const override { return reinterpret_cast<uintptr_t>(surface_); }
   void below(uintptr_t sibling) {
     if (sibling) { wl_subsurface_place_below(subsurface_, reinterpret_cast<wl_surface*>(sibling)); wl_surface_commit(parent_); }
@@ -684,10 +693,14 @@ public:
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
     return pixels_ ? pixels_->show(x, y, w, h, pixels) : -ENODEV;
   }
-  int surface_geometry(int32_t x, int32_t y, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h) override {
+  int surface_geometry(const AndroidLayerGeometry &layer) override {
     if (!window_) return -ENODEV;
-    pixels_->geometry(x, y, w, h, buffer_w != w || buffer_h != h);
-    egl_.resize(window_, buffer_w, buffer_h, 0, 0);
+    // A turned buffer shows with its axes swapped: it is unscaled only when that shape is the frame's.
+    const bool swap = buffer_transform_swaps_axes(layer.transform);
+    const int32_t shown_w = swap ? layer.buffer_h : layer.buffer_w, shown_h = swap ? layer.buffer_w : layer.buffer_h;
+    pixels_->buffer_transform(wayland_buffer_transform(layer.transform));
+    pixels_->geometry(layer.x, layer.y, layer.w, layer.h, shown_w != layer.w || shown_h != layer.h);
+    egl_.resize(window_, layer.buffer_w, layer.buffer_h, 0, 0);
     return 0;
   }
 private:
@@ -723,10 +736,10 @@ public:
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
     return pixels_ ? pixels_->show(x, y, w, h, pixels) : -ENODEV;
   }
-  // A child X window cannot scale its contents: the EGL buffer is the window, so a fixed buffer size shows unscaled
-  // at the frame's corner, whole rather than drawn into a corner of a frame-sized buffer.
-  int surface_geometry(int32_t x, int32_t y, int32_t, int32_t, int32_t buffer_w, int32_t buffer_h) override {
-    return pixels_ ? pixels_->show(x, y, buffer_w, buffer_h, nullptr) : -ENODEV;
+  // A child X window cannot scale or turn its contents: the EGL buffer is the window, so a fixed buffer size shows
+  // unscaled at the frame's corner, whole rather than drawn into a corner of a frame-sized buffer, and unturned.
+  int surface_geometry(const AndroidLayerGeometry &layer) override {
+    return pixels_ ? pixels_->show(layer.x, layer.y, layer.buffer_w, layer.buffer_h, nullptr) : -ENODEV;
   }
 private:
   Display* display_;

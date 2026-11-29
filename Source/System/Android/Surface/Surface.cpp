@@ -246,12 +246,15 @@ int AndroidSurfaceManager::surface_geometry(uint64_t handle, int32_t x, int32_t 
     surface.holder_w = buffer_w; surface.holder_h = buffer_h;
     return apply_frame_locked(surface);
 }
-// The surface's frame with the buffer in use: the native window's size if the app set one, else the holder's.
+// The surface's frame with the buffer in use: the size the app requested or set on its native window, else the
+// holder's (Surface::dequeueBuffer: mReqWidth, else mUserWidth, else the queue's default).
 int AndroidSurfaceManager::apply_frame_locked(Surface& surface) {
-    const int32_t buffer_w = surface.user_w ? surface.user_w : surface.holder_w;
-    const int32_t buffer_h = surface.user_h ? surface.user_h : surface.holder_h;
-    int result = surface.backend->surface_geometry(surface.frame_x, surface.frame_y, surface.frame_w, surface.frame_h,
-                                                   buffer_w, buffer_h);
+    frost::AndroidLayerGeometry layer;
+    layer.x = surface.frame_x; layer.y = surface.frame_y; layer.w = surface.frame_w; layer.h = surface.frame_h;
+    layer.buffer_w = surface.request_w ? surface.request_w : surface.user_w ? surface.user_w : surface.holder_w;
+    layer.buffer_h = surface.request_h ? surface.request_h : surface.user_h ? surface.user_h : surface.holder_h;
+    layer.transform = surface.transform;
+    int result = surface.backend->surface_geometry(layer);
     // ANativeWindow_getWidth/getHeight report the queue's default size, the holder's (NATIVE_WINDOW_WIDTH falls through
     // Surface::query to BufferQueueProducer: mDefaultWidth); the app's own size reaches only the buffers EGL draws into,
     // and an engine that divides by the window's size to map touches must still get the view's.
@@ -405,6 +408,40 @@ int32_t AndroidSurfaceManager::native_window_geometry(uint64_t handle, int32_t w
     if (error) { it->second.user_w = old_w; it->second.user_h = old_h; return error; }
     if (fmt) it->second.format = fmt;
     return 0;
+}
+
+int32_t AndroidSurfaceManager::native_window_perform(uint64_t handle, int32_t operation, int32_t a, int32_t b) {
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    auto it = surfaces_.find(handle);
+    if (it == surfaces_.end() || !it->second.backend) return -EINVAL;
+    Surface& surface = it->second;
+    const int32_t old_user_w = surface.user_w, old_user_h = surface.user_h;
+    const int32_t old_request_w = surface.request_w, old_request_h = surface.request_h;
+    const uint32_t old_transform = surface.transform;
+    switch (operation) {
+    case 15:  // NATIVE_WINDOW_SET_BUFFERS_USER_DIMENSIONS
+    case 8:   // NATIVE_WINDOW_SET_BUFFERS_DIMENSIONS
+        if (a < 0 || b < 0 || a > 16384 || b > 16384 || (a == 0) != (b == 0)) return -EINVAL;
+        if (operation == 15) { surface.user_w = a; surface.user_h = b; }
+        else { surface.request_w = a; surface.request_h = b; }
+        break;
+    case 6:   // NATIVE_WINDOW_SET_BUFFERS_TRANSFORM: rotation and flips; INVERSE_DISPLAY is moot with no display turn
+        surface.transform = static_cast<uint32_t>(a) & 7;
+        break;
+    case 14:  // NATIVE_WINDOW_API_DISCONNECT (Surface::disconnect keeps the user size)
+        surface.request_w = surface.request_h = 0;
+        surface.transform = 0;
+        break;
+    default:
+        return -EINVAL;
+    }
+    int error = apply_frame_locked(surface);
+    if (error) {
+        surface.user_w = old_user_w; surface.user_h = old_user_h;
+        surface.request_w = old_request_w; surface.request_h = old_request_h;
+        surface.transform = old_transform;
+    }
+    return error;
 }
 
 int32_t AndroidSurfaceManager::set_frame_rate(uint64_t handle, float rate,
