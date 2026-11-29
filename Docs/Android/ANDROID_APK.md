@@ -478,7 +478,7 @@ a gamescope session; the Start menu's "Desktop layout" and "Gamepad layout" entr
 `asgard launcher --fullscreen` opens full screen, as the library does by itself in Game Mode. Game Mode is recognised by
 `SteamGamepadUI=1` (what one forum report found Steam setting; Valve documents no such variable) or `GAMESCOPE_WAYLAND_DISPLAY`,
 neither verified here, so the first pad press switches the layout as well. When an app ends, the library in the gamepad layout
-asks for the focus back.
+asks for the focus back; a maximised library stays maximised.
 
 Only a library window in front reacts: a game started from the library reads the same pad, so a press there never also launches
 or stops something here, and a button still held when the library returns is ignored until it is released. A pad that fails is

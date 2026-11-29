@@ -74,6 +74,8 @@ Windows and games:
 
 Fixed:
 
+- The app library no longer shrinks when a game ends. In the gamepad layout it comes back to the front after a game, and
+  doing that also took a maximised window out of maximised. It now keeps its size.
 - Games that draw at a lower resolution than their window, such as Goat Simulator Free (Unreal Engine), showed their
   picture in the bottom-left corner. They now fill the window, and taps land where you aim.
 - `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.

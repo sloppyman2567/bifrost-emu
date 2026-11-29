@@ -1555,9 +1555,13 @@ def build(state, application, settings=None, pads=None):
             else: self.showNormal()
 
         def present(self):
-            """Show the window in front, full screen if that is how it was asked for."""
+            """Show the window in front, full screen if that is how it was asked for. Otherwise only a minimised (or unasked
+            full screen) state is cleared: showNormal() would also un-maximise it, so a maximised library shrank whenever a
+            game ended and brought it back."""
             if self.fullscreen_wanted: self.showFullScreen()
-            else: self.showNormal()
+            else:
+                self.setWindowState(self.windowState() & ~(Qt.WindowState.WindowMinimized | Qt.WindowState.WindowFullScreen))
+                self.show()
             self.raise_(); self.activateWindow()
 
         def build_drawer(self):
