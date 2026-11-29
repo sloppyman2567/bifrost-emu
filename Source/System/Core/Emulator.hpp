@@ -21,7 +21,7 @@
 #include "System/Graphics/Display/Graphics.hpp"
 #include "System/Audio/Audio.hpp"
 #include "System/VFS/VFS.hpp"
-#include "FrostJIT/Runtime/CodeInvalidation.hpp"
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
 // Bring Yggdrasil and FdTable into the arm64emu namespace so existing
 // callers (Emulator::vfs(), Emulator::fds(), syscall handlers) can refer
 // to them unqualified. The yggdrasil:: prefix is still required in the
@@ -42,8 +42,8 @@ namespace arm64emu {
 #include <thread>
 #include <unordered_map>
 #include <vector>
-// Forward-declare FrostJIT (full definition in Source/FrostJIT/Compiler/FrostJIT.hpp).
-// We only need a forward decl here because FrostJIT is held via unique_ptr.
+// Forward-declare FrostJIT: code outside Source/FrostJIT holds it by pointer and uses it
+// through FrostJIT/Runtime/EmulatorBridge.hpp, never FrostJIT.hpp.
 namespace arm64emu { class FrostJIT; }
 // Forward-declare syscall handlers (defined in Source/System/Syscalls/*.cpp) so
 // they can be declared as friends of Emulator below.
@@ -105,7 +105,7 @@ public:
     FrostJIT* operator->() const { return get(); }
     explicit operator bool() const { return get() != nullptr; }
     // Makes `fresh` current and keeps the previous one.
-    FrostJIT* add(std::unique_ptr<FrostJIT> fresh);
+    FrostJIT* add(FrostJITPtr fresh);
     // Calls `fn` on every instance whose generated code may still run: the current one and
     // retired ones not yet released. Cheap enough for every cache-maintenance invalidation.
     template <class Fn> void for_each_live(Fn&& fn) const {
@@ -126,7 +126,7 @@ private:
     static constexpr size_t kMaxLive = 8;  // current + retired-unreleased is at most 2
     size_t live_snapshot(FrostJIT** out) const;
     mutable std::mutex mu_;
-    std::vector<std::unique_ptr<FrostJIT>> owned_;
+    std::vector<FrostJITPtr> owned_;
     mutable std::vector<FrostJIT*> live_;
     std::atomic<FrostJIT*> current_{nullptr};
 };
@@ -597,7 +597,7 @@ private:
         // default shares the main JIT to save 64 MiB/thread, serializing
         // run_block via blocks_mutex_). nullptr if JIT is disabled
         // (thread uses interpreter only).
-        std::unique_ptr<FrostJIT> jit;
+        FrostJITPtr jit;
         uint64_t stack_top = 0;
         uint64_t stack_size = 0;
         uint64_t tls_base = 0;

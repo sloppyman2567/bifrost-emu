@@ -21,6 +21,10 @@ A new history section can make an older "not measured" or "next section" line wr
   `BlockCompiler.cpp` orchestrates Lean compilation; `VerificationStores.cpp`
   records differential replay footprints. Prediction must track actual fallback
   support, but final fallback counts come from optimized IR.
+- `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses
+  `Runtime/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
+  `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. A new need is a new bridge function, not an
+  include; the build fails if a non-JIT file uses a member without one.
 - `Carry/` is the planned register-resident second JIT ([design](../../Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
   Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is

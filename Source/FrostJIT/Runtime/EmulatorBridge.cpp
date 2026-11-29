@@ -8,6 +8,7 @@
 #include "System/Core/TracyProfile.hpp"
 #include "FrostJIT/Runtime/FallbackProfile.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
 #include "FrostJIT/Runtime/SampleProfile.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
 #include "System/Syscalls/Syscalls.hpp"
@@ -114,7 +115,7 @@ JitSet::~JitSet() {
     // The reaper must not touch an instance this destructor is about to free.
     for (auto& jit : owned_) jit_generations::forget(jit.get());
 }
-FrostJIT* JitSet::add(std::unique_ptr<FrostJIT> fresh) {
+FrostJIT* JitSet::add(FrostJITPtr fresh) {
     std::lock_guard<std::mutex> g(mu_);
     FrostJIT* jit = fresh.get();
     owned_.push_back(std::move(fresh));
@@ -129,6 +130,29 @@ std::vector<FrostJIT*> JitSet::all() const {
     return out;
 }
 bool jit_released(const FrostJIT* jit) { return jit->released(); }
+// ── EmulatorBridge.hpp: the JIT as the emulator outside Source/FrostJIT sees it ──
+void FrostJITDelete::operator()(FrostJIT* jit) const { delete jit; }
+FrostJITPtr make_frost_jit() { return FrostJITPtr(new FrostJIT()); }
+uint64_t frost_run_block(FrostJIT& jit, CPU& cpu, Emulator& emu) { return jit.run_block(cpu, emu); }
+void frost_invalidate_range(FrostJIT& jit, uint64_t addr, uint64_t size, CodeInvalidation reason) {
+    jit.invalidate_range(addr, size, reason);
+}
+void frost_invalidate_all(FrostJIT& jit) { jit.invalidate_all(); }
+void frost_set_direct_window(FrostJIT& jit, uint8_t* base, const Memory* mem) { jit.set_direct_window(base, mem); }
+void frost_enter_multithreaded(FrostJIT& jit) { jit.enter_multithreaded(); }
+void frost_stop_translating(FrostJIT& jit) { jit.jit_disabled_.store(true, std::memory_order_relaxed); }
+bool frost_try_lock_for_fork(FrostJIT& jit) { return jit.try_lock_for_fork(); }
+void frost_unlock_after_fork(FrostJIT& jit) { jit.unlock_after_fork(); }
+void frost_reset_after_fork_child(FrostJIT& jit) { jit.reset_after_fork_child(); }
+void frost_request_block_stats(bool on) { FrostJIT::request_block_stats(on); }
+FrostCodeRange frost_code_range(const FrostJIT& jit) {
+    return jit.code_buf() ? FrostCodeRange{jit.code_buf(), jit.code_buf_size()} : FrostCodeRange{nullptr, 0};
+}
+FrostCounters frost_counters(const FrostJIT& jit) {
+    return {jit.blocks_translated, jit.blocks_executed, jit.cache_hits, jit.cache_misses,
+            jit.interpreter_fallbacks, jit.block_chains_patched,
+            jit.code_buf_used(), jit.code_buf_size(), jit.cache_entries()};
+}
 size_t JitSet::live_snapshot(FrostJIT** out) const {
     std::lock_guard<std::mutex> g(mu_);
     live_.erase(std::remove_if(live_.begin(), live_.end(), [](FrostJIT* jit) { return jit->released(); }),
@@ -175,7 +199,7 @@ void Emulator::enable_jit() {
     jit_shared_mode_ = shared_jit_mode;
     // Guest-instruction counters are emitted only for a run that prints them (-v or the stats reporter).
     FrostJIT::request_block_stats(verbose_ || dbg().stats_period > 0.0);
-    jit_.add(std::make_unique<FrostJIT>());
+    jit_.add(make_frost_jit());
     jit_enabled_ = static_cast<bool>(jit_);
     jit_wanted_ = jit_enabled_;
     if (jit_enabled_) {
@@ -195,7 +219,7 @@ bool Emulator::renew_jit(FrostJIT* full, const char* reason) {
     if (jit_.get() != full) return true;  // another thread already replaced it
     if (jit_generations::unreleased() >= jit_generations::kMaxUnreleased) return false;
     BIFROST_INSTANT("jit replaced by a fresh instance");
-    auto fresh = std::make_unique<FrostJIT>();
+    FrostJITPtr fresh = make_frost_jit();
     configure_jit(*fresh);
     // Join multithreaded mode before any thread can run it (the ticker is already running).
     if (full->mt_active()) fresh->enter_multithreaded();

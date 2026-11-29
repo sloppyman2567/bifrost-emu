@@ -4,7 +4,7 @@
 // code, the host heap, glibc malloc arenas, host thread stacks, other anonymous memory and file mappings. The
 // guest figure is what the game really uses; everything else is the emulator's.
 #include "System/Core/Emulator.hpp"
-#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -17,9 +17,9 @@ void Emulator::dump_memory_breakdown() {
     const uint64_t window_hi = window_lo + mem_.window_size();
     std::vector<std::pair<uint64_t, uint64_t>> code;
     jit_.for_each_live([&](FrostJIT* jit) {
-        if (jit->code_buf())
-            code.emplace_back(reinterpret_cast<uint64_t>(jit->code_buf()),
-                              reinterpret_cast<uint64_t>(jit->code_buf()) + jit->code_buf_size());
+        const FrostCodeRange range = frost_code_range(*jit);
+        if (range.base)
+            code.emplace_back(reinterpret_cast<uint64_t>(range.base), reinterpret_cast<uint64_t>(range.base) + range.size);
     });
     FILE* file = std::fopen("/proc/self/smaps", "r");
     if (!file) return;

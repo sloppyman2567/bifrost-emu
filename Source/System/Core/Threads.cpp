@@ -20,7 +20,8 @@
 #include "System/Core/ExclusiveMonitor.hpp"
 #include "System/Loader/DynamicLinker.hpp"  // allocate_thread_tls (SDL threads)
 #include "System/Loader/GuestLibcSymbol.hpp"
-#include "FrostJIT/Compiler/FrostJIT.hpp"  // needed for per-thread JIT + jit_.reset()
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Preemption.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"    // GraphicThunk::wake_sdl_semaphores (stop_sdl_threads)
 #include "System/Audio/AudioThunk.hpp"
 #include "Bifrost/Version.hpp"
@@ -59,8 +60,8 @@ void Emulator::invalidate_jit_range(uint64_t addr, uint64_t size, CodeInvalidati
     }
     // Every shared instance that can still run code: a retired generation's threads may not have
     // left it yet, and it must not keep running code the guest has rewritten.
-    jit_.for_each_live([&](FrostJIT* shared) { shared->invalidate_range(addr, size, reason); });
-    for (auto& gt : per_thread) gt->jit->invalidate_range(addr, size, reason);
+    jit_.for_each_live([&](FrostJIT* shared) { frost_invalidate_range(*shared, addr, size, reason); });
+    for (auto& gt : per_thread) frost_invalidate_range(*gt->jit, addr, size, reason);
 }
 void Emulator::invalidate_jit_all() {
     std::vector<std::shared_ptr<GuestThread>> per_thread;
@@ -70,8 +71,8 @@ void Emulator::invalidate_jit_all() {
             if (gt && gt->jit) per_thread.push_back(gt);
         }
     }
-    jit_.for_each_live([&](FrostJIT* shared) { shared->invalidate_all(); });
-    for (auto& gt : per_thread) gt->jit->invalidate_all();
+    jit_.for_each_live([&](FrostJIT* shared) { frost_invalidate_all(*shared); });
+    for (auto& gt : per_thread) frost_invalidate_all(*gt->jit);
 }
 // The robust-list exit walk is inlined in thread_entry below; the
 // syscall-side version in Threads.cpp is authoritative — keep in sync.
@@ -106,7 +107,7 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
                     // (default, Task 3). The shared mode serializes run_block
                     // via blocks_mutex_; the per-thread mode is lock-free.
                     FrostJIT* thread_jit = own_jit ? own_jit : emu->jit_.get();
-                    if (thread_jit) thread_jit->run_block(cpu, *emu);
+                    if (thread_jit) frost_run_block(*thread_jit, cpu, *emu);
                     else emu->step(cpu);  // a fork child abandoned the inherited JIT
                 } else {
                     emu->step(cpu);
@@ -421,13 +422,13 @@ int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
     // by releasing blocks_mutex_ before block execution.
     static bool no_shared_jit = (getenv("BIFROST_NO_SHARED_JIT") != nullptr);
     if (jit_enabled_ && jit_ && no_shared_jit) {
-        gt->jit = std::make_unique<FrostJIT>();
+        gt->jit = make_frost_jit();
         if (gt->jit) {
-            gt->jit->set_direct_window(mem_.direct_window(), &mem_);
+            frost_set_direct_window(*gt->jit, mem_.direct_window(), &mem_);
             // Other threads invalidate this JIT (invalidate_jit_range) while
             // its owner executes from it: single-thread W^X toggling made
             // the running buffer RW (SIGSEGV ACCERR on the next fetch).
-            gt->jit->enter_multithreaded();
+            frost_enter_multithreaded(*gt->jit);
         }
     }
     // Before a second vCPU can execute, unpatch all chain slots and
@@ -436,7 +437,7 @@ int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
     // serialize after a code write). The main JIT needs this in per-thread
     // mode too: workers invalidate it while main runs. No-op after the
     // first spawn.
-    if (jit_) jit_->enter_multithreaded();
+    if (jit_) frost_enter_multithreaded(*jit_.get());
     mark_guest_multithreaded_();
     GuestThread* gtp = gt.get();
     // Start the host thread and install its handle BEFORE publishing the
@@ -913,7 +914,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     std::vector<FrostJIT*> jits_locked;
     bool keep_jit = false;
     const auto unlock_jits = [&] {
-        for (FrostJIT* jit : jits_locked) jit->unlock_after_fork();
+        for (FrostJIT* jit : jits_locked) frost_unlock_after_fork(*jit);
         jits_locked.clear();
     };
     const auto lock_jits = [&] {
@@ -922,7 +923,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         bool all = true;
         jit_.for_each_live_held([&](FrostJIT* jit) {  // jit_list_lock is held
             if (!all) return;
-            if (jit->try_lock_for_fork()) jits_locked.push_back(jit);
+            if (frost_try_lock_for_fork(*jit)) jits_locked.push_back(jit);
             else all = false;
         });
         if (!all) unlock_jits();
@@ -990,7 +991,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     }
     if (descriptors_lock.owns_lock()) descriptors_lock.unlock();
     if (child_pid == 0 && keep_jit) {
-        for (FrostJIT* jit : jits_locked) jit->reset_after_fork_child();
+        for (FrostJIT* jit : jits_locked) frost_reset_after_fork_child(*jit);
         jits_locked.clear();
     } else {
         unlock_jits();
@@ -1155,7 +1156,7 @@ void sdl_thread_entry(Emulator* emu, Emulator::SdlThread* st) {
         cpu.jit_stop_pc = SENTINEL_LR;
         while (cpu.running && cpu.pc != SENTINEL_LR) {
             try {
-                if (emu->jit_) emu->jit_->run_block(cpu, *emu);
+                if (emu->jit_) frost_run_block(*emu->jit_.get(), cpu, *emu);
                 else emu->step(cpu);
             } catch (DecodeError&) {
                 // Synchronous SIGSEGV (zero-page call) or SIGILL; with a
@@ -1332,7 +1333,7 @@ uint64_t Emulator::spawn_sdl_thread(uint64_t fn, uint64_t data) {
     }
     // SDL threads run guest code through the shared main JIT — same
     // MT-safe gate as spawn_thread (no-op after the first spawn).
-    if (jit_) jit_->enter_multithreaded();
+    if (jit_) frost_enter_multithreaded(*jit_.get());
     alive_threads_.fetch_add(1);
     mark_guest_multithreaded_();
     SdlThread* stp = st.get();

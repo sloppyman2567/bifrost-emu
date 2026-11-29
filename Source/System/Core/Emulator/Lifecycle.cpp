@@ -14,7 +14,8 @@
 #include "System/VFS/Nodes/HostNode.hpp"  // wl fd publisher wraps duped host fds
 #include <fcntl.h>
 #include <unistd.h>
-#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Preemption.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -38,7 +39,7 @@ void Emulator::set_verbose(bool v) {
     verbose_ = v;
     // -v prints the JIT's guest-instruction counts at exit, so have the translator emit the counters that make them exact.
     // BIFROST_PROF's sampler does not print them, and must not pay for them.
-    FrostJIT::request_block_stats(v || dbg().stats_period > 0.0);
+    frost_request_block_stats(v || dbg().stats_period > 0.0);
 }
 Emulator::Emulator(uint64_t guest_window_max) : mem_(true, guest_window_max),
     debugger_(std::make_unique<GuestDebugger>(*this)) {
@@ -93,7 +94,7 @@ static void resolve_crash_module(DynamicLinker* dl, uint64_t pc,
 }
 // ── Run loop ──────────────────────────────────────────────────────────
 int Emulator::run() {
-    FrostJIT::request_block_stats(verbose_ || dbg().stats_period > 0.0);
+    frost_request_block_stats(verbose_ || dbg().stats_period > 0.0);
     if (!debugger_->register_task(main_cpu_)) return 1;
     uint64_t count = 0;
     uint32_t preempt_seen = g_jit_preempt_epoch.load(std::memory_order_relaxed);

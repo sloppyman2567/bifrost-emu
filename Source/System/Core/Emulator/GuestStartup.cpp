@@ -15,7 +15,6 @@
 #include <limits.h>
 #include <pwd.h>
 #include <unistd.h>
-#include "FrostJIT/Compiler/FrostJIT.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

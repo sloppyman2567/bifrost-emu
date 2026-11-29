@@ -13,7 +13,7 @@
 #include "System/Core/CPU.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
-#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -364,16 +364,16 @@ int bifrost_get_jit_stats(const bifrost_emu_t* emu, bifrost_jit_stats_t* stats) 
     auto& emu_ref = const_cast<arm64emu::Emulator&>(e->emu);
     auto* jit = emu_ref.jit();
     if (!jit) return -1;
-    // Populate from FrostJIT's public counters.
-    stats->blocks_translated     = jit->blocks_translated;
-    stats->blocks_executed       = jit->blocks_executed;
-    stats->cache_hits            = jit->cache_hits;
-    stats->cache_misses          = jit->cache_misses;
-    stats->interpreter_fallbacks = jit->interpreter_fallbacks;
-    stats->block_chains_patched  = jit->block_chains_patched;
-    stats->code_cache_used       = jit->code_buf_used();
-    stats->code_cache_size       = jit->code_buf_size();
-    stats->cache_entries         = jit->cache_entries();
+    const arm64emu::FrostCounters c = arm64emu::frost_counters(*jit);
+    stats->blocks_translated     = c.blocks_translated;
+    stats->blocks_executed       = c.blocks_executed;
+    stats->cache_hits            = c.cache_hits;
+    stats->cache_misses          = c.cache_misses;
+    stats->interpreter_fallbacks = c.interpreter_fallbacks;
+    stats->block_chains_patched  = c.block_chains_patched;
+    stats->code_cache_used       = c.code_cache_used;
+    stats->code_cache_size       = c.code_cache_size;
+    stats->cache_entries         = c.cache_entries;
     return 0;
 }
 // ── Breakpoints ────────────────────────────────────────────────────────

@@ -29,7 +29,6 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-#include "FrostJIT/Compiler/FrostJIT.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

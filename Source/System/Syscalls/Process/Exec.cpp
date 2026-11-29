@@ -19,7 +19,7 @@
 #include "System/Core/DebugFlags.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/VFS/VFS.hpp"
-#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
 #include "System/Loader/DynamicLinker.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -276,7 +276,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     // Once the image is replaced, restart_jit_for_exec() abandons
     // this JIT and builds a fresh one for the new program.
     if (emu.jit()) {
-        emu.jit()->jit_disabled_.store(true, std::memory_order_relaxed);
+        frost_stop_translating(*emu.jit());
     }
     // Linux kills all other threads on execve; the caller survives
     // as the new main. Join them BEFORE tearing down memory so

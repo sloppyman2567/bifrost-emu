@@ -12,7 +12,6 @@
 #include "System/VFS/Nodes/HostNode.hpp"  // wl fd publisher wraps duped host fds
 #include <fcntl.h>
 #include <unistd.h>
-#include "FrostJIT/Compiler/FrostJIT.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

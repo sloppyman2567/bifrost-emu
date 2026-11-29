@@ -16,7 +16,7 @@
 #include <fstream>
 #include <fcntl.h>
 #include <unistd.h>
-#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/EmulatorBridge.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -60,7 +60,7 @@ void Emulator::wire_thunk_glfw_cb_runner_() {
             cpu->tpidrro_el0 = tls;
         }
         cpu->tid = next_tid_.fetch_add(1);
-        if (jit_) jit_->enter_multithreaded();
+        if (jit_) frost_enter_multithreaded(*jit_.get());
         mark_guest_multithreaded_();
         return cpu;
     });
@@ -224,7 +224,7 @@ void Emulator::wire_thunk_audio_runner_() {
                      cpu->tpidrro_el0 = tls;
                      cpu->tid = next_tid_.fetch_add(1);
                      cpu->is_fork_process = false;
-                     if (jit_) jit_->enter_multithreaded();
+                     if (jit_) frost_enter_multithreaded(*jit_.get());
                      // This is the emulator's equivalent of creating a
                      // guest pthread: tell glibc not to use its single-thread
                      // fast paths. Store exactly the exported char byte.
