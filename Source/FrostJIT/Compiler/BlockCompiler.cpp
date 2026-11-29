@@ -954,6 +954,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     //     leaves the written-first ones out.
     {
         for (int i = 0; i < 32; i++) arch_pin_[i] = -1;
+        for (int8_t& a : soft_pin_arch_) a = -1;
+        soft_pin_reload_ = 0;
+        soft_pin_noted_ = false;
         pinned_host_regs_ = 0;
         keep_store_dest_ = false;
         bool no_selfloop = (mt_active() && dbg().no_chain) ||
@@ -1008,6 +1011,18 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             vreg_last_use_[a] = ++regalloc_lru_counter_;
             if (a > max_vreg_) max_vreg_ = a;
         }
+    }
+    // Soft pins (select_arch_pins): loaded here too, clean, in caller-saved registers the allocator may take back. The
+    // back edge reloads whichever is no longer in place (soft_pins_out_of_place), so the body may evict them freely.
+    for (int i = 0; i < NUM_SOFT_PIN_REGS; ++i) {
+        const int a = soft_pin_arch_[i], host = SOFT_PIN_REGS[i];
+        if (a < 0) continue;
+        emit_load_arm(host, a);
+        vreg_home_[a] = host;
+        reg_vreg_[host] = a;
+        vreg_dirty_[a] = false;
+        vreg_last_use_[a] = ++regalloc_lru_counter_;
+        if (a > max_vreg_) max_vreg_ = a;
     }
     // A published MT self-loop checks the callback sentinel once per entry here, past the pin preloads and before
     // the body start the back edge jumps to, so an iteration pays no compare for it.
@@ -1192,6 +1207,16 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             const IRInst& inst = ir_block.insts[i];
             if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 <= 30)
                 note_vreg_use(inst.src1, static_cast<uint16_t>(i));
+        }
+    }
+    // A soft pin is read at the LOAD_REGs of its register: recorded like a register-passing copy, so the allocator keeps
+    // it until its last read instead of taking its host register first.
+    for (int i = 0; i < NUM_SOFT_PIN_REGS; ++i) {
+        if (soft_pin_arch_[i] < 0) continue;
+        for (size_t k = 0; k < ir_block.insts.size(); k++) {
+            const IRInst& inst = ir_block.insts[k];
+            if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 == static_cast<unsigned>(soft_pin_arch_[i]))
+                note_vreg_use(inst.src1, static_cast<uint16_t>(k));
         }
     }
     // Loads into cached XMMs and compares against a register's memory home
@@ -1576,6 +1601,24 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         const size_t jump = emit_jmp_rel32_placeholder();
         patch_jmp_rel32(jump, static_cast<int32_t>(static_cast<int64_t>(regs_entry_off_) - static_cast<int64_t>(jump + 5)));
         regs_entry_publish = regs_entry_pc_off_;
+    }
+    // A soft pin the back edge found out of place is reloaded on every iteration, behind a copy in the body and a jump
+    // through the reconcile stub: more than the load it was meant to save. Translate the loop again without it, as the
+    // code-chunk overflow below does. Only for a loop without mid-block exits: their stubs and exit profiles are made
+    // while the block compiles, and a rewind does not take them back. Each retry vetoes at least one more register.
+    if (soft_pin_reload_ && !block_has_side_exit_ && !carry_profile_ && !code_buf_overflow_) {
+        uint32_t veto = soft_pin_veto_pc_ == start_pc ? soft_pin_veto_ : 0;
+        const uint32_t before = veto;
+        for (int i = 0; i < NUM_SOFT_PIN_REGS; ++i)
+            if ((soft_pin_reload_ >> i & 1) && soft_pin_arch_[i] >= 0) veto |= 1u << soft_pin_arch_[i];
+        if (veto != before) {
+            rewind_codegen(block_start);
+            if (core_ != this) discard_staged();
+            make_executable();
+            soft_pin_veto_ = veto;
+            soft_pin_veto_pc_ = start_pc;
+            return translate_block(emu, start_pc);
+        }
     }
     rp_stub_first_ = static_cast<uint32_t>(reg_stubs_.size());
     if (rp_entry_) rp_emit_stubs(regs_entry_publish);

@@ -44,6 +44,11 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     // cpu.regs[] first, or the next iteration's LOAD_REG reads the previous
     // iteration's value. Mapping and dirty state stay for the exits below.
     store_dirty_unpinned_arch_regs();
+    // Soft pins the body evicted are reloaded on the way to the body (their memory is exact: a soft pin is never written).
+    // Their places were read at the branch's jcc (note_soft_pins_at_branch); without that note, read them here, which
+    // can only ask for more reloads (mappings only go away between the jcc and this slot).
+    if (!soft_pin_noted_) soft_pin_reload_ = soft_pins_out_of_place();
+    soft_pin_noted_ = false;
     if (!mt_active()) {
         // The loop-layout reconcile belongs only to the patched edge: an
         // unpatched slot (differential replay) falls into the caller's exit,
@@ -71,6 +76,7 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     }
     // Reconcile the loop layout only after every exit check: a cold exit
     // below still observes the original branch-point layout.
+    emit_soft_pin_reloads(soft_pin_reload_);
     vec_writeback_dynamic();
     emit_byte(0xE9);
     emit_u32(static_cast<uint32_t>(static_cast<int32_t>(block_body_start_off_ - (code_buf_used_ + 4))));
@@ -79,6 +85,30 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     emit_mov_imm_to_rax(target_pc);
     // The caller emits the taken cold exit, committing GPRs and vectors.
     return true;
+}
+// Soft pins (FrostJIT.hpp) no longer in their register at a back edge.
+uint8_t FrostJIT::soft_pins_out_of_place() const {
+    uint8_t mask = 0;
+    for (int i = 0; i < NUM_SOFT_PIN_REGS; ++i) {
+        const int a = soft_pin_arch_[i], host = SOFT_PIN_REGS[i];
+        if (a >= 0 && (vreg_home_[a] != host || reg_vreg_[host] != a)) mask |= 1u << i;
+    }
+    return mask;
+}
+// Reads where the soft pins are just before a self-loop back edge's jcc. The allocator state there is the run-time state
+// of the taken path up to its slot, because nothing on that path touches SOFT_PIN_REGS: the flag commit takes RAX/RCX/RDX,
+// the MT poll and the next pc RAX, and the dirty stores and the stats counter only write memory. Code added there must
+// keep it so. The fall-through path is emitted first and may take a soft pin's register at compile time; it never runs
+// on the taken path, so reading the state at the slot instead would reload a soft pin that is still in place.
+void FrostJIT::note_soft_pins_at_branch(uint64_t target_pc) {
+    if (target_pc != current_start_pc_) return;
+    soft_pin_reload_ = soft_pins_out_of_place();
+    soft_pin_noted_ = true;
+}
+// Loads the masked soft pins from cpu.regs[] into their registers; the body start expects them there.
+void FrostJIT::emit_soft_pin_reloads(uint8_t mask) {
+    for (int i = 0; i < NUM_SOFT_PIN_REGS; ++i)
+        if (mask & (1u << i)) emit_load_arm(SOFT_PIN_REGS[i], soft_pin_arch_[i]);
 }
 // Compares cpu.jit_stop_pc with a self-loop's own head and returns the jcc (je = 0x4: leave on a match). A pc that fits
 // imm32 compares exactly; above that (Android code lives above 2 GiB) there is no imm32 form and loading the pc
@@ -120,14 +150,16 @@ void FrostJIT::note_selfloop_jcc(size_t jcc_patch, size_t taken_label) {
         selfloop_patch_off_ - jcc_patch <= UINT16_MAX)
         selfloop_jcc_off_ = jcc_patch;
 }
-// Out-of-line reconcile for a single-thread self-loop back-edge: reconcile the
-// demand-slot layout, then enter the body. Emitted after the exit that follows
-// the slot (state-neutral, like the MT edge), and only when the layout differs;
-// otherwise the slot keeps jumping straight to the body.
+// Out-of-line reconcile for a single-thread self-loop back-edge: reload the soft
+// pins out of place and reconcile the demand-slot layout, then enter the body.
+// Emitted after the exit that follows the slot (state-neutral, like the MT edge),
+// and only when there is something to do; otherwise the slot keeps jumping
+// straight to the body.
 void FrostJIT::emit_selfloop_reconcile_stub() {
     if (!selfloop_reconcile_after_) return;
     selfloop_reconcile_after_ = false;
     const size_t stub = code_buf_used_;
+    emit_soft_pin_reloads(soft_pin_reload_);
     vec_writeback_dynamic();
     if (code_buf_used_ == stub) return;
     emit_byte(0xE9);
@@ -296,6 +328,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // RAX will hold the next PC. Spill its occupant before the MOV;
             // spills are flag-neutral, so they preserve TEST's branch result.
             clobber_host_reg(RAX);
+            note_soft_pins_at_branch(bp.target);
             // jcc to taken target
             uint8_t cc = (bp.cond == 0) ? 4 /*JE*/ : 5 /*JNE*/;
             size_t jcc_patch = emit_jcc_rel32_placeholder(cc);
@@ -359,6 +392,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             emit_byte(modrm(3, 4, s1 & 7)); // BT /4 (not BTS /5)
             emit_byte(bp.bit);
             clobber_host_reg(RAX);
+            note_soft_pins_at_branch(bp.target);
             // jcc: TBZ (cond=0, EQ) → JNC (bit==0, CF=0) → JAE (cc=3)
             //      TBNZ (cond=1, NE) → JC (bit==1, CF=1) → JB (cc=2)
             uint8_t cc = (bp.cond == 0) ? 3 /*JNC/JAE*/ : 2 /*JC/JB*/;
@@ -463,6 +497,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // back, and the body reads them only through their mapping (the
             // preload raises max_vreg_), never from cpu.regs[].
             flush_all_vregs_but_pins();
+            note_soft_pins_at_branch(bp.target);
             if (direct_mask) {
                 emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, NZCV_OFF);  // test dword [nzcv], mask
                 emit_u32(direct_mask);

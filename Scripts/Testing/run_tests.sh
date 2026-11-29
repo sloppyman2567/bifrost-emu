@@ -351,6 +351,8 @@ UNIT_TESTS=(
     "jit_unmap_reuse_race|Tests/Unit/jit_unmap_reuse_race.elf||30|jit_unmap_reuse_race: ALL PASS"
     "jit_selfloop_writeback|Tests/Unit/jit_selfloop_writeback.elf||15|jit_selfloop_writeback: ALL PASS"
     "jit_selfloop_pins|Tests/Unit/jit_selfloop_pins.elf||15|jit_selfloop_pins: ALL PASS"
+    # Loop-invariant registers kept in R9/R11/R8 across a self-loop, reloaded at the back edge when the body took one.
+    "jit_soft_pins|Tests/Unit/jit_soft_pins.elf||15|jit_soft_pins: ALL PASS"
     "jit_pin_inplace|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS"
     "jit_dispatch_cache|Tests/Unit/jit_dispatch_cache.elf||15|jit_dispatch_cache: ALL PASS"
     "jit_call_helpers|Tests/Unit/jit_call_helpers.elf||15|jit_call_helpers: ALL PASS"

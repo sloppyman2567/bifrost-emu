@@ -24,7 +24,8 @@
 //         pushes and pops it.
 //   RBP = the block's frame (stack slots of spilled vregs).
 //   RAX, RCX, RDX, R8, R9, R11 and R12-R15 are allocatable (ALLOC_REGS);
-//   a self-loop pins up to four guest registers in R12-R15 (PIN_REGS).
+//   a self-loop pins up to four guest registers in R12-R15 (PIN_REGS) and keeps up
+//   to three loop-invariant ones in R9/R11/R8 (SOFT_PIN_REGS).
 //   The Emulator* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
 // ── Guest state in CPU ──────────────────────────────────────────────────
@@ -1678,6 +1679,12 @@ private:
     // every loop iteration otherwise pays for its loop-carried arch values.
     static constexpr int PIN_REGS[4] = {R12, R13, R14, R15};
     static constexpr int NUM_PIN_REGS = 4;
+    // Soft pins: beside the pins, a self-loop keeps up to three loop-invariant guest registers (read, never written in the
+    // loop) in caller-saved registers the loop terminator leaves alone (its flag commit takes RAX/RCX/RDX, its pc RAX). They
+    // are ordinary clean mappings: an emitter that needs the register evicts them, memory always holds their value, and the
+    // back edge reloads only the ones no longer in place (soft_pin_reload_), in the ST reconcile stub or before the MT jump.
+    static constexpr int SOFT_PIN_REGS[3] = {R9, R11, R8};
+    static constexpr int NUM_SOFT_PIN_REGS = 3;
     // ── Register passing (BIFROST_CARRY; RegisterPassing.cpp) ────────────────────────────────
     // A chain edge may pass guest registers in host registers: the predecessor leaves clean copies at its slot, and a successor
     // whose entry loads are all covered by them is entered past those loads. A guest register has one canonical host register
@@ -2341,6 +2348,16 @@ private:
     void note_selfloop_jcc(size_t jcc_patch, size_t taken_label);
     size_t  selfloop_target_off_ = 0;    // where the patched slot jumps: the body, or the reconcile stub
     bool    selfloop_reconcile_after_ = false;  // an ST back-edge still owes its reconcile stub
+    int8_t  soft_pin_arch_[3] = {-1, -1, -1};   // guest register held in SOFT_PIN_REGS[i], or -1 (select_arch_pins)
+    uint8_t soft_pin_reload_ = 0;              // soft pins the back edge must reload (bit i: SOFT_PIN_REGS[i])
+    bool    soft_pin_noted_ = false;           // soft_pin_reload_ was read at the back edge's jcc
+    // Guest registers (bit a) that a retranslation of the loop at soft_pin_veto_pc_ must not soft-pin: they were out of
+    // place at its back edge, so each iteration would reload them behind a copy and a jump (translate_block retries).
+    uint32_t soft_pin_veto_ = 0;
+    uint64_t soft_pin_veto_pc_ = 0;
+    void    emit_soft_pin_reloads(uint8_t mask);
+    uint8_t soft_pins_out_of_place() const;
+    void    note_soft_pins_at_branch(uint64_t target_pc);
     size_t  block_body_start_off_ = 0;   // offset of block body (after prologue)
     // Chain-skip entry (BIFROST_CHAIN_SKIP=1): offset right after the
     // window/vec-cache prologue setup but PAST the push/frame/reg-setup,

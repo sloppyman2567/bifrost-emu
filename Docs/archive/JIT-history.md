@@ -2,6 +2,44 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Soft pins: loop-invariant registers beside the pins (2026-11-29)
+
+Asked for as "extend the register passing properly" for CoreMark. Reading the code first changed the target: the two matrix loops
+the profile ranked (`0x401de0`, 6.7% of samples, and `0x401f84`, 10.9%) are single-block self-loops, not multi-block loops (the
+"four-block loop" of the 11-29 profile was the outer loop). Each keeps seven guest registers live across iterations, and only four
+fit in R12-R15: in `0x401de0` the pins went to x0, x2, x3 and the temporary x6, and every pass loaded w4, x21, w20 and x19 and
+stored w5 (15 host instructions for 8 guest ones, unguarded Linux mode).
+
+A fifth pin would need saving around every emitter that uses RAX/RCX/RDX/R8 as scratch and every memory slow path
+(`MEM_CLOBBER`). Soft pins avoid that: up to three loop invariants in R9/R11/R8 as ordinary clean mappings, preloaded with the pins
+and reloaded at the back edge when an emitter or the allocator took the register. Three things it took:
+
+- The pin selection's temporary estimate charges each guarded access two to three scratch registers; with it, both loops had
+  no room (4 pins + 6 estimated temporaries). An unguarded access is now charged one less for the soft-pin room only, and the
+  room assumes at most three temporaries: the allocator's eviction is optimal once it sees the soft pins' reads.
+- It did not see them: the use-scan skips `LOAD_REG`'s guest operand, so a soft pin looked dead and went first, as register
+  passing had found for its copies. The soft pins' `LOAD_REG`s are now recorded uses.
+- Reading where the soft pins are at the back-edge slot made `0x401de0` reload w20 every pass although R8 still held it: the
+  fall-through path is compiled before the taken one and took R8 at compile time. The position is now read just before the
+  jcc; the taken path up to the slot touches only RAX/RCX/RDX. In that loop the load into the pinned x6 still frees R8, so
+  w20 is reloaded each pass: a copy in the body, a load and a jump through the reconcile stub, more than the load it replaced.
+  `translate_block` now translates such a loop again with that register vetoed (the code-chunk overflow's rewind), except a
+  loop with mid-block exits or a Carry profile, whose stubs a rewind would not take back.
+
+CoreMark `0 0 0 200000` (crc 0x4983 every run), same binary, `BIFROST_NO_SOFT_PINS=1` against the default, five alternating pairs
+pinned to core 3, `perf stat -e instructions:u,cycles:u`. Before the retry: instructions 132.450 G off, 134.310 G on (+1.4%);
+cycles median 39.70 G off, 39.24 G on (-1.2%); 22,391 and 22,604 it/s. With the retry (load average 2.7, so cycles noisier):
+132.432 G and 133.321 G (+0.7%); cycles median 39.41 G and 39.00 G (-1.0%); 22,551 and 22,763 it/s (+0.9%). Instructions cannot
+drop: a load becomes a register copy and each loop entry adds up to three loads; the gain is loads leaving the load ports. Both
+sessions point the same way but the cycle gain is the size of the noise, and no code placements were swept.
+
+`jit_soft_pins` (42 checks: `b.hi`, `cbnz` and `tbnz` loops; a loop with more temporaries than registers, once plain and once with a
+mid-block exit; a fault in the loop reporting every invariant; everything again with a second thread) passes under the JIT,
+`--no-jit` and QEMU, and fails 6 checks on a build that skips the back-edge reload. It starts a thread and faults, so
+`verify_jit.sh` runs it as a threaded oracle (under differential replay musl's `stlxr` in `pthread_create` diverged, the known
+replay limit for exclusives). `make verify` and the JIT selection pass. Not tested: Android, where guarded accesses may take
+R8/R9/R11 more often (not checked), any game, and the translation time the retries add.
+
 ## rc.2 measurements (2026-11-29)
 
 The figures of [PERFORMANCE.md](../PERFORMANCE.md) for 2.0.0-rc.2. Both builds from `git archive` of their commits (HEAD 9895a413 before the version

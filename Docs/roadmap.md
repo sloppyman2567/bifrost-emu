@@ -41,6 +41,7 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
   protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, some narrowing shifts, and whatever else shows up while Android starts.
 - **Carry regions:** keep registers loaded across loops made of several blocks ([design](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- **Soft pins without copies:** let instructions read a soft pin's register directly, as they read a pin, instead of copying it first.
 
 It's done when CoreMark, the game-style tests and a real game all run fewer host instructions, with no new bugs and no slower Android start.
 

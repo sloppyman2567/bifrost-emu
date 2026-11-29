@@ -95,6 +95,7 @@ struct DebugFlags {
     bool jit_dump = false;  // BIFROST_JIT_DUMP: dump the IR of every compiled block
     bool no_pin = false;  // BIFROST_NO_PIN: no pinned host registers in loops
     bool no_pin_inplace = false;  // BIFROST_NO_PIN_INPLACE: pinned registers are read and updated through scratch copies
+    bool no_soft_pins = false;    // BIFROST_NO_SOFT_PINS: a self-loop keeps no loop-invariant registers in R9/R11/R8
     bool no_chain_skip = false;  // BIFROST_NO_CHAIN_SKIP: chain edges do not skip the frame teardown and prologue
     bool no_direct_call = false;  // BIFROST_NO_DIRECT_CALL: BL sites call through the helper, not a patched direct call
     bool no_fwd = false;  // BIFROST_NO_FWD: skip load/store forwarding in the optimizer
@@ -339,6 +340,7 @@ struct DebugFlags {
         f.jit_dump = env("BIFROST_JIT_DUMP");
         f.no_pin = env("BIFROST_NO_PIN");
         f.no_pin_inplace = env("BIFROST_NO_PIN_INPLACE");
+        f.no_soft_pins = env("BIFROST_NO_SOFT_PINS");
         f.no_chain_skip = env("BIFROST_NO_CHAIN_SKIP");
         f.no_direct_call = env("BIFROST_NO_DIRECT_CALL");
         f.no_fwd = env("BIFROST_NO_FWD");
