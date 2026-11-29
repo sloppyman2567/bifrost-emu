@@ -22,6 +22,10 @@ graphics/audio adapters.
 
 - Start from the concrete failure, trace the first wrong value and compare with a trusted reference. Prefer primary
   sources. Say which claims were checked against a source and which were only observed in tests.
+- Judge a change by the sites it reaches, not by the size of the file. Before calling something extendable rather than
+  rewritten, grep every assumption the new contract breaks (a namespace bound, a variable range, a hard-coded slot
+  mapping, an enum arm) and list the functions that encode the old contract; price the work by those sites, not by line
+  counts or a first read. Say what survives unchanged and name what was checked.
 - Keep correctness first: guest/host address boundaries, mapping and signal semantics, register widths and precise
   fault state. Never tailor runtime behaviour to one host, kernel or benchmark.
 - Preserve uncommitted work, keep changes scoped and stay on the current branch. Commit related code and docs only;
