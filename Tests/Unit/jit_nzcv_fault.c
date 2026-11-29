@@ -1,0 +1,115 @@
+// NZCV at a fault the JIT reaches before it stores the flags (Source/FrostJIT/Compiler/Flags.cpp, nzcv_lazy_). Each probe sets the flags
+// with cmp, cmn or tst, faults on a guarded access, and sets them again: the JIT keeps the flags out of memory between the two setters
+// and its fault exit recomputes them from the compare's inputs. The handler checks the NZCV and registers the signal frame shows and
+// skips the access. Forms: 64 and 32 bits, register and immediate operands, all four flags, a load that overwrites a compare input,
+// a store, a fault on the second access, and a control whose input is rewritten before the access. QEMU is an oracle.
+#define _GNU_SOURCE
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+static uintptr_t expected_pc;
+static uint32_t expected_nzcv;
+static uint64_t expected_x19;
+static volatile sig_atomic_t faults;
+static int bad;
+static char *page;
+
+static void handler(int signo, siginfo_t *info, void *context) {
+    ucontext_t *uc = context;
+    if (signo != SIGSEGV || !expected_pc) _exit(90);
+    const uint32_t nzcv = uc->uc_mcontext.pstate & 0xf0000000u;
+    if ((char *)info->si_addr < page || (char *)info->si_addr >= page + 4096 || uc->uc_mcontext.pc != expected_pc ||
+        nzcv != expected_nzcv || uc->uc_mcontext.regs[19] != expected_x19) {
+        if (bad < 8)
+            printf("FAIL: pc %llx (want %llx) nzcv %08x (want %08x) x19 %llx (want %llx)\n", (unsigned long long)uc->uc_mcontext.pc,
+                   (unsigned long long)expected_pc, nzcv, expected_nzcv, (unsigned long long)uc->uc_mcontext.regs[19],
+                   (unsigned long long)expected_x19);
+        ++bad;
+    }
+    ++faults;
+    uc->uc_mcontext.pc += 4;
+}
+
+enum { SUB, ADD, AND };
+static uint32_t flags_of(int kind, int w64, uint64_t a, uint64_t b) {
+    uint64_t r;
+    int n, z, c = 0, v = 0;
+    if (!w64) { a = (uint32_t)a; b = (uint32_t)b; }
+    const uint64_t sign = w64 ? 1ull << 63 : 1ull << 31, mask = w64 ? ~0ull : 0xffffffffull;
+    if (kind == AND) {
+        r = a & b;
+    } else if (kind == SUB) {
+        r = (a - b) & mask;
+        c = a >= b;
+        v = ((a ^ b) & (a ^ r) & sign) != 0;
+    } else {
+        r = (a + b) & mask;
+        c = r < a;
+        v = (~(a ^ b) & (a ^ r) & sign) != 0;
+    }
+    n = (r & sign) != 0;
+    z = r == 0;
+    return (uint32_t)n << 31 | (uint32_t)z << 30 | (uint32_t)c << 29 | (uint32_t)v << 28;
+}
+
+// SETTER sets the flags from x19 and x20; BETWEEN runs before the faulting ACCESS; the next cmp ends the window.
+#define PROBE(SETTER, BETWEEN, ACCESS, kind, w64, a, b, x19_after) do { \
+    expected_nzcv = flags_of(kind, w64, a, b); \
+    expected_x19 = (x19_after); \
+    const int before = faults; \
+    __asm__ volatile( \
+        "adr x9, 1f\n\tstr x9, [%[epc]]\n\t" \
+        "mov x19, %[va]\n\tmov x20, %[vb]\n\tmov x12, #3\n\t" \
+        SETTER "\n\t" BETWEEN "\n\t" \
+        "1: " ACCESS "\n\t" \
+        "add x12, x12, #1\n\tcmp x12, #9\n\t" \
+        : : [epc] "r"(&expected_pc), [va] "r"((uint64_t)(a)), [vb] "r"((uint64_t)(b)), [addr] "r"(page), [ok] "r"(&scratch) \
+        : "x9", "x10", "x11", "x12", "x19", "x20", "x21", "cc", "memory"); \
+    if (faults != before + 1) { if (bad < 8) printf("FAIL: %s did not fault once\n", SETTER); ++bad; } \
+} while (0)
+
+static uint64_t scratch;
+
+static void round_of_probes(void) {
+    const uint64_t big = 0x8000000000000000ull, max = 0x7fffffffffffffffull;
+    PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 0x1357, 0x2468, 0x1357);
+    PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 5, 5, 5);
+    PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, big, 1, big);
+    PROBE("cmp w19, w20", "", "ldr w10, [%[addr]]", SUB, 0, 0x80000000u, 1, 0x80000000u);
+    PROBE("cmp x19, #0x123", "", "ldrb w10, [%[addr], #7]", SUB, 1, 0x100, 0x123, 0x100);
+    PROBE("cmn x19, x20", "", "ldr x10, [%[addr]]", ADD, 1, max, 1, max);
+    PROBE("cmn x19, x20", "", "ldrh w10, [%[addr]]", ADD, 1, ~0ull, 1, ~0ull);
+    PROBE("cmn w19, #5", "", "ldr w10, [%[addr]]", ADD, 0, 0xfffffffbu, 5, 0xfffffffbu);
+    PROBE("tst x19, x20", "", "ldr x10, [%[addr]]", AND, 1, 0xf0, 0x0f, 0xf0);
+    PROBE("tst x19, x20", "", "ldr x10, [%[addr]]", AND, 1, big, ~0ull, big);
+    PROBE("tst w19, #0xff00", "", "ldr x10, [%[addr]]", AND, 0, 0x1200, 0xff00, 0x1200);
+    // The load writes a compare input: the fault comes first, so the flags and x19 are the old ones.
+    PROBE("cmp x19, x20", "", "ldr x19, [%[addr]]", SUB, 1, 7, 9, 7);
+    PROBE("cmp x19, x20", "", "str x21, [%[addr], #16]", SUB, 1, 9, 7, 9);
+    // Plain ALU work and a good access before the faulting one.
+    PROBE("cmp x19, x20", "add x11, x19, #1\n\tldr x10, [%[ok]]\n\teor x11, x11, x10", "ldr x10, [%[addr]]", SUB, 1, 3, 3, 3);
+    // Control: x19 is rewritten before the access, so the flags must be stored first.
+    PROBE("cmp x19, x20", "mov x19, #77", "ldr x10, [%[addr]]", SUB, 1, 4, 8, 77);
+}
+
+int main(void) {
+    page = mmap(NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) return 2;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
+    for (int i = 0; i < 3000 && !bad; ++i) round_of_probes();
+    printf("jit_nzcv_fault: %d faults\n", (int)faults);
+    if (bad) { printf("jit_nzcv_fault: %d FAIL\n", bad); return 1; }
+    printf("jit_nzcv_fault: ALL PASS\n");
+    return 0;
+}

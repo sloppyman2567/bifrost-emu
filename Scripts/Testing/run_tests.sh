@@ -513,6 +513,7 @@ UNIT_TESTS=(
     "test_thread_exit_unmapped_tls|Tests/Unit/test_thread_exit_unmapped_tls.elf||60|ALL PASS"
     "test_memory_permissions|Tests/Unit/test_memory_permissions.elf||30|ALL PASS"
     "jit_host_fault|Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
+    "jit_nzcv_fault|Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
     "interp_host_fault|Tests/Unit/jit_host_fault.elf single||15|ALL PASS|INTERP"
     # Fixed mapping contents, concurrent fd reads during mmap, mremap
     # relocation contracts, and active alternate-stack changes (47 checks).

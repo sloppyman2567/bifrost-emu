@@ -289,6 +289,7 @@ void FrostJIT::dump_code_cache_stats() {
     }
     fprintf(stderr, "[JIT] MT publication: edges=%llu\n", (unsigned long long)mt_edges_published_.load());
     fprintf(stderr, "[JIT] side-exit blocks: %llu\n", (unsigned long long)side_exit_blocks.load());
+    fprintf(stderr, "[JIT] NZCV recomputed by fault exits: %llu\n", (unsigned long long)nzcv_recompute_exits.load(std::memory_order_relaxed));
     if (dbg().carry && dbg().carry_after)
         fprintf(stderr, "[JIT] carry when hot: Lean blocks counted=%llu, given Carry=%llu\n", (unsigned long long)lean_budgeted.load(std::memory_order_relaxed),
                 (unsigned long long)carry_promotions.load());

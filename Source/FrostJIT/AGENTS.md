@@ -146,6 +146,13 @@ A new history section can make an older "not measured" or "next section" line wr
   write without the lock (that loses ABA protection under real parallelism; only
   `jit_llsc_native`'s four-CPU LIFO shows it). The access is a registered fault site
   whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX.
+- NZCV out of memory (`nzcv_lazy_`, `Compiler/Flags.cpp`): `clobber_flags` skips the pack when the block's next ADDS/SUBS/TST comes first and only
+  `nzcv_lazy_safe_op` ops sit between (dead, or recomputed by the fault exits of the guarded accesses there from the setter's guest registers or
+  constants, which nothing may write before the last of them). It runs only while an op of `cur_insts_` compiles (`nzcv_scan_ok_`), never in the
+  epilogue. The recipe travels in `GuardState`, so a deferred tail sees the one of its access; `emit_memory_fault_exit` commits the registers and then
+  recomputes. Anything else compiled while a recipe is pending (and the unguarded LOAD_MEM/STORE_MEM fallback, whose helper can raise a guest fault)
+  calls `resolve_nzcv_lazy` first. Add an op to `nzcv_lazy_safe_op` only if it cannot exit, call out, read NZCV or fault except through
+  `emit_memory_fault_exit`. `jit_nzcv_fault` covers every setter form; removing the recompute fails it.
 - `flags_match_pstate_` (host flags loaded by a BRCOND, unchanged since) lets exits and
   `clobber_flags` skip the store; every flag setter must clear it, and only public
   Lean compiles use it (`host_flags_match_pstate()`). NZCV lives in `CPU::nzcv_host` as the

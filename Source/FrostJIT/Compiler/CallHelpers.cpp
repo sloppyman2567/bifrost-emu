@@ -187,6 +187,8 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
     // (a superset of the dirty ones).
     for (int v = 0; v < 32; ++v)
         if (vreg_home_[v] >= 0) emit_store_arm(v, vreg_home_[v]);
+    // NZCV the hot path left out of memory (nzcv_lazy_): every guest register is in cpu.regs now, so recompute it from there.
+    if (nzcv_lazy_.active) emit_nzcv_recompute(true);
     // Include loop-carried vector writes, preserving compile-time dirtiness
     // so the normal epilogue still emits its own writeback.
     vec_cache_writeback_all_pinned(false);
@@ -202,7 +204,7 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
     emit_mov_reg(RSI, CPU_REG);
     if (recoverable) {
         // The helper returns cpu.pc and reads block_pc only for fault tracing.
-        // NZCV was committed before the access, so the host flags are dead: one
+        // NZCV is in memory (committed before the access, or recomputed above), so the host flags are dead: one
         // push aligns the call, and the epilogue's `mov rsp, rbp` drops it.
         if (dbg().fault_trace) emit_mov_imm64(RDX, current_start_pc_);
         emit_push(RAX);

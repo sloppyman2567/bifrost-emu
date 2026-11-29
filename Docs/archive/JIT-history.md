@@ -2,6 +2,23 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## NZCV recomputed at faults instead of packed before accesses (2026-11-29)
+
+The first lead of the next section. `clobber_flags` packed live host flags before every guarded access (the gate compare overwrites RFLAGS), although
+in the hot cases the next `cmp` overwrites NZCV before anything reads it and only a fault in between needs it. Now the pack is skipped when the
+block's next ADDS/SUBS/TST comes before any op outside a short list (plain ALU, guest-register moves, guarded loads and stores); with guarded accesses
+in that window, their fault exits recompute NZCV from the setter's guest registers or constants, which nothing may write before the last of them.
+Anything else compiled while that is pending stores the flags first. Loops are not covered: a recompute in a loop head would be wrong on the first
+iteration, and the back edge's own skip (which ignores faults, the open "stale NZCV in fault frames" bug) is unchanged.
+
+CoreMark `0 0 0 200000`, pinned, six `TMPPAD` placements, alternating, against b8a52024: instructions 158.48 G -> 156.46 G (-1.3%) at every placement;
+cycles median 42.98 G -> 42.42 G (-1.3%), best 42.07 G -> 41.67 G, lower at all six. ART bootstrap (3 rounds): instructions 7.154-7.160 G -> 7.144-7.146 G,
+cycles 4.17-4.20 G -> 4.18-4.22 G, translation 534-540 ms -> 542-545 ms (the look-ahead; about 1%), 1,160 fault exits with the recompute per run.
+
+`jit_nzcv_fault` (new) faults inside such windows for every setter form and checks the signal frame; QEMU passes it, and a build without the recompute
+fails 11 of its probes. `make verify` (114 differential fixtures, 17 threaded oracles), the 64 JIT tests and the 65 toybox and real-world tests pass.
+Not measured: games, the game-style kernels.
+
 ## CoreMark by function and by kind of host op (2026-11-29)
 
 Question: is call and return bookkeeping CoreMark's bottleneck? Method: b8a52024, `Tests/Unit/coremark.elf 0 0 0 200000` pinned to one core, `perf
@@ -26,8 +43,8 @@ The crc functions (8.6%) and `cmp_complex` (1.9%) make up the rest; the emulator
 - Call and return bookkeeping is about 5% of CoreMark, a third of it in the state machine. It is not the bottleneck.
 - NZCV packs: 2.8% of all samples sit at branches, 2.4% before loads, 0.6% at `and`, 0.7% in taken side exits. The two hottest sites are list loops
   (`0x400f58`-`0x400f6c`: `ldr; cbz; ldr; ldrsh; cmp; b.ne`), which pack every iteration only so that a fault in the next iteration's loads shows the
-  previous `cmp`'s flags. Nothing else reads them, and the compare's inputs are intact at those loads, so fault recovery could recompute them. Not
-  tried.
+  previous `cmp`'s flags. Nothing else reads them, and the compare's inputs are intact at those loads, so fault recovery could recompute them. Done
+  for straight-line code in the section above; those two list loops are loops, which it does not cover.
 - The matrix loops at `0x401f84` (10.9%, a four-block loop in the loop report) and `0x401de0` (6.7%) reload five and four loop-invariant guest
   registers per pass: about 2.8% of all samples on those loads alone.
 

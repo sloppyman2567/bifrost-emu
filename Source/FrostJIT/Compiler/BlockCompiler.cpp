@@ -115,6 +115,8 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     flags_match_pstate_ = false;
     flags_from_sub_ = false;
     fp_raw_flags_op_ = kNoFpRawFlags;
+    nzcv_lazy_ = NzcvRecompute{};
+    nzcv_scan_ok_ = false;
     chain_target_pc_ = 0;
     unchainable_end_ = false;
     indirect_exit_ = false;
@@ -1293,6 +1295,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     for (size_t i = 0; i < ir_block.insts.size(); i++) {
         const IRInst& inst = ir_block.insts[i];
         cur_op_index_ = i;
+        // NZCV left out of memory (Flags.cpp): only the ops of its window may run before the next setter; anything else stores it first.
+        if (nzcv_lazy_.active && !nzcv_lazy_safe_op(inst) && inst.op != IROp::ADDS && inst.op != IROp::SUBS && inst.op != IROp::TST)
+            resolve_nzcv_lazy();
         // Patch pending BRCOND_SKIP forward jumps: when the op AFTER the
         // skip region is reached, its code starts at the current offset, so
         // a region's jcc (emitted at the branch's position) must target it.
@@ -1337,7 +1342,11 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             rp_dest_hint_ = rp_pref_[inst.dest] ? rp_pref_[inst.dest] - 1 : -1;
         }
         pin_dest_active_ = pin_dest >= 0;
+        nzcv_scan_ok_ = true;
         const bool compile_ended = compile_ir_inst(*to_compile);
+        nzcv_scan_ok_ = false;
+        // Past the last access whose fault exit needs the recompute, nothing sees NZCV before the setter.
+        if (nzcv_lazy_.active && i >= nzcv_lazy_until_) nzcv_lazy_.active = false;
         pin_dest_active_ = false;
         rp_dest_hint_ = -1;
         if (compile_ended) break;
@@ -1395,6 +1404,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     scaled_vreg_ = -1;
     reset_vreg_uses();
     // ── Epilogue ─────────────────────────────────────────────────
+    resolve_nzcv_lazy();  // never active here (the window ends at a setter inside the block); kept as the last guard
     size_t epilogue_off = code_buf_used_;
     // Materialize pending host flags to cpu.pstate before returning.
     // If a flag-setting op (ADDS/SUBS/TST) was the last to touch flags

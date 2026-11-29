@@ -31,6 +31,8 @@ Speed:
   operation no longer waits for the one before it. Game-style test loops take 8% to 25% fewer cycles; no game has been timed yet.
 - More loops stay in one piece. A loop that another piece of code had already cut in two, or one that leaves early on a float
   compare, now runs as one block. That saves 4% to 10% more cycles on three of the test loops.
+- Code that compares, then reads or writes memory, then compares again no longer saves the CPU flags in between: if the access faults,
+  its exit works them out again. CoreMark uses about 1.3% fewer cycles.
 - New code gets the quick translation first, and only code that runs 2,048 times gets Carry's slower one. The Android runtime's start-up
   takes about 2% fewer cycles and 8% less translation time, and CoreMark runs about as fast as before. `BIFROST_CARRY_AFTER=0` gives every
   block Carry at once, as before.

@@ -297,6 +297,7 @@ FrostJIT::GuardState FrostJIT::capture_guard_state() const {
     GuardState state;
     for (int r = 0; r < 16; ++r) state.reg_vreg[r] = reg_vreg_[r];
     state.dirty_mask = dirty_host_regs_;
+    state.nzcv = nzcv_lazy_;
     std::memcpy(state.vec_dirty, vec_dirty_, sizeof(state.vec_dirty));
     std::memcpy(state.vec_valid, vec_valid_, sizeof(state.vec_valid));
     std::memcpy(state.vec_cache, vec_cache_, sizeof(state.vec_cache));
@@ -322,6 +323,7 @@ void FrostJIT::swap_guard_state(GuardState& state) {
         vreg_dirty_[v] = (state.dirty_mask >> r) & 1;
     }
     dirty_host_regs_ = state.dirty_mask;
+    nzcv_lazy_ = state.nzcv;
     std::memcpy(vec_dirty_, state.vec_dirty, sizeof(state.vec_dirty));
     std::memcpy(vec_valid_, state.vec_valid, sizeof(state.vec_valid));
     std::memcpy(vec_cache_, state.vec_cache, sizeof(state.vec_cache));
@@ -680,6 +682,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             //
             // replaced O(max_vreg_) flush + 6-reg
             // invalidate loop with two O(popcount) bitmask walks.
+            resolve_nzcv_lazy();  // the slow path's helper can raise a guest fault
             clobber_flags();
             constexpr uint16_t MEM_CLOBBER =
                 (1u << RAX) | (1u << RCX) | (1u << RDX) |
@@ -725,6 +728,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
         case IROp::STORE_MEM: {
             const MemParams mp = inst.store_mem_params();
             // Same as LOAD_MEM: only flush caller-saved dirty vregs.
+            resolve_nzcv_lazy();
             clobber_flags();
             constexpr uint16_t MEM_CLOBBER =
                 (1u << RAX) | (1u << RCX) | (1u << RDX) |

@@ -71,7 +71,9 @@ can't forward that. A 64-bit vector result is zero-extended and stored as 16 byt
 
 **Flags.** `CPU::nzcv_host` holds the flags the way `lahf; seto al` leaves them: N in bit 15, Z in bit 14, the inverted carry in bit 8 and V in bit 0. Loading them back
 only changes RAX. Flags stay in the host's own flags as long as nothing needs them elsewhere. A block may skip saving them only if the next block overwrites all four
-before anything can fault, because a signal handler must see them. In C++, use `nzcv()` and `set_nzcv()`.
+before anything can fault, because a signal handler must see them. Inside a block, a memory access no longer saves them first when the next `cmp`, `cmn` or `tst`
+comes before anything else that could read them: the access's fault exit works them out again from that compare's registers (`nzcv_lazy_`, `Flags.cpp`). Test:
+`jit_nzcv_fault`. In C++, use `nzcv()` and `set_nzcv()`.
 
 **PC.** `cpu.pc` is right at the dispatcher, at exits and wherever C++ might read it. Inside chained code it's out of date. A block that calls C++ stores its own address
 when it's entered.

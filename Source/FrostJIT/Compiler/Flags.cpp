@@ -19,7 +19,7 @@ namespace arm64emu {
 // lose the flags, causing wrong branch decisions downstream.
 void FrostJIT::clobber_flags(bool dead, bool rdx_only) {
     if (flags_in_host_) {
-        dead = dead || host_flags_match_pstate();
+        dead = dead || host_flags_match_pstate() || nzcv_flags_dead_ahead();
         // emit_materialize_flags overwrites RDX and RAX (RAX optionally saved,
         // RCX never touched). Callers that go on to pick registers through the
         // allocator can leave RAX/RCX mapped; the rest take all three, as an
@@ -45,6 +45,156 @@ void FrostJIT::clobber_flags(bool dead, bool rdx_only) {
         invalidate_host_regs(FLAGS_CLOBBER);
     }
 }
+// ── NZCV left out of memory ─────────────────────────────────────────────
+// A guarded access needs NZCV in memory only for its fault exit, and the gate compare overwrites RFLAGS, so clobber_flags used to pack
+// the flags before every access while they were live. Between here and the next full flag setter (ADDS, SUBS, TST) of the block, if
+// nothing else can see NZCV, the pack is dead (no guarded access in between) or can move into the fault exits: they recompute the flags
+// from the setter's inputs, guest registers or constants that nothing writes before the last such access (nzcv_lazy_). The window
+// holds only the ops nzcv_lazy_safe_op allows, so no exit, call or interpreter step runs while the flags are out of memory; anything
+// else that gets compiled meanwhile stores them first (resolve_nzcv_lazy).
+bool FrostJIT::nzcv_lazy_safe_op(const IRInst& inst) {
+    switch (inst.op) {
+        case IROp::NOP: case IROp::IMM: case IROp::MOV:
+        case IROp::LOAD_REG: case IROp::STORE_REG:
+        case IROp::LOAD_MEM: case IROp::STORE_MEM:
+        case IROp::ADD: case IROp::SUB: case IROp::MUL:
+        case IROp::AND: case IROp::OR: case IROp::XOR:
+        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
+        case IROp::UBFM: case IROp::SBFM:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The flags in RFLAGS at op `at` come from the nearest ADDS/SUBS/TST before it (flags_in_host_ and not loaded from memory): how to
+// compute them again from guest registers and constants, valid as long as none of those registers is written.
+bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvRecompute& r) const {
+    size_t s = at;
+    while (s-- > 0) {
+        const IRInst& x = insts[s];
+        if (x.op == IROp::ADDS || x.op == IROp::SUBS || x.op == IROp::TST) break;
+        // Ops that leave NZCV alone: the straight-line ones, and readers that go on in the block.
+        const bool reader = x.op == IROp::CSEL ||
+            ((x.op == IROp::BRCOND || x.op == IROp::BRCOND_ZERO || x.op == IROp::BRCOND_BIT) && x.aux == 1);
+        if (!nzcv_lazy_safe_op(x) && !reader) return false;
+        if (s == 0) return false;
+    }
+    if (s >= at) return false;
+    const IRInst& setter = insts[s];
+    r = NzcvRecompute{};
+    if (setter.op == IROp::TST) { r.kind = 2; r.w64 = setter.tst_params().sf; }
+    else { r.kind = setter.op == IROp::SUBS ? 0 : 1; r.w64 = setter.addsub_params().bits == 64; }
+    auto writes = [](const IRInst& x, int g) {
+        return (x.op == IROp::STORE_REG && !x.is_fp_store() && x.dest == g) || (writes_arch_gpr_directly(x) && x.dest == g);
+    };
+    // Which guest register (or constant) holds operand v at the setter: the nearest LOAD_REG or STORE_REG that ties v to a register,
+    // with no write to that register between it and the setter.
+    auto source = [&](uint16_t v, int8_t& reg, int64_t& imm) {
+        if (v == 32) { reg = -1; imm = 0; return true; }  // XZR
+        if (v <= 32) return false;                          // a register vreg itself: not produced by the translator
+        for (size_t k = s; k-- > 0;) {
+            const IRInst& x = insts[k];
+            int g = -1;
+            if (x.op == IROp::IMM && x.dest == v) { reg = -1; imm = static_cast<int64_t>(x.imm_value()); return true; }
+            if (x.op == IROp::LOAD_REG && !x.is_fp_load() && x.dest == v) g = x.src1;
+            else if (x.op == IROp::STORE_REG && !x.is_fp_store() && x.src1 == v) g = x.dest;
+            else if (x.dest == v) return false;  // computed: no register holds it
+            if (g < 0) continue;
+            if (g > 30) return false;
+            for (size_t m = k + 1; m < s; ++m) if (writes(insts[m], g)) return false;
+            reg = static_cast<int8_t>(g);
+            return true;
+        }
+        return false;
+    };
+    if (!source(setter.src1, r.a, r.a_imm) || !source(setter.src2, r.b, r.b_imm)) return false;
+    // Nothing between the setter and here writes them either.
+    for (size_t m = s + 1; m < at; ++m)
+        if ((r.a >= 0 && writes(insts[m], r.a)) || (r.b >= 0 && writes(insts[m], r.b))) return false;
+    return true;
+}
+
+bool FrostJIT::nzcv_flags_dead_ahead() {
+    if (!nzcv_scan_ok_ || !cur_insts_ || !defer_guards_ || recording_ || record_oracle_ || nzcv_lazy_.active) return false;
+    const std::vector<IRInst>& insts = *cur_insts_;
+    const size_t at = cur_op_index_;
+    NzcvRecompute r;
+    bool have = false, tried = false, wrote = false;
+    size_t last_site = SIZE_MAX;
+    for (size_t i = at; i < insts.size(); ++i) {
+        const IRInst& x = insts[i];
+        if (x.op == IROp::ADDS || x.op == IROp::SUBS || x.op == IROp::TST) {
+            if (last_site == SIZE_MAX) return true;  // nothing between can see NZCV: the pack is dead
+            nzcv_lazy_ = r;
+            nzcv_lazy_.active = true;
+            nzcv_lazy_until_ = last_site;
+            return true;
+        }
+        if (!nzcv_lazy_safe_op(x)) return false;
+        if (x.op == IROp::LOAD_MEM || x.op == IROp::STORE_MEM) {
+            if (!tried) { tried = true; have = nzcv_recipe(insts, at, r); }
+            if (!have || wrote) return false;  // its fault exit could not recompute the flags
+            last_site = i;
+        }
+        // An access faults before its result is written: a write by this op counts from the next one.
+        if (have && ((x.op == IROp::STORE_REG && !x.is_fp_store() && (x.dest == r.a || x.dest == r.b)) ||
+                     (writes_arch_gpr_directly(x) && (x.dest == r.a || x.dest == r.b))))
+            wrote = true;
+    }
+    return false;  // the block ends first: its exit stores the flags
+}
+
+// Into RFLAGS the way the setter left them (cmp, add into a scratch, or test, in its width), then emit_materialize_flags. From memory
+// in a fault exit, where every guest register is in cpu.regs; inline (resolve_nzcv_lazy) a register the allocator holds outside
+// RAX/RCX/RDX is read there, the others from cpu.regs (those three were flushed).
+void FrostJIT::emit_nzcv_recompute(bool from_memory) {
+    const NzcvRecompute& r = nzcv_lazy_;
+    if (from_memory) core_->nzcv_recompute_exits.fetch_add(1, std::memory_order_relaxed);
+    auto home = [&](int g) {
+        if (from_memory || g < 0) return -1;
+        const int h = vreg_home_[g];
+        return (h < 0 || h == RAX || h == RCX || h == RDX) ? -1 : h;
+    };
+    if (r.a < 0) emit_mov_imm64(RAX, static_cast<uint64_t>(r.a_imm));
+    else if (const int h = home(r.a); h >= 0) emit_mov_reg(RAX, h);
+    else emit_load(RAX, CPU_REG, REGS_OFF + 8 * r.a);
+    static constexpr uint8_t kRegOp[3] = {0x3B, 0x03, 0x85};  // cmp r, r/m; add r, r/m; test r/m, r
+    static constexpr uint8_t kImmExt[3] = {7, 0, 0};          // 81 /7 cmp, 81 /0 add, F7 /0 test
+    const bool imm_fits = r.b < 0 && (!r.w64 || r.b_imm == static_cast<int64_t>(static_cast<int32_t>(r.b_imm)));
+    if (r.b < 0 && imm_fits) {
+        if (r.w64) emit_byte(0x48);
+        emit_byte(r.kind == 2 ? 0xF7 : 0x81);
+        emit_byte(modrm(3, kImmExt[r.kind], RAX));
+        emit_u32(static_cast<uint32_t>(r.b_imm));
+    } else if (r.b < 0) {
+        emit_mov_imm64(RCX, static_cast<uint64_t>(r.b_imm));
+        if (r.w64) emit_byte(0x48);
+        emit_byte(kRegOp[r.kind]);
+        emit_byte(modrm(3, RAX, RCX));
+    } else if (const int h = home(r.b); h >= 0) {
+        if (const uint8_t px = rex(r.w64, false, false, h >= 8); px != 0x40) emit_byte(px);
+        emit_byte(kRegOp[r.kind]);
+        emit_byte(modrm(3, RAX, h & 7));
+    } else {
+        if (r.w64) emit_byte(0x48);
+        emit_byte(kRegOp[r.kind]);
+        emit_modrm_disp(RAX, CPU_REG, REGS_OFF + 8 * r.b);
+    }
+    emit_materialize_flags(r.kind == 0, false);
+}
+
+void FrostJIT::resolve_nzcv_lazy() {
+    if (!nzcv_lazy_.active) return;
+    constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);
+    flush_dirty_host_regs(FLAGS3);
+    flush_scratch_host_regs(FLAGS3);
+    emit_nzcv_recompute(false);
+    invalidate_host_regs(FLAGS3);
+    nzcv_lazy_.active = false;
+}
+
 // Materialize host flags to pstate. Preserve RFLAGS when a later instruction
 // still consumes them; BRCOND has already consumed its condition and opts out.
 // Its exits load RAX with the next PC right after, so RAX, flushed here, is not

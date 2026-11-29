@@ -873,9 +873,29 @@ private:
     // are emitted after the block (flush_deferred_guards) from the GPR/vector
     // cache state captured where the access diverts, so the fast path takes
     // no branch.
+    // NZCV left out of memory (Compiler/Flags.cpp): when clobber_flags finds that the next full flag setter of the block comes before
+    // anything but guarded accesses can see NZCV, it skips the pack and records how to recompute the flags from guest registers that
+    // nothing writes before the last of those accesses. Their fault exits recompute and store NZCV; anything else resolves it first.
+    struct NzcvRecompute {
+        bool active = false;
+        uint8_t kind = 0;      // 0: cmp (SUBS), 1: add (ADDS), 2: test (TST)
+        bool w64 = false;
+        int8_t a = -1, b = -1;  // guest registers (0-30), or -1 for the constant in a_imm / b_imm
+        int64_t a_imm = 0, b_imm = 0;
+    };
+    NzcvRecompute nzcv_lazy_;
+    size_t nzcv_lazy_until_ = 0;   // the last op whose fault exit needs the recompute
+    std::atomic<uint64_t> nzcv_recompute_exits{0};  // fault exits emitted with the recompute (-v), on the core
+    bool nzcv_scan_ok_ = false;    // an IR op of cur_insts_ is being compiled (the look-ahead may run)
+    bool nzcv_flags_dead_ahead();  // clobber_flags: the pack can be skipped (may set nzcv_lazy_)
+    bool nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvRecompute& r) const;
+    static bool nzcv_lazy_safe_op(const IRInst& inst);
+    void emit_nzcv_recompute(bool from_memory);  // flags from the recipe into RFLAGS, then the pack; RAX, RCX, RDX clobbered
+    void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
     struct GuardState {
         int reg_vreg[16];
         uint16_t dirty_mask;
+        NzcvRecompute nzcv;
         bool vec_dirty[32];
         bool vec_valid[32];
         int vec_cache[32], vec_owner[16], vec_pinned[32];

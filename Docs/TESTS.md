@@ -128,6 +128,13 @@ chaining off, in the ordinary frame layout, with IR validation and with mid-bloc
 `-v` must report at least twenty chain edges into a register entry and at least one into a partial-entry stub. A last run keeps the default, Lean
 first: `-v` must report blocks given Carry and chain edges into a register entry. It does not cover the persistent cache (blocks with register entries are not recorded) or a game.
 
+### NZCV at a fault inside a block (2026-11-29)
+
+`Tests/Unit/jit_nzcv_fault.c` (`run_tests.sh` entry `jit_nzcv_fault`, also a threaded oracle in `make verify`) sets the flags with `cmp`, `cmn` or `tst`
+(64 and 32 bits, register and immediate operands, all four flags), faults on a load or store, and sets them again; the handler checks the NZCV, pc and
+x19 of the signal frame. It also covers a load that overwrites a compare input, a fault on the second access, and a control whose input is rewritten
+before the access. It runs 3,000 rounds, so the probes are translated with Carry too. `-v` prints how many fault exits recompute the flags; QEMU passes it.
+
 ### Carry loop report (2026-11-24)
 
 `Tests/Unit/carry_loop.c` and `Scripts/Testing/test_carry_report.sh` (`run_tests.sh` entry `carry_report`) run a hand-written four-block loop over five
