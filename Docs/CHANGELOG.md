@@ -20,6 +20,10 @@ Speed:
   and copying it page by page, and every thread that needed memory waited, including the game's render thread: 25 to 30 ms,
   about every 3 seconds in Subway Surfers. The host kernel now moves the pages itself, in about 1.5 ms. Kernels older
   than 5.7 still copy. No game has been re-timed with the fix yet.
+- Android games show their frames at an even 60 per second. A finished frame now waits for the next tick of the
+  emulated display, the way a phone shows it at the next screen refresh, instead of going out the moment the game finishes
+  it. In Subway Surfers 98% of frames now land within 15 to 18 ms of the one before, up from 85%. A frame reaches the
+  screen up to one refresh later than before.
 - Mapping a GL buffer no longer allocates memory each time. Games map their buffers dozens of times a frame, and each map
   waited for the same memory lock as the garbage collector and as other threads reading the app's memory map. A buffer now
   keeps its scratch memory until it's deleted.

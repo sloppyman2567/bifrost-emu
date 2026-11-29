@@ -78,8 +78,13 @@ public:
     static constexpr uint64_t kChoreographerBase = 0xA90005000000ULL;
     static constexpr uint64_t kSensorManager     = 0xA90006000001ULL;
     static constexpr uint64_t kSensorQueueBase   = 0xA90007000000ULL;
-    // Host frame clock for AChoreographer (no display refresh query yet).
-    static constexpr int64_t kVsyncPeriodNs = 16666667;
+    // The 60 Hz display clock (no display refresh query yet): AChoreographer
+    // ticks and present pacing. The same period as the managed framework's
+    // DisplayClock (DISPLAY_PERIOD_NS = 1000000000L / 60) on the same
+    // CLOCK_MONOTONIC, so all of them share one grid of boundaries.
+    static constexpr int64_t kVsyncPeriodNs = 1000000000LL / 60;
+    // A frame this close after a boundary still takes it.
+    static constexpr int64_t kPresentSlackNs = 1000000;
 
     // Borrow-CPU guest function runner (installed by the Emulator after
     // thunk init). Runs fn on `cpu` with x0..x7 = iargs and returns x0.
@@ -155,6 +160,11 @@ public:
     void register_egl_surface(uint64_t egl_surface, uint64_t handle);
     void destroy_egl_surface(uint64_t egl_surface);
     bool present_egl_surface(uint64_t egl_surface);
+    // When this EGL surface's frame may reach the host (CLOCK_MONOTONIC ns),
+    // or 0 for now. SurfaceFlinger shows a queued buffer at the next vsync, so
+    // a frame waits for the next boundary of the 60 Hz display clock, at most
+    // one frame per boundary (every `swap_interval` boundaries; 0 is unpaced).
+    int64_t present_deadline(uint64_t egl_surface, int swap_interval);
     int set_surface_opaque(uint64_t handle, bool opaque);
     // Managed framework popup windows, software-drawn by the guest (op 9/10).
     int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb);
@@ -488,6 +498,7 @@ public:
     mutable std::mutex surface_mu_;
     std::map<uint64_t, Surface> surfaces_;
     std::map<uint64_t, uint64_t> egl_surfaces_;
+    std::map<uint64_t, int64_t> egl_present_slots_;  // EGL surface -> vsync boundary of its last present
     std::map<uint64_t, uint64_t> native_windows_;
     uint64_t surface_handle_ = 0;
     uint64_t next_surface_ = 0;

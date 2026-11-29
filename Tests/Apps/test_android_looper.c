@@ -71,7 +71,7 @@ static int (*ASensor_getType)(const ASensor*);
 static float (*ASensor_getResolution)(const ASensor*);
 static int (*ASensor_getMinDelay)(const ASensor*);
 
-#define PERIOD_NS 16666667LL
+#define PERIOD_NS (1000000000LL / 60)  /* the display clock shared with the managed DisplayClock */
 
 static int64_t now_ns(void) {
     struct timespec ts;

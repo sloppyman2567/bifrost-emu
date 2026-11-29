@@ -223,6 +223,18 @@ int main() {
   manager.register_egl_surface(900, layer);
   CHECK(!manager.present_egl_surface(901));
   CHECK(manager.present_egl_surface(900));
+  {
+    // Present pacing: a frame reaches the host at a boundary of the 60 Hz display clock, one per boundary (every
+    // second one with swap interval 2); an unknown surface and swap interval 0 are not paced.
+    constexpr int64_t period = frost::AndroidSurfaceManager::kVsyncPeriodNs;
+    CHECK(period == 1000000000LL / 60);  // the managed framework's DisplayClock period
+    CHECK(manager.present_deadline(901, 1) == 0);
+    CHECK(manager.present_deadline(900, 0) == 0);
+    (void)manager.present_deadline(900, 1);  // takes the current or next boundary
+    const int64_t first = manager.present_deadline(900, 1), second = manager.present_deadline(900, 1);
+    CHECK(first > 0 && first % period == 0 && second == first + period);
+    CHECK(manager.present_deadline(900, 2) == second + 2 * period);
+  }
   manager.pump_host_events(nullptr);
   CHECK(state->title.find("Android EGL") != std::string::npos);
   CHECK(state->title.find("frame 1") != std::string::npos);
@@ -238,6 +250,7 @@ int main() {
   CHECK(manager.host_native_window(layer) != 0 && state->children[1]->opened);
   manager.destroy_egl_surface(900);
   CHECK(!manager.present_egl_surface(900));
+  CHECK(manager.present_deadline(900, 1) == 0);  // a destroyed surface is not paced
   CHECK(manager.host_native_window(layer) == 0 && !state->children[1]->opened);
   CHECK(manager.width(layer) == -EINVAL);
   auto replacement = manager.from_surface(200);

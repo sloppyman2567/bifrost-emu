@@ -3889,3 +3889,15 @@ map then the whole three-page buffer, a read map after a write-only map, delete 
 host driver and under the emulator in GL and GLES modes with the JIT and with `--no-jit`, and the 15 GL/GLES thunk tests pass.
 The checks guard what reuse could break; they cannot show the lock is gone, since native GL behaves the same. No game has been
 re-captured with the change.
+
+## Present pacing on the display clock (2026-11-29)
+
+Captures after the memory and GL fixes still had about 107 frames a minute over 20 ms in Subway Surfers, maximised or
+fullscreen with adaptive sync: vsync ticks were regular (16/17 ms) and Unity used every one, but the swap landed 5.0-7.8 ms
+(p10-p90) and up to 14.5 ms (p99) after its tick, and the host showed it at once. With `eglSwapBuffers` waiting for the next
+display-clock boundary, 97.6% of frame intervals fall in 15-18.3 ms (85.1-85.9% in the three earlier captures), p90 16.72 ms,
+p99 20.1 ms, 36 frames a minute over 20 ms (87 s of play); 9 of the 14 frames over 33 ms were JIT translation bursts.
+`test-android-window-backend` checks the deadlines (grid, one per boundary, interval 2, unpaced for 0 and unknown or destroyed
+surfaces); `android_looper` now uses the shared period and passed three runs; the 15 GL/GLES thunk tests pass. In the Android
+selection, `android_surface` fails at "width updated to 640" on this tree and on the installed build from before these changes.
+Input latency was not measured.

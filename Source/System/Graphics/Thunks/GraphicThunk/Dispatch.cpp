@@ -1710,6 +1710,18 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
 #endif
 
+    // An Android window's frame reaches the host at the next vsync boundary,
+    // as SurfaceFlinger shows it, so frame times stay on the 60 Hz grid however
+    // early in the period the app finished. eglSwapInterval applies to the
+    // surface bound on the calling thread (EGL's default is 1).
+    thread_local int egl_swap_interval = 1;
+    if (entry.sym == Sym::eglSwapBuffers) {
+        const int64_t due = frost::AndroidSurfaceManager::instance().present_deadline(args[1], egl_swap_interval);
+        if (due) {
+            const timespec at{static_cast<time_t>(due / 1000000000LL), static_cast<long>(due % 1000000000LL)};
+            while (::clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, nullptr) == EINTR) {}
+        }
+    }
     // Bracket EGL calls to distinguish blocked calls from failed swaps.
     // Never query eglGetError here: that would consume the guest's error.
     const bool trace_present = dbgf.frame_trace &&
@@ -2134,6 +2146,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     if (entry.sym == Sym::eglDestroySurface && ret)
         frost::AndroidSurfaceManager::instance().destroy_egl_surface(args[1]);
     window_stats::api(entry.name,args,ret);
+    if (entry.sym == Sym::eglSwapInterval && ret) egl_swap_interval = std::max(0, static_cast<int>(args[1]));
     if (entry.sym == Sym::eglSwapBuffers || entry.sym == Sym::SDL_GL_SwapWindow) BIFROST_FRAME();
     if (entry.sym == Sym::eglSwapBuffers && ret &&
         !frost::AndroidSurfaceManager::instance().present_egl_surface(args[1])) {

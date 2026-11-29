@@ -14,6 +14,14 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Loopers are per guest thread, keyed by CPU tid. Choreographer callbacks run
   through the owner's poll and monotonic frame ticks. Managed Java/native
   consumers must share the image's actual Looper where required.
+- One 60 Hz display clock: the managed `DisplayClock` (`DISPLAY_PERIOD_NS`), the NDK
+  AChoreographer and present pacing all use boundaries at multiples of
+  `AndroidSurfaceManager::kVsyncPeriodNs` (1e9/60 ns) of `CLOCK_MONOTONIC`; a different period on one side
+  puts its grid at an unrelated phase. `eglSwapBuffers` on an Android window's EGL surface waits
+  for `present_deadline` (the next boundary, one frame per boundary, every *n* for
+  `eglSwapInterval(n)`, unpaced for 0), as SurfaceFlinger shows a buffer at the next vsync: frame times stay on
+  the grid, at about a frame more latency than presenting at once. `test-android-window-backend` covers the
+  deadlines and `android_looper` the shared period.
 - Framework service stubs are strict: add the exact observed method contract,
   not a blanket default. Preserve package query filtering/copy isolation and
   per-Activity manifest/requested orientation.

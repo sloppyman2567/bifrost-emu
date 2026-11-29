@@ -28,7 +28,7 @@ namespace arm64emu {
  X(SDL_GL_SwapWindow) X(SDL_PumpEvents) X(SDL_PeepEvents) X(SDL_ResetKeyboard) X(SDL_CreateSemaphore) \
  X(SDL_DestroySemaphore) X(SDL_CreateCond) X(SDL_DestroyCond) X(SDL_SetRelativeMouseMode) X(SDL_SetWindowGrab) \
  X(glGetError) X(SDL_CalculateGammaRamp) X(SDL_RenderSetScale) X(SDL_RenderCopyEx) X(glSampleCoverage) \
- X(SDL_GetKeyboardState) X(SDL_ThreadID) X(SDL_SetEventFilter)
+ X(SDL_GetKeyboardState) X(SDL_ThreadID) X(SDL_SetEventFilter) X(eglSwapInterval)
 enum class Sym : uint8_t {
     None = 0,
 #define X(name) name,

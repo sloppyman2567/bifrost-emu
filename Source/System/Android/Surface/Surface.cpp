@@ -304,6 +304,23 @@ bool AndroidSurfaceManager::present_egl_surface(uint64_t egl_surface) {
     arm64emu::window_stats::note_present(window_backend_.get(), "Android EGL");
     return true;
 }
+int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_interval) {
+    if (swap_interval <= 0) return 0;
+    timespec ts{};
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    const int64_t now = static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    if (!window_open_ || !egl_surfaces_.count(egl_surface)) return 0;
+    // The first boundary at or after now - slack: a frame that finishes just
+    // past a boundary still takes it, one that misses it by more waits for
+    // the next (a whole dropped frame, as on a phone).
+    const int64_t from = now - kPresentSlackNs;
+    int64_t slot = (from + kVsyncPeriodNs - 1) / kVsyncPeriodNs * kVsyncPeriodNs;
+    int64_t& last = egl_present_slots_[egl_surface];
+    if (last) slot = std::max(slot, last + static_cast<int64_t>(swap_interval) * kVsyncPeriodNs);
+    last = slot;
+    return slot > now ? slot : 0;
+}
 void AndroidSurfaceManager::destroy_egl_surface(uint64_t egl_surface) {
     uint64_t handle;
     {
@@ -312,6 +329,7 @@ void AndroidSurfaceManager::destroy_egl_surface(uint64_t egl_surface) {
         if (it == egl_surfaces_.end()) return;
         handle = it->second;
         egl_surfaces_.erase(it);
+        egl_present_slots_.erase(egl_surface);
     }
     release(handle);
 }
