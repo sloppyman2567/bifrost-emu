@@ -76,7 +76,7 @@ The user-facing switches are listed above and in [Build, configure and contribut
 | Switch | What it does |
 |---|---|
 | `BIFROST_VERBOSE` | Verbose logging (also `[log] verbose` in the config). |
-| `BIFROST_CRASH_DUMP` | A detailed crash report: registers, 16 stack words and a frame-pointer call chain, after the one-line `[crash]` report that is always printed. |
+| `BIFROST_CRASH_DUMP` | A detailed crash report: registers, which mapping each register points into (file and offset, or anonymous), 16 stack words and a frame-pointer call chain, after the one-line `[crash]` report that is always printed. |
 | `BIFROST_TRACE_CRASH` | The registers at a `BRK #1000` (the emulator's own trap). |
 | `BIFROST_DBG_GUARD` | Backtraces on decode errors. |
 | `BIFROST_CRASH_BT` | A guest backtrace when a signal is delivered. |

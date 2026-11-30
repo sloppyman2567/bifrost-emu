@@ -68,6 +68,25 @@ void report_crash(const CPU& cpu, const Memory& mem, const char* reason,
         fprintf(stderr, "  x%d=0x%llx", i, (unsigned long long)cpu.regs[i]);
         if ((i & 3) == 3) fprintf(stderr, "\n");
     }
+    fprintf(stderr, "\n");
+    // Which mapping each register points into: a bad pointer read from a frame or a heap object is easier to place
+    // (a library, a file image such as ART's boot image, or an anonymous region) than its value alone.
+    try {
+        const auto maps = mem.mappings_snapshot();
+        for (int i = 0; i < 31; i++) {
+            const uint64_t value = cpu.regs[i];
+            for (const auto& v : maps) {
+                if (value < v.start || value >= v.end) continue;
+                if (v.file)
+                    fprintf(stderr, "  x%d -> %s+0x%llx\n", i, v.file->path.c_str(),
+                            (unsigned long long)(v.offset + (value - v.start)));
+                else
+                    fprintf(stderr, "  x%d -> anon 0x%llx-0x%llx +0x%llx\n", i, (unsigned long long)v.start,
+                            (unsigned long long)v.end, (unsigned long long)(value - v.start));
+                break;
+            }
+        }
+    } catch (...) {}
     fprintf(stderr, "  sp=0x%llx pc=0x%llx pstate=0x%x\n",
             (unsigned long long)cpu.sp, (unsigned long long)cpu.pc, cpu.nzcv());
 
