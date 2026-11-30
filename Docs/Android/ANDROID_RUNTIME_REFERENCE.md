@@ -657,13 +657,13 @@ and an offscreen Asgard launcher. The supervisor acknowledged HOME with status
 reached `exit_group(127)` during Application startup, before an Activity could
 poll the queued background request. Further tracing identifies that exit as
 Bionic `abort()`'s fallback, not a game-selected exit status. `abort()` raises
-SIGABRT twice through `rt_tgsigqueueinfo` (240); Bifrost's explicit ENOSYS stub
-makes both attempts fail, after which Bionic calls `_exit(127)`. This matches
+SIGABRT twice through `rt_tgsigqueueinfo` (240), as
 [Bionic's abort implementation](https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/bionic/abort.cpp)
-and the pinned image's disassembly. A minimal program using the actual Bionic
-DSO, with SIGABRT set to SIG_DFL to exclude debuggerd, terminates with SIGABRT
-under QEMU but exits 127 under both Bifrost engines. The real Global client
-also reaches the same HOME/abort path in the reference interpreter.
+and the pinned image's disassembly show. Bifrost answered that call with ENOSYS
+at the time, so both attempts failed and Bionic called `_exit(127)`; it now
+queues the signal, so `abort()` ends with SIGABRT. The real Global client, which
+also reaches the same HOME/abort path in the reference interpreter, has not been
+rerun since.
 
 The captured constructor is `lib__4e06__.so + 0x1d54`. Its decoded code calls
 a cleanup dispatcher, requests HOME, restores a saved register/stack context

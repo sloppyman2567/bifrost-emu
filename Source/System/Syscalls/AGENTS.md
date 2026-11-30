@@ -97,6 +97,13 @@
   x0 = signo. Write the result (`ret_host(0)`) BEFORE `deliver_signal` / `send_process_signal`
   and never touch x0 afterwards, or the handler sees signal 0 and the call returns its first
   argument. `test_signal_semantics` (`test_self_signal`) covers it.
+- `rt_sigqueueinfo` (process-directed) and `rt_tgsigqueueinfo` (thread-directed) follow Linux `kernel/signal.c`: si_signo
+  is forced to the signal, a kernel-reserved code (`si_code >= 0` or `SI_TKILL`) is EPERM unless the target id is the
+  caller's own tid, and the caller's siginfo bytes 0..31 travel with the signal (`PendingSig::caller_siginfo`, also kept in
+  the process-wide set beside its bit, under `threads_mu_`). Another process gets it through the host syscall and sees
+  SI_USER. A queued signal is delivered as soon as `rt_sigreturn`, `rt_sigprocmask` or `rt_sigsuspend` unblocks it
+  (`deliver_unblocked_pending`): Crashpad and Bionic's `abort()` re-raise to their own thread from inside a handler, and
+  the signal must reach the restored handler before the faulting instruction runs again. `test_sigqueueinfo` covers it.
 - POSIX timers (107-111) are `GuestTimers` (`Core/Emulator/`): one host timerfd per timer, so arming, absolute times,
   intervals and expiry counts are the kernel's, and a service thread queues each expiry (`Emulator::send_timer_signal`).
   A timer keeps one signal queued; later expiries raise its overrun. A forked child inherits none and `execve` destroys

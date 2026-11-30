@@ -35,8 +35,9 @@
 //   - SA_RESTART is recorded but only honored for a small set of
 //     blocking syscalls (read, write, poll, ppoll, futex). Other
 //     syscalls return -EINTR when interrupted.
-//   - No sigqueue()/rt_sigqueueinfo() (signal payload always defaults
-//     to SI_USER with si_pid=getpid, si_uid=0).
+//   - rt_sigqueueinfo()/rt_tgsigqueueinfo() keep siginfo bytes 0..31 of
+//     the caller's siginfo (CPU::PendingSig::caller_siginfo); a signal
+//     forwarded to another process arrives there as SI_USER.
 //   - Nested signal delivery: a handler can be interrupted by another
 //     signal, but per-signal masking during handler execution is
 //     best-effort (we add the signal's sa_mask + the signo itself to
@@ -114,6 +115,7 @@ constexpr uint64_t SA_NOCLDSTOP_EMU = 0x00000001;
 constexpr int SI_USER_EMU     = 0;
 constexpr int SI_KERNEL_EMU   = 0x80;
 constexpr int SI_TIMER_EMU    = -2;
+constexpr int SI_TKILL_EMU    = -6;
 constexpr int SEGV_MAPERR_EMU = 1;
 constexpr int SEGV_ACCERR_EMU = 2;
 constexpr int ILL_ILLOPC_EMU  = 1;

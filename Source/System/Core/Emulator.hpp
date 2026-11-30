@@ -219,16 +219,18 @@ public:
     // guest. Called by spawned threads at syscall boundaries.
     bool drain_host_signals(CPU& cpu);
     // Drain any per-CPU pending signals queued by cross-thread tgkill/
-    // tkill/kill. Called by every CPU's run loop at the same 4K-instr
-    // boundary as drain_host_signals(). This is the fix for the
-    // cross-thread CPU-mutation race.
+    // tkill/kill and by rt_tgsigqueueinfo. Called by every CPU's run loop
+    // at the same 4K-instr boundary as drain_host_signals(), and by the
+    // signal syscalls that can unblock a queued signal. This is the fix
+    // for the cross-thread CPU-mutation race.
     bool drain_pending_signals(CPU& cpu);
     // Process-directed signal (a host kill, or kill() of this process), as
     // Linux complete_signal: `current` takes it unless it blocks it, then any
     // thread that does not. If every thread blocks it, it stays pending for
     // the process until a thread unblocks it or sigwaits for it. Returns true
-    // when a handler frame was set up on `current`.
-    bool send_process_signal(CPU& current, int signo);
+    // when a handler frame was set up on `current`. `info` (rt_sigqueueinfo)
+    // carries the siginfo to deliver; the process-wide pending set keeps none.
+    bool send_process_signal(CPU& current, int signo, const CPU::PendingSig* info = nullptr);
     // A POSIX timer's expiry, from its service thread. Returns the overrun it left on the queued signal.
     int send_timer_signal(const GuestTimers::Event& event, int id, int overrun);
     GuestTimers& timers() { return timers_; }
@@ -236,11 +238,9 @@ public:
     uint64_t shared_sigpending() const {
         return shared_sigpending_.load(std::memory_order_acquire);
     }
-    // Claims `signo` from the process-wide set; false if another thread did.
-    bool take_shared_signal(int signo) {
-        const uint64_t bit = 1ULL << (signo - 1);
-        return (shared_sigpending_.fetch_and(~bit, std::memory_order_acq_rel) & bit) != 0;
-    }
+    // Claims `signo` from the process-wide set; false if another thread did. `info` receives the siginfo a
+    // rt_sigqueueinfo left with it (caller_siginfo set), or SI_USER without details.
+    bool take_shared_signal(int signo, CPU::PendingSig* info = nullptr);
     // Install host signal handlers for forwarding to the guest.
     void install_host_signal_handlers();
     // Helper for blocking syscalls that returned -EINTR. Delivers pending
@@ -820,6 +820,10 @@ private:
     };
     HostSignalQueue host_signal_queue_;
     std::atomic<uint64_t> shared_sigpending_{0};
+    // The siginfo of a process-wide pending rt_sigqueueinfo signal, by signo; a bit in shared_siginfo_valid_
+    // is set only with the same bit in shared_sigpending_. Both guarded by threads_mu_ (already in the fork set).
+    CPU::PendingSig shared_siginfo_[65] = {};
+    uint64_t shared_siginfo_valid_ = 0;
     static Emulator* g_active_emu_;  // for host signal handler (single active emu)
     static void host_signal_handler(int signo);
     void queue_host_signal(int signo);

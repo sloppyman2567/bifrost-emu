@@ -1,7 +1,7 @@
 // Signals.cpp — signal-related syscalls, dispatched from Syscalls.cpp.
 // Handles: sigaltstack(132), rt_sigsuspend(133), rt_sigaction(134),
 // rt_sigprocmask(135), rt_sigpending(136), rt_sigtimedwait(137),
-// rt_sigqueueinfo(138), rt_sigreturn(139).
+// rt_sigqueueinfo(138), rt_sigreturn(139), rt_tgsigqueueinfo(240).
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -10,10 +10,42 @@
 #include "System/Core/DebugFlags.hpp"
 #include <errno.h>
 #include <signal.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 #include <cstdio>
 #include <cstring>
 namespace arm64emu {
+namespace {
+// The siginfo a rt_sigqueueinfo/rt_tgsigqueueinfo caller passes, with si_signo forced to `sig` (Linux
+// __copy_siginfo_from_user, which copies sizeof(struct kernel_siginfo), 48 bytes). `raw` is the same
+// siginfo for the host call when the target is another process; the generic layout matches x86-64.
+bool read_caller_siginfo(Memory& mem, uint64_t addr, int sig, uint8_t (&raw)[128], CPU::PendingSig& out) {
+    std::memset(raw, 0, sizeof(raw));
+    try { mem.read(addr, raw, 48); } catch (...) { return false; }
+    const int32_t signo = sig;
+    std::memcpy(raw, &signo, 4);
+    out = CPU::PendingSig{};
+    out.signo = sig;
+    std::memcpy(&out.child_status, raw + 4, 4);
+    std::memcpy(&out.si_code, raw + 8, 4);
+    std::memcpy(&out.fault_addr, raw + 16, 8);
+    std::memcpy(&out.sender_pid, raw + 24, 4);
+    std::memcpy(&out.sender_uid, raw + 28, 4);
+    out.caller_siginfo = true;
+    return true;
+}
+// Codes the kernel and kill/tgkill fill in: a caller may queue them only to its own thread (EPERM otherwise).
+bool si_code_reserved_to_kernel(int code) { return code >= 0 || code == SI_TKILL_EMU; }
+// A pending signal that may have just become deliverable (rt_sigreturn, rt_sigprocmask, rt_sigsuspend) is
+// delivered now, as Linux does on the way back to user space: first this thread's queue, which keeps the
+// siginfo of a rt_tgsigqueueinfo or a cross-thread tgkill, then its bitmask and the process-wide set.
+bool deliver_unblocked_pending(Emulator& emu, CPU& cpu) {
+    if (cpu.has_pending_signals() && emu.drain_pending_signals(cpu)) return true;
+    return (cpu.sigpending.load() | emu.shared_sigpending()) != 0 &&
+           deliver_pending_signals(emu, cpu, emu.signals()) > 0;
+}
+} // namespace
 int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
     uint64_t a3 = cpu.regs[3], a4 = cpu.regs[4], a5 = cpu.regs[5];
@@ -45,7 +77,74 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(0);
             return 0;
         }
-        case 138: { // rt_sigqueueinfo(tgid, signo, siginfo) — AArch64 138
+        case 138: { // rt_sigqueueinfo(pid, sig, siginfo) — AArch64 138
+            // Process-directed, with the caller's siginfo (Linux do_rt_sigqueueinfo): sigqueue(3).
+            const int pid = static_cast<int>(a0);
+            const int sig = static_cast<int>(a1);
+            uint8_t raw[128];
+            CPU::PendingSig info;
+            if (!read_caller_siginfo(mem_, a2, sig, raw, info)) { ret_err(EFAULT); return 0; }
+            // The kernel compares the target with the caller's thread id, not its process id.
+            if (si_code_reserved_to_kernel(info.si_code) && pid != cpu.tid) { ret_err(EPERM); return 0; }
+            const int self = emu.vfs().process_ids().pid;
+            const bool own = pid > 0 && (pid == self || pid == static_cast<int>(::getpid()) ||
+                                         emu.find_cpu_by_tid(pid) != nullptr);
+            if (!own) {
+                if (pid <= 0) { ret_err(ESRCH); return 0; }
+                if (pid == 1) { ret_err(EPERM); return 0; }  // the host's init, as kill()
+                // Another (forked) process: the host kernel queues it there.
+                if (::syscall(SYS_rt_sigqueueinfo, pid, sig, raw) < 0) { ret_errno(); return 0; }
+                ret_host(0);
+                return 0;
+            }
+            if (sig < 0 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
+            // Result first: a handler frame built on this thread saves x0 (see tgkill).
+            ret_host(0);
+            if (sig != 0) emu.send_process_signal(cpu, sig, &info);
+            return 0;
+        }
+        case 240: { // rt_tgsigqueueinfo(tgid, tid, sig, siginfo) — AArch64 240
+            // Thread-directed, with the caller's siginfo (Linux do_rt_tgsigqueueinfo): pthread_sigqueue(3),
+            // and Crashpad and debuggerd re-raising a crash signal to the thread that took it.
+            const int tgid = static_cast<int>(a0);
+            const int tid = static_cast<int>(a1);
+            const int sig = static_cast<int>(a2);
+            uint8_t raw[128];
+            CPU::PendingSig info;
+            if (!read_caller_siginfo(mem_, a3, sig, raw, info)) { ret_err(EFAULT); return 0; }
+            if (tgid <= 0 || tid <= 0) { ret_err(EINVAL); return 0; }
+            if (si_code_reserved_to_kernel(info.si_code) && tid != cpu.tid) { ret_err(EPERM); return 0; }
+            const int self = emu.vfs().process_ids().pid;
+            if (tgid != self && tgid != static_cast<int>(::getpid())) {
+                if (tgid == 1) { ret_err(EPERM); return 0; }
+                if (::syscall(SYS_rt_tgsigqueueinfo, tgid, tid, sig, raw) < 0) { ret_errno(); return 0; }
+                ret_host(0);
+                return 0;
+            }
+            std::shared_ptr<CPU> target;
+            if (tid != cpu.tid) {
+                target = emu.find_cpu_by_tid(tid);
+                if (!target) { ret_err(ESRCH); return 0; }
+            }
+            if (sig < 0 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
+            if (sig == 0) { ret_host(0); return 0; }
+            const uint64_t bit = 1ULL << (sig - 1);
+            if (!target) {
+                // The caller: queued with its siginfo and delivered now unless blocked. A crash handler
+                // re-raising from inside its handler gets it at rt_sigreturn, before the faulting
+                // instruction runs again. Result first: the frame saves x0 (see tgkill).
+                ret_host(0);
+                if (!cpu.push_pending(info)) cpu.sigpending.fetch_or(bit);
+                deliver_unblocked_pending(emu, cpu);
+                return 0;
+            }
+            // Another thread drains its own queue (see tgkill).
+            if (signal_kills_process(emu, *target, sig)) {
+                emu.signal_exit(cpu, sig);
+            } else {
+                if (!target->push_pending(info)) target->sigpending.fetch_or(bit);
+                if (!(target->sigmask.load() & bit)) emu.kick_cpu_wait(*target);
+            }
             ret_host(0);
             return 0;
         }
@@ -116,6 +215,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
                 // process-wide set (Linux dequeue_signal order).
                 const uint64_t ready = cpu.sigpending.load() & wait_set;
                 int signo = 0;
+                CPU::PendingSig taken{0, SI_USER_EMU, 0};  // a shared rt_sigqueueinfo signal keeps its siginfo
                 if (ready) {
                     signo = __builtin_ctzll(ready) + 1;
                     cpu.sigpending.fetch_and(~(1ULL << (signo - 1)));
@@ -123,12 +223,12 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
                     for (uint64_t shared = emu.shared_sigpending() & wait_set; shared && !signo;
                          shared &= shared - 1) {
                         const int candidate = __builtin_ctzll(shared) + 1;
-                        if (emu.take_shared_signal(candidate)) signo = candidate;
+                        if (emu.take_shared_signal(candidate, &taken)) signo = candidate;
                     }
                 }
                 if (signo) {
                     finish();
-                    try { build_siginfo(mem_, a1, signo, SI_USER_EMU, 0); }
+                    try { build_siginfo(mem_, a1, signo, taken.si_code, taken.fault_addr, &taken); }
                     catch (...) { ret_err(EFAULT); return 0; }
                     ret_host(static_cast<uint64_t>(signo));
                     return 0;
@@ -174,10 +274,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             cpu.sigmask = guest_mask & ~((1ULL << (BIFROST_SIGKILL - 1)) |
                                           (1ULL << (BIFROST_SIGSTOP - 1)));
             cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-            if ((cpu.sigpending.load() | emu.shared_sigpending()) != 0) {
-                if (deliver_pending_signals(emu, cpu, signals_) > 0)
-                    return 0;
-            }
+            if (deliver_unblocked_pending(emu, cpu)) return 0;
             if (emu.handle_eintr(cpu)) return 0;
             sigset_t host_mask;
             sigemptyset(&host_mask);
@@ -224,10 +321,9 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
                         static_cast<unsigned long long>(cpu.sigpending.load()));
             }
             bool signal_delivered = false;
-            if (r == 0 && (cpu.sigpending.load() | emu.shared_sigpending()) != 0) {
-                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(r));
-                if (deliver_pending_signals(emu, cpu, signals_) > 0)
-                    signal_delivered = true;
+            if (r == 0) {
+                cpu.regs[0] = 0;  // a handler frame saves it as the result
+                signal_delivered = deliver_unblocked_pending(emu, cpu);
             }
             if (!signal_delivered)
                 ret_host(static_cast<uint64_t>(static_cast<int64_t>(r)));
@@ -249,8 +345,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
                 cpu.tpidrro_el0 = frame.tpidrro_el0;
                 if (dbg().fault_trace) fault_trace_sigreturn(cpu, frame);
             }
-            if ((cpu.sigpending.load() | emu.shared_sigpending()) != 0)
-                deliver_pending_signals(emu, cpu, signals_);
+            deliver_unblocked_pending(emu, cpu);
             return 0;
         }
         default:
