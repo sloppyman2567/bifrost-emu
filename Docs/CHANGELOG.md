@@ -16,6 +16,11 @@ thread waits ([numbers](PERFORMANCE.md)). No game has been timed against rc.1 ye
 
 Speed:
 
+- Unity games spend much less time on atomics shared between threads. When one thread was in the middle of a store to a
+  shared counter, the others waited for it; now their store fails right away and they retry, which is how Arm hardware
+  behaves. In Solar Smash, Unity's job workers spent about half their time waiting there while the energy beam was firing;
+  that's gone, and the slowest frames were shorter in a test run. Code that does nothing but hammer one counter from many
+  threads is 10 to 20% slower.
 - Android games hitch less when the runtime collects garbage. Each collection moved up to a gigabyte of heap by reading
   and copying it page by page, and every thread that needed memory waited, including the game's render thread: 25 to 30 ms,
   about every 3 seconds in Subway Surfers. The host kernel now moves the pages itself, in about 1.5 ms. Kernels older

@@ -787,8 +787,9 @@ extern "C" {
                            si_code, e.addr);
         }
     }
-    // Slow path of the inline bucket lock (CodeGen/Integer/Atomics.cpp): the
-    // `lock bts` found the lock held. Returns holding it.
+    // Slow path of a store-release's inline bucket lock (CodeGen/Integer/
+    // Atomics.cpp): the `lock bts` found the lock held. Returns holding it.
+    // A store-exclusive fails instead of coming here.
     void jit_excl_lock_slow(std::atomic<uint64_t>* word) {
         static const bool stats = dbg().excl_stats;
         const auto begin = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
