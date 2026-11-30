@@ -184,13 +184,16 @@ an `--android-zygote` child that has dropped to its app UID opens Binder as that
 The Android property area reports `servicemanager.ready=true` in this mode and
 `false` without it, so native libbinder can contact the selected registry.
 
-The wire subset follows Android 15's kernel-Binder
-[IServiceManager AIDL](https://android.googlesource.com/platform/frameworks/native/+/android-15.0.0_r1/libs/binder/aidl/android/os/IServiceManager.aidl)
+The wire subset follows the pinned image's
+[IServiceManager AIDL](https://github.com/LineageOS/android_frameworks_native/blob/lineage-22.2/libs/binder/aidl/android/os/IServiceManager.aidl)
+(LineageOS 22.2, which inserts `getService2` at code 2, so every later method is one higher than in Android 15 r1)
 and [Parcel interface header](https://android.googlesource.com/platform/frameworks/native/+/android-15.0.0_r1/libs/binder/Parcel.cpp):
 StrictMode, WorkSource, `SYST` and the String16 interface descriptor.
-It implements interface discovery, `getService`, `checkService`, `addService`,
+It implements interface discovery, `getService`, `getService2`, `checkService`, `addService`,
 dump-priority-filtered `listServices`, `isDeclared` and `getDeclaredInstances`, with bounded ASCII names and aligned
-parcels. Lookups are nonblocking. `PING_TRANSACTION` returns status 0, as
+parcels. `getService2` and `checkService` return the `Service` union (tag `serviceWithMetadata`, then the
+`ServiceWithMetadata` parcelable with `isLazyService` false), as libbinder's `Service::writeToParcel` writes it. The codes
+are the image's: an image with a different `IServiceManager` needs the table in `Services.cpp` changed with it. Lookups are nonblocking. `PING_TRANSACTION` returns status 0, as
 libbinder's first use of handle 0 requires. Unknown transaction codes return
 Android's `UNKNOWN_TRANSACTION` status; malformed parcels fail explicitly.
 Transactions accept Java's `FLAG_COLLECT_NOTED_APP_OPS` (2) and `TF_ACCEPT_FDS`

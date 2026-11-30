@@ -7,6 +7,9 @@
 #include <unistd.h>
 #include "../../Include/Bifrost/BinderABI.h"
 static int checks;
+// IServiceManager codes of the pinned image's libbinder (LineageOS 22.2): getService2 sits at 2.
+enum { GET_SERVICE = 1, GET_SERVICE_2 = 2, CHECK_SERVICE = 3, ADD_SERVICE = 4, LIST_SERVICES = 5,
+       REGISTER_FOR_NOTIFICATIONS = 6, IS_DECLARED = 8, GET_DECLARED_INSTANCES = 9 };
 #define CHECK(x)                                                                                   \
     do {                                                                                           \
         ++checks;                                                                                  \
@@ -100,7 +103,7 @@ static int publish(int fd, const char *name, uint64_t ptr, uint64_t cookie) {
     u32(0);
     u32(8);
     struct bf_binder_transaction reply;
-    if (!transact(fd, 3, &offset, 1, &reply) || reply.flags)
+    if (!transact(fd, ADD_SERVICE, &offset, 1, &reply) || reply.flags)
         return 0;
     struct bf_binder_ptr_cookie incref, acquire;
     int has_incref = find(BF_BR_INCREFS, &incref), has_acquire = find(BF_BR_ACQUIRE, &acquire);
@@ -116,13 +119,36 @@ static uint32_t lookup(int fd, const char *name) {
     struct bf_flat_binder flat;
     token();
     string16(name);
-    if (!transact(fd, 2, 0, 0, &reply))
+    if (!transact(fd, GET_SERVICE, 0, 0, &reply))
         return ~0u;
     memcpy(&flat, (void *)(uintptr_t)(reply.buffer + 4), sizeof(flat));
     uint32_t handle = flat.type == BF_BINDER_TYPE_HANDLE ? flat.binder : 0;
     if (handle && write_command(fd, BF_BC_ACQUIRE, &handle, 0))
         return ~0u;
     return release_reply(fd, &reply) ? ~0u : handle;
+}
+// A Service union reply (checkService, getService2) as libbinder reads it: status, non-null, tag
+// serviceWithMetadata, writeParcelable's non-null, then ServiceWithMetadata: size 36, the Binder,
+// its stability, isLazyService. Returns the handle (0 for none), ~0u when the layout is wrong.
+static uint32_t service_union(int fd, uint32_t code, const char *name, int32_t stability) {
+    struct bf_binder_transaction reply;
+    struct bf_flat_binder flat;
+    token();
+    string16(name);
+    if (!transact(fd, code, 0, 0, &reply))
+        return ~0u;
+    const int32_t *v = (const int32_t *)(uintptr_t)reply.buffer;
+    memcpy(&flat, (void *)(uintptr_t)(reply.buffer + 20), sizeof(flat));
+    int ok = !reply.flags && reply.data_size == 52 && v[0] == 0 && v[1] == 1 && v[2] == 0 &&
+             v[3] == 1 && v[4] == 36 && v[11] == stability && v[12] == 0;
+    uint32_t handle = flat.type == BF_BINDER_TYPE_HANDLE ? flat.binder : 0;
+    if (handle)
+        ok = ok && reply.offsets_size == 8 && *(uint64_t *)(uintptr_t)reply.offsets == 20;
+    else
+        ok = ok && flat.type == BF_BINDER_TYPE_BINDER && !flat.binder && !reply.offsets_size;
+    if (release_reply(fd, &reply) || !ok)
+        return ~0u;
+    return handle;
 }
 // Binder's sender UID is the Android identity: getuid() under --android-runtime, which also serves
 // the property area, and 0 without it, whatever the host account is.
@@ -146,7 +172,7 @@ int main(void) {
     CHECK(reply.flags == 8 && *(int32_t *)(uintptr_t)reply.buffer == 0);
     CHECK(!release_reply(client, &reply));
     token();string16("processinfo");
-    CHECK(transact(client, 2, 0, 0, &reply));
+    CHECK(transact(client, GET_SERVICE, 0, 0, &reply));
     struct bf_flat_binder process_info;
     memcpy(&process_info,(void*)(uintptr_t)(reply.buffer+4),sizeof(process_info));
     CHECK(process_info.type==BF_BINDER_TYPE_HANDLE&&process_info.binder);
@@ -179,17 +205,17 @@ int main(void) {
     target=0;
     token();
     string16("android.hardware.graphics.allocator.IAllocator/default");
-    CHECK(transact(client, 7, 0, 0, &reply));
+    CHECK(transact(client, IS_DECLARED, 0, 0, &reply));
     CHECK(!reply.flags && reply.data_size == 8 && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 1);
     CHECK(!release_reply(client, &reply));
     token();
     string16("android.hardware.graphics.allocator.IAllocator/missing");
-    CHECK(transact(client, 7, 0, 0, &reply));
+    CHECK(transact(client, IS_DECLARED, 0, 0, &reply));
     CHECK(!reply.flags && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 0);
     CHECK(!release_reply(client, &reply));
     token();
     string16("android.hardware.graphics.allocator.IAllocator");
-    CHECK(transact(client, 8, 0, 0, &reply));
+    CHECK(transact(client, GET_DECLARED_INSTANCES, 0, 0, &reply));
     CHECK(!reply.flags && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 1
             && *(int32_t *)(uintptr_t)(reply.buffer + 8) == 7);
     CHECK(!release_reply(client, &reply));
@@ -199,13 +225,14 @@ int main(void) {
     CHECK(!release_reply(client, &reply));
     token();
     string16("missing");
-    CHECK(transact(client, 2, 0, 0, &reply));
+    CHECK(transact(client, GET_SERVICE, 0, 0, &reply));
     CHECK(!reply.flags && !*(int32_t *)(uintptr_t)reply.buffer);
     struct bf_flat_binder flat;
     memcpy(&flat, (void *)(uintptr_t)(reply.buffer + 4), sizeof(flat));
     CHECK(flat.type == BF_BINDER_TYPE_BINDER && !flat.binder);
     CHECK(reply.data_size == 32 && *(int32_t *)(uintptr_t)(reply.buffer + 28) == 0);
     CHECK(!release_reply(client, &reply));
+    CHECK(!service_union(client, CHECK_SERVICE, "missing", 0));
     token();
     string16("bifrost.echo");
     uint64_t offset = length;
@@ -218,16 +245,16 @@ int main(void) {
     // Reject malformed/missing representations without registering a service.
     uint32_t bad_stability = 42, system_stability = 12;
     memcpy(parcel + offset + sizeof(flat), &bad_stability, 4);
-    CHECK(transact(server, 3, &offset, 1, &reply));
+    CHECK(transact(server, ADD_SERVICE, &offset, 1, &reply));
     CHECK(reply.flags == 8 && *(int32_t *)(uintptr_t)reply.buffer == -22);
     CHECK(!release_reply(server, &reply));
     memcpy(parcel + offset + sizeof(flat), &system_stability, 4);
     length -= 4;
-    CHECK(transact(server, 3, &offset, 1, &reply));
+    CHECK(transact(server, ADD_SERVICE, &offset, 1, &reply));
     CHECK(reply.flags == 8 && *(int32_t *)(uintptr_t)reply.buffer == -22);
     CHECK(!release_reply(server, &reply));
     length += 4;
-    CHECK(transact(server, 3, &offset, 1, &reply));
+    CHECK(transact(server, ADD_SERVICE, &offset, 1, &reply));
     CHECK(!reply.flags && !*(int32_t *)(uintptr_t)reply.buffer);
     // The publishing thread must acquire its Binder before the reply permits
     // libbinder to recycle the registration Parcel. It need not be a looper.
@@ -247,7 +274,7 @@ int main(void) {
     CHECK(!release_reply(server, &reply));
     token();
     string16("bifrost.echo");
-    CHECK(transact(client, 2, 0, 0, &reply));
+    CHECK(transact(client, GET_SERVICE, 0, 0, &reply));
     CHECK(!reply.flags && reply.offsets_size == 8 && *(uint64_t *)(uintptr_t)reply.offsets == 4);
     memcpy(&flat, (void *)(uintptr_t)(reply.buffer + 4), sizeof(flat));
     CHECK(flat.type == BF_BINDER_TYPE_HANDLE && flat.binder);
@@ -255,6 +282,9 @@ int main(void) {
     uint32_t handle = flat.binder;
     CHECK(!write_command(client, BF_BC_ACQUIRE, &handle, 0));
     CHECK(!release_reply(client, &reply));
+    // checkService and getService2 return the same Binder inside a Service union.
+    CHECK(service_union(client, CHECK_SERVICE, "bifrost.echo", 12) == handle);
+    CHECK(service_union(client, GET_SERVICE_2, "bifrost.echo", 12) == handle);
     // Dispatch through the discovered handle, then reply through the raw driver.
     uint32_t request = 7;
     struct bf_binder_transaction echo = {0};
@@ -289,28 +319,28 @@ int main(void) {
     CHECK(!release_reply(client, &echo));
     token();
     u32(8);
-    CHECK(transact(client, 4, 0, 0, &reply));
+    CHECK(transact(client, LIST_SERVICES, 0, 0, &reply));
     CHECK(!reply.flags && !*(int32_t *)(uintptr_t)reply.buffer &&
           *(int32_t *)(uintptr_t)(reply.buffer + 4) == 3);
     CHECK(!release_reply(client, &reply));
     token();
     u32(1);
-    CHECK(transact(client, 4, 0, 0, &reply));
+    CHECK(transact(client, LIST_SERVICES, 0, 0, &reply));
     CHECK(*(int32_t *)(uintptr_t)(reply.buffer + 4) == 0);
     CHECK(!release_reply(client, &reply));
     token();
     string16("bad name");
-    CHECK(transact(client, 2, 0, 0, &reply));
+    CHECK(transact(client, GET_SERVICE, 0, 0, &reply));
     CHECK(reply.flags == 8 && *(int32_t *)(uintptr_t)reply.buffer == -22);
     CHECK(!release_reply(client, &reply));
     token();
-    CHECK(transact(client, 5, 0, 0, &reply));
+    CHECK(transact(client, REGISTER_FOR_NOTIFICATIONS, 0, 0, &reply));
     CHECK(reply.flags == 8 && *(int32_t *)(uintptr_t)reply.buffer == -74);
     CHECK(!release_reply(client, &reply));
     token();
     string16("bifrost.echo");
     u32(42);
-    CHECK(transact(client, 2, 0, 0, &reply));
+    CHECK(transact(client, GET_SERVICE, 0, 0, &reply));
     CHECK(reply.flags == 8);
     CHECK(!release_reply(client, &reply));
     // Split initial ownership and the reply across reads. Even a registered
@@ -325,7 +355,7 @@ int main(void) {
     u32(0);
     u32(8);
     read_capacity = 24; // BR_NOOP + BR_INCREFS only
-    CHECK(!transact(server, 3, &offset, 1, &reply));
+    CHECK(!transact(server, ADD_SERVICE, &offset, 1, &reply));
     CHECK(wr.read_consumed == 24 && find(BF_BR_INCREFS, &ack));
     CHECK(ack.ptr == flat.binder && ack.cookie == flat.cookie);
     CHECK(!find(BF_BR_ACQUIRE, 0) && !find(BF_BR_REPLY, 0));
@@ -342,14 +372,14 @@ int main(void) {
     CHECK(!close(server));
     token();
     string16("bifrost.echo");
-    CHECK(transact(client, 2, 0, 0, &reply));
+    CHECK(transact(client, GET_SERVICE, 0, 0, &reply));
     memcpy(&flat, (void *)(uintptr_t)(reply.buffer + 4), sizeof(flat));
     CHECK(!flat.binder);
     CHECK(!release_reply(client, &reply));
     CHECK(!write_command(client, BF_BC_RELEASE, &handle, 0));
     token();
     u32(8);
-    CHECK(transact(client, 4, 0, 0, &reply));
+    CHECK(transact(client, LIST_SERVICES, 0, 0, &reply));
     CHECK(!reply.flags && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 2);
     CHECK(!release_reply(client, &reply));
     // A second publisher replaces a name while it lives; when it goes away the
