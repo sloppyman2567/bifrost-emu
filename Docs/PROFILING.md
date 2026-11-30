@@ -15,8 +15,16 @@ interpreter / other split, one line for the JIT samples: how many, on how many t
 into the parts of a translated block. **Entry** loads the canonical register layout, **body** is the translated instructions,
 **exit** publishes state back, **cold** is recovery and exit code (the same four parts as the `entry`, `lean-ir`, `exit` and
 `cold` rows of the allocation profile), and **shared stubs** is code outside any registered block: the frame-exit and cold-path
-stubs, and blocks loaded from the persistent cache, which are not registered. Below it come the busiest eight threads, and with
-`BIFROST_PC_HIST=1` the twenty hottest guest blocks (`pc=` values map to functions with `aarch64 objdump`) and the loop report.
+stubs, and blocks loaded from the persistent cache, which are not registered. Below it come the busiest eight threads, each of
+the three busiest followed by its six hottest guest blocks, named by file and offset (`[anon ...]` for anonymous memory), and with
+`BIFROST_PC_HIST=1` the twenty hottest guest blocks of the whole process (`pc=` values map to functions with `aarch64 objdump`)
+and the loop report.
+
+An Android app's Java code that ART compiled at run time shows as `/memfd:jit-cache (deleted)+0x...`. ART names it when its JIT
+writes a perf map: create the app's `managed/rootfs/data/misc/trace` (mode 1777; a launch that rebuilds the root drops it, so
+create it after the first launch with the setting) and run
+`asgard config PACKAGE property.dalvik.vm.extra-opts "-Xcompiler-option --generate-debug-info"`. The next session writes
+`data/misc/trace/perf-PID.map` (address, size, method per line; AOSP `compiler/jit/jit_logger.cc`). `--reset` the property after.
 
 **Loop report (`[carry]`).** With `BIFROST_PC_HIST=1` each translated block also records the guest registers it reads before writing and
 the ones it writes (`note_carry_block`, `Carry/LoopReport.cpp`). At the report the 200 hottest blocks are joined with their static

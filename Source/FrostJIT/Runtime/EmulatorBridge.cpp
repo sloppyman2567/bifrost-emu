@@ -13,6 +13,7 @@
 #include "FrostJIT/Runtime/Generations.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Core/WaitProfile.hpp"
+#include "System/Core/Signals.hpp"
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -410,7 +411,7 @@ void Emulator::dump_prof_snapshot() {
     ProfReport report = prof_collect(pc_hist ? 200 : 0);
     ProfReport listing = report;
     if (listing.hottest.size() > 20) listing.hottest.resize(20);
-    prof_print(stderr, listing, pc_hist);
+    prof_print(stderr, listing, pc_hist, [this](uint64_t pc) { return describe_guest_address(*this, pc); });
     if (pc_hist && jit_) jit_->dump_carry_candidates(report);
 }
 // Periodic real-guest-throughput + block-structure reporter. The old
