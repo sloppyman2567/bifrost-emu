@@ -178,6 +178,9 @@ public:
     int set_surface_opaque(uint64_t handle, bool opaque);
     // Managed framework popup windows, software-drawn by the guest (op 9/10).
     int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb);
+    // show_popup when only the cx, cy, cw x ch part of argb changed since the last call for this id.
+    int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb,
+                     int32_t cx, int32_t cy, int32_t cw, int32_t ch);
     void remove_popup(uint32_t id);
     bool surface_opaque(uint64_t handle) const;
 

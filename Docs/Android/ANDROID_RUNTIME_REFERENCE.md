@@ -155,6 +155,16 @@ alpha. Two changes address this:
   was 29-48% of the main thread's samples, named through ART's perf map
   (2026-11-29). With the AOSP rule the main thread fell from 42-53% to 29.5% of a
   core in one run.
+- Only the redrawn rectangle reaches the host. Op 9's third argument points to it
+  (0, as for dim layers, means all of it); a Wayland layer copies into each of its
+  two buffers only what that buffer is missing (the new rectangle plus whatever
+  changed while the other one was on screen, `Window/PixelBox.hpp`) and damages just
+  that area (`wl_surface.damage_buffer`, so the compositor binds `wl_compositor` v4;
+  older compositors and X11 layers get everything). The visibility check tries the
+  pixel it found visible last time and scans a window that was blank only where it
+  changed. An animated ad banner made Unity's fullscreen window re-scan and send all
+  its pixels on each frame of the animation: `anyVisible` was 44-55% of Solar Smash's
+  main thread and dropped out of its hottest blocks (2026-11-30, one run).
 - Activity windows whose ViewRootImpl created a `ThreadedRenderer`
   (`FLAG_HARDWARE_ACCELERATED`) get an ImageReader-backed Surface bound to
   their own host layer. The compositor calls `ThreadedRenderer.initialize`,
@@ -2261,7 +2271,7 @@ Android composes these windows in SurfaceFlinger. Here each view tree is
 drawn in software when it is dirty, on the UI loop or on the Looper of the
 thread that owns the window (see
 [windows owned by other threads](#windows-owned-by-other-threads-2026-10-17)),
-and the UI loop sends the pixels through private
+and the UI loop sends the pixels, with the rectangle that changed, through private
 op 9 to a host layer above every surface (op 10 removes it); see
 [window plugins](ANDROID_WINDOW_PLUGINS.md). A fully transparent window gets
 no host layer. Host layers stack in creation order, so when a window or dim

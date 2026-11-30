@@ -1,6 +1,7 @@
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Window/BufferTransform.hpp"
 #include "System/Android/Window/DisplayRefresh.hpp"
+#include "System/Android/Window/PixelBox.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -269,6 +270,14 @@ int main() {
   CHECK(state->popup_x > 0 && state->popup_x == state->popup_y);
   manager.pump_host_events(nullptr);
   CHECK(state->popup_ids.size() == 1);
+  {
+    // A backend that cannot update part of a layer shows the whole popup for update_popup.
+    const uint32_t pixels[4] = {0xff000000u, 0, 0, 0};
+    CHECK(manager.update_popup(7, 3, 4, 2, 2, pixels, 0, 0, 1, 1) == 0);
+    CHECK(state->popup_ids.size() == 2 && state->popup_ids.back() == 7 && state->popup_w == 2 && state->popup_x == 3);
+    manager.remove_popup(7);
+    state->popup_ids.pop_back();
+  }
   CHECK(manager.set_surface_opaque(layer, true) == -EBUSY);
   CHECK(manager.set_surface_opaque(layer, false) == 0);
   manager.release(layer);
@@ -359,6 +368,24 @@ int main() {
     CHECK(refresh::period_ns(165.0, 60) == std::llround(1e9 / 60.0));
     CHECK(refresh::parse("60") == 60 && refresh::parse("240") == 240 && refresh::parse("display") == 0);
     CHECK(refresh::parse("241") == 0 && refresh::parse("29") == 0 && refresh::parse("60hz") == 0 && refresh::parse(nullptr) == 0);
+  }
+  {
+    // Partial popup updates: the changed box, clipped to the layer, and what a buffer missed while another one was
+    // shown, the box around every change since it last held the pixels. Guest values cannot overflow the sums.
+    using frost::PixelBox;
+    const PixelBox box = PixelBox::of(2, 3, 4, 5);
+    CHECK(box.x0 == 2 && box.y0 == 3 && box.x1 == 6 && box.y1 == 8 && box.width() == 4 && box.height() == 5);
+    CHECK(PixelBox::of(0, 0, -1, 5).empty() && PixelBox{}.empty() && PixelBox{}.width() == 0);
+    const PixelBox clipped = PixelBox::of(-5, -5, 10, 10).clipped(3, 4);
+    CHECK(clipped.x0 == 0 && clipped.y0 == 0 && clipped.x1 == 3 && clipped.y1 == 4);
+    CHECK(PixelBox::of(10, 10, 5, 5).clipped(8, 8).empty());
+    CHECK(PixelBox::of(INT64_MAX, INT64_MIN, INT64_MAX, INT64_MAX).clipped(100, 100).empty());
+    CHECK(PixelBox::of(INT64_MIN, 0, INT64_MAX, 1).clipped(100, 100).width() == 0);
+    PixelBox stale;
+    stale.unite(PixelBox::of(1, 1, 2, 2));
+    stale.unite(PixelBox{});
+    stale.unite(PixelBox::of(5, 0, 1, 1));
+    CHECK(stale.x0 == 1 && stale.y0 == 0 && stale.x1 == 6 && stale.y1 == 3);
     auto fast = std::make_shared<State>();
     fast->refresh_hz = 165.0;
     for (const char *setting : {static_cast<const char *>(nullptr), "60"}) {

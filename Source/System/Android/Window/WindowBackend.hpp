@@ -51,6 +51,13 @@ public:
   virtual int show_popup(uint32_t, int32_t, int32_t, int32_t, int32_t, const uint32_t *) {
     return -ENOTSUP;
   }
+  // show_popup when only the cx, cy, cw x ch rectangle of the pixels differs from the last call for this id (empty:
+  // none of them). A backend that cannot update part of a layer shows all of it.
+  virtual int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
+                           int32_t cx, int32_t cy, int32_t cw, int32_t ch) {
+    (void)cx; (void)cy; (void)cw; (void)ch;
+    return show_popup(id, x, y, w, h, argb);
+  }
   virtual void remove_popup(uint32_t) {}
   // The desktop's text input for the focused editor: while active the backend
   // reports BIFROST_WINDOW_TEXT events in order with key events, and each one

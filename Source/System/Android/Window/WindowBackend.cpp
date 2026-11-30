@@ -2,6 +2,7 @@
 #include "System/Android/Window/BufferTransform.hpp"
 #include "System/Android/Window/PadCursor.hpp"
 #include "System/Android/Window/PanelResolution.hpp"
+#include "System/Android/Window/PixelBox.hpp"
 #include "System/Android/Window/RememberedSize.hpp"
 #include "System/Android/Window/WheelGestures.hpp"
 #include "System/Core/DebugFlags.hpp"
@@ -349,7 +350,8 @@ inline void premultiply_rows(uint32_t *out, const uint32_t *in, size_t n) {
 class PixelLayer {
 public:
   virtual ~PixelLayer() = default;
-  virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb) = 0;
+  // `changed` is the part of argb that differs from the last show (null: all of it).
+  virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed) = 0;
   virtual uintptr_t native_layer() const = 0;
 };
 // A desynchronized subsurface with shared-memory buffers. Its empty input
@@ -368,7 +370,7 @@ public:
       [](void *data, wl_registry *registry, uint32_t id, const char *name, uint32_t version) {
         auto &self = *static_cast<WaylandPixels *>(data);
         if (!std::strcmp(name, "wl_compositor")) {
-          self.compositor_version_ = version < 3 ? version : 3;
+          self.compositor_version_ = version < 4 ? version : 4;  // 4: damage_buffer
           self.compositor_ = static_cast<wl_compositor *>(
               wl_registry_bind(registry, id, &wl_compositor_interface, self.compositor_version_));
         } else if (!std::strcmp(name, "wl_subcompositor"))
@@ -440,7 +442,8 @@ public:
     wl_surface_commit(surface_); wl_display_flush(display_);
   }
 
-  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb) override {
+  // Only what the target buffer lacks is copied: the change, and what changed while the other buffer was shown.
+  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed) override {
     wl_display_dispatch_queue_pending(display_, queue_);  // buffer releases
     Buffer *target = nullptr;
     for (auto &buffer : buffers_)
@@ -449,18 +452,32 @@ public:
       for (auto &buffer : buffers_)
         if (!buffer.busy) { release(buffer); if (!allocate(buffer, w, h)) return -ENOMEM; target = &buffer; break; }
     if (!target) return -EAGAIN;  // both buffers are still on screen; redraw next frame
+    const PixelBox change = changed ? changed->clipped(w, h) : PixelBox::of(0, 0, w, h);
+    PixelBox copy = target->stale;
+    copy.unite(change);
     auto *out = static_cast<uint32_t *>(target->data);
-    premultiply_rows(out, argb, size_t(w) * h);
+    for (int32_t row = copy.y0; row < copy.y1; ++row)
+      premultiply_rows(out + size_t(row) * w + copy.x0, argb + size_t(row) * w + copy.x0, size_t(copy.width()));
+    target->stale = {};
+    for (auto &buffer : buffers_)
+      if (&buffer != target) buffer.stale.unite(change);
     target->busy = true;
     geometry(x, y, w, h);
     wl_surface_attach(surface_, target->buffer, 0, 0);
-    wl_surface_damage(surface_, 0, 0, w, h);
+    // Damage says what differs from the buffer shown before, which held everything but `change`.
+    if (compositor_version_ >= 4) {
+      if (!change.empty()) wl_surface_damage_buffer(surface_, change.x0, change.y0, change.width(), change.height());
+    } else {
+      wl_surface_damage(surface_, 0, 0, w, h);
+    }
     wl_surface_commit(surface_);
     wl_display_flush(display_);
     return 0;
   }
 private:
-  struct Buffer { wl_buffer *buffer = nullptr; void *data = nullptr; size_t size = 0; int32_t w = 0, h = 0; bool busy = false; };
+  // stale: the part of the pixels that changed since this buffer last held them (all of a new buffer).
+  struct Buffer { wl_buffer *buffer = nullptr; void *data = nullptr; size_t size = 0; int32_t w = 0, h = 0; bool busy = false;
+                  PixelBox stale; };
   bool allocate(Buffer &buffer, int32_t w, int32_t h) {
     const size_t size = size_t(w) * h * 4;
     int fd = memfd_create("bifrost-popup", MFD_CLOEXEC);
@@ -476,6 +493,7 @@ private:
       [](void *data, wl_buffer *) { static_cast<Buffer *>(data)->busy = false; }};
     wl_buffer_add_listener(buffer.buffer, &listener, &buffer);
     buffer.data = data; buffer.size = size; buffer.w = w; buffer.h = h; buffer.busy = false;
+    buffer.stale = PixelBox::of(0, 0, w, h);
     return true;
   }
   static void release(Buffer &buffer) {
@@ -612,7 +630,7 @@ public:
     if (shown) XMapWindow(display_, window_); else XUnmapWindow(display_, window_);
     XFlush(display_);
   }
-  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb) override {
+  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *) override {
     if (!window_) {
       XSetWindowAttributes settings{};
       settings.colormap = colormap_;
@@ -691,7 +709,7 @@ public:
   int poll(AndroidWindowEvent& event) override { event = {}; return 0; }
   void set_visible(bool shown) override { if (pixels_ && !shown) pixels_->hide(); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
-    return pixels_ ? pixels_->show(x, y, w, h, pixels) : -ENODEV;
+    return pixels_ ? pixels_->show(x, y, w, h, pixels, nullptr) : -ENODEV;
   }
   int surface_geometry(const AndroidLayerGeometry &layer) override {
     if (!window_) return -ENODEV;
@@ -713,7 +731,7 @@ class X11SurfaceBackend final : public AndroidWindowBackend {
 public:
   X11SurfaceBackend(Display* display, Window parent, int32_t width, int32_t height, uintptr_t below = 0)
       : display_(display), pixels_(std::make_unique<X11Pixels>(display, parent, true)) {
-    if (pixels_->ready()) pixels_->show(0, 0, width, height, nullptr);
+    if (pixels_->ready()) pixels_->show(0, 0, width, height, nullptr, nullptr);
     pixels_->below(below);
   }
   ~X11SurfaceBackend() override { close(); }
@@ -728,18 +746,18 @@ public:
   void close() noexcept override { pixels_.reset(); }
   int resize(int32_t width, int32_t height, bool) override {
     if (!pixels_ || width <= 0 || height <= 0) return -EINVAL;
-    return pixels_->show(0, 0, width, height, nullptr);
+    return pixels_->show(0, 0, width, height, nullptr, nullptr);
   }
   AndroidWindowBinding binding() override { return {pixels_ ? pixels_->window() : 0, display_}; }
   int poll(AndroidWindowEvent& event) override { event = {}; return 0; }
   void set_visible(bool shown) override { if (pixels_) pixels_->visible(shown); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
-    return pixels_ ? pixels_->show(x, y, w, h, pixels) : -ENODEV;
+    return pixels_ ? pixels_->show(x, y, w, h, pixels, nullptr) : -ENODEV;
   }
   // A child X window cannot scale or turn its contents: the EGL buffer is the window, so a fixed buffer size shows
   // unscaled at the frame's corner, whole rather than drawn into a corner of a frame-sized buffer, and unturned.
   int surface_geometry(const AndroidLayerGeometry &layer) override {
-    return pixels_ ? pixels_->show(layer.x, layer.y, layer.buffer_w, layer.buffer_h, nullptr) : -ENODEV;
+    return pixels_ ? pixels_->show(layer.x, layer.y, layer.buffer_w, layer.buffer_h, nullptr, nullptr) : -ENODEV;
   }
 private:
   Display* display_;
@@ -1134,6 +1152,15 @@ public:
   }
   int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h,
                  const uint32_t *argb) override {
+    return popup_layer_show(id, x, y, w, h, argb, nullptr);
+  }
+  int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
+                   int32_t cx, int32_t cy, int32_t cw, int32_t ch) override {
+    const PixelBox changed = PixelBox::of(cx, cy, cw, ch);
+    return popup_layer_show(id, x, y, w, h, argb, &changed);
+  }
+  int popup_layer_show(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
+                       const PixelBox *changed) {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return -ENODEV;
     auto &layer = popups_[id];
@@ -1157,9 +1184,9 @@ public:
       }
       if (!layer) { popups_.erase(id); return -ENOTSUP; }
     }
-    return layer->show(x, y, w, h, argb);
+    return layer->show(x, y, w, h, argb, changed);
 #else
-    (void)id; (void)x; (void)y; (void)w; (void)h; (void)argb;
+    (void)id; (void)x; (void)y; (void)w; (void)h; (void)argb; (void)changed;
     return -ENOTSUP;
 #endif
   }

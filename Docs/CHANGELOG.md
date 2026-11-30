@@ -16,6 +16,9 @@ thread waits ([numbers](PERFORMANCE.md)). No game has been timed against rc.1 ye
 
 Speed:
 
+- An animated ad banner costs much less CPU. Each step of its animation made the emulator check and resend
+  the whole game window, about 19 MB at 3440x1440; now only the banner's changed part is checked and sent to the desktop.
+  In Solar Smash the app's main thread went from about a third of the work to about a seventh.
 - Unity games spend much less time on atomics shared between threads. When one thread was in the middle of a store to a
   shared counter, the others waited for it; now their store fails right away and they retry, which is how Arm hardware
   behaves. In Solar Smash, Unity's job workers spent about half their time waiting there while the energy beam was firing;
