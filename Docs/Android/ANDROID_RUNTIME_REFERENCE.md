@@ -155,16 +155,16 @@ alpha. Two changes address this:
   was 29-48% of the main thread's samples, named through ART's perf map
   (2026-11-29). With the AOSP rule the main thread fell from 42-53% to 29.5% of a
   core in one run.
-- Only the redrawn rectangle reaches the host. Op 9's third argument points to it
-  (0, as for dim layers, means all of it); a Wayland layer copies into each of its
-  two buffers only what that buffer is missing (the new rectangle plus whatever
-  changed while the other one was on screen, `Window/PixelBox.hpp`) and damages just
-  that area (`wl_surface.damage_buffer`, so the compositor binds `wl_compositor` v4;
-  older compositors and X11 layers get everything). The visibility check tries the
-  pixel it found visible last time and scans a window that was blank only where it
-  changed. An animated ad banner made Unity's fullscreen window re-scan and send all
-  its pixels on each frame of the animation: `anyVisible` was 44-55% of Solar Smash's
-  main thread and dropped out of its hottest blocks (2026-11-30, one run).
+- Only the redrawn rectangle reaches the host. Op 9's third argument points to it;
+  0 means the whole window, which dim layers send. A Wayland layer has two buffers,
+  and each gets only what it is missing: the new rectangle and whatever changed while
+  the other buffer was on screen (`Window/PixelBox.hpp`). It damages just that area
+  with `wl_surface.damage_buffer`, which needs `wl_compositor` v4. Older compositors
+  and X11 layers copy and damage everything. The visibility check first tries the
+  pixel it found visible last time, and scans a window that was blank only where it
+  changed. Before this, an animated ad banner made Unity's fullscreen window scan and
+  send every pixel on each animation step: `anyVisible` was 44-55% of Solar Smash's
+  main thread, and afterwards it was no longer among its hottest blocks (2026-11-30).
 - Activity windows whose ViewRootImpl created a `ThreadedRenderer`
   (`FLAG_HARDWARE_ACCELERATED`) get an ImageReader-backed Surface bound to
   their own host layer. The compositor calls `ThreadedRenderer.initialize`,
