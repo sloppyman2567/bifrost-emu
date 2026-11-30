@@ -91,6 +91,8 @@ Windows and games:
 - An app started from the library, or from a terminal, shows up in the system monitor as itself, with its own name and
   icon, instead of under the library window or the terminal. Its helper processes are listed with it. This needs systemd;
   elsewhere apps are grouped as before.
+- Android apps now see the device as a "Bifrost Emulator" made by Bifrost, the same name the Linux rootfs uses,
+  instead of whatever the Android image says about itself.
 
 Fixed:
 
