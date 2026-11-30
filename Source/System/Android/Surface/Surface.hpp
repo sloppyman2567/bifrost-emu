@@ -86,7 +86,7 @@ public:
     // them share one grid of boundaries.
     static constexpr int64_t kDefaultVsyncPeriodNs = (1000000000LL + 30) / 60;  // display_refresh::period_ns at 60 Hz
     int64_t vsync_period_ns() const { return vsync_period_ns_.load(std::memory_order_relaxed); }
-    // A frame this close after a boundary still takes it.
+    // A frame this close after its boundary still takes it (present_slot).
     static constexpr int64_t kPresentSlackNs = 1000000;
 
     // Borrow-CPU guest function runner (installed by the Emulator after
@@ -164,10 +164,17 @@ public:
     void destroy_egl_surface(uint64_t egl_surface);
     bool present_egl_surface(uint64_t egl_surface);
     // When this EGL surface's frame may reach the host (CLOCK_MONOTONIC ns),
-    // or 0 for now. SurfaceFlinger shows a queued buffer at the next vsync, so
-    // a frame waits for the next boundary of the 60 Hz display clock, at most
-    // one frame per boundary (every `swap_interval` boundaries; 0 is unpaced).
+    // or 0 for now (present_slot; swap interval 0 is unpaced).
     int64_t present_deadline(uint64_t egl_surface, int swap_interval);
+    // The pacing rule behind present_deadline, given the time and the boundary
+    // `last` the surface's previous frame took (0 for none; updated). A frame
+    // in time for its boundary (last + swap_interval periods, kPresentSlackNs
+    // late at most) waits for it, as SurfaceFlinger shows a buffer at a vsync
+    // and an app swapping faster than the display is held to its rate. A frame
+    // that missed it goes out at once and takes the next boundary: queueBuffer
+    // never blocks a frame that is behind, and a game that paces itself with a
+    // sleep would otherwise lose up to a period on every late frame.
+    static int64_t present_slot(int64_t now, int64_t period, int swap_interval, int64_t& last);
     int set_surface_opaque(uint64_t handle, bool opaque);
     // Managed framework popup windows, software-drawn by the guest (op 9/10).
     int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb);

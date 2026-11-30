@@ -318,15 +318,19 @@ int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_i
     const int64_t now = static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
     std::lock_guard<std::mutex> lock(surface_mu_);
     if (!window_open_ || !egl_surfaces_.count(egl_surface)) return 0;
-    // The first boundary at or after now - slack: a frame that finishes just
-    // past a boundary still takes it, one that misses it by more waits for
-    // the next (a whole dropped frame, as on a phone).
-    const int64_t from = now - kPresentSlackNs, period = vsync_period_ns();
-    int64_t slot = (from + period - 1) / period * period;
-    int64_t& last = egl_present_slots_[egl_surface];
-    if (last) slot = std::max(slot, last + static_cast<int64_t>(swap_interval) * period);
-    last = slot;
+    const int64_t slot = present_slot(now, vsync_period_ns(), swap_interval, egl_present_slots_[egl_surface]);
     return slot > now ? slot : 0;
+}
+int64_t AndroidSurfaceManager::present_slot(int64_t now, int64_t period, int swap_interval, int64_t& last) {
+    const int64_t from = now - kPresentSlackNs;
+    if (last) {
+        const int64_t due = last + static_cast<int64_t>(swap_interval) * period;
+        if (due >= from) return last = due;
+        last = (now + period - 1) / period * period;  // late: shown at the next boundary, sent now
+        return now;
+    }
+    // The first frame takes the first boundary at or after now - slack.
+    return last = (from + period - 1) / period * period;
 }
 void AndroidSurfaceManager::destroy_egl_surface(uint64_t egl_surface) {
     uint64_t handle;
