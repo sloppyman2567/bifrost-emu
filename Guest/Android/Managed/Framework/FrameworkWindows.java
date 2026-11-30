@@ -596,8 +596,13 @@ final class FrameworkWindows {
                 continue;
             }
             releaseLayer(popup);
-            if (popup.shown.equals(popup.frame) && !root.isDirty() && dirty.isEmpty()) continue;
-            drawSoftware(popup, root, dirty, w, h, !popup.shown.equals(popup.frame));
+            // As ViewRootImpl.draw: a software window draws its dirty region, or all of it when a full redraw is
+            // needed, and nothing otherwise. A view flagged dirty whose invalidation reached no part of the window
+            // (an animating view that is off screen or empty) draws nothing on Android; redrawing for it repainted
+            // and scanned Unity's whole transparent Activity window every frame (half of Solar Smash's main thread).
+            boolean fullRedraw = takeFullRedraw(viewRoot);
+            if (popup.shown.equals(popup.frame) && !fullRedraw && dirty.isEmpty()) continue;
+            drawSoftware(popup, root, dirty, w, h, fullRedraw || !popup.shown.equals(popup.frame));
             show(popup, stack, index, w, h);
         }
         // SurfaceFlinger's window order: each window's SurfaceViews directly
@@ -658,13 +663,15 @@ final class FrameworkWindows {
         if (popup.drawing) return false;
         boolean sized = popup.bitmap != null && popup.bitmap.getWidth() == w && popup.bitmap.getHeight() == h;
         if (sized && (popup.drawn || !popup.shown.equals(popup.frame))) return true;
-        if (sized && !root.isDirty() && ((Rect) hiddenField(viewRoot, "mDirty")).isEmpty()) return false;
+        if (sized && !(Boolean) hiddenField(viewRoot, "mFullRedrawNeeded")
+                && ((Rect) hiddenField(viewRoot, "mDirty")).isEmpty()) return false;
         popup.drawn = false;
         popup.drawing = true;
         ((android.os.Handler) hiddenField(viewRoot, "mHandler")).post(() -> {
             try {
                 synchronized (this) { if (popup.removed) return; }  // remove() ran on this thread first
-                drawSoftware(popup, root, takeDirty(popup), w, h, false);
+                boolean fullRedraw = takeFullRedraw(viewRoot);
+                drawSoftware(popup, root, takeDirty(popup), w, h, fullRedraw);
                 popup.drawn = true;
             } catch (Exception error) {
                 popup.failure = error;
@@ -838,6 +845,16 @@ final class FrameworkWindows {
     private static boolean anyVisible(int[] argb) {
         for (int pixel : argb) if ((pixel >>> 24) != 0) return true;
         return false;
+    }
+
+    // ViewRootImpl.mFullRedrawNeeded (a relayout, a new surface, a visibility change), taken and cleared like its
+    // draw() does. ViewRootImpl never draws these windows itself, so the flag stays set until this takes it.
+    private static boolean takeFullRedraw(Object viewRoot) throws Exception {
+        Field field = viewRoot.getClass().getDeclaredField("mFullRedrawNeeded");
+        field.setAccessible(true);
+        boolean needed = field.getBoolean(viewRoot);
+        if (needed) field.setBoolean(viewRoot, false);
+        return needed;
     }
 
     // ViewRootImpl.mDirty, taken and cleared like its draw() does.

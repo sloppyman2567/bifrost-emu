@@ -145,9 +145,16 @@ the launcher's main thread drew the whole 2560x1384 view tree in software
 (Chromium's software draw included), copied every pixel and scanned it for
 alpha. Two changes address this:
 
-- Software popups redraw only ViewRootImpl's accumulated `mDirty` region
-  (ViewRootImpl never clears it without a valid Surface) and stop at the
-  first visible pixel instead of counting all of them.
+- Software popups draw as `ViewRootImpl.draw` does: only when its accumulated
+  `mDirty` region is non-empty (that region) or `mFullRedrawNeeded` is set (all
+  of it), both taken and cleared here because ViewRootImpl never draws without a
+  valid Surface, and never just because a view is flagged dirty. They stop at
+  the first visible pixel instead of counting all of them. Redrawing for a dirty
+  flag alone repainted and scanned Unity's whole transparent Activity window
+  (unaccelerated, 2460x1384) every frame: in Solar Smash `FrameworkWindows.anyVisible`
+  was 29-48% of the main thread's samples, named through ART's perf map
+  (2026-11-29). With the AOSP rule the main thread fell from 42-53% to 29.5% of a
+  core in one run.
 - Activity windows whose ViewRootImpl created a `ThreadedRenderer`
   (`FLAG_HARDWARE_ACCELERATED`) get an ImageReader-backed Surface bound to
   their own host layer. The compositor calls `ThreadedRenderer.initialize`,

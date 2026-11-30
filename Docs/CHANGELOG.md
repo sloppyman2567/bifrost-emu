@@ -61,6 +61,9 @@ Speed:
   window is fully opaque. In Solar Smash that work all but disappeared from the CPU profile.
 - An address that scales a register a loop keeps in the CPU, like `[x1, x2, lsl #3]`, is built with one instruction
   instead of two. CoreMark runs 0.8% fewer host instructions for it.
+- Unity games use less CPU on Android's main thread. The emulator repainted a game's whole invisible window in software
+  whenever anything in it was marked as changed, even when nothing on screen changed. It now redraws only what Android
+  would. In Solar Smash the main thread went from about half a core to under a third in one measurement.
 
 Windows and games:
 
