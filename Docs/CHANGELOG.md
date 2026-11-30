@@ -20,9 +20,6 @@ Speed:
   and copying it page by page, and every thread that needed memory waited, including the game's render thread: 25 to 30 ms,
   about every 3 seconds in Subway Surfers. The host kernel now moves the pages itself, in about 1.5 ms. Kernels older
   than 5.7 still copy. No game has been re-timed with the fix yet.
-- Loops keep up to three more registers in the CPU instead of reloading them from memory on every pass: the ones a loop reads
-  but never changes. CoreMark's matrix loops benefit, and CoreMark ran about 1% faster in two measurements, which is close to the
-  noise. No game has been timed with it.
 - Android games show their frames at an even 60 per second. A finished frame now waits for the next tick of the
   emulated display, the way a phone shows it at the next screen refresh, instead of going out the moment the game finishes
   it. In Subway Surfers 98% of frames now land within 15 to 18 ms of the one before, up from 85%. A frame reaches the

@@ -40,6 +40,8 @@ mid-block exit; a fault in the loop reporting every invariant; everything again 
 replay limit for exclusives). `make verify` and the JIT selection pass. Not tested: Android, where guarded accesses may take
 R8/R9/R11 more often (not checked), any game, and the translation time the retries add.
 
+**Removed the same day.** Solar Smash (Android, guarded memory) crashed twice in a row at about 33 s with soft pins on: ART's `StackVisitor::WalkStack` met a frame whose `ArtMethod` had a null declaring class and faulted in `ArtMethod::PrettyMethod` (`libart.so+0x234be4`, address 0x40). A third run at 60 Hz quit by itself at 46 s. One run with `BIFROST_NO_SOFT_PINS=1` and nothing else changed ran past 99 s without a fault. The miscompile itself was not found; the gain was about 1% on CoreMark, inside the noise, so the feature was taken out rather than traced further. The atomics emitter, one suspect, does evict R8/R9/R11 before using them (`flush_invalidate_host_regs`).
+
 ## rc.2 measurements (2026-11-29)
 
 The figures of [PERFORMANCE.md](../PERFORMANCE.md) for 2.0.0-rc.2. Both builds from `git archive` of their commits (HEAD 9895a413 before the version

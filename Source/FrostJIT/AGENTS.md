@@ -453,17 +453,6 @@ A new history section can make an older "not measured" or "next section" line wr
   `vreg_home_[v]` only for `v <= max_vreg_`. Exits taken before a pin's rewrite store every mapped architectural
   register, not only dirty ones (`emit_memory_fault_exit`, `emit_fp_interp_step`); keep that for any new mid-block exit.
   `jit_selfloop_pins` and `jit_fp_ldst_cache` cover both.
-- Soft pins (`SOFT_PIN_REGS` R9/R11/R8, `soft_pin_arch_`, chosen at the end of `select_arch_pins`): only registers the loop reads
-  and never writes (no `STORE_REG`, no direct writer), so memory always holds their value and nothing ever stores one. They
-  are clean mappings preloaded with the pins, not reserved: the allocator may evict them, and their `LOAD_REG`s are recorded
-  as uses (`note_vreg_use`) so it keeps them until their last read. The back edge reloads the ones out of place
-  (`emit_soft_pin_reloads`, in the ST reconcile stub or before the MT jump); where they are is read just before the back edge's jcc
-  (`note_soft_pins_at_branch`), so nothing on the taken path between that jcc and the slot may touch `SOFT_PIN_REGS`
-  (today the flag commit takes RAX/RCX/RDX and the MT poll RAX). A soft pin out of place makes `translate_block` rewind and
-  translate the loop again with it vetoed (`soft_pin_veto_`), like the chunk-overflow retry, but only for a loop without
-  mid-block exits or a Carry profile: their stubs and profiles are made during the compile and a rewind does not take them
-  back. No soft pins while recording for the disk cache, under `BIFROST_JIT_VERIFY` (no pins) or with `BIFROST_NO_SOFT_PINS`.
-  `jit_soft_pins` (threaded-oracle in `verify_jit.sh`: it faults and starts a thread) fails without the reload.
 - `fp_load_`, `lazy_load_` and `scaled_add_` are Lean pre-scan requests (the per-op tables live in `Compiler/LeanPrescan.hpp`, which `FrostJIT`
   inherits privately; the named scans are in `LeanPrescan.cpp`, the fold-ahead, FP-load, lazy-load and scaled-add scans inline in
   `translate_block`); `zext32_fused_` and `sext_load_` come from `scan_w32_and_sext_loads`. Every `LOAD_MEM`

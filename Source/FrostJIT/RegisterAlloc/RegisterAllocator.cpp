@@ -148,8 +148,7 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     // address when it has an offset. At most four candidate prefixes are scored;
     // no search through register permutations on Lean's compilation path.
     std::array<bool, 32> chosen{};
-    // `guard_scratch`: a guarded access's extra register (an unguarded access, access_unguarded, has none).
-    const auto peak_temporaries = [&](int guard_scratch = 1) {
+    const auto peak_temporaries = [&]() {
         std::array<bool, 4096> live{};
         int live_count = 0, peak = 0;
         for (size_t i = 0; i < instructions.size(); ++i) {
@@ -161,7 +160,7 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
                                  !live[inst.dest] && !from_pin && inst.op != IROp::IMM;
             if (load || store) {
                 const uint64_t offset = load ? inst.load_mem_params().offset : inst.store_mem_params().offset;
-                peak = std::max(peak, live_count + 1 + guard_scratch + (offset || data_tbi() ? 1 : 0));
+                peak = std::max(peak, live_count + 2 + (offset || data_tbi() ? 1 : 0));
             }
             for (unsigned v : {inst.src1, inst.src2, inst.aux})
                 if (v > 32 && v < 4096 && last_use[v] == int(i) && live[v]) {
@@ -188,24 +187,6 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
         arch_pin_[candidates[k]] = PIN_REGS[k];
         pinned_host_regs_ |= 1u << PIN_REGS[k];
     }
-    // Soft pins: the loop-invariant registers left over (read, never written, not pinned), most read first, in what the
-    // pins leave beside room for the body's temporaries (its estimated peak, but no more than three: the estimate assumes
-    // every value overlaps). Under pressure the allocator evicts a soft pin like any clean copy, nearest-dead first because
-    // its reads are recorded uses (translate_block), and the back edge reloads it: never more loads than without it.
-    if (dbg().no_soft_pins || recording_ || record_oracle_) return;  // the disk cache keeps loops as Lean compiles them
-    const uint32_t veto = soft_pin_veto_pc_ == current_start_pc_ ? soft_pin_veto_ : 0;
-    chosen.fill(false);
-    for (int k = 0; k < best; ++k) chosen[candidates[k]] = true;
-    const int temporaries = std::min(3, peak_temporaries(access_unguarded() ? 0 : 1));
-    const int room = std::min(NUM_SOFT_PIN_REGS, NUM_ALLOC_REGS - best - temporaries);
-    std::vector<int> invariant;
-    for (int a = 0; a < 31; ++a)
-        if (arch_pin_[a] < 0 && !direct[a] && first_write[a] == INT_MAX && first_read[a] != INT_MAX && !(veto >> a & 1))
-            invariant.push_back(a);
-    std::sort(invariant.begin(), invariant.end(), [&](int a, int b) {
-        return benefit[a] != benefit[b] ? benefit[a] > benefit[b] : a < b;
-    });
-    for (int i = 0; i < room && i < int(invariant.size()); ++i) soft_pin_arch_[i] = static_cast<int8_t>(invariant[i]);
 }
 // Bounds-check helper: ensures vreg index is within the fixed-size arrays.
 // If a block needs more than the 4096 vregs the fixed-size arrays hold, we'd have a buffer overflow. This check

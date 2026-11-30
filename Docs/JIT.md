@@ -103,14 +103,6 @@ A loop keeps up to four guest registers in R12 to R15 for its whole run (`select
 An address that scales a pinned register, such as `[x1, x2, lsl #3]`, names the pin as the `lea`'s index. The shift is fused into that
 `lea` and no longer copies the register into a scratch one first.
 
-#### Soft pins
-
-Beside the four pins, a loop keeps up to three registers it reads but never writes in R9, R11 and R8 (soft pins), so
-the body copies them instead of loading them each time. They are ordinary values to the allocator, and memory always
-holds them: an instruction that needs one of those registers takes it, and the back edge loads that soft pin again. If
-the back edge finds one gone, the loop is translated again without it, unless it has an exit in the middle, and then it
-keeps the reload. `BIFROST_NO_SOFT_PINS=1` turns them off. Test: `jit_soft_pins`.
-
 #### Mid-block exits
 
 A `cbz`, `cbnz`, `tbz`, `tbnz` or `b.cond` that leaves such a loop becomes an exit in the middle of the block (`SideExit.cpp`), a `b.cond` after an `fcmp` too. Its code is placed after the block and uses the
