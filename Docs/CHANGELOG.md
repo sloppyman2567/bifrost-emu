@@ -96,6 +96,14 @@ Windows and games:
 
 Fixed:
 
+- Updating Asgard to a new Android image could leave some old image files in place, and apps then failed with
+  "Refusing modified framework runtime". The installer now compares the checksums the image records. If you already
+  hit this, run the installer once with `--verify`:
+
+  ```sh
+  sudo ./Scripts/Setup/install-asgard.py --system --verify
+  ```
+
 - A crash signal that reached WebView's crash reporter in an Android app ended the app with status 191: the reporter
   hands the signal back to pass it on, and the emulator didn't support that call. Now it goes on to the app's other
   handlers as on a phone, so a signal Android recovers from no longer ends the app. Subway Surfers quit this way during

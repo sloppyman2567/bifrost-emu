@@ -185,9 +185,11 @@ It copies what Asgard reads at run time, about 1 GiB at the same relative paths:
 (the managed launcher's sources and the codec fingerprint inputs), the framework and ART root
 images, the guest adapters, the managed launcher dex and the microG archives. Tests and
 build-only sources are not installed. Re-running updates in place: a file is copied when its size,
-modification time, mode or link target differs (`--verify` also compares contents, which finds a
-same-size edit), each replaced atomically so a running session keeps the file it opened, and files
-the checkout no longer has are removed. The `.asgard-install` marker records `complete: false` while
+modification time, mode or link target differs, or, in the framework and ART images, when the SHA-256
+their manifests record for it changed (every image file has the same fixed time, so a new image's
+file of the old size would otherwise look unchanged). `--verify` also compares contents, which finds a
+same-size edit anywhere. Each file is replaced atomically so a running session keeps the file it opened,
+the manifests go in last, and files the checkout no longer has are removed. The `.asgard-install` marker records `complete: false` while
 a run is in progress, so an interrupted run is reported and finished by the next one. Installed
 files are readable by everyone and writable only by their owner (`a+rX`, `go-w`), whatever mode the
 checkout gave them, so a `sudo` install also works for other users. Updating an install that root

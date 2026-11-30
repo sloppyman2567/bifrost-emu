@@ -450,6 +450,25 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("1 to copy", self.run_installer("--verify"))
         self.assertEqual(target.read_text(), "v1 Tools/android-tools/aapt2")
 
+    def test_a_new_image_file_with_the_old_size_and_time_is_copied_before_its_manifest(self):
+        # Every file of an Android image has the same fixed time, so a same-size file of a new image passes the
+        # size-and-time check; the digest its manifest records does not.
+        name = "apex/com.android.art/bin/dalvikvm64"
+        image_file = self.framework / name
+        image_file.parent.mkdir(parents=True, exist_ok=True)
+        image_file.write_text("old image bytes")
+        os.utime(image_file, ns=(0, 0))
+        self.write_framework_manifest({**self.pins["files"], name: {"sha256": "a" * 64, "executable": False}})
+        self.run_installer()
+        image_file.write_text("new image bytes")                                                  # same length
+        os.utime(image_file, ns=(0, 0))
+        self.write_framework_manifest({**self.pins["files"], name: {"sha256": "b" * 64, "executable": False}})
+        output = self.run_installer()
+        self.assertIn("2 to copy", output)                                                        # the file and the manifest
+        self.assertEqual((self.tree / "build/android-framework/rootfs" / name).read_text(), "new image bytes")
+        updates = [line.strip() for line in output.splitlines() if line.strip().startswith("update ")]
+        self.assertTrue(updates[-1].endswith("bifrost-framework.json"), updates)
+
     def marker(self):
         return json.loads((self.tree / ".asgard-install").read_text())
 

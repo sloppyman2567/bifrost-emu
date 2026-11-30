@@ -20,7 +20,8 @@ them. The marker also records the emulator build this install belongs with (BIFR
 exports, or the checkout's bifrost-emu), so that `asgard` can warn when another build runs it. The install is a self-contained copy of what Asgard reads (about 1 GiB: scripts, signing/dex tools,
 the framework and ART images, adapters, launcher, microG) under <prefix>/share/bifrost/asgard,
 plus <prefix>/bin/asgard. Run it again after updating the checkout: only files that differ
-(size, modification time, or link target) are copied, each replaced atomically so a running
+(size, modification time, link target, or, for the framework and ART images, the SHA-256 their
+manifests record) are copied, the manifests last, each replaced atomically so a running
 session keeps the file it opened, and files that no longer exist in the checkout are removed.
 App state is not part of the install: it lives in ~/.local/share/bifrost/android, or in
 BIFROST_ANDROID_STATE (see Docs/Android/ANDROID_APK.md).
@@ -125,7 +126,26 @@ def source_plan(pending=None):
     return plan
 
 
-def differs(relative, info, destination, verify):
+def manifest_digest_changes(destination):
+    """Image files whose SHA-256 in the checkout's manifest differs from the installed manifest's.
+
+    Every file of an Android image carries the same fixed modification time, so a file of a new image with the old
+    one's size passes the size-and-time check. The manifests tell the two apart without reading either file. A tree
+    whose installed manifest is missing or unreadable gets the plain check (a first install copies it whole)."""
+    changed = set()
+    for manifest in MANIFESTS:
+        try:
+            source = json.loads((ROOT / manifest).read_text()).get("files")
+            installed = json.loads((destination / manifest).read_text()).get("files")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(source, dict) and isinstance(installed, dict):
+            tree = Path(manifest).parent
+            changed.update(tree / name for name, entry in source.items() if installed.get(name) != entry)
+    return changed
+
+
+def differs(relative, info, destination, verify, digest_changed=frozenset()):
     """Whether the installed copy of `relative` must be rewritten."""
     target = destination / relative
     try:
@@ -137,7 +157,7 @@ def differs(relative, info, destination, verify):
     if stat.S_ISLNK(info.st_mode):
         return not stat.S_ISLNK(installed.st_mode) or os.readlink(target) != os.readlink(ROOT / relative)
     if not stat.S_ISREG(installed.st_mode) or installed.st_size != info.st_size \
-            or stat.S_IMODE(installed.st_mode) != installed_mode(info.st_mode):
+            or stat.S_IMODE(installed.st_mode) != installed_mode(info.st_mode) or relative in digest_changed:
         return True
     if installed.st_mtime_ns != info.st_mtime_ns:
         return True
@@ -209,8 +229,12 @@ def bulk_copy(name, patterns, destination):
 
 
 def sync(destination, plan, verify, dry_run):
+    digest_changed = manifest_digest_changes(destination)
     changed = [(relative, info) for relative, info in plan.items()
-               if not stat.S_ISDIR(info.st_mode) and differs(relative, info, destination, verify)]
+               if not stat.S_ISDIR(info.st_mode) and differs(relative, info, destination, verify, digest_changed)]
+    # A manifest goes in after its files: a run cut short must not leave the new manifest over old files, where the
+    # next run would find the manifests equal and fall back to size and time.
+    changed.sort(key=lambda item: item[0].as_posix() in MANIFESTS)
     missing_dirs = [relative for relative, info in plan.items()
                     if stat.S_ISDIR(info.st_mode) and differs(relative, info, destination, verify)]
     stale = installed_extras(destination, set(plan))
@@ -234,7 +258,7 @@ def sync(destination, plan, verify, dry_run):
         if not (destination / name).exists() and (ROOT / name).is_dir():
             bulk_copy(name, patterns, destination)
     for relative, info in changed:
-        if differs(relative, info, destination, verify):
+        if differs(relative, info, destination, verify, digest_changed):
             replace_file(relative, info, destination)
     for relative in stale:
         remove(destination / relative)
