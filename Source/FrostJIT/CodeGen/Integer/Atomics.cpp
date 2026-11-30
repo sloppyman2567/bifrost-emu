@@ -6,14 +6,15 @@
 // two C calls:
 //   LDXR  : read the bucket version, then the value, then tag the CPU
 //           (excl_tag_*, excl_value, excl_ver). The version comes first.
-//   STXR  : tag check; lock the bucket (`lock bts`); the version must still be
-//           the LDXR's; `lock cmpxchg` of the loaded value; unlock, with a
-//           version bump (`add [bucket], 1`) when the write happened.
-//   STLR  : lock the bucket, store, unlock with a bump.
+//   STXR  : tag check; take the bucket with `lock cmpxchg` only if it is
+//           unlocked at the LDXR's version (a bucket another CPU holds fails
+//           the store at once); `lock cmpxchg` of the loaded value; unlock,
+//           with a version bump (`add [bucket], 1`) when the write happened.
+//   STLR  : lock the bucket (waiting for it), store, unlock with a bump.
 // The access sits at a registered fault site whose stub first releases the
 // bucket (the lock is held there) and then continues to the generic recovery
 // stub, which steps the interpreter over the instruction under the same
-// protocol. A contended lock calls jit_excl_lock_slow.
+// protocol. A store-release that finds the bucket held calls jit_excl_lock_slow.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
@@ -137,14 +138,25 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         emit_modrm_disp(RDX, CPU_REG, kVersion);
         std::vector<size_t> fail_before_lock;
         fail_before_lock.push_back(emit_jcc_rel32_placeholder(5));
-        take_lock(true);
-        emit_load(RDX, R9, 0);                                                       // and check again under it
-        emit_alu_imm(RDX, 4, -2);
-        emit_byte(rex(true, false, false, false)); emit_byte(0x3B);                  // cmp rdx, [excl_ver]
-        emit_modrm_disp(RDX, CPU_REG, kVersion);
-        fail_unlock.push_back(emit_jcc_rel32_placeholder(5));                         // jne fail_unlock
+        // Take the bucket only when it is unlocked and still at the LDXR's version: one `lock cmpxchg` checks both.
+        // A bucket another CPU holds fails this store at once instead of waiting for it, a spurious failure the
+        // architecture allows and every guest retry loop absorbs. The holder's store goes on, so the CPUs as a whole
+        // keep making progress, as on hardware.
         emit_mov_reg(R11, RAX);
         emit_untag_data_address(R11);  // the reservation keeps the tagged address, as the interpreter does
+        emit_load(RAX, CPU_REG, kVersion);                                            // expected: version, unlocked
+        emit_mov_reg(RDX, RAX);
+        emit_alu_imm(RDX, 0, 1);                                                      // new: the same, locked
+        emit_byte(0xF0); emit_byte(0x49); emit_byte(0x0F); emit_byte(0xB1);          // lock cmpxchg [r9], rdx
+        emit_byte(0x11);
+        fail_before_lock.push_back(emit_jcc_rel32_placeholder(5));                    // jne fail
+        // The fault stub of the access below releases the bucket, then recovers as any access does.
+        const size_t over_stub = emit_jmp_rel32_placeholder();
+        fault_stub = code_buf_used_;
+        unlock_keep();
+        const size_t to_generic = emit_jmp_rel32_placeholder();
+        patch_jmp_rel32(to_generic, static_cast<int32_t>(generic_stub) - static_cast<int32_t>(to_generic + 5));
+        patch_jmp_rel32(over_stub, static_cast<int32_t>(code_buf_used_ - (over_stub + 5)));
         emit_load(RAX, CPU_REG, kValue);                                              // expected = loaded value
         memory_fault_stub_ = fault_stub;
         register_memory_fault_site();

@@ -11,6 +11,7 @@
 #include "System/Audio/Audio.hpp"
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Surface/Yuv420.hpp"
+#include "System/Android/Window/PixelBox.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <climits>
@@ -167,7 +168,7 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 8) { // Managed audio: started host output streams.
                 ret_host(static_cast<int64_t>(emu.audio().active_streams()));
             }
-            else if (cpu.regs[0] == 9) { // Framework popup window: id, x, y, w, h, ARGB rows.
+            else if (cpu.regs[0] == 9) { // Framework popup window: id, x, y, w, h, ARGB rows; x2: changed x, y, w, h or 0.
                 try {
                     int64_t record[6];
                     emu.mem().read(cpu.regs[1], record, sizeof(record));
@@ -182,9 +183,22 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                     const uint8_t *rows = emu.mem().guest_to_host_ptr(
                             static_cast<uint64_t>(record[5]), Memory::GUEST_PROT_READ, bytes);
                     if (!rows) { ret_host(-EFAULT); return 0; }
-                    ret_host(manager.show_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
-                                                int32_t(record[2]), int32_t(w), int32_t(h),
-                                                reinterpret_cast<const uint32_t *>(rows)));
+                    // Only that part of the rows changed since this popup's last show; 0 (older
+                    // callers, dim layers) means all of them. The layer clips it to w x h.
+                    if (cpu.regs[2]) {
+                        int64_t changed[4];
+                        emu.mem().read(cpu.regs[2], changed, sizeof(changed));
+                        const frost::PixelBox box = frost::PixelBox::of(changed[0], changed[1], changed[2], changed[3]).clipped(
+                                int32_t(w), int32_t(h));
+                        ret_host(manager.update_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
+                                                      int32_t(record[2]), int32_t(w), int32_t(h),
+                                                      reinterpret_cast<const uint32_t *>(rows),
+                                                      box.x0, box.y0, box.width(), box.height()));
+                    } else {
+                        ret_host(manager.show_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
+                                                    int32_t(record[2]), int32_t(w), int32_t(h),
+                                                    reinterpret_cast<const uint32_t *>(rows)));
+                    }
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 10) { // Framework popup window removed.

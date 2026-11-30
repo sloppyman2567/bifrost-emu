@@ -172,7 +172,9 @@ show that. Tests: `test_userfaultfd`, `test_mem_guard`, `jit_guard_stubs`.
 ### Atomics and exclusives
 
 LSE atomics are native. `LDXR` and `STXR` follow one protocol everywhere (`ExclusiveMonitor.hpp`), and the pair versions run in the interpreter. A store must reach memory
-exactly once. A store whose reservation is already stale fails before it takes the bucket, and the version is read again once it holds it.
+exactly once. A store whose reservation is already stale fails before it takes the bucket. The translated store takes the bucket with one compare-exchange
+that needs it unlocked and still at the reservation's version, so a bucket another thread holds fails the store at once instead of making it wait (the
+architecture allows a store-exclusive to fail, and guest loops retry). A store-release can't fail and waits for the bucket.
 
 ### Guest memory barriers
 

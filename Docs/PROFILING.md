@@ -196,9 +196,10 @@ BIFROST_FRAME_TRACE=1 ./bifrost-emu app.elf
   climbs with no indirect work in between means retirement is invalidating too
   broadly.
 - `BIFROST_EXCL_STATS=1` counts the contended path of the exclusive-monitor
-  bucket lock (`jit_excl_lock_slow`), where guest LL/SC sequences wait. Guest
-  words hash to a bucket, so several threads using one counter (a Unity job
-  system does) queue on the same word: the line reports contended
+  bucket lock (`jit_excl_lock_slow`), where a translated store-release (`stlr`)
+  waits for a bucket another thread holds. A translated store-exclusive never
+  waits there: it fails and the guest retries. Guest words hash to a bucket, so
+  threads storing to one word meet on the same bucket: the line reports contended
   acquisitions for how long, the share that won the lock at once, yields and
   pauses per acquisition, and the thread-time waited as a share of process
   CPU time (over 100% means several threads were queued at once). It prints at

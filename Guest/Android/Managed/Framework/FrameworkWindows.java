@@ -31,7 +31,9 @@ import java.util.List;
 import java.util.Set;
 
 final class FrameworkWindows {
-    private static native int showPopup(int id, int x, int y, int width, int height, int[] argb);
+    // Only the changed rectangle of argb differs from this id's last show.
+    private static native int showPopup(int id, int x, int y, int width, int height, int[] argb,
+            int changedX, int changedY, int changedWidth, int changedHeight);
     private static native int removePopup(int id);
 
     private static final int ADD_FLAG_IN_TOUCH_MODE = 0x1;   // WindowManagerGlobal
@@ -64,6 +66,9 @@ final class FrameworkWindows {
         int requestedWidth, requestedHeight, visibility;
         Bitmap bitmap;
         int[] pixels;
+        final Rect changed = new Rect();  // pixels redrawn since the host layer last got them
+        int visiblePixel = -1;  // a pixel with alpha at the last check (anyVisible)
+        boolean blank;  // no pixel had alpha at the last check
         boolean focused;
         boolean clientVisible = true;  // what the window's ViewRootImpl was told (dispatchAppVisibility)
         Popup parent;  // a sub-window's window; null otherwise
@@ -649,6 +654,7 @@ final class FrameworkWindows {
         root.draw(canvas);
         popup.bitmap.getPixels(popup.pixels, dirty.top * w + dirty.left, w,
                 dirty.left, dirty.top, dirty.width(), dirty.height());
+        popup.changed.union(dirty);
         if (!popup.announced) {
             StringBuilder text = new StringBuilder();
             collectText(root, text);
@@ -730,7 +736,8 @@ final class FrameworkWindows {
     // Shows a window's software pixels in its host layer; blank windows have
     // none. Returns false when the host is busy (EAGAIN) and it must retry.
     private boolean show(Popup popup, List<Popup> stack, int index, int w, int h) {
-        if (!anyVisible(popup.pixels)) {
+        if (!anyVisible(popup, w, h)) {
+            popup.changed.setEmpty();  // a new host layer copies everything
             if (popup.onHost) {
                 removePopup(popup.id);
                 popup.onHost = false;
@@ -739,9 +746,12 @@ final class FrameworkWindows {
             popup.shown.set(popup.frame);
             return true;
         }
-        int result = showPopup(popup.id, popup.frame.left, popup.frame.top, w, h, popup.pixels);
-        if (result == -11) return false;  // EAGAIN: host buffers busy, retry next frame
+        Rect changed = popup.changed;
+        int result = showPopup(popup.id, popup.frame.left, popup.frame.top, w, h, popup.pixels,
+                changed.left, changed.top, changed.width(), changed.height());
+        if (result == -11) return false;  // EAGAIN: host buffers busy, retry next frame; keep `changed`
         if (result != 0) throw new IllegalStateException("popup window " + popup.id + ": host error " + result);
+        changed.setEmpty();
         if (!popup.onHost) {
             if (!popup.announced) {
                 String text = popup.text != null ? popup.text : "";
@@ -841,9 +851,24 @@ final class FrameworkWindows {
         }
     }
 
-    // Whether any pixel has nonzero alpha: a blank window needs no host layer.
-    private static boolean anyVisible(int[] argb) {
-        for (int pixel : argb) if ((pixel >>> 24) != 0) return true;
+    // Whether any pixel has nonzero alpha: a blank window needs no host layer. A window redraws a small part of
+    // itself at a time (an animated ad banner) and this runs after each redraw, so it avoids scanning every pixel:
+    // the pixel found visible last time is tried first, and a window that was blank is scanned only where it changed.
+    private static boolean anyVisible(Popup popup, int w, int h) {
+        int[] argb = popup.pixels;
+        int at = popup.visiblePixel;
+        if (at >= 0 && at < w * h && (argb[at] >>> 24) != 0) return true;
+        int left = 0, top = 0, right = w, bottom = h;
+        if (popup.blank) {
+            Rect changed = popup.changed;
+            left = Math.max(changed.left, 0); top = Math.max(changed.top, 0);
+            right = Math.min(changed.right, w); bottom = Math.min(changed.bottom, h);
+        }
+        for (int y = top; y < bottom; y++)
+            for (int i = y * w + left, end = y * w + right; i < end; i++)
+                if ((argb[i] >>> 24) != 0) { popup.visiblePixel = i; popup.blank = false; return true; }
+        popup.visiblePixel = -1;
+        popup.blank = true;
         return false;
     }
 
@@ -919,7 +944,8 @@ final class FrameworkWindows {
         if (display.equals(popup.dimShown) && alpha == popup.dimAlpha) return false;
         int[] pixels = new int[display.width() * display.height()];
         java.util.Arrays.fill(pixels, alpha << 24);
-        int result = showPopup(DIM | popup.id, 0, 0, display.width(), display.height(), pixels);
+        int result = showPopup(DIM | popup.id, 0, 0, display.width(), display.height(), pixels,
+                0, 0, display.width(), display.height());
         if (result == -11) return false;  // EAGAIN: retry next frame
         if (result != 0) throw new IllegalStateException("dim layer " + popup.id + ": host error " + result);
         boolean created = popup.dimShown.isEmpty();

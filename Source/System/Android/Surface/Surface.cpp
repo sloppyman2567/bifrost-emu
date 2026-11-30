@@ -365,6 +365,13 @@ int AndroidSurfaceManager::show_popup(uint32_t id, int32_t x, int32_t y, int32_t
     return window_backend_->show_popup(id, x, y, w, h, argb);
 }
 
+int AndroidSurfaceManager::update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h,
+                                        const uint32_t* argb, int32_t cx, int32_t cy, int32_t cw, int32_t ch) {
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    if (!window_open_) return -ENODEV;
+    return window_backend_->update_popup(id, x, y, w, h, argb, cx, cy, cw, ch);
+}
+
 void AndroidSurfaceManager::remove_popup(uint32_t id) {
     std::lock_guard<std::mutex> lock(surface_mu_);
     if (window_open_) window_backend_->remove_popup(id);

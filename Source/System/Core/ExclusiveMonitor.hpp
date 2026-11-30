@@ -8,7 +8,10 @@
 //   LDXR  reads the version, then the value, with no lock.
 //   STXR  locks the bucket, requires the version to still be the LDXR's, does a
 //         compare-and-swap of the loaded value, then unlocks; a successful
-//         write unlocks with a version bump.
+//         write unlocks with a version bump. The JIT's native store takes the
+//         bucket only when it is unlocked at the LDXR's version and fails at
+//         once when another CPU holds it (a spurious failure); the interpreter
+//         and the C++ helpers wait for it.
 //   STLR  locks the bucket, stores, unlocks with a version bump.
 // A write is therefore visible before its bump, so a reader that sees a
 // version also sees every write that preceded it, and a store-exclusive can

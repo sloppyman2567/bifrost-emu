@@ -156,7 +156,8 @@ A new history section can make an older "not measured" or "next section" line wr
 - The exclusive monitor is `System/Core/ExclusiveMonitor.hpp` (a fork child resets its held bits); the interpreter, the
   `jit_ldxr/stxr/stlr` helpers and `CodeGen/Integer/Atomics.cpp` implement one
   protocol and must change together: version read before the value at LDXR; STXR/STLR
-  hold the bucket across check and write and bump on a write. Never bump before the
+  hold the bucket across check and write and bump on a write. The native STXR takes it only unlocked at the LDXR's
+  version (one `lock cmpxchg`) and fails when another CPU holds it; never make it wait there. Never bump before the
   write without the lock (that loses ABA protection under real parallelism; only
   `jit_llsc_native`'s four-CPU LIFO shows it). The access is a registered fault site
   whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX.
