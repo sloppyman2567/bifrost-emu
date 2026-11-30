@@ -46,6 +46,14 @@ bool SDL_GetDisplayBounds(SDL_DisplayID display, SDL_Rect *bounds) {
     if (display != 1 || !bounds) return false;
     *bounds = (SDL_Rect){0, 0, 1920, 1080}; return true;
 }
+/* BIFROST_TEST_SDL_REFRESH is display 1's refresh rate in hertz; unset, SDL does not know it (0). */
+const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID display) {
+    static SDL_DisplayMode mode;
+    if (display != 1) return NULL;
+    const char *rate = getenv("BIFROST_TEST_SDL_REFRESH");
+    mode = (SDL_DisplayMode){.displayID = 1, .w = 1920, .h = 1080, .refresh_rate = rate ? (float)atof(rate) : 0.0f};
+    return &mode;
+}
 static struct fake_window *windows[16];
 /* Required loader exports added by task visibility and host text input. */
 bool SDL_HideWindow(SDL_Window *window) { return window != NULL; }

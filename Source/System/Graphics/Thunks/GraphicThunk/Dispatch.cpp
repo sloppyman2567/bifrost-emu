@@ -306,7 +306,8 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // ── glMapBuffer / glMapBufferRange / glUnmapBuffer / glFlushMappedBufferRange ──
     // The host mapping is a HOST pointer the guest cannot dereference, so
     // the host buffer is mapped as requested and the guest gets a bounce in
-    // the guest window (mmap_alloc), which the guest JIT reads and writes
+    // the guest window, from the buffer's bounce region (kept across maps,
+    // freed by glDeleteBuffers), which the guest JIT reads and writes
     // inline. The bounce is seeded from the host mapping when
     // GL_MAP_READ_BIT is set (contents undefined otherwise / under
     // GL_MAP_INVALIDATE_*). Guest writes reach the host mapping on
@@ -331,9 +332,9 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     auto sync_persistent_mappings_ = [&]() {
         if (impl_->gl_buffer_mappings_.empty()) return;
         // Snapshot (buffer id + mapping) under mu; each push re-checks
-        // liveness under mu first: a concurrent UNMAP/DELETE erases and
-        // hands the bounce range back for reuse, and pushing from reused
-        // pages would upload another allocation's bytes to the GPU.
+        // liveness under mu first: a concurrent UNMAP ends the host mapping
+        // and a DELETE hands the bounce region back for reuse, and pushing
+        // from reused pages would upload another allocation's bytes to the GPU.
         std::vector<std::pair<uint32_t, GraphicThunkImpl::BufferMapping>> snaps;
         {
             std::lock_guard<std::mutex> g(impl_->mu);
@@ -349,7 +350,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         if (snaps.empty()) return;
         for (const auto& [buffer, m] : snaps) {
             // Copy under mu: a concurrent unmap/delete unmaps the host
-            // range and returns the bounce for reuse.
+            // range, and a delete returns the bounce region for reuse.
             std::lock_guard<std::mutex> g(impl_->mu);
             auto it = impl_->gl_buffer_mappings_.find(buffer);
             if (it == impl_->gl_buffer_mappings_.end() ||
@@ -445,14 +446,39 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 return 0;
             }
             using UnmapFn = uint8_t (*)(uint32_t);
-            uint64_t bounce = impl_->mem->mmap_alloc(length);
+            // The buffer's bounce region, kept across maps: Memory is called
+            // only to replace a region that is too small. The placeholder
+            // above keeps a second map of this buffer out until this one ends.
+            uint64_t bounce = 0;
+            GraphicThunkImpl::BounceRegion outgrown{};
+            {
+                std::lock_guard<std::mutex> g(impl_->mu);
+                auto it = impl_->gl_buffer_bounces_.find(buffer);
+                if (it != impl_->gl_buffer_bounces_.end()) {
+                    if (it->second.capacity >= length) {
+                        bounce = it->second.addr;
+                    } else {
+                        outgrown = it->second;
+                        impl_->gl_buffer_bounces_.erase(it);
+                    }
+                }
+            }
+            if (outgrown.addr) impl_->mem->untrack_allocation(outgrown.addr, outgrown.capacity);
+            if (!bounce) {
+                const uint64_t capacity =
+                    (std::max(length, 2 * outgrown.capacity) + Memory::PAGE_MASK) & ~Memory::PAGE_MASK;
+                bounce = impl_->mem->mmap_alloc(capacity);
+                if (bounce) {
+                    std::lock_guard<std::mutex> g(impl_->mu);
+                    impl_->gl_buffer_bounces_[buffer] = GraphicThunkImpl::BounceRegion{bounce, capacity};
+                }
+            }
             uint8_t* bounce_ptr = bounce ? impl_->mem->guest_to_host_ptr(bounce) : nullptr;
             if (!bounce_ptr) {
                 if (dbgf.thunk_trace)
-                    fprintf(stderr, "[thunk] %s: mmap_alloc(%llu) failed\n",
+                    fprintf(stderr, "[thunk] %s: no bounce for %llu bytes\n",
                             entry.name.c_str(),
                             static_cast<unsigned long long>(length));
-                if (bounce) impl_->mem->untrack_allocation(bounce, length);
                 reinterpret_cast<UnmapFn>(impl_->gl_unmap_buffer_fn_)(target);
                 drop_placeholder_();
                 return 0;
@@ -500,9 +526,9 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             if (found && (m.access & kGLMapWriteBit))
                 if (const uint8_t* bounce = impl_->mem->guest_to_host_ptr(m.bounce))
                     memcpy(m.host, bounce, m.size);
+            // The bounce stays in the buffer's region for its next map.
             using UnmapFn = uint8_t (*)(uint32_t);
             cpu.regs[0] = reinterpret_cast<UnmapFn>(impl_->gl_unmap_buffer_fn_)(target);
-            if (found) impl_->mem->untrack_allocation(m.bounce, m.size);
             if (dbgf.thunk_trace)
                 fprintf(stderr, "[thunk] glUnmapBuffer: buffer=%u target=0x%x %s -> %llu\n",
                         buffer, target, found ? "ok" : "(not mapped)",
@@ -1684,6 +1710,18 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
 #endif
 
+    // An Android window's frame reaches the host at the next vsync boundary,
+    // as SurfaceFlinger shows it, so frame times stay on the 60 Hz grid however
+    // early in the period the app finished. eglSwapInterval applies to the
+    // surface bound on the calling thread (EGL's default is 1).
+    thread_local int egl_swap_interval = 1;
+    if (entry.sym == Sym::eglSwapBuffers) {
+        const int64_t due = frost::AndroidSurfaceManager::instance().present_deadline(args[1], egl_swap_interval);
+        if (due) {
+            const timespec at{static_cast<time_t>(due / 1000000000LL), static_cast<long>(due % 1000000000LL)};
+            while (::clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, nullptr) == EINTR) {}
+        }
+    }
     // Bracket EGL calls to distinguish blocked calls from failed swaps.
     // Never query eglGetError here: that would consume the guest's error.
     const bool trace_present = dbgf.frame_trace &&
@@ -2009,9 +2047,9 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         impl_->sdl_conds_.erase(args[0]);
     }
 
-    // glDeleteBuffers(n, names) [DELETE_BUFFERS policy]: free any live
-    // mappings (persistent bounces are kept alive across unmap, so this
-    // is their only release point).
+    // glDeleteBuffers(n, names) [DELETE_BUFFERS policy]: end any live
+    // mapping (deleting a mapped buffer unmaps it) and free the buffer's
+    // bounce region, which outlives unmaps and is released only here.
     if (entry.spec && entry.spec->policy == thunk::Policy::DELETE_BUFFERS &&
         impl_->mem) {
         uint32_t n = static_cast<uint32_t>(args[0]);
@@ -2019,22 +2057,28 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             const uint32_t* names =
                 reinterpret_cast<const uint32_t*>(args[1]);
             // Erase under the lock (so concurrent map/unmap can't see a
-            // half-freed mapping), then untrack the bounces OUTSIDE it —
-            // same pattern as the UNMAP_BUFFER arm (untrack_allocation
-            // touches Memory's own locks and must not run under impl_->mu).
-            std::vector<GraphicThunkImpl::BufferMapping> freed;
+            // half-freed mapping), then untrack the regions OUTSIDE it
+            // (untrack_allocation takes Memory's own locks and must not run
+            // under impl_->mu). A live mapping's bounce lies in its region. A
+            // placeholder (bounce 0) is a map still being set up on another
+            // thread, which may hold the region's address: its region stays.
+            std::vector<GraphicThunkImpl::BounceRegion> freed;
             {
                 std::lock_guard<std::mutex> g(impl_->mu);
                 for (uint32_t i = 0; i < n; i++) {
-                    auto it = impl_->gl_buffer_mappings_.find(names[i]);
-                    if (it != impl_->gl_buffer_mappings_.end()) {
+                    auto mapping = impl_->gl_buffer_mappings_.find(names[i]);
+                    const bool in_flight = mapping != impl_->gl_buffer_mappings_.end() &&
+                                           mapping->second.bounce == 0;
+                    if (mapping != impl_->gl_buffer_mappings_.end()) impl_->gl_buffer_mappings_.erase(mapping);
+                    auto it = impl_->gl_buffer_bounces_.find(names[i]);
+                    if (it != impl_->gl_buffer_bounces_.end() && !in_flight) {
                         freed.push_back(it->second);
-                        impl_->gl_buffer_mappings_.erase(it);
+                        impl_->gl_buffer_bounces_.erase(it);
                     }
                 }
             }
-            for (auto& m : freed)
-                if (m.bounce) impl_->mem->untrack_allocation(m.bounce, m.size);
+            for (const auto& region : freed)
+                impl_->mem->untrack_allocation(region.addr, region.capacity);
             // Mirror into the state tracker: deleting a bound buffer
             // unbinds it (else a later re-generated name would observe a
             // stale "already bound" and get elided). args[1] is host-
@@ -2102,6 +2146,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     if (entry.sym == Sym::eglDestroySurface && ret)
         frost::AndroidSurfaceManager::instance().destroy_egl_surface(args[1]);
     window_stats::api(entry.name,args,ret);
+    if (entry.sym == Sym::eglSwapInterval && ret) egl_swap_interval = std::max(0, static_cast<int>(args[1]));
     if (entry.sym == Sym::eglSwapBuffers || entry.sym == Sym::SDL_GL_SwapWindow) BIFROST_FRAME();
     if (entry.sym == Sym::eglSwapBuffers && ret &&
         !frost::AndroidSurfaceManager::instance().present_egl_surface(args[1])) {

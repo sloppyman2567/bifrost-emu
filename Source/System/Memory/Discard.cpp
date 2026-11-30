@@ -1,7 +1,7 @@
 // Discard.cpp — page-content discard and fault handling: MADV_DONTNEED
 // (anonymous zero and file refault), MADV_REMOVE (hole punching for shared
 // file mappings), userfaultfd registration/fill in SIGBUS mode, and
-// MREMAP_DONTUNMAP moves of sparse contents.
+// MREMAP_DONTUNMAP moves (host page-table moves, with a copy fallback).
 //
 // See Source/System/Memory/AGENTS.md for the file-identity and
 // userfaultfd contracts these paths must preserve.
@@ -16,6 +16,9 @@
 #include <shared_mutex>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifndef MREMAP_DONTUNMAP
+#define MREMAP_DONTUNMAP 4  // linux/mman.h, Linux 5.7; glibc defines it from 2.32
+#endif
 namespace arm64emu {
 void Memory::madvise_dontneed(uint64_t addr, uint64_t len) {
     if (len == 0) return;
@@ -253,23 +256,48 @@ int64_t Memory::uffd_fill(uint64_t dst, const uint8_t* src, uint64_t len) {
 }
 int64_t Memory::mremap_dontunmap(uint64_t old_addr, uint64_t len, uint64_t fixed_addr) {
     // ART's CMC moves its heap into a from-space reservation placed anywhere.
-    // Linux moves page tables, so untouched pages cost nothing on either side.
-    // The destination is lazily zeroed (noreserve): copy only nonzero pages,
-    // and release the source with one MADV_DONTNEED. Copying every page made
-    // each GC commit ART's whole 1 GiB linear-alloc pool and its from-space.
+    // Linux moves page tables (mm/mremap.c move_vma), so untouched pages cost
+    // nothing on either side. The window is private anonymous host memory, so
+    // each run of equal permissions is moved the same way by the host's own
+    // MREMAP_DONTUNMAP: its cost follows the pages present, not the length,
+    // and the old range stays mapped, so no host mapping can land in it.
+    // A run the host refuses (a kernel before 5.7, a run spanning two host
+    // VMAs) is copied instead: the destination is lazily zeroed (noreserve),
+    // so only nonzero pages are copied and the source is released with
+    // MADV_DONTNEED. Scanning and copying held `mu_` for 16 ms per GiB of pool
+    // plus the live data, a stall for every thread that maps memory.
     if (!len || !is_valid_guest_range(old_addr, len) ||
         (fixed_addr && !is_valid_guest_range(fixed_addr, len)))
         return -EINVAL;
     const uint64_t pages = len / PAGE_SIZE;
     std::vector<uint8_t> flags(pages), prots(pages);
     {
+        // One walk of the mapping index and one file-page lookup, not a lookup
+        // per page. The first offending page decides the error, as before.
         std::shared_lock<std::shared_mutex> g(mu_);
-        for (uint64_t i = 0; i < pages; ++i) {
-            const uint64_t at = old_addr + i * PAGE_SIZE;
-            if (!mapping_prot_at_locked(at, prots[i])) return -EFAULT;  // Linux: no VMA
-            if (file_page_locked(at)) return -EINVAL;  // anonymous only
-            flags[i] = direct_page_flags_[at / PAGE_SIZE].load(std::memory_order_relaxed);
+        const uint64_t end = old_addr + len;
+        uint64_t hole = end;  // first page without a VMA (Linux: EFAULT)
+        auto it = vmas_.upper_bound(old_addr);
+        if (it != vmas_.begin()) --it;
+        for (uint64_t at = old_addr; at < end;) {
+            while (it != vmas_.end() && it->second.end <= at) ++it;
+            if (it == vmas_.end() || it->first > at) {
+                hole = at;
+                break;
+            }
+            const uint64_t stop = std::min(end, it->second.end);
+            std::fill(prots.begin() + (at - old_addr) / PAGE_SIZE,
+                      prots.begin() + (stop - old_addr) / PAGE_SIZE,
+                      static_cast<uint8_t>(it->second.prot & 7));
+            at = stop;
         }
+        const auto file = file_pages_.lower_bound(old_addr / PAGE_SIZE);
+        const uint64_t first_file = file != file_pages_.end() && file->first < end / PAGE_SIZE
+                                        ? file->first * PAGE_SIZE : end;
+        if (hole < first_file) return -EFAULT;
+        if (first_file < end) return -EINVAL;  // anonymous only
+        for (uint64_t i = 0; i < pages; ++i)
+            flags[i] = direct_page_flags_[old_addr / PAGE_SIZE + i].load(std::memory_order_relaxed);
     }
     const uint8_t first_prot = prots[0];
     const uint64_t dst = fixed_addr
@@ -289,37 +317,48 @@ int64_t Memory::mremap_dontunmap(uint64_t old_addr, uint64_t len, uint64_t fixed
         const uint64_t from = old_addr + run * PAGE_SIZE, to = dst + run * PAGE_SIZE;
         const uint64_t bytes = (run_end - run) * PAGE_SIZE;
         if (prot != first_prot) set_mapping_locked(to, to + bytes, prot, false);
-        const bool raise = !(prot & GUEST_PROT_WRITE) ||
-                           !(prot & (GUEST_PROT_READ | GUEST_PROT_EXEC));
-        if (raise) {
-            (void)set_direct_prot(from, from + bytes, PROT_READ | PROT_WRITE);
-            (void)set_direct_prot(to, to + bytes, PROT_READ | PROT_WRITE);
-        }
-        for (uint64_t i = run; i < run_end; ++i) {
-            const uint64_t page_from = old_addr + i * PAGE_SIZE, page_to = dst + i * PAGE_SIZE;
-            if (!page_is_zero(direct_window_ + page_from))
-                std::memcpy(direct_window_ + page_to, direct_window_ + page_from, PAGE_SIZE);
-            // The moved page keeps its permissions; a missing page stays
-            // missing. The new VMA is not registered (no UFFD_FEATURE_EVENT_REMAP).
-            const uint8_t missing = flags[i] & GUEST_PAGE_UFFD_MISSING;
-            const uint8_t access = effective_page_prot(prot);
-            set_page_flags_locked(page_to / PAGE_SIZE,
-                static_cast<uint8_t>((access ? (PAGE_MAPPED | access) : 0) | missing));
-            // The old range keeps its permissions and registration, now empty
-            // (released below).
-            set_page_flags_locked(page_from / PAGE_SIZE,
+        const uint8_t access = effective_page_prot(prot);
+        // The old range keeps its permissions and registration, now empty. Its
+        // flags change first: a thread that touches it during the move faults
+        // as on Linux, where the moved-from range is empty at once, instead of
+        // reading the zeros the host move leaves.
+        for (uint64_t i = run; i < run_end; ++i)
+            set_page_flags_locked((old_addr + i * PAGE_SIZE) / PAGE_SIZE,
                 static_cast<uint8_t>((access ? (PAGE_MAPPED | access) : 0) |
                                      (flags[i] & GUEST_PAGE_UFFD_REGISTERED) |
                                      (track ? GUEST_PAGE_UFFD_MISSING : 0)));
+        // The host move keeps each page's bytes and its run's host protection.
+        // A refused move changes nothing, so the run is copied instead.
+        const bool moved = host_page_moves_.load(std::memory_order_relaxed) &&
+                           ::mremap(direct_window_ + from, bytes, bytes,
+                                    MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP,
+                                    direct_window_ + to) != MAP_FAILED;
+        if (!moved) {
+            const bool raise = !(prot & GUEST_PROT_WRITE) ||
+                               !(prot & (GUEST_PROT_READ | GUEST_PROT_EXEC));
+            if (raise) {
+                (void)set_direct_prot(from, from + bytes, PROT_READ | PROT_WRITE);
+                (void)set_direct_prot(to, to + bytes, PROT_READ | PROT_WRITE);
+            }
+            for (uint64_t at = 0; at < bytes; at += PAGE_SIZE)
+                if (!page_is_zero(direct_window_ + from + at))
+                    std::memcpy(direct_window_ + to + at, direct_window_ + from + at, PAGE_SIZE);
+            if (raise) {
+                (void)set_direct_prot(to, to + bytes, prot);
+                (void)set_direct_prot(from, from + bytes, prot);
+            }
+            // Private anonymous pages read back as zero, as after Linux's move.
+            (void)::madvise(direct_window_ + from, bytes, MADV_DONTNEED);
         }
-        if (raise) {
-            (void)set_direct_prot(to, to + bytes, prot);
-            (void)set_direct_prot(from, from + bytes, prot);
-        }
+        // The moved page keeps its permissions; a missing page stays missing.
+        // The new VMA is not registered (no UFFD_FEATURE_EVENT_REMAP). Release
+        // order: a guard that sees the page present sees its bytes.
+        for (uint64_t i = run; i < run_end; ++i)
+            set_page_flags_locked((dst + i * PAGE_SIZE) / PAGE_SIZE,
+                static_cast<uint8_t>((access ? (PAGE_MAPPED | access) : 0) |
+                                     (flags[i] & GUEST_PAGE_UFFD_MISSING)));
         run = run_end;
     }
-    // Private anonymous pages read back as zero, as after Linux's move.
-    (void)::madvise(direct_window_ + old_addr, len, MADV_DONTNEED);
     return static_cast<int64_t>(dst);
 }
 } // namespace arm64emu

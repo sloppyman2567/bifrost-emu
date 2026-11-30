@@ -197,7 +197,11 @@
   the same range: move bytes through that host pointer, never glBufferSubData
   or the current binding (immutable storage rejects it), and let the host
   validate access bits, flushes and unmaps. Flush offsets are mapping-relative;
-  unmap ends persistent mappings too. `test_sdl_gl_mapbuffer` also runs
+  unmap ends persistent mappings too. Each buffer name keeps its bounce region
+  across maps (`gl_buffer_bounces_`, replaced at twice the size when a longer
+  range is mapped, freed by `glDeleteBuffers`): a map must not call Memory in
+  steady state, because games map dozens of times a frame and Memory's lock is
+  held for long stretches by other threads. `test_sdl_gl_mapbuffer` also runs
   natively as the host reference. Existing coherence behavior is not proof of
   full graphics API conformance; see [the JIT guide](../../../Docs/JIT.md).
 - `thunk_dp.txt` ARGS strings carry every parameter, including stack-passed

@@ -78,8 +78,16 @@ public:
     static constexpr uint64_t kChoreographerBase = 0xA90005000000ULL;
     static constexpr uint64_t kSensorManager     = 0xA90006000001ULL;
     static constexpr uint64_t kSensorQueueBase   = 0xA90007000000ULL;
-    // Host frame clock for AChoreographer (no display refresh query yet).
-    static constexpr int64_t kVsyncPeriodNs = 16666667;
+    // The display clock: AChoreographer ticks and present pacing. Its period
+    // follows the host display holding the window when it opens, up to 240 Hz,
+    // or the Frame rate setting (Window/DisplayRefresh.hpp); 60 Hz before that
+    // and when the rate is unknown. The managed framework's DisplayClock reads
+    // the same period (window op 30) on the same CLOCK_MONOTONIC, so all of
+    // them share one grid of boundaries.
+    static constexpr int64_t kDefaultVsyncPeriodNs = (1000000000LL + 30) / 60;  // display_refresh::period_ns at 60 Hz
+    int64_t vsync_period_ns() const { return vsync_period_ns_.load(std::memory_order_relaxed); }
+    // A frame this close after a boundary still takes it.
+    static constexpr int64_t kPresentSlackNs = 1000000;
 
     // Borrow-CPU guest function runner (installed by the Emulator after
     // thunk init). Runs fn on `cpu` with x0..x7 = iargs and returns x0.
@@ -155,6 +163,11 @@ public:
     void register_egl_surface(uint64_t egl_surface, uint64_t handle);
     void destroy_egl_surface(uint64_t egl_surface);
     bool present_egl_surface(uint64_t egl_surface);
+    // When this EGL surface's frame may reach the host (CLOCK_MONOTONIC ns),
+    // or 0 for now. SurfaceFlinger shows a queued buffer at the next vsync, so
+    // a frame waits for the next boundary of the 60 Hz display clock, at most
+    // one frame per boundary (every `swap_interval` boundaries; 0 is unpaced).
+    int64_t present_deadline(uint64_t egl_surface, int swap_interval);
     int set_surface_opaque(uint64_t handle, bool opaque);
     // Managed framework popup windows, software-drawn by the guest (op 9/10).
     int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb);
@@ -488,6 +501,7 @@ public:
     mutable std::mutex surface_mu_;
     std::map<uint64_t, Surface> surfaces_;
     std::map<uint64_t, uint64_t> egl_surfaces_;
+    std::map<uint64_t, int64_t> egl_present_slots_;  // EGL surface -> vsync boundary of its last present
     std::map<uint64_t, uint64_t> native_windows_;
     uint64_t surface_handle_ = 0;
     uint64_t next_surface_ = 0;
@@ -509,6 +523,7 @@ public:
     bool quit_ = false;
     bool tap_injected_ = false;
     std::atomic<bool> text_input_active_{false};
+    std::atomic<int64_t> vsync_period_ns_{kDefaultVsyncPeriodNs};  // the display clock (vsync_period_ns)
     int enter_sent_ = 0;  // the key the held Enter was delivered as, 0 when released
 
     // ── Looper registry ────────────────────────────────────────────────

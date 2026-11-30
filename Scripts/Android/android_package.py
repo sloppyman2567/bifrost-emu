@@ -1312,6 +1312,14 @@ def main():
             emu_args, saved_environment = android_settings.apply_to_launch(
                 args.state_root / args.package, emu_args, os.environ)
             os.environ.update(saved_environment)
+            # This process supervises the session: it takes the app's own scope before it starts anything, so a
+            # process monitor lists the app as itself, not under the library window or terminal that launched it.
+            # A test that imports this module and calls main() stays where it is.
+            if __name__ == "__main__":
+                import android_desktop
+                from android_sessions import enter_app_scope
+                args.session_id = args.session_id or uuid.uuid4().hex
+                enter_app_scope(android_desktop.desktop_id(args.package), args.session_id)
         if args.binder_broker:
             emu_args += ["--android-binder-broker", str(args.binder_broker.resolve())]
         return launch(

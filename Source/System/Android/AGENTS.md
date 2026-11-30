@@ -14,6 +14,18 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Loopers are per guest thread, keyed by CPU tid. Choreographer callbacks run
   through the owner's poll and monotonic frame ticks. Managed Java/native
   consumers must share the image's actual Looper where required.
+- One display clock: the managed `DisplayClock` (`FrameworkNativeServices.displayPeriodNs()`), the NDK
+  AChoreographer and present pacing all use boundaries at multiples of
+  `AndroidSurfaceManager::vsync_period_ns()` of `CLOCK_MONOTONIC`; a different period on one side puts its grid at
+  an unrelated phase. The host sets the period when the window opens (`display_refresh::period_ns`: the backend's
+  `display_refresh_hz` up to 240 Hz, or `BIFROST_ANDROID_REFRESH`; `kDefaultVsyncPeriodNs`, 60 Hz rounded, otherwise)
+  and Java reads it with window op 30 right after `openWindow`, before any app code. Every `openWindow` call must
+  be followed by `setDisplayPeriod(displayPeriod())`, and reported refresh rates come from the period, never a
+  literal. `eglSwapBuffers` on an Android window's EGL surface waits
+  for `present_deadline` (the next boundary, one frame per boundary, every *n* for
+  `eglSwapInterval(n)`, unpaced for 0), as SurfaceFlinger shows a buffer at the next vsync: frame times stay on
+  the grid, at about a frame more latency than presenting at once. `test-android-window-backend` covers the
+  deadlines and `android_looper` the shared period.
 - Framework service stubs are strict: add the exact observed method contract,
   not a blanket default. Preserve package query filtering/copy isolation and
   per-Activity manifest/requested orientation.
@@ -329,7 +341,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   releases its windows through libnativewindow. A window that has a renderer (dialogs and popup menus
   included) draws on the GPU, never in software: a software canvas refuses hardware bitmaps. A GPU window's dim is its own layer created just below it (`Popup.dimLayer`), never the software
   dim layer, which stacks above every GPU layer. Unaccelerated windows and toasts stay software popup layers above every
-  surface. Only a window's
+  surface. A software window draws only for `mDirty` or `mFullRedrawNeeded` (`takeDirty`, `takeFullRedraw`), as
+  `ViewRootImpl.draw` does, never for `View.isDirty()` alone: Unity's activity window is unaccelerated and window-sized. Only a window's
   `ViewRootImpl.mThread` may touch its views: windows owned by other threads
   (Unity's `UnityMain` dialogs) draw, take input and get SurfaceHolder
   callbacks on that Looper (`drawForeign`, `onOwner`, `updateSurfaces`);

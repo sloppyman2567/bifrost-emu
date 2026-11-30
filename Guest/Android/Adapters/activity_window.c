@@ -323,6 +323,12 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_displaySize(JNIEnv *env, jclass type
         (*env)->SetLongArrayRegion(env, out, 0, 2, (const jlong *)data);
     return (jint)result;
 }
+// The display clock's period in nanoseconds: the refresh of the display holding the open window, up to 240 Hz, or the
+// Frame rate setting (op 30). A negative errno without a window.
+JNIEXPORT jlong JNICALL Java_ManagedLauncher_displayPeriod(JNIEnv *env, jclass type) {
+    (void)env; (void)type;
+    return (jlong)bifrost_window(30, 0, 0);
+}
 // The desktop's colour scheme: 2 dark, 1 light, 0 when the host cannot tell (op 27).
 JNIEXPORT jint JNICALL Java_ManagedLauncher_systemTheme(JNIEnv *env, jclass type) {
     (void)env; (void)type;

@@ -94,6 +94,11 @@ int main() {
       if (expected < 0) return result == 0 && event.type == 0;
       return result == 1 && event.type == BIFROST_WINDOW_THEME && event.action == expected;
     };
+    // The display clock's rate comes from the display holding the window; SDL reports 0 when it does not know it.
+    CHECK(first->display_refresh_hz() == 0);
+    setenv("BIFROST_TEST_SDL_REFRESH", "165", 1);
+    CHECK(first->display_refresh_hz() == 165.0);
+    unsetenv("BIFROST_TEST_SDL_REFRESH");
     CHECK(first->system_theme() == 1);                   // the fake desktop is light until told otherwise
     setenv("BIFROST_TEST_SDL_THEME", "dark", 1);
     CHECK(first->system_theme() == 2);

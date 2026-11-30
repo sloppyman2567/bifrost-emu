@@ -17,7 +17,7 @@ import time
 
 import android_gamepad
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, ENTER_KEYS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, ENTER_KEYS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS,
                               load as load_settings, save as save_settings)
 from android_sessions import session_log
@@ -553,7 +553,16 @@ def settings_dialog(window, app, settings):
             self.window_mode.setToolTip("Resizable: the window's size becomes the app's, for an app that adapts to it. Keep the "
                                         "app's shape: the app gets a fixed panel of the shape it opened at, scaled to the window, "
                                         "for a game that draws wrongly in a window of another shape")
-            form.addRow("Window", self.window_mode)
+            self.frame_rate = QComboBox()
+            for name, text in FRAME_RATES: self.frame_rate.addItem(text, name)
+            self.frame_rate.setCurrentIndex(max(0, self.frame_rate.findData(settings.get("frame_rate", "display"))))
+            self.frame_rate.setToolTip("How often the app's screen refreshes. Match the display: as fast as the monitor the window "
+                                       "opens on (165 Hz on a 165 Hz monitor, up to 240), so a game that keeps up runs that fast. "
+                                       "60 Hz: for a game that runs too fast or unevenly above 60")
+            window_row = QHBoxLayout(); window_row.setSpacing(8)  # one row, as Resolution below: the dialog fits 720 units
+            window_row.addWidget(self.window_mode); window_row.addWidget(QLabel("Frame rate")); window_row.addWidget(self.frame_rate)
+            window_row.addStretch(1)
+            form.addRow("Window", window_row)
             self.resolution = QComboBox()
             for name, text in RESOLUTIONS: self.resolution.addItem(text, name)
             self.resolution.setCurrentIndex(max(0, self.resolution.findData(settings.get("resolution", "window"))))
@@ -586,7 +595,7 @@ def settings_dialog(window, app, settings):
             self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
-                            "rotation": self.rotation, "controller": self.controller}
+                            "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate}
             form.addRow("Runtime", dim(QLabel(f"Android API {API} · bundled runtime")))
             directory = window.state / app["package"]
             folder = QPushButton("Open app folder")
@@ -660,7 +669,8 @@ def settings_dialog(window, app, settings):
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
-                            self.rotation.currentData(), self.controller.currentData(), self.menu.isChecked())
+                            self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
+                            self.menu.isChecked())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
             else: android_gamepad.focus_ring(self)
@@ -692,7 +702,7 @@ def settings_dialog(window, app, settings):
                     choice("Back key", self.back), choice("Enter key", self.enter),
                     choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), choice("JIT Carry", self.carry),
                     choice("Network", self.network), choice("Window", self.window_mode),
-                    choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller),
+                    choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller), choice("Frame rate", self.frame_rate),
                     toggle("Show in the desktop's application menu", self.menu)]
             if managed: rows.append(choice("Android emulator flag", self.emulator))
             clear, uninstall = self.removals
@@ -763,7 +773,8 @@ def settings_dialog(window, app, settings):
             self.stats.setChecked(False); self.stats_mode.setCurrentIndex(self.stats_mode.findData("normal"))
             self.back.setCurrentIndex(0); self.enter.setCurrentIndex(0); self.disk_cache.setCurrentIndex(0)
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
-            self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.menu.setChecked(self.menu_default)
+            self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
+            self.menu.setChecked(self.menu_default)
             for key, value in defaults.items():   # the app's own defaults, not the global ones
                 if key in self.choices: self.choices[key].setCurrentIndex(max(0, self.choices[key].findData(value)))
                 elif key == "window_stats": self.stats.setChecked(value)
@@ -771,17 +782,19 @@ def settings_dialog(window, app, settings):
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
-                            self.rotation.currentData(), self.controller.currentData(), self.menu.isChecked())
+                            self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
+                            self.menu.isChecked())
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
 
         def result_settings(self):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
             for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-                     "network", "window_mode", "resolution", "rotation", "controller", "menu_entry"),
+                     "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "menu_entry"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                      self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                      self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
-                     self.rotation.currentData(), self.controller.currentData(), self.menu.isChecked()), self.initial):
+                     self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
+                     self.menu.isChecked()), self.initial):
                 if value != initial or key in result: result[key] = value
             value = self.emulator.currentData()
             if value is not None: result["property.ro.kernel.qemu"] = value
@@ -1555,9 +1568,13 @@ def build(state, application, settings=None, pads=None):
             else: self.showNormal()
 
         def present(self):
-            """Show the window in front, full screen if that is how it was asked for."""
+            """Show the window in front, full screen if that is how it was asked for. Otherwise only a minimised (or unasked
+            full screen) state is cleared: showNormal() would also un-maximise it, so a maximised library shrank whenever a
+            game ended and brought it back."""
             if self.fullscreen_wanted: self.showFullScreen()
-            else: self.showNormal()
+            else:
+                self.setWindowState(self.windowState() & ~(Qt.WindowState.WindowMinimized | Qt.WindowState.WindowFullScreen))
+                self.show()
             self.raise_(); self.activateWindow()
 
         def build_drawer(self):

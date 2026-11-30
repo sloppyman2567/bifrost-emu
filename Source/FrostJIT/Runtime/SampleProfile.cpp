@@ -32,8 +32,10 @@ struct Ring {
 
 struct ThreadTotals {
     ProfSectionCounts counts;
+    std::unordered_map<uint64_t, uint64_t> by_guest_pc;  // samples inside each translated block, for the busiest threads' list
     bool exited = false;
 };
+constexpr size_t HOT_THREADS = 3, HOT_BLOCKS_PER_THREAD = 6;  // what the report lists under the busiest threads
 
 constexpr size_t MAX_RANGES = 16u << 20;  // 256 MiB of table: a game translates hundreds of thousands of blocks
 
@@ -116,6 +118,7 @@ void classify_locked(State& s, uint64_t rip, ThreadTotals& thread) {
         (rip < b.body ? one.entry : rip < b.exit ? one.body : rip < b.cold ? one.exit : one.cold) = 1;
         if (one.body) classify_body_locked(s, rip);
         s.by_guest_pc[b.guest_pc] += one;
+        ++thread.by_guest_pc[b.guest_pc];
     }
     s.total += one;
     thread.counts += one;
@@ -251,9 +254,18 @@ ProfReport prof_collect(size_t top_blocks) {
     report.body_spill = s.body_spill;
     report.ranges_dropped = s.ranges_dropped;
     for (const auto& [tid, totals] : s.by_thread)
-        if (totals.counts.total()) report.threads.push_back({tid, totals.exited, totals.counts});
+        if (totals.counts.total()) report.threads.push_back({tid, totals.exited, totals.counts, {}});
     std::sort(report.threads.begin(), report.threads.end(),
               [](const ProfThreadReport& a, const ProfThreadReport& b) { return a.counts.total() > b.counts.total(); });
+    // Which guest code each of the busiest threads runs: the process-wide list mixes every thread's blocks together.
+    for (size_t i = 0; i < report.threads.size() && i < HOT_THREADS; ++i) {
+        auto& hottest = report.threads[i].hottest;
+        for (const auto& entry : s.by_thread.at(report.threads[i].host_tid).by_guest_pc) hottest.push_back(entry);
+        const size_t keep = std::min(HOT_BLOCKS_PER_THREAD, hottest.size());
+        std::partial_sort(hottest.begin(), hottest.begin() + keep, hottest.end(),
+                          [](const auto& a, const auto& b) { return a.second > b.second; });
+        hottest.resize(keep);
+    }
     if (top_blocks) {
         for (const auto& [pc, counts] : s.by_guest_pc) report.hottest.push_back({pc, counts});
         const size_t keep = std::min(top_blocks, report.hottest.size());
@@ -266,7 +278,8 @@ ProfReport prof_collect(size_t top_blocks) {
     return report;
 }
 
-void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks) {
+void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks,
+                const std::function<std::string(uint64_t)>& describe) {
     const uint64_t n = report.total.total();
     if (!n && !report.lost) return;
     std::fprintf(out, "[%s] JIT samples: %llu on %zu thread(s), %llu lost: ", CODENAME, (unsigned long long)n,
@@ -280,6 +293,9 @@ void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks) {
                      (unsigned long long)t.counts.total());
         print_counts(out, t.counts);
         std::fputc('\n', out);
+        for (const auto& [pc, samples] : t.hottest)
+            std::fprintf(out, "[%s]     %.1f%% pc=0x%llx %s\n", CODENAME, percent(samples, t.counts.total()),
+                         (unsigned long long)pc, describe ? describe(pc).c_str() : "");
     }
     if (report.threads.size() > SHOWN)
         std::fprintf(out, "[%s]   and %zu more threads\n", CODENAME, report.threads.size() - SHOWN);

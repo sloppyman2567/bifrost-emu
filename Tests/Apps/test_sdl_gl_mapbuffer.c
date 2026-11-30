@@ -257,6 +257,53 @@ int main(int argc, char** argv) {
     chk(glGetError() == GL_INVALID_OPERATION,
         "unmap of an unmapped buffer raises GL_INVALID_OPERATION");
 
+    /* Repeated maps of one buffer: a short map, then the whole three-page
+     * buffer (bifrost reuses a buffer's bounce between maps and replaces it
+     * when a longer range is mapped). Every map reads the buffer's own
+     * bytes, never what an earlier mapping left behind. */
+    enum { BIG = 3 * 4096 };
+    static unsigned char big_init[BIG], big_now[BIG], big_rb[BIG];
+    for (int i = 0; i < BIG; i++) big_init[i] = (unsigned char)(i * 13 + 7);
+    uint32_t big = 0;
+    glGenBuffers(1, &big);
+    glBindBuffer(GL_ARRAY_BUFFER, big);
+    glBufferData(GL_ARRAY_BUFFER, BIG, big_init, GL_STATIC_DRAW);
+    unsigned char* head = (unsigned char*)glMapBufferRange(GL_ARRAY_BUFFER, 0, 16,
+                                                           GL_MAP_READ_BIT | GL_MAP_WRITE_BIT);
+    chk(head != NULL && memcmp(head, big_init, 16) == 0, "short map of a large buffer is seeded");
+    if (head) memset(head, 0x11, 16);
+    glUnmapBuffer(GL_ARRAY_BUFFER);
+    memcpy(big_now, big_init, BIG);
+    memset(big_now, 0x11, 16);
+    unsigned char* whole = (unsigned char*)glMapBufferRange(GL_ARRAY_BUFFER, 0, BIG, GL_MAP_READ_BIT);
+    chk(whole != NULL && memcmp(whole, big_now, BIG) == 0,
+        "a longer map after a short one reads the whole buffer");
+    glUnmapBuffer(GL_ARRAY_BUFFER);
+    unsigned char* wo = (unsigned char*)glMapBufferRange(GL_ARRAY_BUFFER, 4096, 64,
+                                                         GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
+    chk(wo != NULL, "write-only range map returns a pointer");
+    if (wo) memset(wo, 0x22, 64);
+    glUnmapBuffer(GL_ARRAY_BUFFER);
+    memset(big_now + 4096, 0x22, 64);
+    unsigned char* again = (unsigned char*)glMapBufferRange(GL_ARRAY_BUFFER, 4064, 128, GL_MAP_READ_BIT);
+    chk(again != NULL && memcmp(again, big_now + 4064, 128) == 0,
+        "a read map after a write-only map reads the written bytes");
+    glUnmapBuffer(GL_ARRAY_BUFFER);
+    glGetBufferSubData(GL_ARRAY_BUFFER, 0, BIG, big_rb);
+    chk(memcmp(big_rb, big_now, BIG) == 0, "repeated maps leave the buffer as written");
+    /* A deleted buffer's name may come back from glGenBuffers; its new
+     * storage maps with its own contents. */
+    glDeleteBuffers(1, &big);
+    glGenBuffers(1, &big);
+    glBindBuffer(GL_ARRAY_BUFFER, big);
+    glBufferData(GL_ARRAY_BUFFER, 64, init, GL_STATIC_DRAW);
+    unsigned char* fresh = (unsigned char*)glMapBufferRange(GL_ARRAY_BUFFER, 0, 64, GL_MAP_READ_BIT);
+    chk(fresh != NULL && memcmp(fresh, init, 64) == 0, "a re-created buffer maps with its new contents");
+    glUnmapBuffer(GL_ARRAY_BUFFER);
+    glDeleteBuffers(1, &big);
+    glBindBuffer(GL_ARRAY_BUFFER, buf);
+    chk(glGetError() == 0, "no error from repeated maps");
+
     const int storage = has_buffer_storage(glGetIntegerv, glGetStringi);
     if (!storage) {
         glDeleteBuffers(1, &buf);

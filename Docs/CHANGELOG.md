@@ -16,6 +16,17 @@ thread waits ([numbers](PERFORMANCE.md)). No game has been timed against rc.1 ye
 
 Speed:
 
+- Android games hitch less when the runtime collects garbage. Each collection moved up to a gigabyte of heap by reading
+  and copying it page by page, and every thread that needed memory waited, including the game's render thread: 25 to 30 ms,
+  about every 3 seconds in Subway Surfers. The host kernel now moves the pages itself, in about 1.5 ms. Kernels older
+  than 5.7 still copy. No game has been re-timed with the fix yet.
+- Android games show their frames at an even 60 per second. A finished frame now waits for the next tick of the
+  emulated display, the way a phone shows it at the next screen refresh, instead of going out the moment the game finishes
+  it. In Subway Surfers 98% of frames now land within 15 to 18 ms of the one before, up from 85%. A frame reaches the
+  screen up to one refresh later than before.
+- Mapping a GL buffer no longer allocates memory each time. Games map their buffers dozens of times a frame, and each map
+  waited for the same memory lock as the garbage collector and as other threads reading the app's memory map. A buffer now
+  keeps its scratch memory until it's deleted.
 - Freeing memory in Android apps is much cheaper. While the Android runtime frees memory, the emulator used to look up every page in the list of
   mapped files while other threads waited; with a gigabyte of files mapped, freeing 512 MB took about 10 ms and now takes
   under 1 ms. In Solar Smash these calls lined up with freezes of a few tenths of a second; the game hasn't been re-run with
@@ -50,20 +61,35 @@ Speed:
   window is fully opaque. In Solar Smash that work all but disappeared from the CPU profile.
 - An address that scales a register a loop keeps in the CPU, like `[x1, x2, lsl #3]`, is built with one instruction
   instead of two. CoreMark runs 0.8% fewer host instructions for it.
+- Unity games use less CPU on Android's main thread. The emulator repainted a game's whole invisible window in software
+  whenever anything in it was marked as changed, even when nothing on screen changed. It now redraws only what Android
+  would. In Solar Smash the main thread went from about half a core to under a third in one measurement.
 
 Windows and games:
 
-- Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) and Solar Smash (2.7.5)
-  are playable at about 30 and 60 FPS; Solar Smash's frame times are erratic, and maximising it while pressing Play can freeze it.
-  Goat Simulator Free is playable too, and Zenless Zone Zero is now marked flaky because a session can crash. 16 of 19 Android games
+- Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) is
+  playable at about 30 FPS. Goat Simulator Free is playable too. Zenless Zone Zero and Solar Smash (2.7.5) are marked flaky:
+  both have been played, but a session can crash, and Solar Smash sometimes crashes in its first minute. 15 of 19 Android games
   and 4 of 5 Linux games are playable ([list](COMPATIBILITY.md)).
+- Android games can run faster than 60 FPS. The app's screen now refreshes as fast as the monitor its window opens on, up to
+  240 Hz, so a game that keeps up runs at 165 FPS on a 165 Hz monitor. If the monitor's rate can't be read, it stays at 60.
+  A game that runs too fast or unevenly can be set back to 60 Hz under Frame rate in its settings. Games that cap
+  themselves at 60 stay at 60.
+- An app started from the library, or from a terminal, shows up in the system monitor as itself, with its own name and
+  icon, instead of under the library window or the terminal. Its helper processes are listed with it. This needs systemd;
+  elsewhere apps are grouped as before.
 
 Fixed:
 
+- The app library no longer shrinks when a game ends. In the gamepad layout it comes back to the front after a game, and
+  doing that also took a maximised window out of maximised. It now keeps its size.
 - Games that draw at a lower resolution than their window, such as Goat Simulator Free (Unreal Engine), showed their
   picture in the bottom-left corner. They now fill the window, and taps land where you aim.
 - `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.
 - A program no longer hangs when it exits while another of its threads waits in `pause()`, `poll()` or `select()`.
+- Solar Smash could quit with `terminate called without an active exception` while its ads started up. Two of its threads
+  started a helper program at the same moment, and the emulator crashed setting up for both. Any app that runs commands
+  from several threads at once could hit this.
 - `ldrsb`, `ldrsh` and `ldrsw` in a loop could lose the sign of the value they loaded when the JIT ran without fault recovery
   (`BIFROST_JIT_SOFTWARE_GUARD=1`, or a host where the emulator couldn't install its fault handler).
 - A Vulkan game that starts at version 1.1 and turns on an extension for a newer feature had those calls refused. Animal

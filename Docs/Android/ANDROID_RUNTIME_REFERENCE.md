@@ -145,9 +145,16 @@ the launcher's main thread drew the whole 2560x1384 view tree in software
 (Chromium's software draw included), copied every pixel and scanned it for
 alpha. Two changes address this:
 
-- Software popups redraw only ViewRootImpl's accumulated `mDirty` region
-  (ViewRootImpl never clears it without a valid Surface) and stop at the
-  first visible pixel instead of counting all of them.
+- Software popups draw as `ViewRootImpl.draw` does: only when its accumulated
+  `mDirty` region is non-empty (that region) or `mFullRedrawNeeded` is set (all
+  of it), both taken and cleared here because ViewRootImpl never draws without a
+  valid Surface, and never just because a view is flagged dirty. They stop at
+  the first visible pixel instead of counting all of them. Redrawing for a dirty
+  flag alone repainted and scanned Unity's whole transparent Activity window
+  (unaccelerated, 2460x1384) every frame: in Solar Smash `FrameworkWindows.anyVisible`
+  was 29-48% of the main thread's samples, named through ART's perf map
+  (2026-11-29). With the AOSP rule the main thread fell from 42-53% to 29.5% of a
+  core in one run.
 - Activity windows whose ViewRootImpl created a `ThreadedRenderer`
   (`FLAG_HARDWARE_ACCELERATED`) get an ImageReader-backed Surface bound to
   their own host layer. The compositor calls `ThreadedRenderer.initialize`,
@@ -187,7 +194,7 @@ through the OES names, a renderbuffer's size, the blend state they set, and
 gets no `libGLESv1_CM.so` at all. HWUI's `DeviceInfo` aborts without
 `ISurfaceComposer.getPhysicalDisplayIds`, `getStaticDisplayInfo`,
 `getDynamicDisplayInfoFromId` and `getCompositionPreference`, now answered
-from `FrameworkDisplay` (display id 1, one 60 Hz mode, sRGB). EglManager calls
+from `FrameworkDisplay` (display id 1, one mode at the display clock's rate, sRGB). EglManager calls
 the C++-linkage `eglBeginFrame` every frame; the EGL adapter now exports it.
 `egl_set_cache_filename` and `egl_get_init_count` still resolve to the real
 libEGL.
@@ -2103,7 +2110,7 @@ The focused APK gate is `PackageTests.test_managed_service_trace` in
 and `registerCallbackWithEventMask`. The first callback for the guest process is
 retained, and subsequent registrations update its event mask, matching AOSP's
 per-PID callback record. A zero mask disables events; a null callback is rejected.
-Display 0 is enabled, internal and nominally 60 Hz; it reports 160 dpi until play
+Display 0 is enabled, internal and refreshes at the display clock's rate (below); it reports 160 dpi until play
 mode sets the host window's density (see below). Unknown display IDs
 return null. DisplayInfo replies cross a Parcel boundary, so client mutation
 cannot corrupt the service's state.
@@ -2160,9 +2167,10 @@ gives it and unchanged by later resizes or rotation; `getRefreshRateSwitchingTyp
 `HDR_CONVERSION_UNSUPPORTED` (the `DeviceConfig` flag for HDR output control is unset here);
 `isMinimalPostProcessingRequested(0)` is false and an unknown display is a `NullPointerException`,
 as in AOSP. Brightness, virtual-display, mirroring and mode-request calls need privileged permissions or
-a compositor and stay unsupported. The display still reports one fixed 60 Hz mode with
+a compositor and stay unsupported. The display reports one mode, at the display clock's rate, with
 `appVsyncOffsetNanos` and `presentationDeadlineNanos` of 0 (the `DisplayInfo` defaults): there is no
-compositor timing to report, and the refresh rate does not follow the host monitor.
+compositor timing to report. The rate is the monitor's the window opened on; moving the window to another
+monitor does not change it, and a mode request (`preferredDisplayModeId`, `setFrameRate`) does not switch it.
 `FrameworkDisplayProbe` checks all of this (70 checks in each engine); the stable size after a
 real host window's first size has not been observed in a live game.
 
@@ -2179,8 +2187,12 @@ nonblocking `SOCK_SEQPACKET` channel. Real `libgui` and `libandroid_runtime`
 initialize `DisplayEventReceiver`, register it with the client's native Looper,
 and dispatch Java Choreographer callbacks on that Looper's thread.
 
-The single virtual display has a synthetic 60 Hz `CLOCK_MONOTONIC` cadence,
-matching the existing NDK adapter's nominal rate. It sends initial hotplug,
+The single virtual display has a synthetic `CLOCK_MONOTONIC` cadence, the display clock, shared with the NDK
+adapter's AChoreographer and with present pacing. When the play window opens, the host reads the refresh rate of
+the monitor holding it (SDL3 `SDL_GetCurrentDisplayMode`) and `ManagedLauncher` reads the period back (window op 30)
+before the app starts: up to 240 Hz, a faster monitor at its largest whole divisor not above 240 (360 Hz runs at 180),
+and 60 Hz when the rate is unknown, below 30 Hz, before a window opens, or with another window backend. The app's
+Frame rate setting (`BIFROST_ANDROID_REFRESH`, `Window/DisplayRefresh.hpp`) can fix it at 60 Hz instead. It sends initial hotplug,
 coalesced one-shot vsync, and periodic vsync at the requested divisor; rate zero
 disables periodic delivery. Events use Android 15's 216-byte layout with one
 valid frame timeline, a presentation timestamp, and a deadline two milliseconds
@@ -3385,6 +3397,16 @@ making app data temporary. A per-package lock covers preparation and the entire
 session. The supervisor forwards interruption, terminates owned descendants,
 removes its log socket, and propagates guest failure; a requested timeout returns
 124 and interruption returns 130. Normal runs have no time limit.
+
+Before it starts anything, the supervisor (`android_package.py run`, run as a program) moves itself into a transient
+systemd user scope named after the app's menu entry, `app-asgard\x2d<package>-<session id>.scope`
+(`android_sessions.enter_app_scope`, systemd's
+[XDG unit naming](https://systemd.io/DESKTOP_ENVIRONMENTS/)). The app, its session Zygote and its helpers inherit
+it, so a process monitor that groups by unit (KDE System Monitor's Applications page) lists the app as itself instead
+of under the library window or terminal that launched it. It moves only out of another application's unit; its own
+menu entry's unit, a unit that is not an application's (a `systemd-run` scope capping memory) and a login session
+are left alone. The shared realm broker stays with the `asgard` command that started it. Without busctl or a
+reachable systemd user manager the supervisor logs one line to `launcher.log` and stays where it is.
 
 Managed sessions also supervise `/dev/socket/dnsproxyd` for Bionic's
 `getaddrinfo` requests. The service uses the host resolver and translates Android

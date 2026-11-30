@@ -93,7 +93,10 @@ fault ends it.
 is forbidden. After host fork, private futex queues start empty and copied host
 waiter objects must not be destroyed. `Emulator::fork_guest` must hold every lock the child, or the guest code it
 runs, uses (comm table, futex shards, thread lists, guest descriptor table, POSIX timers, JIT list, guest memory index) across the host
-`fork()`, taken all-or-none so no lock is waited for while another is held. Plain mutexes are then unlocked in the
+`fork()`, taken all-or-none so no lock is waited for while another is held. Several guest threads can be in
+`fork_guest` at once (Bionic's and musl's `vfork` skip libc's atfork lock, and libcore's `Runtime.exec` uses vfork):
+`GuestDebugger::before_fork` takes its fork lock before it touches per-process state, and anything added ahead of
+that lock must be safe for concurrent forks (`make test-guest-debugger-before-fork`). Plain mutexes are then unlocked in the
 child, but a read/write lock copies its queue of waiting writers and must be re-initialized there
 (`Memory::reset_mutex_in_fork_child`); the JIT's locks join the set and the child keeps the JIT (see the FrostJIT
 guide), falling back to the interpreter when they cannot be taken. Add any new process-wide lock that

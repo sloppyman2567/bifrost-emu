@@ -9,6 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace arm64emu {
@@ -45,6 +48,7 @@ struct ProfThreadReport {
     int host_tid;
     bool exited;
     ProfSectionCounts counts;
+    std::vector<std::pair<uint64_t, uint64_t>> hottest;  // the busiest threads only: their hottest guest blocks (pc, samples)
 };
 
 struct ProfBlockReport {
@@ -74,6 +78,8 @@ void prof_record_sample(uint64_t rip);
 // Resolves every sample not yet resolved, on all threads, and returns what has been seen since the process began.
 ProfReport prof_collect(size_t top_blocks);
 // One summary line, a line per thread, and (list_blocks) the hottest blocks.
-void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks);
+// `describe` names a guest pc (library+offset) beside each busy thread's hottest blocks; none prints the bare pc.
+void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks,
+                const std::function<std::string(uint64_t)>& describe = {});
 
 }  // namespace arm64emu

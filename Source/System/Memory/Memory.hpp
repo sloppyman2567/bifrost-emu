@@ -310,6 +310,9 @@ public:
     // range when 0). The old range stays mapped with its permissions and
     // registration, but empty. Returns the new address or -errno.
     int64_t mremap_dontunmap(uint64_t old_addr, uint64_t len, uint64_t fixed_addr);
+    // Off: mremap_dontunmap copies every run, as on a host whose kernel
+    // refuses the page-table move (before Linux 5.7). For tests.
+    void set_host_page_moves(bool on) { host_page_moves_.store(on, std::memory_order_relaxed); }
     // Isolated callback-stack allocation: usable_size bytes with a
     // PROT_NONE guard page on BOTH sides, placed like a normal mmap_alloc
     // block. Host-thread guest callbacks (audio pump, GLFW / SDL / Android
@@ -522,6 +525,7 @@ private:
     // at address 0).
     std::map<uint64_t, uint64_t> free_ranges_;
     std::atomic<bool> uffd_tracking_{false};
+    std::atomic<bool> host_page_moves_{true};  // set_host_page_moves
     std::atomic<bool>* jit_software_checks_ = nullptr;  // in the header page
     // The access a page with VMA permissions `prot` grants, as Linux arm64's
     // protection_map (arch/arm64/mm/mmap.c) sets its PTE: VM_WRITE and VM_EXEC

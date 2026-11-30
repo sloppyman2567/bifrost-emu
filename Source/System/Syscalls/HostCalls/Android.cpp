@@ -211,6 +211,10 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 emu.mem().write(cpu.regs[1], data, sizeof(data));
                 ret_host(0);
             }
+            else if (cpu.regs[0] == 30) { // Managed display: the display clock's period in nanoseconds.
+                if (!manager.ready()) { ret_host(-ENODEV); return 0; }
+                ret_host(static_cast<uint64_t>(manager.vsync_period_ns()));
+            }
             else if (cpu.regs[0] == 27) { // Managed display: the desktop's colour scheme, 2 dark, 1 light, 0 unknown.
                 if (!manager.ready()) { ret_host(-ENODEV); return 0; }
                 ret_host(manager.system_theme());
