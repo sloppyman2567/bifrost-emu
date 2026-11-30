@@ -20,6 +20,10 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   follow LineageOS 22.2, not Android 15 r1. Where the image ships a Java stub, resolve codes from it by name, as
   `AudioService.code` does; otherwise read each method's code from the image's C++ proxy (`Bp*` in its `.so`, the
   constant passed to `transact`) when the image pin changes, and check layouts against the image's `static_assert`s.
+  Java stand-ins match the image's AIDL methods by name and read arguments by position. When the pin changes, compare
+  the old and new image's dex: every registered interface's signatures (fix handlers whose arguments or return type
+  moved, drop ones for removed methods), and the framework methods that newly reach a method no stand-in answers
+  (LineageOS calls `getEnabledConnectivityManagerFeatures` before network requests; the interface is unchanged).
 - Device identity: `load_android_properties` sets `ro.product.{brand,manufacturer,model,device,name}` and every
   partition's copy to Bifrost's own (Bifrost, Bifrost Emulator, bifrost), over the image, because nothing here runs
   init's derivation of the plain keys. Keep it the same as `Scripts/Setup/setup-rootfs.sh`. Never report a real

@@ -159,6 +159,10 @@ final class FrameworkConnectivity {
                     // The host bridge applies no Android Data Saver or UID policy.
                     // Metering and route availability do not change this policy.
                     return ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED;
+                // ConnectivityManager.isFeatureEnabled asks this once, before its first network request or callback.
+                // ConnectivityService sets FEATURE_USE_DECLARED_METHODS_FOR_CALLBACKS only behind a feature flag;
+                // without it requests carry no declared-methods mask, and networkMessage sends every callback.
+                case "getEnabledConnectivityManagerFeatures": return 0L;
                 case "requestNetwork": return networkRequest(a, false);
                 case "listenForNetwork": return networkRequest(a, true);
                 case "releaseNetworkRequest": networkRequests.remove((NetworkRequest) a[0]); return null;

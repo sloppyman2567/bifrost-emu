@@ -1056,7 +1056,8 @@ public final class ManagedLauncher {
                 case "peekService": return serviceRuntime.peek((Intent) a[0], (String) a[2]);
                 case "getServices": return serviceRuntime.running((Integer) a[0]);  // (maxNum, flags)
                 case "publishService": serviceRuntime.publish((IBinder) a[0], (Intent) a[1], (IBinder) a[2]); return null;
-                case "unbindFinished": serviceRuntime.unbindFinished((IBinder) a[0], (Intent) a[1], (Boolean) a[2]); return null;
+                // ActivityThread sends unbindFinished only when onUnbind asked for a rebind (else serviceDoneExecuting).
+                case "unbindFinished": serviceRuntime.unbindFinished((IBinder) a[0], (Intent) a[1], true); return null;
                 case "serviceDoneExecuting": serviceRuntime.done((IBinder) a[0], (Integer) a[1], (Intent) a[4]); return null;
                 case "publishContentProviders": content.publishProviders(a[0], (List<?>) a[1]); return null;
                 case "broadcastIntentWithFeature":
@@ -1330,6 +1331,10 @@ public final class ManagedLauncher {
                 new Class<?>[] {thread.getClass(), loaded.getClass()}, thread, loaded);
         call(Class.forName("android.security.net.config.NetworkSecurityConfigProvider"), "install",
                 new Class<?>[] {Context.class}, appContext);
+        // handleBindApplication then hands TrafficStats the app context (once per process, not in isolated ones).
+        // Without it every counter read, such as getUidRxBytes, throws IllegalStateException.
+        if (!Process.isIsolated())
+            call(android.net.TrafficStats.class, "init", new Class<?>[] {Context.class}, appContext);
     }
 
     // The bound app's config answers for TLS and cleartext, and its trust managers reach the CA store.
@@ -2311,7 +2316,6 @@ public final class ManagedLauncher {
                             .newInstance(packages.systemPackage(pkg.packageName), 3);
                 case "getCurrentWebViewPackage": return packages.systemPackage(pkg.packageName);
                 case "getCurrentWebViewPackageName": return pkg.packageName;
-                case "isMultiProcessEnabled": return false;
                 default: throw unsupported("webviewupdate", method);
             }
         });

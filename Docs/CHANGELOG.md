@@ -96,6 +96,10 @@ Windows and games:
 
 Fixed:
 
+- Subway Surfers no longer closes a few seconds after it starts on the LineageOS image. That image's Android asks the
+  network service one more question before it reports network changes, and Asgard didn't answer it. Asgard now also
+  follows the image's other changed calls: reading an app's own network traffic, rebinding a service, and an app
+  permission check. Reading network traffic counters failed on the old image as well.
 - Updating Asgard to a new Android image could leave some old image files in place, and apps then failed with
   "Refusing modified framework runtime". The installer now compares the checksums the image records. If you already
   hit this, run the installer once with `--verify`:

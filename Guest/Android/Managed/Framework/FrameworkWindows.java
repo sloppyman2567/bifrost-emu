@@ -127,7 +127,6 @@ final class FrameworkWindows {
             case "addToDisplayWithoutInputChannel":
                 return add(a);
             case "relayout":
-            case "relayoutLegacy":
                 return relayout(a);
             case "relayoutAsync":
                 relayout(a);
@@ -147,11 +146,9 @@ final class FrameworkWindows {
             case "reportKeepClearAreasChanged":
             case "onRectangleOnScreenRequested":
             case "setOnBackInvokedCallbackInfo":
-            case "performHapticFeedbackAsync":
                 return null;
             case "cancelDraw":
             case "outOfMemory":
-            case "performHapticFeedback":
                 return false;
             case "getWindowId":
                 return null;

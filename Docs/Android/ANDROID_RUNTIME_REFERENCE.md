@@ -765,6 +765,14 @@ native Binder endpoints are outside this inventory. Registration rejects a
 declared method absent from the provisioned interface. The LineageOS image's Wi-Fi module asks
 `isFeatureSupported(int)` with one feature id (a bit index) where Android 15 r1 had a
 `getSupportedFeatures` mask; `FrameworkWifi` answers true for `WIFI_FEATURE_INFRA` (0) only.
+Other interface changes in the LineageOS image that the stand-ins follow:
+- `ConnectivityManager` asks `getEnabledConnectivityManagerFeatures` once before its first network request or
+  callback. The answer is 0, as `ConnectivityService` gives without its declared-methods flag, so requests carry no
+  callback mask (the new last argument of `requestNetwork` and `listenForNetwork`) and every callback is sent.
+- `INetworkStatsService.getUidStats`, `getIfaceStats` and `getTotalStats` return a `StatsResult`, not a count.
+- `IActivityManager.unbindFinished` has no rebind flag: `ActivityThread` sends it only when `onUnbind` returned true.
+- `IAppOpsService.checkOperationForDevice` takes an attribution tag before the device id.
+- `IWindowSession` has no haptic feedback or `relayoutLegacy`; haptics go to `IVibratorManagerService`.
 
 A call no stand-in answers is named in the session log, once per process and call, as
 `SERVICE_CALL_UNSUPPORTED <service> <call>`: for a Java service the method that threw
@@ -1107,7 +1115,7 @@ server classes, for one app, user 0 and the default device:
 | `legacy_permission` | `LegacyPermissionManagerService`: `checkDeviceIdentifierAccess` and `checkPhoneNumberAccess` follow the service (privileged phone state, the identifier/phone op modes, `READ_PHONE_NUMBERS`, `READ_SMS`; a caller may only ask about its own uid and pid), so an app is denied device identifiers; the default-permission grants are system or root only. |
 | `auth` | `AuthService` with no biometric sensors and no screen lock: `canAuthenticate` is `BIOMETRIC_ERROR_NO_HARDWARE` for biometrics alone and `NONE_ENROLLED` when the device credential is allowed (`PreAuthInfo.getInternalStatus`), an invalid authenticator combination is `SecurityException`, `authenticate` reports the same through the receiver with an increasing request id (no prompt), labels for the credential come from the framework strings, the system-only calls need `USE_BIOMETRIC_INTERNAL` and then end as unsupported. Without `USE_BIOMETRIC` the app gets the service's `SecurityException`; the permitted result was not run in the batch. |
 | `usagestats` | `UsageStatsService.BinderService` for one app: every known package is in the ACTIVE standby bucket (`isAppInactive` false, no minimum bucket), queries without `PACKAGE_USAGE_STATS` return null/empty as the service does, history is empty, `reportUsageStart/Stop` keep the service's per-activity token rules, and calls that change system tracking (`setAppInactive`, `setAppStandbyBucket(s)`, observers, `reportUserInteraction`, chooser selections) need the system permission an app never holds (`SecurityException`; `UnsupportedOperationException` for a holder). |
-| `netstats` | `NetworkStatsService` and its sessions for one app: argument and permission checks as the service has them (package must match the uid, wifi network keys need fine location, another uid's tagged history is refused, network-stack calls are `SecurityException`), usage callbacks register with the 2 MiB minimum threshold and never fire. There is no per-UID traffic accounting: summaries, histories and snapshots are empty, `getMobileIfaces` is empty, and the kernel counters (`getUidStats`, `getIfaceStats`, `getTotalStats`) answer `TrafficStats.UNSUPPORTED`. |
+| `netstats` | `NetworkStatsService` and its sessions for one app: argument and permission checks as the service has them (package must match the uid, wifi network keys need fine location, another uid's tagged history is refused, network-stack calls are `SecurityException`), usage callbacks register with the 2 MiB minimum threshold and never fire. There is no per-UID traffic accounting: summaries, histories and snapshots are empty, `getMobileIfaces` is empty, and the kernel counters (`getUidStats`, `getIfaceStats`, `getTotalStats`) answer null, which `TrafficStats` reports as `UNSUPPORTED`. The launcher gives `TrafficStats` the app context at bind, as `handleBindApplication` does; without it every counter read throws. |
 | `vibrator_manager` | No vibrators; `VIBRATE` is enforced and accepted vibrations are ignored. |
 | `trust` and `window` keyguard calls | No credential and never locked; `DISABLE_KEYGUARD` gates keyguard locks, `exitKeyguardSecurely` succeeds. |
 | `clipboard` | In-process clipboard with copied `ClipData`, one-hour auto-clear and listeners; reads need the play window's focus. Not shared with the host desktop. |
@@ -2284,7 +2292,7 @@ in WindowManagerService (a dialog shown from `onResume` is added first).
   reads one end; input is published into the other), reports size-compat scale 1,
   display insets and, for sub-windows, the full-screen parent frame, and returns
   `ADD_FLAG_APP_VISIBLE`, with `ADD_FLAG_IN_TOUCH_MODE` while in touch mode.
-- `relayout`/`relayoutLegacy`/`relayoutAsync` compute frames like
+- `relayout`/`relayoutAsync` compute frames like
   `WindowLayout.computeFrames` without insets (explicit or MATCH_PARENT size,
   else the measured size, then `Gravity.apply`) and report the window's
   current configuration, so no configuration change is invented.

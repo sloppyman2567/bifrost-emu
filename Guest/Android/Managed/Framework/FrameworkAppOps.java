@@ -294,7 +294,7 @@ final class FrameworkAppOps {
             case checkOperation: return checkOperation((Integer) a[0], (Integer) a[1], (String) a[2], null, 0, false);
             case checkOperationRaw: return checkOperation((Integer) a[0], (Integer) a[1], (String) a[2], (String) a[3], 0, true);
             case checkOperationForDevice:
-                return checkOperation((Integer) a[0], (Integer) a[1], (String) a[2], null, (Integer) a[3], false);
+                return checkOperation((Integer) a[0], (Integer) a[1], (String) a[2], (String) a[3], (Integer) a[4], false);
             case checkOperationRawForDevice:
                 return checkOperation((Integer) a[0], (Integer) a[1], (String) a[2], (String) a[3], (Integer) a[4], true);
             case checkAudioOperation: return checkAudioOperation((Integer) a[0], (Integer) a[1], (Integer) a[2], (String) a[3]);
