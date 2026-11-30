@@ -762,7 +762,9 @@ dispatch and `ManagedLauncher --service-inventory`: JSON lists each registered
 Java service's actual image interface signatures as `implemented`,
 `unsupported` or `unclassified`. Existing lambda services are unclassified;
 native Binder endpoints are outside this inventory. Registration rejects a
-declared method absent from the provisioned interface.
+declared method absent from the provisioned interface. The LineageOS image's Wi-Fi module asks
+`isFeatureSupported(int)` with one feature id (a bit index) where Android 15 r1 had a
+`getSupportedFeatures` mask; `FrameworkWifi` answers true for `WIFI_FEATURE_INFRA` (0) only.
 
 A call no stand-in answers is named in the session log, once per process and call, as
 `SERVICE_CALL_UNSUPPORTED <service> <call>`: for a Java service the method that threw

@@ -16,7 +16,7 @@ import java.util.function.BooleanSupplier;
 
 final class FrameworkWifi implements FrameworkServices.Call {
     private enum Contract {
-        getSupportedFeatures, getWifiEnabledState, getConnectionInfo, getDhcpInfo, getVerboseLoggingLevel,
+        isFeatureSupported, getWifiEnabledState, getConnectionInfo, getDhcpInfo, getVerboseLoggingLevel,
         getScanResults, startScan, setWifiEnabled, registerScanResultsCallback,
         unregisterScanResultsCallback
     }
@@ -77,7 +77,9 @@ final class FrameworkWifi implements FrameworkServices.Call {
         if (contract == Contract.getVerboseLoggingLevel) return 0;
         permission("android.permission.ACCESS_WIFI_STATE");
         switch (contract) {
-            case getSupportedFeatures: return 1L; // WIFI_FEATURE_INFRA, no optional radio features.
+            // The Wi-Fi module asks about one feature id (a bit index) at a time: only
+            // WIFI_FEATURE_INFRA (0), no optional radio features.
+            case isFeatureSupported: return (Integer) a[0] == 0;
             case getWifiEnabledState: return WifiManager.WIFI_STATE_ENABLED;
             case getConnectionInfo: owner((String) a[0]); return connection();
             case getDhcpInfo: owner((String) a[0]); return new DhcpInfo();
