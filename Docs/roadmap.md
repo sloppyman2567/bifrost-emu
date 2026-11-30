@@ -55,6 +55,9 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
 - **Textures.** A faster ASTC to BC7 encoder, and a cache that survives a restart.
 - **Vulkan frames.** Every frame is copied through the CPU. Share buffers with the GPU instead (dma-buf).
 - **Shaders.** Not measured yet.
+- **30 and 60 FPS games on fast monitors.** The display runs at the monitor's rate, so a game that holds itself to 30 FPS gets
+  27.5 on a 165 Hz monitor (Battle Cats: every frame waits for the sixth refresh). Phones switch the screen to a rate the game's
+  frame rate divides into; do the same, and let a game ask for a rate. Until then, set the game's Frame rate to 60 Hz.
 
 It's done when load times and frame times (median, p95 and p99) of a few games are measured and better.
 
