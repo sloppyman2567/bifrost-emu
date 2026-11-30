@@ -968,7 +968,9 @@ emulated CPU instead of the host: video stays available, and is slower.
   (VA-API, CUDA or Vulkan when FFmpeg offers them). It checks every pixel,
   PTS 12345 and exactly one frame plus EOS. Scope is `host-decoder` only,
   not service or Surface readiness. The routing mask (VP8=1, VP9=2, AVC=4,
-  HEVC=8) enables only probed codecs in `media_codecs.xml`.
+  HEVC=8) enables only probed codecs in `media_codecs.xml`. A root without
+  that catalog (the LineageOS image) gets no host decoders whatever the mask
+  says, and `ro.boot.qemu.hwcodec.*` are all 0 (`configure_media`).
   `BIFROST_MEDIA_BACKEND=auto|cpu|gpu` selects the decoder (`gpu` forbids a
   CPU fallback). `BIFROST_MEDIA_TRACE=1` logs transport inputs and images.
   Build with `USE_MEDIA=1` (default; needs FFmpeg's libavcodec/libavutil/

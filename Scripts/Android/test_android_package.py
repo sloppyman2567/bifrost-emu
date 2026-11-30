@@ -268,6 +268,15 @@ class MediaRootTests(unittest.TestCase):
         (root / "file").write_text("x")
         return root
 
+    def test_a_framework_without_the_host_codec_catalog_gets_no_host_decoders(self):
+        root = self.work / "rootfs"
+        root.mkdir()
+        self.asgard.configure_media(root, 15)
+        self.assertFalse((root / "vendor/etc/media_codecs.xml").exists())
+        properties = (root / "debug_ramdisk/adb_debug.prop").read_text()
+        for codec in ("avcdec", "hevcdec", "vpxdec"):
+            self.assertIn(f"ro.boot.qemu.hwcodec.{codec}=0\n", properties)
+
     def test_it_is_under_the_cache_and_differs_per_socket(self):
         first, second = (self.asgard.media_root(self.work / name) for name in ("a.sock", "b.sock"))
         self.assertEqual(first.parent, self.work / "cache/bifrost/media-roots")

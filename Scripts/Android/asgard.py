@@ -80,18 +80,23 @@ def decoder_mask(emu, broker=None):
 
 
 def configure_media(root, mask):
-    """Select verified components before the managed runtime is inventoried."""
+    """Select verified components before the managed runtime is inventoried. A framework without the host codec
+    catalog (android_codecs writes it only with a host bridge; the LineageOS image has none and decodes with its own
+    software store) has no host component to select, so every host decoder is off."""
     names = ('vp8', 'vp9', 'h264', 'hevc')
     config = root / 'vendor/etc/media_codecs.xml'
-    tree = ET.parse(config)
-    for codec in tree.iter('MediaCodec'):
-        name = codec.get('name', '')
-        matches = [index for index, family in enumerate(names) if name == f'c2.goldfish.{family}.decoder']
-        if len(matches) != 1:
-            raise ValueError('Unexpected host codec in verified runtime')
-        codec.set('enabled', 'true' if mask & (1 << matches[0]) else 'false')
-    ET.indent(tree)
-    tree.write(config, encoding='utf-8', xml_declaration=True)
+    if config.is_file():
+        tree = ET.parse(config)
+        for codec in tree.iter('MediaCodec'):
+            name = codec.get('name', '')
+            matches = [index for index, family in enumerate(names) if name == f'c2.goldfish.{family}.decoder']
+            if len(matches) != 1:
+                raise ValueError('Unexpected host codec in verified runtime')
+            codec.set('enabled', 'true' if mask & (1 << matches[0]) else 'false')
+        ET.indent(tree)
+        tree.write(config, encoding='utf-8', xml_declaration=True)
+    else:
+        mask = 0
     properties = root / 'debug_ramdisk/adb_debug.prop'
     properties.parent.mkdir(parents=True, exist_ok=True)
     # This file is generated runtime configuration, never app-persistent data.
