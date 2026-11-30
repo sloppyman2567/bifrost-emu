@@ -419,7 +419,7 @@ the file's structure and page links.
 library using the same install and session supervisor as the CLI. An app it starts shows up in a system monitor as
 that app (with the name and icon of its menu entry), not under the library window.
 
-Each card shows a rounded icon tile, the label, version and install date, and one line about
+Each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
 the latest session ("Played Today 1:08 PM", "Running for 25 min", or in red what went wrong, such as "Crashed in native
 code"), with Play/Stop, per-app settings and last-session buttons. Colors come from the desktop
 palette and the icons are drawn by the launcher, so the look does not depend on an icon
@@ -427,6 +427,9 @@ theme. A padded launcher bitmap is cropped to its visible pixels so every tile f
 without an icon gets a tile in one of ten fixed colors with its initial. Cards stretch
 between 208 and 280 px to fill the row, and the column count follows the viewport width.
 A running or starting app carries a status chip and its Play button becomes a red Stop.
+The compatibility pill shows the app's status from `Scripts/Android/compatibility.json` with an icon and a color:
+Playable (green), Flaky (amber), Blocked (red), Title screen (blue), Starts or Unknown (gray, for an app with no
+entry). Hovering it shows the recorded notes.
 
 Double-click, Enter or Space plays (or stops) the focused card, arrow keys move between
 cards, and the context menu or Menu key offers Play/Stop, app settings, last session,

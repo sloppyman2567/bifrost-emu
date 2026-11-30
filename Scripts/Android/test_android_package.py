@@ -1086,6 +1086,21 @@ class LauncherLibraryTests(unittest.TestCase):
         self.settings.setValue("sort", "nonsense")
         self.assertEqual(self.open_window().sort_mode, "name")
 
+    def test_cards_show_the_recorded_compatibility_status(self):
+        from android_launcher import compat_badge
+        self.assertEqual(compat_badge({"status": "playable", "evidence": "Plays.", "notes": ["A note."]}),
+                         {"label": "Playable", "glyph": "check", "tone": "good", "tip": "Plays.\n• A note."})
+        self.assertEqual(compat_badge({"status": "flaky", "evidence": "x"})["tone"], "warn")
+        self.assertEqual(compat_badge({"status": "blocked", "evidence": "x"})["glyph"], "block")
+        for unknown in ({"status": "untested", "evidence": "No test is recorded for this app."}, {"status": "new-word"}, {}):
+            self.assertEqual(compat_badge(unknown)["label"], "Unknown")
+        self.window.apps = [self.app(1), dict(self.app(2), package="com.kiloo.subwaysurf")]
+        self.window.render(True); self.settle()
+        unknown, listed = self.window.cards["org.fixture.g1"], self.window.cards["com.kiloo.subwaysurf"]
+        self.assertEqual((unknown.compat_text.text(), unknown.compat.property("tone")), ("Unknown", "muted"))
+        self.assertEqual((listed.compat_text.text(), listed.compat.property("tone")), ("Playable", "good"))
+        self.assertTrue(listed.compat.toolTip())
+
     def test_card_text_says_what_happened_last(self):
         from android_launcher import activity_line
         now = 1792800000
@@ -4121,7 +4136,9 @@ class CompatibilityTests(unittest.TestCase):
                              ("playable", True))
             self.assertFalse(report["com.roblox.client"]["installed"])
             self.assertIn("com.roblox.client  blocked  (2026-10-19)  [not installed]", run().stdout)
-            self.assertIn("child-age", run("com.tiltingpoint.spongebob").stdout)
+            detail = run("com.tiltingpoint.spongebob").stdout   # evidence and the app page
+            self.assertIn("Evidence: ", detail); self.assertIn("Details: Docs/Apps/spongebob.md", detail)
+            self.assertIn("\n  - ", run("com.roblox.client").stdout)   # and each note on a line of its own
             self.assertEqual(run("../x").returncode, 1)
 
     def test_compat_command_reads_the_package_from_an_apk_file(self):

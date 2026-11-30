@@ -158,6 +158,21 @@ def activity_line(app, now=None):
     return "Not played yet", ""
 
 
+# A card's compatibility pill for each status in compatibility.json: label, glyph and theme tone. An app with no entry (or a
+# status this launcher does not know) is untested, shown as Unknown.
+COMPAT_BADGES = {"playable": ("Playable", "check", "good"), "flaky": ("Flaky", "warn", "warn"),
+                 "blocked": ("Blocked", "block", "danger"), "title": ("Title screen", "info", "accent"),
+                 "runs": ("Starts", "info", "muted"), "untested": ("Unknown", "question", "muted")}
+
+
+def compat_badge(entry):
+    """Label, glyph, tone and tooltip of a card's compatibility pill, from the app's compatibility.json entry."""
+    status = entry.get("status")
+    label, icon, tone = COMPAT_BADGES.get(status if status in COMPAT_BADGES else "untested")
+    tip = "\n".join([entry.get("evidence") or "No test is recorded for this app."] + ["• " + note for note in entry.get("notes", [])])
+    return {"label": label, "glyph": icon, "tone": tone, "tip": tip}
+
+
 TILE_COLORS = ("#d4574e", "#d9822b", "#b8962e", "#3f9e57", "#2f9d95", "#3a85c8", "#6b63d1", "#a95bc4", "#cc5a8d", "#6d7b8a")
 
 
@@ -844,13 +859,14 @@ def build(state, application, settings=None, pads=None):
         return {"dark": dark, "text": palette.color(role.WindowText), "muted": palette.color(role.PlaceholderText),
                 "accent": accent, "accent_text": accent.lighter(130) if dark else accent.darker(140),
                 "on_accent": palette.color(role.HighlightedText),
-                "danger": QColor("#ff6b78" if dark else "#c0392b"), "good": QColor("#3ddc84" if dark else "#1e8e4e")}
+                "danger": QColor("#ff6b78" if dark else "#c0392b"), "good": QColor("#3ddc84" if dark else "#1e8e4e"),
+                "warn": QColor("#f2a73b" if dark else "#b5650d")}
 
     def tint(color, alpha):
         return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
 
     def make_style(colors, big=False):
-        accent, danger, good = colors["accent"], colors["danger"], colors["good"]
+        accent, danger, good, warn = colors["accent"], colors["danger"], colors["good"], colors["warn"]
         return f"""
         QDialogButtonBox {{ dialogbuttonbox-buttons-have-icons: 0; }}
         QDialog QPushButton {{ background: transparent; border: 1px solid {tint(colors["text"], .28)}; border-radius: 9px;
@@ -881,6 +897,17 @@ def build(state, application, settings=None, pads=None):
         QLabel#badge[state="running"] {{ background: #1f9d55; }}
         QLabel#badge[state="starting"] {{ background: #d9730d; }}
         QLabel#line[tone="problem"] {{ color: {danger.name()}; }}
+        QFrame#compat {{ border-radius: 9px; background: {tint(colors["text"], .09)}; }}
+        QFrame#compat QLabel {{ background: transparent; font-weight: 600;
+            color: {tint(colors["muted"], round(colors["muted"].alphaF(), 2))}; }}
+        QFrame#compat[tone="good"] {{ background: {tint(good, .16)}; }}
+        QFrame#compat[tone="good"] QLabel {{ color: {good.name()}; }}
+        QFrame#compat[tone="warn"] {{ background: {tint(warn, .17)}; }}
+        QFrame#compat[tone="warn"] QLabel {{ color: {warn.name()}; }}
+        QFrame#compat[tone="danger"] {{ background: {tint(danger, .15)}; }}
+        QFrame#compat[tone="danger"] QLabel {{ color: {danger.name()}; }}
+        QFrame#compat[tone="accent"] {{ background: {tint(accent, .16)}; }}
+        QFrame#compat[tone="accent"] QLabel {{ color: {colors["accent_text"].name()}; }}
         QPushButton#play {{ background: {tint(accent, .18)}; color: {colors["accent_text"].name()};
             border: none; border-radius: 9px; min-height: 34px; padding: 0 14px; font-weight: 600; }}
         QPushButton#play:hover {{ background: palette(highlight); color: palette(highlighted-text); }}
@@ -962,6 +989,17 @@ def build(state, application, settings=None, pads=None):
             ring(9, 9, 6.8); line(9, 8.2, 9, 12.6); painter.setBrush(color); ring(9, 5.7, .55)
         elif name == "alert":
             ring(9, 9, 6.8); line(9, 5.2, 9, 9.8); painter.setBrush(color); ring(9, 12.5, .55)
+        elif name == "check":
+            ring(9, 9, 6.8); path = QPainterPath(); path.moveTo(5.8, 9.3); path.lineTo(8.1, 11.5); path.lineTo(12.4, 6.9)
+            painter.drawPath(path)
+        elif name == "warn":
+            path = QPainterPath(); path.moveTo(9, 2.9); path.lineTo(15.6, 14.6); path.lineTo(2.4, 14.6); path.closeSubpath()
+            painter.drawPath(path); line(9, 7.2, 9, 10.4); painter.setBrush(color); ring(9, 12.6, .55)
+        elif name == "block":
+            ring(9, 9, 6.8); line(4.3, 13.7, 13.7, 4.3)
+        elif name == "question":
+            ring(9, 9, 6.8); path = QPainterPath(); path.moveTo(6.8, 7.1); path.cubicTo(6.8, 4.5, 11.2, 4.5, 11.2, 7.1)
+            path.cubicTo(11.2, 8.7, 9, 8.9, 9, 10.6); painter.drawPath(path); painter.setBrush(color); ring(9, 12.8, .55)
 
     def glyph(name, kind="text"):
         """A monochrome vector icon; `kind` picks its colors, and its hover (Active) variant."""
@@ -973,6 +1011,7 @@ def build(state, application, settings=None, pads=None):
                           "accent": (colors["accent_text"], colors["on_accent"]),
                           "danger": (colors["danger"], QColor("white")),
                           "good": (colors["good"], QColor("white")),
+                          "warn": (colors["warn"], colors["warn"]),
                           "onaccent": (colors["on_accent"], colors["on_accent"])}[kind]
         ratio = max(2.0, application.devicePixelRatio())
         icon = QIcon()
@@ -989,6 +1028,19 @@ def build(state, application, settings=None, pads=None):
         return icon
 
     application.setWindowIcon(glyph("play", "accent"))
+
+    compat_data = {"stamp": None, "data": None}
+
+    def compat_entry(package):
+        """The app's compatibility.json entry, read again only when the file changes; untested when it can't be read."""
+        try:
+            import android_compat
+            stamp = android_compat.DATA.stat().st_mtime_ns
+            if stamp != compat_data["stamp"]:
+                compat_data["data"], compat_data["stamp"] = android_compat.load(), stamp
+            return android_compat.entry(compat_data["data"], package)
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"status": "untested", "evidence": "The compatibility list could not be read."}
 
     def muted(label):
         label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
@@ -1127,12 +1179,20 @@ def build(state, application, settings=None, pads=None):
             layout.addLayout(top); layout.addSpacing(8)
             centered = Qt.AlignmentFlag.AlignHCenter
             self.title = scaled(QLabel(), 1.1, True); self.title.setAlignment(centered)
+            # The compatibility pill: the status icon and word on a tint of the status color.
+            self.compat = QFrame(); self.compat.setObjectName("compat")
+            pill = QHBoxLayout(self.compat); pill.setContentsMargins(8, 2, 10, 2); pill.setSpacing(5)
+            self.compat_icon = QLabel(); self.compat_icon.setFixedSize(14, 14); self.compat_text = QLabel()
+            pill.addWidget(self.compat_icon); pill.addWidget(self.compat_text)
             self.meta = muted(QLabel()); self.meta.setAlignment(centered)
             self.window_of_card = window
             self.line = muted(ClickableLabel()); self.line.setObjectName("line"); self.line.setAlignment(centered)
             self.developer = muted(QLabel()); self.developer.setWordWrap(True); self.developer.setAlignment(centered)
             self.developer.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            for widget in (self.title, self.meta, self.line, self.developer): layout.addWidget(widget)
+            layout.addWidget(self.title)
+            row = QHBoxLayout(); row.setContentsMargins(0, 3, 0, 3); row.addStretch(); row.addWidget(self.compat); row.addStretch()
+            layout.addLayout(row)
+            for widget in (self.meta, self.line, self.developer): layout.addWidget(widget)
             layout.addSpacing(10)
             actions = QHBoxLayout(); actions.setSpacing(2)
             self.action = QPushButton(); self.action.setObjectName("play")
@@ -1182,6 +1242,13 @@ def build(state, application, settings=None, pads=None):
             else: self.line.unsetCursor()
             self.line.setForegroundRole(QPalette.ColorRole.WindowText if tone else QPalette.ColorRole.PlaceholderText)
             restyle(self.line)
+            compat = compat_badge(compat_entry(app["package"]))
+            self.compat_text.setText(compat["label"]); self.compat.setToolTip(compat["tip"])
+            size = 18 if self.window.big else 14   # in step with the gamepad layout's larger type
+            self.compat_icon.setFixedSize(size, size)
+            self.compat_icon.setPixmap(glyph(compat["glyph"], compat["tone"]).pixmap(size, size))
+            self.compat.setProperty("tone", compat["tone"]); restyle(self.compat)
+            for child in (self.compat_icon, self.compat_text): restyle(child)
             self.badge.setText(rule["badge"] or ""); self.badge.setVisible(bool(rule["badge"]))
             self.badge.setProperty("state", (rule["badge"] or "").lower()); restyle(self.badge)
             self.action.setText(rule["text"]); self.action.setEnabled(rule["enabled"])

@@ -73,6 +73,9 @@ Speed:
 
 Windows and games:
 
+- The app library shows each app's compatibility on its card: Playable, Flaky, Blocked, Title screen, Starts, or Unknown
+  for an app nobody has tested, each with its own color and icon. Hover it to read the notes.
+- The compatibility notes are much shorter: one line on how each game plays, and its known problems with their fixes.
 - Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) is
   playable at about 30 FPS. Goat Simulator Free is playable too. Zenless Zone Zero and Solar Smash (2.7.5) are marked flaky:
   both have been played, but a session can crash, and Solar Smash sometimes crashes in its first minute. 15 of 19 Android games

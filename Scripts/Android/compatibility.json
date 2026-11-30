@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "statuses": {
-    "playable": "A person played it and confirmed gameplay.",
-    "title": "Reached its title, login or main menu on screen; gameplay is not confirmed.",
-    "runs": "Starts and runs a bounded session to its window and surface without a fatal error; no screen or gameplay confirmation is recorded.",
-    "blocked": "Starts, then the app itself ends the session; the cause is outside the emulator's framework services.",
-    "flaky": "A person played it, but it crashes or fails often enough that it is not counted as playable."
+    "playable": "Played and confirmed by a person.",
+    "title": "Reaches its title or main menu; gameplay isn't confirmed.",
+    "runs": "Starts and runs, but nothing past its first screen is confirmed.",
+    "blocked": "The app itself ends the session, for example at an integrity check.",
+    "flaky": "Played, but it crashes too often to count as playable."
   },
   "apps": {
     "com.tiltingpoint.spongebob": {
@@ -13,11 +13,7 @@
       "tested_version": "5.12.0",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer plays and completes cooking levels, reaching level 16 at about 60 FPS, and uses Settings and Help Center; screenshots in the app page. On 2026-11-25 they report it stable on 2.0.0-beta.3, with a level 4 finish and the next level on screen.",
-      "notes": [
-        "Either age choice reaches the lobby. Levels up to 16 were played on the child-age path; the adult-age path was confirmed to the lobby on 2026-11-25 (older builds stalled at 73% there), and the level 4 session later that day is probably on it.",
-        "Rewarded ads did not complete when last checked by network (Kidoz ad stays on its loading screen). On 2026-11-25 the maintainer reports that ads work in the games played that day, without naming a network."
-      ],
+      "evidence": "Played to level 16 at about 60 FPS; both age choices reach the lobby.",
       "page": "Docs/Apps/spongebob.md"
     },
     "com.YoStarEN.Arknights": {
@@ -25,8 +21,7 @@
       "tested_version": "37.7.41",
       "status": "playable",
       "checked": "2026-11-03",
-      "evidence": "The maintainer reports Google sign-in through microG and a battle at about 60 FPS with nothing obviously wrong, on 2.0.0-beta.1 (Docs/Apps/arknights.md).",
-      "notes": ["Installing the APKM needs nested APKs over 1 GiB and APK sets over 2 GiB uncompressed (commit 1d61c57a). No capture or frame-time log has been recorded."],
+      "evidence": "Played through a battle at about 60 FPS, with Google sign-in.",
       "page": "Docs/Apps/arknights.md"
     },
     "com.YoStarEN.AzurLane": {
@@ -34,11 +29,7 @@
       "tested_version": "9.3.7",
       "status": "playable",
       "checked": "2026-11-01",
-      "evidence": "The maintainer reports it is playable online, with audio and pause/resume working, through a finished battle. A screenshot shows the home screen at 60 FPS (Docs/Apps/azur-lane.md).",
-      "notes": [
-        "UI delays at the login scene were reported on 2026-10-14 and have not been re-checked.",
-        "Google sign-in through microG works (maintainer-reported 2026-11-23; no capture or log recorded)."
-      ],
+      "evidence": "Played online through a finished battle at about 60 FPS, with sound and Google sign-in.",
       "page": "Docs/Apps/azur-lane.md"
     },
     "com.mobge.Oddmar": {
@@ -46,82 +37,86 @@
       "tested_version": "0.111",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports the first level plays very well on 2.0.0-beta.1 (2026-11-08) with no stutter noticed. A frame from the maintainer's 4 minute screen recording shows level gameplay at 3440x1440; stutter was not measured. On 2026-11-25 they report it very stable on 2.0.0-beta.3; a capture shows a level at 164 FPS.",
-      "notes": [
-        "Needs media.extractor, POSIX timers and the Java Binder attach preload."
-      ],
+      "evidence": "Plays smoothly; a level ran at about 160 FPS.",
       "page": "Docs/Apps/oddmar.md"
     },
     "com.MelsoftGames.FamilyIslandFarm": {
       "name": "Family Island",
-      "settings": {"window_mode": "keep"},
       "tested_version": "2026370.1.94765",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports stable play on 2.0.0-beta.2 (2026-11-14), with some lag while other programs loaded the machine. Three screenshots (the home island, an island map, the Beaver Grove screen) show the game drawn at 3440x1384 with the overlay at 26.7 to 47.0 FPS. One session; no longer run and no frame-time measurement are recorded. Reported stable again on 2026-11-25 (2.0.0-beta.3), where the one capture is the game's own update prompt.",
+      "evidence": "Plays stably at about 27 to 47 FPS.",
       "notes": [
-        "A Defold game whose Activity extends NativeActivity: it needed the surface and the input queue handed over (Docs/Android/ANDROID_RUNTIME_REFERENCE.md).",
-        "A resize after the first frame leaves the screen laid out for the old size until the next scene (maintainer-reported 2026-11-25), so the app keeps the shape it opened at by default."
-      ]
+        "Resizing after it starts keeps the old layout until the next scene, so it keeps the shape it opened at (Window: Keep the app's shape)."
+      ],
+      "settings": {
+        "window_mode": "keep"
+      }
     },
     "com.ubisoft.hungrysharkworld": {
       "name": "Hungry Shark World",
       "tested_version": "8.2.6",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports stable gameplay (2026-11-06, and on 2.0.0-beta.3 on 2026-11-25, an 11 minute session with a round captured at 60 FPS). Earlier, a 358 s session with ads and taps on the game's links was run by hand (Docs/TESTS.md).",
-      "notes": ["Rewarded video ads had no fill from Google Mobile Ads before the ad-SDK gaps were closed; not re-checked.", "Play Games sign-in works (2026-11-25): the maintainer reports the account connected and the log has silentSignIn.onSuccess. On 2026-10-21 Google answered games/v1/players/me with HTTP 404 and microG reported SIGN_IN_REQUIRED; why it changed is not established."]
+      "evidence": "Plays stably at about 60 FPS; Google Play Games sign-in works."
     },
     "com.fgol.HungrySharkEvolution": {
       "name": "Hungry Shark Evolution",
       "tested_version": "14.5.0",
       "status": "playable",
       "checked": "2026-11-06",
-      "evidence": "The maintainer reports stable gameplay (2026-11-06); no screenshots or further detail are recorded. Earlier, a 180 s session reached its window, surface and popups without framework-service exceptions (Docs/TESTS.md)."
+      "evidence": "Plays stably."
     },
     "com.roblox.client": {
       "name": "Roblox",
       "status": "blocked",
       "checked": "2026-10-19",
-      "evidence": "Logs in and joins live servers; about 170 s later the server disconnects it with reason 304 (missing or corrupted files). The cause is not known. Roblox does not use Google attestation by default, and the games the maintainer tried work in Sober, which runs the Android build of Roblox on the same CPU type.",
-      "notes": ["Bifrost does not bypass or forge any integrity check."]
+      "evidence": "Logs in and joins a game, then the server disconnects it after about 3 minutes (error 304).",
+      "notes": [
+        "Bifrost doesn't bypass or fake integrity checks."
+      ]
     },
     "com.bilibili.trickcal": {
       "name": "TrickCal",
       "status": "blocked",
       "checked": "2026-10-13",
-      "evidence": "Crashes about 17 s in from the game's own anti-cheat native code, as on real Linux; it also fails when connecting on Waydroid.",
-      "notes": ["Real-device only."]
+      "evidence": "Its anti-cheat closes it about 17 seconds in; it fails on Waydroid too.",
+      "notes": [
+        "Needs a real device."
+      ]
     },
     "jp.co.ponos.battlecatsen": {
       "name": "The Battle Cats",
       "tested_version": "15.7.0",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports it is playable and stable on 2.0.0-beta.3; captures show the title screen and a battle at 30 FPS.",
-      "notes": ["On 2026-10-21 the first ad load blocked the main thread for about 7 s waiting on the Play services Dynamite provider. Six sessions on 2026-11-01 have no such stall, and still skip 1.0 to 1.6 s of frames as that load starts WebView; the maintainer reports ads load at once."]
+      "evidence": "Plays stably at 30 FPS, the game's own limit."
     },
     "com.uptodown": {
       "name": "Uptodown",
       "status": "runs",
       "checked": "2026-10-21",
-      "evidence": "Reaches its main window and draws the Trending list; it then shows its own 'storage permission is required' dialog. Before NsdManager was published it ended in onActivityCreated. Interaction was not tried.",
-      "notes": ["The dialog's Accept asks for all-files access through a Settings screen that does not exist; the request is declined."]
+      "evidence": "Shows its home list, then asks for all-files access, which Bifrost can't grant."
     },
     "jp.co.cygames.umamusume": {
       "name": "Umamusume Pretty Derby (JP)",
       "tested_version": "2.32.0",
       "status": "blocked",
       "checked": "2026-10-29",
-      "evidence": "The maintainer reports the game stops at a device integrity check when it connects to its servers. It reaches its Unity window and surface first.",
-      "notes": ["Needs a device that passes the game's integrity check; Bifrost does not bypass or forge it.", "On 2026-10-21 Play Games sign-in did not complete: microG's GamesSignInActivity returned 'response=none'."]
+      "evidence": "Stops at the game's device integrity check when it connects.",
+      "notes": [
+        "Needs a device that passes the check; Bifrost doesn't bypass it."
+      ]
     },
     "com.cygames.umamusume": {
       "name": "Umamusume: Pretty Derby (Global)",
       "tested_version": "1.35.5",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports 1.35.5 works on 2.0.0-beta.3 with ro.kernel.qemu set to 0 (2026-11-25; with 1 it exits with status 127). On 1.35.2 (2026-11-01) they reported it playable and screenshots show the title, home and Career story screens at 30 FPS, the game's own frame cap; no race or training capture.",
+      "evidence": "Plays at 30 FPS, the game's own limit.",
+      "notes": [
+        "Set Android emulator flag to Off on its Compatibility tab, or it closes at start."
+      ],
       "page": "Docs/Apps/umamusume.md"
     },
     "com.kiloo.subwaysurf": {
@@ -129,39 +124,42 @@
       "tested_version": "3.71.10",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports 3.71.10 playable and stable on 2.0.0-beta.3 (2026-11-25), with a run captured at 58 FPS, and 3.70.3 (APKPure) playable with working ads. On 2026-11-08 they ran it on a Steam Deck (SteamOS, Desktop mode; the Bifrost build was not recorded): 20 to 40 FPS, mostly 30 to 40, with stutters and a hot CPU but very stable, and close to 30 W of total system power during play (maintainer-reported). Two photos of the Deck's performance overlay are the only capture.",
+      "evidence": "Plays stably at about 60 FPS; ads work.",
       "notes": [
-        "After quitting through the game's own quit confirmation on the Deck, Return to app did not show a window for a while and the audio kept playing. The maintainer's conclusion is that the Deck's CPU was slow to handle windows, not an application bug; it was not traced or reproduced here. A photo of the overlay in that state reads about 1 FPS with a worst frame of 23 s, two CPU threads pinned (100% and 91%) at 90 C, the GPU idle and the battery at 14%, which fits a CPU-bound moment.",
-        "In Game Mode on the Deck the maintainer got a black screen (not investigated). The library cannot simply be added as a non-Steam game: Steam's environment variables have to be unset first, or it cannot reach the Android library (maintainer-reported: LD_PRELOAD and related variables; the exact set was not recorded)."
+        "On a Steam Deck it runs at 20 to 40 FPS in Desktop mode; in Game Mode the screen stays black."
       ]
     },
     "com.robtopx.geometryjumplite": {
       "name": "Geometry Dash Lite",
-      "settings": {"window_mode": "keep"},
       "tested_version": "2.2.148",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports it is playable and stable on 2.0.0-beta.3; two captures of level play read 165 FPS.",
-      "notes": ["Ads were only somewhat stable in the maintainer's report of 2026-10-29; which ads failed, and how, is not recorded. On 2026-11-25 they report ads working in the games played, with lag in playable ads.", "A resize after the first frame leaves the screen laid out for the old size until the next scene (maintainer-reported 2026-11-25), so the app keeps the shape it opened at by default."]
+      "evidence": "Plays stably; levels run at 165 FPS.",
+      "notes": [
+        "Resizing after it starts keeps the old layout until the next scene, so it keeps the shape it opened at (Window: Keep the app's shape)."
+      ],
+      "settings": {
+        "window_mode": "keep"
+      }
     },
     "com.studio27.MelonPlayground": {
       "name": "Melon Sandbox",
       "tested_version": "38.666.2",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "The maintainer reports it is playable and stable on 2.0.0-beta.3; captures show the main menu and a sandbox map at 60 FPS.",
-      "notes": ["Slow to start: on a second launch the window was added about 6 s in, as in other games, but rendering began about 18 s in (6 to 12 s in seven others) and the main menu read 24 FPS while loading. The cause is not established."]
+      "evidence": "Plays stably at about 60 FPS.",
+      "notes": [
+        "Slow to start: it begins drawing about 18 seconds after launch."
+      ]
     },
     "org.mozilla.firefox": {
       "name": "Firefox",
       "tested_version": "159.0",
       "status": "title",
       "checked": "2026-11-01",
-      "evidence": "Sessions reach the main Activity, a GPU window, first-run onboarding and a GeckoView surface, with tab, GPU and crash-helper child processes. The maintainer reports pages do not load.",
+      "evidence": "Reaches its first-run screens, but pages don't load.",
       "notes": [
-        "Most sessions end when a native Gecko thread reaches an in-process Java Binder service without a JVM attachment (JavaBinder: env null); which service is not identified. A general fix for that abort landed on 2026-11-01; Firefox has not been re-tested with it.",
-        "The first codec query blocks Gecko's main thread for 5 s waiting for media.player, which is not published, delaying the tab process by about 9 s.",
-        "Firefox sends its own telemetry and, when accepted in its dialog, crash reports to Mozilla."
+        "Firefox sends telemetry to Mozilla, and crash reports if you accept."
       ]
     },
     "com.google.android.youtube": {
@@ -169,53 +167,47 @@
       "tested_version": "21.42.247",
       "status": "title",
       "checked": "2026-10-28",
-      "evidence": "The maintainer's screenshot shows the home screen (logo, search bar and the Home, Shorts, Subscriptions and You tabs). Later sessions that day searched and played video while its frame conversion was profiled. The maintainer has not reported it as playable.",
-      "notes": ["Shorts in a landscape window and the signed-in feed are not confirmed.", "Its onStop ended the app until isPackageSuspendedForUser was answered, and the first video codec on each new video view lost its queue and was restarted until the SurfaceView reader took any producer (both fixed 2026-11-08, from a session log of 2026-11-07; not yet run in YouTube)."]
+      "evidence": "Shows the home screen, searches and plays video; not confirmed as fully working."
     },
     "com.HoYoverse.Nap": {
       "name": "Zenless Zone Zero",
       "tested_version": "3.3.0",
       "status": "flaky",
       "checked": "2026-11-29",
-      "evidence": "Not counted as playable since 2026-11-29: a session on 2.0.0-rc.1 crashed at login when ART's garbage-collector suspend check went unhandled, while a 25-minute session the same day did not crash. Earlier, the maintainer played it past login, shader compilation and the loading screen into the city and says it works, with very low-resolution textures and heavy lag. Sampled frames of their screen recording show Sixth Street, dialogue and the map, and one session ran 44 minutes with no crash. It needed the guest-memory fix in the changelog: before it, its WebView aborted within about a minute of every stock run. On 2026-11-08 the maintainer played its story scenes with the ASTC-to-BC7 path; two overlay screenshots read 29 and 30 FPS at 3440x1384, 6.1 GB session RAM and 4.2 to 4.3 of 8.6 GB VRAM, and the maintainer said the image looked the same as before and the models were always very low resolution.",
+      "evidence": "Played into the city with Google sign-in, but slowly (about 4 to 30 FPS), and some sessions crash at login.",
       "notes": [
-        "Google sign-in through microG works (maintainer-reported 2026-11-23; no capture or log recorded).",
-        "The frame rate is low: the overlay read roughly 4 to 30 FPS in the gameplay frames I read, and 0 to 2 FPS on the long loading screen after Press to Play. A 3-minute BIFROST_PROF run (the last 90 s in gameplay) spent 58 to 81% of CPU time in translated code with at most 2.7 of 12 host threads busy. Whether the JIT or something else sets the frame rate is not established.",
-        "Textures are very low resolution (maintainer-reported, before and after the ASTC change); the cause is not established. Until 2026-11-08 the host GPU's missing ASTC support made Unity log that it was decompressing ASTC_6x6 textures; the thunk now offers ASTC through BC7 and that message no longer appears, with no visible change in image quality. The 3D scene is soft while the UI text is crisp, which fits a low render scale or quality tier, and the emulated device reports an unknown model (device model \"unknown\", the ranchu SoC and 8 GiB), which a game may grade as low-end. The game's saved graphics settings are not readable from outside it; the render-target size has not been traced.",
-        "The ASTC transcoder used 60 to 70% of the game's CPU samples in two passive profiles of story scenes on 2026-11-08 (before its helper threads were given the lowest priority and a cache of finished transcodes was added; the cache's hit rate in a game is not measured).",
-        "Maximizing the window leaves the progress bar frozen until the window is restored, while the rest of the screen keeps animating (maintainer-reported, not investigated).",
-        "A null dereference in libunity (libunity+0x72d350) ended two heavily traced startup sessions; it was not seen in stock sessions. On 2026-11-08 a stock session ended on another guest null dereference (pc 0x7153f5c0, about 2.5 minutes after launch, with no ASTC or Vulkan fault in its log); a relaunch with the crash dump on ran more than 7 minutes without it, and an earlier session the same day on the build without the ASTC path ended on one at pc 0x71dbf774. The module was not named: the crash line now names it from the guest's mappings."
+        "Textures are very low resolution.",
+        "Maximising the window freezes the loading bar until you restore it."
       ]
     },
     "com.serenityforge.dokidokiliteratureclub": {
       "name": "Doki Doki Literature Club",
-      "settings": {"window_mode": "keep"},
       "tested_version": "1.3.11.1",
       "status": "playable",
       "checked": "2026-11-06",
-      "evidence": "The maintainer played it into the story (dialogue and a Yes/No choice, in screenshots) on 2026-11-06. Ren'Py 8.4.1 reached its interface in about 12 s and sessions ran up to 3 minutes with exit status 0.",
+      "evidence": "Played into the story, with clean sound.",
       "notes": [
-        "The audio popped in the runs the maintainer checked on 2026-11-06. It is not AAudio's sample format (the game asks for FLOAT and gets FLOAT). The pushed PCM had a discontinuity every 1024 frames: SDL's AAudio backend writes with a 1 ms timeout and discards a short write, and the thunk returned short counts on a full ring. Android's legacy path blocks until everything is written. The write path now does too; after the fix the same segment of captured PCM shows no boundary clicks (about 1.3x the background curvature, from about 190x). The maintainer listened to the fixed build on 2026-11-08 and confirmed the audio is clean.",
-        "Resizing the window corrupts the graphics: afterwards backgrounds, sprites and the textbox draw black while text still draws (maintainer screenshots). Traced on 2026-11-08: Ren'Py's on_resize deletes every GL texture on Android (TextureLoader.init calls quit) and keeps drawing the old names, because it re-uploads them only when pygame_sdl2 reports a recreated GL context, and SDL leaves the context alone on a size-only surfaceChanged. This is the game's own resize path, not a mistranslated GL call; whether a real device behaves the same was not checked. The app therefore carries a built-in default of Window: \"Keep the app's shape\" (window_mode keep, which a saved choice overrides): the maintainer confirmed the images stay with it at 2026-11-08."
-      ]
+        "Resizing turns images black (the game's own resize code), so it keeps the shape it opened at (Window: Keep the app's shape)."
+      ],
+      "settings": {
+        "window_mode": "keep"
+      }
     },
     "com.rappidstudios.simulatorbattle": {
       "name": "Epic Battle Simulator",
       "tested_version": "1.9.40",
       "status": "playable",
       "checked": "2026-11-27",
-      "evidence": "The maintainer reports gameplay at about 30 FPS (issue #9).",
-      "notes": []
+      "evidence": "Plays at about 30 FPS."
     },
     "com.paradyme.solarsmash": {
       "name": "Solar Smash",
       "tested_version": "2.7.5",
       "status": "flaky",
       "checked": "2026-11-29",
-      "evidence": "On 2026-11-29 three sessions crashed 30 to 75 s after start with a guest fault in ART's stack walk (ArtMethod::PrettyMethod called from StackVisitor::WalkStack on a zeroed ArtMethod), one quit by itself after 46 s, and four others ran 4 to 10 minutes. Earlier the maintainer reported gameplay at about 60 FPS, with erratic frame times (issue #9).",
+      "evidence": "Plays at about 60 FPS, but some sessions crash or close by themselves in the first minutes.",
       "notes": [
-        "The crash's cause is not found yet; it appears only on 2.0.0-rc.2 builds and at varying times.",
-        "Maximising the window while pressing Play in the menu can freeze it indefinitely (maintainer-reported)."
+        "Maximising the window while pressing Play can freeze it."
       ]
     },
     "com.coffeestainstudios.goatsimulator.free": {
@@ -223,8 +215,10 @@
       "tested_version": "2.21.2",
       "status": "playable",
       "checked": "2026-11-29",
-      "evidence": "The maintainer counts it as playable on 2.0.0-rc.2 (2026-11-29): the picture fills the window and touch works after the SurfaceView buffer fixes. Before them, the Unreal Engine 4 renderer drew at a lower resolution into the bottom-left corner of a view-sized buffer.",
-      "notes": ["Unreal Engine 4 (libUE4.so), OpenGL ES; unresizeable, so it plays in a 2.1:1 panel inside a maximised ultrawide window. No capture or frame-time log has been recorded."]
+      "evidence": "Plays, with touch working and the picture filling the window.",
+      "notes": [
+        "It can't be resized, so it plays in a 2.1:1 panel inside a wide window."
+      ]
     }
   }
 }
