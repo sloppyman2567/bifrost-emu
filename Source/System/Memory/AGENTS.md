@@ -96,11 +96,16 @@ State shared between them goes in `MemoryInternal.hpp`.
   overlaps with `allocation_overlaps_locked` (one predecessor plus a forward
   walk), not a full scan. Every insertion must keep ranges disjoint: evict
   (fixed), refuse (no-replace) or take free/bump space.
+- Host writebacks ask `allocation_room` how many bytes at one guest address are
+  safe (one map lookup). `allocations_snapshot()` copies the whole map: never
+  call it per thunk call. Graphics thunks bounce arguments on hot paths, and
+  the map grows with every guest mmap.
 - Relevant regressions: `test_shared_alias`, `test_madv_remove`,
   `test_userfaultfd`, `test_mem_guard`, `test_lse_inline` (store replay),
   `memory_high_gap` (a 16 GiB reservation in a 512 GiB window whose cursor a hinted
   mapping pushed to the top; host `Memory` test, JIT run only), `memory_dontunmap`
   (DONTUNMAP of a 1 GiB pool by host move and by copy; host test, JIT run only);
+  `memory_allocation_room` (the room query against a full scan; host test, JIT run only);
   rebuild fixtures before comparing modes.
   Known concurrent C++ copy versus mprotect/unmap limitations are documented in
   [the JIT guide](../../../Docs/JIT.md); do not claim native JIT recovery covers them.

@@ -80,24 +80,10 @@ uint32_t vk_marshal_pnext_chain(Memory* mem, VkStage& st, uint64_t g,
 }
 void vk_writeback_pnext_chain(Memory* mem, const VkPnextNode* nodes,
                               uint32_t n) {
-    auto live = mem->allocations_snapshot();
+    // Untracked bases (stack/brk) may be written up to the next tracked
+    // neighbor; see DisplayThunkImpl::live_room.
     auto room = [&](uint64_t g, size_t want) -> size_t {
-        if (!want) return 0;
-        for (const auto& kv : live) {
-            if (g >= kv.first && g - kv.first < kv.second) {
-                uint64_t r = kv.second - (g - kv.first);
-                return (want <= r) ? want : static_cast<size_t>(r);
-            }
-        }
-        // untracked base (stack/brk): allow up to next tracked neighbor.
-        size_t allow = want;
-        for (const auto& kv : live) {
-            if (kv.first > g) {
-                uint64_t gp = kv.first - g;
-                if (gp < allow) allow = static_cast<size_t>(gp);
-            }
-        }
-        return allow;
+        return mem->allocation_room(g, want, true);
     };
     for (uint32_t i = 0; i < n; i++) {
         // Write back everything EXCEPT the pNext link (offsets 8..16):
@@ -255,16 +241,7 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
             cpu.regs[0], pi);
         if (results_guest && results_host) {
             size_t want = static_cast<size_t>(pi->swapchainCount) * 4u;
-            auto rlive = mem->allocations_snapshot();
-            size_t have = 0;
-            for (const auto& kv : rlive) {
-                if (results_guest >= kv.first &&
-                    results_guest - kv.first < kv.second) {
-                    uint64_t room = kv.second - (results_guest - kv.first);
-                    have = (want <= room) ? want : static_cast<size_t>(room);
-                    break;
-                }
-            }
+            size_t have = mem->allocation_room(results_guest, want, false);
             if (have) {
                 try { mem->write(results_guest, results_host, have); }
                 catch (...) { /* out pointer unmapped — results lost */ }
@@ -717,7 +694,6 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
         read_guest_bytes(mem, cpu.regs[2], rr, count * sizeof(VkMappedMemoryRangeH));
         {
             std::lock_guard<std::mutex> g(impl_->vk_maps_mu);
-            auto flive = mem->allocations_snapshot();
             for (uint32_t i = 0; i < count; i++) {
                 rr[i].pNext = nullptr;
                 auto it = impl_->vk_maps_.find(rr[i].memory);
@@ -731,7 +707,7 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
                 // No `off + sz` here: the sum wraps in u64 and a crafted
                 // range would pass. off < map_size is established above.
                 if (off >= m.map_size || sz > m.map_size - off) continue;
-                if (!impl_->tracked_room(flive, m.bounce + off, static_cast<size_t>(sz)))
+                if (!impl_->tracked_room(m.bounce + off, static_cast<size_t>(sz)))
                     continue;  // stale bounce: never push from reused heap
                 uint8_t* src = mem->guest_to_host_ptr(m.bounce + off);
                 if (src) {
@@ -766,7 +742,6 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
             cpu.regs[0], count, rr);
         {
             std::lock_guard<std::mutex> g(impl_->vk_maps_mu);
-            auto ilive = mem->allocations_snapshot();
             for (uint32_t i = 0; i < count; i++) {
                 auto it = impl_->vk_maps_.find(rr[i].memory);
                 if (it == impl_->vk_maps_.end() || it->second.placed) continue;  // real memory
@@ -778,7 +753,7 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
                 off -= m.map_offset;
                 // Same no-wrap form as the flush arm above.
                 if (off >= m.map_size || sz > m.map_size - off) continue;
-                if (!impl_->tracked_room(ilive, m.bounce + off, static_cast<size_t>(sz)))
+                if (!impl_->tracked_room(m.bounce + off, static_cast<size_t>(sz)))
                     continue;  // stale bounce: never pull into reused heap
                 uint8_t* dst = mem->guest_to_host_ptr(m.bounce + off);
                 if (dst && ret == 0) {

@@ -30,6 +30,10 @@ Speed:
   emulated display, the way a phone shows it at the next screen refresh, instead of going out the moment the game finishes
   it. In Subway Surfers 98% of frames now land within 15 to 18 ms of the one before, up from 85%. A frame reaches the
   screen up to one refresh later than before.
+- Unity games that record Vulkan commands on several threads waste less time in the emulator. A Vulkan or GL call that
+  copied data back to the game used to list every block of memory the game had mapped; now it looks up only the one it
+  needs. While Zenless Zone Zero loaded, that listing took about a fifth of each job thread's time. It hasn't been timed
+  in the game since.
 - Mapping a GL buffer no longer allocates memory each time. Games map their buffers dozens of times a frame, and each map
   waited for the same memory lock as the garbage collector and as other threads reading the app's memory map. A buffer now
   keeps its scratch memory until it's deleted.

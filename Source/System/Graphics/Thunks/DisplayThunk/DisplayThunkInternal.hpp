@@ -175,27 +175,12 @@ struct DisplayThunkImpl {
     // entry. A command-buffer or queue command without a route keeps its
     // core entry, as before these were routed.
     bool vk_version_allows(const std::string& command, uint64_t object, void** host_fn, bool trace);
-    // live bytes available at guest addr inside a tracked allocation.
-    // untracked bases (stack/brk/elf via map_range) are allowed up to the
+    // Live bytes available at guest addr inside a tracked allocation.
+    // Untracked bases (stack/brk/elf via map_range) are allowed up to the
     // next tracked neighbor so a write never sprays into tracked heap.
     // 0 = nothing safe (must not touch).
-    size_t live_room(const std::vector<std::pair<uint64_t,uint64_t>>& live,
-                     uint64_t g, size_t want) {
-        if (!want) return 0;
-        for (const auto& kv : live) {
-            if (g >= kv.first && g - kv.first < kv.second) {
-                uint64_t room = kv.second - (g - kv.first);
-                return (want <= room) ? want : static_cast<size_t>(room);
-            }
-        }
-        size_t allow = want;
-        for (const auto& kv : live) {
-            if (kv.first > g) {
-                uint64_t gap = kv.first - g;
-                if (gap < allow) allow = static_cast<size_t>(gap);
-            }
-        }
-        return allow;
+    size_t live_room(uint64_t g, size_t want) const {
+        return mem ? mem->allocation_room(g, want, true) : 0;
     }
     // Strict variant for mmap_alloc'd bounces: an address that is NOT inside
     // ANY tracked allocation (freed / untracked / reused) is never safe to
@@ -203,36 +188,26 @@ struct DisplayThunkImpl {
     // guest stack/brk structs (pNext writeback), which are never bounces; a
     // stale bounce is always mmap_alloc'd, so "not tracked" means the range
     // was handed back and may now hold a live guest allocation. Mirrors the
-    // gl safe_writeback_all skip-untracked rule (GraphicThunk.cpp).
-    size_t tracked_room(const std::vector<std::pair<uint64_t,uint64_t>>& live,
-                        uint64_t g, size_t want) {
-        if (!want) return 0;
-        for (const auto& kv : live) {
-            if (g >= kv.first && g - kv.first < kv.second) {
-                uint64_t room = kv.second - (g - kv.first);
-                return (want <= room) ? want : static_cast<size_t>(room);
-            }
-        }
-        return 0;
+    // gl safe_writeback_all skip-untracked rule (GraphicThunk/Dispatch.cpp).
+    size_t tracked_room(uint64_t g, size_t want) const {
+        return mem ? mem->allocation_room(g, want, false) : 0;
     }
-    // Placed maps need no synchronization: only bounces make push/pull (and
-    // their allocation snapshot) worth doing.
+    // Placed maps need no synchronization: only bounces make push/pull worth
+    // doing.
     bool has_bounce_maps_locked() const {
         for (const auto& kv : vk_maps_)
             if (!kv.second.placed) return true;
         return false;
     }
     // Publish changed guest bytes to host mappings before submits/presents.
-    // No snapshot without a bounce: the map copy + lock is pure overhead at
-    // ~10M thunk calls/s, and with placed maps the common case has none.
+    // With placed maps the common case has no bounce and returns at once.
     void vk_sync_push_all() {
         std::lock_guard<std::mutex> g(vk_maps_mu);
         if (!has_bounce_maps_locked()) return;
-        auto live = mem->allocations_snapshot();
         for (auto& kv : vk_maps_) {
             VkMapped& m = kv.second;
             if (m.placed || !m.map_size || !m.host_ptr) continue;
-            if (!tracked_room(live, m.bounce, static_cast<size_t>(m.map_size)))
+            if (!tracked_room(m.bounce, static_cast<size_t>(m.map_size)))
                 continue;  // stale bounce: never push from reused heap
             uint8_t* src = mem->guest_to_host_ptr(m.bounce);
             if (src)
@@ -246,11 +221,10 @@ struct DisplayThunkImpl {
     void vk_sync_pull_all() {
         std::lock_guard<std::mutex> g(vk_maps_mu);
         if (!has_bounce_maps_locked()) return;
-        auto live = mem->allocations_snapshot();
         for (auto& kv : vk_maps_) {
             VkMapped& m = kv.second;
             if (m.placed || !m.map_size || !m.host_ptr) continue;
-            if (!tracked_room(live, m.bounce, static_cast<size_t>(m.map_size)))
+            if (!tracked_room(m.bounce, static_cast<size_t>(m.map_size)))
                 continue;  // stale bounce: never pull into reused heap
             uint8_t* dst = mem->guest_to_host_ptr(m.bounce);
             if (dst)

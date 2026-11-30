@@ -329,6 +329,28 @@ public:
         if (it == allocations_.end()) return {false, 0};
         return {true, it->second};
     }
+    // Bytes of [addr, addr + want) a host writeback may touch. Inside a
+    // tracked allocation: `want` clamped to its end. Outside every
+    // allocation: 0, or with `allow_untracked` (guest stack, brk and ELF
+    // data, which map_range installs untracked) `want` clamped to the next
+    // tracked allocation. Allocations are disjoint, so this is one lookup;
+    // thunks call it per writeback, never a full allocations_snapshot().
+    size_t allocation_room(uint64_t addr, size_t want, bool allow_untracked) const {
+        if (!want) return 0;
+        std::shared_lock<std::shared_mutex> g(mu_);
+        auto next = allocations_.upper_bound(addr);
+        if (next != allocations_.begin()) {
+            const auto& prev = *std::prev(next);
+            if (addr - prev.first < prev.second) {
+                const uint64_t room = prev.second - (addr - prev.first);
+                return want <= room ? want : static_cast<size_t>(room);
+            }
+        }
+        if (!allow_untracked) return 0;
+        if (next != allocations_.end() && next->first - addr < want)
+            return static_cast<size_t>(next->first - addr);
+        return want;
+    }
     // ── Atomics ───────────────────────────────────────────────────────
     // Used by LSE atomics (CAS) and futex. Returns true if swapped.
     bool atomic_cas_32(uint64_t addr, uint32_t expected, uint32_t desired);
@@ -342,7 +364,8 @@ public:
     // Number of mapped guest pages.
     size_t page_count() const;
     // Snapshot of currently-tracked allocations (start → page-aligned size),
-    // copied under the lock (/proc/self/maps).
+    // copied under the lock. A full walk of the map: to ask about one
+    // address use allocation_room.
     std::vector<std::pair<uint64_t, uint64_t>> allocations_snapshot() const {
         std::shared_lock<std::shared_mutex> g(mu_);
         std::vector<std::pair<uint64_t, uint64_t>> out;

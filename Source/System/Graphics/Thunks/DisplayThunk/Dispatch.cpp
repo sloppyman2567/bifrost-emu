@@ -1627,10 +1627,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // min(count, staged) elements of the staged array. Publish both to
     // guest memory, clamped to the enclosing live allocation so a stale
     // count can never spray neighbor heap. (VkStage outlives this.)
-    // No snapshot when there are no OUT records (the common case).
     if (vk_n_out_recs > 0) {
-        auto out_live = impl_->mem ? impl_->mem->allocations_snapshot()
-                                   : std::vector<std::pair<uint64_t,uint64_t>>();
         // Field-wise publish of a staged OUT struct: the driver wrote into
         // the host copy (scalars, embedded arrays, chain nodes). Pointer
         // slots are restored to the guest's own values first — the values
@@ -1659,7 +1656,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                     std::memcpy(tmp.data() + f.off, &orig, 8);
                     if (f.elem & thunk::VKM_PNEXT) pn = &f;
                 }
-                size_t have = impl_->live_room(out_live, g, d->size);
+                size_t have = impl_->live_room(g, d->size);
                 if (have) {
                     try { impl_->mem->write(g, tmp.data(), have); }
                     catch (...) { /* unmapped destination */ }
@@ -1679,7 +1676,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             if (rec.staged_count && rec.guest_count_ptr) {
                 uint32_t actual = 0;
                 std::memcpy(&actual, rec.staged_count, 4);
-                if (impl_->live_room(out_live, rec.guest_count_ptr, 4) == 4) {
+                if (impl_->live_room(rec.guest_count_ptr, 4) == 4) {
                     try { impl_->mem->write(rec.guest_count_ptr, &actual, 4); }
                     catch (...) { /* unmapped count pointer */ }
                 }
@@ -1703,7 +1700,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             }
             if (rec.staged && rec.guest_array && rec.staged_elems) {
                 size_t bytes = (size_t)rec.staged_elems * rec.elem_size;
-                size_t have = impl_->live_room(out_live, rec.guest_array, bytes);
+                size_t have = impl_->live_room(rec.guest_array, bytes);
                 if (!have) continue;
                 try { impl_->mem->write(rec.guest_array, rec.staged, have); }
                 catch (...) { /* unmapped array */ }
@@ -1769,18 +1766,17 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // guard the writeback or the exception escapes dispatch into the
     // syscall handler.
     // bounced diff writeback with live-range clamp (mirror of the gl
-    // safe_writeback_all heap-shredder fix in GraphicThunk.cpp): only bytes inside
+    // safe_writeback_all heap-shredder fix in GraphicThunk/Dispatch.cpp): only bytes inside
     // a tracked live allocation go back, clamped to its end. without this
     // a 64k default bounce over a small out object sprays neighbor heap.
-    // Snapshot only when some arg actually bounced (window aliases need
-    // no writeback, so the map copy + lock is pure overhead otherwise).
+    // Only args that actually bounced need it (window aliases need no
+    // writeback).
     if (impl_->mem) {
         bool any_bounced = false;
         for (int i = 0; i < kMaxArgs; i++) {
             if (bounce_wb[i] && bounce_guest[i]) { any_bounced = true; break; }
         }
         if (any_bounced) {
-        auto live = impl_->mem->allocations_snapshot();
         static int dwb_skip_diag = 4, dwb_clamp_diag = 4;
         for (int i = 0; i < kMaxArgs; i++) {
             if (bounce_wb[i] && bounce_guest[i]) {
@@ -1796,7 +1792,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 }
                 if (last <= first) continue;  // host didn't touch it
                 const uint64_t g = bounce_guest[i];
-                size_t room = impl_->live_room(live, g, last);
+                size_t room = impl_->live_room(g, last);
                 if (first >= room) {
                     if (dwb_skip_diag > 0) {
                         --dwb_skip_diag;
