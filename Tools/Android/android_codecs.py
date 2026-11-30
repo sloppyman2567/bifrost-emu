@@ -28,16 +28,24 @@ def fingerprint():
 def install(root, system, work):
     """Called after platform dependency closure, before private APEX insertion."""
     vendor = work / "partitions/vendor.img"
+    # Two decoders are possible. The emulator's host bridge (goldfish codec2
+    # store) and the catalog that advertises it come from the vendor image of
+    # the AOSP SDK image; a LineageOS image has no vendor partition, and its own
+    # swcodec APEX carries the soft decoders instead. Those run as the stock
+    # "software" store, decoded in emulated ARM64 rather than on the host GPU,
+    # so video stays available without any Google-only partition.
+    host_bridge = vendor.is_file()
     dump(system, "/system/lib64/libresourcemanagerservice.so",
          root / "system/lib64/libresourcemanagerservice.so")
     # Resolve the resource manager in the app/system scope before adding the
     # private codec APEX. Its libstagefright_foundation ABI is different.
     graph, _ = android_art.native_dependencies(root, system, limit=1024)
     android_art.unpack_apex(system, "media.swcodec", "capex", work, root)
-    libraries = ["libgoldfish_codec2_store.so", "libcodec2_goldfish_common.so"]
-    libraries += ["libcodec2_goldfish_" + codec + "dec.so" for codec in COMPONENTS]
-    for name in libraries:
-        dump(vendor, "/lib64/" + name, root / "vendor/lib64" / name)
+    if host_bridge:
+        libraries = ["libgoldfish_codec2_store.so", "libcodec2_goldfish_common.so"]
+        libraries += ["libcodec2_goldfish_" + codec + "dec.so" for codec in COMPONENTS]
+        for name in libraries:
+            dump(vendor, "/lib64/" + name, root / "vendor/lib64" / name)
     # Vendor codecs are loaded ONLY in the codec daemon's private namespace;
     # they legitimately consume private libvpx and Codec2 libraries there.
     known = {path.name for path in root.rglob("*.so") if path.is_file()}
@@ -64,45 +72,47 @@ def install(root, system, work):
     subprocess.run(common + ["-shared", "-fPIC", "-Wl,-z,defs", str(source / "media_log.c"),
                    str(root / "system/lib64/liblog.so"), str(bionic / "libc.so"),
                    "-o", str(root / "system/lib64/libbifrost-media-log.so")], check=True)
-    subprocess.run(common + ["-shared", "-fPIC", "-Wl,-z,defs",
-                   str(source / "codec2_store.c"), str(source / "codec2_store.S"),
-                   str(root / "vendor/lib64/libgoldfish_codec2_store.so"),
-                   str(bionic / "libc.so"), str(bionic / "libdl.so"),
-                   "-o", str(root / "system/lib64/libbifrost-codec2-store.so")], check=True)
+    if host_bridge:
+        subprocess.run(common + ["-shared", "-fPIC", "-Wl,-z,defs",
+                       str(source / "codec2_store.c"), str(source / "codec2_store.S"),
+                       str(root / "vendor/lib64/libgoldfish_codec2_store.so"),
+                       str(bionic / "libc.so"), str(bionic / "libdl.so"),
+                       "-o", str(root / "system/lib64/libbifrost-codec2-store.so")], check=True)
     subprocess.run(common + ["-fPIE", "-pie", "-Wl,--dynamic-linker=/system/bin/linker64",
                    "-Wl,--allow-shlib-undefined", str(ROOT / "Tests/Unit/android_bionic_start.S"),
                    str(source / "media_resource.c"),
                    str(root / "system/lib64/libresourcemanagerservice.so"),
                    str(root / "system/lib64/libbinder_ndk.so"), str(bionic / "libc.so"),
                    "-o", str(root / "system/bin/bifrost-media-resource")], check=True)
-    # Keep the image's codec limits, but omit reference-emulator measurements,
-    # OMX entries (no OMX service), and unvalidated adaptive-playback promises.
-    original = work / "goldfish-media-codecs.xml"
-    dump(vendor, "/etc/media_codecs_google_video.xml", original)
-    codecs = ET.Element("MediaCodecs")
-    decoders = ET.SubElement(codecs, "Decoders")
-    for codec in ET.parse(original).iter("MediaCodec"):
-        if codec.get("name") not in COMPONENTS.values():
-            continue
-        for child in list(codec):
-            if child.tag != "Limit" or child.get("name") not in ("size", "alignment", "bitrate"):
-                codec.remove(child)
-        # Native C2 size interfaces accept even dimensions from 2 through 4096.
-        for limit in codec.findall("Limit"):
-            if limit.get("name") == "size":
-                limit.set("min", "2x2")
-        # Auto routing includes CPU fallback. Do not classify this mixed host
-        # component as guaranteed hardware acceleration in MediaCodecInfo.
-        ET.SubElement(codec, "Attribute", name="software-codec")
-        decoders.append(codec)
-    if len(decoders) != 4:
-        raise ValueError("Unexpected pinned host codec catalog")
-    config = root / "vendor/etc/media_codecs.xml"
-    config.parent.mkdir(parents=True, exist_ok=True)
-    ET.indent(codecs)
-    config.write_bytes(ET.tostring(codecs, encoding="utf-8", xml_declaration=True) + b"\n")
+    if host_bridge:
+        # Keep the image's codec limits, but omit reference-emulator measurements,
+        # OMX entries (no OMX service), and unvalidated adaptive-playback promises.
+        original = work / "goldfish-media-codecs.xml"
+        dump(vendor, "/etc/media_codecs_google_video.xml", original)
+        codecs = ET.Element("MediaCodecs")
+        decoders = ET.SubElement(codecs, "Decoders")
+        for codec in ET.parse(original).iter("MediaCodec"):
+            if codec.get("name") not in COMPONENTS.values():
+                continue
+            for child in list(codec):
+                if child.tag != "Limit" or child.get("name") not in ("size", "alignment", "bitrate"):
+                    codec.remove(child)
+            # Native C2 size interfaces accept even dimensions from 2 through 4096.
+            for limit in codec.findall("Limit"):
+                if limit.get("name") == "size":
+                    limit.set("min", "2x2")
+            # Auto routing includes CPU fallback. Do not classify this mixed host
+            # component as guaranteed hardware acceleration in MediaCodecInfo.
+            ET.SubElement(codec, "Attribute", name="software-codec")
+            decoders.append(codec)
+        if len(decoders) != 4:
+            raise ValueError("Unexpected pinned host codec catalog")
+        config = root / "vendor/etc/media_codecs.xml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        ET.indent(codecs)
+        config.write_bytes(ET.tostring(codecs, encoding="utf-8", xml_declaration=True) + b"\n")
     return {"adapter_fingerprint": fingerprint(), "native_dependencies": graph,
-            "components": COMPONENTS, "stock_store": "software"}
+            "components": COMPONENTS if host_bridge else {}, "stock_store": "software"}
 
 
 def linker_section(paths):

@@ -1,4 +1,8 @@
-"""Provision real ARM64 Media NDK libraries from a checksum-pinned AOSP image.
+"""Provision real ARM64 Media NDK libraries from a checksum-pinned LineageOS image.
+
+The base image is LineageOS 22.2 (Android 15) for arm64, which is Apache-2.0
+and redistributable. Google's Android SDK system images are not: their license
+forbids redistribution and limits use to SDK testing, so they are never read.
 
 The SDK/NDK link stubs are never installed. Platform dependencies live in their
 own linker namespace; only libmediandk.so is exposed to the app namespace.
@@ -9,20 +13,25 @@ import json
 from pathlib import Path
 import re
 import shutil
-import struct
 import subprocess
+import tarfile
 import tempfile
 import zipfile
 
-import android_super
 import file_digests
 import download_progress
 
 ROOT = Path(__file__).resolve().parents[2]
-URL = "https://dl.google.com/android/repository/sys-img/android/arm64-v8a-35_r02.zip"
-IMAGE_SIZE = 769099654
-IMAGE_SHA256 = "1e6ae4fca6449c07278a333311f0ef29c5101d1e3e18ba48fbe9bd2dc5006926"
-FILES_SHA256 = "e892e694d4bf7c6654cd2459fadfce8d64488c43413a7b18efab49dc17d907fa"
+SOURCE = "lineage-22.2-20261017-UNOFFICIAL-arm64-gsi"
+URL = f"https://github.com/ods-releases/arm64/releases/download/{SOURCE}/{SOURCE}.img.tar.gz"
+IMAGE_SIZE = 1525788923
+IMAGE_SHA256 = "105da484cd8c7d8d486b279158f9ffa7463de724312e7912ca1242c8a92ec860"
+MAX_SYSTEM_IMAGE = 8 << 30
+# The archive carries no NOTICE of its own; this is the provenance every bundle keeps.
+NOTICE = (f"{SOURCE}\n{URL}\nsha256 {IMAGE_SHA256}\n\n"
+          "LineageOS is distributed under the Apache License, Version 2.0; every file keeps its own copyright "
+          "and license notice.\n".encode())
+FILES_SHA256 = "dc9e4f8271f549a0cebf5ed04916244e90a880df03574f8907d8681951ecd5f5"
 BIONIC = {"libc.so", "libm.so", "libdl.so", "libdl_android.so"}
 LIBRARY = re.compile(r"[A-Za-z0-9_.+@-]+\.so\Z")
 BIONIC_LINKS = {f"system/lib64/{name}":
@@ -94,7 +103,7 @@ def digest(path):
 
 
 def verify_files(files):
-    if not isinstance(files, dict) or len(files) != 156:
+    if not isinstance(files, dict) or len(files) != 160:
         raise ValueError("Invalid Media NDK file set")
     serialized = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     if hashlib.sha256(serialized).hexdigest() != FILES_SHA256:
@@ -117,10 +126,15 @@ def verify(root):
     return metadata
 
 
-def needed(path):
+def arm64_elf(path):
+    """Whether `path` is an ARM64 ELF64 file, the only kind the guest can load here."""
     with path.open("rb") as stream:
         header = stream.read(20)
-    if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\xb7\0":
+    return header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\xb7\0"
+
+
+def needed(path):
+    if not arm64_elf(path):
         raise ValueError(f"Media dependency is not ARM64 ELF64: {path.name}")
     result = subprocess.run(["readelf", "--wide", "--dynamic", str(path)],
                             capture_output=True, text=True, check=True, timeout=30)
@@ -157,58 +171,38 @@ def image_archive(archive):
     if archive is None:
         cache = ROOT / "build/android-media-source"
         cache.mkdir(parents=True, exist_ok=True)
-        archive = cache / "arm64-v8a-35_r02.zip"
+        archive = cache / f"{SOURCE}.img.tar.gz"
         if not archive.exists():
-            # An interrupted download stays in arm64-v8a-35_r02.zip.part and is resumed by the next run.
-            download_progress.fetch(URL, archive, "Android 15 system image", IMAGE_SIZE,
+            # An interrupted download stays in .img.tar.gz.part and is resumed by the next run.
+            download_progress.fetch(URL, archive, "LineageOS 22.2 system image", IMAGE_SIZE,
                                     check=download_progress.sha256_check(IMAGE_SHA256, "Android image"))
     if archive.stat().st_size != IMAGE_SIZE or digest(archive) != IMAGE_SHA256:
-        raise ValueError("Pinned Android image SHA-256 mismatch")
+        raise ValueError("Pinned LineageOS image SHA-256 mismatch")
     return archive
 
 
 def extract_system(archive, temporary):
-    """Extract the fixed system partition from an already verified SDK archive."""
-    # The pinned emulator disk is GPT containing a dynamic super partition.
-    # Read its bounded partition table rather than mounting host filesystems.
-    with zipfile.ZipFile(archive) as package:
-        member = package.getinfo("arm64-v8a/system.img")
-        if member.file_size != 1622147072:
-            raise ValueError("Unexpected Android system disk size")
-        disk = temporary / "disk.img"
-        with package.open(member) as source, disk.open("wb") as output:
-            copy_bytes(source, output, member.file_size)
-        notice = package.getinfo("arm64-v8a/NOTICE.txt")
-        if notice.file_size > 8 * 1024 * 1024:
-            raise ValueError("Oversized Android notice")
-        notice_data = package.read(notice)
-    with disk.open("rb") as source:
-        source.seek(512)
-        header = source.read(512)
-        if header[:8] != b"EFI PART":
-            raise ValueError("Missing Android GPT header")
-        table, count, stride = struct.unpack_from("<QII", header, 72)
-        if count > 128 or stride != 128 or table * 512 + count * stride > disk.stat().st_size:
-            raise ValueError("Invalid Android GPT partition table")
-        source.seek(table * 512)
-        partitions = [source.read(stride) for _ in range(count)]
-        selected = [item for item in partitions
-                    if item[56:128].decode("utf-16le").rstrip("\0") == "super"]
-        if len(selected) != 1:
-            raise ValueError("Missing Android super partition")
-        start, end = struct.unpack_from("<QQ", selected[0], 32)
-        if start > end or (end + 1) * 512 > disk.stat().st_size:
-            raise ValueError("Invalid Android super partition bounds")
-        source.seek(start * 512)
-        image = temporary / "super.img"
-        with image.open("wb") as output:
-            copy_bytes(source, output, (end - start + 1) * 512)
-    disk.unlink()
-    partitions = temporary / "partitions"
-    partitions.mkdir()
-    android_super.unpack(image, partitions, ["system"])
-    system = partitions / "system.img"
-    return system, notice_data
+    """Extract the system filesystem from an already verified LineageOS image archive.
+
+    The pinned LineageOS GSI is one raw ext4 image holding the whole Android root,
+    with product, system_ext and vendor as directories or links inside it, so the
+    partitions the framework installs are read from this same image.
+    """
+    disk = temporary / "system.img"
+    with tarfile.open(archive, "r:gz") as package:
+        try:
+            member = package.getmember("system.img")
+        except KeyError:
+            raise ValueError("The Android image has no system.img") from None
+        if not member.isfile() or member.size > MAX_SYSTEM_IMAGE:
+            raise ValueError("Unexpected Android system image member")
+        with package.extractfile(member) as source, disk.open("wb") as output:
+            copy_bytes(source, output, member.size)
+    with disk.open("rb") as image:
+        image.seek(1080)  # ext4 superblock magic, s_magic at offset 56 of the block at 1024
+        if image.read(2) != b"\x53\xef":
+            raise ValueError("The Android system image is not ext4")
+    return disk, NOTICE
 
 
 def install(destination, archive=None):

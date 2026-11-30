@@ -75,7 +75,7 @@ Asgard remembers which `bifrost-emu` build it was installed for and prints one w
 Update both to clear it. The warning never blocks anything, and `BIFROST_NO_PAIRING_WARNING=1` silences it.
 
 When an update makes the Android framework or runtime image unusable, the install deletes and rebuilds it by itself
-(`--replace-obsolete`; it downloads the Android image again, 734 MiB). It only ever does that to a tree whose own manifest says
+(`--replace-obsolete`; it downloads the Android image again, 1.42 GiB). It only ever does that to a tree whose own manifest says
 it cannot be used.
 
 `make android-provision` runs these steps, which can also be run by hand (each keeps what is already current):
@@ -589,8 +589,9 @@ says which app asked, and the dialog's hint names it.
 ## Optional real Media NDK bundle
 
 The Media NDK can run as guest ARM64 code through Bionic. Provision the actual
-Android 15/API-35 implementation from the official AOSP emulator system image;
-the NDK's `.so` link stubs are not runtime libraries:
+Android 15 implementation from the pinned LineageOS 22.2 arm64 image (LineageOS
+is Apache-2.0; the Android SDK system images are not redistributable); the NDK's
+`.so` link stubs are not runtime libraries:
 
 ```bash
 python3 Tools/Android/android_media.py
@@ -598,15 +599,16 @@ python3 Scripts/Android/android_package.py --state-root android-state/real-media
     install /path/to/package.apkm --media-root build/android-media
 ```
 
-Provisioning requires `debugfs` and `readelf`; it unpacks the dynamic
-partitions itself (`Tools/Android/android_super.py`), so AOSP's `lpunpack`, which
-Ubuntu does not package, is not needed. The first download is approximately 734 MiB; extraction needs several
-GiB of temporary disk space. It reads GPT/dynamic partitions and APEX payloads
-without mounting filesystems. The image and complete extracted file set are
-SHA-256 pinned. The source image cache and existing bundles are verified before
-reuse; a modified bundle is rejected. Upstream notices are retained.
+Provisioning requires `debugfs` and `readelf`; it unpacks the image's APEX
+payloads itself, so no `lpunpack`, which Ubuntu does not package, is needed. The
+download is about 1.42 GiB and the system image inside it 3.1 GiB; extraction
+needs several GiB of temporary disk space. It reads an ext4 system image and
+APEX payloads without mounting filesystems. The image and complete extracted
+file set are SHA-256 pinned. The source image cache and existing bundles are
+verified before reuse; a modified bundle is rejected, and the bundle records the
+image's provenance in place of the notice the GSI does not carry.
 
-The bundle contains the genuine `libmediandk.so`, its 154-library `DT_NEEDED`
+The bundle contains the genuine `libmediandk.so`, its 158-library `DT_NEEDED`
 dependency closure (including itself), and ICU data. These libraries load in
 an isolated Bionic `media` namespace under `/system/lib64/media`, sharing only
 the existing Bionic C/math/dynamic-link libraries. The app namespace can access

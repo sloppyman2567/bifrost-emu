@@ -932,17 +932,22 @@ seen once on 2026-11-04 (1 of 34 sessions, the first after this change) and not 
 
 ### Host media decoding (2026-10-14)
 
-Apps use Android's real MediaCodec/Codec2 stack. Compressed packets are
-decoded on the host; there are no Java or JNI codec substitutes.
-`media.player` comes from the image's real `mediaserver` (see below); `media.extractor` is the image's real daemon.
+Apps use Android's real MediaCodec/Codec2 stack; there are no Java or JNI
+codec substitutes. The LineageOS base image has no vendor partition, so
+compressed packets decode with its own `c2.android.*` soft decoders on the
+emulated CPU instead of the host: video stays available, and is slower.
+`media.extractor` is the image's real daemon; `media.player` would need
+`/system/bin/mediaserver`, which this image does not ship (see below).
 
 - **Provisioning.** Framework schema 8 (`Tools/Android/android_codecs.py`)
-  extracts the SDK image's real media.swcodec APEX, Goldfish Codec2 vendor
-  modules, ResourceManagerService and their native closures. The codec
-  daemon has its own linker section; the app namespace excludes those
-  private libraries. `Guest/Android/Launchers/codec2_store.{c,S}` registers
-  the genuine Goldfish store as `IComponentStore/default`; the stock
-  software store stays `/software`.
+  extracts the image's real media.swcodec APEX, ResourceManagerService and
+  their native closures. The codec daemon has its own linker section; the app
+  namespace excludes those private libraries. An image with a vendor
+  partition also contributes the Goldfish Codec2 modules, the
+  `codec2_store.{c,S}` registration of `IComponentStore/default` and the
+  filtered `media_codecs.xml`; the LineageOS image has no vendor partition, so
+  only the stock software store runs, serving the image's `c2.android.*`
+  decoders, and no catalog is written.
 - **Realm ownership.** The Binder broker owns the services
   (`Source/System/Android/Media/CodecServices.cpp`), independently of any
   app: `media.resource_manager` as UID 1013, `media.extractor` as UID 1040 and
@@ -1439,8 +1444,9 @@ LevelPlay SDK hit WebView's explicit privileged-process rejection, and ContextIm
 selected system-process warnings. The app ID range and WebView check were verified
 against Android 15 [Process](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/os/Process.java)
 and [WebViewFactory](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/webkit/WebViewFactory.java).
-This fixes the process identity. Schema 6 adds the same-image WebView provider;
-its current execution limits are described below.
+This fixes the process identity. Schema 6 adds the same-image WebView provider,
+which only an image that ships one supplies: the LineageOS image has no WebView,
+so `WebViewFactory` has no provider to load there.
 
 ART also enforces read-only dynamic DEX for ordinary app UIDs. The managed
 runtime and framework harness copy their launcher/probe DEX with mode 0444;
@@ -3140,13 +3146,17 @@ service completeness, APK compatibility or booting a full Android system.
 
 The managed-runtime experiment uses a separate root from the small Bionic
 bootstrap and the Media NDK namespace. It extracts ARM64 ART, Bionic, libcore,
-ICU, Conscrypt, timezone data and native dependencies from the official
-[API-35 ARM64 SDK image, revision 2](https://dl.google.com/android/repository/sys-img/android/arm64-v8a-35_r02.zip).
-Its build identity is `AE3A.240806.019/12368160`, with image SHA-256
-`1e6ae4fca6449c07278a333311f0ef29c5101d1e3e18ba48fbe9bd2dc5006926`.
-The provisioner verifies the archive and all 529 extracted file hashes,
+ICU, Conscrypt, timezone data and native dependencies from the
+[LineageOS 22.2 arm64 GSI](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261017-UNOFFICIAL-arm64-gsi)
+(Android 15, `ro.lineage.version=22.2-20261017-UNOFFICIAL-gsi_arm64`), whose
+archive SHA-256 is
+`105da484cd8c7d8d486b279158f9ffa7463de724312e7912ca1242c8a92ec860`.
+LineageOS is Apache-2.0 and can be downloaded and unpacked; Google's Android
+SDK system images cannot, their license limits use to SDK testing and forbids
+redistribution.
+The provisioner verifies the archive and all 614 extracted file hashes,
 symlink targets and executable flags, plus three derived Bionic compatibility
-links (532 inventory entries). Besides the DT_NEEDED closure it extracts
+links (617 inventory entries). Besides the DT_NEEDED closure it extracts
 the image's `public.libraries.txt` preloads (libnativeloader opens them at VM
 startup) and their dependencies. It keeps the upstream notices and records the
 dependency graph and preload list in `bifrost-art.json` (schema 2; older
@@ -3163,8 +3173,9 @@ python3 Scripts/Android/test_android_jni.py --mode qemu   # qemu-aarch64 referen
 ```
 
 Requirements: Python 3.11+, `debugfs`, `readelf`, Clang/LLD and a
-JDK 17+. The image download is approximately 734 MiB; extraction needs several GiB
-of scratch disk space. An existing verified Media NDK source archive is reused.
+JDK 17+. The image download is about 1.42 GiB and its system image is 3.1 GiB
+unpacked; extraction needs several GiB of scratch disk space. An existing
+verified source archive is reused.
 The DEX compiler is checksum-pinned D8 from AOSP `android-15.0.0_r1`.
 Generated runtime files and fixtures stay under ignored `build/` directories.
 
