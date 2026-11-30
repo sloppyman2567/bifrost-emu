@@ -242,7 +242,10 @@ processes, under its own UIDs:
   or held read/write/path permission; no URI grants). `canRunHere` (same uid,
   multiprocess or same process) returns a local holder; anything else starts
   the provider's process and waits up to `CONTENT_PROVIDER_READY_TIMEOUT_MILLIS`
-  for publication, returning null when the host dies or the wait times out.
+  for publication, returning null when the host dies or the wait times out. The
+  session links to a child's death at its first call (`BOOTSTRAP`), as
+  `attachApplication` does, so a host that dies while installing its providers
+  ends the wait at once instead of after 20 s.
   One connection per provider carries this client's stable/unstable counts
   (`refContentProvider`, `removeContentProvider`, `unstableProviderDied`).
   A child process whose providers have clients stays running until the session exits.
@@ -2425,6 +2428,8 @@ stage that turns unhandled joystick motion into d-pad keys. Its finished signal 
 gamepad fallbacks are decided on it. As in `InputDispatcher`, a key waits until the window has finished every earlier
 event (one may move focus), and a fallback, already targeted at the window, is sent at once ahead of what waits.
 Motion samples sent back to back are batched into one event with history by the window's receiver, as on Android.
+When the window's thread falls behind and its channel fills, events wait in `Channel`'s outbound queue, as in
+`InputDispatcher`, and publishing resumes on the next finished signal; nothing is dropped for a busy window.
 A window removed with events in flight drops them.
 
 The stages now also set touch mode: a key leaves it and a touch enters it (`ViewRootImpl.ensureTouchMode`), through
