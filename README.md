@@ -10,7 +10,7 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
 [![Version: 2.0.0-rc.2](https://img.shields.io/badge/version-2.0.0--rc.2-green.svg)](Docs/CHANGELOG.md)
-[![Android games: 16 of 19 playable](https://img.shields.io/badge/Android%20games-16%20of%2019%20playable-brightgreen.svg)](Docs/COMPATIBILITY.md)
+[![Android games: 15 of 19 playable](https://img.shields.io/badge/Android%20games-15%20of%2019%20playable-brightgreen.svg)](Docs/COMPATIBILITY.md)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
 <img src="Docs/Images/SpongeBob-2026-11-29/gameplay-loop.webp" alt="SpongeBob: Krusty Cook-Off played on an ultrawide monitor at 60 FPS (Android)" width="100%">
@@ -58,9 +58,9 @@ Updating, removing, Debian packages and immutable systems such as Bazzite are in
 
 ## Does my game run?
 
-16 of the 19 Android games tried so far are playable on bifrost-emu, according to the people who played them: SpongeBob Krusty
-Cook-Off, Azur Lane, Arknights, Umamusume (Global), Subway Surfers, Goat Simulator and more. Zenless Zone Zero runs but can crash,
-and Roblox and TrickCal don't work yet. On the Linux side, 4 of 5 games are playable, including Neverball and Doom 3. The full list,
+15 of the 19 Android games tried so far are playable on bifrost-emu, according to the people who played them: SpongeBob Krusty
+Cook-Off, Azur Lane, Arknights, Umamusume (Global), Subway Surfers, Goat Simulator and more. Zenless Zone Zero and Solar Smash run but can
+crash, and Roblox and TrickCal don't work yet. On the Linux side, 4 of 5 games are playable, including Neverball and Doom 3. The full list,
 with versions, frame rates and known problems, is [What has been run](Docs/COMPATIBILITY.md).
 
 ## Good to know

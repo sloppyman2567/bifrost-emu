@@ -64,9 +64,9 @@ Speed:
 
 Windows and games:
 
-- Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) and Solar Smash (2.7.5)
-  are playable at about 30 and 60 FPS; Solar Smash's frame times are erratic, and maximising it while pressing Play can freeze it.
-  Goat Simulator Free is playable too, and Zenless Zone Zero is now marked flaky because a session can crash. 16 of 19 Android games
+- Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) is
+  playable at about 30 FPS. Goat Simulator Free is playable too. Zenless Zone Zero and Solar Smash (2.7.5) are marked flaky:
+  both have been played, but a session can crash, and Solar Smash sometimes crashes in its first minute. 15 of 19 Android games
   and 4 of 5 Linux games are playable ([list](COMPATIBILITY.md)).
 - Android games can run faster than 60 FPS. The app's screen now refreshes as fast as the monitor its window opens on, up to
   240 Hz, so a game that keeps up runs at 165 FPS on a 165 Hz monitor. If the monitor's rate can't be read, it stays at 60.

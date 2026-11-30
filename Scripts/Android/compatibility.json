@@ -210,10 +210,11 @@
     "com.paradyme.solarsmash": {
       "name": "Solar Smash",
       "tested_version": "2.7.5",
-      "status": "playable",
-      "checked": "2026-11-27",
-      "evidence": "The maintainer reports gameplay at about 60 FPS, with erratic frame times (issue #9).",
+      "status": "flaky",
+      "checked": "2026-11-29",
+      "evidence": "On 2026-11-29 three sessions crashed 30 to 75 s after start with a guest fault in ART's stack walk (ArtMethod::PrettyMethod called from StackVisitor::WalkStack on a zeroed ArtMethod), one quit by itself after 46 s, and four others ran 4 to 10 minutes. Earlier the maintainer reported gameplay at about 60 FPS, with erratic frame times (issue #9).",
       "notes": [
+        "The crash's cause is not found yet; it appears only on 2.0.0-rc.2 builds and at varying times.",
         "Maximising the window while pressing Play in the menu can freeze it indefinitely (maintainer-reported)."
       ]
     },

@@ -1,7 +1,7 @@
 # What has been run
 
-**19 Android games recorded (2026-11-29): 16 playable** on bifrost-emu. Zenless Zone Zero is **flaky** (it has been
-played, but a session can crash) and **2 are blocked** (Roblox, TrickCal). Of the Linux games, **4 of 5 are playable**;
+**19 Android games recorded (2026-11-29): 15 playable** on bifrost-emu. Zenless Zone Zero and Solar Smash are **flaky**
+(they have been played, but a session can crash) and **2 are blocked** (Roblox, TrickCal). Of the Linux games, **4 of 5 are playable**;
 Teeworlds only reaches its menu. Umamusume counts once, through its Global client; its JP client is blocked. Apps such
 as YouTube and Firefox are not counted.
 
@@ -34,7 +34,7 @@ The frame rates are single readings from the stats overlay.
 | [Oddmar](Apps/oddmar.md) | Android, Unity/IL2CPP | User-confirmed gameplay (2026-11-08, first level) and very stable (2026-11-25): a level played on the boar captured at 164 FPS. |
 | Family Island 2026370.1.94765 | Android, Defold | User-reported stable play on 2.0.0-beta.2 (2026-11-14): home island, the Torch Island map and the Beaver Grove screen captured at about 27 to 47 FPS on the overlay while other programs loaded the machine; one session, no longer run recorded. User-reported stable again on 2026-11-25, but the one capture shows the game asking to be updated (at 888 FPS, uncapped), so island play on that day is not recorded. A resize after the first frame leaves the screen laid out for the old size until the next scene, so it keeps the shape it opened at by default. |
 | Epic Battle Simulator 1.9.40 | Android | User-reported playable at about 30 FPS during gameplay (2026-11-27). |
-| Solar Smash 2.7.5 | Android | User-reported playable at about 60 FPS (2026-11-27), with erratic frame times. Maximising the window while pressing Play in the menu can freeze it indefinitely. |
+| Solar Smash 2.7.5 | Android | Flaky: on 2026-11-29 three sessions crashed 30 to 75 seconds after starting, while its ad SDKs were starting up (a fault inside Android's runtime while it walked a thread's stack; the cause isn't found yet), one quit by itself after 46 seconds, and four others ran 4 to 10 minutes. Earlier: user-reported playable at about 60 FPS (2026-11-27), with erratic frame times. Maximising the window while pressing Play in the menu can freeze it indefinitely. |
 | Goat Simulator Free 2.21.2 | Android, Unreal Engine 4, OpenGL ES | User-confirmed play on 2.0.0-rc.2 (2026-11-29): the picture fills the window and touch works. Before the SurfaceView buffer fixes it drew in the bottom-left corner. |
 | Uptodown | Android | Draws its home list, then asks for all-files access, which Bifrost cannot grant. |
 | Roblox, TrickCal | Android | Blocked: Roblox logs in and joins a game, then the server disconnects it after about 170 seconds with error 304 ("missing or corrupted files", 2026-10-19). The cause isn't known. It probably isn't Google attestation, which Roblox doesn't use by default: the games the maintainer tried work fine in Sober, which also runs the Android build of Roblox, on the same CPU type, and provides what it asks for itself. TrickCal's own anti-cheat stops it. |
