@@ -250,6 +250,34 @@ class UnsupportedAbiTests(unittest.TestCase):
             self.assertIn("this app is x86 only", result.stderr)
 
 
+class CodecLinkerTests(unittest.TestCase):
+    """The codec daemon's linker section: one copy of each library where Android has one."""
+    def test_the_apex_takes_only_its_required_libraries_and_the_system_takes_bionic_back(self):
+        import android_codecs
+        bionic = "/apex/com.android.runtime/lib64/bionic"
+        section = android_codecs.linker_section([bionic, "/apex/com.android.media.swcodec/lib64"],
+                                                ["/apex/com.android.media/lib64", "/system/lib64"],
+                                                ["libmediandk.so", "liblog.so"], ["libc.so", "libdl.so"])
+        lines = dict(line.split(" = ", 1) for line in section.splitlines() if " = " in line)
+        # A namespace searches its own paths before its links: a platform library found in the APEX's paths binds to
+        # the APEX's private libraries, and a second libdl in the system namespace holds no CFI shadow.
+        self.assertNotIn("/system/lib64", lines["namespace.default.search.paths"].split(":"))
+        self.assertNotIn(bionic, lines["namespace.system.search.paths"].split(":"))
+        self.assertEqual(lines["namespace.default.link.system.shared_libs"], "libmediandk.so:liblog.so")
+        self.assertEqual(lines["namespace.system.link.default.shared_libs"], "libc.so:libdl.so")
+
+    def test_required_libraries_come_from_field_8_without_namespace_entries(self):
+        import android_codecs
+        def text(field, value):
+            return bytes([field << 3 | 2, len(value)]) + value
+        manifest = Path(tempfile.mkdtemp()) / "apex_manifest.pb"
+        self.addCleanup(shutil.rmtree, manifest.parent)
+        manifest.write_bytes(text(1, b"com.android.media.swcodec") + bytes([2 << 3, 0x96, 0x01]) +
+                             text(7, b"libapexcodecs.so") + text(8, b":sphal") + text(8, b"libmediandk.so") +
+                             text(8, b"liblog.so"))
+        self.assertEqual(android_codecs.required_native_libraries(manifest), ["libmediandk.so", "liblog.so"])
+
+
 class MediaRootTests(unittest.TestCase):
     """The realm's 750 MB service root: on disk, not in /tmp, and removed once its broker is gone."""
     def setUp(self):

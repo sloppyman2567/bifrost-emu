@@ -559,9 +559,12 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         paths += [f"/apex/{name}/lib64" for name in apexes
                   if (root / "apex" / name / "lib64").is_dir()]
         paths += ["/system/lib64", "/vendor/lib64/hw"]
-        service_paths = [paths[0], "/apex/com.android.media.swcodec/lib64", *paths[1:], "/vendor/lib64"]
+        codec_paths = [paths[0], "/apex/com.android.media.swcodec/lib64", "/vendor/lib64/hw", "/vendor/lib64"]
+        codec_links = android_codecs.required_native_libraries(root / "apex/com.android.media.swcodec/apex_manifest.pb")
+        bionic = sorted(path.name for path in (root / paths[0].lstrip("/")).glob("*.so"))
         config.write_text("dir.codec2 = /apex/com.android.media.swcodec/bin\n" +
-                          framework_linker_configuration(apexes, paths) + android_codecs.linker_section(service_paths))
+                          framework_linker_configuration(apexes, paths) +
+                          android_codecs.linker_section(codec_paths, paths[1:], codec_links, bionic))
         files = android_art.inventory(root)
         metadata = {"schema_version": SCHEMA,
                     "purpose": "Android framework on guest ART; system services and Activity display not implemented",

@@ -923,7 +923,8 @@ the whole path through `ContentResolver`, and `test_android_framework.py` checks
 ### MediaPlayer and SoundPool (2026-11-04)
 
 The broker runs the image's real `/system/bin/mediaserver` as UID 1013 in the slot that ran `bifrost-media-resource`
-(`CodecServices`), so it provides `media.player` as well as `media.resource_manager`. `MediaMetadataRetriever` and
+(`CodecServices`), so it provides `media.player` as well as `media.resource_manager`. An image without `mediaserver` (the
+LineageOS GSI) runs `bifrost-media-resource` in that slot, which provides `media.resource_manager` only. `MediaMetadataRetriever` and
 `MediaPlayer` reach the real `MediaPlayerService`, NuPlayer and the Codec2 stack. Its binary and four libraries are pinned in
 `MEDIA_EXTRACTOR` (`android_framework.py`) and added in place, as is `libsoundpool.so`, which `android.media.SoundPool` loads by
 name. Checked: FNAF Mobile Port (libGDX, Catrobat) runs with picture and sound, by eye. `make test-android-goldfish-media` and
@@ -941,8 +942,13 @@ emulated CPU instead of the host: video stays available, and is slower.
 
 - **Provisioning.** Framework schema 8 (`Tools/Android/android_codecs.py`)
   extracts the image's real media.swcodec APEX, ResourceManagerService and
-  their native closures. The codec daemon has its own linker section; the app
-  namespace excludes those private libraries. An image with a vendor
+  their native closures. The codec daemon has its own linker section, laid out
+  as linkerconfig lays out an APEX: the APEX in the default namespace, taking
+  only its manifest's `requireNativeLibs` from a `system` namespace, which in
+  turn takes bionic back from the default one. Each library then loads once:
+  in one flat namespace `libmediandk`'s `libmedia` bound to the APEX's private
+  `libstagefright_foundation`, and a second `libdl` would hold no CFI shadow.
+  The app namespace excludes those private libraries. An image with a vendor
   partition also contributes the Goldfish Codec2 modules, the
   `codec2_store.{c,S}` registration of `IComponentStore/default` and the
   filtered `media_codecs.xml`; the LineageOS image has no vendor partition, so

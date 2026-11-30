@@ -82,7 +82,7 @@ def decoder_mask(emu, broker=None):
 def configure_media(root, mask):
     """Select verified components before the managed runtime is inventoried. A framework without the host codec
     catalog (android_codecs writes it only with a host bridge; the LineageOS image has none and decodes with its own
-    software store) has no host component to select, so every host decoder is off."""
+    software store) has no host component to select, so every host decoder is off. Returns the mask in effect."""
     names = ('vp8', 'vp9', 'h264', 'hevc')
     config = root / 'vendor/etc/media_codecs.xml'
     if config.is_file():
@@ -109,6 +109,7 @@ def configure_media(root, mask):
     retained = [line for line in properties.read_text().splitlines()
                 if line.split('=', 1)[0] not in keys] if properties.exists() else []
     properties.write_text('\n'.join(retained) + '\n' + generated)
+    return mask
 
 
 def media_root(path):
@@ -176,7 +177,8 @@ def ensure_media(path, emu, framework, art, adapters, mask):
                 target = fresh / 'vendor/lib64/hw/mapper.bifrost.so'
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(mapper, target)
-                configure_media(fresh, mask)
+                # The broker starts the host store only for a nonzero mask.
+                mask = configure_media(fresh, mask)
                 (fresh / '.asgard-media-root').write_text(str(path))
                 fresh.rename(root)
             control(path, operation=8, body=struct.pack('<I', mask) + str(root).encode())

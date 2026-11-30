@@ -115,7 +115,55 @@ def install(root, system, work):
             "components": COMPONENTS if host_bridge else {}, "stock_store": "software"}
 
 
-def linker_section(paths):
-    return ("\n[codec2]\nnamespace.default.isolated = true\n"
-            "namespace.default.visible = true\nnamespace.default.search.paths = "
-            + ":".join(paths) + "\nnamespace.default.permitted.paths = /apex:/system:/vendor\n")
+def required_native_libraries(manifest):
+    """requireNativeLibs (field 8 of system/apex/proto/apex_manifest.proto) of an APEX's apex_manifest.pb: the
+    platform libraries the APEX links against. Entries naming a namespace (":sphal") are left out."""
+    data, offset, names = manifest.read_bytes(), 0, []
+
+    def varint():
+        nonlocal offset
+        value = shift = 0
+        while True:
+            byte = data[offset]
+            offset += 1
+            value |= (byte & 0x7f) << shift
+            shift += 7
+            if byte < 0x80:
+                return value
+    while offset < len(data):
+        key = varint()
+        field, wire = key >> 3, key & 7
+        if wire == 0:
+            varint()
+        elif wire == 2:
+            length = varint()
+            value, offset = data[offset:offset + length], offset + length
+            if field == 8 and not value.startswith(b":"):
+                names.append(value.decode())
+        elif wire in (1, 5):
+            offset += 8 if wire == 1 else 4
+        else:
+            raise ValueError("Unsupported APEX manifest encoding")
+    if not names or not all(LIBRARY.fullmatch(name) for name in names):
+        raise ValueError("Unexpected codec APEX requirements")
+    return names
+
+
+def linker_section(apex_paths, system_paths, shared_libraries, bionic_libraries):
+    """The codec daemon's namespaces, as linkerconfig gives an APEX on a device: the codec APEX alone, taking only its
+    requireNativeLibs from a system namespace. The linker searches a namespace's own paths before its links, so
+    /system/lib64 stays out of the APEX's: in one flat namespace a platform library (libmediandk's libmedia) bound to
+    the APEX's private libstagefright_foundation, which lacks the platform ABI. For the same reason the bionic
+    directory stays out of the system namespace, which links back for bionic instead: a second libdl would hold no
+    CFI shadow (the linker hands it to the first), and a CFI-checked platform library (libstagefright) faults."""
+    return ("\n[codec2]\nadditional.namespaces = system\n"
+            "namespace.default.isolated = true\n"
+            "namespace.default.visible = true\nnamespace.default.search.paths = " + ":".join(apex_paths) + "\n"
+            "namespace.default.permitted.paths = /apex:/system:/vendor\n"
+            "namespace.default.links = system\n"
+            "namespace.default.link.system.shared_libs = " + ":".join(shared_libraries) + "\n"
+            "namespace.system.isolated = true\n"
+            "namespace.system.search.paths = " + ":".join(system_paths) + "\n"
+            "namespace.system.permitted.paths = /apex:/system:/vendor\n"
+            "namespace.system.links = default\n"
+            "namespace.system.link.default.shared_libs = " + ":".join(bionic_libraries) + "\n")
