@@ -24,7 +24,7 @@ import android_codecs
 # boot_classpaths): the primary boot.oat records its jars in the
 # "bootclasspath" key; the mainline extension lists its dex locations.
 JAR_PATH = re.compile(rb"/(?:apex/com\.android\.[a-z0-9.]+/javalib|system/framework)/[A-Za-z0-9._-]+\.jar")
-SCHEMA = 8
+SCHEMA = 9
 SHELL_SHA256 = "9097be15bda9ae9f0624d23b985833018dee6c5c3d3e1f603247bbbec06bac4b"
 
 
@@ -501,6 +501,10 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         # Resources.getSystem() and the software text renderer require these
         # image assets even before an Activity asks for its first window.
         dump(system, "/system/framework/framework-res.apk", root / "system/framework/framework-res.apk")
+        # LineageOS's AssetManager adds its platform resources to every system AssetManager
+        # (createSystemAssetsInZygoteLocked); without them no process gets Resources.getSystem().
+        dump(system, "/system/framework/org.lineageos.platform-res.apk",
+             root / "system/framework/org.lineageos.platform-res.apk")
         for name in ("fonts.xml", "font_fallback.xml"):
             dump(system, "/system/etc/" + name, root / "system/etc" / name)
         subprocess.run(["debugfs", "-R", "rdump /system/fonts .", str(system.resolve())],

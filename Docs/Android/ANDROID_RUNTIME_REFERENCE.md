@@ -942,7 +942,7 @@ emulated CPU instead of the host: video stays available, and is slower.
 `media.extractor` is the image's real daemon; `media.player` would need
 `/system/bin/mediaserver`, which this image does not ship (see below).
 
-- **Provisioning.** Framework schema 8 (`Tools/Android/android_codecs.py`)
+- **Provisioning.** Framework schema 9 (`Tools/Android/android_codecs.py`)
   extracts the image's real media.swcodec APEX, ResourceManagerService and
   their native closures. The codec daemon has its own linker section, laid out
   as linkerconfig lays out an APEX: the APEX in the default namespace, taking
@@ -2223,7 +2223,8 @@ before the app starts: up to 240 Hz, a faster monitor at its largest whole divis
 and 60 Hz when the rate is unknown, below 30 Hz, before a window opens, or with another window backend. The app's
 Frame rate setting (`BIFROST_ANDROID_REFRESH`, `Window/DisplayRefresh.hpp`) can fix it at 60 Hz instead. It sends initial hotplug,
 coalesced one-shot vsync, and periodic vsync at the requested divisor; rate zero
-disables periodic delivery. Events use Android 15's 216-byte layout with one
+disables periodic delivery. Events use the pinned image's 224-byte layout (LineageOS 22.2 adds
+`numberQueuedBuffers` to `VsyncEventData`; Android 15 r1's was 216 bytes, and libgui aborts on a short event) with one
 valid frame timeline, a presentation timestamp, and a deadline two milliseconds
 earlier. These are virtual-display estimates, not host-compositor timing.
 Backpressure never blocks the clock. Closed peers and collected connections

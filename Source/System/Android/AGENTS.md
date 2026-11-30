@@ -14,6 +14,12 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Loopers are per guest thread, keyed by CPU tid. Choreographer callbacks run
   through the owner's poll and monotonic frame ticks. Managed Java/native
   consumers must share the image's actual Looper where required.
+- The pinned image defines the wire formats. Stand-ins that answer by transaction number (`IAudioFlingerService`,
+  `android.gui.ISurfaceComposer`, `IAudioPolicyService`, `IDisplayEventConnection`, `IAudioTrack`, the registry's
+  `IServiceManager` in `Services.cpp`) and the byte layouts the host or a stand-in writes (`DisplayEventReceiver::Event`)
+  follow LineageOS 22.2, not Android 15 r1. Where the image ships a Java stub, resolve codes from it by name, as
+  `AudioService.code` does; otherwise read each method's code from the image's C++ proxy (`Bp*` in its `.so`, the
+  constant passed to `transact`) when the image pin changes, and check layouts against the image's `static_assert`s.
 - Device identity: `load_android_properties` sets `ro.product.{brand,manufacturer,model,device,name}` and every
   partition's copy to Bifrost's own (Bifrost, Bifrost Emulator, bifrost), over the image, because nothing here runs
   init's derivation of the plain keys. Keep it the same as `Scripts/Setup/setup-rootfs.sh`. Never report a real

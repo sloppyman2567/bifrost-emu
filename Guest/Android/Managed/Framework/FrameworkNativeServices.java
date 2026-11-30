@@ -29,7 +29,8 @@ final class FrameworkNativeServices {
     // This profile has no Android HAL ports/patches; host audio is a separate backend.
     static final class AudioPolicy extends Binder {
         static final String DESCRIPTOR = "android.media.IAudioPolicyService";
-        // Transaction ids from Android 15 IAudioPolicyService.aidl.
+        // Transaction ids of IAudioPolicyService.aidl: the pinned LineageOS 22.2 image numbers these as
+        // Android 15 r1 did (checked against BpAudioPolicyService in audiopolicy-aidl-cpp.so).
         private static final int GET_DEVICE_CONNECTION_STATE = 3, GET_OUTPUT = 8, PRODUCT_STRATEGIES = 80,
                 VOLUME_GROUPS = 82;
         private final List<IBinder> clients = new ArrayList<>();
@@ -145,15 +146,17 @@ final class FrameworkNativeServices {
         }
     }
 
-    // Android 15 IAudioFlingerService: the queries used by this profile and createTrack for
+    // IAudioFlingerService of the pinned image: the queries used by this profile and createTrack for
     // linear PCM streaming tracks. Playback goes through the managed AAudio adapter and
     // Bifrost's host Audio engine (FrameworkAudioTracks).
     static final class AudioFlinger extends Binder {
         static final String DESCRIPTOR = "android.media.IAudioFlingerService";
-        private static final int SAMPLE_RATE = 3, FRAME_COUNT = 5, LATENCY = 6;
-        // Transaction codes are the method order in IAudioFlingerService.aidl.
-        private static final int NEW_AUDIO_UNIQUE_ID = 35, ACQUIRE_AUDIO_SESSION_ID = 36, RELEASE_AUDIO_SESSION_ID = 37,
-                QUERY_NUMBER_EFFECTS = 38;
+        // Transaction codes are the method order in the image's IAudioFlingerService.aidl, which
+        // has no Java stub to look them up in: LineageOS 22.2's, read from BpAudioFlingerService in
+        // audioflinger-aidl-cpp.so (Android 15 r1 numbered registerClient and later one higher).
+        private static final int SAMPLE_RATE = 3, FRAME_COUNT = 5, LATENCY = 6, REGISTER_CLIENT = 22,
+                NEW_AUDIO_UNIQUE_ID = 34, ACQUIRE_AUDIO_SESSION_ID = 35, RELEASE_AUDIO_SESSION_ID = 36,
+                QUERY_NUMBER_EFFECTS = 37, PRIMARY_OUTPUT_SAMPLING_RATE = 44, PRIMARY_OUTPUT_FRAME_COUNT = 45;
         private final FrameworkAudioTracks tracks = new FrameworkAudioTracks();
         private IBinder client;
         @Override protected synchronized boolean onTransact(int code, Parcel data,
@@ -187,23 +190,23 @@ final class FrameworkNativeServices {
                 reply.writeNoException();
                 return true;
             }
-            if (code != SAMPLE_RATE && code != FRAME_COUNT && code != LATENCY
-                    && code != 23 && code != 45 && code != 46)
+            if (code != SAMPLE_RATE && code != FRAME_COUNT && code != LATENCY && code != REGISTER_CLIENT
+                    && code != PRIMARY_OUTPUT_SAMPLING_RATE && code != PRIMARY_OUTPUT_FRAME_COUNT)
                 return FrameworkServices.unknownTransaction(DESCRIPTOR, code, super.onTransact(code, data, reply, flags));
             data.enforceInterface(DESCRIPTOR);
             int output = 1;
-            if (code == 23) {
+            if (code == REGISTER_CLIENT) {
                 IBinder incoming = data.readStrongBinder();
                 if (incoming == null) throw new IllegalArgumentException("null audio client");
                 if (client == null) client = incoming; // AudioFlinger keeps the first per process.
             } else if (code == SAMPLE_RATE || code == FRAME_COUNT || code == LATENCY) output = data.readInt();
             data.enforceNoDataAvail();
             long[] config = new long[3];
-            if (code != 23 && ManagedLauncher.audioConfig(config) != 0)
+            if (code != REGISTER_CLIENT && ManagedLauncher.audioConfig(config) != 0)
                 throw new IllegalStateException("host audio configuration unavailable");
             reply.writeNoException();
-            if (code == 45 || code == SAMPLE_RATE) reply.writeInt(output == 1 ? (int) config[0] : 0);
-            if (code == 46 || code == FRAME_COUNT) reply.writeLong(output == 1 ? config[1] : 0);
+            if (code == PRIMARY_OUTPUT_SAMPLING_RATE || code == SAMPLE_RATE) reply.writeInt(output == 1 ? (int) config[0] : 0);
+            if (code == PRIMARY_OUTPUT_FRAME_COUNT || code == FRAME_COUNT) reply.writeLong(output == 1 ? config[1] : 0);
             // Estimated duration of one host output quantum. This is not a
             // claim to have hardware presentation timestamps.
             if (code == LATENCY) reply.writeInt(output == 1 && config[0] > 0
@@ -365,9 +368,10 @@ final class FrameworkNativeServices {
             }
         }
         private ByteBuffer event(int type, long timestamp) {
-            // DisplayEventReceiver::Event is 216 bytes on both Android ABIs;
-            // Header's displayId/timestamp and VSync::vsyncData are 8-aligned.
-            ByteBuffer packet = ByteBuffer.allocate(216).order(ByteOrder.LITTLE_ENDIAN);
+            // DisplayEventReceiver::Event is 224 bytes in the pinned image (LineageOS 22.2's
+            // static_assert; Android 15 r1 had 216): Header's displayId/timestamp and VSync::vsyncData
+            // are 8-aligned, and VsyncEventData has numberQueuedBuffers before its frame timelines.
+            ByteBuffer packet = ByteBuffer.allocate(224).order(ByteOrder.LITTLE_ENDIAN);
             packet.putInt(0, type);
             packet.putLong(8, PHYSICAL_DISPLAY_ID);
             packet.putLong(16, timestamp);
@@ -384,9 +388,10 @@ final class FrameworkNativeServices {
             packet.putLong(32, period);
             packet.putInt(40, 0); // preferred timeline
             packet.putInt(44, 1); // one valid timeline, capacity seven
-            packet.putLong(48, tick);
-            packet.putLong(56, timestamp + period - 2000000);
-            packet.putLong(64, timestamp + period);
+            packet.putInt(48, 0); // numberQueuedBuffers: SurfaceFlinger's count; none are queued here
+            packet.putLong(56, tick);
+            packet.putLong(64, timestamp + period - 2000000);
+            packet.putLong(72, timestamp + period);
             if (sendEvent(packet.array())) requested = false;
             return !closed;
         }
@@ -459,15 +464,16 @@ final class FrameworkNativeServices {
         }
     }
 
-    // android.gui.ISurfaceComposer (AOSP 15 ISurfaceComposer.aidl; codes are
-    // FIRST_CALL_TRANSACTION + declaration index). The physical display is
+    // android.gui.ISurfaceComposer (the pinned image's ISurfaceComposer.aidl; codes are
+    // FIRST_CALL_TRANSACTION + declaration index, read from libgui's BpSurfaceComposer: LineageOS 22.2
+    // adds getMaxLayerPictureProfiles at 25, so getCompositionPreference is 34, not r1's 33). The physical display is
     // FrameworkDisplay's: libnativedisplay (HWUI's DeviceInfo) and Java see
     // the same pixel size, density and refresh rate.
     static final class SurfaceComposer extends Binder {
         static final String DESCRIPTOR = "android.gui.ISurfaceComposer";
         static final int CREATE_DISPLAY_EVENT_CONNECTION = 2, GET_PHYSICAL_DISPLAY_IDS = 6,
                 GET_DISPLAY_STATS = 10, GET_STATIC_DISPLAY_INFO = 12,
-                GET_DYNAMIC_DISPLAY_INFO_FROM_ID = 13, GET_COMPOSITION_PREFERENCE = 33;
+                GET_DYNAMIC_DISPLAY_INFO_FROM_ID = 13, GET_COMPOSITION_PREFERENCE = 34;
         private static final int DISPLAY_MODE_ID = 1;  // Display.Mode id in FrameworkDisplay
         private static final int DATASPACE_V0_SRGB = 142671872, PIXEL_FORMAT_RGBA_8888 = 1;
         private final FrameworkDisplay display;
