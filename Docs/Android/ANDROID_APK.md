@@ -415,7 +415,8 @@ the file's structure and page links.
 ## Desktop library
 
 `python3 Scripts/Android/asgard.py launcher` opens the optional PyQt6 app
-library using the same install and session supervisor as the CLI.
+library using the same install and session supervisor as the CLI. An app it starts shows up in a system monitor as
+that app (with the name and icon of its menu entry), not under the library window.
 
 Each card shows a rounded icon tile, the label, version and install date, and one line about
 the latest session ("Played Today 1:08 PM", "Running for 25 min", or in red what went wrong, such as "Crashed in native

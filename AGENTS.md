@@ -54,6 +54,9 @@ graphics/audio adapters.
   the Makefile's `android-provision` and `install-asgard.py`.
 - In the desktop library an uncaught exception in a Qt slot aborts the process: catch it in the gamepad path, and
   end `QProcess` children before Qt destroys them.
+- A session supervisor (`android_package.py run` as a program) moves into its own `app-asgard\x2d<package>-<session>.scope`
+  (`android_sessions.enter_app_scope`) before it starts any child: start nothing ahead of that call, and never move out of a
+  non-app unit, since `systemd-run` caps on test and game runs depend on staying in theirs.
 
 ## Build and validation
 

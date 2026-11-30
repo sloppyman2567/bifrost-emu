@@ -2409,6 +2409,20 @@ class DesktopEntryTests(unittest.TestCase):
 
 
 class SessionResultTests(unittest.TestCase):
+    def test_a_session_leaves_another_apps_unit_but_keeps_its_own_or_a_deliberate_one(self):
+        from android_sessions import APP_UNIT, app_scope_name, unit_unescape
+        apps = "/user.slice/user-1000.slice/user@1000.service/app.slice/"
+        game = "asgard-com.example.game"
+        unit = app_scope_name(apps + "app-org.kde.konsole-1255449.scope/tab(1810364).scope", game, "00ff")
+        self.assertEqual(unit, "app-asgard\\x2dcom.example.game-00ff.scope")
+        self.assertEqual(unit_unescape(APP_UNIT.search(unit).group(1)), game)  # what a process monitor reads back
+        self.assertIsNotNone(app_scope_name(apps + "app-asgard\\x2dlibrary-12.scope", game, "00ff"))
+        for kept in ("app-asgard\\x2dcom.example.game-99.scope", "app-KDE-asgard\\x2dcom.example.game-99.scope",
+                     "run-p2003813-i2024228.scope"):  # its own desktop entry's unit, or a systemd-run memory cap
+            self.assertIsNone(app_scope_name(apps + kept, game, "00ff"), kept)
+        self.assertIsNone(app_scope_name("/user.slice/user-1000.slice/session-2.scope", game, "00ff"))
+        self.assertIsNone(app_scope_name(None, game, "00ff"))
+
     def test_preparation_log_and_elapsed_time_remain_visible_without_guest_output(self):
         from android_sessions import Session, session_log
         from android_launcher import drawer_stamp, describe_session

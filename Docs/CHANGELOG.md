@@ -71,6 +71,9 @@ Windows and games:
   are playable at about 30 and 60 FPS; Solar Smash's frame times are erratic, and maximising it while pressing Play can freeze it.
   Goat Simulator Free is playable too, and Zenless Zone Zero is now marked flaky because a session can crash. 16 of 19 Android games
   and 4 of 5 Linux games are playable ([list](COMPATIBILITY.md)).
+- An app started from the library, or from a terminal, shows up in the system monitor as itself, with its own name and
+  icon, instead of under the library window or the terminal. Its helper processes are listed with it. This needs systemd;
+  elsewhere apps are grouped as before.
 
 Fixed:
 

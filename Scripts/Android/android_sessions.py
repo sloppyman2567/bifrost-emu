@@ -4,6 +4,8 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import socket
 import struct
@@ -31,6 +33,72 @@ def become_subreaper():
         ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
     except (OSError, AttributeError):
         pass
+
+
+# The application id a desktop's process monitor reads from a cgroup name, as KDE's libksysguard parses it
+# (processcore/cgroup.cpp) for systemd's XDG unit names: app[-<launcher>]-<AppID>-<RANDOM>.scope and
+# app[-<launcher>]-<AppID>[@<RANDOM>].service (systemd docs/DESKTOP_ENVIRONMENTS.md).
+APP_UNIT = re.compile(r"(?:apps|app|flatpak|dbus)-(?:[^-]*-)?([^-]+(?=-.*\.scope)|[^@]+(?=(?:@.*)?\.service|\.slice))")
+
+
+def unit_escape(text):
+    """systemd.unit(5) escaping of a unit-name part: bytes outside [A-Za-z0-9:_.], and a leading '.', become \\xNN."""
+    return "".join(c if c.isascii() and (c.isalnum() or c in ":_.") and (i or c != ".")
+                   else "".join(f"\\x{byte:02x}" for byte in c.encode()) for i, c in enumerate(text))
+
+
+def unit_unescape(text):
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda match: chr(int(match.group(1), 16)), text)
+
+
+def own_cgroup():
+    """This process's cgroup path: the unified hierarchy's, or systemd's named v1 hierarchy's."""
+    try:
+        lines = Path("/proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return None
+    paths = dict(line.split(":", 2)[1:] for line in lines if line.count(":") >= 2)
+    return paths.get("") or paths.get("name=systemd")
+
+
+def app_scope_name(cgroup, app_id, random):
+    """The unit to move into, or None. Only a process inside another application's unit moves (the library window
+    that launched it, a terminal tab): a monitor lists it under that application. One already in its own app's
+    unit, or in a unit that is not an application's (a `systemd-run` scope that caps its memory, a login session),
+    stays where it was put."""
+    for part in reversed((cgroup or "").split("/")):
+        found = APP_UNIT.search(part)
+        if found:
+            return None if unit_unescape(found.group(1)) == app_id else f"app-{unit_escape(app_id)}-{random}.scope"
+    return None
+
+
+def enter_app_scope(app_id, random):
+    """Move this process into its own transient systemd user scope, named for the app's desktop entry, before it
+    starts any child, so the app and its helpers show as that app in a process monitor instead of under the window
+    that launched them. A host without a systemd user manager or busctl keeps the process where it is."""
+    unit = app_scope_name(own_cgroup(), app_id, random)
+    busctl = shutil.which("busctl")
+    if unit is None or busctl is None:
+        return None
+    try:
+        subprocess.run([busctl, "--user", "--quiet", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                        "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", unit, "fail",
+                        "2", "PIDs", "au", "1", str(os.getpid()), "CollectMode", "s", "inactive-or-failed", "0"],
+                       check=True, capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
+        detail = getattr(error, "stderr", b"") or b""
+        print("Own process group: not available (" + (detail.decode(errors="replace").strip() or str(error)) + ")",
+              flush=True)
+        return None
+    # The call returns once the job is queued; children must start inside the scope.
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if (own_cgroup() or "").endswith("/" + unit):
+            return unit
+        time.sleep(0.01)
+    print("Own process group: " + unit + " did not take this process within 2 s", flush=True)
+    return None
 
 
 def end_orphans(program):
