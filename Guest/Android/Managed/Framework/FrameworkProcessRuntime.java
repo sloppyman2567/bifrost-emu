@@ -117,6 +117,13 @@ final class FrameworkProcessRuntime {
                 try {
                     switch (code) {
                         case BOOTSTRAP: {
+                            // attachApplication links to the process's death first: a child that dies installing
+                            // its providers or in Application.onCreate (before READY) must still release whoever
+                            // waits for it (a provider acquirer, which may hold a lock the main thread needs).
+                            IBinder lifetime = data.readStrongBinder();
+                            if (lifetime == null) throw new SecurityException("Android service process without a lifetime token");
+                            try { lifetime.linkToDeath(() -> died(child), 0); }
+                            catch (android.os.RemoteException gone) { died(child); throw new IllegalStateException("Service process has exited"); }
                             PackageInfo pkg = packages.processPackage(child.info.packageName);
                             if (pkg == null) {
                                 pkg = new PackageInfo();
@@ -151,7 +158,6 @@ final class FrameworkProcessRuntime {
                             IBinder endpoint = data.readStrongBinder();
                             Object thread = Class.forName("android.app.IApplicationThread$Stub")
                                     .getMethod("asInterface", IBinder.class).invoke(null, endpoint);
-                            endpoint.linkToDeath(() -> died(child), 0);
                             synchronized (FrameworkProcessRuntime.this) { child.applicationThread = thread; }
                             main.post(() -> {
                                 List<Runnable> pending;
@@ -337,6 +343,8 @@ final class FrameworkProcessRuntime {
     static final class Remote {
         final IBinder controller;
         final String key;
+        // Lives as long as this process: the session links to its death at BOOTSTRAP.
+        private final android.os.Binder lifetime = new android.os.Binder();
         PackageInfo webViewProvider;
         List<PackageInfo> systemPackages;
         PackageInfo session;
@@ -359,7 +367,8 @@ final class FrameworkProcessRuntime {
             finally { data.recycle(); }
         }
         PackageInfo bootstrap() throws Exception {
-            Parcel reply = call(BOOTSTRAP, request());
+            Parcel data = request(); data.writeStrongBinder(lifetime);
+            Parcel reply = call(BOOTSTRAP, data);
             try {
                 PackageInfo result = reply.readTypedObject(PackageInfo.CREATOR);
                 webViewProvider = reply.readTypedObject(PackageInfo.CREATOR);

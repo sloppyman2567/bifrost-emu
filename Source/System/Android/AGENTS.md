@@ -47,7 +47,10 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   a peer package. microG runs in managed children: providers in other
   processes go through `FrameworkContent.acquireRemote` (only the session
   starts processes; children forward), and children install their process's
-  providers before `Application.onCreate`. Keep provider publication to
+  providers before `Application.onCreate`. The session links to a child's death at
+  `BOOTSTRAP` (`Remote.lifetime`), never later: a child can die before `READY`, and a
+  provider waiter may hold a lock the main thread needs, so the death must reach it on a
+  Binder thread (`Managed`'s `DyingProvider` case covers it). Keep provider publication to
   names and Binders: holders are rebuilt from the session's manifest records.
   `test_managed_play_services_available` runs Google's own basement check,
   a microG service bind, a GServices query and the chimera lookup. microG's

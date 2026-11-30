@@ -4345,6 +4345,8 @@ class PackageTests(unittest.TestCase):
                           'android:authorities="org.bifrost.fixture.disabled" android:enabled="false" android:exported="false"/>')
             component += (f'<provider android:name="{activity}$RemoteProvider" '
                           'android:authorities="org.bifrost.fixture.remote" android:process=":provider" android:exported="false"/>')
+            component += (f'<provider android:name="{activity}$DyingProvider" '
+                          'android:authorities="org.bifrost.fixture.dying" android:process=":dying" android:exported="false"/>')
         if managed == "ManagedPlayServices" and not split:
             # The client library checks this against its own version code.
             component += '<meta-data android:name="com.google.android.gms.version" android:value="12451000"/>'
@@ -4998,6 +5000,10 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(positions, sorted(positions), text[-30000:])
             self.assertIn("MANAGED_FIXTURE_PENDING_LOOKUP_OK", text)
             self.assertIn("MANAGED_FIXTURE_PENDING_CREATE_OK", text)
+            # The provider's process dies before it attaches: the acquire ends with it, not at the 20 s timeout.
+            dying = re.search(r"MANAGED_FIXTURE_DYING_PROVIDER_NULL ms=(\d+)", text)
+            self.assertIsNotNone(dying, text[-30000:])
+            self.assertLess(int(dying.group(1)), 12000, dying.group(0))
             # PackageManager.resolveActivity, a SharedPreferences commit from
             # another thread (listener on main) and TelephonyRegistry.
             self.assertIn("MANAGED_FIXTURE_RESOLVE_ACTIVITY_OK", text)

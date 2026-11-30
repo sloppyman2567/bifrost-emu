@@ -90,6 +90,13 @@ Windows and games:
 
 Fixed:
 
+- A crash signal that reached WebView's crash reporter in an Android app ended the app with status 191: the reporter
+  hands the signal back to pass it on, and the emulator didn't support that call. Now it goes on to the app's other
+  handlers as on a phone, so a signal Android recovers from no longer ends the app. Subway Surfers quit this way during
+  play; it hasn't been replayed yet. Native `abort()` now ends with SIGABRT instead of exit status 127.
+- An Android game no longer freezes for 20 seconds, ignoring taps, each time Google Play services (microG) fails to
+  start in the background. The game waited the full timeout for microG to come up even after it had crashed. Now it
+  carries on as soon as microG is gone. microG crashing in the first place is not fixed yet.
 - Games that hold themselves to 30 FPS with a timer, such as Battle Cats, run at an even 30. With Frame rate at 60 Hz, a
   frame that finished just after a display tick waited for the next one, so Battle Cats mixed 33 and 50 ms frames. On a
   165 Hz monitor every frame waited, for 27.5 FPS. A frame that misses its tick now goes out at once, as on a phone; frames

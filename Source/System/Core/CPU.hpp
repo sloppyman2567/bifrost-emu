@@ -238,7 +238,8 @@ public:
     // feet). Now cross-thread signal delivery pushes (signo, si_code,
     // fault_addr) onto the target's pending queue under a mutex, and the
     // target's run loop drains its own queue at the next 4K-instruction
-    // boundary (the existing drain_host_signals() call point). This
+    // boundary (the existing drain_host_signals() call point), or sooner
+    // when rt_sigreturn, rt_sigprocmask or rt_sigsuspend unblocks it. This
     // matches the kernel's per-task task->pending queue semantics.
     //
     // The queue is small (64 entries) — kernel task->pending is also
@@ -254,6 +255,10 @@ public:
         int      child_status = 0;
         int      timer_id = -1;       // SI_TIMER: the POSIX timer, whose si_value is fault_addr
         int      timer_overrun = 0;
+        // rt_sigqueueinfo/rt_tgsigqueueinfo: the caller's siginfo is delivered as given. fault_addr holds
+        // bytes 16..23, sender_pid/sender_uid bytes 24..31 and child_status si_errno (in the tail padding,
+        // so the queue does not grow). Bytes past 31 (SIGCHLD times, fault extras) are not kept.
+        bool     caller_siginfo = false;
     };
     static constexpr size_t PENDING_QUEUE_CAP = 64;
     std::mutex              pending_mu;

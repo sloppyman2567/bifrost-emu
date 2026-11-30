@@ -444,6 +444,9 @@ UNIT_TESTS=(
     "test_signal_semantics|Tests/Unit/test_signal_semantics.elf||20|ALL PASS"
     "test_sigreturn_context|Tests/Unit/test_sigreturn_context.elf||20|ALL PASS"
     "test_thread_fault_signal|Tests/Unit/test_thread_fault_signal.elf||20|ALL PASS"
+    # rt_sigqueueinfo/rt_tgsigqueueinfo keep the caller's siginfo; a crash handler's re-raise to its own
+    # thread arrives at rt_sigreturn (Crashpad ended Subway Surfers with _exit(191) on the old ENOSYS).
+    "test_sigqueueinfo|Tests/Unit/test_sigqueueinfo.elf||20|ALL PASS"
     # rt_sigtimedwait blocks/dequeues instead of always returning EAGAIN.
     "test_sigtimedwait|Tests/Unit/test_sigtimedwait.elf||20|15/15 checks passed"
     # timer_create and friends: delivery, overruns, errno, fork and execve, as a native kernel run.

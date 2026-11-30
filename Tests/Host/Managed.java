@@ -95,6 +95,10 @@ public final class Managed extends Activity {
     public static final class RemoteProvider extends InitProvider {
         @Override public boolean onCreate() { throw new AssertionError("Remote provider started in main process"); }
     }
+    // Its process dies while installing providers, before it attaches or publishes (as microG did on a failed call).
+    public static final class DyingProvider extends InitProvider {
+        @Override public boolean onCreate() { android.os.Process.killProcess(android.os.Process.myPid()); return false; }
+    }
     public static final class ShadowedProvider extends InitProvider {
         @Override public boolean onCreate() { throw new AssertionError("Provider with no authority left was started"); }
     }
@@ -107,6 +111,13 @@ public final class Managed extends Activity {
                 throw new AssertionError("Provider authority did not resolve to the local instance");
         }
         System.out.println("MANAGED_FIXTURE_PROVIDER_ALIASES_OK");
+        // ContentProviderHelper returns null as soon as the provider's process dies, not after the 20 s
+        // publication timeout; a waiter can hold a lock the main thread needs.
+        long asked = android.os.SystemClock.uptimeMillis();
+        android.content.ContentProviderClient dying =
+                getContentResolver().acquireUnstableContentProviderClient("org.bifrost.fixture.dying");
+        if (dying != null) throw new AssertionError("A provider whose process died was handed out");
+        System.out.println("MANAGED_FIXTURE_DYING_PROVIDER_NULL ms=" + (android.os.SystemClock.uptimeMillis() - asked));
         android.content.Intent absent = new android.content.Intent("org.bifrost.fixture.UNCREATED")
                 .setPackage(getPackageName());
         int flags = android.app.PendingIntent.FLAG_NO_CREATE | android.app.PendingIntent.FLAG_IMMUTABLE;

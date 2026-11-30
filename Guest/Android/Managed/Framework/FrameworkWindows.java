@@ -1105,6 +1105,9 @@ final class FrameworkWindows {
         private int sequence;
         private int front = -1;  // while a finished callback runs: where what it sends is queued
         private boolean closed;
+        // The last publish found the socket full. Only a finished signal makes room, so nothing is retried until one
+        // arrives (each failed publish costs a native call and logs a WOULD_BLOCK warning).
+        private boolean full;
 
         Channel(Popup popup) {
             super((android.view.InputChannel) popup.server, android.os.Looper.getMainLooper());
@@ -1121,12 +1124,12 @@ final class FrameworkWindows {
         }
 
         private void pump() {
-            while (!closed && !outbound.isEmpty()) {
+            while (!closed && !full && !outbound.isEmpty()) {
                 Pending head = outbound.get(0);
                 if (head.event instanceof KeyEvent && !head.targeted && !waiting.isEmpty()) return;
                 if (++sequence == 0) ++sequence;
                 if (!sendInputEvent(sequence, head.event)) {
-                    if (!waiting.isEmpty()) return;  // the channel is full: the next finished signal makes room
+                    if (!waiting.isEmpty()) { full = true; return; }  // the next finished signal makes room
                     outbound.remove(0);  // nothing is in flight, so the window's end is gone
                     done(head, false);
                     continue;
@@ -1140,6 +1143,7 @@ final class FrameworkWindows {
         public void onInputEventFinished(int seq, boolean handled) {
             Pending pending = waiting.remove(seq);
             if (pending == null) return;
+            full = false;
             try {
                 front = 0;
                 try { done(pending, handled); } finally { front = -1; }

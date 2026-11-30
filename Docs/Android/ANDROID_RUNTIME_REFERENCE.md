@@ -242,7 +242,10 @@ processes, under its own UIDs:
   or held read/write/path permission; no URI grants). `canRunHere` (same uid,
   multiprocess or same process) returns a local holder; anything else starts
   the provider's process and waits up to `CONTENT_PROVIDER_READY_TIMEOUT_MILLIS`
-  for publication, returning null when the host dies or the wait times out.
+  for publication, returning null when the host dies or the wait times out. The
+  session links to a child's death at its first call (`BOOTSTRAP`), as
+  `attachApplication` does, so a host that dies while installing its providers
+  ends the wait at once instead of after 20 s.
   One connection per provider carries this client's stable/unstable counts
   (`refContentProvider`, `removeContentProvider`, `unstableProviderDied`).
   A child process whose providers have clients stays running until the session exits.
@@ -657,13 +660,13 @@ and an offscreen Asgard launcher. The supervisor acknowledged HOME with status
 reached `exit_group(127)` during Application startup, before an Activity could
 poll the queued background request. Further tracing identifies that exit as
 Bionic `abort()`'s fallback, not a game-selected exit status. `abort()` raises
-SIGABRT twice through `rt_tgsigqueueinfo` (240); Bifrost's explicit ENOSYS stub
-makes both attempts fail, after which Bionic calls `_exit(127)`. This matches
+SIGABRT twice through `rt_tgsigqueueinfo` (240), as
 [Bionic's abort implementation](https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/bionic/abort.cpp)
-and the pinned image's disassembly. A minimal program using the actual Bionic
-DSO, with SIGABRT set to SIG_DFL to exclude debuggerd, terminates with SIGABRT
-under QEMU but exits 127 under both Bifrost engines. The real Global client
-also reaches the same HOME/abort path in the reference interpreter.
+and the pinned image's disassembly show. Bifrost answered that call with ENOSYS
+at the time, so both attempts failed and Bionic called `_exit(127)`; it now
+queues the signal, so `abort()` ends with SIGABRT. The real Global client, which
+also reaches the same HOME/abort path in the reference interpreter, has not been
+rerun since.
 
 The captured constructor is `lib__4e06__.so + 0x1d54`. Its decoded code calls
 a cleanup dispatcher, requests HOME, restores a saved register/stack context
@@ -2425,6 +2428,8 @@ stage that turns unhandled joystick motion into d-pad keys. Its finished signal 
 gamepad fallbacks are decided on it. As in `InputDispatcher`, a key waits until the window has finished every earlier
 event (one may move focus), and a fallback, already targeted at the window, is sent at once ahead of what waits.
 Motion samples sent back to back are batched into one event with history by the window's receiver, as on Android.
+When the window's thread falls behind and its channel fills, events wait in `Channel`'s outbound queue, as in
+`InputDispatcher`, and publishing resumes on the next finished signal; nothing is dropped for a busy window.
 A window removed with events in flight drops them.
 
 The stages now also set touch mode: a key leaves it and a touch enters it (`ViewRootImpl.ensureTouchMode`), through

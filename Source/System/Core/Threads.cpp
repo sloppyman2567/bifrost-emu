@@ -1045,6 +1045,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         parent_cpu.sigpending.store(0);
         parent_cpu.pending_head.store(parent_cpu.pending_tail.load());
         shared_sigpending_.store(0);
+        shared_siginfo_valid_ = 0;
         vfs_.set_self_pid(child_tid, fork_parent_pid_);
         mem_.uffd_drop_registrations();
         if ((flags & BIFROST_CLONE_CHILD_SETTID) && ctid_ptr) {

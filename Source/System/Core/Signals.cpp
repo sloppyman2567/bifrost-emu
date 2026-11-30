@@ -371,6 +371,15 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
     memcpy(buf + 0, &signo32, 4);
     memcpy(buf + 4, &errno32, 4);
     memcpy(buf + 8, &code32,  4);
+    if (queued && queued->caller_siginfo) {
+        // A sigqueueinfo call's own siginfo, whatever its layout (Linux __copy_siginfo_from_user).
+        memcpy(buf + 4,  &queued->child_status, 4);
+        memcpy(buf + 16, &queued->fault_addr, 8);
+        memcpy(buf + 24, &queued->sender_pid, 4);
+        memcpy(buf + 28, &queued->sender_uid, 4);
+        try { mem.write(info_addr, buf, sizeof(buf)); } catch (...) {}
+        return;
+    }
     if (si_code == SI_USER_EMU || si_code == SI_KERNEL_EMU) {
         const int32_t pid = 1;  // main thread tid (single-process model)
         const int32_t uid = 0;
@@ -851,11 +860,28 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
     while (shared) {
         const int signo = __builtin_ctzll(shared) + 1;
         shared &= shared - 1;
-        if (!emu.take_shared_signal(signo)) continue;  // another thread took it
-        deliver_signal(emu, cpu, sigtab, signo);
+        CPU::PendingSig info;
+        if (!emu.take_shared_signal(signo, &info)) continue;  // another thread took it
+        const CPU::PendingSig* previous = cpu.active_siginfo;
+        if (info.caller_siginfo) cpu.active_siginfo = &info;
+        deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
+        cpu.active_siginfo = previous;
         return 1;
     }
     return 0;
+}
+bool Emulator::take_shared_signal(int signo, CPU::PendingSig* info) {
+    const uint64_t bit = sig_bit(signo);
+    if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) return false;
+    std::lock_guard<std::mutex> g(threads_mu_);
+    if (!(shared_sigpending_.fetch_and(~bit, std::memory_order_acq_rel) & bit)) return false;
+    const bool has_info = (shared_siginfo_valid_ & bit) != 0;
+    shared_siginfo_valid_ &= ~bit;
+    if (info) {
+        *info = CPU::PendingSig{signo, SI_USER_EMU, 0};
+        if (has_info) *info = shared_siginfo_[signo];
+    }
+    return true;
 }
 // ── Host-to-guest signal forwarding ───────────────────────────────────
 void Emulator::kick_signal_handler(int signo) {
@@ -1120,9 +1146,15 @@ bool Emulator::drain_host_signals(CPU& cpu) {
     }
     return any_delivered;
 }
-bool Emulator::send_process_signal(CPU& current, int signo) {
-    if (!SignalTable::is_blocked(current, signo) || is_uncatchable(signo))
-        return deliver_signal(*this, current, signals_, signo);
+bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSig* info) {
+    if (!SignalTable::is_blocked(current, signo) || is_uncatchable(signo)) {
+        if (!info) return deliver_signal(*this, current, signals_, signo);
+        const CPU::PendingSig* previous = current.active_siginfo;
+        current.active_siginfo = info;
+        const bool delivered = deliver_signal(*this, current, signals_, signo, info->si_code, info->fault_addr);
+        current.active_siginfo = previous;
+        return delivered;
+    }
     std::shared_ptr<CPU> target;
     {
         std::lock_guard<std::mutex> g(threads_mu_);
@@ -1135,16 +1167,22 @@ bool Emulator::send_process_signal(CPU& current, int signo) {
                 !SignalTable::is_blocked(gt->cpu, signo))
                 target = std::shared_ptr<CPU>(gt, &gt->cpu);
         }
+        if (!target) {
+            // Every thread blocks it. A signal already pending absorbs this one and keeps its own siginfo.
+            const uint64_t bit = sig_bit(signo);
+            if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) {
+                if (info) shared_siginfo_[signo] = *info;
+                shared_siginfo_valid_ = info ? (shared_siginfo_valid_ | bit) : (shared_siginfo_valid_ & ~bit);
+            }
+            shared_sigpending_.fetch_or(bit, std::memory_order_acq_rel);
+        }
     }
-    if (!target) {
-        shared_sigpending_.fetch_or(sig_bit(signo), std::memory_order_acq_rel);
-        return false;
-    }
+    if (!target) return false;
     if (signal_kills_process(*this, *target, signo)) {
         signal_exit(current, signo);
         return false;
     }
-    if (!target->push_pending(signo, SI_USER_EMU, 0))
+    if (!(info ? target->push_pending(*info) : target->push_pending(signo, SI_USER_EMU, 0)))
         target->sigpending.fetch_or(sig_bit(signo));
     kick_cpu_wait(*target);
     return false;
@@ -1176,15 +1214,16 @@ bool Emulator::handle_eintr(CPU& cpu) {
     return drain_host_signals(cpu) || drain_pending_signals(cpu);
 }
 // ── drain_pending_signals ─────────────────────────────────────────────
-// Drains per-CPU pending signals queued by cross-thread tgkill/tkill/kill.
-// Called by every CPU's run loop at the 4K-instruction boundary (same
-// point as drain_host_signals). Each CPU drains its OWN queue — no
-// cross-thread mutation, which is the whole point of the per-CPU queue.
+// Drains per-CPU pending signals queued by cross-thread tgkill/tkill/kill
+// and by rt_tgsigqueueinfo. Called by every CPU's run loop at the
+// 4K-instruction boundary (same point as drain_host_signals), and by
+// rt_sigreturn, rt_sigprocmask and rt_sigsuspend, which can unblock one.
+// Each CPU drains its OWN queue — no cross-thread mutation, which is the
+// whole point of the per-CPU queue.
 //
 // Signals blocked by cpu.sigmask are left in the queue (we don't pop
-// them). When rt_sigprocmask unblocks them, the next drain call will
-// deliver them. This matches kernel semantics: blocked signals stay
-// pending until unblocked.
+// them) until a call that unblocks them drains the queue. This matches
+// kernel semantics: blocked signals stay pending until unblocked.
 //
 // Returns true if any signal was actually delivered to a handler.
 bool Emulator::drain_pending_signals(CPU& cpu) {

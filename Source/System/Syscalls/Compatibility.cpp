@@ -597,14 +597,6 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         case 284: { // mlock2(addr, len, flags)
             ret_host(0); return 0;
         }
-        // ── rt_tgsigqueueinfo (240) ───────────────────────────────────
-        // Like rt_sigqueueinfo but thread-targeted. We don't support
-        // sending signals between threads via this syscall; return
-        // -ENOSYS so callers fall back to tgkill.
-        case 240: { // rt_tgsigqueueinfo(tgid, tid, sig, siginfo)
-            ret_host(static_cast<int64_t>(-ENOSYS));
-            return 0;
-        }
         // ── perf_event_open (241) ─────────────────────────────────────
         // Already a stub; keep here as a safety net.
         case 241: { ret_host(static_cast<int64_t>(-ENOSYS)); return 0; }
