@@ -80,6 +80,9 @@ Fixed:
   picture in the bottom-left corner. They now fill the window, and taps land where you aim.
 - `fcvtnu`, `fcvtpu` and `fcvtmu` of a negative number reported it as both invalid and inexact. It is invalid only.
 - A program no longer hangs when it exits while another of its threads waits in `pause()`, `poll()` or `select()`.
+- Solar Smash could quit with `terminate called without an active exception` while its ads started up. Two of its threads
+  started a helper program at the same moment, and the emulator crashed setting up for both. Any app that runs commands
+  from several threads at once could hit this.
 - `ldrsb`, `ldrsh` and `ldrsw` in a loop could lose the sign of the value they loaded when the JIT ran without fault recovery
   (`BIFROST_JIT_SOFTWARE_GUARD=1`, or a host where the emulator couldn't install its fault handler).
 - A Vulkan game that starts at version 1.1 and turns on an extension for a newer feature had those calls refused. Animal

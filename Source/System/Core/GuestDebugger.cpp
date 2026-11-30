@@ -381,15 +381,19 @@ bool GuestDebugger::register_task(CPU& cpu) {
 }
 void GuestDebugger::before_fork() {
     // Nothing here may throw: the caller is the guest's fork, and an escape reaches
-    // std::unexpected and takes the process with it. Seen in Solar Smash, from inside this
-    // function. The debugger is optional; the guest's fork is not, so catch at the boundary
-    // and say what happened.
+    // std::terminate and takes the process with it. The debugger is optional; the guest's
+    // fork is not, so catch at the boundary and say what happened.
     try {
         impl_->shared->forked.store(true);
-        // Quiesce service access to process-private signal-table/pending locks while fork
-        // copies them. The shared lock itself remains process-shared.
-        impl_->start_service();
+        // Take the fork lock before starting the service. Several threads can fork at once
+        // (Bionic's and musl's vfork skip the atfork lock that serializes libc fork, and
+        // libcore's Runtime.exec uses vfork), and start_service() checks and sets `service`
+        // without a lock: two callers each started a thread, and the second store destroyed
+        // the first while it was joinable, which is std::terminate (Solar Smash's abort).
+        // Held until fork_return(), the lock also keeps the service, a new one included, out
+        // of the process-private signal-table/pending locks while fork copies them.
         if (impl_->fork_lock) impl_->fork_lock->acquire();
+        impl_->start_service();
     } catch (const std::exception& e) {
         static bool warned = false;
         if (!warned) {

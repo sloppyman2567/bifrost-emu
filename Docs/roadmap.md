@@ -108,19 +108,11 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.
 - Lower memory use.
-- Solar Smash quits in one of two ways that look alike and are both rare and timing-dependent: `terminate called
-  without an active exception` a few seconds after its ad SDK starts (7 of 66 recorded sessions), and ART's
-  `Runtime aborting` after the ad's video decoder fails to allocate a buffer (1 of those sessions). The saved cores
-  are truncated, so neither has a usable stack yet. The emulator now writes the host stack of any abort to
-  `/tmp/bifrost-abort-<pid>.log`, which is where to start when one is caught. The file is created when the emulator
-  starts, so an empty one means that process never aborted.
-- One of those logs (pid 688638) has a stack with `GuestDebugger::before_fork [clone .cold]` under `fork_guest`,
-  ending in `std::unexpected`: the pre-fork window could throw, when a thread could not be created, and a window a
-  guest fork runs through must not. That function no longer allocates or throws. Whether it is the crash is not
-  established: it was seen during a profiling run, it does not reproduce on demand, and the sessions before it have
-  no usable stack to compare against.
-- The ART abort's own trace names a binder pool thread that read `BR_TRANSACTION_COMPLETE` where its loop does not
-  accept it; our binder driver is the likely source of that stray command, and nothing in the media layer is involved.
+- Solar Smash can quit with ART's `Runtime aborting` after the ad's video decoder fails to allocate a buffer (seen
+  once). Its trace names a binder pool thread that read `BR_TRANSACTION_COMPLETE` where its loop does not accept it;
+  our binder driver is the likely source of that stray command, and nothing in the media layer is involved. The
+  emulator writes the host stack of any abort to `/tmp/bifrost-abort-<pid>.log`, which is where to start when one
+  is caught; an empty file means that process never aborted.
 
 ### Input
 
