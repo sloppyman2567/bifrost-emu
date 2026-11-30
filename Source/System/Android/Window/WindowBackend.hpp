@@ -75,6 +75,9 @@ public:
   // Pixel size of the display currently holding the open window: the largest
   // the window can become, Android's windowConfiguration max bounds.
   virtual bool display_pixel_size(int32_t &, int32_t &) { return false; }
+  // Refresh rate in hertz of the display currently holding the open window, or
+  // 0 when the backend cannot tell (the display clock then runs at 60 Hz).
+  virtual double display_refresh_hz() { return 0; }
   // Host pixels per desktop coordinate unit (the display's scale factor).
   virtual double pixel_density() { return 1.0; }
   // An app that cannot be resized (resizeableActivity=false) keeps this pixel

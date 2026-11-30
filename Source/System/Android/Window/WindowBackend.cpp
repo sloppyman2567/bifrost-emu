@@ -68,7 +68,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(GetWindowSize) X(GetWindowSizeInPixels) X(SyncWindow) X(GetWindowID) X(PollEvent) \
   X(GetWindowTitle) X(SetWindowTitle) X(GetWindowPosition) X(GetWindowFlags) \
   X(CreateSurfaceFrom) X(SetWindowIcon) X(DestroySurface) \
-  X(GetDisplayForWindow) X(GetDisplayBounds) X(GetTicksNS) X(GetSystemTheme) \
+  X(GetDisplayForWindow) X(GetDisplayBounds) X(GetCurrentDisplayMode) X(GetTicksNS) X(GetSystemTheme) \
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
   X(PushEvent) X(GetScancodeFromName) X(GetKeyFromScancode) X(SetWindowAspectRatio) X(GetModState) X(SetWindowFullscreen) \
   X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
@@ -922,6 +922,15 @@ public:
 #else
     (void)w; (void)h;
     return false;
+#endif
+  }
+  double display_refresh_hz() override {
+#if defined(BIFROST_USE_SDL3)
+    const SDL_DisplayID display = window_ ? sdl_.GetDisplayForWindow(window_) : 0;
+    const SDL_DisplayMode *mode = display ? sdl_.GetCurrentDisplayMode(display) : nullptr;
+    return mode ? mode->refresh_rate : 0;  // 0.0f when SDL does not know it
+#else
+    return 0;
 #endif
   }
   double pixel_density() override {

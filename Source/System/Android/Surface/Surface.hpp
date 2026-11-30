@@ -78,11 +78,14 @@ public:
     static constexpr uint64_t kChoreographerBase = 0xA90005000000ULL;
     static constexpr uint64_t kSensorManager     = 0xA90006000001ULL;
     static constexpr uint64_t kSensorQueueBase   = 0xA90007000000ULL;
-    // The 60 Hz display clock (no display refresh query yet): AChoreographer
-    // ticks and present pacing. The same period as the managed framework's
-    // DisplayClock (DISPLAY_PERIOD_NS = 1000000000L / 60) on the same
-    // CLOCK_MONOTONIC, so all of them share one grid of boundaries.
-    static constexpr int64_t kVsyncPeriodNs = 1000000000LL / 60;
+    // The display clock: AChoreographer ticks and present pacing. Its period
+    // follows the host display holding the window when it opens, up to 240 Hz,
+    // or the Frame rate setting (Window/DisplayRefresh.hpp); 60 Hz before that
+    // and when the rate is unknown. The managed framework's DisplayClock reads
+    // the same period (window op 30) on the same CLOCK_MONOTONIC, so all of
+    // them share one grid of boundaries.
+    static constexpr int64_t kDefaultVsyncPeriodNs = (1000000000LL + 30) / 60;  // display_refresh::period_ns at 60 Hz
+    int64_t vsync_period_ns() const { return vsync_period_ns_.load(std::memory_order_relaxed); }
     // A frame this close after a boundary still takes it.
     static constexpr int64_t kPresentSlackNs = 1000000;
 
@@ -520,6 +523,7 @@ public:
     bool quit_ = false;
     bool tap_injected_ = false;
     std::atomic<bool> text_input_active_{false};
+    std::atomic<int64_t> vsync_period_ns_{kDefaultVsyncPeriodNs};  // the display clock (vsync_period_ns)
     int enter_sent_ = 0;  // the key the held Enter was delivered as, 0 when released
 
     // ── Looper registry ────────────────────────────────────────────────

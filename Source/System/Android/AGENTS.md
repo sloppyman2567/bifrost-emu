@@ -14,10 +14,14 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Loopers are per guest thread, keyed by CPU tid. Choreographer callbacks run
   through the owner's poll and monotonic frame ticks. Managed Java/native
   consumers must share the image's actual Looper where required.
-- One 60 Hz display clock: the managed `DisplayClock` (`DISPLAY_PERIOD_NS`), the NDK
+- One display clock: the managed `DisplayClock` (`FrameworkNativeServices.displayPeriodNs()`), the NDK
   AChoreographer and present pacing all use boundaries at multiples of
-  `AndroidSurfaceManager::kVsyncPeriodNs` (1e9/60 ns) of `CLOCK_MONOTONIC`; a different period on one side
-  puts its grid at an unrelated phase. `eglSwapBuffers` on an Android window's EGL surface waits
+  `AndroidSurfaceManager::vsync_period_ns()` of `CLOCK_MONOTONIC`; a different period on one side puts its grid at
+  an unrelated phase. The host sets the period when the window opens (`display_refresh::period_ns`: the backend's
+  `display_refresh_hz` up to 240 Hz, or `BIFROST_ANDROID_REFRESH`; `kDefaultVsyncPeriodNs`, 60 Hz rounded, otherwise)
+  and Java reads it with window op 30 right after `openWindow`, before any app code. Every `openWindow` call must
+  be followed by `setDisplayPeriod(displayPeriod())`, and reported refresh rates come from the period, never a
+  literal. `eglSwapBuffers` on an Android window's EGL surface waits
   for `present_deadline` (the next boundary, one frame per boundary, every *n* for
   `eglSwapInterval(n)`, unpaced for 0), as SurfaceFlinger shows a buffer at the next vsync: frame times stay on
   the grid, at about a frame more latency than presenting at once. `test-android-window-backend` covers the

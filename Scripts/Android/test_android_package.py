@@ -496,6 +496,19 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertEqual(len(android_compat.validate(bad, ROOT)), 1)
         self.assertEqual(android_settings.app_defaults("com.serenityforge.dokidokiliteratureclub"), {"window_mode": "keep"})
 
+    def test_the_frame_rate_setting_reaches_the_host_display_clock(self):
+        from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
+        self.assertIn("frame_rate", KEYS)
+        self.assertEqual([parse("frame_rate", x) for x in ("display", "60")], ["display", "60"])
+        for bad in ("", "120", "60hz", "Display"):
+            with self.assertRaises(ValueError):
+                parse("frame_rate", bad)
+        self.assertEqual(launch_changes({"frame_rate": "display"}), ([], {}))             # matching the display adds nothing
+        self.assertEqual(launch_changes({"frame_rate": "60"}), ([], {"BIFROST_ANDROID_REFRESH": "60"}))
+        self.assertIn("BIFROST_ANDROID_REFRESH", WINDOW_ENVIRONMENT)                       # not passed to a sign-in window
+        surface = (ROOT / "Source/System/Android/Surface/Surface.cpp").read_text()
+        self.assertIn('"BIFROST_ANDROID_REFRESH"', surface)                                 # the host's display clock reads it
+
     def test_the_resolution_setting_reaches_the_host_and_the_guest(self):
         import android_managed
         from android_settings import KEYS, launch_changes, parse

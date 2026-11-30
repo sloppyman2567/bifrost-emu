@@ -1,5 +1,7 @@
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Window/BufferTransform.hpp"
+#include "System/Android/Window/DisplayRefresh.hpp"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -18,6 +20,7 @@ struct State {
   void* display = nullptr;
   bool hidden = false;
   double pixel_density = 0;  // nonzero: open() reports a scaled pixel buffer
+  double refresh_hz = 0;     // the host display's refresh rate, 0 unknown
   int open_width = 0, open_height = 0;
   std::vector<std::shared_ptr<State>> children;
   std::vector<frost::AndroidWindowEvent> events;  // returned by poll, in order
@@ -46,6 +49,7 @@ public:
     return true;
   }
   double pixel_density() override { return state_->pixel_density ? state_->pixel_density : 1.0; }
+  double display_refresh_hz() override { return state_->refresh_hz; }
   void close() noexcept override { state_->opened = false; }
   int poll(frost::AndroidWindowEvent &event) override {
     event = {};
@@ -224,10 +228,11 @@ int main() {
   CHECK(!manager.present_egl_surface(901));
   CHECK(manager.present_egl_surface(900));
   {
-    // Present pacing: a frame reaches the host at a boundary of the 60 Hz display clock, one per boundary (every
-    // second one with swap interval 2); an unknown surface and swap interval 0 are not paced.
-    constexpr int64_t period = frost::AndroidSurfaceManager::kVsyncPeriodNs;
-    CHECK(period == 1000000000LL / 60);  // the managed framework's DisplayClock period
+    // Present pacing: a frame reaches the host at a boundary of the display clock, one per boundary (every second
+    // one with swap interval 2); an unknown surface and swap interval 0 are not paced. A backend that cannot tell
+    // the display's rate gets 60 Hz.
+    const int64_t period = manager.vsync_period_ns();
+    CHECK(period == std::llround(1e9 / 60.0) && period == frost::AndroidSurfaceManager::kDefaultVsyncPeriodNs);
     CHECK(manager.present_deadline(901, 1) == 0);
     CHECK(manager.present_deadline(900, 0) == 0);
     (void)manager.present_deadline(900, 1);  // takes the current or next boundary
@@ -321,6 +326,38 @@ int main() {
     CHECK(scaled->width == 1920 && scaled->height == 1080 && !scaled->host_resize);
   }
   CHECK(manager.density_dpi() == 160);
+  // The display clock follows the display the window opens on, up to 240 Hz, and paces presents on that grid; the
+  // Frame rate setting (BIFROST_ANDROID_REFRESH) fixes it instead. A faster display runs at a whole divisor, an
+  // unknown or implausible rate at 60 Hz.
+  {
+    namespace refresh = frost::display_refresh;
+    CHECK(refresh::period_ns(165.0, 0) == std::llround(1e9 / 165.0) && refresh::period_ns(240.0, 0) == std::llround(1e9 / 240.0));
+    CHECK(refresh::period_ns(59.94, 0) == std::llround(1e9 / 59.94));
+    CHECK(refresh::period_ns(360.0, 0) == std::llround(1e9 / 180.0) && refresh::period_ns(480.0, 0) == std::llround(1e9 / 240.0));
+    CHECK(refresh::period_ns(0, 0) == frost::AndroidSurfaceManager::kDefaultVsyncPeriodNs);
+    CHECK(refresh::period_ns(NAN, 0) == std::llround(1e9 / 60.0) && refresh::period_ns(20.0, 0) == std::llround(1e9 / 60.0));
+    CHECK(refresh::period_ns(165.0, 60) == std::llround(1e9 / 60.0));
+    CHECK(refresh::parse("60") == 60 && refresh::parse("240") == 240 && refresh::parse("display") == 0);
+    CHECK(refresh::parse("241") == 0 && refresh::parse("29") == 0 && refresh::parse("60hz") == 0 && refresh::parse(nullptr) == 0);
+    auto fast = std::make_shared<State>();
+    fast->refresh_hz = 165.0;
+    for (const char *setting : {static_cast<const char *>(nullptr), "60"}) {
+      if (setting) setenv("BIFROST_ANDROID_REFRESH", setting, 1); else unsetenv("BIFROST_ANDROID_REFRESH");
+      frost::AndroidSurfaceManager local(std::make_unique<TestBackend>(fast));
+      CHECK(local.vsync_period_ns() == frost::AndroidSurfaceManager::kDefaultVsyncPeriodNs);  // before the window
+      CHECK(local.set_buffers_geometry(1280, 720, 1) == 0 && local.open_host_window());
+      const int64_t expected = std::llround(1e9 / (setting ? 60.0 : 165.0));
+      CHECK(local.vsync_period_ns() == expected);
+      const auto surface = local.from_surface(500);
+      local.register_egl_surface(902, surface);
+      (void)local.present_deadline(902, 1);
+      const int64_t first = local.present_deadline(902, 1), second = local.present_deadline(902, 1);
+      CHECK(first > 0 && first % expected == 0 && second == first + expected);
+      local.destroy_egl_surface(902);
+      local.release(surface);
+    }
+    unsetenv("BIFROST_ANDROID_REFRESH");
+  }
   // The configured back key ([android] back_key) arrives as KEYCODE_BACK;
   // other keys keep their codes and "none" disables the mapping.
   CHECK(frost::android_keycode_for_name("Escape") == 111);

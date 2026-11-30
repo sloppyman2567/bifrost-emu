@@ -19,6 +19,7 @@
 //     AInputQueue_getEvent hands out stable guest handles into a fixed
 //     slot table and the AMotionEvent_*/AKeyEvent_* getters read back.
 #include "System/Android/Surface/Surface.hpp"
+#include "System/Android/Window/DisplayRefresh.hpp"
 
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -31,6 +32,7 @@
 #include <ctime>
 #include <thread>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <cerrno>
@@ -112,6 +114,11 @@ bool AndroidSurfaceManager::open_host_window() {
     }
     natural_width_ = width_;
     natural_height_ = height_;
+    // The display clock runs at the rate of the display the window opened on (or the Frame rate setting), before
+    // the app's first frame and before the managed framework reads the period (op 30).
+    vsync_period_ns_.store(display_refresh::period_ns(window_backend_->display_refresh_hz(),
+                                                      display_refresh::parse(std::getenv("BIFROST_ANDROID_REFRESH"))),
+                           std::memory_order_relaxed);
     window_open_ = true;
     return true;
 }
@@ -314,10 +321,10 @@ int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_i
     // The first boundary at or after now - slack: a frame that finishes just
     // past a boundary still takes it, one that misses it by more waits for
     // the next (a whole dropped frame, as on a phone).
-    const int64_t from = now - kPresentSlackNs;
-    int64_t slot = (from + kVsyncPeriodNs - 1) / kVsyncPeriodNs * kVsyncPeriodNs;
+    const int64_t from = now - kPresentSlackNs, period = vsync_period_ns();
+    int64_t slot = (from + period - 1) / period * period;
     int64_t& last = egl_present_slots_[egl_surface];
-    if (last) slot = std::max(slot, last + static_cast<int64_t>(swap_interval) * kVsyncPeriodNs);
+    if (last) slot = std::max(slot, last + static_cast<int64_t>(swap_interval) * period);
     last = slot;
     return slot > now ? slot : 0;
 }
@@ -728,7 +735,7 @@ int AndroidSurfaceManager::looper_poll(CPU& cpu, int timeout_ms, int* out_fd,
             // Callbacks posted from inside a callback wait for the next one.
             if (!l->frames.empty()) {
                 const int64_t now = monotonic_ns();
-                vsync_ns = now - now % kVsyncPeriodNs;
+                vsync_ns = now - now % vsync_period_ns();
                 for (size_t i = 0; i < l->frames.size();) {
                     if (l->frames[i].due_ns < vsync_ns) {
                         due.push_back(l->frames[i]);
@@ -828,8 +835,8 @@ int AndroidSurfaceManager::looper_poll(CPU& cpu, int timeout_ms, int* out_fd,
         // vsync that has a due callback or for the deadline.
         int64_t wake_at = std::min<int64_t>(deadline, now + 2000000LL);
         if (next_frame_due != INT64_MAX) {
-            int64_t tick = next_frame_due - next_frame_due % kVsyncPeriodNs +
-                           kVsyncPeriodNs;
+            const int64_t period = vsync_period_ns();
+            int64_t tick = next_frame_due - next_frame_due % period + period;
             wake_at = std::min(wake_at, tick);
         }
         if (wake_at > now)

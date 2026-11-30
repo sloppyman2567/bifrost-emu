@@ -41,6 +41,10 @@ RESOLUTIONS = (("window", "Follow the window (default)"), ("720", "720p"), ("108
 # default) leaves the window alone and turns the app's panel inside it; reshape gives the window the panel's new shape each
 # time (BIFROST_ANDROID_ROTATION=reshape), which can reach past the screen: a Wayland client cannot place its window.
 ROTATIONS = (("keep", "Keep the window (default)"), ("reshape", "Reshape the window"))
+# How often the app's display refreshes. display (the default) follows the host display the window opens on, up to 240 Hz,
+# and 60 Hz when its rate is unknown; 60 fixes it at 60 Hz (BIFROST_ANDROID_REFRESH=60), for a game that runs too fast or
+# unevenly at a higher rate.
+FRAME_RATES = (("display", "Match the display (default)"), ("60", "60 Hz"))
 # auto follows the host's default route; offline blocks all non-loopback IP traffic (BIFROST_ANDROID_OFFLINE=1) and
 # reports no network to Android.
 NETWORKS = ("auto", "offline")
@@ -58,9 +62,10 @@ CHOICES = {"window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "window_mode": tuple(name for name, _ in WINDOW_MODES),
            "resolution": tuple(name for name, _ in RESOLUTIONS),
            "rotation": tuple(name for name, _ in ROTATIONS),
+           "frame_rate": tuple(name for name, _ in FRAME_RATES),
            "controller": tuple(name for name, _ in CONTROLLERS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "menu_entry")
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "menu_entry")
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
 PROPERTY_PREFIX = "property."
 
@@ -186,12 +191,14 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_ROTATION"] = settings["rotation"]
     if "controller" in settings:
         env["BIFROST_ANDROID_CONTROLLER"] = settings["controller"]
+    if settings.get("frame_rate", "display") != "display":
+        env["BIFROST_ANDROID_REFRESH"] = settings["frame_rate"]
     return flags, env
 
 
 # One app's window: never passed on to a window of another app that its session starts (a Google sign-in).
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
-                      "BIFROST_ANDROID_ROTATION")
+                      "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH")
 
 
 def apply_to_launch(app, options, environment):

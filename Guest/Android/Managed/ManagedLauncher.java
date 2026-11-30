@@ -165,6 +165,7 @@ public final class ManagedLauncher {
     private static boolean fixedWindowSize;
     private static int appliedOrientation = Integer.MIN_VALUE;
     private static native int displaySize(long[] size); // host display pixel width, height
+    private static native long displayPeriod(); // display clock period in ns, negative errno without a window
     static native int audioConfig(long[] config); // also FrameworkNativeServices.AudioFlinger
     private static native int activeAudioOutputs();
     private static native int processState(int state);
@@ -298,7 +299,7 @@ public final class ManagedLauncher {
                 if (step == 0) { // query future frame timeline
                     connection.transact(4, data, reply, 0);
                     reply.readException();
-                    if (reply.readInt() != 1 || reply.readLong() != FrameworkNativeServices.DISPLAY_PERIOD_NS ||
+                    if (reply.readInt() != 1 || reply.readLong() != FrameworkNativeServices.displayPeriodNs() ||
                             reply.readInt() != 0 || reply.readInt() != 1)
                         throw new AssertionError("invalid vsync timeline");
                     long id = reply.readLong(), deadline = reply.readLong(), presentation = reply.readLong();
@@ -309,7 +310,7 @@ public final class ManagedLauncher {
                 } else if (step == 1) {
                     connection.transact(3, data, null, IBinder.FLAG_ONEWAY);
                     ByteBuffer frame = readDisplayEvent(receive, true);
-                    if (frame.getInt(0) != 0x7673796e || frame.getLong(32) != FrameworkNativeServices.DISPLAY_PERIOD_NS || frame.getInt(44) != 1)
+                    if (frame.getInt(0) != 0x7673796e || frame.getLong(32) != FrameworkNativeServices.displayPeriodNs() || frame.getInt(44) != 1)
                         throw new AssertionError("invalid one-shot vsync");
                     Thread.sleep(40);
                     if (readDisplayEvent(receive, false) != null) throw new AssertionError("one-shot repeated");
@@ -1440,6 +1441,8 @@ public final class ManagedLauncher {
             loadActivityLibrary();
             int error = openWindow(portrait ? 720 : 1280, portrait ? 1280 : 720);
             if (error != 0) throw new IllegalStateException("host window: " + error);
+            // The display clock follows the display the window opened on, before the app reads the display or draws.
+            FrameworkNativeServices.setDisplayPeriod(displayPeriod());
             long[] metrics = new long[3];
             error = windowMetrics(metrics);
             if (error != 0) throw new IllegalStateException("host window metrics: " + error);
@@ -2166,6 +2169,7 @@ public final class ManagedLauncher {
                 loadActivityLibrary();
                 int error = openWindow(640, 480);
                 if (error != 0) throw new IllegalStateException("renderer probe window: " + error);
+                FrameworkNativeServices.setDisplayPeriod(displayPeriod());
             }
             System.out.println("ACTIVITY_HEAP_POLICY maxMb=" + Runtime.getRuntime().maxMemory() / 1048576);
             if (android.webkit.WebView.getWebViewClassLoader() == null)

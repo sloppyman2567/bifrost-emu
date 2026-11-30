@@ -405,9 +405,9 @@ final class FrameworkDisplay implements FrameworkServices.Call {
         });
     }
 
-    // One 60 Hz display with id 0: 480x800 at 160 dpi unless play mode sizes
-    // it to the host window's native pixels and scale before the app first
-    // queries it.
+    // One display with id 0: 480x800 at 160 dpi unless play mode sizes it to
+    // the host window's native pixels and scale before the app first queries
+    // it, refreshing at the display clock's rate (60 Hz until the window opens).
     private static Object displayInfo(int width, int height, int densityDpi, int rotation) throws Exception {
         Class<?> type = Class.forName("android.view.DisplayInfo");
         Object info = type.getConstructor().newInstance();
@@ -426,12 +426,14 @@ final class FrameworkDisplay implements FrameworkServices.Call {
         type.getField("state").setInt(info, 2);  // Display.STATE_ON
         type.getField("type").setInt(info, 1);   // Display.TYPE_INTERNAL
         Class<?> modeType = Class.forName("android.view.Display$Mode");
+        float rate = FrameworkNativeServices.displayRefreshRate();
         Object mode = modeType.getConstructor(int.class, int.class, int.class, float.class)
-                .newInstance(1, width, height, 60f);
+                .newInstance(1, width, height, rate);
         Object modes = Array.newInstance(modeType, 1);
         Array.set(modes, 0, mode);
         type.getField("supportedModes").set(info, modes);
         type.getField("appsSupportedModes").set(info, modes);
+        type.getField("renderFrameRate").setFloat(info, rate);
         type.getField("modeId").setInt(info, 1);
         type.getField("defaultModeId").setInt(info, 1);
         return info;

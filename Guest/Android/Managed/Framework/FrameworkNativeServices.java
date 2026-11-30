@@ -262,10 +262,16 @@ final class FrameworkNativeServices {
     }
 
     // Android 15 ISurfaceComposer / IDisplayEventConnection and BitTube wire
-    // formats. This virtual display uses a monotonic 60 Hz clock, as does the
-    // NDK adapter. Real libgui/libandroid_runtime own the receiver and deliver
+    // formats. This virtual display uses a monotonic clock at the host display's
+    // rate, as does the NDK adapter. Real libgui/libandroid_runtime own the receiver and deliver
     // callbacks on the client's MessageQueue; no Java Choreographer override.
-    static final long DISPLAY_PERIOD_NS = 1000000000L / 60;
+    // The display clock's period: the refresh rate of the host display holding the window, up to 240 Hz, or the Frame
+    // rate setting. ManagedLauncher sets it from window op 30 once the window is open, before the app starts; 60 Hz until
+    // then. The NDK adapter's AChoreographer and present pacing use the same period on the same CLOCK_MONOTONIC grid.
+    private static volatile long displayPeriodNs = (1000000000L + 30) / 60;  // 60 Hz, rounded as the host rounds it
+    static long displayPeriodNs() { return displayPeriodNs; }
+    static void setDisplayPeriod(long periodNs) { if (periodNs > 0) displayPeriodNs = periodNs; }
+    static float displayRefreshRate() { return 1e9f / displayPeriodNs; }
     static final long PHYSICAL_DISPLAY_ID = 1;
     static final class DisplayClock implements Runnable {
         private final Handler handler;
@@ -301,15 +307,15 @@ final class FrameworkNativeServices {
             connections.add(new ConnectionRef(connection));
         }
         @Override public synchronized void run() {
-            long now = System.nanoTime();
-            long tick = now / DISPLAY_PERIOD_NS;
+            long now = System.nanoTime(), period = displayPeriodNs;
+            long tick = now / period;
             for (int i = connections.size() - 1; i >= 0; i--) {
                 DisplayEventConnection connection = connections.get(i).get();
-                if (connection == null || !connection.tick(tick)) {
+                if (connection == null || !connection.tick(tick, period)) {
                     connections.remove(i).close();
                 }
             }
-            long delay = ((tick + 1) * DISPLAY_PERIOD_NS - System.nanoTime() + 999999) / 1000000;
+            long delay = ((tick + 1) * period - System.nanoTime() + 999999) / 1000000;
             handler.postAtTime(this, SystemClock.uptimeMillis() + Math.max(1, delay));
         }
     }
@@ -367,20 +373,20 @@ final class FrameworkNativeServices {
             packet.putLong(16, timestamp);
             return packet;
         }
-        synchronized boolean tick(long tick) {
+        synchronized boolean tick(long tick, long period) {
             if (closed) return false;
             if (receive != null || tick == lastTick) return true;
             lastTick = tick;
             if (rate == 0 ? !requested : tick % rate != 0) return true;
-            long timestamp = tick * DISPLAY_PERIOD_NS;
+            long timestamp = tick * period;
             ByteBuffer packet = event(0x7673796e, timestamp); // fourcc('v','s','y','n')
             packet.putInt(24, (int) tick);
-            packet.putLong(32, DISPLAY_PERIOD_NS);
+            packet.putLong(32, period);
             packet.putInt(40, 0); // preferred timeline
             packet.putInt(44, 1); // one valid timeline, capacity seven
             packet.putLong(48, tick);
-            packet.putLong(56, timestamp + DISPLAY_PERIOD_NS - 2000000);
-            packet.putLong(64, timestamp + DISPLAY_PERIOD_NS);
+            packet.putLong(56, timestamp + period - 2000000);
+            packet.putLong(64, timestamp + period);
             if (sendEvent(packet.array())) requested = false;
             return !closed;
         }
@@ -411,11 +417,12 @@ final class FrameworkNativeServices {
             } else if (code == 3) {
                 if (rate == 0) requested = true; // oneway, repeated requests coalesce
             } else {
-                long tick = System.nanoTime() / DISPLAY_PERIOD_NS;
-                long presentation = (tick + 1) * DISPLAY_PERIOD_NS;
+                long period = displayPeriodNs;
+                long tick = System.nanoTime() / period;
+                long presentation = (tick + 1) * period;
                 reply.writeNoException();
                 reply.writeInt(1); // nonnull native ParcelableVsyncEventData
-                reply.writeLong(DISPLAY_PERIOD_NS);
+                reply.writeLong(period);
                 reply.writeInt(0);
                 reply.writeInt(1);
                 reply.writeLong(tick);
@@ -455,7 +462,7 @@ final class FrameworkNativeServices {
     // android.gui.ISurfaceComposer (AOSP 15 ISurfaceComposer.aidl; codes are
     // FIRST_CALL_TRANSACTION + declaration index). The physical display is
     // FrameworkDisplay's: libnativedisplay (HWUI's DeviceInfo) and Java see
-    // the same pixel size, density and 60 Hz mode.
+    // the same pixel size, density and refresh rate.
     static final class SurfaceComposer extends Binder {
         static final String DESCRIPTOR = "android.gui.ISurfaceComposer";
         static final int CREATE_DISPLAY_EVENT_CONNECTION = 2, GET_PHYSICAL_DISPLAY_IDS = 6,
@@ -494,7 +501,8 @@ final class FrameworkNativeServices {
                     return;
                 }
                 case GET_DYNAMIC_DISPLAY_INFO_FROM_ID: {
-                    long period = DISPLAY_PERIOD_NS;
+                    long period = displayPeriodNs;
+                    float rate = 1e9f / period;
                     int start = begin(reply);
                     reply.writeInt(1);                        // supportedDisplayModes
                     int mode = begin(reply);
@@ -502,13 +510,13 @@ final class FrameworkNativeServices {
                     int size = begin(reply); reply.writeInt(metrics[0]); reply.writeInt(metrics[1]); end(reply, size);
                     reply.writeFloat(metrics[2]); reply.writeFloat(metrics[2]);  // x/y dpi
                     reply.writeIntArray(new int[0]);          // supportedHdrTypes
-                    reply.writeFloat(60f); reply.writeFloat(60f);  // peak refresh, vsync rate
+                    reply.writeFloat(rate); reply.writeFloat(rate);  // peak refresh, vsync rate
                     reply.writeLong(0); reply.writeLong(0);   // app/sf vsync offsets
                     reply.writeLong(period);                  // presentation deadline
                     reply.writeInt(0);                        // group
                     end(reply, mode);
                     reply.writeInt(DISPLAY_MODE_ID);          // activeDisplayModeId
-                    reply.writeFloat(60f);                    // renderFrameRate
+                    reply.writeFloat(rate);                   // renderFrameRate
                     reply.writeIntArray(new int[] {0});       // ColorMode.NATIVE
                     reply.writeInt(0);                        // activeColorMode
                     int hdr = begin(reply);
@@ -549,7 +557,7 @@ final class FrameworkNativeServices {
                 reply.writeNoException();
                 int start = begin(reply);
                 reply.writeLong(System.nanoTime());
-                reply.writeLong(DISPLAY_PERIOD_NS);
+                reply.writeLong(displayPeriodNs);
                 end(reply, start);
                 return true;
             }
