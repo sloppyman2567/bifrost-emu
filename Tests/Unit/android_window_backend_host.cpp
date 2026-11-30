@@ -239,6 +239,26 @@ int main() {
     const int64_t first = manager.present_deadline(900, 1), second = manager.present_deadline(900, 1);
     CHECK(first > 0 && first % period == 0 && second == first + period);
     CHECK(manager.present_deadline(900, 2) == second + 2 * period);
+    // A frame in time for its boundary waits for it; one that missed it by more than the slack goes at once and
+    // takes the next boundary, and the frame after that is paced again.
+    using M = frost::AndroidSurfaceManager;
+    const int64_t base = 1000 * period;
+    int64_t last = 0;
+    CHECK(M::present_slot(base + 2000000, period, 1, last) == base + period && last == base + period);
+    CHECK(M::present_slot(base + period + 3000000, period, 1, last) == base + 2 * period);
+    CHECK(M::present_slot(base + 3 * period + M::kPresentSlackNs, period, 1, last) == base + 3 * period);
+    const int64_t late = base + 4 * period + M::kPresentSlackNs + 1;
+    CHECK(M::present_slot(late, period, 1, last) == late && last == base + 5 * period);
+    CHECK(M::present_slot(late + 1000, period, 2, last) == base + 7 * period);
+    // A game that sleeps until 1/30 s after each frame began (Battle Cats) is never held at 60 Hz: holding it to
+    // the next boundary whenever it ran a little past one turned a 30 FPS game into a mix of 33 and 50 ms frames.
+    int64_t now = base + 100 * period + 300000;
+    last = 0;
+    (void)M::present_slot(now, period, 1, last);
+    for (int frame = 0; frame < 120; ++frame) {
+      now += 33333333 + 400000;
+      CHECK(M::present_slot(now, period, 1, last) <= now);  // never waits
+    }
   }
   manager.pump_host_events(nullptr);
   CHECK(state->title.find("Android EGL") != std::string::npos);

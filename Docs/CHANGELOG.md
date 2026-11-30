@@ -81,6 +81,10 @@ Windows and games:
 
 Fixed:
 
+- Games that hold themselves to 30 FPS with a timer, such as Battle Cats, run at an even 30 again. With Frame rate at 60 Hz,
+  a frame that finished a little after a display tick waited for the next one, so Battle Cats mixed 33 and 50 ms frames;
+  on a 165 Hz monitor every frame waited, for 27.5 FPS. A frame that misses its tick now goes out at once, the way a phone's
+  app keeps running while the screen catches up. Frames that are on time still wait for their tick.
 - The app library no longer shrinks when a game ends. In the gamepad layout it comes back to the front after a game, and
   doing that also took a maximised window out of maximised. It now keeps its size.
 - Games that draw at a lower resolution than their window, such as Goat Simulator Free (Unreal Engine), showed their

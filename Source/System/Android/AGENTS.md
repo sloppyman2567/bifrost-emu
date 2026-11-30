@@ -22,10 +22,12 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   and Java reads it with window op 30 right after `openWindow`, before any app code. Every `openWindow` call must
   be followed by `setDisplayPeriod(displayPeriod())`, and reported refresh rates come from the period, never a
   literal. `eglSwapBuffers` on an Android window's EGL surface waits
-  for `present_deadline` (the next boundary, one frame per boundary, every *n* for
-  `eglSwapInterval(n)`, unpaced for 0), as SurfaceFlinger shows a buffer at the next vsync: frame times stay on
-  the grid, at about a frame more latency than presenting at once. `test-android-window-backend` covers the
-  deadlines and `android_looper` the shared period.
+  for `present_deadline` (`present_slot`: one frame per boundary, every *n* for `eglSwapInterval(n)`, unpaced
+  for 0), as SurfaceFlinger shows a buffer at the next vsync: on-time frames stay on the grid, at up to a frame
+  more latency than presenting at once. A frame that missed its boundary by more than `kPresentSlackNs` goes at
+  once and takes the next one; never hold it a period, since queueBuffer does not block and timer-paced games
+  (Battle Cats sleeps to 1/30 s after each frame starts) lose that time on every late frame.
+  `test-android-window-backend` covers the deadlines and `android_looper` the shared period.
 - Framework service stubs are strict: add the exact observed method contract,
   not a blanket default. Preserve package query filtering/copy isolation and
   per-Activity manifest/requested orientation.
