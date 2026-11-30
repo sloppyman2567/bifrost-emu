@@ -1341,7 +1341,10 @@ formats are not turned into successful dummy allocations.
 `mapper.bifrost.so` implements the Android 15 stable-C mapper v5 ABI. The adapter
 builder fetches checksum-pinned AOSP mapper/native-handle headers and the managed
 runtime installs the library at `/vendor/lib64/hw`. The visible default linker
-namespace includes that location for `android_load_sphal_library` fallback.
+namespace includes that location for `android_load_sphal_library` fallback. On API 35
+libui's Gralloc5 loads it only through `openDeclaredPassthroughHal("mapper", "bifrost")`,
+which asks the service manager `isDeclared("mapper/bifrost")` and then `updatableViaApex`;
+the realm registry declares that name beside the allocator and answers null for the APEX.
 Allocations have one memfd containing a metadata prefix, linear pixels and an
 optional reserved region. Grow/shrink seals prevent truncation while imported;
 the mapper validates the transported layout and file size, duplicates the fd,

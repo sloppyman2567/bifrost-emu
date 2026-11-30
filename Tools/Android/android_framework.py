@@ -515,9 +515,8 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         # ro.dalvik.vm.enable_uffd_gc, which with userfaultfd selects ART's CMC
         # collector, the collector its boot image was built for. LineageOS keeps
         # these partitions inside its one system image and ships no vendor
-        # build.prop, so install the ones the image has; without the vendor copy
-        # AndroidRuntime uses its own small default heap instead of the SDK
-        # image's 192m growth and 512m maximum.
+        # build.prop, so install the ones the image has. The heap sizes a vendor
+        # copy would set come from load_android_properties (Properties.cpp).
         for source in ("/system_ext/etc/build.prop", "/product/etc/build.prop", "/vendor/build.prop"):
             if image_has(system, source):
                 dump(system, source, root / source.lstrip("/"))

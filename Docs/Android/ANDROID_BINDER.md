@@ -190,7 +190,8 @@ The wire subset follows the pinned image's
 and [Parcel interface header](https://android.googlesource.com/platform/frameworks/native/+/android-15.0.0_r1/libs/binder/Parcel.cpp):
 StrictMode, WorkSource, `SYST` and the String16 interface descriptor.
 It implements interface discovery, `getService`, `getService2`, `checkService`, `addService`,
-dump-priority-filtered `listServices`, `isDeclared` and `getDeclaredInstances`, with bounded ASCII names and aligned
+dump-priority-filtered `listServices`, `isDeclared`, `getDeclaredInstances` and `updatableViaApex` (always null), with
+bounded ASCII names and aligned
 parcels. `getService2` and `checkService` return the `Service` union (tag `serviceWithMetadata`, then the
 `ServiceWithMetadata` parcelable with `isLazyService` false), as libbinder's `Service::writeToParcel` writes it. The codes
 are the image's: an image with a different `IServiceManager` needs the table in `Services.cpp` changed with it. Lookups are nonblocking. `PING_TRANSACTION` returns status 0, as

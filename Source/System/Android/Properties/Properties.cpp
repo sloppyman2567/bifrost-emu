@@ -239,6 +239,15 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
         // .reqGlEsVersion and app checks read it. The managed graphics need a host GLES 3 context, so 3.0 is the
         // floor that always holds; a 3.1 or 3.2 host still reports its real version through glGetString.
         {"ro.opengles.version", "196608"},
+        // ART's application heap policy, which a device's vendor partition sets and the LineageOS GSI does not:
+        // without it AndroidRuntime caps every app at 16 MB. AOSP's phone-xhdpi-2048-dalvik-heap.mk, the profile
+        // the earlier SDK image used (frameworks/native/build).
+        {"dalvik.vm.heapstartsize", "8m"},
+        {"dalvik.vm.heapgrowthlimit", "192m"},
+        {"dalvik.vm.heapsize", "512m"},
+        {"dalvik.vm.heaptargetutilization", "0.75"},
+        {"dalvik.vm.heapminfree", "512k"},
+        {"dalvik.vm.heapmaxfree", "8m"},
     };
     for (const auto& [key, value] : kDefaults) props.emplace(key, value);
     // Bionic's tzset and libcore's default zone both read it, and take GMT without it. Read here, not

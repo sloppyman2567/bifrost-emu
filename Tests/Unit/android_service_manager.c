@@ -9,7 +9,7 @@
 static int checks;
 // IServiceManager codes of the pinned image's libbinder (LineageOS 22.2): getService2 sits at 2.
 enum { GET_SERVICE = 1, GET_SERVICE_2 = 2, CHECK_SERVICE = 3, ADD_SERVICE = 4, LIST_SERVICES = 5,
-       REGISTER_FOR_NOTIFICATIONS = 6, IS_DECLARED = 8, GET_DECLARED_INSTANCES = 9 };
+       REGISTER_FOR_NOTIFICATIONS = 6, IS_DECLARED = 8, GET_DECLARED_INSTANCES = 9, UPDATABLE_VIA_APEX = 10 };
 #define CHECK(x)                                                                                   \
     do {                                                                                           \
         ++checks;                                                                                  \
@@ -207,6 +207,18 @@ int main(void) {
     string16("android.hardware.graphics.allocator.IAllocator/default");
     CHECK(transact(client, IS_DECLARED, 0, 0, &reply));
     CHECK(!reply.flags && reply.data_size == 8 && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 1);
+    CHECK(!release_reply(client, &reply));
+    // libui's Gralloc5 loads the passthrough mapper only when "mapper/<suffix>" is declared and asks
+    // updatableViaApex next (null: not an APEX library).
+    token();
+    string16("mapper/bifrost");
+    CHECK(transact(client, IS_DECLARED, 0, 0, &reply));
+    CHECK(!reply.flags && reply.data_size == 8 && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 1);
+    CHECK(!release_reply(client, &reply));
+    token();
+    string16("mapper/bifrost");
+    CHECK(transact(client, UPDATABLE_VIA_APEX, 0, 0, &reply));
+    CHECK(!reply.flags && reply.data_size == 8 && *(int32_t *)(uintptr_t)(reply.buffer + 4) == -1);
     CHECK(!release_reply(client, &reply));
     token();
     string16("android.hardware.graphics.allocator.IAllocator/missing");
