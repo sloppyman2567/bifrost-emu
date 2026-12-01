@@ -27,7 +27,9 @@ constexpr double kUnitSize = 0.58;  // units, relative to the figures (MangoHud'
 constexpr double kNoteSize = 0.64;  // the footer
 constexpr double kGraphMaxMs = 50;  // the top of the frame-time graph, as in MangoHud
 constexpr double kOutlineAlpha = 0.9;
-constexpr int kBackendChars = 12;
+// Room for the longest backend the panel can be given, `Android Surface (OpenGL ES)` (27 glyphs): an Android window's
+// label carries the guest's API after the name, and a shorter limit cut that off at "Android EGL".
+constexpr int kBackendChars = 27;
 constexpr int kSubRows = 16;  // vertical samples per pixel when a glyph is rasterized
 
 // The separate stats window draws with this 5x7 font: one word per column with bit 0 at the top row; descenders

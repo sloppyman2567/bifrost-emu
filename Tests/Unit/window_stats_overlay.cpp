@@ -275,6 +275,14 @@ int main() {
     assert(flat(overlay_rows(named)).find("\n\nEmulator") != std::string::npos);
     assert(overlay_rows(named).size() == overlay_rows(stats).size() - 1);
   }
+  {
+    // A backend label long enough to carry the guest's API is drawn whole; the label column widens to fit it.
+    OverlayStats api = stats;
+    api.backend = "Android Surface (OpenGL ES)";
+    assert(flat(overlay_rows(api)).find("Android Surface (OpenGL ES)|") == 0);
+    api.backend = "Android EGL (Vulkan)";
+    assert(flat(overlay_rows(api)).find("Android EGL (Vulkan)|") == 0);
+  }
   OverlayStats idle = stats;
   idle.active = false; idle.sensors = SensorReading{}; idle.vram_known = false; idle.app.clear();
   idle.emulator_ram = 0; idle.gpu_name = "llvmpipe (LLVM 20.1.2, 256 bits)"; idle.frame_ms.clear();
