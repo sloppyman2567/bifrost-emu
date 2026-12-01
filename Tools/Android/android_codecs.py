@@ -4,11 +4,15 @@ This prepares immutable runtime inputs. A realm separately selects enabled
 components from host decode probes and owns all service processes.
 """
 from pathlib import Path
+import argparse
 import hashlib
+import json
+import shutil
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
-from android_media import ROOT, LIBRARY, dump, needed
+from android_media import ROOT, IMAGE_SHA256, LIBRARY, dump, needed
 from android_guest_dependencies import prepare_headers
 import android_art
 
@@ -23,6 +27,50 @@ def fingerprint():
         digest.update((ROOT / "Guest/Android/Launchers" / name).read_bytes())
     digest.update((ROOT / "Tests/Unit/android_bionic_start.S").read_bytes())
     return digest.hexdigest()
+
+
+# The two guest programs every framework gets, built where clang and lld are and shipped by the installer AppImage, so
+# installing from it needs neither: they depend only on their sources and on the pinned image's libraries they link.
+PREBUILT = ROOT / "build/android-codec-adapters"
+PREBUILT_FILES = ("system/lib64/libbifrost-media-log.so", "system/bin/bifrost-media-resource")
+
+
+def file_sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def take_prebuilt(root):
+    """Copy the prebuilt programs into `root` when they were built from these sources and this image; False when there
+    are none for them (the caller compiles them)."""
+    try:
+        record = json.loads((PREBUILT / "prebuilt.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if record.get("adapter_fingerprint") != fingerprint() or record.get("image_sha256") != IMAGE_SHA256:
+        return False
+    for name in PREBUILT_FILES:
+        source = PREBUILT / name
+        if source.is_symlink() or not source.is_file() or file_sha256(source) != record.get("files", {}).get(name):
+            raise ValueError(f"Modified prebuilt codec adapter: {name}")
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    return True
+
+
+def save_prebuilt(framework, destination=PREBUILT):
+    """Keep a provisioned framework's two programs for take_prebuilt, if that framework is current."""
+    metadata = json.loads((framework / "bifrost-framework.json").read_text())
+    if metadata.get("image_sha256") != IMAGE_SHA256 or metadata.get("codecs", {}).get("adapter_fingerprint") != fingerprint():
+        raise ValueError(f"{framework} is not current; run Tools/Android/android_framework.py --replace-obsolete first")
+    files = {}
+    for name in PREBUILT_FILES:
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(framework / name, target)
+        files[name] = file_sha256(target)
+    (destination / "prebuilt.json").write_text(json.dumps(
+        {"adapter_fingerprint": fingerprint(), "image_sha256": IMAGE_SHA256, "files": files}, sort_keys=True) + "\n")
 
 
 def install(root, system, work):
@@ -64,26 +112,27 @@ def install(root, system, work):
                 dump(system, "/system/lib64/" + name, target)
                 known.add(name)
                 queue.append(target)
-    source = ROOT / "Guest/Android/Launchers"
-    bionic = root / "apex/com.android.runtime/lib64/bionic"
-    headers = prepare_headers(work / "codec-headers")
-    common = ["clang", "--target=aarch64-linux-android35", "-fuse-ld=lld", "-nostdlib",
-              "-O2", "-Wl,-z,max-page-size=16384", *headers]
-    subprocess.run(common + ["-shared", "-fPIC", "-Wl,-z,defs", str(source / "media_log.c"),
-                   str(root / "system/lib64/liblog.so"), str(bionic / "libc.so"),
-                   "-o", str(root / "system/lib64/libbifrost-media-log.so")], check=True)
-    if host_bridge:
-        subprocess.run(common + ["-shared", "-fPIC", "-Wl,-z,defs",
-                       str(source / "codec2_store.c"), str(source / "codec2_store.S"),
-                       str(root / "vendor/lib64/libgoldfish_codec2_store.so"),
-                       str(bionic / "libc.so"), str(bionic / "libdl.so"),
-                       "-o", str(root / "system/lib64/libbifrost-codec2-store.so")], check=True)
-    subprocess.run(common + ["-fPIE", "-pie", "-Wl,--dynamic-linker=/system/bin/linker64",
-                   "-Wl,--allow-shlib-undefined", str(ROOT / "Tests/Unit/android_bionic_start.S"),
-                   str(source / "media_resource.c"),
-                   str(root / "system/lib64/libresourcemanagerservice.so"),
-                   str(root / "system/lib64/libbinder_ndk.so"), str(bionic / "libc.so"),
-                   "-o", str(root / "system/bin/bifrost-media-resource")], check=True)
+    if host_bridge or not take_prebuilt(root):
+        source = ROOT / "Guest/Android/Launchers"
+        bionic = root / "apex/com.android.runtime/lib64/bionic"
+        headers = prepare_headers(work / "codec-headers")
+        common = ["clang", "--target=aarch64-linux-android35", "-fuse-ld=lld", "-nostdlib",
+                  "-O2", "-Wl,-z,max-page-size=16384", *headers]
+        subprocess.run(common + ["-shared", "-fPIC", "-Wl,-z,defs", str(source / "media_log.c"),
+                       str(root / "system/lib64/liblog.so"), str(bionic / "libc.so"),
+                       "-o", str(root / "system/lib64/libbifrost-media-log.so")], check=True)
+        if host_bridge:
+            subprocess.run(common + ["-shared", "-fPIC", "-Wl,-z,defs",
+                           str(source / "codec2_store.c"), str(source / "codec2_store.S"),
+                           str(root / "vendor/lib64/libgoldfish_codec2_store.so"),
+                           str(bionic / "libc.so"), str(bionic / "libdl.so"),
+                           "-o", str(root / "system/lib64/libbifrost-codec2-store.so")], check=True)
+        subprocess.run(common + ["-fPIE", "-pie", "-Wl,--dynamic-linker=/system/bin/linker64",
+                       "-Wl,--allow-shlib-undefined", str(ROOT / "Tests/Unit/android_bionic_start.S"),
+                       str(source / "media_resource.c"),
+                       str(root / "system/lib64/libresourcemanagerservice.so"),
+                       str(root / "system/lib64/libbinder_ndk.so"), str(bionic / "libc.so"),
+                       "-o", str(root / "system/bin/bifrost-media-resource")], check=True)
     if host_bridge:
         # Keep the image's codec limits, but omit reference-emulator measurements,
         # OMX entries (no OMX service), and unvalidated adaptive-playback promises.
@@ -167,3 +216,19 @@ def linker_section(apex_paths, system_paths, shared_libraries, bionic_libraries)
             "namespace.system.permitted.paths = /apex:/system:/vendor\n"
             "namespace.system.links = default\n"
             "namespace.system.link.default.shared_libs = " + ":".join(bionic_libraries) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Keep the codec adapters of a provisioned framework for the AppImage.")
+    parser.add_argument("--save-prebuilt", action="store_true", required=True,
+                        help=f"copy them from build/android-framework/rootfs to {PREBUILT.relative_to(ROOT)}")
+    parser.parse_args()
+    try:
+        save_prebuilt(ROOT / "build/android-framework/rootfs")
+    except (OSError, ValueError) as error:
+        sys.exit(f"error: {error}")
+    print(f"Saved the codec adapters in {PREBUILT}")
+
+
+if __name__ == "__main__":
+    main()

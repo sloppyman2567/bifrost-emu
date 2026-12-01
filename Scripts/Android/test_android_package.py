@@ -266,6 +266,32 @@ class CodecLinkerTests(unittest.TestCase):
         self.assertEqual(lines["namespace.default.link.system.shared_libs"], "libmediandk.so:liblog.so")
         self.assertEqual(lines["namespace.system.link.default.shared_libs"], "libc.so:libdl.so")
 
+    def test_prebuilt_programs_are_taken_only_for_these_sources_and_this_image(self):
+        import json
+        import android_codecs
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        prebuilt, root = work / "prebuilt", work / "root"
+        files = {}
+        for name in android_codecs.PREBUILT_FILES:
+            (prebuilt / name).parent.mkdir(parents=True, exist_ok=True)
+            (prebuilt / name).write_bytes(name.encode())
+            files[name] = android_codecs.file_sha256(prebuilt / name)
+        record = {"adapter_fingerprint": android_codecs.fingerprint(), "image_sha256": android_codecs.IMAGE_SHA256,
+                  "files": files}
+        with patch.object(android_codecs, "PREBUILT", prebuilt):
+            self.assertFalse(android_codecs.take_prebuilt(root))                     # none: compiled as before
+            (prebuilt / "prebuilt.json").write_text(json.dumps(dict(record, image_sha256="another image")))
+            self.assertFalse(android_codecs.take_prebuilt(root))                     # built for another image
+            self.assertFalse((root / android_codecs.PREBUILT_FILES[0]).exists())
+            (prebuilt / "prebuilt.json").write_text(json.dumps(record))
+            self.assertTrue(android_codecs.take_prebuilt(root))
+            for name in android_codecs.PREBUILT_FILES:
+                self.assertEqual((root / name).read_bytes(), name.encode())
+            (prebuilt / android_codecs.PREBUILT_FILES[1]).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Modified prebuilt codec adapter"):
+                android_codecs.take_prebuilt(root)
+
     def test_required_libraries_come_from_field_8_without_namespace_entries(self):
         import android_codecs
         def text(field, value):
