@@ -1,6 +1,6 @@
 # Roadmap
 
-Current version: **2.0.0-rc.2**, a release candidate (November 29, 2026).
+Current version: **2.0.0-rc.3**, a release candidate (December 1, 2026).
 
 This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 with all their details are in the [archive](archive/roadmap-2026-11-25.md).
@@ -14,7 +14,7 @@ with all their details are in the [archive](archive/roadmap-2026-11-25.md).
 
 ### What's missing
 
-rc.2 is close, but it isn't production grade:
+rc.3 is close, but it isn't production grade:
 
 - Android is still experimental. Some media and system services are missing, and Google services come from microG.
 - It's mostly been tested on one AMD desktop. CI only covers Ubuntu 24.04 without a display, and the Steam Deck only in Desktop mode.

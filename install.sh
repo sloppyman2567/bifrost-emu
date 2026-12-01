@@ -164,8 +164,9 @@ fi
 if [ -z "$MODE" ]; then
     say ""
     say "${BOLD}What would you like to install?${RESET}"
+    say "Everything goes under $PREFIX."
     say "  1) bifrost-emu              run ARM64 Linux programs"
-    say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.5 GB of downloads)"
+    say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.3 GB of downloads)"
     while :; do
         printf 'Choice [1/2]: '
         read -r answer || die "no answer; run again with --emulator or --asgard"
@@ -252,7 +253,8 @@ if [ "$MODE" = asgard ]; then
         fi
     fi
 else
-    note "SDL3 is only used for Android windows; not needed for the emulator alone"
+    step "SDL3 (the host window Android apps draw into)"
+    note "not needed: only Android apps use it"
 fi
 
 # ── The emulator ───────────────────────────────────────────────────────
@@ -265,7 +267,7 @@ run make install PREFIX="$PREFIX" || die "installing to $PREFIX failed (is it wr
 # ── Asgard ─────────────────────────────────────────────────────────────
 if [ "$MODE" = asgard ]; then
     step "Installing Asgard (the Android layer)"
-    note "about 1.5 GB of pinned downloads the first time; an interrupted run resumes"
+    note "about 1.3 GB of pinned downloads the first time; an interrupted run resumes"
     run make provision-asgard PREFIX="$PREFIX" || die "Asgard setup failed; run this again to resume the downloads"
 fi
 

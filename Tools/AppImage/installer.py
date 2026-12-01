@@ -419,7 +419,7 @@ def terminal(args):
     for note in other_installs(args.prefix):
         print("Note: " + note)
     if installer.asgard:
-        print("Asgard (Android apps) is included" + (": the first install downloads the LineageOS image, about 1.3 GB."
+        print("Asgard (Android apps) is included" + (": the first install downloads the LineageOS image, about 1.1 GB."
                                                      if found["state"] == "new" else "."))
     question, default = QUESTIONS[found["state"]]
     if args.yes:
@@ -482,7 +482,7 @@ def window(args):
     found_label = QLabel()
     found_label.setWordWrap(True)
     layout.addWidget(found_label)
-    asgard = QCheckBox("Android apps (Asgard): the first install downloads the LineageOS image, about 1.3 GB, and needs "
+    asgard = QCheckBox("Android apps (Asgard): the first install downloads the LineageOS image, about 1.1 GB, and needs "
                        "about 1.3 GB of disk")
     asgard.setChecked(not args.no_asgard)
     layout.addWidget(asgard)

@@ -39,11 +39,11 @@ Tools/AppImage/build-appimage.sh    # writes build/appimage/Bifrost-Installer-<v
 ```
 
 It needs Docker and `appimagetool`, plus what `make android-provision` needs. The emulator, SDL3, a small Java runtime,
-`debugfs` and `readelf` are built in an Ubuntu 24.04 container, so the AppImage runs on glibc 2.39 or newer (Ubuntu
-24.04, Debian 13, Fedora 40 and later). The emulator
-is built with `USE_MEDIA=0`: the LineageOS image decodes video itself, and FFmpeg's libraries are named differently on
-each distribution. The launcher and the Android adapters are built on your machine. The AppImage also carries Python 3.12
-with PySide6 for its window and the app library. It never carries PyQt6, which is GPL.
+`debugfs` and `readelf` are built in an Ubuntu 24.04 container, so the AppImage runs on glibc 2.39 or newer (Ubuntu 24.04,
+Debian 13, Fedora 40 and later). The emulator is built with `USE_MEDIA=0`: the LineageOS image decodes video itself, and
+FFmpeg's libraries are named differently on each distribution. The launcher and the Android adapters are built on your
+machine. The AppImage also carries Python 3.12 with PySide6 for its window and the app library. It never carries PyQt6,
+which is GPL.
 
 The emulator and Asgard come from `HEAD`, so commit first. The script refuses to run if `Guest/Android`, `Scripts/Android`
 or `Tools/Android` have uncommitted changes. The LineageOS image isn't in the AppImage: the installer downloads it.

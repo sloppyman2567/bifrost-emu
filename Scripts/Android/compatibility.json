@@ -123,10 +123,10 @@
       "name": "Subway Surfers",
       "tested_version": "3.71.10",
       "status": "playable",
-      "checked": "2026-11-25",
+      "checked": "2026-12-01",
       "evidence": "Plays stably at about 60 FPS; ads work.",
       "notes": [
-        "On a Steam Deck it runs at 20 to 40 FPS in Desktop mode; in Game Mode the screen stays black."
+        "On a Steam Deck in Desktop mode gameplay runs at 50 to 60 FPS, usually nearer 60, in landscape; the picture fills the 16:10 screen with no black bars and looks a little stretched at that shape."
       ]
     },
     "com.robtopx.geometryjumplite": {

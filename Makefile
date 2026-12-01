@@ -1,4 +1,4 @@
-# bifrost-emu Makefile (2.0.0-rc.2)
+# bifrost-emu Makefile (2.0.0-rc.3)
 #
 # Auto-discovers all .cpp files under Source/ and compiles them into the
 # final bifrost-emu binary. Library builds (libbifrost.a) compile the

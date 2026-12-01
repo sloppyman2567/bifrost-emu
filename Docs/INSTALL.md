@@ -24,10 +24,10 @@ Or run the installer, which asks what you want:
 sh install.sh
 ```
 
-It offers the emulator alone, then a Linux rootfs (about 235 MB) for programs that need shared libraries; or the emulator with
-Asgard, for Android games. SDL3 comes from the distribution where it has a package, and is built from source with X11 or Wayland
-support where it does not. The rest is the same as `make bootstrap`, including the downloads and the `~/.local` prefix.
-`sh install.sh --help` lists the options (`--prefix`, `--skip-deps`, `--dry-run`).
+It offers the emulator alone, then a Linux rootfs (about 235 MB) for programs that need shared libraries, or the emulator
+with Asgard for Android games. Where the distribution has no SDL3 package it builds SDL3 from source, with X11 or Wayland
+support. Everything else is the same as `make bootstrap`, including the downloads and the `~/.local` prefix. `sh install.sh
+--help` lists the options (`--prefix`, `--skip-deps`, `--dry-run`).
 
 Then:
 
@@ -72,10 +72,10 @@ Your apps and their data stay in `~/.local/share/bifrost` until you delete that 
 
 ### The installer AppImage
 
-One file that installs everything under `~/.local`, with nothing to build and no administrator password. It brings its
-own Python, Qt and Java, so it only needs a 64-bit PC with glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or
-later) and working OpenGL drivers. It isn't published yet: build it with `Tools/AppImage/build-appimage.sh` (see
-[Building](BUILDING.md#the-installer-appimage)).
+One file that installs the emulator and Asgard under `~/.local`, with nothing to build and no administrator password. It
+brings its own Python, Qt, Java and SDL3, so it only needs a 64-bit PC with glibc 2.39 or newer (Ubuntu 24.04, Debian 13,
+Fedora 40 or later) and working OpenGL drivers. It isn't published yet: build it with `Tools/AppImage/build-appimage.sh`
+(see [Building](BUILDING.md#the-installer-appimage)).
 
 ```bash
 chmod +x Bifrost-Installer-*-x86_64.AppImage
@@ -83,14 +83,15 @@ chmod +x Bifrost-Installer-*-x86_64.AppImage
 ./Bifrost-Installer-*-x86_64.AppImage --cli    # the same in a terminal
 ```
 
-It downloads the LineageOS image (about 1.1 GB) while it installs, and resumes if you run it again after an interruption.
-The window says which step it is on, shows the download's percentage and continues while the slower steps (unpacking the
-image, copying Asgard) run. Press Stop to end a run partway, then start it again to carry on; reinstalling and uninstalling
-ask first.
-Run a newer AppImage the same way to update: it finds the install, says whether it's out of date and updates everything,
-downloading the Android image again only when a new one is needed.
-To remove everything, run it again and press Uninstall (`--uninstall` in a terminal); your Android apps and saves stay.
-It doesn't install the Linux rootfs: run `bifrost-emu --setup-rootfs` afterwards if a Linux program needs one.
+While it installs it downloads the LineageOS image (about 1.1 GB). The window names the step it is on and shows the
+download's percentage, so unpacking the image or copying Asgard doesn't look like a hang. Press Stop to end a run partway:
+run it again and it carries on from what was already downloaded.
+
+To update, run a newer AppImage the same way. It finds the install, says whether it is out of date, and downloads the
+Android image again only when a new one is needed. Reinstalling and uninstalling ask first.
+
+To remove everything, run it again and press Uninstall (`--uninstall` in a terminal). Your Android apps and saves stay. It
+doesn't install the Linux rootfs: run `bifrost-emu --setup-rootfs` afterwards if a program needs one.
 
 ### Debian and Ubuntu packages
 

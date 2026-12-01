@@ -8,21 +8,30 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
 
-## [Unreleased] — LineageOS base image, on the `lineage-microg` branch
+## [2.0.0-rc.3] — the LineageOS base image, and an installer you can watch and stop (2026-12-01)
 
-The Android runtime, framework and media libraries now come from the pinned LineageOS 22.2 arm64 image (Android 15),
-which is Apache-2.0 and can be downloaded and unpacked; Google's Android SDK system images are not. Video decodes with the
-image's own `c2.android.*` decoders on the emulated CPU, because the image has no vendor partition for the Goldfish host
-bridge, and `media.player` is unavailable without `/system/bin/mediaserver`. The managed launcher stops on
-`WifiManager.getSupportedFeatures`, which this framework does not expose the way the adapter expects.
+This is the third release candidate. The Android runtime, framework and media libraries now come from the pinned LineageOS
+22.2 arm64 image (Android 15). LineageOS is Apache-2.0, so its image can be downloaded and unpacked; Google's Android SDK
+images cannot. Video is decoded by the image's own `c2.android.*` decoders, on the emulated CPU, because the image has no
+vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
+have.
 
-- The Android image download measures the SourceForge mirrors before it starts and gives the parallel ranges to the
-  fastest ones, so a mirror that has been throttled no longer carries a share of the file and holds up the last stretch.
-- The installer keeps the downloaded Android image in `~/.cache/bifrost/android-media`, so an install that needs it again
-  resumes instead of downloading 1.3 GB once more.
-- Android apps now open a window on a machine that has no SDL3 of its own, such as a Steam Deck with SteamOS. The
-  emulator was built before SDL3 was fetched, and make 4.3 (Ubuntu 24.04, Debian 12) ignored the makefile's pkg-config
-  path, so the installer AppImage's build had no SDL3 at all.
+- The Android image comes in eight parallel ranges from SourceForge. Each mirror is timed first, and only the fast ones get
+  a range, so one throttled mirror can no longer hold up the end of the download.
+- The installer keeps the downloaded image in `~/.cache/bifrost/android-media`. An install that needs it again carries on
+  instead of downloading 1.1 GB once more.
+- Android apps open a window on a machine with no SDL3 of its own, such as a Steam Deck. The AppImage's emulator had been
+  built before SDL3 was fetched, and make 4.3 (Ubuntu 24.04, Debian 12) ignored the makefile's pkg-config path, so it had
+  no SDL3 code at all.
+- `sh install.sh` asks what to install, the emulator alone (with or without a Linux rootfs) or with Asgard. Where the
+  distribution has no SDL3 package it installs what building SDL3 needs.
+- There is an installer AppImage: one file that carries its own Python, Qt, Java and SDL3, so it needs no administrator
+  password and nothing to build. Build it with `Tools/AppImage/build-appimage.sh`.
+- The installer window says what it is doing. Each step gets a line in plain words, the download fills the bar, and a clock
+  shows how long it has been running. The steps also print as they go, so unpacking the image and copying Asgard no longer
+  look like a hang.
+- You can stop an install with the Stop button and start it again later; it carries on from what was already downloaded.
+  Reinstalling and uninstalling ask first.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

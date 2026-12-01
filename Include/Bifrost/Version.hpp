@@ -253,6 +253,11 @@ namespace arm64emu {
 // 2.0.0-rc.2 (2026-11-29), the second release candidate: faster float and loop code, Linux programs without the
 //   memory-bounds check, cheaper memory freeing in Android apps, and fixes for exit hangs, Vulkan crashes, memory use
 //   and games drawn in a corner; see CHANGELOG.md. What keeps it from being production grade is in Docs/roadmap.md.
-constexpr const char* VERSION  = "2.0.0-rc.2";
+// 2.0.0-rc.3 (2026-12-01), the third release candidate: the Android runtime, framework and media libraries come from a
+//   vanilla LineageOS 22.2 image, the image download starts on the fastest mirror and is kept between installs, Android
+//   windows work without a system SDL3, an installer AppImage carries everything it needs, and that installer says what
+//   it is doing, can be stopped and asks before reinstalling or removing; see CHANGELOG.md. What keeps it from being
+//   production grade is in Docs/roadmap.md.
+constexpr const char* VERSION  = "2.0.0-rc.3";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu
