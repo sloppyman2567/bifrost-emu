@@ -82,7 +82,9 @@ int main() {
   while (std::getline(cpuinfo, line)) {
     if (line.find("model name") != 0) continue;
     const auto start = line.find_first_not_of(" \t", line.find(':') + 1);
-    assert(title.find(" | " + line.substr(start) + " | ") != std::string::npos);
+    // The title names the CPU the way the panel does: "AMD Ryzen 7 5800X3D 8-Core Processor" reads as
+    // "AMD Ryzen 7 5800X3D", and Intel's generation and clock are dropped too.
+    assert(title.find(" | " + detail::short_cpu_name(line.substr(start)) + " | ") != std::string::npos);
     break;
   }
   assert(title.find(" | VRAM ") != std::string::npos);
@@ -97,6 +99,30 @@ int main() {
   note_present(&key, "Android EGL");
   assert(update_native(&key, info).find("frame 1") != std::string::npos);
   forget(&key);
+
+  // An Android window names the API the guest draws with: a context made current means OpenGL ES, a Vulkan device
+  // means Vulkan. A guest that did neither keeps the plain backend name. Each case gets its own window, since the
+  // title refreshes at most four times a second.
+  {
+    const uint64_t none[4] = {0, 0, 0, 0};
+    WindowInfo android;
+    android.title = "Android app";
+    android.w = 1280; android.h = 720;
+    int plain;
+    note_present(&plain, "Android Surface");
+    assert(update_native(&plain, android).find("Android Surface 0.0 FPS") != std::string::npos);
+    forget(&plain);
+    api("eglMakeCurrent", none, 1);
+    int gles;
+    note_present(&gles, "Android EGL");
+    assert(update_native(&gles, android).find("Android EGL (OpenGL ES) 0.0 FPS") != std::string::npos);
+    forget(&gles);
+    api("vkCreateDevice", none, 0);
+    int vulkan;
+    note_present(&vulkan, "Android Surface");
+    assert(update_native(&vulkan, android).find("Android Surface (Vulkan) 0.0 FPS") != std::string::npos);
+    forget(&vulkan);
+  }
 
   using namespace arm64emu::window_stats::detail;
   std::istringstream fdinfo("drm-client-id: 7\ndrm-pdev: 0000:01:00.0\n"

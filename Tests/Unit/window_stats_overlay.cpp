@@ -215,7 +215,11 @@ int main() {
 
   // Text.
   assert(detail::short_cpu_name("AMD Ryzen 7 5800X3D 8-Core Processor") == "AMD Ryzen 7 5800X3D");
+  assert(detail::short_cpu_name("AMD Ryzen 9 7950X3D 16-Core Processor") == "AMD Ryzen 9 7950X3D");
   assert(detail::short_cpu_name("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz") == "Intel Core i7-9700K");
+  // Intel's generation prefix is not part of the model, and neither is the clock.
+  assert(detail::short_cpu_name("12th Gen Intel(R) Core(TM) i7-12700K") == "Intel Core i7-12700K");
+  assert(detail::short_cpu_name("Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz") == "Intel Xeon E5-2680 v4");
   assert(detail::short_gpu_name("AMD Radeon RX 7600 (radeonsi, navi33, LLVM 21.1.4, DRM 3.64)") == "AMD Radeon RX 7600");
   assert(detail::short_gpu_name("NVIDIA GeForce RTX 3060/PCIe/SSE2") == "NVIDIA GeForce RTX 3060");
   assert(detail::short_gpu_name("llvmpipe (LLVM 20.1.2, 256 bits)") == "llvmpipe");
@@ -249,6 +253,7 @@ int main() {
          "\n"
          "Subway Surfers\n"
          "Emulator 13% CPU \xC2\xB7 2.1 GB\n"
+         "AMD Ryzen 7 5800X3D\n"
          "AMD Radeon RX 7600\t2.0.0-beta.1\n");
   {
     // MangoHud's colours: a label per metric, white figures that turn amber from 80 percent and red from 95
@@ -284,6 +289,7 @@ int main() {
          "[graph 0]\n"
          "\n"
          "Emulator --% CPU \xC2\xB7 --\n"
+         "AMD Ryzen 7 5800X3D\n"
          "llvmpipe\t2.0.0-beta.1\n");
 
   // Text measures per glyph: digits share one width (so figures align), and a wider letter is wider.
