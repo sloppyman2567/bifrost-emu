@@ -57,7 +57,7 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
 - **Shaders.** Not measured yet.
 - **30 and 60 FPS games on fast monitors.** The display runs at the monitor's rate. A steady 30 or 60 FPS doesn't divide into
   165 Hz, so frames alternate between five and six refreshes, or two and three. Phones switch the screen to a rate the game's
-  frame rate divides into; do the same, and let a game ask for a rate.
+  frame rate divides into; do the same, and let a game ask for a rate. Until then, Frame rate at 60 Hz keeps such a game exact.
 
 It's done when load times and frame times (median, p95 and p99) of a few games are measured and better.
 

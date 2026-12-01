@@ -2258,7 +2258,9 @@ adapter's AChoreographer and with present pacing. When the play window opens, th
 the monitor holding it (SDL3 `SDL_GetCurrentDisplayMode`) and `ManagedLauncher` reads the period back (window op 30)
 before the app starts: up to 240 Hz, a faster monitor at its largest whole divisor not above 240 (360 Hz runs at 180),
 and 60 Hz when the rate is unknown, below 30 Hz, before a window opens, or with another window backend. The app's
-Frame rate setting (`BIFROST_ANDROID_REFRESH`, `Window/DisplayRefresh.hpp`) can fix it at 60 Hz instead. It sends initial hotplug,
+Frame rate setting (`BIFROST_ANDROID_REFRESH`, `Window/DisplayRefresh.hpp`) can fix it at 60 Hz instead, which is exact for a
+game capped at 60 or 30 FPS because 60 divides every rate that is a whole multiple of 60; on a rate it doesn't divide (144,
+165, 200 Hz) such a game's frames land between boundaries and it settles below its cap, 55 FPS and 27.5 FPS on 165 Hz. It sends initial hotplug,
 coalesced one-shot vsync, and periodic vsync at the requested divisor; rate zero
 disables periodic delivery. Events use the pinned image's 224-byte layout (LineageOS 22.2 adds
 `numberQueuedBuffers` to `VsyncEventData`; Android 15 r1's was 216 bytes, and libgui aborts on a short event) with one

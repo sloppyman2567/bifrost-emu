@@ -580,7 +580,9 @@ def settings_dialog(window, app, settings):
             self.frame_rate.setCurrentIndex(max(0, self.frame_rate.findData(settings.get("frame_rate", "display"))))
             self.frame_rate.setToolTip("How often the app's screen refreshes. Match the display: as fast as the monitor the window "
                                        "opens on (165 Hz on a 165 Hz monitor, up to 240), so a game that keeps up runs that fast. "
-                                       "60 Hz: for a game that runs too fast or unevenly above 60")
+                                       "60 Hz: exact for a game capped at 60 or 30 FPS, and the fix for one that runs too fast or "
+                                       "unevenly. A capped game on a monitor whose rate 60 doesn't divide into (144, 165, "
+                                       "200 Hz) skips unevenly: about 55 FPS at 165 Hz, 27 for a 30 FPS game")
             window_row = QHBoxLayout(); window_row.setSpacing(8)  # one row, as Resolution below: the dialog fits 720 units
             window_row.addWidget(self.window_mode); window_row.addWidget(QLabel("Frame rate")); window_row.addWidget(self.frame_rate)
             window_row.addStretch(1)

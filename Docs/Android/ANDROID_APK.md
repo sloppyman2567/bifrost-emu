@@ -362,9 +362,18 @@ mean the game process has already launched.
 | `window_mode` | `resizable`, `keep` | `resizable` (the default) lets the host window resize the app's display; `keep` gives the app a fixed panel of the shape it opened at, scaled to the window and pillarboxed, as Android does for `resizeableActivity=false` (`BIFROST_ANDROID_WINDOW_MODE=keep`): for a game that draws wrongly in a window of another shape. See [Window shape](ANDROID_RUNTIME_REFERENCE.md#window-shape-2026-10-28) |
 | `resolution` | `window`, `720`, `1080`, `1440`, `2160` | the size the app draws its display at, as the short side in pixels (`1080` is 1080x1920 or 1920x1080), which the host window scales to its own size (`BIFROST_ANDROID_RESOLUTION`); `window` (the default) follows the window. A game that keeps the size it started with, such as a Unity game, draws at the small size the window opened at and looks soft once the window grows; a bigger value is sharper and costs more to draw |
 | `rotation` | `keep`, `reshape` | what happens to the window of an app whose shape is fixed (not resizable, `window_mode=keep` or a `resolution`) when it turns between portrait and landscape: `keep` (the default) leaves your window alone and turns the app inside it; `reshape` gives the window the app's new shape each time (`BIFROST_ANDROID_ROTATION=reshape`), which can reach past the edge of the screen |
-| `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that |
+| `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that, and for a game capped at 30 or 60 FPS on a monitor whose rate 60 doesn't divide into (see [Frames on a fast monitor](#frames-on-a-fast-monitor-2026-12-01)) |
 | `menu_entry` | `on`, `off` | whether the app gets a launcher in the desktop's application menu (see [Menu entries](#menu-entries-2026-11-04)); unset follows `asgard desktop --default` (off at first: nothing is added to the menu until you ask) |
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
+
+### Frames on a fast monitor (2026-12-01)
+
+The app's clock runs at your monitor's rate, so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor. A
+game that caps itself at 60 or 30 FPS is a different case: its frames only land evenly when the rate divides by its cap.
+60, 120, 180 and 240 Hz divide by 60 and by 30, so a capped game keeps its frame rate there. 144, 165 and 200 Hz do not:
+at 165 Hz a 60 FPS game skips between two and three refreshes and settles at 55 FPS, and a 30 FPS game at 27.5. Set Frame
+rate to `60 Hz` on those monitors to keep a capped game exact. Phones switch the screen to a rate the game's frame rate
+divides into; Bifrost doesn't yet ([roadmap](../roadmap.md#2-smoother-games)).
 
 An app can carry built-in defaults: the `settings` object of its entry in `Scripts/Android/compatibility.json` (any setting above
 except `property.*`; `test_android_package.py` validates them). They apply under what the user saved: `asgard config APP` shows an
