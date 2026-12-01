@@ -3,13 +3,16 @@
 #include "../../../../../ThirdParty/VulkanHeaders/include/vulkan/vulkan_core.h"
 #include "System/Graphics/Thunks/DisplayThunk/VulkanAstc.hpp"
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
+#include "System/Graphics/TextureCodec/AstcDecode.hpp"
 #include "System/Graphics/TextureCodec/AstcToBc7.hpp"
+#include "Generated/TextureCodecSpirv.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <immintrin.h>
+#include <map>
 #include <memory>
 #include <thread>
 
@@ -39,6 +42,11 @@ void note_once(const char* what) {
 
 constexpr size_t kBlockBytes = 32u << 20;   // scratch blocks are this big unless one upload needs more
 constexpr size_t kAlign = 256;
+// GPU transcoding: command buffers in flight per device and queue family, and uploads one of them takes.
+constexpr int kGpuSlots = 3;
+constexpr uint32_t kGpuMaxUploads = 256;
+struct DecodePush { int32_t width, height, bw, bh, srgb, astc_base, astc_row_uints; };  // Shaders/astc_decode.comp
+struct EncodePush { int32_t width, height, blocks_x, blocks_y, rounds, out_base; };     // Shaders/bc7_mode6.comp
 
 // Staging memory is usually a host-visible type without HOST_CACHED (write-combined system memory, or VRAM through the
 // BAR), where every ordinary load is uncached: hashing a texture in place read 86 MB/s (7 MB/s from the BAR) on an
@@ -102,6 +110,40 @@ struct VulkanAstc::State {
         PFN_vkMapMemory map = nullptr;
         PFN_vkUnmapMemory unmap = nullptr;
         bool ok = false;
+        // The GPU path (run_gpu).
+        PFN_vkGetPhysicalDeviceQueueFamilyProperties queue_families = nullptr;
+        PFN_vkGetPhysicalDeviceProperties properties = nullptr;
+        PFN_vkCreateShaderModule create_shader = nullptr;
+        PFN_vkDestroyShaderModule destroy_shader = nullptr;
+        PFN_vkCreateDescriptorSetLayout create_set_layout = nullptr;
+        PFN_vkDestroyDescriptorSetLayout destroy_set_layout = nullptr;
+        PFN_vkCreatePipelineLayout create_pipeline_layout = nullptr;
+        PFN_vkDestroyPipelineLayout destroy_pipeline_layout = nullptr;
+        PFN_vkCreateComputePipelines create_pipelines = nullptr;
+        PFN_vkDestroyPipeline destroy_pipeline = nullptr;
+        PFN_vkCreateDescriptorPool create_descriptor_pool = nullptr;
+        PFN_vkDestroyDescriptorPool destroy_descriptor_pool = nullptr;
+        PFN_vkResetDescriptorPool reset_descriptor_pool = nullptr;
+        PFN_vkAllocateDescriptorSets allocate_sets = nullptr;
+        PFN_vkUpdateDescriptorSets update_sets = nullptr;
+        PFN_vkCreateCommandPool create_command_pool = nullptr;
+        PFN_vkDestroyCommandPool destroy_command_pool = nullptr;
+        PFN_vkAllocateCommandBuffers allocate_commands = nullptr;
+        PFN_vkResetCommandBuffer reset_commands = nullptr;
+        PFN_vkBeginCommandBuffer begin = nullptr;
+        PFN_vkEndCommandBuffer end = nullptr;
+        PFN_vkCmdCopyBuffer cmd_copy_buffer = nullptr;
+        PFN_vkCmdPipelineBarrier cmd_barrier = nullptr;
+        PFN_vkCmdBindPipeline cmd_bind_pipeline = nullptr;
+        PFN_vkCmdBindDescriptorSets cmd_bind_sets = nullptr;
+        PFN_vkCmdPushConstants cmd_push = nullptr;
+        PFN_vkCmdDispatch cmd_dispatch = nullptr;
+        PFN_vkCreateFence create_fence = nullptr;
+        PFN_vkDestroyFence destroy_fence = nullptr;
+        PFN_vkWaitForFences wait_fences = nullptr;
+        PFN_vkResetFences reset_fences = nullptr;
+        PFN_vkQueueSubmit queue_submit = nullptr;
+        bool gpu_ok = false;
     } host;
     bool host_resolved = false;
 
@@ -143,6 +185,32 @@ struct VulkanAstc::State {
     std::unordered_map<uint64_t, std::vector<Pending>> pending;   // by command buffer
     std::unordered_map<uint64_t, uint64_t> cmd_pool;              // command buffer -> pool
 
+    // GPU transcoding, per device and queue family: the pipelines and a ring of command buffers with their buffers.
+    struct QueueInfo { uint64_t device = 0; uint32_t family = 0; };
+    std::unordered_map<uint64_t, QueueInfo> queues;  // from vkGetDeviceQueue(2)
+    struct GpuBuffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; size_t size = 0; };
+    struct GpuSlot {
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        VkDescriptorPool sets = VK_NULL_HANDLE;
+        GpuBuffer input, rgba;  // the uploads' ASTC blocks; one decoded layer at a time
+        bool busy = false;      // submitted, and its fence not yet waited for
+    };
+    struct Gpu {
+        std::mutex mu;  // records and submits one batch at a time
+        uint64_t device = 0, physical = 0;
+        uint64_t max_range = 0;  // maxStorageBufferRange: the largest range one binding may have
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkDescriptorSetLayout decode_sets = VK_NULL_HANDLE, encode_sets = VK_NULL_HANDLE;
+        VkPipelineLayout decode_layout = VK_NULL_HANDLE, encode_layout = VK_NULL_HANDLE;
+        VkPipeline decode = VK_NULL_HANDLE, encode = VK_NULL_HANDLE;
+        GpuBuffer tables;  // astc_unquantization_tables()
+        GpuSlot slots[kGpuSlots];
+        int next = 0;
+    };
+    std::map<std::pair<uint64_t, uint32_t>, std::unique_ptr<Gpu>> gpus;  // null entry: this device and family cannot
+    std::atomic<uint64_t> gpu_uploads{0};
+
     bool resolve_host() {
         if (host_resolved) return host.ok;
         host_resolved = true;
@@ -163,6 +231,26 @@ struct VulkanAstc::State {
         host.ok = host.features && host.format_properties && host.memory_properties && host.create_buffer &&
                   host.destroy_buffer && host.buffer_requirements && host.allocate && host.free_memory && host.bind && host.map &&
                   host.unmap;
+#define BIFROST_VK_SYM(field, name) host.field = reinterpret_cast<PFN_##name>(sym(#name)); host.gpu_ok = host.gpu_ok && host.field;
+        host.gpu_ok = host.ok;
+        BIFROST_VK_SYM(queue_families, vkGetPhysicalDeviceQueueFamilyProperties) BIFROST_VK_SYM(properties, vkGetPhysicalDeviceProperties)
+        BIFROST_VK_SYM(create_shader, vkCreateShaderModule) BIFROST_VK_SYM(destroy_shader, vkDestroyShaderModule)
+        BIFROST_VK_SYM(create_set_layout, vkCreateDescriptorSetLayout) BIFROST_VK_SYM(destroy_set_layout, vkDestroyDescriptorSetLayout)
+        BIFROST_VK_SYM(create_pipeline_layout, vkCreatePipelineLayout) BIFROST_VK_SYM(destroy_pipeline_layout, vkDestroyPipelineLayout)
+        BIFROST_VK_SYM(create_pipelines, vkCreateComputePipelines) BIFROST_VK_SYM(destroy_pipeline, vkDestroyPipeline)
+        BIFROST_VK_SYM(create_descriptor_pool, vkCreateDescriptorPool) BIFROST_VK_SYM(destroy_descriptor_pool, vkDestroyDescriptorPool)
+        BIFROST_VK_SYM(reset_descriptor_pool, vkResetDescriptorPool) BIFROST_VK_SYM(allocate_sets, vkAllocateDescriptorSets)
+        BIFROST_VK_SYM(update_sets, vkUpdateDescriptorSets)
+        BIFROST_VK_SYM(create_command_pool, vkCreateCommandPool) BIFROST_VK_SYM(destroy_command_pool, vkDestroyCommandPool)
+        BIFROST_VK_SYM(allocate_commands, vkAllocateCommandBuffers) BIFROST_VK_SYM(reset_commands, vkResetCommandBuffer)
+        BIFROST_VK_SYM(begin, vkBeginCommandBuffer) BIFROST_VK_SYM(end, vkEndCommandBuffer)
+        BIFROST_VK_SYM(cmd_copy_buffer, vkCmdCopyBuffer) BIFROST_VK_SYM(cmd_barrier, vkCmdPipelineBarrier)
+        BIFROST_VK_SYM(cmd_bind_pipeline, vkCmdBindPipeline) BIFROST_VK_SYM(cmd_bind_sets, vkCmdBindDescriptorSets)
+        BIFROST_VK_SYM(cmd_push, vkCmdPushConstants) BIFROST_VK_SYM(cmd_dispatch, vkCmdDispatch)
+        BIFROST_VK_SYM(create_fence, vkCreateFence) BIFROST_VK_SYM(destroy_fence, vkDestroyFence)
+        BIFROST_VK_SYM(wait_fences, vkWaitForFences) BIFROST_VK_SYM(reset_fences, vkResetFences)
+        BIFROST_VK_SYM(queue_submit, vkQueueSubmit)
+#undef BIFROST_VK_SYM
         return host.ok;
     }
 
@@ -212,7 +300,7 @@ struct VulkanAstc::State {
         VkBufferCreateInfo bi{};
         bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bi.size = size;
-        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;  // read by the copy, written by bc7_mode6
         bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         if (host.create_buffer(dev, &bi, nullptr, &b->buffer) != VK_SUCCESS) return nullptr;
         VkMemoryRequirements req{};
@@ -363,7 +451,318 @@ struct VulkanAstc::State {
         if (!ok) note_once("an ASTC upload's staging memory cannot be read on the host: the texture stays blank");
     }
 
-    void run_pending(const uint64_t* cmds, size_t n) {
+    // ── GPU transcoding ──────────────────────────────────────────────────────────────────────────────────────────
+    // A device-local buffer (host-visible ones as a fallback, or `host_visible` to require them).
+    bool make_buffer(VkDevice dev, uint64_t physical, size_t size, VkBufferUsageFlags usage, bool host_visible, GpuBuffer& out) {
+        VkBufferCreateInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bi.size = size;
+        bi.usage = usage;
+        bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (host.create_buffer(dev, &bi, nullptr, &out.buffer) != VK_SUCCESS) { out = {}; return false; }
+        VkMemoryRequirements req{};
+        host.buffer_requirements(dev, out.buffer, &req);
+        VkPhysicalDeviceMemoryProperties props{};
+        host.memory_properties(handle_cast<VkPhysicalDevice>(physical), &props);
+        const VkMemoryPropertyFlags need = host_visible ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : 0;
+        int type = -1;
+        for (int pass = 0; pass < 2 && type < 0; pass++)
+            for (uint32_t i = 0; i < props.memoryTypeCount && type < 0; i++) {
+                const VkMemoryPropertyFlags fl = props.memoryTypes[i].propertyFlags;
+                if (!(req.memoryTypeBits & (1u << i)) || (fl & need) != need) continue;
+                if (pass == 0 && !host_visible && !(fl & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
+                type = static_cast<int>(i);
+            }
+        VkMemoryAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        ai.allocationSize = req.size;
+        ai.memoryTypeIndex = static_cast<uint32_t>(std::max(type, 0));
+        if (type < 0 || host.allocate(dev, &ai, nullptr, &out.memory) != VK_SUCCESS || host.bind(dev, out.buffer, out.memory, 0) != VK_SUCCESS) {
+            free_buffer(dev, out);
+            return false;
+        }
+        out.size = size;
+        return true;
+    }
+    void free_buffer(VkDevice dev, GpuBuffer& b) {
+        if (b.buffer) host.destroy_buffer(dev, b.buffer, nullptr);
+        if (b.memory) host.free_memory(dev, b.memory, nullptr);
+        b = {};
+    }
+    // Waits for a slot's last batch (at most `ms`); false when it is still running.
+    bool settle(VkDevice dev, GpuSlot& slot, uint64_t ms) {
+        if (!slot.busy) return true;
+        if (host.wait_fences(dev, 1, &slot.fence, VK_TRUE, ms * 1000000ull) != VK_SUCCESS) return false;
+        host.reset_fences(dev, 1, &slot.fence);
+        slot.busy = false;
+        return true;
+    }
+    void destroy_gpu(Gpu& g) {
+        VkDevice dev = handle_cast<VkDevice>(g.device);
+        for (GpuSlot& slot : g.slots) {
+            settle(dev, slot, 2000);
+            if (slot.fence) host.destroy_fence(dev, slot.fence, nullptr);
+            if (slot.sets) host.destroy_descriptor_pool(dev, slot.sets, nullptr);
+            free_buffer(dev, slot.input);
+            free_buffer(dev, slot.rgba);
+        }
+        free_buffer(dev, g.tables);
+        if (g.decode) host.destroy_pipeline(dev, g.decode, nullptr);
+        if (g.encode) host.destroy_pipeline(dev, g.encode, nullptr);
+        if (g.decode_layout) host.destroy_pipeline_layout(dev, g.decode_layout, nullptr);
+        if (g.encode_layout) host.destroy_pipeline_layout(dev, g.encode_layout, nullptr);
+        if (g.decode_sets) host.destroy_set_layout(dev, g.decode_sets, nullptr);
+        if (g.encode_sets) host.destroy_set_layout(dev, g.encode_sets, nullptr);
+        if (g.pool) host.destroy_command_pool(dev, g.pool, nullptr);  // frees the slots' command buffers
+    }
+    bool build_gpu(Gpu& g, uint32_t family) {
+        VkDevice dev = handle_cast<VkDevice>(g.device);
+        uint32_t families = 0;
+        host.queue_families(handle_cast<VkPhysicalDevice>(g.physical), &families, nullptr);
+        std::vector<VkQueueFamilyProperties> fp(families);
+        host.queue_families(handle_cast<VkPhysicalDevice>(g.physical), &families, fp.data());
+        if (family >= families || !(fp[family].queueFlags & VK_QUEUE_COMPUTE_BIT)) return false;
+        VkPhysicalDeviceProperties props{};
+        host.properties(handle_cast<VkPhysicalDevice>(g.physical), &props);
+        g.max_range = props.limits.maxStorageBufferRange;
+        VkCommandPoolCreateInfo pi{};
+        pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        pi.queueFamilyIndex = family;
+        if (host.create_command_pool(dev, &pi, nullptr, &g.pool) != VK_SUCCESS) return false;
+        auto layout = [&](uint32_t bindings, uint32_t push, VkDescriptorSetLayout& sets, VkPipelineLayout& pl) {
+            VkDescriptorSetLayoutBinding b[3]{};
+            for (uint32_t i = 0; i < bindings; i++) {
+                b[i].binding = i;
+                b[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                b[i].descriptorCount = 1;
+                b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            }
+            VkDescriptorSetLayoutCreateInfo li{};
+            li.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+            li.bindingCount = bindings;
+            li.pBindings = b;
+            if (host.create_set_layout(dev, &li, nullptr, &sets) != VK_SUCCESS) return false;
+            VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, push};
+            VkPipelineLayoutCreateInfo pli{};
+            pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+            pli.setLayoutCount = 1;
+            pli.pSetLayouts = &sets;
+            pli.pushConstantRangeCount = 1;
+            pli.pPushConstantRanges = &range;
+            return host.create_pipeline_layout(dev, &pli, nullptr, &pl) == VK_SUCCESS;
+        };
+        auto pipeline = [&](const uint32_t* code, size_t bytes, VkPipelineLayout pl, VkPipeline& out) {
+            VkShaderModuleCreateInfo mi{};
+            mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+            mi.codeSize = bytes;
+            mi.pCode = code;
+            VkShaderModule module = VK_NULL_HANDLE;
+            if (host.create_shader(dev, &mi, nullptr, &module) != VK_SUCCESS) return false;
+            VkComputePipelineCreateInfo ci{};
+            ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            ci.stage.module = module;
+            ci.stage.pName = "main";
+            ci.layout = pl;
+            const bool ok = host.create_pipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &out) == VK_SUCCESS;
+            host.destroy_shader(dev, module, nullptr);
+            return ok;
+        };
+        if (!layout(3, sizeof(DecodePush), g.decode_sets, g.decode_layout) || !layout(2, sizeof(EncodePush), g.encode_sets, g.encode_layout) ||
+            !pipeline(texcodec::spirv::kAstcDecode, sizeof(texcodec::spirv::kAstcDecode), g.decode_layout, g.decode) ||
+            !pipeline(texcodec::spirv::kBc7Mode6, sizeof(texcodec::spirv::kBc7Mode6), g.encode_layout, g.encode))
+            return false;
+        const size_t table_words = texcodec::ASTC_RANGE_COUNT * (256 + 32);
+        if (!make_buffer(dev, g.physical, table_words * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, g.tables)) return false;
+        void* mapped = nullptr;
+        if (host.map(dev, g.tables.memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) return false;
+        auto* words = static_cast<uint32_t*>(mapped);
+        texcodec::astc_unquantization_tables(words, words + texcodec::ASTC_RANGE_COUNT * 256);
+        host.unmap(dev, g.tables.memory);
+        for (GpuSlot& slot : g.slots) {
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = g.pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = 1;
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 + 2 * kGpuMaxUploads};
+            VkDescriptorPoolCreateInfo di{};
+            di.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+            di.maxSets = 1 + kGpuMaxUploads;
+            di.poolSizeCount = 1;
+            di.pPoolSizes = &size;
+            if (host.allocate_commands(dev, &ai, &slot.cmd) != VK_SUCCESS || host.create_fence(dev, &fi, nullptr, &slot.fence) != VK_SUCCESS ||
+                host.create_descriptor_pool(dev, &di, nullptr, &slot.sets) != VK_SUCCESS)
+                return false;
+        }
+        return true;
+    }
+    // The GPU state for `queue`'s device and family, made on first use; null when the GPU path cannot run there.
+    Gpu* gpu_for(uint64_t queue) {
+        std::lock_guard<std::mutex> g(mu);
+        if (shutdown || !host.gpu_ok) return nullptr;
+        auto qi = queues.find(queue);
+        if (qi == queues.end()) return nullptr;
+        auto di = devices.find(qi->second.device);
+        if (di == devices.end() || !di->second.emulate) return nullptr;
+        const auto key = std::make_pair(qi->second.device, qi->second.family);
+        auto it = gpus.find(key);
+        if (it != gpus.end()) return it->second.get();
+        auto made = std::make_unique<Gpu>();
+        made->device = qi->second.device;
+        made->physical = di->second.physical;
+        if (!build_gpu(*made, qi->second.family)) {
+            destroy_gpu(*made);
+            note_once("ASTC transcoding cannot run on this GPU queue: the CPU transcodes instead");
+            gpus[key] = nullptr;
+            return nullptr;
+        }
+        note_once("ASTC uploads are transcoded to BC7 (mode 6) by compute shaders");
+        return (gpus[key] = std::move(made)).get();
+    }
+
+    // Records the uploads' transcodes into a command buffer of our own and submits it to `queue`, where the guest's
+    // submit follows. Its last barrier makes the BC7 writes visible to transfers submitted after it on the queue, which
+    // the guest's redirected copies are. False: nothing was submitted, the caller transcodes on the CPU.
+    bool run_gpu(uint64_t queue, const std::vector<Pending>& work) {
+        if (work.empty() || work.size() > kGpuMaxUploads) return false;
+        Gpu* gp = gpu_for(queue);
+        if (!gp) return false;
+        Gpu& g = *gp;
+        std::lock_guard<std::mutex> lock(g.mu);
+        VkDevice dev = handle_cast<VkDevice>(g.device);
+        GpuSlot& slot = g.slots[g.next];
+        if (!settle(dev, slot, 5000)) return false;
+        g.next = (g.next + 1) % kGpuSlots;
+        // Each upload's ASTC rows go to the input buffer (16-byte aligned); one layer at a time is decoded to RGBA8.
+        std::vector<size_t> at(work.size());
+        size_t input = 0, rgba = 0;
+        for (size_t i = 0; i < work.size(); i++) {
+            const Pending& p = work[i];
+            const size_t rows = (p.height + p.block_h - 1) / p.block_h, blocks_x = (p.width + p.block_w - 1) / p.block_w;
+            // The last row ends at its last block: a bufferRowLength wider than the region must not read past the buffer.
+            const size_t need = (p.layers - 1) * p.src_layer_pitch + (rows - 1) * p.src_row_pitch + blocks_x * 16;
+            at[i] = input;
+            input += (need + 15) & ~size_t(15);
+            rgba = std::max(rgba, static_cast<size_t>(p.width) * p.height * 4);
+        }
+        auto grow = [&](GpuBuffer& b, size_t size, VkBufferUsageFlags usage) {
+            if (b.size >= size) return true;
+            free_buffer(dev, b);
+            return make_buffer(dev, g.physical, std::max(size, size_t(4) << 20), usage, false, b);
+        };
+        // Every binding is its exact range, and none may pass the device's limit (128 MiB on some drivers).
+        bool fits = input <= g.max_range && rgba <= g.max_range;
+        for (const Pending& p : work) fits = fits && p.scratch->offset + p.scratch->size <= g.max_range;
+        if (!fits) {
+            note_once("an ASTC upload is larger than a GPU storage binding may be: the CPU transcodes that batch");
+            return false;
+        }
+        if (!grow(slot.input, input, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT) ||
+            !grow(slot.rgba, rgba, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
+            note_once("no GPU memory for ASTC transcoding: the CPU transcodes instead");
+            return false;
+        }
+        host.reset_descriptor_pool(dev, slot.sets, 0);
+        std::vector<VkDescriptorSetLayout> layouts(1 + work.size(), g.encode_sets);
+        layouts[0] = g.decode_sets;
+        std::vector<VkDescriptorSet> sets(layouts.size());
+        VkDescriptorSetAllocateInfo si{};
+        si.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        si.descriptorPool = slot.sets;
+        si.descriptorSetCount = static_cast<uint32_t>(layouts.size());
+        si.pSetLayouts = layouts.data();
+        if (host.allocate_sets(dev, &si, sets.data()) != VK_SUCCESS) return false;
+        std::vector<VkDescriptorBufferInfo> infos;
+        infos.reserve(3 + 2 * work.size());
+        std::vector<VkWriteDescriptorSet> writes;
+        auto bind = [&](VkDescriptorSet set, uint32_t binding, VkBuffer buffer, VkDeviceSize range) {
+            infos.push_back({buffer, 0, range});
+            VkWriteDescriptorSet w{};
+            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w.dstSet = set;
+            w.dstBinding = binding;
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            w.pBufferInfo = &infos.back();
+            writes.push_back(w);
+        };
+        bind(sets[0], 0, slot.input.buffer, input);
+        bind(sets[0], 1, g.tables.buffer, g.tables.size);
+        bind(sets[0], 2, slot.rgba.buffer, rgba);
+        for (size_t i = 0; i < work.size(); i++) {
+            bind(sets[1 + i], 0, slot.rgba.buffer, rgba);
+            bind(sets[1 + i], 1, handle_cast<VkBuffer>(work[i].scratch->buffer), work[i].scratch->offset + work[i].scratch->size);
+        }
+        host.update_sets(dev, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+
+        VkCommandBuffer cmd = slot.cmd;
+        host.reset_commands(cmd, 0);
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (host.begin(cmd, &bi) != VK_SUCCESS) return false;
+        auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags written, VkPipelineStageFlags to, VkAccessFlags read) {
+            VkMemoryBarrier mb{};
+            mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            mb.srcAccessMask = written;
+            mb.dstAccessMask = read;
+            host.cmd_barrier(cmd, from, to, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        };
+        for (size_t i = 0; i < work.size(); i++) {
+            const Pending& p = work[i];
+            const size_t rows = (p.height + p.block_h - 1) / p.block_h, blocks_x = (p.width + p.block_w - 1) / p.block_w;
+            VkBufferCopy copy{p.src_offset, at[i], (p.layers - 1) * p.src_layer_pitch + (rows - 1) * p.src_row_pitch + blocks_x * 16};
+            host.cmd_copy_buffer(cmd, handle_cast<VkBuffer>(p.src_buffer), slot.input.buffer, 1, &copy);
+        }
+        barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        bool first = true;
+        for (size_t i = 0; i < work.size(); i++) {
+            const Pending& p = work[i];
+            const int bx = static_cast<int>((p.width + 3) / 4), by = static_cast<int>((p.height + 3) / 4);
+            const uint32_t groups = static_cast<uint32_t>((bx * by + 63) / 64), gx = std::min<uint32_t>(groups, 1024), gy = (groups + gx - 1) / gx;
+            for (uint32_t l = 0; l < p.layers; l++) {
+                // The RGBA buffer is reused: the previous layer's encode must be done reading it.
+                if (!first) barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+                first = false;
+                const DecodePush dp{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), p.block_w, p.block_h, p.srgb ? 1 : 0,
+                                    static_cast<int32_t>((at[i] + l * p.src_layer_pitch) / 4), static_cast<int32_t>(p.src_row_pitch / 4)};
+                host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.decode);
+                host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.decode_layout, 0, 1, &sets[0], 0, nullptr);
+                host.cmd_push(cmd, g.decode_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(dp), &dp);
+                host.cmd_dispatch(cmd, (p.width + 7) / 8, (p.height + 7) / 8, 1);
+                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                const EncodePush ep{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), bx, by, 2,
+                                    static_cast<int32_t>((p.dst_offset + l * p.dst_layer_bytes) / 16)};
+                host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.encode);
+                host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.encode_layout, 0, 1, &sets[1 + i], 0, nullptr);
+                host.cmd_push(cmd, g.encode_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ep), &ep);
+                host.cmd_dispatch(cmd, gx, gy, 1);
+            }
+            source_bytes += (p.layers - 1) * p.src_layer_pitch + ((p.height + p.block_h - 1) / p.block_h) * p.src_row_pitch;
+            output_bytes += p.dst_layer_bytes * p.layers;
+        }
+        // Everything submitted after this on the queue (the guest's copies) sees the BC7 blocks.
+        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        if (host.end(cmd) != VK_SUCCESS) return false;
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        if (host.queue_submit(handle_cast<VkQueue>(queue), 1, &submit, slot.fence) != VK_SUCCESS) return false;
+        slot.busy = true;
+        const uint64_t before = gpu_uploads.fetch_add(work.size());
+        if (dbg().astc_stats && before / 64 != (before + work.size()) / 64)
+            std::fprintf(stderr, "[vk-astc] %llu uploads on the GPU, %.1f MiB ASTC -> %.1f MiB BC7 (mode 6)\n",
+                         static_cast<unsigned long long>(before + work.size()), source_bytes.load() / 1048576.0, output_bytes.load() / 1048576.0);
+        return true;
+    }
+
+    void run_pending(uint64_t queue, const uint64_t* cmds, size_t n) {
         std::vector<Pending> work;
         {
             std::lock_guard<std::mutex> g(mu);
@@ -373,6 +772,8 @@ struct VulkanAstc::State {
                 if (it != pending.end()) work.insert(work.end(), it->second.begin(), it->second.end());
             }
         }
+        if (work.empty()) return;
+        if (dbg().vk_astc_gpu && run_gpu(queue, work)) return;
         for (const Pending& p : work) transcode(p);
     }
 
@@ -483,6 +884,7 @@ uint8_t VulkanAstc::hook_for(const std::string& full) {
         {"vkAllocateCommandBuffers", kAllocateCommandBuffers}, {"vkFreeCommandBuffers", kFreeCommandBuffers},
         {"vkResetCommandBuffer", kResetCommandBuffer}, {"vkResetCommandPool", kResetCommandPool},
         {"vkDestroyCommandPool", kDestroyCommandPool}, {"vkCmdExecuteCommands", kExecuteCommands},
+        {"vkGetDeviceQueue", kGetDeviceQueue}, {"vkGetDeviceQueue2", kGetDeviceQueue2},
     };
     for (const auto& e : kTable)
         if (name == e.first) return e.second;
@@ -536,9 +938,15 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
         }
         break;
     }
-    case kDestroyDevice: {  // (device, pAllocator): free scratch while the device still exists
+    case kDestroyDevice: {  // (device, pAllocator): free scratch and the GPU transcoder while the device still exists
         {
             std::lock_guard<std::mutex> g(s.mu);
+            for (auto it = s.gpus.begin(); it != s.gpus.end();) {
+                if (it->first.first != args[0]) { ++it; continue; }
+                if (it->second && !s.shutdown) s.destroy_gpu(*it->second);
+                it = s.gpus.erase(it);
+            }
+            for (auto it = s.queues.begin(); it != s.queues.end();) it = it->second.device == args[0] ? s.queues.erase(it) : std::next(it);
             auto pi = s.pools.find(args[0]);
             if (pi != s.pools.end()) {
                 for (auto& b : pi->second) s.destroy_block_locked(args[0], *b);
@@ -614,22 +1022,20 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
     case kQueueSubmit: {  // (queue, submitCount, pSubmits, fence)
         s.impl.vk_sync_push_all();  // the host mappings must hold the guest's final bytes
         auto* infos = reinterpret_cast<const VkSubmitInfo*>(args[2]);
-        for (uint64_t i = 0; infos && i < args[1]; i++) {
-            std::vector<uint64_t> cmds;
+        std::vector<uint64_t> cmds;
+        for (uint64_t i = 0; infos && i < args[1]; i++)
             for (uint32_t k = 0; k < infos[i].commandBufferCount; k++) cmds.push_back(to_u64(infos[i].pCommandBuffers[k]));
-            s.run_pending(cmds.data(), cmds.size());
-        }
+        s.run_pending(args[0], cmds.data(), cmds.size());
         break;
     }
     case kQueueSubmit2: {  // (queue, submitCount, pSubmits, fence)
         s.impl.vk_sync_push_all();
         auto* infos = reinterpret_cast<const VkSubmitInfo2*>(args[2]);
-        for (uint64_t i = 0; infos && i < args[1]; i++) {
-            std::vector<uint64_t> cmds;
+        std::vector<uint64_t> cmds;
+        for (uint64_t i = 0; infos && i < args[1]; i++)
             for (uint32_t k = 0; k < infos[i].commandBufferInfoCount; k++)
                 cmds.push_back(to_u64(infos[i].pCommandBufferInfos[k].commandBuffer));
-            s.run_pending(cmds.data(), cmds.size());
-        }
+        s.run_pending(args[0], cmds.data(), cmds.size());
         break;
     }
     case kFreeCommandBuffers: {  // (device, pool, count, pCommandBuffers)
@@ -690,6 +1096,20 @@ void VulkanAstc::after(uint8_t hook, const uint64_t* args, uint64_t ret, Call& c
         std::lock_guard<std::mutex> g(s.mu);
         for (uint64_t i = 0; i < std::min<uint64_t>(args[1], 1024); i++)
             s.buffers[to_u64(infos[i].buffer)] = {to_u64(infos[i].memory), infos[i].memoryOffset};
+        break;
+    }
+    case kGetDeviceQueue:  // (device, queueFamilyIndex, queueIndex, pQueue): void; the GPU transcoder records its queue
+        if (args[3] && *reinterpret_cast<const uint64_t*>(args[3])) {
+            std::lock_guard<std::mutex> g(s.mu);
+            s.queues[*reinterpret_cast<const uint64_t*>(args[3])] = {args[0], static_cast<uint32_t>(args[1])};
+        }
+        break;
+    case kGetDeviceQueue2: {  // (device, pQueueInfo, pQueue): void
+        auto* info = reinterpret_cast<const VkDeviceQueueInfo2*>(args[1]);
+        if (info && args[2] && *reinterpret_cast<const uint64_t*>(args[2])) {
+            std::lock_guard<std::mutex> g(s.mu);
+            s.queues[*reinterpret_cast<const uint64_t*>(args[2])] = {args[0], info->queueFamilyIndex};
+        }
         break;
     }
     case kAllocateCommandBuffers: {  // (device, pAllocateInfo, pCommandBuffers)

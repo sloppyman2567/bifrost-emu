@@ -18,4 +18,10 @@ bool astc_footprint_valid(int block_w, int block_h);
 // error colour (opaque magenta) for the affected texels, which is what the specification asks of an LDR decoder.
 bool astc_decode_block(const uint8_t* block, int block_w, int block_h, bool srgb, uint8_t* rgba);
 
+// The decoder's unquantization tables, for the GPU decoder (Shaders/astc_decode.comp): `color` gets 21 rows of 256
+// endpoint values (0..255) and `weight` 21 rows of 32 weights (0..64), a row per range of the specification's range
+// table (ascending by its largest value), indexed by the encoded value. Unused entries are zero.
+constexpr int ASTC_RANGE_COUNT = 21;
+void astc_unquantization_tables(uint32_t* color, uint32_t* weight);
+
 }  // namespace arm64emu::texcodec

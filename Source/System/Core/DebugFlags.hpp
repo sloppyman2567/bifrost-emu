@@ -126,6 +126,7 @@ struct DebugFlags {
     unsigned astc_threads = 0; // BIFROST_ASTC_THREADS — transcoder threads per upload (1..64; 0 = half the host's cores, at most 8)
     unsigned astc_cache_mb = 256; // BIFROST_ASTC_CACHE_MB — finished BC7 transcodes kept for re-uploads (0 = off, at most 4096)
     bool astc_stats = false;   // BIFROST_ASTC_STATS — log transcoded and cached volume every 64 uploads
+    bool vk_astc_gpu = true;   // BIFROST_VK_ASTC_GPU=0 — transcode ASTC uploads on the CPU instead of in compute shaders on the GPU
     // BIFROST_TEXT_SCRIPT — key and text events pushed into the Android window's SDL queue once
     // text input starts: "down:H,text:h;up:H;edit:ni;text:..." (steps by ';' 100 ms apart, items
     // in a step pushed together; down:/up: take an SDL scancode name). For input tests.
@@ -395,6 +396,7 @@ struct DebugFlags {
         f.window_stats_window = toggle("BIFROST_WINDOW_STATS_WINDOW", false);
         f.window_stats_overlay = toggle("BIFROST_WINDOW_STATS_OVERLAY", stats && stats_mode != 1);
         f.render_log = toggle("BIFROST_RENDER_LOG", true);
+        f.vk_astc_gpu = toggle("BIFROST_VK_ASTC_GPU", true);
         f.frame_trace = all || env("BIFROST_FRAME_TRACE");
         if (const char* period = std::getenv("BIFROST_STATS_PERIOD")) {
             char* end = nullptr;

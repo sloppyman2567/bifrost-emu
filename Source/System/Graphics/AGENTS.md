@@ -179,18 +179,31 @@
   (`vkGetPhysicalDeviceFeatures`/`Features2`, `FormatProperties`(2), `ImageFormatProperties`(2)); `vkCreateDevice`
   drops the ASTC feature and enables BC; `vkCreateImage`/`vkCreateImageView` (and a view-format list) use the BC7
   format and the image is recorded; `vkCmdCopyBufferToImage`(2) is redirected to a BC7 scratch buffer (a few 32 MiB
-  host-visible blocks per device, one `VkBuffer` each) and the ASTC regions are transcoded at `vkQueueSubmit`(2),
-  after `vk_sync_push_all`, from the staging memory's host mapping (the memory is mapped briefly when the guest
-  has already unmapped it). Each upload is first copied into a per-thread cached buffer (`copy_from_mapping`, streaming
-  loads): staging is usually an uncached host-visible type, and the codec reads every block at least twice, so never
-  hand it the mapping itself. Scratch lives while the command buffer's pending list does: it ends at begin, reset,
+  host-visible blocks per device, one `VkBuffer` each, transfer source and storage) and the ASTC regions are transcoded at
+  `vkQueueSubmit`(2), after `vk_sync_push_all`. By default (`run_gpu`) a command buffer of the thunk's own is submitted to
+  the same queue just before the guest's: it copies each region's ASTC rows from the guest's staging buffer (its last row
+  only up to its last block, so a wider `bufferRowLength` never reads past the buffer) into an input buffer, decodes one
+  layer at a time to RGBA8 (`Shaders/astc_decode.comp`) and encodes BC7 mode 6 into the scratch (`Shaders/bc7_mode6.comp`),
+  and ends with a compute-to-transfer barrier, whose second scope covers the guest's redirected copies submitted after it.
+  The guest's submit info is not touched. Per device and queue family (`vkGetDeviceQueue`(2) record each queue's family,
+  which must have compute) there are the two pipelines, a table buffer (`astc_unquantization_tables`) and a ring of three
+  slots (command buffer, fence, descriptor pool, input and RGBA buffers); a slot is reused only after its fence, waited for
+  at most 5 s. Bindings are exact ranges within `maxStorageBufferRange`. Anything missing (no queue record, no compute,
+  setup or allocation failure, more than 256 uploads in one submit, a range over the limit) falls back to the CPU path
+  for that batch, never to nothing. The CPU path (`BIFROST_VK_ASTC_GPU=0`, and the fallback) transcodes from the staging
+  memory's host mapping (the memory is mapped briefly when the guest has already unmapped it). Each upload is first
+  copied into a per-thread cached buffer (`copy_from_mapping`, streaming loads): staging is usually an uncached
+  host-visible type, and the codec reads every block at least twice, so never hand it the mapping itself. Scratch lives while the command buffer's pending list does: it ends at begin, reset,
   free, pool reset or destroy, device destroy; `vkCmdExecuteCommands` adopts a secondary's copies. Regions need
   4-texel alignment (or the mip edge) and are dropped with a once-only note otherwise. Not covered: reading back,
   copying or blitting an ASTC image, ASTC render targets, 3D/HDR ASTC, resubmitting an upload command buffer while the
-  first submit still runs, and the GL/GLES path. `BIFROST_VK_NO_ASTC=1` turns it off, `BIFROST_ASTC_THREADS` sets the
-  transcoder's threads, `BIFROST_ASTC_CACHE_MB` sizes the cache of finished transcodes (re-uploads skip the encoder)
-  and `BIFROST_ASTC_STATS=1` logs volume, time (copy included) and hits. The hand arm for `vkGetPhysicalDevice*Properties2/Features2` takes only the two-argument
-  shapes. Covered by `vulkan_astc` (guest, through the thunk) and `test-astc-bc7-transcode` (host).
+  first submit still runs, staging data written by GPU work that the guest's submit waits for (the GPU path's own
+  submit does not wait on the guest's semaphores), and the GL/GLES path. `BIFROST_VK_NO_ASTC=1` turns it off, `BIFROST_VK_ASTC_GPU=0` keeps it on the CPU,
+  `BIFROST_ASTC_THREADS` sets the CPU transcoder's threads, `BIFROST_ASTC_CACHE_MB` sizes its cache of finished
+  transcodes (re-uploads skip the encoder) and `BIFROST_ASTC_STATS=1` logs volume, time (copy included) and hits, and
+  on the GPU path the uploads and volume. The hand arm for `vkGetPhysicalDevice*Properties2/Features2` takes only the two-argument
+  shapes. Covered by `vulkan_astc` (guest, through the thunk; the default GPU path, and the CPU path with
+  `BIFROST_VK_ASTC_GPU=0`; padded rows, no array layers) and `test-astc-bc7-transcode` (host, CPU codec only).
 - GL/GLES and Vulkan mapping APIs return guest bounces, never raw host mapping
   pointers. Preserve mapping lifetime, explicit flush/invalidate, pre-submit
   writeback and post-wait readback. A GL bounce mirrors a real host mapping of

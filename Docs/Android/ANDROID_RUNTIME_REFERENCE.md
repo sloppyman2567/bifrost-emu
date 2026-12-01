@@ -3816,9 +3816,10 @@ provide.
 
 ASTC textures reach the host through the same thunk: a host GPU without ASTC but with BC7
 is offered to the app as having ASTC LDR, each ASTC image is kept as a BC7 image on the
-host and the app's blocks are transcoded on the CPU when the upload is submitted
+host and the app's blocks are transcoded when the upload is submitted: by compute shaders on
+the host GPU (BC7 mode 6), or on the CPU with `BIFROST_VK_ASTC_GPU=0`
 (`DisplayThunk/VulkanAstc.cpp`, codecs in `Source/System/Graphics/TextureCodec`; the
 contract is in the graphics `AGENTS.md`). Zenless Zone Zero's Unity logged "'ASTC_6x6' is
 not supported on this platform. Decompressing texture." until then and no longer does.
-`BIFROST_VK_NO_ASTC=1`, `BIFROST_ASTC_THREADS`, `BIFROST_ASTC_CACHE_MB` and
-`BIFROST_ASTC_STATS=1` control it (see [host integration](../HOST_INTEGRATION.md)).
+`BIFROST_VK_NO_ASTC=1`, `BIFROST_VK_ASTC_GPU=0`, `BIFROST_ASTC_THREADS`, `BIFROST_ASTC_CACHE_MB`
+and `BIFROST_ASTC_STATS=1` control it (see [host integration](../HOST_INTEGRATION.md)).

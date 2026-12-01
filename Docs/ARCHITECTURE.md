@@ -92,11 +92,12 @@ Large host adapters are divided by the APIs or protocols they implement:
 - `Graphics/Thunks/DisplayThunk/`: lifecycle and registration in
   `DisplayThunk.cpp`, generic dispatch, proxy calls, Wayland forwarding,
   Vulkan dispatch and Vulkan staging, `VulkanAstc.cpp` (ASTC images kept as BC7 on hosts
-  without ASTC; hooks chosen per symbol at registration) and `VulkanExtensionRoutes.cpp`
+  without ASTC, transcoded by compute shaders or on the CPU; hooks chosen per symbol at registration) and `VulkanExtensionRoutes.cpp`
   (core commands newer than the guest's instance, called through the device's enabled
   extension).
 - `Graphics/TextureCodec/`: the ASTC LDR decoder, the BC7 encoder and the strip transcoder
-  with its cache (see its `AGENTS.md`); pure CPU code with no Vulkan or guest types.
+  with its cache (see its `AGENTS.md`), and their GPU versions in `Shaders/` (compiled into
+  `Include/Generated/TextureCodecSpirv.hpp`); no Vulkan or guest types.
 - `Graphics/Display/DisplayProxy/`: SDL window/handle ownership in
   `HostWindow.cpp`, X11 forwarding, Wayland object/lifecycle handling, Wayland
   marshalling and Wayland event listeners. These files implement one

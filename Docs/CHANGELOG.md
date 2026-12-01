@@ -18,6 +18,10 @@ have.
 
 - The Android image comes in eight parallel ranges from SourceForge. Each mirror is timed first, and only the fast ones get
   a range, so one throttled mirror can no longer hold up the end of the download.
+- ASTC textures are converted to BC7 on the GPU now, in compute shaders, instead of on the CPU. In Zenless Zone Zero the
+  CPU conversion had taken most of the CPU while textures streamed in, and it held up the game's render thread. The GPU
+  version uses BC7's single-line mode only, so cartoon-style textures can look slightly softer. To go back to the CPU
+  encoder, run with `BIFROST_VK_ASTC_GPU=0`.
 - The installer keeps the downloaded image in `~/.cache/bifrost/android-media`. An install that needs it again carries on
   instead of downloading 1.1 GB once more.
 - Android apps open a window on a machine with no SDL3 of its own, such as a Steam Deck. The AppImage's emulator had been

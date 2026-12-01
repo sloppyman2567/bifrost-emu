@@ -4,8 +4,8 @@
  * feature and the formats, keeps each ASTC image as a BC7 image and transcodes the guest's ASTC blocks when the upload
  * is submitted. This checks that from the guest's side: the feature and format queries (the plain and the "2" forms),
  * a device created with the feature enabled (through VkPhysicalDeviceFeatures2 and through pEnabledFeatures), and
- * images of three footprints and both colour spaces, with mip levels and partial edge blocks, uploaded with
- * vkCmdCopyBufferToImage and read back by a compute shader that fetches the texels. Each block is a void-extent block
+ * images of four footprints and both colour spaces, with mip levels, partial edge blocks and padded source rows
+ * (bufferRowLength), uploaded with vkCmdCopyBufferToImage and read back by a compute shader that fetches the texels. Each block is a void-extent block
  * (one colour), so the expected texels are known exactly; the colours lie on a line, which BC7 follows to a couple of
  * levels.
  *
@@ -128,10 +128,10 @@ static int submit_wait(VkCommandBuffer cb) {
     return ok;
 }
 
-/* Creates a 2D image of `format`, uploads `data` (the mips at mip_offsets, rows packed) with one
- * vkCmdCopyBufferToImage, and returns the texels of each mip as float RGBA in out[mip] (caller frees). */
+/* Creates a 2D image of `format`, uploads `data` (the mips at mip_offsets, each row row_lengths[mip] texels long, 0 for
+ * packed) with one vkCmdCopyBufferToImage, and returns the texels of each mip as float RGBA in out[mip] (caller frees). */
 static int upload_and_fetch(VkFormat format, uint32_t w, uint32_t h, uint32_t mips, const uint8_t* data, size_t size,
-                            const size_t* mip_offsets, float** out) {
+                            const size_t* mip_offsets, const uint32_t* row_lengths, float** out) {
     DFN(vkCreateImage); DFN(vkGetImageMemoryRequirements); DFN(vkAllocateMemory); DFN(vkBindImageMemory); DFN(vkCreateImageView);
     DFN(vkCmdPipelineBarrier); DFN(vkCmdCopyBufferToImage); DFN(vkAllocateDescriptorSets); DFN(vkUpdateDescriptorSets);
     DFN(vkCmdBindPipeline); DFN(vkCmdBindDescriptorSets); DFN(vkCmdPushConstants); DFN(vkCmdDispatch);
@@ -165,8 +165,8 @@ static int upload_and_fetch(VkFormat format, uint32_t w, uint32_t h, uint32_t mi
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &to_dst);
     VkBufferImageCopy regions[16];
     for (uint32_t m = 0; m < mips; m++)
-        regions[m] = (VkBufferImageCopy){.bufferOffset = mip_offsets[m], .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1},
-            .imageExtent = {w >> m ? w >> m : 1, h >> m ? h >> m : 1, 1}};
+        regions[m] = (VkBufferImageCopy){.bufferOffset = mip_offsets[m], .bufferRowLength = row_lengths[m],
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1}, .imageExtent = {w >> m ? w >> m : 1, h >> m ? h >> m : 1, 1}};
     vkCmdCopyBufferToImage(cb, staging.buf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, mips, regions);
     VkImageMemoryBarrier to_read = to_dst;
     to_read.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; to_read.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
@@ -234,28 +234,33 @@ static void block_color(int bx, int by, int mip, int* rgb) {
 /* An sRGB image samples as linear light; the error is measured back in the encoded values the blocks hold. */
 static float linear_to_srgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.f / 2.4f) - 0.055f; }
 
-static void check_image(const char* name, VkFormat format, int srgb, int bw, int bh, uint32_t w, uint32_t h, uint32_t mips) {
+/* `pad` blocks of unused data end each source row (bufferRowLength); 0 packs the rows. */
+static void check_image(const char* name, VkFormat format, int srgb, int bw, int bh, uint32_t w, uint32_t h, uint32_t mips, int pad) {
     size_t offsets[16], total = 0;
+    uint32_t row_lengths[16];
     for (uint32_t m = 0; m < mips; m++) {
         offsets[m] = total;
         const uint32_t mw = w >> m ? w >> m : 1, mh = h >> m ? h >> m : 1;
-        total += (size_t)((mw + bw - 1) / bw) * ((mh + bh - 1) / bh) * 16;
+        row_lengths[m] = pad ? (uint32_t)(((mw + bw - 1) / bw + pad) * bw) : 0;
+        total += (size_t)((mw + bw - 1) / bw + pad) * ((mh + bh - 1) / bh) * 16;
     }
     uint8_t* data = calloc(1, total);
     for (uint32_t m = 0; m < mips; m++) {
         const uint32_t mw = w >> m ? w >> m : 1, mh = h >> m ? h >> m : 1;
         const int nx = (mw + bw - 1) / bw, ny = (mh + bh - 1) / bh;
         for (int by = 0; by < ny; by++)
-            for (int bx = 0; bx < nx; bx++) {
+            for (int bx = 0; bx < nx + pad; bx++) {
                 int c[3];
                 block_color(bx, by, m, c);
-                void_block(data + offsets[m] + ((size_t)by * nx + bx) * 16, c[0], c[1], c[2], 255);
+                /* The padding holds a colour the image never has: reading it shows. */
+                if (bx >= nx) void_block(data + offsets[m] + ((size_t)by * (nx + pad) + bx) * 16, 255, 0, 0, 0);
+                else void_block(data + offsets[m] + ((size_t)by * (nx + pad) + bx) * 16, c[0], c[1], c[2], 255);
             }
     }
     float* out[16] = {0};
     char label[160];
     snprintf(label, sizeof label, "%s uploads and samples", name);
-    const int ok = upload_and_fetch(format, w, h, mips, data, total, offsets, out);
+    const int ok = upload_and_fetch(format, w, h, mips, data, total, offsets, row_lengths, out);
     CHECK(ok, label);
     if (ok) {
         double worst = 0;
@@ -362,10 +367,12 @@ int main(void) {
     vkGetDeviceQueue(dev, family, 0, &queue);
     CHECK(make_pipeline(), "compute pipeline for fetching texels");
 
-    check_image("ASTC 4x4 UNORM 16x16, 2 mips", VK_FORMAT_ASTC_4x4_UNORM_BLOCK, 0, 4, 4, 16, 16, 2);
-    check_image("ASTC 6x6 UNORM 30x18, 2 mips (edge blocks)", VK_FORMAT_ASTC_6x6_UNORM_BLOCK, 0, 6, 6, 30, 18, 2);
-    check_image("ASTC 8x8 sRGB 16x16", VK_FORMAT_ASTC_8x8_SRGB_BLOCK, 1, 8, 8, 16, 16, 1);
-    check_image("ASTC 10x5 UNORM 40x20", VK_FORMAT_ASTC_10x5_UNORM_BLOCK, 0, 10, 5, 40, 20, 1);
+    check_image("ASTC 4x4 UNORM 16x16, 2 mips", VK_FORMAT_ASTC_4x4_UNORM_BLOCK, 0, 4, 4, 16, 16, 2, 0);
+    check_image("ASTC 6x6 UNORM 30x18, 2 mips (edge blocks)", VK_FORMAT_ASTC_6x6_UNORM_BLOCK, 0, 6, 6, 30, 18, 2, 0);
+    check_image("ASTC 8x8 sRGB 16x16", VK_FORMAT_ASTC_8x8_SRGB_BLOCK, 1, 8, 8, 16, 16, 1, 0);
+    check_image("ASTC 10x5 UNORM 40x20", VK_FORMAT_ASTC_10x5_UNORM_BLOCK, 0, 10, 5, 40, 20, 1, 0);
+    check_image("ASTC 6x6 UNORM 30x18, 2 mips, rows padded by 3 blocks", VK_FORMAT_ASTC_6x6_UNORM_BLOCK, 0, 6, 6, 30, 18, 2, 3);
+    check_image("ASTC 4x4 sRGB 20x12, rows padded by 1 block", VK_FORMAT_ASTC_4x4_SRGB_BLOCK, 1, 4, 4, 20, 12, 1, 1);
 
     printf(g_fail ? "VULKAN ASTC TEST FAILED\n" : "VULKAN ASTC TEST PASSED\n");
     return g_fail != 0;

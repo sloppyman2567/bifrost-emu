@@ -31,10 +31,12 @@ or directories that the guest does not need. Treat GPU and audio passthrough
 as additional trusted host interfaces.
 
 Texture data is guest-controlled input to host code. On a host without ASTC the Vulkan thunk decodes the guest's ASTC
-blocks and re-encodes them as BC7 in the emulator process (`Source/System/Graphics/TextureCodec`). The decoder is
-bounds-checked and was fuzzed with 200,000 random blocks under ASan and UBSan, and regions it cannot honour are dropped,
-but it has not had an independent security review. The scratch buffers and the cache of finished transcodes are bounded
-(32 MiB blocks, 256 MiB cache by default).
+blocks and re-encodes them as BC7, by default in compute shaders on the host GPU and otherwise in the emulator process
+(`Source/System/Graphics/TextureCodec`). The CPU decoder is bounds-checked and was fuzzed with 200,000 random blocks under
+ASan and UBSan. The GPU decoder reads only the region's own blocks, copied into a buffer of the emulator's, and indexes
+its tables with values that cannot leave them. Regions the thunk cannot honour are dropped. Neither has had an
+independent security review. The scratch buffers and the cache of finished transcodes are bounded (32 MiB blocks,
+256 MiB cache by default).
 
 ## Regression coverage
 
