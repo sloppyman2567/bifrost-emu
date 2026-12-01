@@ -32,6 +32,13 @@ have.
   look like a hang.
 - You can stop an install with the Stop button and start it again later; it carries on from what was already downloaded.
   Reinstalling and uninstalling ask first.
+- The window title and the stats panel name your CPU, shortened to the model (`AMD Ryzen 7 5800X3D`, `Intel Core
+  i7-12700K`), and the panel shows it on a line of its own.
+- An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app
+  that made a Vulkan device. The panel and the title agree.
+- A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
+  165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
+  the Android guide, say to set it to 60 Hz there.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 
