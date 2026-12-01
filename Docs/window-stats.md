@@ -19,10 +19,18 @@ Android apps keep both choices per app (`window_stats` and `window_stats_mode`, 
 The display includes the presentation backend, FPS, window size in physical
 pixels and total presented frames. On a scaled (HiDPI) display this is the
 drawable size, not the smaller logical size the desktop reports. The original game title is retained.
-Experimental hardware fields show the full host CPU and current GL renderer names
+On an **Android window** the backend names the API the app draws with: `Android EGL (OpenGL ES)` once it has made a GL
+context current, `Android Surface (Vulkan)` once it has created a Vulkan device. Whichever it did last wins, so an app
+that tries one API and falls back to the other is labelled with the one it kept; an app that did neither keeps the
+plain backend name.
+
+Experimental hardware fields show the host CPU by name and the current GL renderer name
 without CPU/GPU prefixes, emulator session RAM / total system RAM, and emulator
 resident VRAM / total dedicated GPU VRAM when available. Both memory fields use
 decimal MB (1,000,000 bytes), for example `RAM 400/33567 MB | ... | VRAM 300/8573 MB`; 6144 MB is therefore 5.7 GiB, not 6 GiB.
+The CPU name is shortened to the model, the way the panel shows it: `AMD Ryzen 7 5800X3D 8-Core Processor` reads as
+`AMD Ryzen 7 5800X3D`, `12th Gen Intel(R) Core(TM) i7-12700K CPU @ 3.60GHz` as `Intel Core i7-12700K`, and
+`Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz` as `Intel Xeon E5-2680 v4`. Both vendors' model lines keep their own words.
 The driver-reported device-local heap capacity can be smaller than the physical
 memory fitted to the card. System RAM comes from Linux MemTotal, so it may be lower
 than installed capacity.
@@ -115,8 +123,8 @@ from 16 to 40 pixels (25 pixels in a 1384-pixel-tall window). The panel shows, f
   degrees Celsius;
 - `Frametime` with the lowest and highest time in the graph, and a green line graph of the last 120 frames, 0 to 50 ms from
   bottom to top, the newest frame at the right edge (empty while idle);
-- a dim footer: the app's own title, `Emulator` with this process's CPU share and session RAM, and the shortened GPU name
-  with the emulator version at the right edge (`llvmpipe` identifies a software renderer). A guest that presents through
+- a dim footer: the app's own title, `Emulator` with this process's CPU share and session RAM, the host CPU by name,
+  and the shortened GPU name with the emulator version at the right edge (`llvmpipe` identifies a software renderer). A guest that presents through
   Vulkan has no GL renderer string, so the name comes from the host Vulkan loader's device
   (`AMD Radeon RX 9060 XT (RADV GFX1200)`), not the kernel driver (`amdgpu`), which names no card.
 

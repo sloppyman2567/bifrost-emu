@@ -49,9 +49,11 @@
   `/proc/self/task/<tid>/comm` (and `/proc/thread-self/comm`, rewritten in
   `open_guest_at`) reads and renames one guest TID with `comm_write`
   semantics. `/proc/self/task` lists the leader and the unfinished guest threads (`Emulator::task_ids`), each a
-  directory holding `comm`; `num_threads` in `/proc/self/stat` and `Threads:` in `/proc/self/status` count the same
-  tasks. ART's `ZygoteHooks.preFork` waits on that count (`WaitUntilSingleThreaded`). Guest TIDs are not host TIDs;
-  never pass those through.
+  directory holding `comm` and `stat` (`proc_stat_text(tid)`); `num_threads` in `/proc/self/stat` and every task's
+  `stat`, and `Threads:` in `/proc/self/status`, count the same tasks. ART's `ZygoteHooks.preFork` waits on that count
+  in `/proc/<pid>/task/<pid>/stat` (`WaitUntilSingleThreaded`) and aborts the fork after about 4 s. Guest TIDs are not
+  host TIDs, and no task file may fall through to the host's. `test_prctl` and `test_managed_play_services_available`
+  cover it.
 - `/proc/meminfo` and the `sysinfo` syscall come from one view, `Core/GuestMemoryView` (the host's real free and
   available memory under a total capped at 8 GiB, `BIFROST_GUEST_MEMORY_MB`): never hard-code figures, because
   Android's `MemoryInfo`, Unity and Chromium size themselves from them. Keep toybox's first eight field names in order.

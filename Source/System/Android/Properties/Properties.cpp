@@ -204,6 +204,20 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
         parse_build_prop(read_root_file(root, path), file);
         for (auto& [key, value] : file) props.insert_or_assign(key, std::move(value));
     }
+    // The device apps see through android.os.Build. init derives the plain ro.product.* keys from the
+    // partitions' copies (property_initialize_ro_product_props); there is no init here, and the image ships
+    // only the partition copies, so Build.MODEL and the rest would read "unknown". Bifrost reports its own
+    // generic identity, the one the Linux rootfs uses (Scripts/Setup/setup-rootfs.sh), on the plain keys and
+    // on every partition's copy so they agree. ro.build.fingerprint stays the image's: it names the build that runs.
+    static const std::pair<const char*, const char*> kIdentity[] = {
+        {"brand", "Bifrost"}, {"manufacturer", "Bifrost"}, {"model", "Bifrost Emulator"},
+        {"device", "bifrost"}, {"name", "bifrost"},
+    };
+    for (const auto& [field, value] : kIdentity) {
+        props.insert_or_assign(std::string("ro.product.") + field, value);
+        for (const char* source : {"odm", "product", "system_ext", "system", "vendor"})
+            props.insert_or_assign(std::string("ro.product.") + source + "." + field, value);
+    }
     // Values device/vendor partitions normally supply; the image wins.
     static const std::pair<const char*, const char*> kDefaults[] = {
         {"ro.product.cpu.abi", "arm64-v8a"},
@@ -225,6 +239,15 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
         // .reqGlEsVersion and app checks read it. The managed graphics need a host GLES 3 context, so 3.0 is the
         // floor that always holds; a 3.1 or 3.2 host still reports its real version through glGetString.
         {"ro.opengles.version", "196608"},
+        // ART's application heap policy, which a device's vendor partition sets and the LineageOS GSI does not:
+        // without it AndroidRuntime caps every app at 16 MB. AOSP's phone-xhdpi-2048-dalvik-heap.mk, the profile
+        // the earlier SDK image used (frameworks/native/build).
+        {"dalvik.vm.heapstartsize", "8m"},
+        {"dalvik.vm.heapgrowthlimit", "192m"},
+        {"dalvik.vm.heapsize", "512m"},
+        {"dalvik.vm.heaptargetutilization", "0.75"},
+        {"dalvik.vm.heapminfree", "512k"},
+        {"dalvik.vm.heapmaxfree", "8m"},
     };
     for (const auto& [key, value] : kDefaults) props.emplace(key, value);
     // Bionic's tzset and libcore's default zone both read it, and take GMT without it. Read here, not

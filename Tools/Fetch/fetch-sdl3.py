@@ -2,7 +2,7 @@
 """Build the pinned SDL3 release into Tools/sdl3 when the system has no SDL 3.2 or newer.
 
 Android apps draw into an SDL3 window: the emulator compiles against SDL3's headers and loads
-libSDL3.so.0 at run time. Distributions such as Ubuntu 24.04 and Debian 12 and 13 package no SDL3,
+libSDL3.so.0 at run time. Distributions such as Ubuntu 24.04 and Debian 12 package no SDL3,
 so this downloads SDL3-3.4.18.tar.gz (the GitHub release asset, pinned SHA-256), builds the shared
 library with CMake and installs it into Tools/sdl3 (headers, libSDL3.so.0, sdl3.pc). The Makefile
 compiles against it when pkg-config finds no system SDL3 and makes the emulator load it from there,
@@ -134,9 +134,13 @@ def main():
         source, build = work / f"SDL3-{VERSION}", work / "build"
         generator = ["-G", "Ninja"] if shutil.which("ninja") else []
         print(f"Building SDL3 {VERSION} into Tools/sdl3 ...")
-        subprocess.run(["cmake", "-S", str(source), "-B", str(build), *generator, "-DCMAKE_BUILD_TYPE=Release",
-                        f"-DCMAKE_INSTALL_PREFIX={DESTINATION}", "-DCMAKE_INSTALL_LIBDIR=lib", "-DSDL_SHARED=ON",
-                        "-DSDL_STATIC=OFF", "-DSDL_TESTS=OFF", "-DSDL_EXAMPLES=OFF"], check=True)
+        try:
+            subprocess.run(["cmake", "-S", str(source), "-B", str(build), *generator, "-DCMAKE_BUILD_TYPE=Release",
+                            f"-DCMAKE_INSTALL_PREFIX={DESTINATION}", "-DCMAKE_INSTALL_LIBDIR=lib", "-DSDL_SHARED=ON",
+                            "-DSDL_STATIC=OFF", "-DSDL_TESTS=OFF", "-DSDL_EXAMPLES=OFF"], check=True)
+        except subprocess.CalledProcessError:
+            raise SystemExit("SDL3's build dependencies are missing or too old. Run Scripts/Setup/install-deps.sh "
+                             "(or sh install.sh) again, or see https://wiki.libsdl.org/SDL3/README-linux")
         if not video_drivers(build):
             raise SystemExit("This SDL3 would have no X11 or Wayland window support: its development packages are "
                              "missing (libx11-dev libxext-dev libxkbcommon-dev libwayland-dev wayland-protocols "

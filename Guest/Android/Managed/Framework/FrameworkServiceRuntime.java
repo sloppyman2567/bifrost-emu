@@ -27,6 +27,8 @@ import java.util.Map;
 final class FrameworkServiceRuntime {
     // Android 15 ActivityThread.SERVICE_DONE_EXECUTING_*.
     private static final int DONE_STOP = 2, DONE_UNBIND = 4;
+    // How long a closed window's process waits for its services to stop (`shutdown`).
+    private static final long SHUTDOWN_GRACE_MS = 10_000;
     // Binds made by the framework's own services (AccountManagerService binding
     // an authenticator) run with the system's identity: no export or permission
     // check applies to the target service. Set only around the bind call.
@@ -741,10 +743,14 @@ final class FrameworkServiceRuntime {
         return result;
     }
 
+    // A created service this process waits for: one of its own, or one it started in another process.
+    private boolean blocking(Record record) {
+        return record.created && (record.child == null || record.started
+                || record.info.applicationInfo.uid == application.uid);
+    }
+
     private boolean active() {
-        for (Record record : tokens.values())
-            if (record.created && (record.child == null || record.started
-                    || record.info.applicationInfo.uid == application.uid)) return true;
+        for (Record record : tokens.values()) if (blocking(record)) return true;
         return false;
     }
 
@@ -761,9 +767,25 @@ final class FrameworkServiceRuntime {
         });
     }
 
-    synchronized void shutdown(Runnable callback) throws Exception {
+    synchronized void shutdown(Runnable callback) throws Exception { shutdown(callback, SHUTDOWN_GRACE_MS); }
+
+    synchronized void shutdown(Runnable callback, long graceMs) throws Exception {
         shuttingDown = true;
         for (Record record : new ArrayList<>(tokens.values())) destroy(record);
         whenIdle(callback);
+        // A stop that never completes (no serviceDoneExecuting, a child that never answers) must not keep a closed
+        // window's process alive. Name what is left, then run the callback anyway.
+        main.postDelayed(() -> {
+            synchronized (FrameworkServiceRuntime.this) {
+                if (idle != callback) return;
+                idle = null;
+                for (Record record : tokens.values())
+                    System.out.println("SERVICE_SHUTDOWN_TIMEOUT " + record.name.flattenToShortString()
+                            + " process=" + (record.child == null ? "main" : record.child.processName)
+                            + " created=" + record.created + " started=" + record.started
+                            + " stopping=" + record.stopping + " blocking=" + blocking(record));
+            }
+            callback.run();
+        }, graceMs);
     }
 }

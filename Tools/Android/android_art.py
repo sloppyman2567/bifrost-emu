@@ -11,14 +11,14 @@ import tempfile
 import zipfile
 
 from android_media import (ROOT, URL, IMAGE_SHA256, image_archive, extract_system, dump, needed,
-                           digest, LIBRARY, without_bionic_links, install_bionic_links,
+                           arm64_elf, digest, LIBRARY, without_bionic_links, install_bionic_links,
                            update_bionic_inventory)
 
 APEXES = {
     "art": "capex", "runtime": "apex", "i18n": "apex",
     "conscrypt": "capex", "tzdata": "apex", "os.statsd": "apex", "adbd": "capex",
 }
-FILES_SHA256 = "380cddb785f861e0c04e7c84307280968010b024a405dd557fde5e2f1a89bd7b"
+FILES_SHA256 = "588c2b50380dd53ce05d99d5156a98063d82f09b652e0e98182b6c068fd3ed03"
 
 
 def native_dependencies(root, system, limit=512):
@@ -37,9 +37,9 @@ def native_dependencies(root, system, limit=512):
     queue = []
     for path in sorted(root.rglob("*")):
         if path.is_file() and not path.is_symlink():
-            with path.open("rb") as stream:
-                elf = stream.read(4) == b"\x7fELF"
-            if elf:
+            # An APEX carries 32-bit copies in lib/ beside its lib64/ ones; the
+            # guest loads ARM64 only, so nothing else joins the graph.
+            if arm64_elf(path):
                 queue.append(path)
                 if path.name.endswith(".so"):
                     candidates.setdefault(path.name, path)
@@ -99,11 +99,11 @@ def linker_configuration(paths):
 def verify_inventory(files):
     if isinstance(files, dict):
         files = without_bionic_links(files)
-    if not isinstance(files, dict) or len(files) != 529:
+    if not isinstance(files, dict) or len(files) != 614:
         raise ValueError("Invalid ART file inventory")
     encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     if hashlib.sha256(encoded).hexdigest() != FILES_SHA256:
-        raise ValueError("ART file inventory differs from the pinned SDK image")
+        raise ValueError("ART file inventory differs from the pinned image")
 
 
 def inventory(root, keep=None):

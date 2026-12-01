@@ -177,6 +177,12 @@ public final class ManagedServices extends Activity {
         @Override public IBinder onBind(Intent intent) { return null; }
     }
     public static final class ForegroundRemote extends Foreground {}
+    // Chromium's ChildProcessService (the WebView renderer) ends its process in onDestroy, so ActivityThread never
+    // reports the stop: only the process's death ends the record, and the app's exit waits for that.
+    public static final class ExitingRemote extends Service {
+        @Override public void onDestroy() { System.exit(0); }
+        @Override public IBinder onBind(Intent intent) { return new Binder(); }
+    }
     public static final class LifecycleRemote extends Service {
         @Override public IBinder onBind(Intent intent) {
             return new Binder() {
@@ -359,6 +365,19 @@ public final class ManagedServices extends Activity {
         }, 60000);
     }
     private void remoteCheck() {
+        Client exiting = new Client();
+        check(bindService(intent(ExitingRemote.class), exiting, BIND_AUTO_CREATE), "exiting service bind failed");
+        await(() -> exiting.connected == 1, () -> {
+            // A collected BinderProxy drops its death recipients. Collect while the child lives: its exit in
+            // onDestroy is seen (and the app can exit at the end) only if the runtime holds its lifetime binder.
+            for (int i = 0; i < 3; i++) {
+                Runtime.getRuntime().gc(); System.runFinalization(); android.os.SystemClock.sleep(50);
+            }
+            unbindService(exiting);
+            remoteLifecycle();
+        }, 60000);  // a cold child process
+    }
+    private void remoteLifecycle() {
         Client remote = new Client();
         check(bindService(intent(LifecycleRemote.class), remote, BIND_AUTO_CREATE), "remote service bind failed");
         await(() -> remote.connected == 1, () -> {

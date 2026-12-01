@@ -11,6 +11,7 @@ final class FrameworkStallWatch {
     private static final long STALL_MS = 1500, REPORT_MS = 1000, THREADS_MS = 4000;
     private static final int MAX_REPORTS = 60, FRAMES = 14, MAX_DUMPS = 3, DUMP_THREADS = 40, DUMP_FRAMES = 10;
     private final Thread main;
+    private final Thread watcher = new Thread(this::run, "StallWatch");
     private volatile long beat = android.os.SystemClock.uptimeMillis();
     private int reports, dumps;
 
@@ -19,13 +20,15 @@ final class FrameworkStallWatch {
     // Called from the thread being watched, which keeps beating.
     static FrameworkStallWatch start() {
         FrameworkStallWatch watch = new FrameworkStallWatch(Thread.currentThread());
-        Thread thread = new Thread(watch::run, "StallWatch");
-        thread.setDaemon(true);
-        thread.start();
+        watch.watcher.setDaemon(true);
+        watch.watcher.start();
         return watch;
     }
 
     void beat() { beat = android.os.SystemClock.uptimeMillis(); }
+
+    // The watched loop has ended (its window closed): an idle main thread is no longer a stall.
+    void stop() { watcher.interrupt(); }
 
     private void run() {
         long reported = 0;

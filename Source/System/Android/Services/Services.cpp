@@ -3,6 +3,7 @@
 #include "System/Android/Binder/BinderNode.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 
 namespace arm64emu::yggdrasil {
@@ -10,9 +11,21 @@ namespace {
 constexpr uint32_t STATUS_CODE = 0x08;
 constexpr uint32_t SYSTEM_HEADER = 0x53595354; // B_PACK_CHARS('S','Y','S','T')
 constexpr const char *DESCRIPTOR = "android.os.IServiceManager";
+// IServiceManager transaction codes of the pinned image's libbinder (LineageOS 22.2, frameworks/native
+// libs/binder/aidl/android/os/IServiceManager.aidl): getService2 sits at 2, and checkService and getService2
+// return the Service union, and updatableViaApex answers null (no APEX-updatable HAL here). The other methods
+// answer UNKNOWN_TRANSACTION.
+enum : uint32_t {
+    GET_SERVICE = 1, GET_SERVICE_2 = 2, CHECK_SERVICE = 3, ADD_SERVICE = 4, LIST_SERVICES = 5,
+    IS_DECLARED = 8, GET_DECLARED_INSTANCES = 9, UPDATABLE_VIA_APEX = 10,
+};
 // Virtual device manifest. Declarations describe implemented HAL instances,
 // independently of app lifetimes. The allocator is owned by the Binder realm.
 constexpr const char *ALLOCATOR = "android.hardware.graphics.allocator.IAllocator/default";
+// The passthrough mapper HAL beside it, as a device's VINTF manifest declares it: on API 35, libui's Gralloc5
+// loads mapper.<suffix>.so only through openDeclaredPassthroughHal("mapper", suffix), which asks isDeclared
+// ("mapper/" + suffix). The suffix is GraphicsAllocator's getIMapperLibrarySuffix.
+constexpr const char *MAPPER = "mapper/bifrost";
 bool service_name(const std::string &name) {
     return !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
@@ -28,6 +41,7 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
         domain_->services.emplace(ALLOCATOR, BinderService{object, 8, 63});
     }
     domain_->declared_services.insert(ALLOCATOR);
+    domain_->declared_services.insert(MAPPER);
     if (!domain_->services.count("processinfo")) {
         auto object = std::make_shared<Object>();
         object->host_service = Object::HostService::ProcessInfo;
@@ -36,9 +50,9 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
     }
     // Reserve the local response before changing registry/object ownership.
     uint64_t reservation = 64;
-    if (tx.code == 8) {
+    if (tx.code == GET_DECLARED_INSTANCES) {
         reservation = 128;
-    } else if (tx.code == 4) {
+    } else if (tx.code == LIST_SERVICES) {
         reservation = 8;
         for (const auto &entry : domain_->services)
             reservation += 4 + ((2 * (entry.first.size() + 1) + 3) & ~uint64_t(3));
@@ -81,10 +95,11 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
             input.read<int32_t>(); // WorkSource UID
             if (input.read<uint32_t>() != SYSTEM_HEADER || input.ascii_string(64) != DESCRIPTOR)
                 throw std::invalid_argument("wrong service-manager interface");
-            if ((tx.code < 1 || tx.code > 4) && tx.code != 7 && tx.code != 8) {
+            if ((tx.code < GET_SERVICE || tx.code > LIST_SERVICES) && tx.code != IS_DECLARED &&
+                    tx.code != GET_DECLARED_INSTANCES && tx.code != UPDATABLE_VIA_APEX) {
                 result.write<int32_t>(-EBADMSG); // Android UNKNOWN_TRANSACTION
                 reply.transaction.flags = STATUS_CODE;
-            } else if (tx.code == 4) { // listServices(dumpPriority)
+            } else if (tx.code == LIST_SERVICES) { // listServices(dumpPriority)
                 uint32_t priority = input.read<uint32_t>();
                 input.finish();
                 if (tx.offsets_size)
@@ -102,12 +117,18 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
                 std::string name = input.ascii_string(127);
                 if (!service_name(name))
                     throw std::invalid_argument("invalid service name");
-                if (tx.code == 7 || tx.code == 8) {
+                if (tx.code == UPDATABLE_VIA_APEX) { // updatableViaApex(name): @nullable String, null here
                     input.finish();
                     if (tx.offsets_size)
                         throw std::invalid_argument("unexpected Binder objects");
                     result.write<int32_t>(0);
-                    if (tx.code == 7) { // isDeclared(instance)
+                    result.write<int32_t>(-1);
+                } else if (tx.code == IS_DECLARED || tx.code == GET_DECLARED_INSTANCES) {
+                    input.finish();
+                    if (tx.offsets_size)
+                        throw std::invalid_argument("unexpected Binder objects");
+                    result.write<int32_t>(0);
+                    if (tx.code == IS_DECLARED) { // isDeclared(instance)
                         result.write<int32_t>(domain_->declared_services.count(name) != 0);
                     } else { // getDeclaredInstances(interface)
                         std::vector<std::string> instances;
@@ -118,7 +139,7 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
                         result.write<int32_t>(instances.size());
                         for (const auto& instance : instances) result.ascii_string(instance);
                     }
-                } else if (tx.code == 3) { // addService(name, binder, allowIsolated, dumpPriority)
+                } else if (tx.code == ADD_SERVICE) { // addService(name, binder, allowIsolated, dumpPriority)
                     if (name == ALLOCATOR || name == "processinfo")
                         throw std::invalid_argument("realm service cannot be replaced");
                     if ((name == "media.resource_manager" && sender_uid_ != 1013) ||
@@ -180,11 +201,23 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
                         }
                         result.write<int32_t>(0);
                     }
-                } else { // getService/checkService: both nonblocking in API 35.
+                } else { // getService, getService2, checkService: all nonblocking.
                     input.finish();
                     if (tx.offsets_size)
                         throw std::invalid_argument("unexpected Binder objects");
                     result.write<int32_t>(0);
+                    // Service union, as libbinder's Service::writeToParcel writes it behind the
+                    // reply's non-null marker: tag serviceWithMetadata, writeParcelable's non-null
+                    // marker, then ServiceWithMetadata (size, binder, isLazyService).
+                    const bool service_union = tx.code != GET_SERVICE;
+                    uint64_t metadata_size = 0;
+                    if (service_union) {
+                        result.write<int32_t>(1);
+                        result.write<int32_t>(0);
+                        result.write<int32_t>(1);
+                        metadata_size = result.bytes.size();
+                        result.write<int32_t>(0);
+                    }
                     auto found = domain_->services.find(name);
                     bf_flat_binder flat{BF_BINDER_TYPE_BINDER, 0, 0, 0};
                     int32_t stability = 0;
@@ -221,6 +254,11 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
                     uint64_t offset = result.bytes.size();
                     result.write(flat);
                     result.write(stability);
+                    if (service_union) {
+                        result.write<int32_t>(0); // isLazyService
+                        const int32_t size = static_cast<int32_t>(result.bytes.size() - metadata_size);
+                        std::memcpy(result.bytes.data() + metadata_size, &size, sizeof(size));
+                    }
                     reply.transaction.data_size = result.bytes.size();
                     if (flat.binder) {
                         reply.transaction.offsets_size = 8;

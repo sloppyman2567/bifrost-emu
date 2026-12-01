@@ -9,7 +9,7 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 [Website](https://sloppyman2567.github.io/bifrost-emu/) · [Install](Docs/INSTALL.md) · [What has been run](Docs/COMPATIBILITY.md) · [Screenshots](Docs/SCREENSHOTS.md) · [Changelog](Docs/CHANGELOG.md)
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
-[![Version: 2.0.0-rc.2](https://img.shields.io/badge/version-2.0.0--rc.2-green.svg)](Docs/CHANGELOG.md)
+[![Version: 2.0.0-rc.3](https://img.shields.io/badge/version-2.0.0--rc.3-green.svg)](Docs/CHANGELOG.md)
 [![Android games: 15 of 19 playable](https://img.shields.io/badge/Android%20games-15%20of%2019%20playable-brightgreen.svg)](Docs/COMPATIBILITY.md)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
@@ -38,12 +38,14 @@ There is no phone, no emulated device and no virtual machine to set up. It trans
 
 ## Quick start
 
-You need an x86_64 Linux PC with SSE4.1 and FMA3, about 1.5 GB to download and about 1.1 GB of disk for the Android part.
+You need an x86_64 Linux PC with SSE4.1 and FMA3, about 1.3 GB to download and about 1.3 GB of disk for the Android part.
 
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu
 make bootstrap       # installs what it needs, builds, downloads the Android runtime; under ~/.local
 ```
+
+`sh install.sh` asks instead: the emulator alone (then whether to add a Linux rootfs) or the emulator with Asgard.
 
 Add `~/.local/bin` to your `PATH`. If a download stops, run the command again: it resumes. Then:
 

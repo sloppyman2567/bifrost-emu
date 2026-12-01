@@ -339,6 +339,8 @@ UNIT_TESTS=(
     "tracy_profile|Scripts/Testing/test_tracy_profile.sh||180|tracy_profile: ALL PASS|HOST_JIT"
     # A 512 GiB realm window places a 16 GiB reservation below a cursor that a hinted mapping pushed to the window top.
     "memory_high_gap|Scripts/Testing/test_memory_high_gap.sh||120|memory_high_gap: ALL PASS|HOST_JIT"
+    # Memory::allocation_room (the thunks' per-writeback room query) matches a full scan of the allocation map.
+    "memory_allocation_room|Scripts/Testing/test_memory_allocation_room.sh||120|memory_allocation_room: ALL PASS|HOST_JIT"
     # MREMAP_DONTUNMAP of a 1 GiB pool: the host page-table move matches the copy and costs less than half of it.
     "memory_dontunmap|Scripts/Testing/test_memory_dontunmap.sh||120|memory_dontunmap: ALL PASS|HOST_JIT"
     "late_tls|Scripts/Testing/test_late_tls.sh||60|late TLS regression: PASS|HOST_JIT"

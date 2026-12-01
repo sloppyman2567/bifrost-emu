@@ -52,8 +52,15 @@ graphics/audio adapters.
 - Setup scripts find host tools through `Scripts/Setup/find-host-tools.sh` and download through
   `download_progress.fetch`. The setup step list in `Scripts/Android/android_provisioning.py` stays in step with
   the Makefile's `android-provision` and `install-asgard.py`.
-- In the desktop library an uncaught exception in a Qt slot aborts the process: catch it in the gamepad path, and
+- In the desktop library an uncaught exception in a Qt slot aborts the process (PyQt6): catch it in the gamepad path, and
   end `QProcess` children before Qt destroys them.
+- The installer AppImage (`Tools/AppImage/`, built by `build-appimage.sh`) bundles PySide6, never PyQt6, and builds its
+  native parts in Ubuntu 24.04 (glibc 2.39). It installs its Python, Java and image tools in
+  `<prefix>/share/bifrost/runtime`, where the `asgard` wrapper and `android_paths.java()` find them; a new host program
+  that provisioning or an app install runs must be bundled there too, or the AppImage install breaks on a bare system.
+- Asgard's Qt code imports through `Scripts/Android/qt_binding.py` (`from qt_binding.QtCore import ...`), never `PyQt6` or
+  `PySide6` directly: distributions package PyQt6, the AppImage bundles PySide6 (LGPL), and both must work. Run the
+  library's offscreen tests under each binding after a Qt change.
 - A session supervisor (`android_package.py run` as a program) moves into its own `app-asgard\x2d<package>-<session>.scope`
   (`android_sessions.enter_app_scope`) before it starts any child: start nothing ahead of that call, and never move out of a
   non-app unit, since `systemd-run` caps on test and game runs depend on staying in theirs.

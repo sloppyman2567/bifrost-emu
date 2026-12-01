@@ -16,6 +16,7 @@ import tempfile
 import time
 
 import android_gamepad
+import android_paths
 from android_package import PACKAGE, ROOT
 from android_settings import (BACK_KEYS, ENTER_KEYS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS,
@@ -183,11 +184,12 @@ def tile_color(label):
 
 def opaque_bounds(image):
     """(x, y, width, height) of an icon's visible pixels, or None without an alpha channel or pixels."""
-    from PyQt6.QtGui import QImage
+    from qt_binding import image_bytes
+    from qt_binding.QtGui import QImage
     if not image.hasAlphaChannel(): return None
     alpha = image.convertToFormat(QImage.Format.Format_Alpha8)
     width, height, stride = alpha.width(), alpha.height(), alpha.bytesPerLine()
-    data = bytes(alpha.constBits().asarray(stride * height))
+    data = image_bytes(alpha, stride * height)
     table = bytes(0 if value <= 16 else 255 for value in range(256))
     top = bottom = None; left, right = width, 0
     for y in range(height):
@@ -270,7 +272,7 @@ def locale_clock():
     """(12-hour?, AM text, PM text) for the user's time locale. Qt's own locale data comes first: nl_langinfo needs the
     locale generated on glibc, and musl reports 24-hour for every locale."""
     try:
-        from PyQt6.QtCore import QLocale
+        from qt_binding.QtCore import QLocale
         system = QLocale.system()
         # Quoted text is literal: "H:mm 'Uhr'" is not a day period.
         pattern = re.sub(r"'[^']*'", "", system.timeFormat(QLocale.FormatType.ShortFormat))
@@ -388,6 +390,11 @@ def window_advice(example):
     """What to try when the host window did not open, from the first log line that said so."""
     example = example or ""
     if "(-38)" in example:       # -ENOSYS: no SDL3 in this build, or its library could not be loaded
+        # An installed tree has no sources to build in, and the installer AppImage is supposed to carry its own SDL3.
+        if android_paths.installed():
+            return ("Bifrost found no window library (SDL3) for this install. The installer AppImage carries its own copy, "
+                    "so run it again and choose Update; if Asgard came from a source checkout, run "
+                    "python3 Tools/Fetch/fetch-sdl3.py there and install it again.")
         return ("Bifrost found no window library (SDL3). Install your distribution's SDL3 package (libsdl3), or in a source "
                 "checkout run: python3 Tools/Fetch/fetch-sdl3.py")
     if re.search(r"video device|display|wayland|x11|xcb|DISPLAY", example, re.I):
@@ -453,8 +460,8 @@ _PAD_ROW = []
 def pad_row_class():
     """The large row of the gamepad pages and sheets (made once; Qt is imported only when it is first needed)."""
     if _PAD_ROW: return _PAD_ROW[0]
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel
+    from qt_binding.QtCore import Qt
+    from qt_binding.QtWidgets import QFrame, QHBoxLayout, QLabel
 
     class PadRow(QFrame):
         """One row: its name and value. Left and Right change the value, A (Return or Space) toggles or steps on, Up and
@@ -491,9 +498,9 @@ def pad_row_class():
 
 def settings_dialog(window, app, settings):
     """Edit one persistent app profile; changes are staged until Save."""
-    from PyQt6.QtCore import Qt, QTimer, QUrl
-    from PyQt6.QtGui import QDesktopServices, QIcon, QPalette
-    from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
+    from qt_binding.QtCore import Qt, QTimer, QUrl
+    from qt_binding.QtGui import QDesktopServices, QIcon, QPalette
+    from qt_binding.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                  QFormLayout, QHeaderView, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                  QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
     import android_settings
@@ -573,7 +580,9 @@ def settings_dialog(window, app, settings):
             self.frame_rate.setCurrentIndex(max(0, self.frame_rate.findData(settings.get("frame_rate", "display"))))
             self.frame_rate.setToolTip("How often the app's screen refreshes. Match the display: as fast as the monitor the window "
                                        "opens on (165 Hz on a 165 Hz monitor, up to 240), so a game that keeps up runs that fast. "
-                                       "60 Hz: for a game that runs too fast or unevenly above 60")
+                                       "60 Hz: exact for a game capped at 60 or 30 FPS, and the fix for one that runs too fast or "
+                                       "unevenly. A capped game on a monitor whose rate 60 doesn't divide into (144, 165, "
+                                       "200 Hz) skips unevenly: about 55 FPS at 165 Hz, 27 for a 30 FPS game")
             window_row = QHBoxLayout(); window_row.setSpacing(8)  # one row, as Resolution below: the dialog fits 720 units
             window_row.addWidget(self.window_mode); window_row.addWidget(QLabel("Frame rate")); window_row.addWidget(self.frame_rate)
             window_row.addStretch(1)
@@ -838,14 +847,14 @@ def build(state, application, settings=None, pads=None):
 
     `pads` is the gamepad backend (see android_gamepad): None opens SDL3's, False leaves gamepads out."""
     try:
-        from PyQt6.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
-        from PyQt6.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath,
+        from qt_binding.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
+        from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath,
                                  QPalette, QPixmap)
-        from PyQt6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+        from qt_binding.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                      QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                      QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
     except ImportError as error:
-        raise ValueError("The desktop launcher requires PyQt6; the CLI works without it") from error
+        raise ValueError("The desktop launcher requires PySide6 or PyQt6; the CLI works without it") from error
     application.setApplicationName("Asgard")
     icon_size, spacing = 88, GAP
     base_font = QFont(application.font())
@@ -1830,9 +1839,15 @@ def build(state, application, settings=None, pads=None):
 
         def eventFilter(self, watched, event):
             # The viewport gets its size after the window's own resize event, so only
-            # its own Resize carries the width the grid must fill.
-            if watched is self.scroll.viewport() and event.type() == QEvent.Type.Resize:
-                if grid_metrics(self.scroll.viewport().width() - GUTTER, *self.card_limits) != self.metrics: self.reflow()
+            # its own Resize carries the width the grid must fill. Qt still delivers events while the window is torn
+            # down (PySide6 at exit), when the scroll area may be gone: a filter that raised there would abort under PyQt6.
+            if event.type() == QEvent.Type.Resize:
+                try:
+                    viewport = self.scroll.viewport()
+                except RuntimeError:
+                    return False
+                if watched is viewport and grid_metrics(viewport.width() - GUTTER, *self.card_limits) != self.metrics:
+                    self.reflow()
             return super().eventFilter(watched, event)
 
         def resizeEvent(self, event):
@@ -2248,11 +2263,11 @@ def show(state, fullscreen=False):
     import fcntl
     state = Path(state).resolve()
     try:
-        from PyQt6.QtCore import QTimer
-        from PyQt6.QtNetwork import QLocalServer
-        from PyQt6.QtWidgets import QApplication
+        from qt_binding.QtCore import QTimer
+        from qt_binding.QtNetwork import QLocalServer
+        from qt_binding.QtWidgets import QApplication
     except ImportError as error:
-        raise ValueError("The desktop launcher requires PyQt6; the CLI works without it") from error
+        raise ValueError("The desktop launcher requires PySide6 or PyQt6; the CLI works without it") from error
     application = QApplication.instance() or QApplication([sys.argv[0]])
     # Ctrl-C ends the event loop. Left alone, KeyboardInterrupt is raised inside whichever timer slot runs, and PyQt aborts the
     # process (SIGABRT) on an exception in a slot. The timers keep Python running, so the handler runs promptly; it asks the

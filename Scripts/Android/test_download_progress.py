@@ -4,13 +4,16 @@ fetch, which keeps and resumes an interrupted download (against a local HTTP ser
 import hashlib
 import http.server
 import io
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -84,6 +87,23 @@ class ProgressTests(unittest.TestCase):
         bar.finish()
         self.assertTrue(stream.getvalue().endswith("\r\x1b[Kimage: 50.0 MiB in 0:06 (8.0 MiB/s)\n"))
 
+    def test_an_installer_that_shows_the_progress_gets_it_through_a_pipe(self):
+        # BIFROST_PROGRESS=inline: the AppImage's installer turns each \r-ended line into its own bar and status line, so
+        # the percentage reaches it several times a second instead of once per ten percent. No escape codes travel with
+        # it: the installer writes text into a widget, not into a terminal.
+        stream, clock = Stream(False), Clock()
+        with patch.dict(os.environ, {"BIFROST_PROGRESS": "inline"}):
+            bar = progress.Progress("image", 100 * MIB, stream, clock)
+            for _ in range(25):
+                clock.now += 0.25
+                bar.advance(2 * MIB)
+            bar.finish()
+        text = stream.getvalue()
+        self.assertTrue(text.startswith("\rimage  ["))
+        self.assertNotIn("\x1b", text)
+        self.assertEqual(text.count("\r"), 26)  # 25 live lines, then the wipe before the summary
+        self.assertTrue(text.endswith("\rimage: 50.0 MiB in 0:06 (8.0 MiB/s)\n"))
+
     def test_a_fast_small_download_stays_quiet(self):
         for tty in (False, True):
             stream, clock = Stream(tty), Clock()
@@ -124,9 +144,10 @@ class ProgressTests(unittest.TestCase):
 
 
 class Server:
-    """Serves `data` at /file. `ranges` False ignores Range; `cut` ends the first response after that many bytes."""
+    """Serves `data` at /file. `ranges` False ignores Range; `cut` ends the first response after that many bytes;
+    `missing` answers 404 (a mirror without the file); `delay` waits that long before each body, for a slow mirror."""
 
-    def __init__(self, data, ranges=True, cut=None):
+    def __init__(self, data, ranges=True, cut=None, missing=False, delay=0.0):
         self.data, self.requests = data, []
         outer = self
 
@@ -136,8 +157,14 @@ class Server:
 
             def do_GET(self):
                 outer.requests.append(self.headers.get("Range"))
-                match = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "")
+                if missing:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
                 start = int(match.group(1)) if match and ranges else 0
+                last = min(int(match.group(2)), len(data) - 1) if match and ranges and match.group(2) else len(data) - 1
                 if start >= len(data):
                     self.send_response(416)
                     self.send_header("Content-Range", f"bytes */{len(data)}")
@@ -146,11 +173,13 @@ class Server:
                     return
                 self.send_response(206 if match and ranges else 200)
                 if match and ranges:
-                    self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
-                body = data[start:]
+                    self.send_header("Content-Range", f"bytes {start}-{last}/{len(data)}")
+                body = data[start:last + 1]
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 try:
+                    if delay:
+                        time.sleep(delay)
                     if cut is not None and len(outer.requests) == 1:
                         self.wfile.write(body[:cut])
                         self.close_connection = True
@@ -273,6 +302,78 @@ class FetchTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             self.fetch(server)
         self.assertEqual(list(self.work.iterdir()), [])
+
+
+class FetchRangesTests(unittest.TestCase):
+    """fetch_ranges: one file from several mirrors in parallel byte ranges, resumable, with a plain-URL fallback."""
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="bifrost-ranges."))
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.target = self.work / "image.img.gz"
+        self.check = progress.sha256_check(hashlib.sha256(DATA).hexdigest(), "image")
+
+    def serve(self, **options):
+        server = Server(DATA, **options)
+        self.addCleanup(server.close)
+        return server
+
+    def fetch(self, urls, **options):
+        stream = options.setdefault("stream", Stream(False))
+        options.setdefault("check", self.check)
+        options.setdefault("pause", 0)
+        progress.fetch_ranges(urls, self.target, "image", len(DATA), segments=4, **options)
+        return stream.getvalue()
+
+    def leftovers(self):
+        return sorted(path.name for path in self.work.iterdir() if path != self.target)
+
+    def test_ranges_come_from_every_mirror_and_leave_no_parts(self):
+        first, second = self.serve(), self.serve()
+        self.fetch([first.url, second.url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertEqual(self.leftovers(), [])
+        for server in (first, second):
+            self.assertTrue(server.requests and all(re.fullmatch(r"bytes=\d+-\d+", r) for r in server.requests))
+
+    def test_a_mirror_without_the_file_is_skipped(self):
+        self.fetch([self.serve(missing=True).url, self.serve().url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+
+    def test_when_every_mirror_fails_the_fallback_url_is_used(self):
+        fallback = self.serve()
+        output = self.fetch([self.serve(missing=True).url], fallback=fallback.url)
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertIn("the mirrors failed", output)
+        self.assertTrue(fallback.requests)
+
+    def test_a_mirror_far_slower_than_the_fastest_gets_no_range_of_its_own(self):
+        fast, slow = self.serve(), self.serve(delay=0.5)
+        output = self.fetch([slow.url, fast.url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertEqual(len(slow.requests), 1)  # the probe only: 0.5 s for 256 KiB left it out
+        self.assertGreater(len(fast.requests), len(slow.requests))
+        self.assertIn("is left out", output)
+
+    def test_a_range_left_by_an_earlier_run_is_resumed(self):
+        (self.work / "image.img.gz.part.0").write_bytes(DATA[:1000])
+        server = self.serve()
+        output = self.fetch([server.url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertIn("resuming at", output)
+        self.assertIn("bytes=1000-", " ".join(server.requests))
+
+
+class MediaCacheTests(unittest.TestCase):
+    """The image download's destination: the installer keeps it in the user's cache, so it outlives the staging tree."""
+
+    def test_the_cache_comes_from_the_environment_when_set(self):
+        with patch.dict(os.environ, {android_media.CACHE_ENV: "/tmp/bifrost-cache/media"}):
+            self.assertEqual(android_media.media_cache(), Path("/tmp/bifrost-cache/media"))
+
+    def test_the_cache_is_the_checkout_build_folder_by_default(self):
+        environment = {key: value for key, value in os.environ.items() if key != android_media.CACHE_ENV}
+        with patch.dict(os.environ, environment, clear=True):
+            self.assertEqual(android_media.media_cache(), android_media.ROOT / "build/android-media-source")
 
 
 if __name__ == "__main__":

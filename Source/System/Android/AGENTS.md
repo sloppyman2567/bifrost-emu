@@ -14,6 +14,20 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Loopers are per guest thread, keyed by CPU tid. Choreographer callbacks run
   through the owner's poll and monotonic frame ticks. Managed Java/native
   consumers must share the image's actual Looper where required.
+- The pinned image defines the wire formats. Stand-ins that answer by transaction number (`IAudioFlingerService`,
+  `android.gui.ISurfaceComposer`, `IAudioPolicyService`, `IDisplayEventConnection`, `IAudioTrack`, the registry's
+  `IServiceManager` in `Services.cpp`) and the byte layouts the host or a stand-in writes (`DisplayEventReceiver::Event`)
+  follow LineageOS 22.2, not Android 15 r1. Where the image ships a Java stub, resolve codes from it by name, as
+  `AudioService.code` does; otherwise read each method's code from the image's C++ proxy (`Bp*` in its `.so`, the
+  constant passed to `transact`) when the image pin changes, and check layouts against the image's `static_assert`s.
+  Java stand-ins match the image's AIDL methods by name and read arguments by position. When the pin changes, compare
+  the old and new image's dex: every registered interface's signatures (fix handlers whose arguments or return type
+  moved, drop ones for removed methods), and the framework methods that newly reach a method no stand-in answers
+  (LineageOS calls `getEnabledConnectivityManagerFeatures` before network requests; the interface is unchanged).
+- Device identity: `load_android_properties` sets `ro.product.{brand,manufacturer,model,device,name}` and every
+  partition's copy to Bifrost's own (Bifrost, Bifrost Emulator, bifrost), over the image, because nothing here runs
+  init's derivation of the plain keys. Keep it the same as `Scripts/Setup/setup-rootfs.sh`. Never report a real
+  vendor's device; `ro.build.fingerprint` stays the image's.
 - One display clock: the managed `DisplayClock` (`FrameworkNativeServices.displayPeriodNs()`), the NDK
   AChoreographer and present pacing all use boundaries at multiples of
   `AndroidSurfaceManager::vsync_period_ns()` of `CLOCK_MONOTONIC`; a different period on one side puts its grid at
@@ -179,7 +193,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   cross-process behavior explicit: another process's IntentSender is
   `START_CANCELED` (callers handle `SendIntentException`), never a silent
   success or an unsupported-call crash.
-- Once the launcher shuts `FrameworkServiceRuntime` down (window closed; it waits for its services, then exits), start,
+- Once the launcher shuts `FrameworkServiceRuntime` down (window closed; it waits up to `SHUTDOWN_GRACE_MS` for its
+  services, prints `SERVICE_SHUTDOWN_TIMEOUT` for any left, then exits), start,
   bind, stop and peek answer as if nothing were there (null, 0, `bindService` false) and never throw: SDK threads keep
   calling, and an exception on one ends the process as a crash. `MANAGED_SERVICES_AFTER_SHUTDOWN_OK` covers it.
 - Foreground services are `FrameworkServiceRuntime` state (`setForeground`, with child processes over
@@ -247,7 +262,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `make test-android-goldfish-media`. Keep `--media-capabilities` limited to
   what it decodes. Do not report codec, Surface or playback readiness from
   64x64 probes.
-- `media.player` and `media.resource_manager` are the image's real `mediaserver`, run by the broker as UID 1013 (`CodecServices`).
+- `media.player` and `media.resource_manager` are the image's real `mediaserver`, run by the broker as UID 1013 (`CodecServices`);
+  without one in the image, `bifrost-media-resource` takes the slot and there is no `media.player`. The host Codec2 store
+  starts only for a nonzero routing mask, which `configure_media` makes 0 when the root has no host codec catalog.
 - `media.extractor` is the image's real `mediaextractor`, run by the broker as UID 1040 (`CodecServices`), its files
   pinned in `MEDIA_EXTRACTOR` (`android_framework.py`) and added in place. It aborts without its seccomp policy, which is
   installed; `prctl(PR_SET_SECCOMP)` accepts and ignores the filter, so it never reaches the host. It is not `required`:
@@ -375,13 +392,15 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   must drop `BIFROST_ROOT`. `Scripts/Testing/test_apk_launch.sh` checks it with
   a stub Asgard; keep its argument order and its search list (`asgard_candidates`)
   in step with `asgard.py` and `Scripts/Setup/install-asgard.py`.
-- App runtimes share one read-only image per input set (`runtime_image`: framework, microG, adapters, media mask) under
+- App runtimes share one read-only image per input set (`runtime_image`: framework, microG, adapters, the media mask in
+  effect, never the requested one: `media_mask_in_effect`) under
   `<state>/.runtime-images`: `prepare_root` hardlinks the files of `READONLY_PARTITIONS` from it (a copy where the
   filesystem refuses a link) and copies everything else; image files and directories have no write permission and every
   managed emulator runs with `READONLY_ENVIRONMENT`, so the guest gets EROFS there. Host code never writes into a file
   below those partitions in a root: a per-app change replaces the file (unlink, then write) or belongs in the image's
   build. Per-app settings stay outside them (`debug_ramdisk/adb_debug.prop`, `/data`). An image no `runtime.json`
-  names is pruned after a rebuild. `test_app_runtimes_link_one_read_only_image_and_keep_their_own_settings` covers it.
+  names is pruned after a rebuild. `test_app_runtimes_link_one_read_only_image_and_keep_their_own_settings` covers it,
+  `test_a_framework_without_host_codecs_keeps_its_runtime_whatever_mask_is_requested` the mask key.
 - `Scripts/Setup/install-asgard.py` copies exactly what Asgard reads under its root
   (its `FILES` list); when a script or module starts reading a new root-relative
   path at run time, add it there. An installed tree is not writable at run time:
@@ -398,6 +417,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   socket's inode so a retiring or stopping broker never removes a successor's socket. `RealmIdleTests` in
   `test_asgard_stale_broker.py` cover it with the real emulator; a realm with media services attached is not tested.
 - `ProcessHost` starts every service child with `--asgard-service-parent <its pid>` from its single long-lived thread (the parent-death signal follows the spawning thread); keep both, or a killed supervisor leaves orphaned service processes. `asgard.broker_clients` treats `--service-child` processes as clients and other parent-bound helpers as not.
+- `FrameworkProcessRuntime` holds each child's lifetime binder (`Child.lifetime`) while it tracks the child: a collected
+  `BinderProxy` drops its death recipients, and a child that exits in `onDestroy` (the WebView renderer) would never be
+  seen, so the app could not exit. `test_managed_service_execution` (`ExitingRemote`, after a forced GC) covers it.
 - An app session forks service children from its Zygote (`ManagedZygote`, `bifrost-zygote`; see the runtime guide's
   session Zygote). Preload there only what carries no process identity: anything that reads `Process.myUid()`, opens
   Binder or starts a thread belongs in the child. The Zygote initializes every `Framework*` class, so their static

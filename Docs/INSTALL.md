@@ -5,7 +5,7 @@ The plain steps. The [README](../README.md) is the short version and the
 [support matrix](SUPPORT.md).
 
 You need an x86_64 Linux PC with SSE4.1 and FMA3 (the JIT will not start without them; `--no-jit` runs on any x86-64 CPU),
-about 1.5 GB to download and about 1.1 GB of disk for the Android part.
+about 1.3 GB to download and about 1.3 GB of disk for the Android part.
 
 ## Install
 
@@ -17,6 +17,17 @@ make bootstrap
 That installs the packages it needs (it asks for `sudo` only if some are missing), builds the emulator, downloads the Android
 runtime and installs everything under `~/.local`. Add `~/.local/bin` to your `PATH`. If a download stops, run the command again:
 it resumes.
+
+Or run the installer, which asks what you want:
+
+```bash
+sh install.sh
+```
+
+It offers the emulator alone, then a Linux rootfs (about 235 MB) for programs that need shared libraries, or the emulator
+with Asgard for Android games. Where the distribution has no SDL3 package it builds SDL3 from source, with X11 or Wayland
+support. Everything else is the same as `make bootstrap`, including the downloads and the `~/.local` prefix. `sh install.sh
+--help` lists the options (`--prefix`, `--skip-deps`, `--dry-run`).
 
 Then:
 
@@ -37,12 +48,13 @@ with `sudo`.
 | You installed with | Update with |
 |---|---|
 | `make bootstrap` (under `~/.local`) | `make bootstrap` |
+| `sh install.sh` (under `~/.local`) | `git pull`, then `sh install.sh` |
 | `sudo make install` and `sudo make install-asgard` (under `/usr/local`) | `make`, then `sudo make install`, then `sudo make install-asgard` |
 | The Debian or Ubuntu packages | `make deb`, `sudo apt install ../bifrost-emu*.deb`, then `asgard-setup` |
 
 Update the emulator and Asgard together: Asgard prints a warning when it runs with a `bifrost-emu` it was not installed for.
 `sudo make install-asgard` rebuilds whatever the update changed. If an update leaves the Android framework image unusable, it is
-deleted and rebuilt, which downloads the Android image again (734 MiB).
+deleted and rebuilt, which downloads the Android image again (about 1.1 GB).
 
 ## Remove
 
@@ -58,6 +70,29 @@ Your apps and their data stay in `~/.local/share/bifrost` until you delete that 
 
 ## Other ways to install
 
+### The installer AppImage
+
+One file that installs the emulator and Asgard under `~/.local`, with nothing to build and no administrator password. It
+brings its own Python, Qt, Java and SDL3, so it only needs a 64-bit PC with glibc 2.39 or newer (Ubuntu 24.04, Debian 13,
+Fedora 40 or later) and working OpenGL drivers. It isn't published yet: build it with `Tools/AppImage/build-appimage.sh`
+(see [Building](BUILDING.md#the-installer-appimage)).
+
+```bash
+chmod +x Bifrost-Installer-*-x86_64.AppImage
+./Bifrost-Installer-*-x86_64.AppImage          # opens the installer window
+./Bifrost-Installer-*-x86_64.AppImage --cli    # the same in a terminal
+```
+
+While it installs it downloads the LineageOS image (about 1.1 GB). The window names the step it is on and shows the
+download's percentage, so unpacking the image or copying Asgard doesn't look like a hang. Press Stop to end a run partway:
+run it again and it carries on from what was already downloaded.
+
+To update, run a newer AppImage the same way. It finds the install, says whether it is out of date, and downloads the
+Android image again only when a new one is needed. Reinstalling and uninstalling ask first.
+
+To remove everything, run it again and press Uninstall (`--uninstall` in a terminal). Your Android apps and saves stay. It
+doesn't install the Linux rootfs: run `bifrost-emu --setup-rootfs` afterwards if a program needs one.
+
 ### Debian and Ubuntu packages
 
 Ubuntu 25.10 or newer is needed for Android windows.
@@ -65,7 +100,7 @@ Ubuntu 25.10 or newer is needed for Android windows.
 ```bash
 sudo apt install build-essential debhelper pkg-config libavcodec-dev libavutil-dev libswscale-dev \
      libegl-dev libffi-dev libgl-dev libsdl3-dev libsdl2-dev libwayland-dev libx11-dev
-make deb                                  # writes ../bifrost-emu_2.0.0~rc.2_amd64.deb
+make deb                                  # writes ../bifrost-emu_2.0.0~rc.3_amd64.deb
 sudo apt install ../bifrost-emu_*.deb     # the emulator
 bifrost-emu --setup-rootfs                # once, for Linux programs: downloads the toolchains and builds the guest rootfs
 ```
@@ -74,7 +109,7 @@ Android apps need Asgard, which `make deb` also packages as `bifrost-emu-asgard`
 
 ```bash
 sudo apt install ../bifrost-emu-asgard_*.deb      # also pulls in clang, lld and a headless JDK
-asgard-setup                                      # once: ~1.5 GB of pinned downloads, then installs ~1.1 GB under ~/.local
+asgard-setup                                      # once: ~1.3 GB of pinned downloads, then installs ~1.3 GB under ~/.local
 ```
 
 ### For all users, under /usr/local
@@ -83,7 +118,7 @@ asgard-setup                                      # once: ~1.5 GB of pinned down
 make deps                                 # once: the host packages
 make -j$(nproc)                           # build as yourself, never with sudo
 sudo make install install-rootfs          # the emulator, and the Linux library root if you want one
-make provision-asgard PREFIX=$HOME/.local # Android: about 1.5 GB of pinned downloads
+make provision-asgard PREFIX=$HOME/.local # Android: about 1.3 GB of pinned downloads
 sudo make install-asgard                  # then the Android part
 ```
 
@@ -102,11 +137,12 @@ Build and run inside a [Distrobox](https://distrobox.it) container, since the em
 
 ```bash
 distrobox create --name bifrost --image registry.fedoraproject.org/fedora-toolbox:44 && distrobox enter bifrost   # Bazzite only
-make deps
-make -j$(nproc)
-./bifrost-emu --setup-rootfs              # once: the libraries Linux programs need
-./bifrost-emu --setup-rootfs --games      # for Linux games; --rootfs-default games then uses them by default
+sh install.sh                             # asks about Asgard and a Linux rootfs
+./bifrost-emu --setup-rootfs --games      # separately, for Linux games
 ```
+
+`sh install.sh` stops on the host of an immutable system and prints these commands rather than trying to install packages there.
+The `make deps`, `make -j$(nproc)` and `--setup-rootfs` steps still work inside the container if you prefer them.
 
 This was checked in a Fedora 44 chroot on one machine, without Distrobox, a display or a GPU: see the [support matrix](SUPPORT.md).
 
@@ -116,11 +152,12 @@ This was checked in a Fedora 44 chroot on one machine, without Distrobox, a disp
   `Scripts/Setup/install-deps.sh` first: it needs only bash and installs both.
 - Nothing needs root for what is already installed. A tool that is present but not on your `PATH` is found anyway (the places are
   listed in the [APK guide](Android/ANDROID_APK.md); `BIFROST_TOOL_DIRS=DIR` adds a directory).
-- Where the distribution has no SDL3 (Debian 12 and 13, Ubuntu 24.04), bootstrap builds SDL 3.4.18 from the pinned release into
+- Where the distribution has no SDL3 (Debian 12, Ubuntu 24.04), bootstrap builds SDL 3.4.18 from the pinned release into
   `Tools/sdl3` and installs it beside the emulator.
 - If Bifrost is already installed elsewhere, such as `/usr/local`, `make bootstrap` makes a second copy of about 1.1 GB, which
   takes over if `~/.local/bin` comes first on your `PATH`.
-- `asgard launcher` needs PyQt6, which `make deps` and `make bootstrap` install; `bifrost-emu app.apk` works without it.
+- `asgard launcher` needs PyQt6 or PySide6. `make deps` and `make bootstrap` install PyQt6; `bifrost-emu app.apk` works
+  without either.
 - `make bootstrap` is new and not yet confirmed end to end, and `make deps` has only been shown to work on some distributions: see
   the [support matrix](SUPPORT.md).
 

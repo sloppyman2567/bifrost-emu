@@ -1,0 +1,5 @@
+#!/bin/sh
+# The AppImage's entry point: the installer, run by the Python the AppImage carries.
+here=$(dirname "$(readlink -f "$0")")
+export APPDIR="${APPDIR:-$here}"
+exec "$here/runtime/python/bin/python3" -I "$here/installer.py" "$@"

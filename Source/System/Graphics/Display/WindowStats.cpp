@@ -91,6 +91,7 @@ struct Packet {
 static OverlayStats overlay_stats(const Packet &p, bool active) {
   OverlayStats stats;
   stats.version = VERSION; stats.app = p.app; stats.backend = p.backend; stats.gpu_name = p.panel_gpu;
+  stats.cpu_name = p.cpu;
   stats.fps = p.fps; stats.active = active;
   stats.width = p.w; stats.height = p.h; stats.frames = p.frames;
   stats.sensors.cpu_percent = p.cpu_percent; stats.sensors.cpu_temp = p.cpu_temp;
@@ -385,6 +386,16 @@ static std::string host_vulkan_name() {
   return name;
 }
 
+// The guest's own graphics API, for an Android window's backend label: a successful eglMakeCurrent means the app
+// draws with OpenGL ES, a successful vkCreateDevice that it draws with Vulkan. The last one wins, since an app that
+// tries one API and falls back to the other presents with the one it kept. Read as a hint by the title and overlay,
+// so a word-sized store is enough.
+static const char *g_guest_api = nullptr;
+static std::string api_label(const std::string &backend) {
+  if (backend.rfind("Android", 0) != 0 || backend.find(" (") != std::string::npos) return backend;
+  return g_guest_api ? backend + " (" + g_guest_api + ")" : backend;
+}
+
 struct State {
   Clock clock;
   std::string title, decorated;
@@ -507,7 +518,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     return {};
   state.update_ns = now;
   Packet packet;
-  static const auto cpu = cpu_name();
+  static const auto cpu = detail::short_cpu_name(cpu_name());
   static const uint64_t total = proc_kb("/proc/meminfo", "MemTotal:");
   start_session_sampler();
   static uint64_t rss = 0, rss_sample = 0;
@@ -554,7 +565,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   packet.w = info.w; packet.h = info.h;
   packet.visible = info.visible;
   packet.xwindow = info.xwindow;
-  snprintf(packet.backend, sizeof(packet.backend), "%s", state.backend.c_str());
+  snprintf(packet.backend, sizeof(packet.backend), "%s", api_label(state.backend).c_str());
   if (info.title != state.decorated)
     state.title = info.title;
   snprintf(packet.app, sizeof(packet.app), "%s", state.title.c_str());
@@ -568,7 +579,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     char suffix[256];
     snprintf(suffix, sizeof(suffix),
              " | bifrost-emu %s | %s %.1f FPS | %dx%d | frame %llu | RAM %.0f/%.0f MB", VERSION,
-             now - state.clock.last_ns > 2000000000ULL ? "idle" : state.backend.c_str(),
+             now - state.clock.last_ns > 2000000000ULL ? "idle" : api_label(state.backend).c_str(),
              packet.fps, packet.w, packet.h, (unsigned long long)packet.frames,
              packet.ram / 1e6, packet.total_ram / 1e6);
     title = state.decorated = state.title + suffix + " | " + cpu + " | " +
@@ -717,6 +728,8 @@ void forget(void *window) {
   }
 }
 void api(const std::string &name, const uint64_t *a, uint64_t result) {
+  if (name == "eglMakeCurrent" && result) g_guest_api = "OpenGL ES";
+  else if (name == "vkCreateDevice" && result == 0) g_guest_api = "Vulkan";
 #if defined(BIFROST_USE_SDL2)
   if (enabled() && (name == "SDL_PollEvent" || name == "SDL_PumpEvents" ||
                     name == "glfwPollEvents")) {

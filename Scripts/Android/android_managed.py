@@ -1286,6 +1286,10 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
     # loader's driver name come from this property; the module above is
     # installed as /vendor/lib64/hw/vulkan.bifrost.so.
     property_overrides.setdefault("ro.hardware.vulkan", "bifrost")
+    # Keyed by the decoders the runtime can use, not the ones asked for: the broker reports the mask in effect, a fresh
+    # broker the host's probe, and a framework without host codecs builds the same runtime for both.
+    from asgard import media_mask_in_effect
+    media_mask = media_mask_in_effect(framework, media_mask)
     identity = {"schema": 3, "code": code, "files": metadata["files"], "media_mask": media_mask,
                 "framework": file_hash(framework / "bifrost-framework.json"),
                 "microg": {package: value[3] for package, value in android_microg.PACKAGES.items()},

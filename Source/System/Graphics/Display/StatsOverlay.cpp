@@ -27,7 +27,9 @@ constexpr double kUnitSize = 0.58;  // units, relative to the figures (MangoHud'
 constexpr double kNoteSize = 0.64;  // the footer
 constexpr double kGraphMaxMs = 50;  // the top of the frame-time graph, as in MangoHud
 constexpr double kOutlineAlpha = 0.9;
-constexpr int kBackendChars = 12;
+// Room for the longest backend the panel can be given, `Android Surface (OpenGL ES)` (27 glyphs): an Android window's
+// label carries the guest's API after the name, and a shorter limit cut that off at "Android EGL".
+constexpr int kBackendChars = 27;
 constexpr int kSubRows = 16;  // vertical samples per pixel when a glyph is rasterized
 
 // The separate stats window draws with this 5x7 font: one word per column with bit 0 at the top row; descenders
@@ -410,6 +412,11 @@ std::string short_cpu_name(const std::string &name) {
   for (const char *drop : {"(R)", "(TM)", "(tm)", "CPU", "Processor", "with Radeon Graphics"}) {
     for (size_t at; (at = text.find(drop)) != std::string::npos;) text.erase(at, std::string(drop).size());
   }
+  // Intel's generation prefix: "12th Gen Intel Core i7-12700K" -> "Intel Core i7-12700K". AMD's names carry no
+  // equivalent, so only these are dropped.
+  for (const char *gen : {"1st Gen ", "2nd Gen ", "3rd Gen ", "4th Gen ", "5th Gen ", "6th Gen ", "7th Gen ",
+                          "8th Gen ", "9th Gen ", "10th Gen ", "11th Gen ", "12th Gen ", "13th Gen ", "14th Gen "})
+    if (text.rfind(gen, 0) == 0) { text.erase(0, std::string(gen).size()); break; }
   if (const auto at = text.find(" @ "); at != std::string::npos) text.resize(at);  // Intel's "@ 3.60GHz"
   // "8-Core" and "12-Core": the count is not part of the model.
   for (size_t at = text.find("-Core"); at != std::string::npos; at = text.find("-Core")) {
@@ -488,6 +495,9 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
     rows.push_back(note_row(app, kText));
   rows.push_back(note_row("Emulator " + percent(r.process_percent) + " CPU" + dot +
                               (s.emulator_ram ? gigabytes(s.emulator_ram) + " GB" : std::string("--")), kDim));
+  // The host CPU by name, shortened the way the title shows it, so an Intel and an AMD machine each read plainly.
+  if (!s.cpu_name.empty())
+    rows.push_back(note_row(overlay_text(detail::short_cpu_name(s.cpu_name)), kDim));
   rows.push_back(note_row(s.gpu_name.empty() ? "" : overlay_text(detail::short_gpu_name(s.gpu_name)), kDim,
                           overlay_text(s.version)));
   return rows;

@@ -59,7 +59,9 @@ class InstallDepsTests(unittest.TestCase):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def installs(self):
-        return [line for line in self.logged() if not line.startswith("sudo ") and " -T" not in line]
+        queries = ("apt-cache ", "dnf -q list", "pacman -Si", "zypper --non-interactive search", "rpm ")
+        return [line for line in self.logged()
+                if not line.startswith("sudo ") and not line.startswith(queries) and " -T " not in line]
 
     @unittest.skipIf(os.geteuid() == 0, "root does not use sudo")
     def test_each_manager_installs_with_its_own_command_and_names(self):
@@ -165,12 +167,31 @@ class InstallDepsTests(unittest.TestCase):
         self.manager("apt")
         output = self.run_script()
         installed = self.installs()[1].split()
-        for package in ("cmake", "libxkbcommon-dev", "wayland-protocols", "libwayland-bin", "libxext-dev"):
+        for package in ("cmake", "libxkbcommon-dev", "wayland-protocols", "libwayland-bin", "libxext-dev",
+                        "libxtst-dev", "libxss-dev"):
             self.assertIn(package, installed)
         self.assertIn("SDL3 will be built from source", output)
         self.log.unlink()
         self.run_script("--no-asgard")  # the Android window is Asgard's: nothing to build SDL3 for
         self.assertNotIn("cmake", self.installs()[1].split())
+
+    def test_without_an_sdl3_package_dnf_installs_what_building_it_needs(self):
+        self.manager("dnf")
+        self.tool("dnf", LOGGER + 'case "$*" in "-q list --available SDL3-devel") exit 1 ;; esac\n')
+        output = self.run_script()
+        installed = self.installs()[-1].split()
+        self.assertIn("libXtst-devel", installed)
+        self.assertNotIn("SDL3-devel", installed)
+        self.assertIn("SDL3 will be built from source", output)
+
+    def test_without_an_sdl3_package_pacman_installs_what_building_it_needs(self):
+        self.manager("pacman")
+        self.tool("pacman", LOGGER + 'case "$1" in -T) exit 127 ;; -Si) exit 1 ;; esac\n')
+        output = self.run_script()
+        installed = self.installs()[-1].split()
+        self.assertIn("libxtst", installed)
+        self.assertNotIn("sdl3", installed)
+        self.assertIn("SDL3 will be built from source", output)
 
     def test_an_sdl3_already_built_in_the_checkout_needs_nothing(self):
         self.manager("apt")

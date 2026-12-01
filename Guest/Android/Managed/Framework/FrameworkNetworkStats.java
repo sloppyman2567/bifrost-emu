@@ -2,8 +2,8 @@
 // connectivity module's NetworkStatsService in Android 15 answers an app. There is no per-UID traffic accounting
 // here (no netd or eBPF counters): collections are empty, as on a device that has recorded nothing, so summaries and
 // histories hold no buckets and a usage callback's threshold is never reached. Counters the kernel keeps
-// (getUidStats, getIfaceStats, getTotalStats) answer TrafficStats.UNSUPPORTED. Argument checks and permission gates
-// follow the service; operations reserved for the network stack end as SecurityException.
+// (getUidStats, getIfaceStats, getTotalStats) answer null, which TrafficStats reports as UNSUPPORTED. Argument
+// checks and permission gates follow the service; operations reserved for the network stack end as SecurityException.
 import android.os.Process;
 import android.os.SystemClock;
 import java.util.HashMap;
@@ -24,8 +24,8 @@ final class FrameworkNetworkStats implements FrameworkServices.Call {
         getHistoryIntervalForUid, close
     }
 
-    // TrafficStats.UNSUPPORTED, TYPE_* (rx/tx bytes/packets: 0..3), TRANSPORT_* and the recorders' bucket sizes.
-    private static final long UNSUPPORTED = -1, MIN_THRESHOLD_BYTES = 2 * 1_048_576L;
+    // TYPE_* (rx/tx bytes/packets: 0..3), TRANSPORT_* and the recorders' bucket sizes.
+    private static final long MIN_THRESHOLD_BYTES = 2 * 1_048_576L;
     private static final long DEV_BUCKET_MS = 60 * 60 * 1000L, UID_BUCKET_MS = 2 * 60 * 60 * 1000L;
     private static final int TRANSPORT_CELLULAR = 0, TRANSPORT_WIFI = 1, TAG_NONE = 0;
 
@@ -125,10 +125,11 @@ final class FrameworkNetworkStats implements FrameworkServices.Call {
                 if (owner != null && owner == Process.myUid()) requests.remove(id);
                 return null;
             }
+            // The service answers null when the kernel has no counters; TrafficStats turns that into UNSUPPORTED.
             case getUidStats:
             case getIfaceStats:
             case getTotalStats:
-                return UNSUPPORTED;
+                return null;
             case registerNetworkStatsProvider:
                 if (!packages.granted("android.permission.NETWORK_STATS_PROVIDER") && !packages.granted("android.permission.NETWORK_STACK")
                         && !packages.granted("android.permission.MAINLINE_NETWORK_STACK"))

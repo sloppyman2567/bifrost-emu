@@ -3,6 +3,7 @@
 `fetch` keeps a partial download in `<name>.part` beside its destination, so Ctrl-C, a lost connection or a
 crashed run never throws away what arrived: the next run asks the server for the rest (HTTP Range), or starts
 again when the server cannot resume. The finished file is checked before it replaces the destination.
+`fetch_ranges` does the same for a file of known size on several mirrors, in parallel byte ranges.
 
 On a terminal one line updates in place:
 
@@ -11,19 +12,31 @@ On a terminal one line updates in place:
 When output is piped (a log, CI) it prints a line every 10 percent instead, and nothing for a download that
 finishes in under two seconds. A finished download that took a second or more, or is at least 1 MiB, always
 leaves a one-line summary. Everything goes to stderr.
+
+A caller that draws the progress itself sets `BIFROST_PROGRESS=inline` (the AppImage's installer does, and it turns
+each `\r`-ended line into its own bar): the in-place line is then written through the pipe as well.
 """
 import hashlib
 import http.client
+import os
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BAR = 20
 RETRIES = 3  # attempts in a row that bring no new bytes before a failure is reported
 RETRY_CODES = (429, 500, 502, 503, 504)
+# The mirrors are ranked before the ranges start: each is asked for PROBE_BYTES in the middle of the file, where most
+# of a long download happens. SourceForge throttles one mirror far below the others at times, and an equal share for
+# every mirror then leaves the whole download waiting on that one, whose ranges finish last.
+PROBE_BYTES = 256 * 1024
+PROBE_TIMEOUT = 10  # seconds; a mirror that cannot answer a probe in this time is not used for a range
+PROBE_SLOWDOWN = 2.0  # a mirror slower than the fastest by more than this gets no range of its own
 
 
 def format_size(count):
@@ -46,6 +59,8 @@ class Progress:
         self.label, self.total = label, total or None
         self.stream = stream if stream is not None else sys.stderr
         self.tty = bool(getattr(self.stream, "isatty", lambda: False)())
+        # One in-place line over a pipe, for a caller that shows it: the installers read `\r`-ended updates.
+        self.live = self.tty or os.environ.get("BIFROST_PROGRESS") == "inline"
         self.clock = clock
         self.start = self.drawn = clock()
         self.resumed = self.done = resumed  # bytes already on disk count towards the total, not the speed
@@ -64,7 +79,7 @@ class Progress:
         fraction = min(1.0, self.done / self.total)
         eta = f"  ETA {format_time((self.total - self.done) / speed)}" if speed > 0 and now - self.start >= 1 else ""
         text = f"{format_size(self.done)}/{format_size(self.total)}  {rate}{eta}"
-        if not self.tty:
+        if not self.live:
             return f"{self.label}: {int(fraction * 100)}%  {text}"
         filled = int(fraction * BAR)
         bar = "=" * max(0, filled - 1) + (">" if 0 < filled < BAR else "=" if filled else "") + " " * (BAR - filled)
@@ -73,10 +88,10 @@ class Progress:
     def advance(self, count):
         self.done += count
         now = self.clock()
-        if self.tty:
+        if self.live:
             if now - self.drawn >= 0.2:
                 self.drawn = now
-                self.stream.write("\r\x1b[K" + self.line(now))
+                self.stream.write(("\r\x1b[K" if self.tty else "\r") + self.line(now))
                 self.stream.flush()
                 self.inline = True
         elif now - self.start >= 2:
@@ -94,7 +109,7 @@ class Progress:
     def clear(self):
         """Wipe the in-place line, before something else is printed."""
         if self.inline:
-            self.stream.write("\r\x1b[K")
+            self.stream.write("\r\x1b[K" if self.tty else "\r")
             self.stream.flush()
 
     def finish(self):
@@ -269,6 +284,179 @@ def fetch(url, destination, label, limit, check=None, opener=None, timeout=60, s
                     raise
                 restarted, reused = True, False
                 stream.write(f"{label}: the resumed download failed its check; downloading it again\n")
+                continue
+        part.replace(destination)
+        return destination
+
+
+def _probe(url, offset, end, opener, timeout):
+    """Bytes per second `url` sends for the range [offset, end), or 0 when it cannot serve one."""
+    if end <= offset:
+        return 0.0
+    started, count = time.monotonic(), 0
+    try:
+        request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-{end - 1}"})
+        with opener(request, timeout=min(timeout, PROBE_TIMEOUT)) as response:
+            position = _content_range(response.headers.get("Content-Range"))
+            if getattr(response, "status", 200) != 206 or not position or position[0] != offset:
+                return 0.0
+            while count < end - offset:
+                block = response.read(min(1 << 20, end - offset - count))
+                if not block:
+                    break
+                count += len(block)
+    except (OSError, http.client.HTTPException):
+        return 0.0
+    elapsed = time.monotonic() - started
+    return count / elapsed if count and elapsed > 0 else 0.0
+
+
+def _rank_mirrors(urls, size, opener, timeout):
+    """The mirrors fastest first, with their measured rates.
+
+    Each is asked for the middle `PROBE_BYTES` in parallel, so ranking costs one probe's time. A mirror that fails its
+    probe sorts last; it is still tried when the others stop sending bytes."""
+    offset = size // 2
+    end = min(size, offset + PROBE_BYTES)
+    rates = {}
+
+    def probe(url):
+        rates[url] = _probe(url, offset, end, opener, timeout)
+
+    threads = [threading.Thread(target=probe, args=(url,), daemon=True) for url in urls]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return sorted(urls, key=lambda url: -rates.get(url, 0.0)), rates
+
+
+def _fetch_range(urls, first, path, start, end, size, opener, timeout, progress, lock, stop, pause):
+    """Fill `path` with bytes [start, end) of the file, resuming from its current size, trying `urls` in turn from
+    `urls[first]`. Gives up after RETRIES attempts in a row on every mirror that bring no new bytes."""
+    attempts, mirror = 0, first
+    while _size(path) < end - start:
+        if stop.is_set():
+            return
+        if attempts >= RETRIES * len(urls):
+            raise ConnectionError(f"no mirror sent bytes {start}-{end - 1}")
+        url, offset = urls[mirror % len(urls)], start + _size(path)
+        before = offset
+        try:
+            request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-{end - 1}"})
+            with opener(request, timeout=timeout) as response:
+                position = _content_range(response.headers.get("Content-Range"))
+                if getattr(response, "status", 200) != 206 or not position or position[0] != offset \
+                        or position[1] not in (None, size):
+                    raise ConnectionError(f"{url} did not send the requested range")
+                with open(path, "ab") as output:
+                    while offset < end and not stop.is_set():
+                        block = response.read(min(1 << 20, end - offset))
+                        if not block:
+                            break
+                        output.write(block)
+                        offset += len(block)
+                        with lock:
+                            progress.advance(len(block))
+        except (OSError, http.client.HTTPException):
+            pass
+        if offset > before:
+            attempts = 0
+        else:
+            attempts, mirror = attempts + 1, mirror + 1
+            time.sleep(pause)
+
+
+def fetch_ranges(urls, destination, label, size, check=None, fallback=None, opener=None, timeout=60, stream=None,
+                 clock=time.monotonic, pause=1.0, segments=8):
+    """Download a file of known `size` from mirrors in `segments` parallel byte ranges, then check it and replace
+    `destination` as `fetch` does.
+
+    `urls` are mirrors of one file. They are probed with a short range first: the ranges start on the fastest ones,
+    and a mirror measured far slower than the fastest gets none of its own (it stays as a fallback for one that
+    fails). Each range is kept in `<destination>.part.<n>`, so Ctrl-C or a failure loses nothing and the next run
+    resumes every range. A server that throttles one long connection still fills several at once. When some range
+    cannot be completed from any mirror, `fallback` (one URL, if given) is downloaded with `fetch` instead. A file
+    that fails `check` is removed with its ranges and downloaded once more from the start. Returns `destination`."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    opener = opener or urllib.request.urlopen
+    stream = stream if stream is not None else sys.stderr
+    step = -(-size // segments)
+    spans = [(start, min(size, start + step)) for start in range(0, size, step)]
+    parts = [destination.with_name(f"{destination.name}.part.{index}") for index in range(len(spans))]
+    part = destination.with_name(destination.name + ".part")
+    # A slow mirror would carry an equal share of the file and then be the last thing the download waits for, so the
+    # ranges are placed after the mirrors are measured. `order` is also how a failed range fails over: fastest first.
+    order, targets = list(urls), list(urls)
+    if len(urls) > 1:
+        ranked, rates = _rank_mirrors(urls, size, opener, timeout)
+        fastest = max(rates.values())
+        chosen = [url for url in ranked if rates[url] and rates[url] * PROBE_SLOWDOWN >= fastest]
+        order = ranked
+        if chosen:
+            targets = chosen
+            left_out = len(order) - len(chosen)
+            if left_out:
+                stream.write(f"{label}: {urllib.parse.urlsplit(chosen[0]).netloc} is the fastest mirror "
+                             f"({format_size(int(rates[chosen[0]]))}/s); the {left_out} slower "
+                             f"mirror{'s' if left_out > 1 else ''} {'are' if left_out > 1 else 'is'} left out\n")
+    starts = {url: index for index, url in enumerate(order)}
+    restarted = False
+    while True:
+        for path, (start, end) in zip(parts, spans):
+            if _size(path) > end - start:
+                path.unlink()
+        kept = sum(_size(path) for path in parts)
+        progress, lock, stop, errors = Progress(label, size, stream=stream, clock=clock, resumed=kept), \
+            threading.Lock(), threading.Event(), []
+        if kept:
+            stream.write(f"{label}: resuming at {format_size(kept)}\n")
+
+        def run(index):
+            try:
+                _fetch_range(order, starts[targets[index % len(targets)]], parts[index], *spans[index], size, opener,
+                             timeout, progress, lock, stop, pause)
+            except Exception as error:
+                errors.append(error)
+        threads = [threading.Thread(target=run, args=(index,), daemon=True) for index in range(len(spans))]
+        for thread in threads:
+            thread.start()
+        try:
+            for thread in threads:
+                while thread.is_alive():
+                    thread.join(0.2)
+        except KeyboardInterrupt:
+            stop.set()
+            progress.clear()
+            stream.write(f"\n{label}: interrupted with {format_size(sum(_size(path) for path in parts))} kept in "
+                         f"{parts[0].parent}; run the same command again to resume\n")
+            stream.flush()
+            raise SystemExit(130) from None
+        if errors:
+            progress.clear()
+            if fallback is None:
+                raise errors[0]
+            stream.write(f"{label}: the mirrors failed ({errors[0]}); downloading from {fallback}\n")
+            return fetch(fallback, destination, label, size, check=check, opener=opener, timeout=timeout,
+                         stream=stream, clock=clock, pause=pause)
+        progress.finish()
+        with open(part, "wb") as output:
+            for path in parts:
+                with open(path, "rb") as source:
+                    while block := source.read(1 << 20):
+                        output.write(block)
+        for path in parts:
+            path.unlink()
+        if check:
+            try:
+                check(part)
+            except Exception:
+                part.unlink(missing_ok=True)
+                if restarted:
+                    raise
+                restarted = True
+                stream.write(f"{label}: the download failed its check; downloading it again\n")
                 continue
         part.replace(destination)
         return destination

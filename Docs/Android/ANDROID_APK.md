@@ -27,8 +27,11 @@ on a terminal one line updates in place (`Android 15 system image  [=====>   ]  
 and piped into a log it prints a line per ten percent. An interrupted download (Ctrl-C, a lost connection, a crash)
 is kept as `NAME.part` beside its destination, and the next run resumes it with an HTTP range request, or starts that file
 again where the server cannot resume; a finished file replaces the destination only after its SHA-256 matches, and a
-resumed file that fails the check is downloaded once more from the start. The rest of this section is the route from a source
-checkout.
+resumed file that fails the check is downloaded once more from the start. The Android image comes in parallel ranges from
+the SourceForge mirrors that answer a short probe fastest, and one measured far slower than the fastest gets no part of it,
+so a throttled mirror cannot hold up the end of the download. The image stays in `~/.cache/bifrost/android-media` for the
+installer AppImage (`build/android-media-source` in a checkout), so a later setup reuses it instead of fetching 1.3 GB
+again. The rest of this section is the route from a source checkout.
 
 Provision Python 3.12 or newer, Clang/LLD, `debugfs` from e2fsprogs and a JDK containing
 `java` and `keytool`. Building the managed launcher also needs `javac`, found through `JAVAC`, `PATH`,
@@ -45,7 +48,7 @@ loads it from `PREFIX/lib/bifrost` or the checkout's `Tools/sdl3/lib` when the s
 comes from the distribution and `make deps` does not check its version: Debian 12's 3.11, for one, is too old. Not every
 distribution has been shown to work; see the [support matrix](../SUPPORT.md).
 
-From a fresh clone, one target does all of the provisioning and the install, with about 1.5 GB of pinned downloads:
+From a fresh clone, one target does all of the provisioning and the install, with about 1.3 GB of pinned downloads:
 
 ```bash
 make provision-asgard PREFIX=$HOME/.local       # for your user, no root needed
@@ -63,7 +66,7 @@ safe: each step keeps what it already verified, and the install copies only what
   nothing and owns no build files), then installs. `Scripts/Setup/install-asgard.py --no-build` skips the building and stops
   at what is missing.
 - It does not build `bifrost-emu` (`make`, then `sudo make install`) and does not install host packages (`make deps`,
-  which also installs PyQt6, needed only by `asgard launcher`).
+  which also installs PyQt6; `asgard launcher` needs PyQt6 or PySide6, nothing else does).
 - `make bootstrap` runs `make deps`, builds and installs the emulator, then runs this target, under `~/.local` unless you give a
   `PREFIX`. It has not yet been confirmed end to end.
 
@@ -75,7 +78,7 @@ Asgard remembers which `bifrost-emu` build it was installed for and prints one w
 Update both to clear it. The warning never blocks anything, and `BIFROST_NO_PAIRING_WARNING=1` silences it.
 
 When an update makes the Android framework or runtime image unusable, the install deletes and rebuilds it by itself
-(`--replace-obsolete`; it downloads the Android image again, 734 MiB). It only ever does that to a tree whose own manifest says
+(`--replace-obsolete`; it downloads the Android image again, 1.42 GiB). It only ever does that to a tree whose own manifest says
 it cannot be used.
 
 `make android-provision` runs these steps, which can also be run by hand (each keeps what is already current):
@@ -185,9 +188,11 @@ It copies what Asgard reads at run time, about 1 GiB at the same relative paths:
 (the managed launcher's sources and the codec fingerprint inputs), the framework and ART root
 images, the guest adapters, the managed launcher dex and the microG archives. Tests and
 build-only sources are not installed. Re-running updates in place: a file is copied when its size,
-modification time, mode or link target differs (`--verify` also compares contents, which finds a
-same-size edit), each replaced atomically so a running session keeps the file it opened, and files
-the checkout no longer has are removed. The `.asgard-install` marker records `complete: false` while
+modification time, mode or link target differs, or, in the framework and ART images, when the SHA-256
+their manifests record for it changed (every image file has the same fixed time, so a new image's
+file of the old size would otherwise look unchanged). `--verify` also compares contents, which finds a
+same-size edit anywhere. Each file is replaced atomically so a running session keeps the file it opened,
+the manifests go in last, and files the checkout no longer has are removed. The `.asgard-install` marker records `complete: false` while
 a run is in progress, so an interrupted run is reported and finished by the next one. Installed
 files are readable by everyone and writable only by their owner (`a+rX`, `go-w`), whatever mode the
 checkout gave them, so a `sudo` install also works for other users. Updating an install that root
@@ -357,9 +362,18 @@ mean the game process has already launched.
 | `window_mode` | `resizable`, `keep` | `resizable` (the default) lets the host window resize the app's display; `keep` gives the app a fixed panel of the shape it opened at, scaled to the window and pillarboxed, as Android does for `resizeableActivity=false` (`BIFROST_ANDROID_WINDOW_MODE=keep`): for a game that draws wrongly in a window of another shape. See [Window shape](ANDROID_RUNTIME_REFERENCE.md#window-shape-2026-10-28) |
 | `resolution` | `window`, `720`, `1080`, `1440`, `2160` | the size the app draws its display at, as the short side in pixels (`1080` is 1080x1920 or 1920x1080), which the host window scales to its own size (`BIFROST_ANDROID_RESOLUTION`); `window` (the default) follows the window. A game that keeps the size it started with, such as a Unity game, draws at the small size the window opened at and looks soft once the window grows; a bigger value is sharper and costs more to draw |
 | `rotation` | `keep`, `reshape` | what happens to the window of an app whose shape is fixed (not resizable, `window_mode=keep` or a `resolution`) when it turns between portrait and landscape: `keep` (the default) leaves your window alone and turns the app inside it; `reshape` gives the window the app's new shape each time (`BIFROST_ANDROID_ROTATION=reshape`), which can reach past the edge of the screen |
-| `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that |
+| `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that, and for a game capped at 30 or 60 FPS on a monitor whose rate 60 doesn't divide into (see [Frames on a fast monitor](#frames-on-a-fast-monitor-2026-12-01)) |
 | `menu_entry` | `on`, `off` | whether the app gets a launcher in the desktop's application menu (see [Menu entries](#menu-entries-2026-11-04)); unset follows `asgard desktop --default` (off at first: nothing is added to the menu until you ask) |
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
+
+### Frames on a fast monitor (2026-12-01)
+
+The app's clock runs at your monitor's rate, so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor. A
+game that caps itself at 60 or 30 FPS is a different case: its frames only land evenly when the rate divides by its cap.
+60, 120, 180 and 240 Hz divide by 60 and by 30, so a capped game keeps its frame rate there. 144, 165 and 200 Hz do not:
+at 165 Hz a 60 FPS game skips between two and three refreshes and settles at 55 FPS, and a 30 FPS game at 27.5. Set Frame
+rate to `60 Hz` on those monitors to keep a capped game exact. Phones switch the screen to a rate the game's frame rate
+divides into; Bifrost doesn't yet ([roadmap](../roadmap.md#2-smoother-games)).
 
 An app can carry built-in defaults: the `settings` object of its entry in `Scripts/Android/compatibility.json` (any setting above
 except `property.*`; `test_android_package.py` validates them). They apply under what the user saved: `asgard config APP` shows an
@@ -415,7 +429,7 @@ the file's structure and page links.
 
 ## Desktop library
 
-`python3 Scripts/Android/asgard.py launcher` opens the optional PyQt6 app
+`python3 Scripts/Android/asgard.py launcher` opens the optional Qt app
 library using the same install and session supervisor as the CLI. An app it starts shows up in a system monitor as
 that app (with the name and icon of its menu entry), not under the library window.
 
@@ -543,7 +557,7 @@ An installed app can have a launcher in the desktop's own menu, off until you tu
 category, and without one KDE files an entry under "Lost & Found"). Its `Exec` line runs `--state-root STATE start PACKAGE` through the
 Asgard that wrote it; the state root is always named, because an entry launched from the menu must open the apps it was made for.
 An app's own PNG is used as it is; a JPEG or WebP bitmap, or an adaptive icon, is saved as `desktop-icon.png` beside the app
-(composed the way the library does, 256 px, and only when PyQt6 is present; without it the entry has no icon). Apps with no icon, or
+(composed the way the library does, 256 px, and only when PySide6 or PyQt6 is present; without it the entry has no icon). Apps with no icon, or
 whose layer files are missing, get the desktop's generic one. The entry is written after an install, removed after an uninstall, and
 refreshed by `refresh-icons`, for the apps that are turned on. `asgard desktop` makes the entries match the settings and `asgard desktop --remove` removes
 them. Entries are made only for the default state root, so a test's or a scratch state root never reaches the menu, and
@@ -589,8 +603,9 @@ says which app asked, and the dialog's hint names it.
 ## Optional real Media NDK bundle
 
 The Media NDK can run as guest ARM64 code through Bionic. Provision the actual
-Android 15/API-35 implementation from the official AOSP emulator system image;
-the NDK's `.so` link stubs are not runtime libraries:
+Android 15 implementation from the pinned LineageOS 22.2 arm64 image (LineageOS
+is Apache-2.0; the Android SDK system images are not redistributable); the NDK's
+`.so` link stubs are not runtime libraries:
 
 ```bash
 python3 Tools/Android/android_media.py
@@ -598,15 +613,16 @@ python3 Scripts/Android/android_package.py --state-root android-state/real-media
     install /path/to/package.apkm --media-root build/android-media
 ```
 
-Provisioning requires `debugfs` and `readelf`; it unpacks the dynamic
-partitions itself (`Tools/Android/android_super.py`), so AOSP's `lpunpack`, which
-Ubuntu does not package, is not needed. The first download is approximately 734 MiB; extraction needs several
-GiB of temporary disk space. It reads GPT/dynamic partitions and APEX payloads
-without mounting filesystems. The image and complete extracted file set are
-SHA-256 pinned. The source image cache and existing bundles are verified before
-reuse; a modified bundle is rejected. Upstream notices are retained.
+Provisioning requires `debugfs` and `readelf`; it unpacks the image's APEX
+payloads itself, so no `lpunpack`, which Ubuntu does not package, is needed. The
+download is about 1.42 GiB and the system image inside it 3.1 GiB; extraction
+needs several GiB of temporary disk space. It reads an ext4 system image and
+APEX payloads without mounting filesystems. The image and complete extracted
+file set are SHA-256 pinned. The source image cache and existing bundles are
+verified before reuse; a modified bundle is rejected, and the bundle records the
+image's provenance in place of the notice the GSI does not carry.
 
-The bundle contains the genuine `libmediandk.so`, its 154-library `DT_NEEDED`
+The bundle contains the genuine `libmediandk.so`, its 158-library `DT_NEEDED`
 dependency closure (including itself), and ICU data. These libraries load in
 an isolated Bionic `media` namespace under `/system/lib64/media`, sharing only
 the existing Bionic C/math/dynamic-link libraries. The app namespace can access
@@ -632,7 +648,8 @@ the Media NDK bundle alone does not create those codec services.
 The realm-owned software Gralloc5 allocator and guest mapper are also checked
 through AHardwareBuffer and AImageReader CPU pixels (see
 [allocation validation](ANDROID_RUNTIME_REFERENCE.md#software-gralloc5-2026-10-13)).
-`media.player` and `media.resource_manager` come from the image's real `mediaserver`, and `media.extractor`
+`media.player` and `media.resource_manager` come from the image's real `mediaserver` when it has one (the LineageOS
+image doesn't, so it gets `media.resource_manager` alone, from `bifrost-media-resource`), and `media.extractor`
 is the image's real daemon; Oddmar's splash video opens through it. Full stream reconfiguration, HDR,
 native EGL rendering into an aliased Surface and sustained in-game video playback remain unverified. This is a bounded media
 implementation, not arbitrary codec/player/DRM compatibility.
@@ -899,7 +916,7 @@ A managed app's MAIN/HOME Intent, or supported `am start` HOME command, opens
 Asgard for its state directory and backgrounds the Activity task. Select
 **Return to app** to resume that instance; the CLI equivalent is
 `asgard resume PACKAGE`. The pinned Android shell and native `am` client are
-provisioned with managed roots. This requires PyQt6 for Asgard and a window
+provisioned with managed roots. This requires PySide6 or PyQt6 for Asgard and a window
 backend supporting task visibility; it does not keep alive an app that exits
 after HOME. See the runtime guide for supported command options and the
 remaining Java `Runtime.exec`/vfork limitation.

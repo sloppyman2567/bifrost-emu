@@ -553,7 +553,9 @@ opens Binder (`ZygoteInit.nativeZygoteInit`) and runs `ManagedLauncher --service
 ask for the caller's identity, so they are initialized only in children. `ProcessHost` follows each child through a
 pidfd (Linux 5.3, Python 3.9). A child ends with the Zygote, the Zygote with the supervisor. Children start as their own
 emulators while the Zygote is preloading, with APK tracing on, without pidfds and after any Zygote failure (logged as
-"Zygote retired" in `processes/zygote.log`). Measured on Battle Cats (2026-11-11): WebView's two processes ready in
+"Zygote retired" in `processes/zygote.log`). `ZygoteHooks.preFork` waits until `/proc/<pid>/task/<pid>/stat` counts
+one thread; the emulator serves it from the guest's tasks, and if the host's file answered instead, ART would abort the
+fork after about 4 s ("Failed to reach single-threaded state") while the app's UI thread waited. Measured on Battle Cats (2026-11-11): WebView's two processes ready in
 0.75-0.8 s after the request instead of about 3.4 s, the Play Store companion in 1.3 s instead of 3.9 s (the slower
 figures are the same build's own-emulator path); microG's two forked processes took 1.7-2.2 s, their own-emulator time
 was not measured. Of microG's time about 0.7 s per process was its class loader: GmsCore keeps 48 MB of dex
@@ -631,14 +633,14 @@ being destroyed; the host window hides. Asgard's **Return to app** action, or
 Activity stack. Services remain alive. This does not prevent an app from
 terminating itself after requesting HOME. Root Back handling remains separate.
 
-Managed roots contain the verified SDK image's `/system/bin/sh` and a native
+Managed roots contain the verified image's `/system/bin/sh` and a native
 `/system/bin/am` client. The client uses the same peer-UID/token authenticated
 supervisor channel as managed services. It supports `start`/`start-activity`
 with MAIN/HOME (optional DEFAULT), `--user 0`/`current`, and numeric `-f` flags;
 unresolved intents, other users and unsupported options fail explicitly.
 Cached framework inventories acquire the pinned shell after verification;
 changing its bytes or mode fails verification. No host shell executes guest
-commands. The desktop launcher requires PyQt6.
+commands. The desktop launcher requires PySide6 or PyQt6 (`qt_binding.py` uses PySide6 when both are installed).
 
 Tracing that shell found two prerequisite ABI bugs. Raw `TCGETS` copied libc's
 60-byte `termios` over Bionic's 36-byte stack object, triggering the SDK shell's
@@ -762,7 +764,17 @@ dispatch and `ManagedLauncher --service-inventory`: JSON lists each registered
 Java service's actual image interface signatures as `implemented`,
 `unsupported` or `unclassified`. Existing lambda services are unclassified;
 native Binder endpoints are outside this inventory. Registration rejects a
-declared method absent from the provisioned interface.
+declared method absent from the provisioned interface. The LineageOS image's Wi-Fi module asks
+`isFeatureSupported(int)` with one feature id (a bit index) where Android 15 r1 had a
+`getSupportedFeatures` mask; `FrameworkWifi` answers true for `WIFI_FEATURE_INFRA` (0) only.
+Other interface changes in the LineageOS image that the stand-ins follow:
+- `ConnectivityManager` asks `getEnabledConnectivityManagerFeatures` once before its first network request or
+  callback. The answer is 0, as `ConnectivityService` gives without its declared-methods flag, so requests carry no
+  callback mask (the new last argument of `requestNetwork` and `listenForNetwork`) and every callback is sent.
+- `INetworkStatsService.getUidStats`, `getIfaceStats` and `getTotalStats` return a `StatsResult`, not a count.
+- `IActivityManager.unbindFinished` has no rebind flag: `ActivityThread` sends it only when `onUnbind` returned true.
+- `IAppOpsService.checkOperationForDevice` takes an attribution tag before the device id.
+- `IWindowSession` has no haptic feedback or `relayoutLegacy`; haptics go to `IVibratorManagerService`.
 
 A call no stand-in answers is named in the session log, once per process and call, as
 `SERVICE_CALL_UNSUPPORTED <service> <call>`: for a Java service the method that threw
@@ -887,6 +899,23 @@ The property area's serial must not be 0: `CachedProperty` starts there and only
 cached property in Bionic read as empty. `make test-host-timezone` covers each layout and the serial. A zone missing from the
 image's tzdata reads as GMT; this is not checked at start.
 
+### The image's build fingerprint (2026-12-01)
+
+The LineageOS image's `ro.build.fingerprint` is 96 characters (`generic/lineage_gsi_arm64_vN/lineage_gsi_arm64:15/`
+`BP1A.250505.005/eng.crossg:userdebug/test-keys`), over Bionic's `PROP_VALUE_MAX` of 92. `__system_property_get` and
+`__system_property_read` therefore cannot return it: libc logs "has a value with length 96 that is too large" and the
+caller gets an error instead of the string. `load_android_properties` keeps the image's value deliberately (it names the
+build that runs) and replaces only the `ro.product.*` identity. That is the value a device running this GSI reports, so
+Bifrost passes it through unshortened: the image's build identity is what an app sees, and libc's warning about it is
+accurate. A guest reading `Build.FINGERPRINT` the old way gets an error rather than a string, here and on such a device
+alike.
+
+Azur Lane initialises device-identity SDKs (AiriSDK, Adjust, Firebase, Facebook) just before its first frame. On
+2026-12-01 its first launch after install died in Unity's surface setup with a guest SIGSEGV at a null address
+(`fault_addr=0x0`, `pc=0x735f9287a4`); its next three launches reached the title screen, so the crash is not reproduced
+and the fingerprint is not shown to be the cause. `BIFROST_CRASH_BT=1` prints the guest pc and lr with the library and
+offset whenever the next one is delivered.
+
 ### Saved pictures (MediaStore images, 2026-11-11)
 
 An app that saves a picture to the gallery inserts it into MediaStore's images collection
@@ -923,7 +952,8 @@ the whole path through `ContentResolver`, and `test_android_framework.py` checks
 ### MediaPlayer and SoundPool (2026-11-04)
 
 The broker runs the image's real `/system/bin/mediaserver` as UID 1013 in the slot that ran `bifrost-media-resource`
-(`CodecServices`), so it provides `media.player` as well as `media.resource_manager`. `MediaMetadataRetriever` and
+(`CodecServices`), so it provides `media.player` as well as `media.resource_manager`. An image without `mediaserver` (the
+LineageOS GSI) runs `bifrost-media-resource` in that slot, which provides `media.resource_manager` only. `MediaMetadataRetriever` and
 `MediaPlayer` reach the real `MediaPlayerService`, NuPlayer and the Codec2 stack. Its binary and four libraries are pinned in
 `MEDIA_EXTRACTOR` (`android_framework.py`) and added in place, as is `libsoundpool.so`, which `android.media.SoundPool` loads by
 name. Checked: FNAF Mobile Port (libGDX, Catrobat) runs with picture and sound, by eye. `make test-android-goldfish-media` and
@@ -932,17 +962,27 @@ seen once on 2026-11-04 (1 of 34 sessions, the first after this change) and not 
 
 ### Host media decoding (2026-10-14)
 
-Apps use Android's real MediaCodec/Codec2 stack. Compressed packets are
-decoded on the host; there are no Java or JNI codec substitutes.
-`media.player` comes from the image's real `mediaserver` (see below); `media.extractor` is the image's real daemon.
+Apps use Android's real MediaCodec/Codec2 stack; there are no Java or JNI
+codec substitutes. The LineageOS base image has no vendor partition, so
+compressed packets decode with its own `c2.android.*` soft decoders on the
+emulated CPU instead of the host: video stays available, and is slower.
+`media.extractor` is the image's real daemon; `media.player` would need
+`/system/bin/mediaserver`, which this image does not ship (see below).
 
-- **Provisioning.** Framework schema 8 (`Tools/Android/android_codecs.py`)
-  extracts the SDK image's real media.swcodec APEX, Goldfish Codec2 vendor
-  modules, ResourceManagerService and their native closures. The codec
-  daemon has its own linker section; the app namespace excludes those
-  private libraries. `Guest/Android/Launchers/codec2_store.{c,S}` registers
-  the genuine Goldfish store as `IComponentStore/default`; the stock
-  software store stays `/software`.
+- **Provisioning.** Framework schema 9 (`Tools/Android/android_codecs.py`)
+  extracts the image's real media.swcodec APEX, ResourceManagerService and
+  their native closures. The codec daemon has its own linker section, laid out
+  as linkerconfig lays out an APEX: the APEX in the default namespace, taking
+  only its manifest's `requireNativeLibs` from a `system` namespace, which in
+  turn takes bionic back from the default one. Each library then loads once:
+  in one flat namespace `libmediandk`'s `libmedia` bound to the APEX's private
+  `libstagefright_foundation`, and a second `libdl` would hold no CFI shadow.
+  The app namespace excludes those private libraries. An image with a vendor
+  partition also contributes the Goldfish Codec2 modules, the
+  `codec2_store.{c,S}` registration of `IComponentStore/default` and the
+  filtered `media_codecs.xml`; the LineageOS image has no vendor partition, so
+  only the stock software store runs, serving the image's `c2.android.*`
+  decoders, and no catalog is written.
 - **Realm ownership.** The Binder broker owns the services
   (`Source/System/Android/Media/CodecServices.cpp`), independently of any
   app: `media.resource_manager` as UID 1013, `media.extractor` as UID 1040 and
@@ -963,7 +1003,11 @@ decoded on the host; there are no Java or JNI codec substitutes.
   (VA-API, CUDA or Vulkan when FFmpeg offers them). It checks every pixel,
   PTS 12345 and exactly one frame plus EOS. Scope is `host-decoder` only,
   not service or Surface readiness. The routing mask (VP8=1, VP9=2, AVC=4,
-  HEVC=8) enables only probed codecs in `media_codecs.xml`.
+  HEVC=8) enables only probed codecs in `media_codecs.xml`. A root without
+  that catalog (the LineageOS image) gets no host decoders whatever the mask
+  says, and `ro.boot.qemu.hwcodec.*` are all 0 (`configure_media`). An app's
+  runtime is keyed by the mask in effect (`media_mask_in_effect`), so a fresh
+  broker answering with the probe and a running one answering 0 share one runtime.
   `BIFROST_MEDIA_BACKEND=auto|cpu|gpu` selects the decoder (`gpu` forbids a
   CPU fallback). `BIFROST_MEDIA_TRACE=1` logs transport inputs and images.
   Build with `USE_MEDIA=1` (default; needs FFmpeg's libavcodec/libavutil/
@@ -1092,7 +1136,7 @@ server classes, for one app, user 0 and the default device:
 | `legacy_permission` | `LegacyPermissionManagerService`: `checkDeviceIdentifierAccess` and `checkPhoneNumberAccess` follow the service (privileged phone state, the identifier/phone op modes, `READ_PHONE_NUMBERS`, `READ_SMS`; a caller may only ask about its own uid and pid), so an app is denied device identifiers; the default-permission grants are system or root only. |
 | `auth` | `AuthService` with no biometric sensors and no screen lock: `canAuthenticate` is `BIOMETRIC_ERROR_NO_HARDWARE` for biometrics alone and `NONE_ENROLLED` when the device credential is allowed (`PreAuthInfo.getInternalStatus`), an invalid authenticator combination is `SecurityException`, `authenticate` reports the same through the receiver with an increasing request id (no prompt), labels for the credential come from the framework strings, the system-only calls need `USE_BIOMETRIC_INTERNAL` and then end as unsupported. Without `USE_BIOMETRIC` the app gets the service's `SecurityException`; the permitted result was not run in the batch. |
 | `usagestats` | `UsageStatsService.BinderService` for one app: every known package is in the ACTIVE standby bucket (`isAppInactive` false, no minimum bucket), queries without `PACKAGE_USAGE_STATS` return null/empty as the service does, history is empty, `reportUsageStart/Stop` keep the service's per-activity token rules, and calls that change system tracking (`setAppInactive`, `setAppStandbyBucket(s)`, observers, `reportUserInteraction`, chooser selections) need the system permission an app never holds (`SecurityException`; `UnsupportedOperationException` for a holder). |
-| `netstats` | `NetworkStatsService` and its sessions for one app: argument and permission checks as the service has them (package must match the uid, wifi network keys need fine location, another uid's tagged history is refused, network-stack calls are `SecurityException`), usage callbacks register with the 2 MiB minimum threshold and never fire. There is no per-UID traffic accounting: summaries, histories and snapshots are empty, `getMobileIfaces` is empty, and the kernel counters (`getUidStats`, `getIfaceStats`, `getTotalStats`) answer `TrafficStats.UNSUPPORTED`. |
+| `netstats` | `NetworkStatsService` and its sessions for one app: argument and permission checks as the service has them (package must match the uid, wifi network keys need fine location, another uid's tagged history is refused, network-stack calls are `SecurityException`), usage callbacks register with the 2 MiB minimum threshold and never fire. There is no per-UID traffic accounting: summaries, histories and snapshots are empty, `getMobileIfaces` is empty, and the kernel counters (`getUidStats`, `getIfaceStats`, `getTotalStats`) answer null, which `TrafficStats` reports as `UNSUPPORTED`. The launcher gives `TrafficStats` the app context at bind, as `handleBindApplication` does; without it every counter read throws. |
 | `vibrator_manager` | No vibrators; `VIBRATE` is enforced and accepted vibrations are ignored. |
 | `trust` and `window` keyguard calls | No credential and never locked; `DISABLE_KEYGUARD` gates keyguard locks, `exitKeyguardSecurely` succeeds. |
 | `clipboard` | In-process clipboard with copied `ClipData`, one-hour auto-clear and listeners; reads need the play window's focus. Not shared with the host desktop. |
@@ -1326,7 +1370,10 @@ formats are not turned into successful dummy allocations.
 `mapper.bifrost.so` implements the Android 15 stable-C mapper v5 ABI. The adapter
 builder fetches checksum-pinned AOSP mapper/native-handle headers and the managed
 runtime installs the library at `/vendor/lib64/hw`. The visible default linker
-namespace includes that location for `android_load_sphal_library` fallback.
+namespace includes that location for `android_load_sphal_library` fallback. On API 35
+libui's Gralloc5 loads it only through `openDeclaredPassthroughHal("mapper", "bifrost")`,
+which asks the service manager `isDeclared("mapper/bifrost")` and then `updatableViaApex`;
+the realm registry declares that name beside the allocator and answers null for the APEX.
 Allocations have one memfd containing a metadata prefix, linear pixels and an
 optional reserved region. Grow/shrink seals prevent truncation while imported;
 the mapper validates the transported layout and file size, duplicates the fd,
@@ -1439,8 +1486,9 @@ LevelPlay SDK hit WebView's explicit privileged-process rejection, and ContextIm
 selected system-process warnings. The app ID range and WebView check were verified
 against Android 15 [Process](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/os/Process.java)
 and [WebViewFactory](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/webkit/WebViewFactory.java).
-This fixes the process identity. Schema 6 adds the same-image WebView provider;
-its current execution limits are described below.
+This fixes the process identity. Schema 6 adds the same-image WebView provider,
+which only an image that ships one supplies: the LineageOS image has no WebView,
+so `WebViewFactory` has no provider to load there.
 
 ART also enforces read-only dynamic DEX for ordinary app UIDs. The managed
 runtime and framework harness copy their launcher/probe DEX with mode 0444;
@@ -1927,8 +1975,10 @@ the same manifest-backed component lookup.
 
 Finishing the Activity performs Context connection cleanup and keeps the main
 Looper alive until its remaining started Services stop and finish destruction.
-Closing the host window explicitly shuts down Services and waits for their
-destruction callbacks before process exit. Application `onCreate` can start
+Closing the host window explicitly shuts down Services and waits up to 10 s for
+their destruction callbacks before process exit. A service whose stop has not
+completed by then gets a `SERVICE_SHUTDOWN_TIMEOUT <component> process=...` line
+and the process exits anyway. Application `onCreate` can start
 Services because the runtime is attached before that callback.
 
 `FrameworkProcessRuntime` bootstraps children through an authenticated host
@@ -1938,7 +1988,10 @@ UID. Application metadata and the WebView provider snapshot cross Binder before
 ActivityThread creates the service. External isolated binding validates the
 manifest flags and uses the caller's package identity with the provider's code.
 The supervisor bounds child count, reaps exits and kills its owned children on
-shutdown. These VMs share a guest root and the host user's permissions; isolated
+shutdown. The app process learns of a child's exit from a death notice on the
+child's lifetime binder, which it keeps for the child's life: a collected
+`BinderProxy` drops its death recipients. The WebView renderer exits inside its
+own `onDestroy` and never reports the stop, so only that notice ends its record. These VMs share a guest root and the host user's permissions; isolated
 Android identity is not a host filesystem or SELinux sandbox.
 
 Service children route outgoing start, stop, bind, unbind, peek and stop-self
@@ -2205,9 +2258,12 @@ adapter's AChoreographer and with present pacing. When the play window opens, th
 the monitor holding it (SDL3 `SDL_GetCurrentDisplayMode`) and `ManagedLauncher` reads the period back (window op 30)
 before the app starts: up to 240 Hz, a faster monitor at its largest whole divisor not above 240 (360 Hz runs at 180),
 and 60 Hz when the rate is unknown, below 30 Hz, before a window opens, or with another window backend. The app's
-Frame rate setting (`BIFROST_ANDROID_REFRESH`, `Window/DisplayRefresh.hpp`) can fix it at 60 Hz instead. It sends initial hotplug,
+Frame rate setting (`BIFROST_ANDROID_REFRESH`, `Window/DisplayRefresh.hpp`) can fix it at 60 Hz instead, which is exact for a
+game capped at 60 or 30 FPS because 60 divides every rate that is a whole multiple of 60; on a rate it doesn't divide (144,
+165, 200 Hz) such a game's frames land between boundaries and it settles below its cap, 55 FPS and 27.5 FPS on 165 Hz. It sends initial hotplug,
 coalesced one-shot vsync, and periodic vsync at the requested divisor; rate zero
-disables periodic delivery. Events use Android 15's 216-byte layout with one
+disables periodic delivery. Events use the pinned image's 224-byte layout (LineageOS 22.2 adds
+`numberQueuedBuffers` to `VsyncEventData`; Android 15 r1's was 216 bytes, and libgui aborts on a short event) with one
 valid frame timeline, a presentation timestamp, and a deadline two milliseconds
 earlier. These are virtual-display estimates, not host-compositor timing.
 Backpressure never blocks the clock. Closed peers and collected connections
@@ -2264,7 +2320,7 @@ in WindowManagerService (a dialog shown from `onResume` is added first).
   reads one end; input is published into the other), reports size-compat scale 1,
   display insets and, for sub-windows, the full-screen parent frame, and returns
   `ADD_FLAG_APP_VISIBLE`, with `ADD_FLAG_IN_TOUCH_MODE` while in touch mode.
-- `relayout`/`relayoutLegacy`/`relayoutAsync` compute frames like
+- `relayout`/`relayoutAsync` compute frames like
   `WindowLayout.computeFrames` without insets (explicit or MATCH_PARENT size,
   else the measured size, then `Gravity.apply`) and report the window's
   current configuration, so no configuration change is invented.
@@ -3140,13 +3196,22 @@ service completeness, APK compatibility or booting a full Android system.
 
 The managed-runtime experiment uses a separate root from the small Bionic
 bootstrap and the Media NDK namespace. It extracts ARM64 ART, Bionic, libcore,
-ICU, Conscrypt, timezone data and native dependencies from the official
-[API-35 ARM64 SDK image, revision 2](https://dl.google.com/android/repository/sys-img/android/arm64-v8a-35_r02.zip).
-Its build identity is `AE3A.240806.019/12368160`, with image SHA-256
-`1e6ae4fca6449c07278a333311f0ef29c5101d1e3e18ba48fbe9bd2dc5006926`.
-The provisioner verifies the archive and all 529 extracted file hashes,
+ICU, Conscrypt, timezone data and native dependencies from the
+vanilla [LineageOS 22.2 arm64 GSI](https://sourceforge.net/projects/andyyan-gsi/files/lineage-22-light/)
+(Android 15, `lineage-22.2-20250621-UNOFFICIAL-gsi_arm64_vN`, built without Google apps by AndyYan), whose
+gzip image SHA-256 is
+`f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855`. It is downloaded in parallel ranges
+from SourceForge mirrors (`download_progress.fetch_ranges`), falling back to SourceForge's own link. The mirrors are
+probed with a short range first: the ranges start on the fastest, and one measured far slower than the fastest gets
+none of its own, so a throttled mirror cannot hold the end of the download. The archive is kept in
+`build/android-media-source`, or in `BIFROST_MEDIA_CACHE` when that is set; the installer AppImage points it at
+`~/.cache/bifrost/android-media`, which outlives the staging tree it installs from.
+LineageOS is Apache-2.0 and can be downloaded and unpacked; Google's Android
+SDK system images and images bundling Google apps cannot, their licenses forbid
+redistribution.
+The provisioner verifies the archive and all 614 extracted file hashes,
 symlink targets and executable flags, plus three derived Bionic compatibility
-links (532 inventory entries). Besides the DT_NEEDED closure it extracts
+links (617 inventory entries). Besides the DT_NEEDED closure it extracts
 the image's `public.libraries.txt` preloads (libnativeloader opens them at VM
 startup) and their dependencies. It keeps the upstream notices and records the
 dependency graph and preload list in `bifrost-art.json` (schema 2; older
@@ -3163,8 +3228,9 @@ python3 Scripts/Android/test_android_jni.py --mode qemu   # qemu-aarch64 referen
 ```
 
 Requirements: Python 3.11+, `debugfs`, `readelf`, Clang/LLD and a
-JDK 17+. The image download is approximately 734 MiB; extraction needs several GiB
-of scratch disk space. An existing verified Media NDK source archive is reused.
+JDK 17+. The image download is about 1.42 GiB and its system image is 3.1 GiB
+unpacked; extraction needs several GiB of scratch disk space. An existing
+verified source archive is reused.
 The DEX compiler is checksum-pinned D8 from AOSP `android-15.0.0_r1`.
 Generated runtime files and fixtures stay under ignored `build/` directories.
 
@@ -3285,7 +3351,8 @@ process (the one dump taken during a pinned stretch was cut off by the session
 timeout). `FrameworkStallWatch` is a daemon thread that sees whether the launcher's
 UI loop has beaten in the last 250 ms steps; after 1.5 s of silence it prints
 `APP_MAIN_STALL <ms>ms at <top 14 Java frames>` once a second, then
-`APP_MAIN_STALL_END`, at most 60 reports per session. Reading one thread's stack
+`APP_MAIN_STALL_END`, at most 60 reports per session. It stops when the window
+closes, since the loop no longer beats while the process waits for its services. Reading one thread's stack
 does not suspend the others, so it can stay on. Read a stall after the fact with
 `grep APP_MAIN_STALL` in the session log. It shows Java frames only: a stall in
 native code ends in the JNI method that called it. A stall that lasts 4 s also prints, once, an

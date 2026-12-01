@@ -1,6 +1,6 @@
 # Roadmap
 
-Current version: **2.0.0-rc.2**, a release candidate (November 29, 2026).
+Current version: **2.0.0-rc.3**, a release candidate (December 1, 2026).
 
 This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 with all their details are in the [archive](archive/roadmap-2026-11-25.md).
@@ -14,7 +14,7 @@ with all their details are in the [archive](archive/roadmap-2026-11-25.md).
 
 ### What's missing
 
-rc.2 is close, but it isn't production grade:
+rc.3 is close, but it isn't production grade:
 
 - Android is still experimental. Some media and system services are missing, and Google services come from microG.
 - It's mostly been tested on one AMD desktop. CI only covers Ubuntu 24.04 without a display, and the Steam Deck only in Desktop mode.
@@ -57,7 +57,7 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
 - **Shaders.** Not measured yet.
 - **30 and 60 FPS games on fast monitors.** The display runs at the monitor's rate. A steady 30 or 60 FPS doesn't divide into
   165 Hz, so frames alternate between five and six refreshes, or two and three. Phones switch the screen to a rate the game's
-  frame rate divides into; do the same, and let a game ask for a rate.
+  frame rate divides into; do the same, and let a game ask for a rate. Until then, Frame rate at 60 Hz keeps such a game exact.
 
 It's done when load times and frame times (median, p95 and p99) of a few games are measured and better.
 

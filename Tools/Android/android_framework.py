@@ -18,15 +18,14 @@ from android_media import (ROOT, IMAGE_SHA256, image_archive, extract_system, du
                            without_bionic_links, install_bionic_links, BIONIC_LINKS,
                            update_inventory, digest)
 import android_art
-import android_super
 import android_codecs
 
 # Classpath order comes from the image's own boot image files (see
 # boot_classpaths): the primary boot.oat records its jars in the
 # "bootclasspath" key; the mainline extension lists its dex locations.
 JAR_PATH = re.compile(rb"/(?:apex/com\.android\.[a-z0-9.]+/javalib|system/framework)/[A-Za-z0-9._-]+\.jar")
-SCHEMA = 8
-SHELL_SHA256 = "6726065cf17ebde172980adb2d988a48918597ca2907b613025d63d9d0ed196f"
+SCHEMA = 9
+SHELL_SHA256 = "9097be15bda9ae9f0624d23b985833018dee6c5c3d3e1f603247bbbec06bac4b"
 
 
 def shell_inventory():
@@ -40,19 +39,19 @@ def shell_inventory():
 SHARED_LIBRARIES = {
     "android.test.base": (
         "449eb0b5787d87d8abfaf3a3d00b6b7c908c043ccb9c8120c231ca2fbc7722bc",
-        "6c4df7f402fae4c63c93790ecacb79d6a54a8e543b292ee8295924b70d9c0012"),
+        "fa8386a5231f99908d3e759fbe9756bddc10318b7a5ddc28d0756046ca126f8d"),
     "android.test.mock": (
         "58303c4148747f0cdbb6d45445d55fbdf93b99818403ef71ddaf3c79ef29c964",
-        "5b23884fd8581ec4cf08e9ad35fdf046d662231aaf7cfb9aa8aaaba74572eb15"),
+        "0f4663fb2b3afd5bbfe4a0c6569e25284ff93442ea745122eb0e6457abcc0e04"),
     "android.test.runner": (
         "c388d758b7405b8dcbaafd459a57c9f5b403f0bb3227028842e8453c9d21cdee",
-        "b5bf3f9335d60df0623ccd6f88670f0a66b538286414c53954414dbd100f968f"),
+        "e32e81bffafa77f4c14658ef3782ccc69df91c705c66fb8eb7424dbcb06ded84"),
     "javax.obex": (
         "81c400bb23b9345d46a7c51b011bdfcfdeafbd6b60d4c0f2caafcff644f06916",
-        "055b47904a31bed68367148e9d8b9ca88d16b905583e74be2303c6f2721bac58"),
+        "d20e4d2026dac87927cf2ffeff4f2a722d96d7be7f3ce7400b26bbf0056c695b"),
     "org.apache.http.legacy": (
         "708e3464888f4211456eea7b80d9a6f134628e47c2b8a92a850277cbdee123d2",
-        "15a6318ddff7ec126d79ceb08ff7f41c8c20b40310b958fbc6112e4dfaa38aec"),
+        "a32d5963a88e5f3bcb2f35f10ec9933e8c81385fcde9a5676df9d20c54766c2a"),
 }
 
 
@@ -60,49 +59,50 @@ SHARED_LIBRARIES = {
 # its linker section (the codec APEX's private copies are out of its scope). The extractor plugins are already in the
 # runtime. The daemon aborts without its seccomp policy, read from the media APEX; the image's /system/etc copies are
 # byte-identical to it. Bifrost's prctl(PR_SET_SECCOMP) accepts the filter without applying it, so it never reaches the host.
+# The pinned LineageOS image ships no /system/bin/mediaserver (that daemon is part of the AOSP SDK system image), so
+# media.player and media.resource_manager have no program to run: CodecServices still names the path, so those two
+# services cannot start on this base.
 # android.media.SoundPool, audiofx.AudioEffect and android.renderscript load their JNI libraries by name, and RenderScript
 # dlopens its CPU driver, so no DT_NEEDED graph reaches them; they ride here for the same pinned upgrade of an existing tree.
 # install path -> (image path, sha256, executable).
 SECCOMP_POLICIES = "apex/com.android.media/etc/seccomp_policy/"
 MEDIA_EXTRACTOR = {
     "system/bin/mediaextractor": ("/system/bin/mediaextractor",
-        "f1b816b4c0c1c54429f858555904d7fe864e00093726afe5221eda5483250a83", True),
+        "fdb4af85ab4d812cfb2ffd50e60327f5bf7346779cc0453f19831f133af778ab", True),
     "system/lib64/libmediaextractorservice.so": ("/system/lib64/libmediaextractorservice.so",
-        "d2a604f454489a6780eb6c23434895d7f681304d2a5875a5df475ca449bb1bd4", False),
+        "0b5d7de05db0c873d3c7bcce9371fe4f04c101517f2780663500af657061e9ce", False),
     "system/lib64/libavservices_minijail.so": ("/system/lib64/libavservices_minijail.so",
-        "3f8284594d2390bb1c162b3a33694e0eb0888af18c9d2ff76c34ec53e09e674a", False),
+        "f0f6e0e7ee2e825ef255cfe8beb1f123ade07b60e67864ea20ff698d180713de", False),
     "system/lib64/libminijail.so": ("/system/lib64/libminijail.so",
-        "1ea86c7fd2fa8e7da2c73f947b56f273e61a913dc4588dee94024ef23caa69da", False),
+        "85d5b06b100a3cea450e2f8861e407d9e98fcbfc4c5eb2919cc9aa3be654910a", False),
     "system/lib64/libcap.so": ("/system/lib64/libcap.so",
-        "7373f3c9a3e6f1abeca35847939ff77743f0969737c7a343dacf5ba74422397a", False),
-    "system/bin/mediaserver": ("/system/bin/mediaserver",
-        "5150e224e893e4b922d7287d7fb0b97e0f61b11ba4381b3b7549c62e2308fa1c", True),
+        "70beda1b09882200dbe3a83298d59f04ae2411b397c5a154bcbefea221c4c9b1", False),
     "system/lib64/libmediaplayerservice.so": ("/system/lib64/libmediaplayerservice.so",
-        "3f2d5a40446e9e66a717d2f40db6fcc790bc9b97026dc00d8030a4eb53938997", False),
+        "d54b6618f571456a5b5065642a2b550d515b8de9c295a10a0253dbf20125c252", False),
     "system/lib64/libstagefright_httplive.so": ("/system/lib64/libstagefright_httplive.so",
-        "0157b015b572cdcffb0f26b4425394caf3af7349b422ecec4e9f245c8b2f8a7b", False),
+        "d8268230a88eeff339f86eab311abf9a871e51dace3477d3ff7c7f52b72ac97c", False),
     "system/lib64/libdrmframework.so": ("/system/lib64/libdrmframework.so",
-        "99ba549ca4c05721691d1fd0adfa76c1c59e1991cd8739fa1ac0df6433375788", False),
+        "d0fd9bb4005208d1c780f549ceae2dfa7fe61e7df75d40b931b563b16cba944e", False),
     "system/lib64/libdrmframeworkcommon.so": ("/system/lib64/libdrmframeworkcommon.so",
-        "9d977823c2c34063238ddc30de5344bf977ec01c43402cb32cac6b920bdbcec8", False),
+        "924041a10d6e4be314f05800147a333b5757bbe7d8f21edab60e56d1900cdb2e", False),
     "system/lib64/libaudioeffect_jni.so": ("/system/lib64/libaudioeffect_jni.so",
-        "b65b5c5aaa7298cf579b804bf5a3a0f3e348969016d41802c9d8d8d536caa73c", False),
+        "fb69bced766780bb72aa612767284ad0cca08391f34f65f6b356fdbc69a9c67c", False),
     "system/lib64/librs_jni.so": ("/system/lib64/librs_jni.so",
-        "cacd91627aa90c3258392f538b1de2a3bcdae8a4c0ca55c03a2a59bc56553246", False),
+        "577e7518802b75cb63820e80f477697302f394b2b00a7fcffa85707de385b8b1", False),
     "system/lib64/libRSCacheDir.so": ("/system/lib64/libRSCacheDir.so",
-        "7f321554e760f002fc3efd9d702146336832c8e950ed740fa7a49eb6cc69793d", False),
+        "d0437aa29d147159d6c7cfceb75ad41be968ce66237005f9ba911493570283b0", False),
     "system/lib64/libRS_internal.so": ("/system/lib64/libRS_internal.so",
-        "5c21d0874b7510330f37e6e08a6cf0810fa5e0a3536ce33b3bd10e814a928f4a", False),
+        "f119be107c332b4852fd3f62ad7c435f2313c181da1a7f1c3078c6e885997abd", False),
     "system/lib64/libRSDriver.so": ("/system/lib64/libRSDriver.so",
-        "0be4814410caf4325684e5915402bf96d049e96cb5268defcb77f762c4a8cf3c", False),
+        "56de97e926107e9d0b4a291cf1c9132745b6f71bb0b1f57f2d6365ed51175240", False),
     "system/lib64/libRSCpuRef.so": ("/system/lib64/libRSCpuRef.so",
-        "1baeb408987e81fc262d83af0677fbe3b3176d369cffc369c45f3b2a714e6a8a", False),
+        "8476e072009c16be02bd5f6d57b7896f115a14ff15a06f7ee19ae6d30165384e", False),
     "system/lib64/libbcinfo.so": ("/system/lib64/libbcinfo.so",
-        "acb731f6774361e93efb2cee5b2f3193a184a7fad6437172819044673eeb1b00", False),
+        "e9a155f3cbad62372e493d0780dc37e46413adefa3044d22a1f3642c4bcb287a", False),
     "system/lib64/libblas.so": ("/system/lib64/libblas.so",
-        "6cf0d09069b5fae3a763955deef1882b4d7f432614edd7d31bac0a2f2b1b1ecd", False),
+        "a5122b4d2ca3caacd370e12c815defcf9336916b0ded18ebafad34ca48dea8bc", False),
     "system/lib64/libsoundpool.so": ("/system/lib64/libsoundpool.so",
-        "307a46c2a31fe98b41a8f0de0ae763baf962c5a2e487ee399070dede161fa4aa", False),
+        "cd71ad60f5da125823973cd324a1946462a75b576c32b93f6c7fac17dad6d4d4", False),
     SECCOMP_POLICIES + "mediaextractor.policy": ("/system/etc/seccomp_policy/mediaextractor.policy",
         "6cbaa21237b8664cdec18cb7a13e7103abfbf5094e9ad10c877f31a2ce8b0398", False),
     SECCOMP_POLICIES + "crash_dump.arm64.policy": ("/system/etc/seccomp_policy/crash_dump.arm64.policy",
@@ -229,7 +229,15 @@ def install_shared_libraries(root, archive=None, system=None):
     protect_shared_libraries(root)
 
 
+def image_has(system, path):
+    """Whether the image holds `path`; debugfs reports a missing inode in its output, not in its exit status."""
+    result = subprocess.run(["debugfs", "-R", f"stat {path}", str(Path(system).resolve())],
+                            capture_output=True, text=True, timeout=30)
+    return result.returncode == 0 and "Type:" in result.stdout
+
+
 BOOT_IMAGE = re.compile(r"boot[A-Za-z0-9_-]*\.(art|oat|vdex)")
+BOOT_IMAGE_META = re.compile(r"boot[A-Za-z0-9_-]*\.(art|oat|vdex)\.fsv_meta")
 
 
 def boot_image_entries(system):
@@ -243,6 +251,9 @@ def boot_image_entries(system):
         if len(fields) < 6 or fields[4] in (".", ".."):
             continue
         name, mode = fields[4], fields[1]
+        if BOOT_IMAGE_META.fullmatch(name):
+            # fs-verity metadata: an on-device verifier reads it, the guest never opens it.
+            continue
         if not BOOT_IMAGE.fullmatch(name):
             raise ValueError(f"Unexpected boot image file: {name}")
         target = None
@@ -304,7 +315,9 @@ def extract_mainline(system, apex, work, root):
     else:
         raise ValueError(f"Missing APEX: {apex}")
     archive = work / f"{apex}.{suffix}"
-    dump(system, f"/system/apex/com.android.{apex}.{suffix}", archive)
+    # A boot APEX is bounded by its payload bound below, not by the 64 MiB an
+    # ordinary library dump allows: com.android.virt is about 89 MB.
+    dump(system, f"/system/apex/com.android.{apex}.{suffix}", archive, max_size=256 * 1024 * 1024)
     if suffix == "capex":
         with zipfile.ZipFile(archive) as package:
             member = package.getinfo("original_apex")
@@ -463,7 +476,9 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         root = work / "rootfs"
         shutil.copytree(art_root.resolve(), root, symlinks=True)
         (root / "bifrost-art.json").unlink()
+        print("Unpacking the Android system image")
         system, _ = extract_system(archive, work)
+        print("Collecting the framework files and libraries from it")
         install_shell(root, system=system)
         install_shared_libraries(root, system=system)
         install_media_extractor(root, system=system)
@@ -488,43 +503,49 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         # Resources.getSystem() and the software text renderer require these
         # image assets even before an Activity asks for its first window.
         dump(system, "/system/framework/framework-res.apk", root / "system/framework/framework-res.apk")
+        # LineageOS's AssetManager adds its platform resources to every system AssetManager
+        # (createSystemAssetsInZygoteLocked); without them no process gets Resources.getSystem().
+        dump(system, "/system/framework/org.lineageos.platform-res.apk",
+             root / "system/framework/org.lineageos.platform-res.apk")
         for name in ("fonts.xml", "font_fallback.xml"):
             dump(system, "/system/etc/" + name, root / "system/etc" / name)
         subprocess.run(["debugfs", "-R", "rdump /system/fonts .", str(system.resolve())],
                        cwd=root / "system", capture_output=True, check=True, timeout=60)
         if not (root / "system/fonts").is_dir():
             raise ValueError("Framework font extraction failed")
-        # init loads these after /system/build.prop. product sets
-        # ro.dalvik.vm.enable_uffd_gc, which with userfaultfd selects ART's
-        # CMC collector: the collector the image's boot image was built for.
-        android_super.unpack(work / "super.img", work / "partitions", ["system_ext", "product", "vendor"])
-        for partition in ("system_ext", "product"):
-            dump(work / "partitions" / f"{partition}.img", "/etc/build.prop",
-                 root / partition / "etc/build.prop")
-        # The pinned image supplies its app heap policy here (192m growth,
-        # 512m maximum). Omitting it makes AndroidRuntime fall back to 16m.
-        dump(work / "partitions/vendor.img", "/build.prop", root / "vendor/build.prop")
-        # Use the real same-image provider, including its ARM64 JNI library.
-        # A feature flag alone cannot satisfy WebViewFactory's package and
-        # signature verification, or its native provider initialization.
+        # init loads these after /system/build.prop: the image sets
+        # ro.dalvik.vm.enable_uffd_gc, which with userfaultfd selects ART's CMC
+        # collector, the collector its boot image was built for. LineageOS keeps
+        # these partitions inside its one system image and ships no vendor
+        # build.prop, so install the ones the image has. The heap sizes a vendor
+        # copy would set come from load_android_properties (Properties.cpp).
+        for source in ("/system_ext/etc/build.prop", "/product/etc/build.prop", "/vendor/build.prop"):
+            if image_has(system, source):
+                dump(system, source, root / source.lstrip("/"))
+        # Use the image's own WebView provider when it ships one, including its
+        # ARM64 JNI library. A feature flag alone cannot satisfy WebViewFactory's
+        # package and signature verification, or its native provider
+        # initialization, and the LineageOS GSI has no WebView at all: apps that
+        # need one fail to load it, so the runtime keeps none.
         webview = root / "product/app/webview"
         apk = webview / "webview.apk"
-        dump(work / "partitions/product.img", "/app/webview/webview.apk", apk,
-             max_size=256 * 1024 * 1024)
-        apk.chmod(0o444)  # ART rejects writable provider DEX for an app UID.
-        with zipfile.ZipFile(apk) as package:
-            libraries = [member for member in package.infolist()
-                         if member.filename.startswith("lib/arm64-v8a/")]
-            if not libraries or len(libraries) > 16:
-                raise ValueError("Unexpected WebView native library set")
-            for member in libraries:
-                name = member.filename.removeprefix("lib/arm64-v8a/")
-                if not re.fullmatch(r"[A-Za-z0-9_.+-]+\.so", name) or member.file_size > 256 * 1024 * 1024:
-                    raise ValueError("Unsafe WebView native library")
-                target = webview / "lib/arm64" / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with package.open(member) as source, target.open("wb") as output:
-                    shutil.copyfileobj(source, output, length=1024 * 1024)
+        if image_has(system, "/product/app/webview/webview.apk"):
+            dump(system, "/product/app/webview/webview.apk", apk,
+                 max_size=256 * 1024 * 1024)
+            apk.chmod(0o444)  # ART rejects writable provider DEX for an app UID.
+            with zipfile.ZipFile(apk) as package:
+                libraries = [member for member in package.infolist()
+                             if member.filename.startswith("lib/arm64-v8a/")]
+                if not libraries or len(libraries) > 16:
+                    raise ValueError("Unexpected WebView native library set")
+                for member in libraries:
+                    name = member.filename.removeprefix("lib/arm64-v8a/")
+                    if not re.fullmatch(r"[A-Za-z0-9_.+-]+\.so", name) or member.file_size > 256 * 1024 * 1024:
+                        raise ValueError("Unsafe WebView native library")
+                    target = webview / "lib/arm64" / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with package.open(member) as source, target.open("wb") as output:
+                        shutil.copyfileobj(source, output, length=1024 * 1024)
         dump(system, "/system/bin/app_process64", root / "system/bin/app_process64")
         (root / "system/bin/app_process64").chmod(0o755)
         # MediaCodec and the other android.media boot classes load this JNI
@@ -543,9 +564,12 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         paths += [f"/apex/{name}/lib64" for name in apexes
                   if (root / "apex" / name / "lib64").is_dir()]
         paths += ["/system/lib64", "/vendor/lib64/hw"]
-        service_paths = [paths[0], "/apex/com.android.media.swcodec/lib64", *paths[1:], "/vendor/lib64"]
+        codec_paths = [paths[0], "/apex/com.android.media.swcodec/lib64", "/vendor/lib64/hw", "/vendor/lib64"]
+        codec_links = android_codecs.required_native_libraries(root / "apex/com.android.media.swcodec/apex_manifest.pb")
+        bionic = sorted(path.name for path in (root / paths[0].lstrip("/")).glob("*.so"))
         config.write_text("dir.codec2 = /apex/com.android.media.swcodec/bin\n" +
-                          framework_linker_configuration(apexes, paths) + android_codecs.linker_section(service_paths))
+                          framework_linker_configuration(apexes, paths) +
+                          android_codecs.linker_section(codec_paths, paths[1:], codec_links, bionic))
         files = android_art.inventory(root)
         metadata = {"schema_version": SCHEMA,
                     "purpose": "Android framework on guest ART; system services and Activity display not implemented",

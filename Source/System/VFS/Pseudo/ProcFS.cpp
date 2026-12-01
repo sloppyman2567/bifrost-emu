@@ -278,6 +278,67 @@ std::string Yggdrasil::proc_status_text(const std::string& task_fields) const {
     return s;
 }
 
+// Bionic finds the main stack via stat field 28, then /proc/self/maps.
+// Host passthrough supplied the emulator's host SP, outside guest maps.
+// Keep unmodeled accounting fields zero rather than exposing host state.
+// Identity fields match getpid/getppid/getpgid/getsid (process_ids);
+// the comm is the task name, as /proc/self/comm reports it. A task's file (`tid` >= 0) names that task and
+// keeps the process-wide fields; its times are the whole process's, not the thread's.
+std::string Yggdrasil::proc_stat_text(int tid) const {
+    const ProcessIds ids = process_ids();
+    std::string comm;
+    if (tid < 0 || !task_comm_get_ || !task_comm_get_(tid, comm)) comm = comm_provider_ ? comm_provider_() : elf_path_;
+    if (!comm_provider_ && comm == elf_path_) {
+        size_t slash = comm.find_last_of('/');
+        if (slash != std::string::npos) comm = comm.substr(slash + 1);
+        if (comm.size() > 15) comm = comm.substr(0, 15);
+    }
+    // The guest is a host process: its state, CPU times, nice value, start time and
+    // memory sizes are the host's own (a stat file with a zero start time and size is not a process's).
+    std::vector<std::string> host_fields(53);
+    if (FILE* host = fopen("/proc/self/stat", "r")) {
+        char text[1024];
+        const size_t n = fread(text, 1, sizeof text - 1, host);
+        fclose(host);
+        text[n] = '\0';
+        if (const char* close = strrchr(text, ')')) {
+            std::istringstream rest(close + 1);
+            for (unsigned field = 3; field <= 52 && (rest >> host_fields[field]); ++field) {}
+        }
+    }
+    auto from_host = [&host_fields](unsigned field, const char* fallback) {
+        return host_fields[field].empty() ? std::string(fallback) : host_fields[field];
+    };
+    std::string stat = std::to_string(tid < 0 ? ids.pid : tid) + " (" + comm + ") " + from_host(3, "R");
+    for (unsigned field = 4; field <= 52; ++field) {
+        stat += ' ';
+        switch (field) {
+            case 23: {  // vsize: what the guest has mapped, not the host's window reservation
+                uint64_t mapped = 0;
+                if (maps_provider_)
+                    for (const auto& e : maps_provider_()) mapped += e.end - e.start;
+                stat += std::to_string(mapped ? mapped : 8ull * 1024 * 1024);
+                break;
+            }
+            case 20:  // num_threads: the guest's tasks, never the emulator's host threads (ART's
+                      // WaitUntilSingleThreaded reads it before a Zygote forks)
+                stat += task_list_provider_ ? std::to_string(task_list_provider_().size()) : from_host(20, "1");
+                break;
+            case 14: case 15: case 16: case 17: case 19: case 22: case 24:
+                stat += from_host(field, "0"); break;
+            case 4: stat += std::to_string(ids.ppid); break;
+            case 5: stat += std::to_string(ids.pgid); break;
+            case 6: stat += std::to_string(ids.sid); break;
+            case 8: stat += "-1"; break;
+            case 18: stat += "20"; break;
+            case 28: stat += std::to_string(initial_stack_); break;
+            default: stat += "0"; break;
+        }
+    }
+    stat += '\n';
+    return stat;
+}
+
 std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
                                              int flags, mode_t /*mode*/,
                                              int* err_out) {
@@ -380,7 +441,22 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
             *err_out = -ENOENT;
             return nullptr;
         }
-        return serve_dir(path, {{"comm", 0x1 /*DT_REG*/}}, flags);
+        return serve_dir(path, {{"comm", 0x1 /*DT_REG*/}, {"stat", 0x1 /*DT_REG*/}}, flags);
+    }
+    // ── /proc/self/task/<tid>/stat → one guest task's stat ─────────
+    // ART's WaitUntilSingleThreaded reads /proc/<pid>/task/<pid>/stat (GetOsThreadStat) before a Zygote forks;
+    // host passthrough counted the emulator's own threads, and ART aborted the fork after 4 s.
+    if (path.compare(0, 16, "/proc/self/task/") == 0 && path.size() > 21 &&
+            path.compare(path.size() - 5, 5, "/stat") == 0 && task_list_provider_) {
+        const std::string digits = path.substr(16, path.size() - 21);
+        const auto tids = task_list_provider_();
+        if (digits.empty() || digits.size() > 9 || digits.find_first_not_of("0123456789") != std::string::npos ||
+                std::find(tids.begin(), tids.end(), std::stoi(digits)) == tids.end()) {
+            *err_out = -ENOENT;
+            return nullptr;
+        }
+        const int tid = std::stoi(digits);
+        return serve_lazy([this, tid]() -> std::string { return proc_stat_text(tid); }, flags);
     }
     // ── /proc/self/task/<tid>/comm → one thread's name ──────────────
     // Bionic pthread_setname_np/getname_np use it for other threads.
@@ -393,65 +469,8 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
         }
         return std::make_unique<TaskCommNode>(tid, name + '\n', flags, task_comm_set_);
     }
-    // Bionic finds the main stack via stat field 28, then /proc/self/maps.
-    // Host passthrough supplied the emulator's host SP, outside guest maps.
-    // Keep unmodeled accounting fields zero rather than exposing host state.
-    // Identity fields match getpid/getppid/getpgid/getsid (process_ids);
-    // the comm is the task name, as /proc/self/comm reports it.
     if (path == "/proc/self/stat") {
-        return serve_lazy([this]() -> std::string {
-            const ProcessIds ids = process_ids();
-            std::string comm = comm_provider_ ? comm_provider_() : elf_path_;
-            if (!comm_provider_) {
-                size_t slash = comm.find_last_of('/');
-                if (slash != std::string::npos) comm = comm.substr(slash + 1);
-                if (comm.size() > 15) comm = comm.substr(0, 15);
-            }
-            // The guest is a host process: its state, CPU times, nice value, start time and
-            // memory sizes are the host's own (a stat file with a zero start time and size is not a process's).
-            std::vector<std::string> host_fields(53);
-            if (FILE* host = fopen("/proc/self/stat", "r")) {
-                char text[1024];
-                const size_t n = fread(text, 1, sizeof text - 1, host);
-                fclose(host);
-                text[n] = '\0';
-                if (const char* close = strrchr(text, ')')) {
-                    std::istringstream rest(close + 1);
-                    for (unsigned field = 3; field <= 52 && (rest >> host_fields[field]); ++field) {}
-                }
-            }
-            auto from_host = [&host_fields](unsigned field, const char* fallback) {
-                return host_fields[field].empty() ? std::string(fallback) : host_fields[field];
-            };
-            std::string stat = std::to_string(ids.pid) + " (" + comm + ") " + from_host(3, "R");
-            for (unsigned field = 4; field <= 52; ++field) {
-                stat += ' ';
-                switch (field) {
-                    case 23: {  // vsize: what the guest has mapped, not the host's window reservation
-                        uint64_t mapped = 0;
-                        if (maps_provider_)
-                            for (const auto& e : maps_provider_()) mapped += e.end - e.start;
-                        stat += std::to_string(mapped ? mapped : 8ull * 1024 * 1024);
-                        break;
-                    }
-                    case 20:  // num_threads: the guest's tasks, never the emulator's host threads (ART's
-                              // WaitUntilSingleThreaded reads it before a Zygote forks)
-                        stat += task_list_provider_ ? std::to_string(task_list_provider_().size()) : from_host(20, "1");
-                        break;
-                    case 14: case 15: case 16: case 17: case 19: case 22: case 24:
-                        stat += from_host(field, "0"); break;
-                    case 4: stat += std::to_string(ids.ppid); break;
-                    case 5: stat += std::to_string(ids.pgid); break;
-                    case 6: stat += std::to_string(ids.sid); break;
-                    case 8: stat += "-1"; break;
-                    case 18: stat += "20"; break;
-                    case 28: stat += std::to_string(initial_stack_); break;
-                    default: stat += "0"; break;
-                }
-            }
-            stat += '\n';
-            return stat;
-        }, flags);
+        return serve_lazy([this]() -> std::string { return proc_stat_text(); }, flags);
     }
     // ── /proc/self/maps → real memory layout (LAZY) ─────────────────
     // The maps provider may return different results each time (memory

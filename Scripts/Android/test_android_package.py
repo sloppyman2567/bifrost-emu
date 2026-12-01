@@ -250,6 +250,60 @@ class UnsupportedAbiTests(unittest.TestCase):
             self.assertIn("this app is x86 only", result.stderr)
 
 
+class CodecLinkerTests(unittest.TestCase):
+    """The codec daemon's linker section: one copy of each library where Android has one."""
+    def test_the_apex_takes_only_its_required_libraries_and_the_system_takes_bionic_back(self):
+        import android_codecs
+        bionic = "/apex/com.android.runtime/lib64/bionic"
+        section = android_codecs.linker_section([bionic, "/apex/com.android.media.swcodec/lib64"],
+                                                ["/apex/com.android.media/lib64", "/system/lib64"],
+                                                ["libmediandk.so", "liblog.so"], ["libc.so", "libdl.so"])
+        lines = dict(line.split(" = ", 1) for line in section.splitlines() if " = " in line)
+        # A namespace searches its own paths before its links: a platform library found in the APEX's paths binds to
+        # the APEX's private libraries, and a second libdl in the system namespace holds no CFI shadow.
+        self.assertNotIn("/system/lib64", lines["namespace.default.search.paths"].split(":"))
+        self.assertNotIn(bionic, lines["namespace.system.search.paths"].split(":"))
+        self.assertEqual(lines["namespace.default.link.system.shared_libs"], "libmediandk.so:liblog.so")
+        self.assertEqual(lines["namespace.system.link.default.shared_libs"], "libc.so:libdl.so")
+
+    def test_prebuilt_programs_are_taken_only_for_these_sources_and_this_image(self):
+        import json
+        import android_codecs
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        prebuilt, root = work / "prebuilt", work / "root"
+        files = {}
+        for name in android_codecs.PREBUILT_FILES:
+            (prebuilt / name).parent.mkdir(parents=True, exist_ok=True)
+            (prebuilt / name).write_bytes(name.encode())
+            files[name] = android_codecs.file_sha256(prebuilt / name)
+        record = {"adapter_fingerprint": android_codecs.fingerprint(), "image_sha256": android_codecs.IMAGE_SHA256,
+                  "files": files}
+        with patch.object(android_codecs, "PREBUILT", prebuilt):
+            self.assertFalse(android_codecs.take_prebuilt(root))                     # none: compiled as before
+            (prebuilt / "prebuilt.json").write_text(json.dumps(dict(record, image_sha256="another image")))
+            self.assertFalse(android_codecs.take_prebuilt(root))                     # built for another image
+            self.assertFalse((root / android_codecs.PREBUILT_FILES[0]).exists())
+            (prebuilt / "prebuilt.json").write_text(json.dumps(record))
+            self.assertTrue(android_codecs.take_prebuilt(root))
+            for name in android_codecs.PREBUILT_FILES:
+                self.assertEqual((root / name).read_bytes(), name.encode())
+            (prebuilt / android_codecs.PREBUILT_FILES[1]).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Modified prebuilt codec adapter"):
+                android_codecs.take_prebuilt(root)
+
+    def test_required_libraries_come_from_field_8_without_namespace_entries(self):
+        import android_codecs
+        def text(field, value):
+            return bytes([field << 3 | 2, len(value)]) + value
+        manifest = Path(tempfile.mkdtemp()) / "apex_manifest.pb"
+        self.addCleanup(shutil.rmtree, manifest.parent)
+        manifest.write_bytes(text(1, b"com.android.media.swcodec") + bytes([2 << 3, 0x96, 0x01]) +
+                             text(7, b"libapexcodecs.so") + text(8, b":sphal") + text(8, b"libmediandk.so") +
+                             text(8, b"liblog.so"))
+        self.assertEqual(android_codecs.required_native_libraries(manifest), ["libmediandk.so", "liblog.so"])
+
+
 class MediaRootTests(unittest.TestCase):
     """The realm's 750 MB service root: on disk, not in /tmp, and removed once its broker is gone."""
     def setUp(self):
@@ -267,6 +321,15 @@ class MediaRootTests(unittest.TestCase):
         (root / ".asgard-media-root").write_text(str(path))
         (root / "file").write_text("x")
         return root
+
+    def test_a_framework_without_the_host_codec_catalog_gets_no_host_decoders(self):
+        root = self.work / "rootfs"
+        root.mkdir()
+        self.asgard.configure_media(root, 15)
+        self.assertFalse((root / "vendor/etc/media_codecs.xml").exists())
+        properties = (root / "debug_ramdisk/adb_debug.prop").read_text()
+        for codec in ("avcdec", "hevcdec", "vpxdec"):
+            self.assertIn(f"ro.boot.qemu.hwcodec.{codec}=0\n", properties)
 
     def test_it_is_under_the_cache_and_differs_per_socket(self):
         first, second = (self.asgard.media_root(self.work / name) for name in ("a.sock", "b.sock"))
@@ -334,7 +397,7 @@ class ClockStyleTests(unittest.TestCase):
 
     def test_quoted_text_in_a_locale_format_is_not_a_day_period(self):
         import android_launcher
-        from PyQt6.QtCore import QLocale
+        from qt_binding.QtCore import QLocale
         for name, twelve in (("en_US", True), ("de_DE", False), ("fr_FR", False), ("ko_KR", True)):
             with patch.object(QLocale, "system", return_value=QLocale(name)):
                 self.assertEqual(android_launcher.locale_clock()[0], twelve, name)
@@ -795,14 +858,14 @@ class LauncherProfileTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from PyQt6.QtWidgets import QApplication
+            from qt_binding.QtWidgets import QApplication
         except ImportError:
-            raise unittest.SkipTest("PyQt6 is not installed")
+            raise unittest.SkipTest("neither PySide6 nor PyQt6 is installed")
         with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
             cls.qt = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        from PyQt6.QtWidgets import QWidget
+        from qt_binding.QtWidgets import QWidget
         self.temporary = tempfile.TemporaryDirectory(prefix="bifrost-profile-")
         self.window = QWidget()
         self.window.state = Path(self.temporary.name)
@@ -822,7 +885,7 @@ class LauncherProfileTests(unittest.TestCase):
 
     def test_settings_dialog_has_no_theme_icons_and_clips_no_text(self):
         # On a themed desktop Save and Cancel showed clip-art, and the wrapped Runtime line was cut in half.
-        from PyQt6.QtWidgets import QLabel, QPushButton
+        from qt_binding.QtWidgets import QLabel, QPushButton
         dialog = self.edit({})
         dialog.show()
         self.assertEqual([b.text() for b in dialog.findChildren(QPushButton) if not b.icon().isNull()], [])
@@ -966,17 +1029,17 @@ class LauncherLibraryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6 import QtTest  # noqa: F401
+            from qt_binding.QtWidgets import QApplication
+            from qt_binding import QtTest  # noqa: F401
         except ImportError:
-            raise unittest.SkipTest("PyQt6 is not installed")
+            raise unittest.SkipTest("neither PySide6 nor PyQt6 is installed")
         with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
             cls.qt = QApplication.instance() or QApplication([])
-        from PyQt6.QtGui import QFont
+        from qt_binding.QtGui import QFont
         cls.font = QFont(cls.qt.font())      # the gamepad layout scales the application's font: put it back after each test
 
     def setUp(self):
-        from PyQt6.QtCore import QSettings
+        from qt_binding.QtCore import QSettings
         import android_launcher
         self.launcher = android_launcher
         self.temporary = tempfile.TemporaryDirectory(prefix="bifrost-library-")
@@ -1165,6 +1228,13 @@ class LauncherLibraryTests(unittest.TestCase):
             self.assertIn(advice.lower(), text.lower())
         self.assertIn("fetch-sdl3.py", explain({"state": "failed", "exit_code": 1},
                       self.launcher.log_findings(["[android] window backend sdl3-egl open failed (-38)"]))[1])
+        # An installed tree (the installer AppImage's) has no checkout to build SDL3 in, so the advice names the
+        # AppImage rather than a package or a script.
+        with patch.object(self.launcher.android_paths, "installed", return_value=True):
+            installed = explain({"state": "failed", "exit_code": 1},
+                                self.launcher.log_findings(["[android] window backend sdl3-egl open failed (-38)"]))[1]
+            self.assertIn("AppImage", installed)
+            self.assertIn("Update", installed)
         # A real crash after an unrelated window message does not hide: the window comes first only when it is the cause.
         self.assertEqual(self.launcher.log_findings(["[android] window backend sdl3-egl resize failed (-5)"]), [])
         failed_check = ("11-04 11:08:44.061 669522 669522 E LicenseClient: Error while checking license: "
@@ -1204,13 +1274,13 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(self.launcher.describe_session(quiet)["outcome"], "Exited normally")
         opened = []
         self.window.open_drawer = opened.append
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
         QTest.mouseClick(card.line, Qt.MouseButton.LeftButton)
         self.assertEqual(opened, [failed["package"]])
 
     def test_adaptive_icon_layers_compose_as_android_shows_them(self):
-        from PyQt6.QtGui import QColor, QImage
+        from qt_binding.QtGui import QColor, QImage
         layer = QImage(108, 108, QImage.Format.Format_ARGB32); layer.fill(QColor(0, 0, 0, 0))
         for x in range(18, 90):       # the inner 72 of 108: red, with a marker outside it that must not show
             for y in range(18, 90): layer.setPixelColor(x, y, QColor("#ff0000"))
@@ -1233,7 +1303,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertFalse(self.window.cards[broken["package"]].icon.pixmap().isNull())
 
     def test_the_library_speaks_of_apps_not_games(self):
-        from PyQt6.QtWidgets import QLabel, QLineEdit
+        from qt_binding.QtWidgets import QLabel, QLineEdit
         self.fill(2)
         texts = [label.text() for label in self.window.findChildren(QLabel)] + [self.window.search.placeholderText()]
         self.assertIn("App library", texts); self.assertIn("Search apps", texts); self.assertIn("2 apps", texts)
@@ -1245,7 +1315,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_google_dialog_says_experimental_and_clips_no_text(self):
         # "Sign in with Google…" lost its first letter, and the wrapped hint ran into the empty account list.
-        from PyQt6.QtWidgets import QDialog, QLabel, QPushButton
+        from qt_binding.QtWidgets import QDialog, QLabel, QPushButton
         import unittest.mock
         shown = []
         original = QDialog.exec
@@ -1375,8 +1445,8 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_a_sheet_follows_the_window_and_a_click_outside_it_closes_it(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import QPoint, Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import QPoint, Qt
+        from qt_binding.QtTest import QTest
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN); self.press(window, pads.NORTH)
         window.resize(900, 600); self.settle()
@@ -1385,8 +1455,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIsNone(window.sheet)
 
     def test_the_menu_key_opens_a_sheet_but_a_mouse_context_menu_stays_a_menu_on_the_desktop_layout(self):
-        from PyQt6.QtCore import QPoint, Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import QPoint, Qt
+        from qt_binding.QtTest import QTest
         window = self.pad_window(layout="desktop")
         card = window.cards[window.order[0]]
         card.setFocus(); self.settle()
@@ -1400,7 +1470,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_a_confirmation_in_the_gamepad_layout_is_a_sheet_and_answers_like_a_message_box(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import QTimer
+        from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         app = window.apps[0]
         seen = []
@@ -1426,7 +1496,7 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_uninstalling_from_the_gamepad_settings_page_asks_above_it_and_then_does_it(self):
         """Uninstall used to open a message box window the pad could not reach, and the page froze behind it."""
         import android_gamepad as pads
-        from PyQt6.QtCore import QTimer
+        from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         window.apps[0]["launcher"] = "native_activity"
         app = window.apps[0]
@@ -1454,7 +1524,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_cancelling_the_uninstall_leaves_the_gamepad_settings_page_open_and_usable(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import QTimer
+        from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         dialog = self.settings_dialog(window)
         for _ in range(len(dialog.pad_rows)):
@@ -1564,7 +1634,7 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_focus_leaves_a_table_by_the_public_focus_chain(self):
         """focusNextChild is protected, so it cannot be called on a window Qt created; the chain is walked instead."""
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QDialog, QPushButton, QTableWidget, QVBoxLayout
+        from qt_binding.QtWidgets import QDialog, QPushButton, QTableWidget, QVBoxLayout
         dialog = QDialog(); layout = QVBoxLayout(dialog)
         before, table, after = QPushButton("before"), QTableWidget(2, 1), QPushButton("after")
         for widget in (before, table, after): layout.addWidget(widget)
@@ -1609,7 +1679,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_pad_edits_the_desktop_settings_dialog_a_check_box_a_combo_box_and_the_tabs(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QTabWidget
+        from qt_binding.QtWidgets import QTabWidget
         window = self.pad_window(layout="desktop")
         dialog = self.settings_dialog(window)
         tabs = dialog.findChild(QTabWidget)
@@ -1632,7 +1702,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_pad_leaves_the_property_table_at_either_end_and_the_focus_is_drawn(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QFrame, QTabWidget
+        from qt_binding.QtWidgets import QFrame, QTabWidget
         window = self.pad_window(layout="desktop")
         window.apps[0]["launcher"] = "managed_activity"
         dialog = self.settings_dialog(window, **{"property.a.b": "1", "property.c.d": "2"})
@@ -1653,7 +1723,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_pad_saves_and_cancels_the_desktop_settings_dialog(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QDialog
+        from qt_binding.QtWidgets import QDialog
         window = self.pad_window(layout="desktop")
         dialog = self.settings_dialog(window)
         for _ in range(30):                                         # walk the focus order to Save
@@ -1673,8 +1743,8 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_gamepad_settings_page_changes_each_value_with_the_dpad(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtWidgets import QDialog
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtWidgets import QDialog
         window = self.pad_window(layout="big")
         window.apps[0]["launcher"] = "managed_activity"
         dialog = self.settings_dialog(window)
@@ -1728,7 +1798,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_gamepad_settings_page_ends_in_actions_and_names_the_buttons(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QFrame, QLabel
+        from qt_binding.QtWidgets import QFrame, QLabel
         window = self.pad_window(layout="big")
         window.apps[0]["launcher"] = "native_activity"
         dialog = self.settings_dialog(window)
@@ -1783,8 +1853,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIn(("B", "Close"), shown())
 
     def test_keyboard_and_double_click_play_but_not_a_disabled_game(self):
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
         self.fill(8)
         self.window.activateWindow(); self.settle()
         played = []
@@ -1864,7 +1934,7 @@ class LauncherLibraryTests(unittest.TestCase):
     def answer_box(self, button):
         """Click `button` of the next message box the library asks; yields the boxes asked, to check what they said."""
         import contextlib
-        from PyQt6.QtWidgets import QMessageBox
+        from qt_binding.QtWidgets import QMessageBox
         @contextlib.contextmanager
         def answering():
             shown = []
@@ -1988,7 +2058,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(lines, [line.strip() for line in output.splitlines() if line.strip()])
 
     def test_dropped_files_are_filtered_to_packages(self):
-        from PyQt6.QtCore import QMimeData, QUrl
+        from qt_binding.QtCore import QMimeData, QUrl
         good = self.root / "game.apk"; good.write_bytes(b"x")
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(good)), QUrl.fromLocalFile(str(self.root / "a.txt")), QUrl("https://example.org/x.apk")])
@@ -2000,7 +2070,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(self.window.drop_hint.geometry().y(), pages.y())
 
     def test_padded_icons_are_cropped_to_fill_the_tile(self):
-        from PyQt6.QtGui import QColor, QImage
+        from qt_binding.QtGui import QColor, QImage
         padded, flat = self.root / "padded.png", self.root / "flat.png"
         image = QImage(192, 192, QImage.Format.Format_ARGB32); image.fill(QColor(0, 0, 0, 0))
         for y in range(20, 172):
@@ -2030,7 +2100,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIn("zzz", self.window.empty_hint.text())
 
     def test_stylesheet_and_glyphs_follow_the_palette(self):
-        from PyQt6.QtGui import QColor, QPalette
+        from qt_binding.QtGui import QColor, QPalette
         old = self.qt.palette()
         try:
             for window_color, accent in (("#1b1e20", "#2f8fd6"), ("#eff0f1", "#c0392b")):
@@ -2280,9 +2350,9 @@ class DesktopEntryTests(unittest.TestCase):
 
     def test_an_adaptive_icon_is_composed_once_and_reused(self):
         try:
-            from PyQt6.QtGui import QImage
+            from qt_binding.QtGui import QImage
         except ImportError:
-            self.skipTest("needs PyQt6")
+            self.skipTest("needs PySide6 or PyQt6")
         app_dir = self.state / "org.example.game"; app_dir.mkdir()
         foreground = app_dir / "icon-foreground.png"
         image = QImage(108, 108, QImage.Format.Format_ARGB32); image.fill(0xffff0000); image.save(str(foreground))
@@ -2301,9 +2371,9 @@ class DesktopEntryTests(unittest.TestCase):
 
     def test_a_webp_or_jpeg_icon_becomes_a_png_beside_the_app(self):
         try:
-            from PyQt6.QtGui import QImage
+            from qt_binding.QtGui import QImage
         except ImportError:
-            self.skipTest("needs PyQt6")
+            self.skipTest("needs PySide6 or PyQt6")
         app_dir = self.state / "org.example.game"; app_dir.mkdir()
         image = QImage(48, 48, QImage.Format.Format_RGB32); image.fill(0xff3366cc)
         for suffix, kind in ((".jpg", "JPG"), (".webp", "WEBP")):
@@ -3186,6 +3256,25 @@ class SettingsIdentityTests(unittest.TestCase):
             self.assertEqual({path.name for path in images.iterdir() if not path.name.startswith(".")}, {other_key})
             self.assertEqual((app / "managed/rootfs" / props).read_text().count("ro.kernel.qemu=0"), 1)
 
+    def test_a_framework_without_host_codecs_keeps_its_runtime_whatever_mask_is_requested(self):
+        # A fresh broker answers with the host's probe (15), a running one with the mask in effect (0).
+        import json
+        import android_managed as managed
+        with tempfile.TemporaryDirectory(prefix="bifrost-no-codecs-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            (framework / "vendor/etc/media_codecs.xml").unlink()
+            managed_runtime_patches(patches)
+            prepare = lambda mask: managed.prepare_root(app, metadata, code, None, framework, work / "art",
+                                                        adapters, dex, mask)[0]
+            root = prepare(15)
+            built = root.stat().st_ino, json.loads((app / "managed/runtime.json").read_text())["image"]
+            for mask in (0, 15):
+                self.assertEqual(prepare(mask), root)
+                self.assertEqual((root.stat().st_ino, json.loads((app / "managed/runtime.json").read_text())["image"]),
+                                 built, f"mask {mask} rebuilt the runtime")
+            self.assertIn("ro.boot.qemu.hwcodec.avcdec=0", (root / "debug_ramdisk/adb_debug.prop").read_text())
+
     def test_concurrent_first_launches_share_a_persistent_user_key(self):
         from android_managed import settings_user_key, install_settings_key
         with tempfile.TemporaryDirectory(prefix="bifrost-settings-") as temporary:
@@ -4045,6 +4134,16 @@ class AndroidPathsTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         os.environ.pop("BIFROST_ANDROID_STATE", None)
 
+    def test_java_is_the_bundled_runtime_only_beside_an_installed_tree(self):
+        java = self.root.parent / "runtime/java/bin/java"
+        java.parent.mkdir(parents=True)
+        java.write_text("#!/bin/sh\n")
+        self.assertEqual(self.paths.java(), "java")              # a checkout uses the host's
+        (self.root / ".asgard-install").write_text("{}")
+        self.assertEqual(self.paths.java(), str(java))           # the AppImage's install
+        java.unlink()
+        self.assertEqual(self.paths.java(), "java")              # an install made without the AppImage
+
     def test_javac_prefers_the_environment_then_the_newest_jdk_off_path(self):
         jvm = Path(self.work.name) / "jvm"
         for name in ("java-8-openjdk", "java-25-openjdk", "java-21-openjdk"):
@@ -4324,6 +4423,7 @@ class PackageTests(unittest.TestCase):
                 component += f'<service android:name="{activity}${service}" android:exported="false"/>'
             component += f'<service android:name="{activity}$LifecycleDisabled" android:enabled="false" android:exported="false"/>'
             component += f'<service android:name="{activity}$LifecycleRemote" android:process=":remote" android:exported="false"/>'
+            component += f'<service android:name="{activity}$ExitingRemote" android:process=":exiting" android:exported="false"/>'
             component += (f'<service android:name="{activity}$Foreground" android:foregroundServiceType="mediaPlayback" android:exported="false"/>'
                           f'<service android:name="{activity}$ForegroundRemote" android:process=":remote" '
                           'android:foregroundServiceType="mediaPlayback" android:exported="false"/>')

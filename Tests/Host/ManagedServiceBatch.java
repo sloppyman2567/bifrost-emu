@@ -181,12 +181,34 @@ public final class ManagedServiceBatch {
 
     // After the window closes the launcher shuts the service runtime down and waits for its services to end. An SDK
     // thread that starts or binds a service then (Play services did, in Geometry Dash) gets a failed call, never an
-    // exception: one on a background thread ends the process as a crash. Runs last: nothing starts afterwards.
+    // exception: one on a background thread ends the process as a crash. A service whose stop never completes ends the
+    // wait after the grace period instead of keeping the process alive. Runs last: nothing starts afterwards.
     private static void servicesAfterShutdown(Context context) throws Exception {
         FrameworkServiceRuntime runtime = (FrameworkServiceRuntime) launcherField("serviceRuntime");
         CountDownLatch idle = new CountDownLatch(1);
         runtime.shutdown(idle::countDown);
-        check(idle.await(10, TimeUnit.SECONDS), "service runtime did not become idle after shutdown");
+        // Well inside the 10 s grace: stopping real services must not depend on the timeout.
+        check(idle.await(5, TimeUnit.SECONDS), "service runtime did not become idle after shutdown");
+        Class<?> recordType = Class.forName("FrameworkServiceRuntime$Record");
+        java.lang.reflect.Constructor<?> create = recordType.getDeclaredConstructor(ServiceInfo.class);
+        create.setAccessible(true);
+        ServiceInfo info = new ServiceInfo();
+        info.packageName = NAME; info.name = "StuckService"; info.applicationInfo = context.getApplicationInfo();
+        Object stuck = create.newInstance(info);
+        for (String flag : new String[] {"created", "stopping"}) {
+            java.lang.reflect.Field field = recordType.getDeclaredField(flag);
+            field.setAccessible(true); field.setBoolean(stuck, true);
+        }
+        java.lang.reflect.Field token = recordType.getDeclaredField("token"), tokens = FrameworkServiceRuntime.class.getDeclaredField("tokens");
+        token.setAccessible(true); tokens.setAccessible(true);
+        @SuppressWarnings("unchecked") java.util.Map<IBinder, Object> records = (java.util.Map<IBinder, Object>) tokens.get(runtime);
+        synchronized (runtime) { records.put((IBinder) token.get(stuck), stuck); }
+        CountDownLatch timedOut = new CountDownLatch(1);
+        long start = android.os.SystemClock.uptimeMillis();
+        runtime.shutdown(timedOut::countDown, 300);
+        check(timedOut.await(5, TimeUnit.SECONDS), "a stop that never completes kept the shut-down runtime waiting");
+        check(android.os.SystemClock.uptimeMillis() - start >= 250, "shutdown ended before its grace period");
+        synchronized (runtime) { records.remove((IBinder) token.get(stuck)); }
         Intent service = new Intent().setComponent(new ComponentName(NAME, ProbeService.class.getName()));
         check(!context.bindService(service, new android.content.ServiceConnection() {
             public void onServiceConnected(ComponentName name, IBinder binder) { }
@@ -1016,8 +1038,10 @@ public final class ManagedServiceBatch {
         java.lang.reflect.Method getManager = Class.forName("android.os.ServiceManager")
                 .getDeclaredMethod("getIServiceManager");
         getManager.setAccessible(true);
-        IBinder nativeAudio = (IBinder) manager.getMethod("checkService", String.class)
-                .invoke(getManager.invoke(null), "audio");
+        // The image's IServiceManager answers checkService with the android.os.Service union.
+        Object found = manager.getMethod("checkService", String.class).invoke(getManager.invoke(null), "audio");
+        Object metadata = found == null ? null : found.getClass().getMethod("getServiceWithMetadata").invoke(found);
+        IBinder nativeAudio = metadata == null ? null : (IBinder) metadata.getClass().getField("service").get(metadata);
         check(nativeAudio != null, "native clients cannot find the audio service");
         int[] piid = new int[2];
         for (int i = 0; i < 2; i++) {
@@ -1290,7 +1314,7 @@ public final class ManagedServiceBatch {
         check((Integer) invoke(ops, "checkOperation", camera, uid, "org.bifrost.absent") == defaultMode(camera), "unknown package check");
         check(modeOf(invoke(ops, "noteOperation", camera, uid, "org.bifrost.absent", null, false, "m", false)) == FrameworkAppOps.MODE_ERRORED, "unknown package note");
         check(modeOf(invoke(ops, "noteOperation", camera, uid, null, null, false, "m", false)) == FrameworkAppOps.MODE_IGNORED, "null package note");
-        check((Integer) invoke(ops, "checkOperationForDevice", camera, uid, NAME, 5) == FrameworkAppOps.MODE_IGNORED, "invalid device check");
+        check((Integer) invoke(ops, "checkOperationForDevice", camera, uid, NAME, null, 5) == FrameworkAppOps.MODE_IGNORED, "invalid device check");
         check(modeOf(invoke(ops, "noteOperationForDevice", camera, uid, NAME, null, 5, false, "m", false)) == FrameworkAppOps.MODE_IGNORED, "invalid device note");
         check((Integer) invoke(ops, "checkPackage", uid, NAME) == FrameworkAppOps.MODE_ALLOWED
                 && (Integer) invoke(ops, "checkPackage", uid, "org.bifrost.absent") == FrameworkAppOps.MODE_ERRORED, "checkPackage");
@@ -1584,6 +1608,14 @@ public final class ManagedServiceBatch {
         thread.quitSafely();
     }
 
+    // FrameworkConnectivity's own check as an app: network callbacks go through
+    // ConnectivityManager.isFeatureEnabled, which asks the service once.
+    private static void connectivity(Context context) throws Exception {
+        java.lang.reflect.Field field = ManagedLauncher.class.getDeclaredField("connectivity");
+        field.setAccessible(true);
+        ((FrameworkConnectivity) field.get(null)).check(context);
+    }
+
     // UsageStatsManager and NetworkStatsManager against the "usagestats" and "netstats" services: an app without
     // PACKAGE_USAGE_STATS sees only itself (ACTIVE, no history); a wrong package or a system-only call is refused as
     // the service refuses it. No traffic or usage is recorded, so queries are empty and kernel counters unsupported.
@@ -1631,7 +1663,8 @@ public final class ManagedServiceBatch {
         Object netService = Class.forName("android.net.INetworkStatsService$Stub").getMethod("asInterface", IBinder.class)
                 .invoke(null, Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "netstats"));
         Class<?> netIface = Class.forName("android.net.INetworkStatsService");
-        check((Long) netIface.getMethod("getUidStats", int.class, int.class).invoke(netService, Process.myUid(), 0) == -1L, "kernel counters invented");
+        check(netIface.getMethod("getUidStats", int.class).invoke(netService, Process.myUid()) == null, "kernel counters invented");
+        check(android.net.TrafficStats.getUidRxBytes(Process.myUid()) == android.net.TrafficStats.UNSUPPORTED, "TrafficStats counters");
         check(((String[]) netIface.getMethod("getMobileIfaces").invoke(netService)).length == 0, "mobile interfaces invented");
         try { netIface.getMethod("forceUpdate").invoke(netService); throw new AssertionError("stats forced by an app"); }
         catch (InvocationTargetException expected) { check(expected.getCause() instanceof SecurityException, "forceUpdate: " + expected.getCause()); }
@@ -2124,7 +2157,7 @@ public final class ManagedServiceBatch {
         audioTracks();
         staticAudioTracks();
         audioEffects();
-        notifications(context, packages); audio(context); nativeServices(); power(context); wifi(context);
+        notifications(context, packages); audio(context); nativeServices(); power(context); wifi(context); connectivity(context);
         uiMode(context); permissions(context); appOps(context, packages); appWidgets(context); roles(context); shortcuts(context);
         battery(context); vibratorAndKeyguard(context); usageAndNetworkStats(context); mediaLocaleLegacyAuth(context); batteryFromSupplies(context); clipboard(context, packages);
         alarmsAccountsLocation(context);

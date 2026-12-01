@@ -8,6 +8,38 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
 
+## [2.0.0-rc.3] — the LineageOS base image, and an installer you can watch and stop (2026-12-01)
+
+This is the third release candidate. The Android runtime, framework and media libraries now come from the pinned LineageOS
+22.2 arm64 image (Android 15). LineageOS is Apache-2.0, so its image can be downloaded and unpacked; Google's Android SDK
+images cannot. Video is decoded by the image's own `c2.android.*` decoders, on the emulated CPU, because the image has no
+vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
+have.
+
+- The Android image comes in eight parallel ranges from SourceForge. Each mirror is timed first, and only the fast ones get
+  a range, so one throttled mirror can no longer hold up the end of the download.
+- The installer keeps the downloaded image in `~/.cache/bifrost/android-media`. An install that needs it again carries on
+  instead of downloading 1.1 GB once more.
+- Android apps open a window on a machine with no SDL3 of its own, such as a Steam Deck. The AppImage's emulator had been
+  built before SDL3 was fetched, and make 4.3 (Ubuntu 24.04, Debian 12) ignored the makefile's pkg-config path, so it had
+  no SDL3 code at all.
+- `sh install.sh` asks what to install, the emulator alone (with or without a Linux rootfs) or with Asgard. Where the
+  distribution has no SDL3 package it installs what building SDL3 needs.
+- There is an installer AppImage: one file that carries its own Python, Qt, Java and SDL3, so it needs no administrator
+  password and nothing to build. Build it with `Tools/AppImage/build-appimage.sh`.
+- The installer window says what it is doing. Each step gets a line in plain words, the download fills the bar, and a clock
+  shows how long it has been running. The steps also print as they go, so unpacking the image and copying Asgard no longer
+  look like a hang.
+- You can stop an install with the Stop button and start it again later; it carries on from what was already downloaded.
+  Reinstalling and uninstalling ask first.
+- The window title and the stats panel name your CPU, shortened to the model (`AMD Ryzen 7 5800X3D`, `Intel Core
+  i7-12700K`), and the panel shows it on a line of its own.
+- An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app
+  that made a Vulkan device. The panel and the title agree.
+- A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
+  165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
+  the Android guide, say to set it to 60 Hz there.
+
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 
 This is the second release candidate. Translated code is faster again: CoreMark runs about 10% faster than rc.1 on the same machine, and
@@ -30,6 +62,10 @@ Speed:
   emulated display, the way a phone shows it at the next screen refresh, instead of going out the moment the game finishes
   it. In Subway Surfers 98% of frames now land within 15 to 18 ms of the one before, up from 85%. A frame reaches the
   screen up to one refresh later than before.
+- Unity games that record Vulkan commands on several threads waste less time in the emulator. A Vulkan or GL call that
+  copied data back to the game used to list every block of memory the game had mapped; now it looks up only the one it
+  needs. While Zenless Zone Zero loaded, that listing took about a fifth of each job thread's time. It hasn't been timed
+  in the game since.
 - Mapping a GL buffer no longer allocates memory each time. Games map their buffers dozens of times a frame, and each map
   waited for the same memory lock as the garbage collector and as other threads reading the app's memory map. A buffer now
   keeps its scratch memory until it's deleted.
@@ -87,8 +123,22 @@ Windows and games:
 - An app started from the library, or from a terminal, shows up in the system monitor as itself, with its own name and
   icon, instead of under the library window or the terminal. Its helper processes are listed with it. This needs systemd;
   elsewhere apps are grouped as before.
+- Android apps now see the device as a "Bifrost Emulator" made by Bifrost, the same name the Linux rootfs uses,
+  instead of whatever the Android image says about itself.
 
 Fixed:
+
+- Subway Surfers no longer closes a few seconds after it starts on the LineageOS image. That image's Android asks the
+  network service one more question before it reports network changes, and Asgard didn't answer it. Asgard now also
+  follows the image's other changed calls: reading an app's own network traffic, rebinding a service, and an app
+  permission check. Reading network traffic counters failed on the old image as well.
+- Updating Asgard to a new Android image could leave some old image files in place, and apps then failed with
+  "Refusing modified framework runtime". The installer now compares the checksums the image records. If you already
+  hit this, run the installer once with `--verify`:
+
+  ```sh
+  sudo ./Scripts/Setup/install-asgard.py --system --verify
+  ```
 
 - A crash signal that reached WebView's crash reporter in an Android app ended the app with status 191: the reporter
   hands the signal back to pass it on, and the emulator didn't support that call. Now it goes on to the app's other
@@ -122,6 +172,27 @@ Fixed:
   could keep hundreds of megabytes, sometimes gigabytes, resident for a few thousand used chunks. In the two games measured,
   peak memory fell by 2.5 to 4.5 GB. If you changed the system to `madvise` as a workaround, you can set it back. On a host
   that runs `always`, this is worth taking even if you only play one game.
+- Closing an Android game's window could leave the game running in the background, with no window, until you killed it.
+  It waited for the WebView process that shows ads, which had already quit without anyone noticing. Closed games now
+  notice it and exit, and never wait more than 10 seconds for their services.
+- With the LineageOS image, the first launch after Asgard started and the launch after it each rebuilt the game's
+  runtime files, adding 2 to 5 seconds before the window opened. Launches now reuse them.
+- With the LineageOS image, every Android game froze for about 4 seconds just as its window first drew, and Google Play
+  services and ad pages took several seconds longer to start. Android's process starter now works again.
+
+Other changes:
+
+- The app library (`asgard launcher`) also runs with PySide6. It uses PySide6 when that is installed and PyQt6 otherwise, so
+  either one is enough.
+- Android apps now run on a vanilla LineageOS 22.2 image with no Google apps in it. Its download is smaller (about 1.3 GB in
+  all), comes from several SourceForge mirrors at once and resumes where it stopped. After updating, run the Asgard
+  install again so it fetches the new image.
+- New installer AppImage, built with `Tools/AppImage/build-appimage.sh`: one file installs or updates the emulator and Asgard under
+  `~/.local`, bringing its own Python, Qt (PySide6) and Java, so nothing has to be installed first. It needs glibc 2.39 or
+  newer. It isn't published yet.
+- New `install.sh` asks what to install (the emulator alone or with Asgard) and whether to add a Linux rootfs, then runs the
+  same steps as `make bootstrap`. Where the distribution has no SDL3 package, it builds SDL3 from source. On an immutable
+  system it stops and shows the Distrobox commands instead of trying to install packages on the host.
 
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 

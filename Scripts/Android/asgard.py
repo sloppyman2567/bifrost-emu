@@ -79,19 +79,29 @@ def decoder_mask(emu, broker=None):
     return sum(1 << index for index, codec in enumerate(report['codecs']) if codec[key])
 
 
+def media_mask_in_effect(root, mask):
+    """The host decoders `configure_media` can select in `root`. A framework without the host codec catalog
+    (android_codecs writes it only with a host bridge; the LineageOS image has none and decodes with its own software
+    store) has no host component to select, so every host decoder is off whatever was requested."""
+    return mask if (root / 'vendor/etc/media_codecs.xml').is_file() else 0
+
+
 def configure_media(root, mask):
-    """Select verified components before the managed runtime is inventoried."""
+    """Select verified components before the managed runtime is inventoried. Returns the mask in effect
+    (`media_mask_in_effect`)."""
     names = ('vp8', 'vp9', 'h264', 'hevc')
     config = root / 'vendor/etc/media_codecs.xml'
-    tree = ET.parse(config)
-    for codec in tree.iter('MediaCodec'):
-        name = codec.get('name', '')
-        matches = [index for index, family in enumerate(names) if name == f'c2.goldfish.{family}.decoder']
-        if len(matches) != 1:
-            raise ValueError('Unexpected host codec in verified runtime')
-        codec.set('enabled', 'true' if mask & (1 << matches[0]) else 'false')
-    ET.indent(tree)
-    tree.write(config, encoding='utf-8', xml_declaration=True)
+    mask = media_mask_in_effect(root, mask)
+    if config.is_file():
+        tree = ET.parse(config)
+        for codec in tree.iter('MediaCodec'):
+            name = codec.get('name', '')
+            matches = [index for index, family in enumerate(names) if name == f'c2.goldfish.{family}.decoder']
+            if len(matches) != 1:
+                raise ValueError('Unexpected host codec in verified runtime')
+            codec.set('enabled', 'true' if mask & (1 << matches[0]) else 'false')
+        ET.indent(tree)
+        tree.write(config, encoding='utf-8', xml_declaration=True)
     properties = root / 'debug_ramdisk/adb_debug.prop'
     properties.parent.mkdir(parents=True, exist_ok=True)
     # This file is generated runtime configuration, never app-persistent data.
@@ -104,6 +114,7 @@ def configure_media(root, mask):
     retained = [line for line in properties.read_text().splitlines()
                 if line.split('=', 1)[0] not in keys] if properties.exists() else []
     properties.write_text('\n'.join(retained) + '\n' + generated)
+    return mask
 
 
 def media_root(path):
@@ -171,7 +182,8 @@ def ensure_media(path, emu, framework, art, adapters, mask):
                 target = fresh / 'vendor/lib64/hw/mapper.bifrost.so'
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(mapper, target)
-                configure_media(fresh, mask)
+                # The broker starts the host store only for a nonzero mask.
+                mask = configure_media(fresh, mask)
                 (fresh / '.asgard-media-root').write_text(str(path))
                 fresh.rename(root)
             control(path, operation=8, body=struct.pack('<I', mask) + str(root).encode())

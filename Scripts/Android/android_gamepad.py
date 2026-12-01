@@ -219,7 +219,7 @@ def focus_step(widget, forward):
     """Give the focus to the next (or previous) widget in the focus chain that takes it, leaving `widget` and everything inside
     it. Public API only: focusNextChild is protected, and PyQt cannot call it on a window that Qt created, such as the file
     dialog behind "Install APK…" (that raised, and switched the pad off). True if something took the focus."""
-    from PyQt6.QtCore import Qt
+    from qt_binding.QtCore import Qt
     step = (lambda w: w.nextInFocusChain()) if forward else (lambda w: w.previousInFocusChain())
     candidate = step(widget)
     for _ in range(2000):
@@ -240,9 +240,9 @@ def connect(window, application, backend):
 
     `window.pad_action(action)` runs first and returns True for what only the library does (switching layout, sorting,
     its menu, closing the details drawer); the rest becomes key presses on the widget that has the focus."""
-    from PyQt6.QtCore import QEvent, QTimer, Qt
-    from PyQt6.QtGui import QKeyEvent
-    from PyQt6.QtWidgets import QAbstractButton, QAbstractItemView, QComboBox, QMenu
+    from qt_binding.QtCore import QEvent, QTimer, Qt
+    from qt_binding.QtGui import QKeyEvent
+    from qt_binding.QtWidgets import QAbstractButton, QAbstractItemView, QComboBox, QMenu
 
     key = Qt.Key
     names = {"Up": (key.Key_Up, Qt.KeyboardModifier.NoModifier), "Down": (key.Key_Down, Qt.KeyboardModifier.NoModifier),
@@ -339,8 +339,8 @@ def connect(window, application, backend):
 def focus_ring(dialog):
     """Draw a ring around the widget that has the focus inside `dialog`. Check boxes and combo boxes show no focus of their
     own under the library's stylesheet, and someone steering with a pad cannot tell where they are."""
-    from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
-    from PyQt6.QtWidgets import QApplication, QFrame
+    from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
+    from qt_binding.QtWidgets import QApplication, QFrame
 
     application = QApplication.instance()
     ring = QFrame(dialog); ring.setObjectName("focusring")

@@ -96,8 +96,8 @@ def exec_line(package, state):
 def compose_adaptive(layers, side, inset=0):
     """Android's composition of an adaptive icon: both layers are 108 dp, of which the inner 72 dp show. A Qt image, null if a
     layer will not load. The library draws its cards with this, and the entries save it."""
-    from PyQt6.QtCore import QRectF, Qt
-    from PyQt6.QtGui import QColor, QImage, QPainter
+    from qt_binding.QtCore import QRectF, Qt
+    from qt_binding.QtGui import QColor, QImage, QPainter
     image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
@@ -137,9 +137,9 @@ def icon_file(app, state):
     if target.is_file() and target.stat().st_mtime >= newest:
         return str(target)
     try:
-        from PyQt6.QtGui import QImage
+        from qt_binding.QtGui import QImage
         image = QImage(source) if source else compose_adaptive(layers, ICON_SIZE, app.get("icon_inset", 0))
-    except ImportError:  # no PyQt6: the entry is made without an icon, and the library has none either
+    except ImportError:  # no Qt binding: the entry is made without an icon, and the library has none either
         return None
     if image.isNull():
         return None

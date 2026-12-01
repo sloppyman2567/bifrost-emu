@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bifrost installer
+Comment=Install bifrost-emu and its Android layer
+Exec=AppRun
+Icon=bifrost-emu-icon
+Terminal=false
+Categories=Utility;

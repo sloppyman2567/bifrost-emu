@@ -256,6 +256,9 @@ public:
     ProcessIds process_ids() const;
     // Full /proc/<pid>/status text; `task_fields` (the debugger's "Key:\tvalue" lines) overrides what it knows.
     std::string proc_status_text(const std::string& task_fields = {}) const;
+    // /proc/self/stat (`tid` < 0) or /proc/self/task/<tid>/stat: the guest's identity, name and task count over the
+    // host's own state, times and sizes.
+    std::string proc_stat_text(int tid = -1) const;
     std::string canonical_proc_path(const std::string& path) const;
     // Wire up the graphics backend (for /dev/fb0). May be null if the
     // emulator was built without SDL2 and the guest never opens /dev/fb0.

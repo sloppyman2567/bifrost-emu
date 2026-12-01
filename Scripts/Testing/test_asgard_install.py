@@ -152,6 +152,21 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("share/bifrost/asgard/Scripts/Android/asgard.py", wrapper.read_text())
         self.assertFalse(list(self.prefix.rglob(".*.new.*")))                     # no temporary files left
 
+    def test_the_wrapper_prefers_the_python_the_appimage_installed(self):
+        self.run_installer()
+        wrapper = self.prefix / "bin/asgard"
+        run = lambda: subprocess.run([str(wrapper), "probe"], capture_output=True, text=True,
+                                     env=dict(os.environ, PATH=str(self.work / "host-bin") + ":" + os.environ["PATH"]))
+        host = self.work / "host-bin/python3"
+        host.parent.mkdir()
+        host.write_text('#!/bin/sh\necho "host $*"\n'); host.chmod(0o755)
+        self.assertTrue(run().stdout.startswith("host "), run().stdout)
+        bundled = self.prefix / "share/bifrost/runtime/python/bin/python3"
+        bundled.parent.mkdir(parents=True)
+        bundled.write_text('#!/bin/sh\necho "bundled $*"\n'); bundled.chmod(0o755)
+        output = run().stdout
+        self.assertTrue(output.startswith("bundled ") and output.rstrip().endswith("asgard.py probe"), output)
+
     def test_installed_files_are_readable_by_everyone_and_writable_only_by_the_owner(self):
         private = self.checkout / "build/android-framework/rootfs/bifrost-framework.json"
         private.chmod(0o600)                       # an inventory rewritten through a temporary file
@@ -171,15 +186,18 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertEqual(mode("build/android-framework/rootfs/bifrost-framework.json"), 0o644)
 
     def test_the_install_says_when_the_launcher_cannot_start(self):
-        stub = self.work / "python/PyQt6"
-        stub.mkdir(parents=True)
-        (stub / "__init__.py").write_text("raise ImportError('no Qt')\n")
-        os.environ["PYTHONPATH"] = str(stub.parent)
+        stubs = {name: self.work / "python" / name for name in ("PySide6", "PyQt6")}
+        for stub in stubs.values():
+            stub.mkdir(parents=True)
+            (stub / "__init__.py").write_text("raise ImportError('no Qt')\n")
+        os.environ["PYTHONPATH"] = str(self.work / "python")
         self.addCleanup(os.environ.pop, "PYTHONPATH")
-        self.assertIn("needs PyQt6", self.run_installer())
-        (stub / "__init__.py").write_text("")
-        (stub / "QtWidgets.py").write_text("")
-        self.assertNotIn("needs PyQt6", self.run_installer())
+        self.assertIn("needs PySide6 or PyQt6", self.run_installer())
+        for name in ("PySide6", "PyQt6"):           # either binding is enough
+            for stub in stubs.values(): (stub / "__init__.py").write_text("raise ImportError('no Qt')\n")
+            (stubs[name] / "__init__.py").write_text("")
+            (stubs[name] / "QtWidgets.py").write_text("")
+            self.assertNotIn("needs PySide6 or PyQt6", self.run_installer(), name)
 
     def test_an_unchanged_install_copies_nothing(self):
         self.run_installer()
@@ -449,6 +467,25 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("0 to copy", self.run_installer())
         self.assertIn("1 to copy", self.run_installer("--verify"))
         self.assertEqual(target.read_text(), "v1 Tools/android-tools/aapt2")
+
+    def test_a_new_image_file_with_the_old_size_and_time_is_copied_before_its_manifest(self):
+        # Every file of an Android image has the same fixed time, so a same-size file of a new image passes the
+        # size-and-time check; the digest its manifest records does not.
+        name = "apex/com.android.art/bin/dalvikvm64"
+        image_file = self.framework / name
+        image_file.parent.mkdir(parents=True, exist_ok=True)
+        image_file.write_text("old image bytes")
+        os.utime(image_file, ns=(0, 0))
+        self.write_framework_manifest({**self.pins["files"], name: {"sha256": "a" * 64, "executable": False}})
+        self.run_installer()
+        image_file.write_text("new image bytes")                                                  # same length
+        os.utime(image_file, ns=(0, 0))
+        self.write_framework_manifest({**self.pins["files"], name: {"sha256": "b" * 64, "executable": False}})
+        output = self.run_installer()
+        self.assertIn("2 to copy", output)                                                        # the file and the manifest
+        self.assertEqual((self.tree / "build/android-framework/rootfs" / name).read_text(), "new image bytes")
+        updates = [line.strip() for line in output.splitlines() if line.strip().startswith("update ")]
+        self.assertTrue(updates[-1].endswith("bifrost-framework.json"), updates)
 
     def marker(self):
         return json.loads((self.tree / ".asgard-install").read_text())
