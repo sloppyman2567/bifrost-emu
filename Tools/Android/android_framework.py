@@ -476,7 +476,9 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         root = work / "rootfs"
         shutil.copytree(art_root.resolve(), root, symlinks=True)
         (root / "bifrost-art.json").unlink()
+        print("Unpacking the Android system image")
         system, _ = extract_system(archive, work)
+        print("Collecting the framework files and libraries from it")
         install_shell(root, system=system)
         install_shared_libraries(root, system=system)
         install_media_extractor(root, system=system)

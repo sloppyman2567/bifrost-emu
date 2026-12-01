@@ -54,6 +54,10 @@ graphics/audio adapters.
   the Makefile's `android-provision` and `install-asgard.py`.
 - In the desktop library an uncaught exception in a Qt slot aborts the process (PyQt6): catch it in the gamepad path, and
   end `QProcess` children before Qt destroys them.
+- The installer AppImage (`Tools/AppImage/`, built by `build-appimage.sh`) bundles PySide6, never PyQt6, and builds its
+  native parts in Ubuntu 24.04 (glibc 2.39). It installs its Python, Java and image tools in
+  `<prefix>/share/bifrost/runtime`, where the `asgard` wrapper and `android_paths.java()` find them; a new host program
+  that provisioning or an app install runs must be bundled there too, or the AppImage install breaks on a bare system.
 - Asgard's Qt code imports through `Scripts/Android/qt_binding.py` (`from qt_binding.QtCore import ...`), never `PyQt6` or
   `PySide6` directly: distributions package PyQt6, the AppImage bundles PySide6 (LGPL), and both must work. Run the
   library's offscreen tests under each binding after a Qt change.

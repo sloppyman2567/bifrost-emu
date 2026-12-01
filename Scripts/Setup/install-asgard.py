@@ -256,6 +256,7 @@ def sync(destination, plan, verify, dry_run):
                  f"{copy_bytes / 2**30:.1f} GiB to copy)")
     for name, patterns in FILES:  # a tree that is not installed yet is cheapest to copy in one go
         if not (destination / name).exists() and (ROOT / name).is_dir():
+            print(f"  copying {name}", flush=True)  # a whole tree takes a while: say which one it is
             bulk_copy(name, patterns, destination)
     for relative, info in changed:
         if differs(relative, info, destination, verify, digest_changed):

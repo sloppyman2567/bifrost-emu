@@ -14,8 +14,8 @@
 # found anyway: tools off PATH (debugfs in /usr/sbin, a JDK under /usr/lib/jvm, anything in ~/.local/bin;
 # see find-host-tools.sh) and libraries pkg-config finds (PKG_CONFIG_PATH, or the SDL3 that
 # Tools/Fetch/fetch-sdl3.py builds), so a machine without root can use what it has. Where the
-# distribution has no SDL3 package (Debian 12 and 13, Ubuntu 24.04), the packages that building SDL3
-# needs are installed and `make bootstrap` builds it. On a distribution using another package
+# distribution has no SDL3 package (Debian 12, Ubuntu 24.04), the packages in its SDL3 build list are
+# installed and `make bootstrap` (or `sh install.sh`) builds it. On a distribution using another package
 # manager it lists what to look for. Run the emulator where its libraries are: on an immutable
 # system such as Bazzite that means inside a container (see the README).
 set -euo pipefail
@@ -64,14 +64,31 @@ case "$MANAGER" in
                libegl-dev libffi-dev libgl-dev libsdl2-dev libwayland-dev libx11-dev)
         OPTIONAL=(libsdl3-dev)
         TEST_PACKAGES=(binutils zstd mesa-vulkan-drivers)
-        SDL3_BUILD=(cmake libxkbcommon-dev wayland-protocols libwayland-bin libxext-dev libxcursor-dev libxi-dev
-                    libxrandr-dev libxfixes-dev libdrm-dev libgbm-dev libudev-dev)
+        # SDL's own list for Ubuntu/Debian, plus the Wayland scanner and protocols SDL's build needs.
+        SDL3_BUILD=(build-essential git make pkg-config cmake ninja-build gnome-desktop-testing
+                    libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev libsndio-dev
+                    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+                    libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev
+                    libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev
+                    libudev-dev libthai-dev libusb-1.0-0-dev libpipewire-0.3-dev libwayland-dev
+                    wayland-protocols libwayland-bin libdecor-0-dev liburing-dev)
         TOOLS=(clang lld default-jdk-headless e2fsprogs binutils python3-pyqt6)
         ;;
     dnf)
-        BUILD=(gcc-c++ make pkgconf-pkg-config git python3 curl xz diffutils SDL3-devel sdl2-compat-devel
+        BUILD=(gcc-c++ make pkgconf-pkg-config git python3 curl xz diffutils sdl2-compat-devel
                mesa-libGL-devel mesa-libEGL-devel libffi-devel wayland-devel libX11-devel
                libavcodec-free-devel libavutil-free-devel libswscale-free-devel)
+        OPTIONAL=(SDL3-devel)
+        # SDL's own list for Fedora, including the Fedora 39+ and 40+ additions.
+        SDL3_BUILD=(gcc git-core make cmake ninja-build
+                    alsa-lib-devel fribidi-devel pulseaudio-libs-devel pipewire-devel
+                    libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel
+                    libXi-devel libXScrnSaver-devel libXtst-devel dbus-devel ibus-devel
+                    systemd-devel mesa-libGL-devel libxkbcommon-devel mesa-libGLES-devel
+                    mesa-libEGL-devel vulkan-devel wayland-devel wayland-protocols-devel
+                    libdrm-devel mesa-libgbm-devel libusb1-devel libdecor-devel
+                    pipewire-jack-audio-connection-kit-devel libthai-devel liburing-devel
+                    zlib-ng-compat-static)
         TOOLS=(clang lld java-latest-openjdk-devel e2fsprogs binutils python3-pyqt6)
         TEST_PACKAGES=(binutils zstd mesa-vulkan-drivers)
         ;;
@@ -83,7 +100,14 @@ case "$MANAGER" in
         TEST_PACKAGES=(binutils zstd libvulkan_lvp)
         ;;
     pacman)
-        BUILD=(base-devel pkgconf git python curl xz diffutils ffmpeg sdl3 sdl2-compat mesa libglvnd libffi wayland libx11)
+        BUILD=(base-devel pkgconf git python curl xz diffutils ffmpeg sdl2-compat mesa libglvnd libffi wayland libx11)
+        OPTIONAL=(sdl3)
+        # SDL's own list for Arch. jack2 provides jack, libglvnd provides libgl (both already in BUILD), and
+        # vulkan-driver is a group of drivers, not a build dependency: its loader and headers are enough here.
+        SDL3_BUILD=(alsa-lib cmake hidapi ibus jack2 libdecor libthai fribidi libpulse libusb
+                    libx11 libxcursor libxext libxfixes libxi libxinerama libxkbcommon
+                    libxrandr libxrender libxss libxtst mesa ninja pipewire sndio
+                    vulkan-headers vulkan-icd-loader wayland wayland-protocols)
         TOOLS=(clang lld jdk-openjdk e2fsprogs binutils python-pyqt6)
         TEST_PACKAGES=(binutils zstd vulkan-swrast)
         ;;
@@ -124,17 +148,38 @@ provides() {
         libffi-dev|libffi-devel|libffi) echo "pc libffi" ;;
         libwayland-dev|wayland-devel|wayland) echo "pc wayland-client" ;;
         libx11-dev|libX11-devel|libx11) echo "pc x11" ;;
-        libxkbcommon-dev) echo "pc xkbcommon" ;;
-        wayland-protocols) echo "pc wayland-protocols" ;;
         libwayland-bin) echo "tool wayland-scanner" ;;
-        libxext-dev) echo "pc xext" ;;
-        libxcursor-dev) echo "pc xcursor" ;;
-        libxi-dev) echo "pc xi" ;;
-        libxrandr-dev) echo "pc xrandr" ;;
-        libxfixes-dev) echo "pc xfixes" ;;
-        libdrm-dev) echo "pc libdrm" ;;
-        libgbm-dev) echo "pc gbm" ;;
-        libudev-dev) echo "pc libudev" ;;
+        libxext-dev|libXext-devel|libxext) echo "pc xext" ;;
+        libxcursor-dev|libXcursor-devel|libxcursor) echo "pc xcursor" ;;
+        libxi-dev|libXi-devel|libxi) echo "pc xi" ;;
+        libxrandr-dev|libXrandr-devel|libxrandr) echo "pc xrandr" ;;
+        libxfixes-dev|libXfixes-devel|libxfixes) echo "pc xfixes" ;;
+        libxss-dev|libXScrnSaver-devel|libxss) echo "pc xscrnsaver" ;;
+        libxtst-dev|libXtst-devel|libxtst) echo "pc xtst" ;;
+        libxrender-dev|libxrender) echo "pc xrender" ;;
+        libxinerama-dev|libXinerama-devel|libxinerama) echo "pc xinerama" ;;
+        libdrm-dev|libdrm-devel|libdrm) echo "pc libdrm" ;;
+        libgbm-dev|mesa-libgbm-devel|libgbm) echo "pc gbm" ;;
+        libudev-dev|systemd-devel) echo "pc libudev" ;;
+        libxkbcommon-dev|libxkbcommon-devel|libxkbcommon) echo "pc xkbcommon" ;;
+        wayland-protocols|wayland-protocols-devel) echo "pc wayland-protocols" ;;
+        libgl1-mesa-dev) echo "pc gl" ;;
+        libgles2-mesa-dev|mesa-libGLES-devel) echo "pc glesv2" ;;
+        libegl1-mesa-dev) echo "pc egl" ;;
+        vulkan-devel|vulkan-headers) echo "pc vulkan" ;;
+        libasound2-dev|alsa-lib-devel|alsa-devel|alsa-lib) echo "pc alsa" ;;
+        libpulse-dev|pulseaudio-libs-devel|libpulse-devel|libpulse) echo "pc libpulse" ;;
+        libpipewire-0.3-dev|pipewire-devel|pipewire) echo "pc libpipewire-0.3" ;;
+        libdbus-1-dev|dbus-devel) echo "pc dbus-1" ;;
+        libibus-1.0-dev|ibus-devel|ibus) echo "pc ibus-1.0" ;;
+        libdecor-0-dev|libdecor-devel|libdecor) echo "pc libdecor-0" ;;
+        libfribidi-dev|fribidi-devel|fribidi) echo "pc fribidi" ;;
+        libthai-dev|libthai-devel|libthai) echo "pc libthai" ;;
+        liburing-dev|liburing-devel) echo "pc liburing" ;;
+        libusb-1.0-0-dev|libusb1-devel|libusb) echo "pc libusb-1.0" ;;
+        libjack-dev|jack|jack2|pipewire-jack-audio-connection-kit-devel) echo "pc jack" ;;
+        libsndio-dev|sndio) echo "pc sndio" ;;
+        ninja-build|ninja) echo "tool ninja" ;;
     esac
 }
 
@@ -198,6 +243,17 @@ if [ "${#MISSING[@]}" -eq 0 ]; then
     exit 0
 fi
 
+# Whether the distribution's package index offers a package.
+package_available() {
+    case "$MANAGER" in
+        apt)    apt-cache show "$1" >/dev/null 2>&1 ;;
+        dnf)    dnf -q list --available "$1" >/dev/null 2>&1 ;;
+        zypper) zypper --non-interactive search --match-exact "$1" >/dev/null 2>&1 ;;
+        pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
+        *)      return 1 ;;
+    esac
+}
+
 # Packages the distribution may lack (OPTIONAL) are dropped from MISSING, and where that leaves it without
 # SDL3 the packages building it needs are added. A real run decides after the refresh, which is what makes
 # the package lists current; a dry run and the no-sudo error use the lists as they are.
@@ -205,9 +261,9 @@ resolve_optional() {
     [ "${#OPTIONAL[@]}" -gt 0 ] || return 0
     local AVAILABLE=() package build_package
     for package in "${MISSING[@]}"; do
-        if [[ " ${OPTIONAL[*]} " == *" $package "* ]] && ! apt-cache show "$package" >/dev/null 2>&1; then
+        if [[ " ${OPTIONAL[*]} " == *" $package "* ]] && ! package_available "$package"; then
             echo "warning: this distribution has no $package; SDL3 will be built from source by make bootstrap" \
-                 "(Debian/Ubuntu 25.10 or newer packages it)." >&2
+                 "(or install.sh)." >&2
             if [ "$ASGARD" = 1 ]; then
                 for build_package in "${SDL3_BUILD[@]}"; do
                     installed "$build_package" || AVAILABLE+=("$build_package")

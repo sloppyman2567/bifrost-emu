@@ -12,9 +12,13 @@ On a terminal one line updates in place:
 When output is piped (a log, CI) it prints a line every 10 percent instead, and nothing for a download that
 finishes in under two seconds. A finished download that took a second or more, or is at least 1 MiB, always
 leaves a one-line summary. Everything goes to stderr.
+
+A caller that draws the progress itself sets `BIFROST_PROGRESS=inline` (the AppImage's installer does, and it turns
+each `\r`-ended line into its own bar): the in-place line is then written through the pipe as well.
 """
 import hashlib
 import http.client
+import os
 from pathlib import Path
 import re
 import sys
@@ -55,6 +59,8 @@ class Progress:
         self.label, self.total = label, total or None
         self.stream = stream if stream is not None else sys.stderr
         self.tty = bool(getattr(self.stream, "isatty", lambda: False)())
+        # One in-place line over a pipe, for a caller that shows it: the installers read `\r`-ended updates.
+        self.live = self.tty or os.environ.get("BIFROST_PROGRESS") == "inline"
         self.clock = clock
         self.start = self.drawn = clock()
         self.resumed = self.done = resumed  # bytes already on disk count towards the total, not the speed
@@ -73,7 +79,7 @@ class Progress:
         fraction = min(1.0, self.done / self.total)
         eta = f"  ETA {format_time((self.total - self.done) / speed)}" if speed > 0 and now - self.start >= 1 else ""
         text = f"{format_size(self.done)}/{format_size(self.total)}  {rate}{eta}"
-        if not self.tty:
+        if not self.live:
             return f"{self.label}: {int(fraction * 100)}%  {text}"
         filled = int(fraction * BAR)
         bar = "=" * max(0, filled - 1) + (">" if 0 < filled < BAR else "=" if filled else "") + " " * (BAR - filled)
@@ -82,10 +88,10 @@ class Progress:
     def advance(self, count):
         self.done += count
         now = self.clock()
-        if self.tty:
+        if self.live:
             if now - self.drawn >= 0.2:
                 self.drawn = now
-                self.stream.write("\r\x1b[K" + self.line(now))
+                self.stream.write(("\r\x1b[K" if self.tty else "\r") + self.line(now))
                 self.stream.flush()
                 self.inline = True
         elif now - self.start >= 2:
@@ -103,7 +109,7 @@ class Progress:
     def clear(self):
         """Wipe the in-place line, before something else is printed."""
         if self.inline:
-            self.stream.write("\r\x1b[K")
+            self.stream.write("\r\x1b[K" if self.tty else "\r")
             self.stream.flush()
 
     def finish(self):

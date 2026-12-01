@@ -87,6 +87,23 @@ class ProgressTests(unittest.TestCase):
         bar.finish()
         self.assertTrue(stream.getvalue().endswith("\r\x1b[Kimage: 50.0 MiB in 0:06 (8.0 MiB/s)\n"))
 
+    def test_an_installer_that_shows_the_progress_gets_it_through_a_pipe(self):
+        # BIFROST_PROGRESS=inline: the AppImage's installer turns each \r-ended line into its own bar and status line, so
+        # the percentage reaches it several times a second instead of once per ten percent. No escape codes travel with
+        # it: the installer writes text into a widget, not into a terminal.
+        stream, clock = Stream(False), Clock()
+        with patch.dict(os.environ, {"BIFROST_PROGRESS": "inline"}):
+            bar = progress.Progress("image", 100 * MIB, stream, clock)
+            for _ in range(25):
+                clock.now += 0.25
+                bar.advance(2 * MIB)
+            bar.finish()
+        text = stream.getvalue()
+        self.assertTrue(text.startswith("\rimage  ["))
+        self.assertNotIn("\x1b", text)
+        self.assertEqual(text.count("\r"), 26)  # 25 live lines, then the wipe before the summary
+        self.assertTrue(text.endswith("\rimage: 50.0 MiB in 0:06 (8.0 MiB/s)\n"))
+
     def test_a_fast_small_download_stays_quiet(self):
         for tty in (False, True):
             stream, clock = Stream(tty), Clock()

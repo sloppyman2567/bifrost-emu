@@ -1,0 +1,130 @@
+#!/bin/sh
+# Builds the installer AppImage: build/appimage/Bifrost-Installer-<version>-x86_64.AppImage.
+#
+#   Tools/AppImage/build-appimage.sh
+#
+# Needs docker (the emulator, SDL3, the Java runtime and the image tools are built in an Ubuntu 24.04 container, so they
+# need glibc 2.39 or newer), appimagetool, git, curl and what `make android-provision` needs on this machine (the
+# launcher and the Android adapters are built here; they run inside the guest, so the host's glibc does not matter).
+# The emulator and Asgard come from HEAD: commit them first. The AppImage carries PySide6 (LGPLv3) for its windows, never PyQt6 (GPLv3).
+set -eu
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+WORK="$ROOT/build/appimage"
+PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz"
+PYTHON_SHA256=6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461
+PYSIDE_VERSION=6.12.0
+cd "$ROOT"
+
+for tool in docker appimagetool git curl; do
+    command -v "$tool" >/dev/null || { echo "error: $tool is needed to build the AppImage" >&2; exit 1; }
+done
+# The emulator and the Asgard scripts come from HEAD (git archive); the launcher and the adapters are built here from
+# the working tree, so their sources must match HEAD.
+dirty=$(git status --porcelain -- Guest/Android Scripts/Android Tools/Android)
+if [ -n "$dirty" ]; then
+    echo "error: the launcher and adapters are built from the working tree, the rest from HEAD; commit or stash these:" >&2
+    echo "$dirty" >&2
+    exit 1
+fi
+version=$(sed -n 's/.*VERSION *= *"\([^"]*\)".*/\1/p' Include/Bifrost/Version.hpp | head -n 1)
+
+echo "== Android parts built on this machine (each step keeps what is current)"
+python3 Tools/Android/fetch-aapt2.py
+python3 Tools/Android/fetch-android-package-tools.py
+python3 Tools/Android/fetch-android-runtime.py
+make android-runtime-adapters android-managed-launcher
+# The two codec programs the framework step would compile with clang, which the AppImage does not carry: they come from
+# this machine's framework (rebuilt here if the sources or the pinned image changed; that downloads the image once).
+python3 Tools/Android/android_framework.py --replace-obsolete
+python3 Tools/Android/android_codecs.py --save-prebuilt
+
+echo "== The emulator, SDL3, Java and the image tools, in Ubuntu 24.04"
+rm -rf "$WORK/src" "$WORK/container-out" "$WORK/AppDir"
+mkdir -p "$WORK/src" "$WORK/container-out" "$WORK/work" "$WORK/cache"
+git archive HEAD | tar -x -C "$WORK/src"
+mkdir -p "$WORK/src/Tools/AppImage"
+cp Tools/AppImage/build-in-container.sh "$WORK/src/Tools/AppImage/"   # this script's own companion, as checked out
+cp Tools/android-tools/apksigner.jar "$WORK/work/"
+docker run --rm -v "$WORK/src:/src" -v "$WORK/container-out:/out" -v "$WORK/work:/work:ro" ubuntu:24.04 \
+    sh /src/Tools/AppImage/build-in-container.sh "$(id -u)" "$(id -g)"
+out="$WORK/container-out"
+
+echo "== Python $PYTHON_URL with PySide6 $PYSIDE_VERSION"
+archive="$WORK/cache/python.tar.gz"
+if [ ! -f "$archive" ] || [ "$(sha256sum "$archive" | cut -d' ' -f1)" != "$PYTHON_SHA256" ]; then
+    curl -fL --retry 3 -o "$archive.part" "$PYTHON_URL"
+    mv "$archive.part" "$archive"
+fi
+[ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$PYTHON_SHA256" ] || { echo "error: $archive does not match its pin" >&2; exit 1; }
+app="$WORK/AppDir"
+mkdir -p "$app/runtime"
+tar -x -C "$app/runtime" -f "$archive"   # -> runtime/python
+python="$app/runtime/python/bin/python3"
+"$python" -m pip install --quiet --no-cache-dir --only-binary :all: --disable-pip-version-check \
+    "PySide6-Essentials==$PYSIDE_VERSION"
+qtlib=$("$python" -c 'import PySide6, pathlib; print(pathlib.Path(PySide6.__file__).parent / "Qt/lib")')
+cp "$out/qt/libxcb-cursor.so.0" "$qtlib/"
+# What neither the installer nor the app library uses.
+stdlib="$app/runtime/python/lib/python3.12"
+rm -rf "$stdlib/test" "$stdlib/idlelib" "$stdlib/tkinter" "$stdlib/turtledemo" "$stdlib/lib2to3" \
+       "$app/runtime/python/lib/"tcl* "$app/runtime/python/lib/"tk* "$app/runtime/python/lib/"libtcl* \
+       "$app/runtime/python/lib/"libtk* "$stdlib/lib-dynload/_tkinter"*
+find "$app/runtime/python" -name __pycache__ -type d -prune -exec rm -rf {} +
+
+echo "== The payload"
+mkdir -p "$app/payload/bin" "$app/payload/lib" "$app/payload/asgard/Scripts/Setup" "$app/payload/asgard/Tests/Unit" \
+         "$app/payload/asgard/build" "$app/runtime/tools" "$app/licenses"
+cp "$out/bin/bifrost-emu" "$app/payload/bin/"
+cp -a "$out/lib/bifrost" "$app/payload/lib/"
+cp -a "$out/java" "$app/runtime/java"
+cp -a "$out/tools/bin" "$out/tools/lib" "$app/runtime/tools/"
+asgard="$app/payload/asgard"
+for part in Scripts/Android Tools/Android Guest/Android; do
+    mkdir -p "$asgard/$(dirname "$part")"
+    cp -a "$WORK/src/$part" "$asgard/$part"
+done
+find "$asgard/Scripts/Android" \( -name 'test_*' -o -name 'run_*.sh' \) -delete
+cp "$WORK/src/Scripts/Setup/install-asgard.py" "$asgard/Scripts/Setup/"
+cp "$WORK/src/Tests/Unit/android_bionic_start.S" "$asgard/Tests/Unit/"
+mkdir -p "$asgard/Tools"
+cp -a Tools/android-tools Tools/android-runtime "$asgard/Tools/"
+cp -a build/android-adapters build/android-managed-launcher build/android-codec-adapters "$asgard/build/"
+
+echo "== The installer, its icon and the licenses"
+cp Tools/AppImage/AppRun Tools/AppImage/installer.py Tools/AppImage/bifrost-installer.desktop "$app/"
+chmod 755 "$app/AppRun"
+cp Assets/Branding/bifrost-emu-icon.svg "$app/"
+ln -sf bifrost-emu-icon.svg "$app/.DirIcon"
+echo "$version" > "$app/VERSION"
+# What the installer compares with an existing install: the commit (and its date, which orders two builds) and a stamp of
+# the bundled runtime, which is copied again only when it changed.
+runtime_stamp=$(cd "$app/runtime" && find . -type f -printf '%P %s\n' | LC_ALL=C sort | sha256sum | cut -c1-16)
+printf '{"version": "%s", "revision": "%s", "committed": %s, "runtime": "%s"}\n' "$version" \
+    "$(git rev-parse --short=8 HEAD)" "$(git log -1 --format=%ct HEAD)" "$runtime_stamp" > "$app/BUILD.json"
+cp -a "$out/licenses/." "$app/licenses/"
+cp LICENSE "$app/licenses/bifrost-emu-Unlicense.txt"
+cp -a LICENSES "$app/licenses/bifrost-emu"
+cp "$app/runtime/python/lib/python3.12/LICENSE.txt" "$app/licenses/python-LICENSE.txt" 2>/dev/null || true
+find "$app/runtime/python/lib/python3.12/site-packages" -path '*PySide6*dist-info*' -o -path '*shiboken6*dist-info*' |
+    grep -i -E 'licen[cs]e' | while read -r file; do cp "$file" "$app/licenses/$(basename "$(dirname "$file")")-$(basename "$file")"; done
+cat > "$app/licenses/README.txt" <<EOF
+bifrost-emu $version installer
+
+bifrost-emu's own code is in the public domain (bifrost-emu-Unlicense.txt); parts of its Android layer are Apache-2.0
+(bifrost-emu/). This AppImage also carries, unchanged:
+- Python 3.12 (python-build-standalone 20261124), PSF license: https://github.com/astral-sh/python-build-standalone
+- PySide6 and Qt $PYSIDE_VERSION (PySide6-Essentials wheel), LGPLv3: source at https://download.qt.io/official_releases/QtForPython/
+  and https://code.qt.io/; the Qt libraries are separate shared objects in runtime/python/lib/python3.12/site-packages/PySide6/Qt/lib
+  and can be replaced.
+- OpenJDK 21 (a jlink image of Ubuntu 24.04's openjdk-21), GPLv2 with the Classpath Exception
+- libffi, debugfs (e2fsprogs, GPLv2), readelf (binutils, GPLv3) and libxcb-cursor from Ubuntu 24.04, and SDL2 and SDL3
+  (zlib license) built from their releases: the versions are in ubuntu-24.04-versions.txt; Ubuntu's source packages are at
+  https://launchpad.net/ubuntu/+source/<package>.
+EOF
+
+echo "== appimagetool"
+output="$WORK/Bifrost-Installer-$version-x86_64.AppImage"
+# Written beside it and renamed over it: an AppImage someone is running cannot be overwritten in place.
+ARCH=x86_64 appimagetool --no-appstream "$app" "$output.new"
+mv -f "$output.new" "$output"
+echo "Built $output ($(du -h "$output" | cut -f1))"

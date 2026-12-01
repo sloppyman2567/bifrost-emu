@@ -8,7 +8,7 @@
   <h2 id="requirements-title">Requirements</h2>
   <p class="lead">An x86_64 Linux PC with SSE4.1 and FMA3 (the JIT refuses to start without them; <code>--no-jit</code> runs on any
   x86-64 CPU). A GPU with OpenGL or Vulkan drivers, and about 1.3 GB to download plus about 1.3 GB on disk for the Android
-  runtime. Android windows use SDL3: where the distribution has none (Debian 12 and 13, Ubuntu 24.04) bootstrap builds it, and the
+  runtime. Android windows use SDL3: where the distribution has none (Debian 12, Ubuntu 24.04) bootstrap builds it, and the
   Debian and Ubuntu package route below needs Debian or Ubuntu 25.10 or newer for Android windows.</p>
 </section>
 
@@ -22,6 +22,8 @@ make bootstrap       # about 1.3 GB of pinned downloads; PREFIX=DIR to install e
   <p class="small">Add <code>~/.local/bin</code> to your <code>PATH</code> for the <code>bifrost-emu</code> and
   <code>asgard</code> commands. On a minimal system without <code>make</code> or Python, run
   <code>Scripts/Setup/install-deps.sh</code> first. An interrupted download is kept and the next run resumes it.</p>
+  <p class="small">Or run <code>sh install.sh</code> in the clone and answer two questions: the emulator alone (with an optional
+  Linux rootfs) or the emulator with Asgard. Where the distribution has no SDL3 package, it builds SDL3 from source.</p>
 </section>
 
 <section id="run" aria-labelledby="run-title">
@@ -52,7 +54,9 @@ bifrost-emu --setup-rootfs    # once, for Linux programs</code></pre>
   container's libraries:</p>
 <pre><code>distrobox create --name bifrost --image registry.fedoraproject.org/fedora-toolbox:44
 distrobox enter bifrost
-make bootstrap</code></pre>
+sh install.sh</code></pre>
+  <p class="small">On the host itself, <code>sh install.sh</code> stops and shows these commands instead of trying to install packages
+  on a read-only system. <code>make bootstrap</code> works inside the container too.</p>
 </section>
 
 <section id="update" aria-labelledby="update-title">
