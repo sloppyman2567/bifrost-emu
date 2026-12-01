@@ -271,9 +271,12 @@ def sync(destination, plan, verify, dry_run):
 
 
 def wrapper_text():
+    """Runs Asgard with the Python the AppImage installs beside it (share/bifrost/runtime), else the host's python3."""
     return ("#!/bin/sh\n" + WRAPPER_TAG + "\n"
             'here=$(dirname "$(readlink -f "$0")")\n'
-            'exec python3 "$here/../share/bifrost/asgard/Scripts/Android/asgard.py" "$@"\n')
+            'python="$here/../share/bifrost/runtime/python/bin/python3"\n'
+            '[ -x "$python" ] || python=python3\n'
+            'exec "$python" "$here/../share/bifrost/asgard/Scripts/Android/asgard.py" "$@"\n')
 
 
 def write_wrapper(prefix):

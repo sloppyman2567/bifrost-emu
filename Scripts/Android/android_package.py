@@ -92,7 +92,7 @@ def regular_archive(archive):
 
 def signers(path, apksigner):
     command = (
-        ["java", "-jar", str(apksigner)]
+        [android_paths.java(), "-jar", str(apksigner)]
         if str(apksigner).endswith(".jar")
         else [str(apksigner)]
     )

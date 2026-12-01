@@ -16,6 +16,19 @@ def installed():
     return (ROOT / MARKER).is_file()
 
 
+def runtime():
+    """The Python, Java and tools the AppImage installs beside an installed tree (<prefix>/share/bifrost/runtime), or
+    None: a checkout and a package use the host's."""
+    tree = ROOT.parent / "runtime"
+    return tree if installed() and (tree / "java/bin/java").is_file() else None
+
+
+def java():
+    """The java that runs apksigner: the bundled runtime's beside an installed tree, else the one on PATH."""
+    bundled = runtime()
+    return str(bundled / "java/bin/java") if bundled else "java"
+
+
 def data_home():
     xdg = os.environ.get("XDG_DATA_HOME", "")
     return (Path(xdg) if xdg.startswith("/") else Path.home() / ".local/share") / "bifrost"

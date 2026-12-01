@@ -152,6 +152,21 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("share/bifrost/asgard/Scripts/Android/asgard.py", wrapper.read_text())
         self.assertFalse(list(self.prefix.rglob(".*.new.*")))                     # no temporary files left
 
+    def test_the_wrapper_prefers_the_python_the_appimage_installed(self):
+        self.run_installer()
+        wrapper = self.prefix / "bin/asgard"
+        run = lambda: subprocess.run([str(wrapper), "probe"], capture_output=True, text=True,
+                                     env=dict(os.environ, PATH=str(self.work / "host-bin") + ":" + os.environ["PATH"]))
+        host = self.work / "host-bin/python3"
+        host.parent.mkdir()
+        host.write_text('#!/bin/sh\necho "host $*"\n'); host.chmod(0o755)
+        self.assertTrue(run().stdout.startswith("host "), run().stdout)
+        bundled = self.prefix / "share/bifrost/runtime/python/bin/python3"
+        bundled.parent.mkdir(parents=True)
+        bundled.write_text('#!/bin/sh\necho "bundled $*"\n'); bundled.chmod(0o755)
+        output = run().stdout
+        self.assertTrue(output.startswith("bundled ") and output.rstrip().endswith("asgard.py probe"), output)
+
     def test_installed_files_are_readable_by_everyone_and_writable_only_by_the_owner(self):
         private = self.checkout / "build/android-framework/rootfs/bifrost-framework.json"
         private.chmod(0o600)                       # an inventory rewritten through a temporary file

@@ -4101,6 +4101,16 @@ class AndroidPathsTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         os.environ.pop("BIFROST_ANDROID_STATE", None)
 
+    def test_java_is_the_bundled_runtime_only_beside_an_installed_tree(self):
+        java = self.root.parent / "runtime/java/bin/java"
+        java.parent.mkdir(parents=True)
+        java.write_text("#!/bin/sh\n")
+        self.assertEqual(self.paths.java(), "java")              # a checkout uses the host's
+        (self.root / ".asgard-install").write_text("{}")
+        self.assertEqual(self.paths.java(), str(java))           # the AppImage's install
+        java.unlink()
+        self.assertEqual(self.paths.java(), "java")              # an install made without the AppImage
+
     def test_javac_prefers_the_environment_then_the_newest_jdk_off_path(self):
         jvm = Path(self.work.name) / "jvm"
         for name in ("java-8-openjdk", "java-25-openjdk", "java-21-openjdk"):
