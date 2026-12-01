@@ -54,7 +54,7 @@ with `sudo`.
 
 Update the emulator and Asgard together: Asgard prints a warning when it runs with a `bifrost-emu` it was not installed for.
 `sudo make install-asgard` rebuilds whatever the update changed. If an update leaves the Android framework image unusable, it is
-deleted and rebuilt, which downloads the Android image again (734 MiB).
+deleted and rebuilt, which downloads the Android image again (about 1.1 GB).
 
 ## Remove
 
