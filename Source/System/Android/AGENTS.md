@@ -245,6 +245,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `InputQueue`, IME, views, synthetic joystick keys). Never call `View.dispatch*` for host input, and decide anything
   that depends on "handled" (gamepad fallbacks) on the finished signal. Keys wait for the window's earlier events;
   fallbacks do not. Hidden classes the launcher names go in `Managed/Stubs/` (a javac source path, never dexed).
+  `AndroidSurfaceManager`'s queue merges a still undelivered pointer `MOVE`/`HOVER_MOVE` (same device, source and
+  pointer ids, InputConsumer's batch rule) and a pad's joystick motion into the next one: one event per host sample
+  backs up a slow window's `Channel` (`WOULD_BLOCK`) and overflows the 256-event queue, which drops its oldest event.
   Run `test_managed_native_activity_gets_its_window_and_input` and `test_managed_dialog_and_popup_windows`.
 - Gralloc5 uses the realm-owned native allocator in `Services/GraphicsAllocator.cpp`
   and `Guest/Android/Adapters/gralloc_mapper.c`. Never publish it from an app:

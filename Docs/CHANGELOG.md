@@ -27,6 +27,8 @@ have.
   distribution has no SDL3 package it installs what building SDL3 needs.
 - There is an installer AppImage: one file that carries its own Python, Qt, Java and SDL3, so it needs no administrator
   password and nothing to build. Build it with `Tools/AppImage/build-appimage.sh`.
+- A fast mouse no longer makes a slow Android app fall behind the pointer, and moving it while the app hitches can no
+  longer push a click out of the input queue. Mouse moves the app hasn't taken yet are merged, as Android merges them.
 - The AppImage runs on glibc 2.38 too, so Fedora 39 works. Its build stops if anything it carries would need a newer
   glibc or C++ library, or if the emulator came out without SDL3.
 - The installer window says what it is doing. Each step gets a line in plain words, the download fills the bar, and a clock

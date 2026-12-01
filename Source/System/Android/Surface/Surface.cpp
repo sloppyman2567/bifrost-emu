@@ -1292,6 +1292,20 @@ void AndroidSurfaceManager::translate_window_event_(const AndroidWindowEvent& e)
         ev.down_time_ns = time_ns;
     }
     ev.event_time_ns = time_ns;
+    // Pointer moves batch as InputConsumer batches them (findBatch, canAddSample): a still undelivered MOVE or
+    // HOVER_MOVE of the same device, source and pointers takes the next one's state. A fast mouse then adds one event
+    // per poll rather than one per sample, so it neither crowds a down or up out of the queue nor backs up a window's
+    // input channel (InputEventSender's WOULD_BLOCK) while the app draws slowly.
+    if (e.type == BIFROST_WINDOW_POINTER && (ev.action == ACT_MOVE || ev.action == ACT_HOVER_MOVE) && !pending_.empty()) {
+        const InputEvent& queued = pending_.back();
+        bool same = queued.type == IE_TYPE_MOTION && queued.action == ev.action && queued.source == ev.source &&
+                    queued.device_id == ev.device_id && queued.pointer_count == ev.pointer_count;
+        for (int32_t i = 0; same && i < ev.pointer_count; ++i) same = queued.pointers[i].id == ev.pointers[i].id;
+        if (same) {
+            pending_.back() = ev;
+            return;
+        }
+    }
     if (pending_.size() >= 256) pending_.pop_front();
     pending_.push_back(ev);
 }
