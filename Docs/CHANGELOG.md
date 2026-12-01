@@ -20,8 +20,9 @@ bridge, and `media.player` is unavailable without `/system/bin/mediaserver`. The
   fastest ones, so a mirror that has been throttled no longer carries a share of the file and holds up the last stretch.
 - The installer keeps the downloaded Android image in `~/.cache/bifrost/android-media`, so an install that needs it again
   resumes instead of downloading 1.3 GB once more.
-- The installer AppImage's emulator is now built with SDL3. It was built before SDL3 was fetched, so Android apps had no
-  host window on a machine with no SDL3 of its own, such as a Steam Deck with SteamOS.
+- Android apps now open a window on a machine that has no SDL3 of its own, such as a Steam Deck with SteamOS. The
+  emulator was built before SDL3 was fetched, and make 4.3 (Ubuntu 24.04, Debian 12) ignored the makefile's pkg-config
+  path, so the installer AppImage's build had no SDL3 at all.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

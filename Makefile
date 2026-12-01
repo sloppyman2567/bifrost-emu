@@ -30,10 +30,14 @@
 
 # Host tools found off PATH (Scripts/Setup/find-host-tools.sh links them into build/host-bin, e.g. debugfs
 # from /usr/sbin) and the SDL3 that Tools/Fetch/fetch-sdl3.py builds into Tools/sdl3 are visible to every
-# recipe and pkg-config call. Both come last: a tool on PATH wins, and the SDL3 build exists only when the
-# system has none.
+# recipe. PATH comes last: a tool on PATH wins, and the SDL3 build exists only when the system has none.
 export PATH := $(PATH):$(CURDIR)/build/host-bin
-export PKG_CONFIG_PATH := $(if $(PKG_CONFIG_PATH),$(PKG_CONFIG_PATH):)$(CURDIR)/Tools/sdl3/lib/pkgconfig
+PKG_CONFIG_PATH := $(if $(PKG_CONFIG_PATH),$(PKG_CONFIG_PATH):)$(CURDIR)/Tools/sdl3/lib/pkgconfig
+export PKG_CONFIG_PATH
+# pkg-config is given the path on its own command line: make 4.3 (Ubuntu 24.04, Debian 12) does not pass a
+# variable exported by the makefile to $(shell), so a system SDL3 alone would decide whether Android apps get a
+# host window.
+PKGCONFIG := env PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config
 
 CXX      ?= g++
 INCDIR   := Include
@@ -44,9 +48,9 @@ LDFLAGS  ?= -pthread
 # libraries keep explicit ENOSYS behavior instead of advertising fake decoders.
 USE_MEDIA ?= 1
 ifeq ($(USE_MEDIA),1)
-ifneq ($(shell pkg-config --exists libavcodec libavutil libswscale 2>/dev/null && echo yes),)
-    CXXFLAGS += $(shell pkg-config --cflags libavcodec libavutil libswscale) -DBIFROST_MEDIA_FFMPEG
-    LDFLAGS += $(shell pkg-config --libs libavcodec libavutil libswscale)
+ifneq ($(shell $(PKGCONFIG) --exists libavcodec libavutil libswscale 2>/dev/null && echo yes),)
+    CXXFLAGS += $(shell $(PKGCONFIG) --cflags libavcodec libavutil libswscale) -DBIFROST_MEDIA_FFMPEG
+    LDFLAGS += $(shell $(PKGCONFIG) --libs libavcodec libavutil libswscale)
 endif
 endif
 
@@ -126,11 +130,11 @@ ifeq ($(USE_SDL2),1)
 endif
 
 ifeq ($(USE_SDL3),1)
-    SDL3_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null)
-    SDL3_AVAILABLE := $(shell pkg-config --exists 'sdl3 >= 3.2.0' 2>/dev/null && echo yes)
+    SDL3_CFLAGS := $(shell $(PKGCONFIG) --cflags sdl3 2>/dev/null)
+    SDL3_AVAILABLE := $(shell $(PKGCONFIG) --exists 'sdl3 >= 3.2.0' 2>/dev/null && echo yes)
     ifeq ($(SDL3_AVAILABLE),yes)
-        CXXFLAGS += $(SDL3_CFLAGS) $(shell pkg-config --cflags wayland-client x11) -DBIFROST_USE_SDL3
-        LDFLAGS += $(shell pkg-config --libs wayland-client x11)
+        CXXFLAGS += $(SDL3_CFLAGS) $(shell $(PKGCONFIG) --cflags wayland-client x11) -DBIFROST_USE_SDL3
+        LDFLAGS += $(shell $(PKGCONFIG) --libs wayland-client x11)
     else
         $(warning "SDL3 development headers unavailable; Android window backend returns ENOSYS")
     endif
@@ -866,7 +870,7 @@ ifeq ($(SDL3_AVAILABLE),yes)
 	@mkdir -p $(OBJDIR)/test-wayland
 	$(CC) -std=c11 -Wall -Wextra -fPIC -shared Tests/Host/android_sdl3_fixture.c $(SDL3_CFLAGS) -o $(OBJDIR)/test-wayland/libSDL3.so.0
 	$(CC) -std=c11 -Wall -Wextra -fPIC -shared Tests/Host/wayland_egl_lifetime_fixture.c -o $(OBJDIR)/test-wayland/libwayland-egl.so.1
-	$(CXX) $(CXXFLAGS) Tests/Host/android_sdl_backend_lifetime.cpp Source/System/Android/Window/WindowBackend.cpp Source/System/Android/Window/WheelGestures.cpp -o $(OBJDIR)/android_sdl_backend_lifetime -pthread -ldl $(shell pkg-config --libs wayland-client x11)
+	$(CXX) $(CXXFLAGS) Tests/Host/android_sdl_backend_lifetime.cpp Source/System/Android/Window/WindowBackend.cpp Source/System/Android/Window/WheelGestures.cpp -o $(OBJDIR)/android_sdl_backend_lifetime -pthread -ldl $(shell $(PKGCONFIG) --libs wayland-client x11)
 	LD_LIBRARY_PATH=$(abspath $(OBJDIR)/test-wayland) ./$(OBJDIR)/android_sdl_backend_lifetime
 else
 	@echo "error: test-android-sdl-backend requires USE_SDL3=1 and SDL3 development headers" >&2
@@ -895,7 +899,7 @@ android-window-plugin: $(ANDROID_WINDOW_PLUGIN)
 
 $(ANDROID_WINDOW_PLUGIN): Plugins/AndroidWindowSDL/plugin.cpp Source/System/Android/Window/WindowBackend.cpp Source/System/Android/Window/WheelGestures.cpp Source/System/Android/Window/WheelGestures.hpp Source/System/Android/Window/WindowBackend.hpp Include/Bifrost/AndroidWindowPlugin.h Makefile $(CONFIG_STAMP)
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden -shared Plugins/AndroidWindowSDL/plugin.cpp Source/System/Android/Window/WindowBackend.cpp Source/System/Android/Window/WheelGestures.cpp -o $@ -pthread -ldl $(shell pkg-config --libs wayland-client x11)
+	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden -shared Plugins/AndroidWindowSDL/plugin.cpp Source/System/Android/Window/WindowBackend.cpp Source/System/Android/Window/WheelGestures.cpp -o $@ -pthread -ldl $(shell $(PKGCONFIG) --libs wayland-client x11)
 
 test-android-window-plugin: $(LIB)
 	$(CC) -std=c11 -Wall -Wextra -IInclude -fPIC -shared Tests/Host/android_window_plugin_fixture.c -o $(OBJDIR)/android_window_plugin_fixture.so
