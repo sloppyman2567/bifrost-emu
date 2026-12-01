@@ -640,7 +640,7 @@ with MAIN/HOME (optional DEFAULT), `--user 0`/`current`, and numeric `-f` flags;
 unresolved intents, other users and unsupported options fail explicitly.
 Cached framework inventories acquire the pinned shell after verification;
 changing its bytes or mode fails verification. No host shell executes guest
-commands. The desktop launcher requires PyQt6.
+commands. The desktop launcher requires PySide6 or PyQt6 (`qt_binding.py` uses PySide6 when both are installed).
 
 Tracing that shell found two prerequisite ABI bugs. Raw `TCGETS` copied libc's
 60-byte `termios` over Bionic's 36-byte stack object, triggering the SDK shell's

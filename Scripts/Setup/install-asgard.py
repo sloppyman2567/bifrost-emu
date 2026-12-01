@@ -457,6 +457,17 @@ def check_prefix(prefix, writing=True):
                      "(/usr/local needs sudo).")
 
 
+def qt_widgets():
+    """Whether a Qt binding the desktop launcher can use (Scripts/Android/qt_binding.py) imports its widgets."""
+    for binding in ("PySide6", "PyQt6"):
+        try:
+            __import__(binding + ".QtWidgets")
+            return True
+        except ImportError:
+            pass
+    return False
+
+
 def install(prefix, verify, dry_run, build=True):
     if build:
         build_missing(dry_run)
@@ -504,11 +515,9 @@ def install(prefix, verify, dry_run, build=True):
     wrapper = write_wrapper(prefix)
     print(f"Asgard installed in {tree}\nCommand: {wrapper}\n"
           "bifrost-emu app.apk finds it automatically (see Docs/Android/ANDROID_APK.md).")
-    try:
-        import PyQt6.QtWidgets  # noqa: F401
-    except ImportError:
-        print("note: the desktop launcher (asgard launcher) needs PyQt6, which is not installed for this Python:\n"
-              "  Scripts/Setup/install-deps.sh installs it, or pip install PyQt6.\n"
+    if not qt_widgets():
+        print("note: the desktop launcher (asgard launcher) needs PySide6 or PyQt6, neither of which is installed for this\n"
+              "  Python: Scripts/Setup/install-deps.sh installs PyQt6, or pip install PySide6.\n"
               "  Everything else, including bifrost-emu app.apk, works without it.")
 
 

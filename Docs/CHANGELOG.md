@@ -148,6 +148,11 @@ Fixed:
 - With the LineageOS image, every Android game froze for about 4 seconds just as its window first drew, and Google Play
   services and ad pages took several seconds longer to start. Android's process starter now works again.
 
+Other changes:
+
+- The app library (`asgard launcher`) also runs with PySide6. It uses PySide6 when that is installed and PyQt6 otherwise, so
+  either one is enough.
+
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 
 This is a release candidate. Most games tried so far play well, but it isn't production grade yet; see [what's missing](roadmap.md#whats-missing).

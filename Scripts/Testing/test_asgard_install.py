@@ -171,15 +171,18 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertEqual(mode("build/android-framework/rootfs/bifrost-framework.json"), 0o644)
 
     def test_the_install_says_when_the_launcher_cannot_start(self):
-        stub = self.work / "python/PyQt6"
-        stub.mkdir(parents=True)
-        (stub / "__init__.py").write_text("raise ImportError('no Qt')\n")
-        os.environ["PYTHONPATH"] = str(stub.parent)
+        stubs = {name: self.work / "python" / name for name in ("PySide6", "PyQt6")}
+        for stub in stubs.values():
+            stub.mkdir(parents=True)
+            (stub / "__init__.py").write_text("raise ImportError('no Qt')\n")
+        os.environ["PYTHONPATH"] = str(self.work / "python")
         self.addCleanup(os.environ.pop, "PYTHONPATH")
-        self.assertIn("needs PyQt6", self.run_installer())
-        (stub / "__init__.py").write_text("")
-        (stub / "QtWidgets.py").write_text("")
-        self.assertNotIn("needs PyQt6", self.run_installer())
+        self.assertIn("needs PySide6 or PyQt6", self.run_installer())
+        for name in ("PySide6", "PyQt6"):           # either binding is enough
+            for stub in stubs.values(): (stub / "__init__.py").write_text("raise ImportError('no Qt')\n")
+            (stubs[name] / "__init__.py").write_text("")
+            (stubs[name] / "QtWidgets.py").write_text("")
+            self.assertNotIn("needs PySide6 or PyQt6", self.run_installer(), name)
 
     def test_an_unchanged_install_copies_nothing(self):
         self.run_installer()

@@ -371,7 +371,7 @@ class ClockStyleTests(unittest.TestCase):
 
     def test_quoted_text_in_a_locale_format_is_not_a_day_period(self):
         import android_launcher
-        from PyQt6.QtCore import QLocale
+        from qt_binding.QtCore import QLocale
         for name, twelve in (("en_US", True), ("de_DE", False), ("fr_FR", False), ("ko_KR", True)):
             with patch.object(QLocale, "system", return_value=QLocale(name)):
                 self.assertEqual(android_launcher.locale_clock()[0], twelve, name)
@@ -832,14 +832,14 @@ class LauncherProfileTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from PyQt6.QtWidgets import QApplication
+            from qt_binding.QtWidgets import QApplication
         except ImportError:
-            raise unittest.SkipTest("PyQt6 is not installed")
+            raise unittest.SkipTest("neither PySide6 nor PyQt6 is installed")
         with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
             cls.qt = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        from PyQt6.QtWidgets import QWidget
+        from qt_binding.QtWidgets import QWidget
         self.temporary = tempfile.TemporaryDirectory(prefix="bifrost-profile-")
         self.window = QWidget()
         self.window.state = Path(self.temporary.name)
@@ -859,7 +859,7 @@ class LauncherProfileTests(unittest.TestCase):
 
     def test_settings_dialog_has_no_theme_icons_and_clips_no_text(self):
         # On a themed desktop Save and Cancel showed clip-art, and the wrapped Runtime line was cut in half.
-        from PyQt6.QtWidgets import QLabel, QPushButton
+        from qt_binding.QtWidgets import QLabel, QPushButton
         dialog = self.edit({})
         dialog.show()
         self.assertEqual([b.text() for b in dialog.findChildren(QPushButton) if not b.icon().isNull()], [])
@@ -1003,17 +1003,17 @@ class LauncherLibraryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6 import QtTest  # noqa: F401
+            from qt_binding.QtWidgets import QApplication
+            from qt_binding import QtTest  # noqa: F401
         except ImportError:
-            raise unittest.SkipTest("PyQt6 is not installed")
+            raise unittest.SkipTest("neither PySide6 nor PyQt6 is installed")
         with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
             cls.qt = QApplication.instance() or QApplication([])
-        from PyQt6.QtGui import QFont
+        from qt_binding.QtGui import QFont
         cls.font = QFont(cls.qt.font())      # the gamepad layout scales the application's font: put it back after each test
 
     def setUp(self):
-        from PyQt6.QtCore import QSettings
+        from qt_binding.QtCore import QSettings
         import android_launcher
         self.launcher = android_launcher
         self.temporary = tempfile.TemporaryDirectory(prefix="bifrost-library-")
@@ -1241,13 +1241,13 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(self.launcher.describe_session(quiet)["outcome"], "Exited normally")
         opened = []
         self.window.open_drawer = opened.append
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
         QTest.mouseClick(card.line, Qt.MouseButton.LeftButton)
         self.assertEqual(opened, [failed["package"]])
 
     def test_adaptive_icon_layers_compose_as_android_shows_them(self):
-        from PyQt6.QtGui import QColor, QImage
+        from qt_binding.QtGui import QColor, QImage
         layer = QImage(108, 108, QImage.Format.Format_ARGB32); layer.fill(QColor(0, 0, 0, 0))
         for x in range(18, 90):       # the inner 72 of 108: red, with a marker outside it that must not show
             for y in range(18, 90): layer.setPixelColor(x, y, QColor("#ff0000"))
@@ -1270,7 +1270,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertFalse(self.window.cards[broken["package"]].icon.pixmap().isNull())
 
     def test_the_library_speaks_of_apps_not_games(self):
-        from PyQt6.QtWidgets import QLabel, QLineEdit
+        from qt_binding.QtWidgets import QLabel, QLineEdit
         self.fill(2)
         texts = [label.text() for label in self.window.findChildren(QLabel)] + [self.window.search.placeholderText()]
         self.assertIn("App library", texts); self.assertIn("Search apps", texts); self.assertIn("2 apps", texts)
@@ -1282,7 +1282,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_google_dialog_says_experimental_and_clips_no_text(self):
         # "Sign in with Google…" lost its first letter, and the wrapped hint ran into the empty account list.
-        from PyQt6.QtWidgets import QDialog, QLabel, QPushButton
+        from qt_binding.QtWidgets import QDialog, QLabel, QPushButton
         import unittest.mock
         shown = []
         original = QDialog.exec
@@ -1412,8 +1412,8 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_a_sheet_follows_the_window_and_a_click_outside_it_closes_it(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import QPoint, Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import QPoint, Qt
+        from qt_binding.QtTest import QTest
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN); self.press(window, pads.NORTH)
         window.resize(900, 600); self.settle()
@@ -1422,8 +1422,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIsNone(window.sheet)
 
     def test_the_menu_key_opens_a_sheet_but_a_mouse_context_menu_stays_a_menu_on_the_desktop_layout(self):
-        from PyQt6.QtCore import QPoint, Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import QPoint, Qt
+        from qt_binding.QtTest import QTest
         window = self.pad_window(layout="desktop")
         card = window.cards[window.order[0]]
         card.setFocus(); self.settle()
@@ -1437,7 +1437,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_a_confirmation_in_the_gamepad_layout_is_a_sheet_and_answers_like_a_message_box(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import QTimer
+        from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         app = window.apps[0]
         seen = []
@@ -1463,7 +1463,7 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_uninstalling_from_the_gamepad_settings_page_asks_above_it_and_then_does_it(self):
         """Uninstall used to open a message box window the pad could not reach, and the page froze behind it."""
         import android_gamepad as pads
-        from PyQt6.QtCore import QTimer
+        from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         window.apps[0]["launcher"] = "native_activity"
         app = window.apps[0]
@@ -1491,7 +1491,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_cancelling_the_uninstall_leaves_the_gamepad_settings_page_open_and_usable(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import QTimer
+        from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         dialog = self.settings_dialog(window)
         for _ in range(len(dialog.pad_rows)):
@@ -1601,7 +1601,7 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_focus_leaves_a_table_by_the_public_focus_chain(self):
         """focusNextChild is protected, so it cannot be called on a window Qt created; the chain is walked instead."""
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QDialog, QPushButton, QTableWidget, QVBoxLayout
+        from qt_binding.QtWidgets import QDialog, QPushButton, QTableWidget, QVBoxLayout
         dialog = QDialog(); layout = QVBoxLayout(dialog)
         before, table, after = QPushButton("before"), QTableWidget(2, 1), QPushButton("after")
         for widget in (before, table, after): layout.addWidget(widget)
@@ -1646,7 +1646,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_pad_edits_the_desktop_settings_dialog_a_check_box_a_combo_box_and_the_tabs(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QTabWidget
+        from qt_binding.QtWidgets import QTabWidget
         window = self.pad_window(layout="desktop")
         dialog = self.settings_dialog(window)
         tabs = dialog.findChild(QTabWidget)
@@ -1669,7 +1669,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_pad_leaves_the_property_table_at_either_end_and_the_focus_is_drawn(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QFrame, QTabWidget
+        from qt_binding.QtWidgets import QFrame, QTabWidget
         window = self.pad_window(layout="desktop")
         window.apps[0]["launcher"] = "managed_activity"
         dialog = self.settings_dialog(window, **{"property.a.b": "1", "property.c.d": "2"})
@@ -1690,7 +1690,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_pad_saves_and_cancels_the_desktop_settings_dialog(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QDialog
+        from qt_binding.QtWidgets import QDialog
         window = self.pad_window(layout="desktop")
         dialog = self.settings_dialog(window)
         for _ in range(30):                                         # walk the focus order to Save
@@ -1710,8 +1710,8 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_gamepad_settings_page_changes_each_value_with_the_dpad(self):
         import android_gamepad as pads
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtWidgets import QDialog
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtWidgets import QDialog
         window = self.pad_window(layout="big")
         window.apps[0]["launcher"] = "managed_activity"
         dialog = self.settings_dialog(window)
@@ -1765,7 +1765,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_the_gamepad_settings_page_ends_in_actions_and_names_the_buttons(self):
         import android_gamepad as pads
-        from PyQt6.QtWidgets import QFrame, QLabel
+        from qt_binding.QtWidgets import QFrame, QLabel
         window = self.pad_window(layout="big")
         window.apps[0]["launcher"] = "native_activity"
         dialog = self.settings_dialog(window)
@@ -1820,8 +1820,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIn(("B", "Close"), shown())
 
     def test_keyboard_and_double_click_play_but_not_a_disabled_game(self):
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtTest import QTest
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
         self.fill(8)
         self.window.activateWindow(); self.settle()
         played = []
@@ -1901,7 +1901,7 @@ class LauncherLibraryTests(unittest.TestCase):
     def answer_box(self, button):
         """Click `button` of the next message box the library asks; yields the boxes asked, to check what they said."""
         import contextlib
-        from PyQt6.QtWidgets import QMessageBox
+        from qt_binding.QtWidgets import QMessageBox
         @contextlib.contextmanager
         def answering():
             shown = []
@@ -2025,7 +2025,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(lines, [line.strip() for line in output.splitlines() if line.strip()])
 
     def test_dropped_files_are_filtered_to_packages(self):
-        from PyQt6.QtCore import QMimeData, QUrl
+        from qt_binding.QtCore import QMimeData, QUrl
         good = self.root / "game.apk"; good.write_bytes(b"x")
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(good)), QUrl.fromLocalFile(str(self.root / "a.txt")), QUrl("https://example.org/x.apk")])
@@ -2037,7 +2037,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(self.window.drop_hint.geometry().y(), pages.y())
 
     def test_padded_icons_are_cropped_to_fill_the_tile(self):
-        from PyQt6.QtGui import QColor, QImage
+        from qt_binding.QtGui import QColor, QImage
         padded, flat = self.root / "padded.png", self.root / "flat.png"
         image = QImage(192, 192, QImage.Format.Format_ARGB32); image.fill(QColor(0, 0, 0, 0))
         for y in range(20, 172):
@@ -2067,7 +2067,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIn("zzz", self.window.empty_hint.text())
 
     def test_stylesheet_and_glyphs_follow_the_palette(self):
-        from PyQt6.QtGui import QColor, QPalette
+        from qt_binding.QtGui import QColor, QPalette
         old = self.qt.palette()
         try:
             for window_color, accent in (("#1b1e20", "#2f8fd6"), ("#eff0f1", "#c0392b")):
@@ -2317,9 +2317,9 @@ class DesktopEntryTests(unittest.TestCase):
 
     def test_an_adaptive_icon_is_composed_once_and_reused(self):
         try:
-            from PyQt6.QtGui import QImage
+            from qt_binding.QtGui import QImage
         except ImportError:
-            self.skipTest("needs PyQt6")
+            self.skipTest("needs PySide6 or PyQt6")
         app_dir = self.state / "org.example.game"; app_dir.mkdir()
         foreground = app_dir / "icon-foreground.png"
         image = QImage(108, 108, QImage.Format.Format_ARGB32); image.fill(0xffff0000); image.save(str(foreground))
@@ -2338,9 +2338,9 @@ class DesktopEntryTests(unittest.TestCase):
 
     def test_a_webp_or_jpeg_icon_becomes_a_png_beside_the_app(self):
         try:
-            from PyQt6.QtGui import QImage
+            from qt_binding.QtGui import QImage
         except ImportError:
-            self.skipTest("needs PyQt6")
+            self.skipTest("needs PySide6 or PyQt6")
         app_dir = self.state / "org.example.game"; app_dir.mkdir()
         image = QImage(48, 48, QImage.Format.Format_RGB32); image.fill(0xff3366cc)
         for suffix, kind in ((".jpg", "JPG"), (".webp", "WEBP")):

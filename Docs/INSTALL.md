@@ -120,7 +120,8 @@ This was checked in a Fedora 44 chroot on one machine, without Distrobox, a disp
   `Tools/sdl3` and installs it beside the emulator.
 - If Bifrost is already installed elsewhere, such as `/usr/local`, `make bootstrap` makes a second copy of about 1.1 GB, which
   takes over if `~/.local/bin` comes first on your `PATH`.
-- `asgard launcher` needs PyQt6, which `make deps` and `make bootstrap` install; `bifrost-emu app.apk` works without it.
+- `asgard launcher` needs PyQt6 or PySide6. `make deps` and `make bootstrap` install PyQt6; `bifrost-emu app.apk` works
+  without either.
 - `make bootstrap` is new and not yet confirmed end to end, and `make deps` has only been shown to work on some distributions: see
   the [support matrix](SUPPORT.md).
 

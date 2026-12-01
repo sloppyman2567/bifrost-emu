@@ -183,11 +183,12 @@ def tile_color(label):
 
 def opaque_bounds(image):
     """(x, y, width, height) of an icon's visible pixels, or None without an alpha channel or pixels."""
-    from PyQt6.QtGui import QImage
+    from qt_binding import image_bytes
+    from qt_binding.QtGui import QImage
     if not image.hasAlphaChannel(): return None
     alpha = image.convertToFormat(QImage.Format.Format_Alpha8)
     width, height, stride = alpha.width(), alpha.height(), alpha.bytesPerLine()
-    data = bytes(alpha.constBits().asarray(stride * height))
+    data = image_bytes(alpha, stride * height)
     table = bytes(0 if value <= 16 else 255 for value in range(256))
     top = bottom = None; left, right = width, 0
     for y in range(height):
@@ -270,7 +271,7 @@ def locale_clock():
     """(12-hour?, AM text, PM text) for the user's time locale. Qt's own locale data comes first: nl_langinfo needs the
     locale generated on glibc, and musl reports 24-hour for every locale."""
     try:
-        from PyQt6.QtCore import QLocale
+        from qt_binding.QtCore import QLocale
         system = QLocale.system()
         # Quoted text is literal: "H:mm 'Uhr'" is not a day period.
         pattern = re.sub(r"'[^']*'", "", system.timeFormat(QLocale.FormatType.ShortFormat))
@@ -453,8 +454,8 @@ _PAD_ROW = []
 def pad_row_class():
     """The large row of the gamepad pages and sheets (made once; Qt is imported only when it is first needed)."""
     if _PAD_ROW: return _PAD_ROW[0]
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel
+    from qt_binding.QtCore import Qt
+    from qt_binding.QtWidgets import QFrame, QHBoxLayout, QLabel
 
     class PadRow(QFrame):
         """One row: its name and value. Left and Right change the value, A (Return or Space) toggles or steps on, Up and
@@ -491,9 +492,9 @@ def pad_row_class():
 
 def settings_dialog(window, app, settings):
     """Edit one persistent app profile; changes are staged until Save."""
-    from PyQt6.QtCore import Qt, QTimer, QUrl
-    from PyQt6.QtGui import QDesktopServices, QIcon, QPalette
-    from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
+    from qt_binding.QtCore import Qt, QTimer, QUrl
+    from qt_binding.QtGui import QDesktopServices, QIcon, QPalette
+    from qt_binding.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                  QFormLayout, QHeaderView, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                  QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
     import android_settings
@@ -838,14 +839,14 @@ def build(state, application, settings=None, pads=None):
 
     `pads` is the gamepad backend (see android_gamepad): None opens SDL3's, False leaves gamepads out."""
     try:
-        from PyQt6.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
-        from PyQt6.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath,
+        from qt_binding.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
+        from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath,
                                  QPalette, QPixmap)
-        from PyQt6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+        from qt_binding.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                      QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                      QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
     except ImportError as error:
-        raise ValueError("The desktop launcher requires PyQt6; the CLI works without it") from error
+        raise ValueError("The desktop launcher requires PySide6 or PyQt6; the CLI works without it") from error
     application.setApplicationName("Asgard")
     icon_size, spacing = 88, GAP
     base_font = QFont(application.font())
@@ -2248,11 +2249,11 @@ def show(state, fullscreen=False):
     import fcntl
     state = Path(state).resolve()
     try:
-        from PyQt6.QtCore import QTimer
-        from PyQt6.QtNetwork import QLocalServer
-        from PyQt6.QtWidgets import QApplication
+        from qt_binding.QtCore import QTimer
+        from qt_binding.QtNetwork import QLocalServer
+        from qt_binding.QtWidgets import QApplication
     except ImportError as error:
-        raise ValueError("The desktop launcher requires PyQt6; the CLI works without it") from error
+        raise ValueError("The desktop launcher requires PySide6 or PyQt6; the CLI works without it") from error
     application = QApplication.instance() or QApplication([sys.argv[0]])
     # Ctrl-C ends the event loop. Left alone, KeyboardInterrupt is raised inside whichever timer slot runs, and PyQt aborts the
     # process (SIGABRT) on an exception in a slot. The timers keep Python running, so the handler runs promptly; it asks the

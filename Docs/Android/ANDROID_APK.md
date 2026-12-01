@@ -63,7 +63,7 @@ safe: each step keeps what it already verified, and the install copies only what
   nothing and owns no build files), then installs. `Scripts/Setup/install-asgard.py --no-build` skips the building and stops
   at what is missing.
 - It does not build `bifrost-emu` (`make`, then `sudo make install`) and does not install host packages (`make deps`,
-  which also installs PyQt6, needed only by `asgard launcher`).
+  which also installs PyQt6; `asgard launcher` needs PyQt6 or PySide6, nothing else does).
 - `make bootstrap` runs `make deps`, builds and installs the emulator, then runs this target, under `~/.local` unless you give a
   `PREFIX`. It has not yet been confirmed end to end.
 
@@ -417,7 +417,7 @@ the file's structure and page links.
 
 ## Desktop library
 
-`python3 Scripts/Android/asgard.py launcher` opens the optional PyQt6 app
+`python3 Scripts/Android/asgard.py launcher` opens the optional Qt app
 library using the same install and session supervisor as the CLI. An app it starts shows up in a system monitor as
 that app (with the name and icon of its menu entry), not under the library window.
 
@@ -545,7 +545,7 @@ An installed app can have a launcher in the desktop's own menu, off until you tu
 category, and without one KDE files an entry under "Lost & Found"). Its `Exec` line runs `--state-root STATE start PACKAGE` through the
 Asgard that wrote it; the state root is always named, because an entry launched from the menu must open the apps it was made for.
 An app's own PNG is used as it is; a JPEG or WebP bitmap, or an adaptive icon, is saved as `desktop-icon.png` beside the app
-(composed the way the library does, 256 px, and only when PyQt6 is present; without it the entry has no icon). Apps with no icon, or
+(composed the way the library does, 256 px, and only when PySide6 or PyQt6 is present; without it the entry has no icon). Apps with no icon, or
 whose layer files are missing, get the desktop's generic one. The entry is written after an install, removed after an uninstall, and
 refreshed by `refresh-icons`, for the apps that are turned on. `asgard desktop` makes the entries match the settings and `asgard desktop --remove` removes
 them. Entries are made only for the default state root, so a test's or a scratch state root never reaches the menu, and
@@ -904,7 +904,7 @@ A managed app's MAIN/HOME Intent, or supported `am start` HOME command, opens
 Asgard for its state directory and backgrounds the Activity task. Select
 **Return to app** to resume that instance; the CLI equivalent is
 `asgard resume PACKAGE`. The pinned Android shell and native `am` client are
-provisioned with managed roots. This requires PyQt6 for Asgard and a window
+provisioned with managed roots. This requires PySide6 or PyQt6 for Asgard and a window
 backend supporting task visibility; it does not keep alive an app that exits
 after HOME. See the runtime guide for supported command options and the
 remaining Java `Runtime.exec`/vfork limitation.
