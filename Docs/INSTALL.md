@@ -73,8 +73,8 @@ Your apps and their data stay in `~/.local/share/bifrost` until you delete that 
 ### The installer AppImage
 
 One file that installs the emulator and Asgard under `~/.local`, with nothing to build and no administrator password. It
-brings its own Python, Qt, Java and SDL3, so it only needs a 64-bit PC with glibc 2.39 or newer (Ubuntu 24.04, Debian 13,
-Fedora 40 or later) and working OpenGL drivers. It isn't published yet: build it with `Tools/AppImage/build-appimage.sh`
+brings its own Python, Qt, Java and SDL3, so it only needs a 64-bit PC with glibc 2.38 or newer (Fedora 39, Ubuntu 24.04,
+Debian 13 or later) and working OpenGL drivers. It isn't published yet: build it with `Tools/AppImage/build-appimage.sh`
 (see [Building](BUILDING.md#the-installer-appimage)).
 
 ```bash

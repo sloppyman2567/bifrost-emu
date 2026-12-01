@@ -27,6 +27,8 @@ have.
   distribution has no SDL3 package it installs what building SDL3 needs.
 - There is an installer AppImage: one file that carries its own Python, Qt, Java and SDL3, so it needs no administrator
   password and nothing to build. Build it with `Tools/AppImage/build-appimage.sh`.
+- The AppImage runs on glibc 2.38 too, so Fedora 39 works. Its build stops if anything it carries would need a newer
+  glibc or C++ library, or if the emulator came out without SDL3.
 - The installer window says what it is doing. Each step gets a line in plain words, the download fills the bar, and a clock
   shows how long it has been running. The steps also print as they go, so unpacking the image and copying Asgard no longer
   look like a hang.
