@@ -1905,6 +1905,7 @@ public final class ManagedLauncher {
                             activities.closeAll();
                             closeActivity(root);
                             jobs.close();
+                            stall.stop();
                             // The result belongs to the Activity lifetime, not the
                             // service VM's. microG may keep services bound after
                             // its last Activity finishes.

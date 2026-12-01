@@ -3223,6 +3223,25 @@ class SettingsIdentityTests(unittest.TestCase):
             self.assertEqual({path.name for path in images.iterdir() if not path.name.startswith(".")}, {other_key})
             self.assertEqual((app / "managed/rootfs" / props).read_text().count("ro.kernel.qemu=0"), 1)
 
+    def test_a_framework_without_host_codecs_keeps_its_runtime_whatever_mask_is_requested(self):
+        # A fresh broker answers with the host's probe (15), a running one with the mask in effect (0).
+        import json
+        import android_managed as managed
+        with tempfile.TemporaryDirectory(prefix="bifrost-no-codecs-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            (framework / "vendor/etc/media_codecs.xml").unlink()
+            managed_runtime_patches(patches)
+            prepare = lambda mask: managed.prepare_root(app, metadata, code, None, framework, work / "art",
+                                                        adapters, dex, mask)[0]
+            root = prepare(15)
+            built = root.stat().st_ino, json.loads((app / "managed/runtime.json").read_text())["image"]
+            for mask in (0, 15):
+                self.assertEqual(prepare(mask), root)
+                self.assertEqual((root.stat().st_ino, json.loads((app / "managed/runtime.json").read_text())["image"]),
+                                 built, f"mask {mask} rebuilt the runtime")
+            self.assertIn("ro.boot.qemu.hwcodec.avcdec=0", (root / "debug_ramdisk/adb_debug.prop").read_text())
+
     def test_concurrent_first_launches_share_a_persistent_user_key(self):
         from android_managed import settings_user_key, install_settings_key
         with tempfile.TemporaryDirectory(prefix="bifrost-settings-") as temporary:

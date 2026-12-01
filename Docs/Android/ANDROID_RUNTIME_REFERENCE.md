@@ -986,7 +986,9 @@ emulated CPU instead of the host: video stays available, and is slower.
   not service or Surface readiness. The routing mask (VP8=1, VP9=2, AVC=4,
   HEVC=8) enables only probed codecs in `media_codecs.xml`. A root without
   that catalog (the LineageOS image) gets no host decoders whatever the mask
-  says, and `ro.boot.qemu.hwcodec.*` are all 0 (`configure_media`).
+  says, and `ro.boot.qemu.hwcodec.*` are all 0 (`configure_media`). An app's
+  runtime is keyed by the mask in effect (`media_mask_in_effect`), so a fresh
+  broker answering with the probe and a running one answering 0 share one runtime.
   `BIFROST_MEDIA_BACKEND=auto|cpu|gpu` selects the decoder (`gpu` forbids a
   CPU fallback). `BIFROST_MEDIA_TRACE=1` logs transport inputs and images.
   Build with `USE_MEDIA=1` (default; needs FFmpeg's libavcodec/libavutil/
@@ -1954,8 +1956,10 @@ the same manifest-backed component lookup.
 
 Finishing the Activity performs Context connection cleanup and keeps the main
 Looper alive until its remaining started Services stop and finish destruction.
-Closing the host window explicitly shuts down Services and waits for their
-destruction callbacks before process exit. Application `onCreate` can start
+Closing the host window explicitly shuts down Services and waits up to 10 s for
+their destruction callbacks before process exit. A service whose stop has not
+completed by then gets a `SERVICE_SHUTDOWN_TIMEOUT <component> process=...` line
+and the process exits anyway. Application `onCreate` can start
 Services because the runtime is attached before that callback.
 
 `FrameworkProcessRuntime` bootstraps children through an authenticated host
@@ -3318,7 +3322,8 @@ process (the one dump taken during a pinned stretch was cut off by the session
 timeout). `FrameworkStallWatch` is a daemon thread that sees whether the launcher's
 UI loop has beaten in the last 250 ms steps; after 1.5 s of silence it prints
 `APP_MAIN_STALL <ms>ms at <top 14 Java frames>` once a second, then
-`APP_MAIN_STALL_END`, at most 60 reports per session. Reading one thread's stack
+`APP_MAIN_STALL_END`, at most 60 reports per session. It stops when the window
+closes, since the loop no longer beats while the process waits for its services. Reading one thread's stack
 does not suspend the others, so it can stay on. Read a stall after the fact with
 `grep APP_MAIN_STALL` in the session log. It shows Java frames only: a stall in
 native code ends in the JNI method that called it. A stall that lasts 4 s also prints, once, an

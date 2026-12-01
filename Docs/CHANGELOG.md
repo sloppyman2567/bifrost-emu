@@ -140,6 +140,11 @@ Fixed:
   could keep hundreds of megabytes, sometimes gigabytes, resident for a few thousand used chunks. In the two games measured,
   peak memory fell by 2.5 to 4.5 GB. If you changed the system to `madvise` as a workaround, you can set it back. On a host
   that runs `always`, this is worth taking even if you only play one game.
+- Closing an Android game's window could leave the game running in the background, with no window, until you killed it.
+  This happened when one of its services never finished stopping. A closed game now waits at most 10 seconds for its
+  services, then exits.
+- With the LineageOS image, the first launch after Asgard started and the launch after it each rebuilt the game's
+  runtime files, adding 2 to 5 seconds before the window opened. Launches now reuse them.
 
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 

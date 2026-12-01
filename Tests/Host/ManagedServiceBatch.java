@@ -181,12 +181,34 @@ public final class ManagedServiceBatch {
 
     // After the window closes the launcher shuts the service runtime down and waits for its services to end. An SDK
     // thread that starts or binds a service then (Play services did, in Geometry Dash) gets a failed call, never an
-    // exception: one on a background thread ends the process as a crash. Runs last: nothing starts afterwards.
+    // exception: one on a background thread ends the process as a crash. A service whose stop never completes ends the
+    // wait after the grace period instead of keeping the process alive. Runs last: nothing starts afterwards.
     private static void servicesAfterShutdown(Context context) throws Exception {
         FrameworkServiceRuntime runtime = (FrameworkServiceRuntime) launcherField("serviceRuntime");
         CountDownLatch idle = new CountDownLatch(1);
         runtime.shutdown(idle::countDown);
-        check(idle.await(10, TimeUnit.SECONDS), "service runtime did not become idle after shutdown");
+        // Well inside the 10 s grace: stopping real services must not depend on the timeout.
+        check(idle.await(5, TimeUnit.SECONDS), "service runtime did not become idle after shutdown");
+        Class<?> recordType = Class.forName("FrameworkServiceRuntime$Record");
+        java.lang.reflect.Constructor<?> create = recordType.getDeclaredConstructor(ServiceInfo.class);
+        create.setAccessible(true);
+        ServiceInfo info = new ServiceInfo();
+        info.packageName = NAME; info.name = "StuckService"; info.applicationInfo = context.getApplicationInfo();
+        Object stuck = create.newInstance(info);
+        for (String flag : new String[] {"created", "stopping"}) {
+            java.lang.reflect.Field field = recordType.getDeclaredField(flag);
+            field.setAccessible(true); field.setBoolean(stuck, true);
+        }
+        java.lang.reflect.Field token = recordType.getDeclaredField("token"), tokens = FrameworkServiceRuntime.class.getDeclaredField("tokens");
+        token.setAccessible(true); tokens.setAccessible(true);
+        @SuppressWarnings("unchecked") java.util.Map<IBinder, Object> records = (java.util.Map<IBinder, Object>) tokens.get(runtime);
+        synchronized (runtime) { records.put((IBinder) token.get(stuck), stuck); }
+        CountDownLatch timedOut = new CountDownLatch(1);
+        long start = android.os.SystemClock.uptimeMillis();
+        runtime.shutdown(timedOut::countDown, 300);
+        check(timedOut.await(5, TimeUnit.SECONDS), "a stop that never completes kept the shut-down runtime waiting");
+        check(android.os.SystemClock.uptimeMillis() - start >= 250, "shutdown ended before its grace period");
+        synchronized (runtime) { records.remove((IBinder) token.get(stuck)); }
         Intent service = new Intent().setComponent(new ComponentName(NAME, ProbeService.class.getName()));
         check(!context.bindService(service, new android.content.ServiceConnection() {
             public void onServiceConnected(ComponentName name, IBinder binder) { }

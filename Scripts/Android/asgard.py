@@ -79,12 +79,19 @@ def decoder_mask(emu, broker=None):
     return sum(1 << index for index, codec in enumerate(report['codecs']) if codec[key])
 
 
+def media_mask_in_effect(root, mask):
+    """The host decoders `configure_media` can select in `root`. A framework without the host codec catalog
+    (android_codecs writes it only with a host bridge; the LineageOS image has none and decodes with its own software
+    store) has no host component to select, so every host decoder is off whatever was requested."""
+    return mask if (root / 'vendor/etc/media_codecs.xml').is_file() else 0
+
+
 def configure_media(root, mask):
-    """Select verified components before the managed runtime is inventoried. A framework without the host codec
-    catalog (android_codecs writes it only with a host bridge; the LineageOS image has none and decodes with its own
-    software store) has no host component to select, so every host decoder is off. Returns the mask in effect."""
+    """Select verified components before the managed runtime is inventoried. Returns the mask in effect
+    (`media_mask_in_effect`)."""
     names = ('vp8', 'vp9', 'h264', 'hevc')
     config = root / 'vendor/etc/media_codecs.xml'
+    mask = media_mask_in_effect(root, mask)
     if config.is_file():
         tree = ET.parse(config)
         for codec in tree.iter('MediaCodec'):
@@ -95,8 +102,6 @@ def configure_media(root, mask):
             codec.set('enabled', 'true' if mask & (1 << matches[0]) else 'false')
         ET.indent(tree)
         tree.write(config, encoding='utf-8', xml_declaration=True)
-    else:
-        mask = 0
     properties = root / 'debug_ramdisk/adb_debug.prop'
     properties.parent.mkdir(parents=True, exist_ok=True)
     # This file is generated runtime configuration, never app-persistent data.
