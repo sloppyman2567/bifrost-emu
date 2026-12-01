@@ -3,6 +3,7 @@
 `fetch` keeps a partial download in `<name>.part` beside its destination, so Ctrl-C, a lost connection or a
 crashed run never throws away what arrived: the next run asks the server for the rest (HTTP Range), or starts
 again when the server cannot resume. The finished file is checked before it replaces the destination.
+`fetch_ranges` does the same for a file of known size on several mirrors, in parallel byte ranges.
 
 On a terminal one line updates in place:
 
@@ -17,6 +18,7 @@ import http.client
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -269,6 +271,120 @@ def fetch(url, destination, label, limit, check=None, opener=None, timeout=60, s
                     raise
                 restarted, reused = True, False
                 stream.write(f"{label}: the resumed download failed its check; downloading it again\n")
+                continue
+        part.replace(destination)
+        return destination
+
+
+def _fetch_range(urls, first, path, start, end, size, opener, timeout, progress, lock, stop, pause):
+    """Fill `path` with bytes [start, end) of the file, resuming from its current size, trying `urls` in turn from
+    `urls[first]`. Gives up after RETRIES attempts in a row on every mirror that bring no new bytes."""
+    attempts, mirror = 0, first
+    while _size(path) < end - start:
+        if stop.is_set():
+            return
+        if attempts >= RETRIES * len(urls):
+            raise ConnectionError(f"no mirror sent bytes {start}-{end - 1}")
+        url, offset = urls[mirror % len(urls)], start + _size(path)
+        before = offset
+        try:
+            request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-{end - 1}"})
+            with opener(request, timeout=timeout) as response:
+                position = _content_range(response.headers.get("Content-Range"))
+                if getattr(response, "status", 200) != 206 or not position or position[0] != offset \
+                        or position[1] not in (None, size):
+                    raise ConnectionError(f"{url} did not send the requested range")
+                with open(path, "ab") as output:
+                    while offset < end and not stop.is_set():
+                        block = response.read(min(1 << 20, end - offset))
+                        if not block:
+                            break
+                        output.write(block)
+                        offset += len(block)
+                        with lock:
+                            progress.advance(len(block))
+        except (OSError, http.client.HTTPException):
+            pass
+        if offset > before:
+            attempts = 0
+        else:
+            attempts, mirror = attempts + 1, mirror + 1
+            time.sleep(pause)
+
+
+def fetch_ranges(urls, destination, label, size, check=None, fallback=None, opener=None, timeout=60, stream=None,
+                 clock=time.monotonic, pause=1.0, segments=8):
+    """Download a file of known `size` from mirrors in `segments` parallel byte ranges, then check it and replace
+    `destination` as `fetch` does.
+
+    `urls` are mirrors of one file; range n starts on `urls[n % len(urls)]` and moves to the next mirror when one
+    fails. Each range is kept in `<destination>.part.<n>`, so Ctrl-C or a failure loses nothing and the next run
+    resumes every range. A server that throttles one long connection still fills several at once. When some range
+    cannot be completed from any mirror, `fallback` (one URL, if given) is downloaded with `fetch` instead. A file
+    that fails `check` is removed with its ranges and downloaded once more from the start. Returns `destination`."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    opener = opener or urllib.request.urlopen
+    stream = stream if stream is not None else sys.stderr
+    step = -(-size // segments)
+    spans = [(start, min(size, start + step)) for start in range(0, size, step)]
+    parts = [destination.with_name(f"{destination.name}.part.{index}") for index in range(len(spans))]
+    part = destination.with_name(destination.name + ".part")
+    restarted = False
+    while True:
+        for path, (start, end) in zip(parts, spans):
+            if _size(path) > end - start:
+                path.unlink()
+        kept = sum(_size(path) for path in parts)
+        progress, lock, stop, errors = Progress(label, size, stream=stream, clock=clock, resumed=kept), \
+            threading.Lock(), threading.Event(), []
+        if kept:
+            stream.write(f"{label}: resuming at {format_size(kept)}\n")
+
+        def run(index):
+            try:
+                _fetch_range(urls, index, parts[index], *spans[index], size, opener, timeout, progress, lock, stop,
+                             pause)
+            except Exception as error:
+                errors.append(error)
+        threads = [threading.Thread(target=run, args=(index,), daemon=True) for index in range(len(spans))]
+        for thread in threads:
+            thread.start()
+        try:
+            for thread in threads:
+                while thread.is_alive():
+                    thread.join(0.2)
+        except KeyboardInterrupt:
+            stop.set()
+            progress.clear()
+            stream.write(f"\n{label}: interrupted with {format_size(sum(_size(path) for path in parts))} kept in "
+                         f"{parts[0].parent}; run the same command again to resume\n")
+            stream.flush()
+            raise SystemExit(130) from None
+        if errors:
+            progress.clear()
+            if fallback is None:
+                raise errors[0]
+            stream.write(f"{label}: the mirrors failed ({errors[0]}); downloading from {fallback}\n")
+            return fetch(fallback, destination, label, size, check=check, opener=opener, timeout=timeout,
+                         stream=stream, clock=clock, pause=pause)
+        progress.finish()
+        with open(part, "wb") as output:
+            for path in parts:
+                with open(path, "rb") as source:
+                    while block := source.read(1 << 20):
+                        output.write(block)
+        for path in parts:
+            path.unlink()
+        if check:
+            try:
+                check(part)
+            except Exception:
+                part.unlink(missing_ok=True)
+                if restarted:
+                    raise
+                restarted = True
+                stream.write(f"{label}: the download failed its check; downloading it again\n")
                 continue
         part.replace(destination)
         return destination

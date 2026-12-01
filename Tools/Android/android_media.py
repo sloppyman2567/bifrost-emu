@@ -1,8 +1,8 @@
 """Provision real ARM64 Media NDK libraries from a checksum-pinned LineageOS image.
 
-The base image is LineageOS 22.2 (Android 15) for arm64, which is Apache-2.0
-and redistributable. Google's Android SDK system images are not: their license
-forbids redistribution and limits use to SDK testing, so they are never read.
+The base image is a vanilla LineageOS 22.2 (Android 15) arm64 GSI, built without Google apps by AndyYan
+(lineage_build_unified) and published on SourceForge. LineageOS is Apache-2.0. Google's Android SDK system
+images and images that bundle Google apps are not used: their licenses forbid redistribution.
 
 The SDK/NDK link stubs are never installed. Platform dependencies live in their
 own linker namespace; only libmediandk.so is exposed to the app namespace.
@@ -12,9 +12,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import gzip
 import shutil
 import subprocess
-import tarfile
 import tempfile
 import zipfile
 
@@ -22,16 +22,20 @@ import file_digests
 import download_progress
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = "lineage-22.2-20261017-UNOFFICIAL-arm64-gsi"
-URL = f"https://github.com/ods-releases/arm64/releases/download/{SOURCE}/{SOURCE}.img.tar.gz"
-IMAGE_SIZE = 1525788923
-IMAGE_SHA256 = "105da484cd8c7d8d486b279158f9ffa7463de724312e7912ca1242c8a92ec860"
+SOURCE = "lineage-22.2-20250621-UNOFFICIAL-gsi_arm64_vN"
+# SourceForge's own link picks a mirror; one connection there is often throttled to a few hundred KiB/s, so the
+# image comes in parallel ranges from these mirrors first (download_progress.fetch_ranges), and from URL if they fail.
+URL = f"https://sourceforge.net/projects/andyyan-gsi/files/lineage-22-light/{SOURCE}.img.gz/download"
+MIRRORS = tuple(f"https://{mirror}.dl.sourceforge.net/project/andyyan-gsi/lineage-22-light/{SOURCE}.img.gz"
+                for mirror in ("gigenet", "netix", "cytranet"))
+IMAGE_SIZE = 1086466161
+IMAGE_SHA256 = "f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855"
 MAX_SYSTEM_IMAGE = 8 << 30
 # The archive carries no NOTICE of its own; this is the provenance every bundle keeps.
 NOTICE = (f"{SOURCE}\n{URL}\nsha256 {IMAGE_SHA256}\n\n"
-          "LineageOS is distributed under the Apache License, Version 2.0; every file keeps its own copyright "
-          "and license notice.\n".encode())
-FILES_SHA256 = "dc9e4f8271f549a0cebf5ed04916244e90a880df03574f8907d8681951ecd5f5"
+          "A vanilla (no Google apps) LineageOS GSI built by AndyYan. LineageOS is distributed under the Apache "
+          "License, Version 2.0; every file keeps its own copyright and license notice.\n".encode())
+FILES_SHA256 = "bd6e1e60d27afd9348f2b18e59432704b27b3abac1e134dff900bd637f384aed"
 BIONIC = {"libc.so", "libm.so", "libdl.so", "libdl_android.so"}
 LIBRARY = re.compile(r"[A-Za-z0-9_.+@-]+\.so\Z")
 BIONIC_LINKS = {f"system/lib64/{name}":
@@ -171,11 +175,12 @@ def image_archive(archive):
     if archive is None:
         cache = ROOT / "build/android-media-source"
         cache.mkdir(parents=True, exist_ok=True)
-        archive = cache / f"{SOURCE}.img.tar.gz"
+        archive = cache / f"{SOURCE}.img.gz"
         if not archive.exists():
-            # An interrupted download stays in .img.tar.gz.part and is resumed by the next run.
-            download_progress.fetch(URL, archive, "LineageOS 22.2 system image", IMAGE_SIZE,
-                                    check=download_progress.sha256_check(IMAGE_SHA256, "Android image"))
+            # An interrupted download keeps its ranges in .img.gz.part.N and is resumed by the next run.
+            download_progress.fetch_ranges(MIRRORS, archive, "LineageOS 22.2 system image", IMAGE_SIZE,
+                                           check=download_progress.sha256_check(IMAGE_SHA256, "Android image"),
+                                           fallback=URL)
     if archive.stat().st_size != IMAGE_SIZE or digest(archive) != IMAGE_SHA256:
         raise ValueError("Pinned LineageOS image SHA-256 mismatch")
     return archive
@@ -184,20 +189,18 @@ def image_archive(archive):
 def extract_system(archive, temporary):
     """Extract the system filesystem from an already verified LineageOS image archive.
 
-    The pinned LineageOS GSI is one raw ext4 image holding the whole Android root,
-    with product, system_ext and vendor as directories or links inside it, so the
-    partitions the framework installs are read from this same image.
+    The pinned GSI is one gzip-compressed raw ext4 image holding the whole Android root, with product and
+    system_ext as directories under /system (and links at the root), so the partitions the framework installs
+    are read from this same image.
     """
     disk = temporary / "system.img"
-    with tarfile.open(archive, "r:gz") as package:
-        try:
-            member = package.getmember("system.img")
-        except KeyError:
-            raise ValueError("The Android image has no system.img") from None
-        if not member.isfile() or member.size > MAX_SYSTEM_IMAGE:
-            raise ValueError("Unexpected Android system image member")
-        with package.extractfile(member) as source, disk.open("wb") as output:
-            copy_bytes(source, output, member.size)
+    with gzip.open(archive, "rb") as source, disk.open("wb") as output:
+        written = 0
+        while block := source.read(1 << 20):
+            written += len(block)
+            if written > MAX_SYSTEM_IMAGE:
+                raise ValueError("Unexpected Android system image size")
+            output.write(block)
     with disk.open("rb") as image:
         image.seek(1080)  # ext4 superblock magic, s_magic at offset 56 of the block at 1024
         if image.read(2) != b"\x53\xef":

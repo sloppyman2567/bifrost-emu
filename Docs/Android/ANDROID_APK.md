@@ -45,7 +45,7 @@ loads it from `PREFIX/lib/bifrost` or the checkout's `Tools/sdl3/lib` when the s
 comes from the distribution and `make deps` does not check its version: Debian 12's 3.11, for one, is too old. Not every
 distribution has been shown to work; see the [support matrix](../SUPPORT.md).
 
-From a fresh clone, one target does all of the provisioning and the install, with about 1.5 GB of pinned downloads:
+From a fresh clone, one target does all of the provisioning and the install, with about 1.3 GB of pinned downloads:
 
 ```bash
 make provision-asgard PREFIX=$HOME/.local       # for your user, no root needed

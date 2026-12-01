@@ -152,6 +152,9 @@ Other changes:
 
 - The app library (`asgard launcher`) also runs with PySide6. It uses PySide6 when that is installed and PyQt6 otherwise, so
   either one is enough.
+- Android apps now run on a vanilla LineageOS 22.2 image with no Google apps in it. Its download is smaller (about 1.3 GB in
+  all), comes from several SourceForge mirrors at once and resumes where it stopped. After updating, run the Asgard
+  install again so it fetches the new image.
 
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 

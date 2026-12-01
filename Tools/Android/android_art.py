@@ -18,7 +18,7 @@ APEXES = {
     "art": "capex", "runtime": "apex", "i18n": "apex",
     "conscrypt": "capex", "tzdata": "apex", "os.statsd": "apex", "adbd": "capex",
 }
-FILES_SHA256 = "1e48c07c864957c00cf53b36a088cd9c00ecfc5de76be58716195ae33a7ee6e5"
+FILES_SHA256 = "588c2b50380dd53ce05d99d5156a98063d82f09b652e0e98182b6c068fd3ed03"
 
 
 def native_dependencies(root, system, limit=512):
@@ -103,7 +103,7 @@ def verify_inventory(files):
         raise ValueError("Invalid ART file inventory")
     encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     if hashlib.sha256(encoded).hexdigest() != FILES_SHA256:
-        raise ValueError("ART file inventory differs from the pinned SDK image")
+        raise ValueError("ART file inventory differs from the pinned image")
 
 
 def inventory(root, keep=None):

@@ -3178,12 +3178,13 @@ service completeness, APK compatibility or booting a full Android system.
 The managed-runtime experiment uses a separate root from the small Bionic
 bootstrap and the Media NDK namespace. It extracts ARM64 ART, Bionic, libcore,
 ICU, Conscrypt, timezone data and native dependencies from the
-[LineageOS 22.2 arm64 GSI](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261017-UNOFFICIAL-arm64-gsi)
-(Android 15, `ro.lineage.version=22.2-20261017-UNOFFICIAL-gsi_arm64`), whose
-archive SHA-256 is
-`105da484cd8c7d8d486b279158f9ffa7463de724312e7912ca1242c8a92ec860`.
+vanilla [LineageOS 22.2 arm64 GSI](https://sourceforge.net/projects/andyyan-gsi/files/lineage-22-light/)
+(Android 15, `lineage-22.2-20250621-UNOFFICIAL-gsi_arm64_vN`, built without Google apps by AndyYan), whose
+gzip image SHA-256 is
+`f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855`. It is downloaded in parallel ranges
+from SourceForge mirrors (`download_progress.fetch_ranges`), falling back to SourceForge's own link.
 LineageOS is Apache-2.0 and can be downloaded and unpacked; Google's Android
-SDK system images cannot, their license limits use to SDK testing and forbids
+SDK system images and images bundling Google apps cannot, their licenses forbid
 redistribution.
 The provisioner verifies the archive and all 614 extracted file hashes,
 symlink targets and executable flags, plus three derived Bionic compatibility

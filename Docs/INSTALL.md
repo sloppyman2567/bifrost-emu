@@ -5,7 +5,7 @@ The plain steps. The [README](../README.md) is the short version and the
 [support matrix](SUPPORT.md).
 
 You need an x86_64 Linux PC with SSE4.1 and FMA3 (the JIT will not start without them; `--no-jit` runs on any x86-64 CPU),
-about 1.5 GB to download and about 1.1 GB of disk for the Android part.
+about 1.3 GB to download and about 1.3 GB of disk for the Android part.
 
 ## Install
 
@@ -74,7 +74,7 @@ Android apps need Asgard, which `make deb` also packages as `bifrost-emu-asgard`
 
 ```bash
 sudo apt install ../bifrost-emu-asgard_*.deb      # also pulls in clang, lld and a headless JDK
-asgard-setup                                      # once: ~1.5 GB of pinned downloads, then installs ~1.1 GB under ~/.local
+asgard-setup                                      # once: ~1.3 GB of pinned downloads, then installs ~1.3 GB under ~/.local
 ```
 
 ### For all users, under /usr/local
@@ -83,7 +83,7 @@ asgard-setup                                      # once: ~1.5 GB of pinned down
 make deps                                 # once: the host packages
 make -j$(nproc)                           # build as yourself, never with sudo
 sudo make install install-rootfs          # the emulator, and the Linux library root if you want one
-make provision-asgard PREFIX=$HOME/.local # Android: about 1.5 GB of pinned downloads
+make provision-asgard PREFIX=$HOME/.local # Android: about 1.3 GB of pinned downloads
 sudo make install-asgard                  # then the Android part
 ```
 

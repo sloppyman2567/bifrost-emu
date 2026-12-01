@@ -38,7 +38,7 @@ There is no phone, no emulated device and no virtual machine to set up. It trans
 
 ## Quick start
 
-You need an x86_64 Linux PC with SSE4.1 and FMA3, about 1.5 GB to download and about 1.1 GB of disk for the Android part.
+You need an x86_64 Linux PC with SSE4.1 and FMA3, about 1.3 GB to download and about 1.3 GB of disk for the Android part.
 
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu

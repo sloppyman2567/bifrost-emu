@@ -124,9 +124,10 @@ class ProgressTests(unittest.TestCase):
 
 
 class Server:
-    """Serves `data` at /file. `ranges` False ignores Range; `cut` ends the first response after that many bytes."""
+    """Serves `data` at /file. `ranges` False ignores Range; `cut` ends the first response after that many bytes;
+    `missing` answers 404 (a mirror without the file)."""
 
-    def __init__(self, data, ranges=True, cut=None):
+    def __init__(self, data, ranges=True, cut=None, missing=False):
         self.data, self.requests = data, []
         outer = self
 
@@ -136,8 +137,14 @@ class Server:
 
             def do_GET(self):
                 outer.requests.append(self.headers.get("Range"))
-                match = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "")
+                if missing:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
                 start = int(match.group(1)) if match and ranges else 0
+                last = min(int(match.group(2)), len(data) - 1) if match and ranges and match.group(2) else len(data) - 1
                 if start >= len(data):
                     self.send_response(416)
                     self.send_header("Content-Range", f"bytes */{len(data)}")
@@ -146,8 +153,8 @@ class Server:
                     return
                 self.send_response(206 if match and ranges else 200)
                 if match and ranges:
-                    self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
-                body = data[start:]
+                    self.send_header("Content-Range", f"bytes {start}-{last}/{len(data)}")
+                body = data[start:last + 1]
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 try:
@@ -273,6 +280,57 @@ class FetchTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             self.fetch(server)
         self.assertEqual(list(self.work.iterdir()), [])
+
+
+class FetchRangesTests(unittest.TestCase):
+    """fetch_ranges: one file from several mirrors in parallel byte ranges, resumable, with a plain-URL fallback."""
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="bifrost-ranges."))
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.target = self.work / "image.img.gz"
+        self.check = progress.sha256_check(hashlib.sha256(DATA).hexdigest(), "image")
+
+    def serve(self, **options):
+        server = Server(DATA, **options)
+        self.addCleanup(server.close)
+        return server
+
+    def fetch(self, urls, **options):
+        stream = options.setdefault("stream", Stream(False))
+        options.setdefault("check", self.check)
+        options.setdefault("pause", 0)
+        progress.fetch_ranges(urls, self.target, "image", len(DATA), segments=4, **options)
+        return stream.getvalue()
+
+    def leftovers(self):
+        return sorted(path.name for path in self.work.iterdir() if path != self.target)
+
+    def test_ranges_come_from_every_mirror_and_leave_no_parts(self):
+        first, second = self.serve(), self.serve()
+        self.fetch([first.url, second.url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertEqual(self.leftovers(), [])
+        for server in (first, second):
+            self.assertTrue(server.requests and all(re.fullmatch(r"bytes=\d+-\d+", r) for r in server.requests))
+
+    def test_a_mirror_without_the_file_is_skipped(self):
+        self.fetch([self.serve(missing=True).url, self.serve().url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+
+    def test_when_every_mirror_fails_the_fallback_url_is_used(self):
+        fallback = self.serve()
+        output = self.fetch([self.serve(missing=True).url], fallback=fallback.url)
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertIn("the mirrors failed", output)
+        self.assertTrue(fallback.requests)
+
+    def test_a_range_left_by_an_earlier_run_is_resumed(self):
+        (self.work / "image.img.gz.part.0").write_bytes(DATA[:1000])
+        server = self.serve()
+        output = self.fetch([server.url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertIn("resuming at", output)
+        self.assertIn("bytes=1000-", " ".join(server.requests))
 
 
 if __name__ == "__main__":
