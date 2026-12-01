@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
-#include <fstream>
 #include <functional>
 #include <set>
 #include <vector>
@@ -134,13 +133,14 @@ std::string realm_socket(const std::string &cmdline) {
 }
 }  // namespace detail
 
-// Plain read(2): the sampler thread may still be running while the process's static objects are destroyed.
-static std::string read_proc_file(const std::string &path) {
+// Plain read(2): the sampler thread may still be running while the process's static objects are destroyed, and a
+// /proc entry that vanishes mid-read makes an ifstream throw ios_base::failure where a short read is correct.
+static std::string read_proc_file(const std::string &path, size_t limit = 1048576) {
   std::string text;
   const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) return text;
   char buffer[4096];
-  for (ssize_t got; text.size() < 1048576 && (got = ::read(fd, buffer, sizeof(buffer))) > 0;)
+  for (ssize_t got; text.size() < limit && (got = ::read(fd, buffer, sizeof(buffer))) > 0;)
     text.append(buffer, size_t(got));
   close(fd);
   return text;
@@ -180,10 +180,7 @@ uint64_t session_memory(const std::string &proc_root, long self) {
 }
 
 std::string HostSensors::read(const std::string &path) const {
-  std::ifstream file(path);
-  std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-  if (text.size() > 65536) text.resize(65536);
-  return text;
+  return read_proc_file(path, 65536);
 }
 
 // The temperature file of a hwmon directory: the first label in `labels` that exists, else the first input.

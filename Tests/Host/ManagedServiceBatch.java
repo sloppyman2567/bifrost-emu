@@ -1944,6 +1944,14 @@ public final class ManagedServiceBatch {
         android.widget.Toast toast = android.widget.Toast.makeText(context, "toast", android.widget.Toast.LENGTH_SHORT);
         toast.show();
         toast.cancel();
+        // ToastPresenter.hide releases the token a text toast was given through NotificationManagerService.finishToken;
+        // unsupported, that throw ran on the app's main thread and ended Azur Lane's sign-in from a fresh install.
+        Object toastService = endpoint("notification", "android.app.INotificationManager");
+        IBinder toastToken = new Binder();
+        check((Boolean) invoke(toastService, "enqueueTextToast", NAME, toastToken, "sign in", 0, true, 0, null),
+                "text toast not queued");
+        invoke(toastService, "finishToken", NAME, toastToken);
+        denied(() -> invoke(toastService, "finishToken", "foreign.package", new Binder()));
         // Uptodown dereferenced a null NsdManager ("servicediscovery" unpublished).
         android.net.nsd.NsdManager nsd = context.getSystemService(android.net.nsd.NsdManager.class);
         check(nsd != null, "NsdManager missing");

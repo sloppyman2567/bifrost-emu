@@ -40,6 +40,14 @@ have.
   165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
   the Android guide, say to set it to 60 Hz there.
 
+### Fixed (a toast hide no longer ends a game's sign-in)
+
+- `notification.finishToken` is answered now. Android 15 calls it when a toast's views are taken down, and it came
+  back unsupported, which ended Azur Lane's Yostar sign-in with exit status 1 on a fresh install ([#18](https://github.com/sloppyman2567/bifrost-emu/issues/18)).
+  An installed Asgard needs `asgard realm stop` and `sudo make install-asgard` to pick the launcher up.
+- The window stats read `/proc` with plain reads, so an entry that vanishes mid-read no longer throws out of a
+  presented frame and ends an app when `window_stats` is on.
+
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 
 This is the second release candidate. Translated code is faster again: CoreMark runs about 10% faster than rc.1 on the same machine, and

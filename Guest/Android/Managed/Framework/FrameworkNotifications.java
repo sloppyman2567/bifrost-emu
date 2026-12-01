@@ -50,6 +50,7 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         enqueueTextToast,
         enqueueToast,
         cancelToast,
+        finishToken,
         getZenMode
     }
 
@@ -295,6 +296,13 @@ final class FrameworkNotifications implements FrameworkServices.Call {
                 if (!pkg.packageName.equals(a[0])) throw new SecurityException("Foreign toast package");
                 return toasts.enqueue((IBinder) a[1], a[2], null, null, (Integer) a[3]);
             case cancelToast:
+                if (!pkg.packageName.equals(a[0])) throw new SecurityException("Foreign toast package");
+                toasts.cancel((IBinder) a[1]);
+                return null;
+            // NotificationManagerService.finishToken: the app has taken its toast's views down, so the service
+            // releases the window token. The toast windows belong to this queue, so dropping the record is that
+            // release; Android only logs an unknown token ("Toast already killed") and so does this.
+            case finishToken:
                 if (!pkg.packageName.equals(a[0])) throw new SecurityException("Foreign toast package");
                 toasts.cancel((IBinder) a[1]);
                 return null;

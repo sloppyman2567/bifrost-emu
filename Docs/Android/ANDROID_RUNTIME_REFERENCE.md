@@ -1154,8 +1154,12 @@ server classes, for one app, user 0 and the default device:
 | `telephony.registry` | No modem (`getActiveModemCount()` 0): `listenWithEventList` records or removes listeners and never notifies. It keeps TelephonyRegistry's package check, `checkListenerPermission` (location, phone-state, precise, emergency and privileged event sets) and 50-listener limit (`FrameworkTelephony`). |
 
 `notification` accepts `enqueueTextToast`, `enqueueToast` (both return true
-for the caller's own package; a foreign package is a `SecurityException`) and
-`cancelToast`, per Android 15's `INotificationManager.aidl`. `FrameworkToasts`
+for the caller's own package; a foreign package is a `SecurityException`),
+`cancelToast` and `finishToken`, per Android 15's `INotificationManager.aidl`.
+Android 15's `ToastPresenter.hide` calls `finishToken` after it takes a text
+toast's views down, so an unanswered one throws on the app's main thread;
+the queue's own windows are the token's, and dropping the record releases
+them (an unknown token is only logged, as Android does). `FrameworkToasts`
 queues them as `NotificationManagerService` does: one at a time, 2 s
 (`LENGTH_SHORT`) or 3.5 s (`LENGTH_LONG`), an equal token updates in place,
 `cancelToast` takes the shown one down. A custom toast gets
@@ -1167,7 +1171,8 @@ inflate it logs `APP_TOAST_FAILED` and the app continues. Not modelled:
 background-toast blocking, per-package limits, toast animations are only set
 if the style exists, and the 400 ms animation allowance. Checked in the
 `ManagedDialog` fixture (a `type=2005` window shown, then removed; JIT only).
-`ManagedServiceBatch` only checks that `Toast.show` and `cancel` return.
+`ManagedServiceBatch` only checks that `Toast.show` and `cancel` return, that a
+text toast's `finishToken` is answered and that a foreign package is refused.
 
 Any `android.settings.*` intent without a component is declined with
 `START_ABORTED` (`APP_ACTIVITY_SETTINGS_UNAVAILABLE`), not only for Play
