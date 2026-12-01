@@ -27,6 +27,10 @@ have.
   distribution has no SDL3 package it installs what building SDL3 needs.
 - There is an installer AppImage: one file that carries its own Python, Qt, Java and SDL3, so it needs no administrator
   password and nothing to build. Build it with `Tools/AppImage/build-appimage.sh`.
+- A fast mouse no longer makes a slow Android app fall behind the pointer, and moving it while the app hitches can no
+  longer push a click out of the input queue. Mouse moves the app hasn't taken yet are merged, as Android merges them.
+- The AppImage runs on glibc 2.38 too, so Fedora 39 works. Its build stops if anything it carries would need a newer
+  glibc or C++ library, or if the emulator came out without SDL3.
 - The installer window says what it is doing. Each step gets a line in plain words, the download fills the bar, and a clock
   shows how long it has been running. The steps also print as they go, so unpacking the image and copying Asgard no longer
   look like a hang.
@@ -39,6 +43,14 @@ have.
 - A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
   165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
   the Android guide, say to set it to 60 Hz there.
+
+### Fixed (a toast hide no longer ends a game's sign-in)
+
+- `notification.finishToken` is answered now. Android 15 calls it when a toast's views are taken down, and it came
+  back unsupported, which ended Azur Lane's Yostar sign-in with exit status 1 on a fresh install ([#18](https://github.com/sloppyman2567/bifrost-emu/issues/18)).
+  An installed Asgard needs `asgard realm stop` and `sudo make install-asgard` to pick the launcher up.
+- The window stats read `/proc` with plain reads, so an entry that vanishes mid-read no longer throws out of a
+  presented frame and ends an app when `window_stats` is on.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

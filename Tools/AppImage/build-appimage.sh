@@ -2,10 +2,13 @@
 # Builds the installer AppImage: build/appimage/Bifrost-Installer-<version>-x86_64.AppImage.
 #
 #   Tools/AppImage/build-appimage.sh
+#   APPIMAGE_DISTROBOX=NAME Tools/AppImage/build-appimage.sh   # build the native part in that Ubuntu 24.04 distrobox
 #
-# Needs docker (the emulator, SDL3, the Java runtime and the image tools are built in an Ubuntu 24.04 container, so they
-# need glibc 2.39 or newer), appimagetool, git, curl and what `make android-provision` needs on this machine (the
-# launcher and the Android adapters are built here; they run inside the guest, so the host's glibc does not matter).
+# Needs docker (the emulator, SDL3, the Java runtime and the image tools are built in an Ubuntu 24.04 container) or an
+# Ubuntu 24.04 distrobox with build-in-container.sh's packages installed; appimagetool, git, curl, objdump; and what
+# `make android-provision` needs on this machine (the launcher and the Android adapters are built here; they run inside
+# the guest, so the host's glibc does not matter). The build fails if any program or library it carries needs more than
+# glibc 2.38 or GCC 13's libstdc++ (GLIBCXX 3.4.32).
 # The emulator and Asgard come from HEAD: commit them first. The AppImage carries PySide6 (LGPLv3) for its windows, never PyQt6 (GPLv3).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -15,7 +18,8 @@ PYTHON_SHA256=6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461
 PYSIDE_VERSION=6.12.0
 cd "$ROOT"
 
-for tool in docker appimagetool git curl; do
+DISTROBOX=${APPIMAGE_DISTROBOX:-}
+for tool in $([ -n "$DISTROBOX" ] && echo distrobox || echo docker) appimagetool git curl objdump; do
     command -v "$tool" >/dev/null || { echo "error: $tool is needed to build the AppImage" >&2; exit 1; }
 done
 # The emulator and the Asgard scripts come from HEAD (git archive); the launcher and the adapters are built here from
@@ -45,8 +49,14 @@ git archive HEAD | tar -x -C "$WORK/src"
 mkdir -p "$WORK/src/Tools/AppImage"
 cp Tools/AppImage/build-in-container.sh "$WORK/src/Tools/AppImage/"   # this script's own companion, as checked out
 cp Tools/android-tools/apksigner.jar "$WORK/work/"
-docker run --rm -v "$WORK/src:/src" -v "$WORK/container-out:/out" -v "$WORK/work:/work:ro" ubuntu:24.04 \
-    sh /src/Tools/AppImage/build-in-container.sh "$(id -u)" "$(id -g)"
+if [ -n "$DISTROBOX" ]; then
+    # The distrobox shares this home directory, so it builds in place, as this user.
+    distrobox enter "$DISTROBOX" -- env SRC="$WORK/src" OUT="$WORK/container-out" INPUT="$WORK/work" \
+        sh "$WORK/src/Tools/AppImage/build-in-container.sh"
+else
+    docker run --rm -v "$WORK/src:/src" -v "$WORK/container-out:/out" -v "$WORK/work:/work:ro" ubuntu:24.04 \
+        sh /src/Tools/AppImage/build-in-container.sh "$(id -u)" "$(id -g)"
+fi
 out="$WORK/container-out"
 
 echo "== Python $PYTHON_URL with PySide6 $PYSIDE_VERSION"
@@ -121,6 +131,16 @@ bifrost-emu's own code is in the public domain (bifrost-emu-Unlicense.txt); part
   (zlib license) built from their releases: the versions are in ubuntu-24.04-versions.txt; Ubuntu's source packages are at
   https://launchpad.net/ubuntu/+source/<package>.
 EOF
+
+echo "== Every program and library needs glibc 2.38 and GLIBCXX 3.4.32 at most"
+# Ubuntu 24.04's headers and libstdc++ (GCC 14) can bring in newer symbol versions; a desktop with glibc 2.38 and GCC 13
+# (Fedora 39) could not load such a file. The versions are the newest each file imports.
+too_new=$(find "$app" -type f \( -name '*.so*' -o -perm -u+x \) -exec objdump -T {} + 2>/dev/null | awk '
+    /^[^ ]*:[ \t]+file format/ { file = $1; sub(/:$/, "", file) }
+    match($0, /GLIBC_2\.[0-9]+/) { split(substr($0, RSTART + 6, RLENGTH - 6), v, "."); if (v[2] > 38) bad[file ": " substr($0, RSTART, RLENGTH)] = 1 }
+    match($0, /GLIBCXX_3\.4\.[0-9]+/) { split(substr($0, RSTART + 8, RLENGTH - 8), v, "."); if (v[3] > 32) bad[file ": " substr($0, RSTART, RLENGTH)] = 1 }
+    END { for (entry in bad) print entry }' | sort)
+[ -z "$too_new" ] || { echo "error: these need a newer glibc or libstdc++ than 2.38 / 3.4.32:" >&2; echo "$too_new" >&2; exit 1; }
 
 echo "== appimagetool"
 output="$WORK/Bifrost-Installer-$version-x86_64.AppImage"

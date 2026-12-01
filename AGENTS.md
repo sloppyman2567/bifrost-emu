@@ -55,7 +55,10 @@ graphics/audio adapters.
 - In the desktop library an uncaught exception in a Qt slot aborts the process (PyQt6): catch it in the gamepad path, and
   end `QProcess` children before Qt destroys them.
 - The installer AppImage (`Tools/AppImage/`, built by `build-appimage.sh`) bundles PySide6, never PyQt6, and builds its
-  native parts in Ubuntu 24.04 (glibc 2.39). It installs its Python, Java and image tools in
+  native parts in Ubuntu 24.04 (glibc 2.39), yet runs on glibc 2.38: the build fails if any file it carries imports a
+  symbol newer than `GLIBC_2.38` or `GLIBCXX_3.4.32`, or if the emulator lacks the SDL3 window backend. Its native part
+  runs in Docker or, with `APPIMAGE_DISTROBOX=NAME`, as the user in an Ubuntu 24.04 distrobox (`build-in-container.sh`
+  takes `SRC`, `OUT` and `INPUT`, and installs packages only as root). It installs its Python, Java and image tools in
   `<prefix>/share/bifrost/runtime`, where the `asgard` wrapper and `android_paths.java()` find them; a new host program
   that provisioning or an app install runs must be bundled there too, or the AppImage install breaks on a bare system.
 - Asgard's Qt code imports through `Scripts/Android/qt_binding.py` (`from qt_binding.QtCore import ...`), never `PyQt6` or

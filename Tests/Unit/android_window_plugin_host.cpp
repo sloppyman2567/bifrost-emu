@@ -168,6 +168,32 @@ int main(int argc, char **argv) {
   polling->remove_popup(3);
   CHECK(contents(log) == "popup 3 10,-4 2x1 80ff0000\nunpopup 3\n");
   polling.reset();
+  // Undelivered moves batch as InputConsumer batches them: a MOVE or HOVER_MOVE with the same pointers takes the next
+  // one's state, and anything in between (a down, a new pointer) starts a new event. A fast mouse over a slow app filled
+  // the queue, which drops its oldest event, and backed up the window's input channel.
+  {
+    mode("");
+    frost::AndroidSurfaceManager manager(frost::load_android_window_backend(argv[1], error));
+    CHECK(manager.open_host_window());
+    uint64_t input = 0;
+    mode("poll-moves");
+    manager.pump_host_events(nullptr);
+    mode("");
+    struct Batched { int32_t action; std::vector<float> x; int64_t time_ms; };
+    const Batched batched[] = {
+        {7, {2}, 1001}, {0, {10}, 1002}, {2, {13}, 1005}, {0x105, {13, 30}, 1006}, {2, {14, 31}, 1008},
+        {0x106, {14, 31}, 1009}, {1, {14}, 1010},
+    };
+    for (const Batched &expected : batched) {
+      CHECK(manager.queue_get_event(manager.input_queue_handle(), &input) == 0);
+      CHECK(manager.motion_action(input) == expected.action);
+      CHECK(manager.motion_pointer_count(input) == int32_t(expected.x.size()));
+      for (size_t i = 0; i < expected.x.size(); ++i) CHECK(manager.motion_x(input, i) == expected.x[i]);
+      CHECK(manager.motion_event_time(input) == expected.time_ms * 1000000);
+      manager.queue_finish_event(manager.input_queue_handle(), input);
+    }
+    CHECK(manager.queue_get_event(manager.input_queue_handle(), &input) != 0);
+  }
   // Host text input. TEXT events are legal only after the host started it, each
   // has a valid payload, and they stay in order with key events.
   {

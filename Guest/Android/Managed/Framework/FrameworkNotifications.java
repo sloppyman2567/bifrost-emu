@@ -50,6 +50,7 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         enqueueTextToast,
         enqueueToast,
         cancelToast,
+        finishToken,
         getZenMode
     }
 
@@ -297,6 +298,13 @@ final class FrameworkNotifications implements FrameworkServices.Call {
             case cancelToast:
                 if (!pkg.packageName.equals(a[0])) throw new SecurityException("Foreign toast package");
                 toasts.cancel((IBinder) a[1]);
+                return null;
+            // NotificationManagerService.finishToken, called by ToastPresenter.hide (Toast$TN: a custom toast, or any
+            // toast of an app without CHANGE_TEXT_TOASTS_IN_THE_SYSTEM) after it removed its view. The service only
+            // releases the record's window token and leaves the queue alone (FrameworkToasts.finish).
+            case finishToken:
+                if (!pkg.packageName.equals(a[0])) throw new SecurityException("Foreign toast package");
+                toasts.finish(pkg.packageName, (IBinder) a[1]);
                 return null;
             default: break;
         }

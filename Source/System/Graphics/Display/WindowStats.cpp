@@ -6,12 +6,12 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <fcntl.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <dirent.h>
-#include <fstream>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -34,6 +34,18 @@
 #endif
 extern char **environ;
 namespace arm64emu::window_stats {
+// Plain read(2): a /proc entry can go away between readdir and the read, and libstdc++ throws ios_base::failure out
+// of basic_filebuf::underflow when a read fails, which would leave this sampler as an exception in a present call.
+static std::string read_text(const std::string &path, size_t limit = 1u << 20) {
+  std::string text;
+  const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return text;
+  char buffer[4096];
+  for (ssize_t got; text.size() < limit && (got = ::read(fd, buffer, sizeof(buffer))) > 0;)
+    text.append(buffer, static_cast<size_t>(got));
+  close(fd);
+  return text;
+}
 static uint64_t now_ns() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -207,7 +219,7 @@ static std::vector<detail::DrmClient> drm_clients() {
     struct stat st{};
     const auto fd = "/proc/self/fd/" + number;
     if (stat(fd.c_str(), &st) || !S_ISCHR(st.st_mode)) continue;
-    std::ifstream file("/proc/self/fdinfo/" + number);
+    std::istringstream file(read_text("/proc/self/fdinfo/" + number, 65536));
     auto client = detail::read_drm_client(file);
     if (client.id.empty()) continue;
     const auto canonical = drm_device(st.st_rdev);
@@ -224,7 +236,7 @@ static bool used_vram(const std::string &device, uint64_t &bytes) {
 // These are host measurements, never guest /proc emulation. Resident memory includes
 // the emulator and guest's pages, not the reserved virtual address window.
 static uint64_t proc_kb(const char *path, const char *field) {
-  std::ifstream file(path);
+  std::istringstream file(read_text(path, 65536));
   std::string key, line;
   while (file >> key) {
     if (key == field) {
@@ -237,7 +249,7 @@ static uint64_t proc_kb(const char *path, const char *field) {
   return 0;
 }
 static std::string cpu_name() {
-  std::ifstream file("/proc/cpuinfo");
+  std::istringstream file(read_text("/proc/cpuinfo", 65536));
   std::string line;
   while (std::getline(file, line)) {
     auto colon = line.find(':');

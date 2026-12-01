@@ -86,7 +86,10 @@ concurrent touches use distinct `pointer_id` keys with their own down, move
 and up. The host builds Android multitouch from them as InputReader does:
 every active pointer in each event, ascending ids (lowest free id for a new
 touch), `ACTION_POINTER_DOWN/UP` with the pointer index, hover dropped while
-touched, and moves/ups for an unknown key dropped. The SDL3 adapter filters
+touched, and moves/ups for an unknown key dropped. A move or hover the app
+hasn't taken yet takes the next one's position when it has the same pointers,
+as Android's InputConsumer batches them, so a fast mouse adds one event per
+poll rather than one per sample. The SDL3 adapter filters
 by its own window ID, converts mouse coordinates to pixels and preserves
 modifier state. The left mouse button is a finger that follows the cursor;
 the right button is a second finger held where it was pressed (steer and

@@ -9,6 +9,7 @@ import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -75,6 +76,14 @@ final class FrameworkToasts {
             if (showing && !queue.isEmpty()) show();
             return;
         }
+    }
+
+    // NotificationManagerService.finishToken: the app's ToastPresenter has already removed the toast's view, and the
+    // service only releases the record's window token, which no window manager tracks here. The record keeps its place
+    // and its time in the queue; an unknown token is only logged.
+    synchronized void finish(String pkg, IBinder token) {
+        for (Record record : queue) if (record.token == token) return;
+        Log.w("NotificationService", "Toast already killed. pkg=" + pkg + " token=" + token);
     }
 
     // The head of the queue is on screen from here until its delay expires.
