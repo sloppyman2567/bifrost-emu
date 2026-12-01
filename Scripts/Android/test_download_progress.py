@@ -4,13 +4,16 @@ fetch, which keeps and resumes an interrupted download (against a local HTTP ser
 import hashlib
 import http.server
 import io
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -125,9 +128,9 @@ class ProgressTests(unittest.TestCase):
 
 class Server:
     """Serves `data` at /file. `ranges` False ignores Range; `cut` ends the first response after that many bytes;
-    `missing` answers 404 (a mirror without the file)."""
+    `missing` answers 404 (a mirror without the file); `delay` waits that long before each body, for a slow mirror."""
 
-    def __init__(self, data, ranges=True, cut=None, missing=False):
+    def __init__(self, data, ranges=True, cut=None, missing=False, delay=0.0):
         self.data, self.requests = data, []
         outer = self
 
@@ -158,6 +161,8 @@ class Server:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 try:
+                    if delay:
+                        time.sleep(delay)
                     if cut is not None and len(outer.requests) == 1:
                         self.wfile.write(body[:cut])
                         self.close_connection = True
@@ -324,6 +329,14 @@ class FetchRangesTests(unittest.TestCase):
         self.assertIn("the mirrors failed", output)
         self.assertTrue(fallback.requests)
 
+    def test_a_mirror_far_slower_than_the_fastest_gets_no_range_of_its_own(self):
+        fast, slow = self.serve(), self.serve(delay=0.5)
+        output = self.fetch([slow.url, fast.url])
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertEqual(len(slow.requests), 1)  # the probe only: 0.5 s for 256 KiB left it out
+        self.assertGreater(len(fast.requests), len(slow.requests))
+        self.assertIn("is left out", output)
+
     def test_a_range_left_by_an_earlier_run_is_resumed(self):
         (self.work / "image.img.gz.part.0").write_bytes(DATA[:1000])
         server = self.serve()
@@ -331,6 +344,19 @@ class FetchRangesTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), DATA)
         self.assertIn("resuming at", output)
         self.assertIn("bytes=1000-", " ".join(server.requests))
+
+
+class MediaCacheTests(unittest.TestCase):
+    """The image download's destination: the installer keeps it in the user's cache, so it outlives the staging tree."""
+
+    def test_the_cache_comes_from_the_environment_when_set(self):
+        with patch.dict(os.environ, {android_media.CACHE_ENV: "/tmp/bifrost-cache/media"}):
+            self.assertEqual(android_media.media_cache(), Path("/tmp/bifrost-cache/media"))
+
+    def test_the_cache_is_the_checkout_build_folder_by_default(self):
+        environment = {key: value for key, value in os.environ.items() if key != android_media.CACHE_ENV}
+        with patch.dict(os.environ, environment, clear=True):
+            self.assertEqual(android_media.media_cache(), android_media.ROOT / "build/android-media-source")
 
 
 if __name__ == "__main__":

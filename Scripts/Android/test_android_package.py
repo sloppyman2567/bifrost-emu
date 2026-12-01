@@ -1228,6 +1228,13 @@ class LauncherLibraryTests(unittest.TestCase):
             self.assertIn(advice.lower(), text.lower())
         self.assertIn("fetch-sdl3.py", explain({"state": "failed", "exit_code": 1},
                       self.launcher.log_findings(["[android] window backend sdl3-egl open failed (-38)"]))[1])
+        # An installed tree (the installer AppImage's) has no checkout to build SDL3 in, so the advice names the
+        # AppImage rather than a package or a script.
+        with patch.object(self.launcher.android_paths, "installed", return_value=True):
+            installed = explain({"state": "failed", "exit_code": 1},
+                                self.launcher.log_findings(["[android] window backend sdl3-egl open failed (-38)"]))[1]
+            self.assertIn("AppImage", installed)
+            self.assertIn("Update", installed)
         # A real crash after an unrelated window message does not hide: the window comes first only when it is the cause.
         self.assertEqual(self.launcher.log_findings(["[android] window backend sdl3-egl resize failed (-5)"]), [])
         failed_check = ("11-04 11:08:44.061 669522 669522 E LicenseClient: Error while checking license: "

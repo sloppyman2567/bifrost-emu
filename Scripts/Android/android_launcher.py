@@ -16,6 +16,7 @@ import tempfile
 import time
 
 import android_gamepad
+import android_paths
 from android_package import PACKAGE, ROOT
 from android_settings import (BACK_KEYS, ENTER_KEYS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS,
@@ -389,6 +390,11 @@ def window_advice(example):
     """What to try when the host window did not open, from the first log line that said so."""
     example = example or ""
     if "(-38)" in example:       # -ENOSYS: no SDL3 in this build, or its library could not be loaded
+        # An installed tree has no sources to build in, and the installer AppImage is supposed to carry its own SDL3.
+        if android_paths.installed():
+            return ("Bifrost found no window library (SDL3) for this install. The installer AppImage carries its own copy, "
+                    "so run it again and choose Update; if Asgard came from a source checkout, run "
+                    "python3 Tools/Fetch/fetch-sdl3.py there and install it again.")
         return ("Bifrost found no window library (SDL3). Install your distribution's SDL3 package (libsdl3), or in a source "
                 "checkout run: python3 Tools/Fetch/fetch-sdl3.py")
     if re.search(r"video device|display|wayland|x11|xcb|DISPLAY", example, re.I):
@@ -1831,9 +1837,15 @@ def build(state, application, settings=None, pads=None):
 
         def eventFilter(self, watched, event):
             # The viewport gets its size after the window's own resize event, so only
-            # its own Resize carries the width the grid must fill.
-            if watched is self.scroll.viewport() and event.type() == QEvent.Type.Resize:
-                if grid_metrics(self.scroll.viewport().width() - GUTTER, *self.card_limits) != self.metrics: self.reflow()
+            # its own Resize carries the width the grid must fill. Qt still delivers events while the window is torn
+            # down (PySide6 at exit), when the scroll area may be gone: a filter that raised there would abort under PyQt6.
+            if event.type() == QEvent.Type.Resize:
+                try:
+                    viewport = self.scroll.viewport()
+                except RuntimeError:
+                    return False
+                if watched is viewport and grid_metrics(viewport.width() - GUTTER, *self.card_limits) != self.metrics:
+                    self.reflow()
             return super().eventFilter(watched, event)
 
         def resizeEvent(self, event):

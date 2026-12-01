@@ -3182,7 +3182,11 @@ vanilla [LineageOS 22.2 arm64 GSI](https://sourceforge.net/projects/andyyan-gsi/
 (Android 15, `lineage-22.2-20250621-UNOFFICIAL-gsi_arm64_vN`, built without Google apps by AndyYan), whose
 gzip image SHA-256 is
 `f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855`. It is downloaded in parallel ranges
-from SourceForge mirrors (`download_progress.fetch_ranges`), falling back to SourceForge's own link.
+from SourceForge mirrors (`download_progress.fetch_ranges`), falling back to SourceForge's own link. The mirrors are
+probed with a short range first: the ranges start on the fastest, and one measured far slower than the fastest gets
+none of its own, so a throttled mirror cannot hold the end of the download. The archive is kept in
+`build/android-media-source`, or in `BIFROST_MEDIA_CACHE` when that is set; the installer AppImage points it at
+`~/.cache/bifrost/android-media`, which outlives the staging tree it installs from.
 LineageOS is Apache-2.0 and can be downloaded and unpacked; Google's Android
 SDK system images and images bundling Google apps cannot, their licenses forbid
 redistribution.

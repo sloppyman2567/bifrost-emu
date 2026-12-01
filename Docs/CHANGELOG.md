@@ -8,6 +8,21 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
 
+## [Unreleased] — LineageOS base image, on the `lineage-microg` branch
+
+The Android runtime, framework and media libraries now come from the pinned LineageOS 22.2 arm64 image (Android 15),
+which is Apache-2.0 and can be downloaded and unpacked; Google's Android SDK system images are not. Video decodes with the
+image's own `c2.android.*` decoders on the emulated CPU, because the image has no vendor partition for the Goldfish host
+bridge, and `media.player` is unavailable without `/system/bin/mediaserver`. The managed launcher stops on
+`WifiManager.getSupportedFeatures`, which this framework does not expose the way the adapter expects.
+
+- The Android image download measures the SourceForge mirrors before it starts and gives the parallel ranges to the
+  fastest ones, so a mirror that has been throttled no longer carries a share of the file and holds up the last stretch.
+- The installer keeps the downloaded Android image in `~/.cache/bifrost/android-media`, so an install that needs it again
+  resumes instead of downloading 1.3 GB once more.
+- The installer AppImage's emulator is now built with SDL3. It was built before SDL3 was fetched, so Android apps had no
+  host window on a machine with no SDL3 of its own, such as a Steam Deck with SteamOS.
+
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 
 This is the second release candidate. Translated code is faster again: CoreMark runs about 10% faster than rc.1 on the same machine, and
@@ -155,6 +170,12 @@ Other changes:
 - Android apps now run on a vanilla LineageOS 22.2 image with no Google apps in it. Its download is smaller (about 1.3 GB in
   all), comes from several SourceForge mirrors at once and resumes where it stopped. After updating, run the Asgard
   install again so it fetches the new image.
+- New installer AppImage, built with `Tools/AppImage/build-appimage.sh`: one file installs or updates the emulator and Asgard under
+  `~/.local`, bringing its own Python, Qt (PySide6) and Java, so nothing has to be installed first. It needs glibc 2.39 or
+  newer. It isn't published yet.
+- New `install.sh` asks what to install (the emulator alone or with Asgard) and whether to add a Linux rootfs, then runs the
+  same steps as `make bootstrap`. Where the distribution has no SDL3 package, it builds SDL3 from source. On an immutable
+  system it stops and shows the Distrobox commands instead of trying to install packages on the host.
 
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 

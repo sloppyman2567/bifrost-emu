@@ -10,6 +10,7 @@ own linker namespace; only libmediandk.so is exposed to the app namespace.
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import gzip
@@ -30,6 +31,7 @@ MIRRORS = tuple(f"https://{mirror}.dl.sourceforge.net/project/andyyan-gsi/lineag
                 for mirror in ("gigenet", "netix", "cytranet"))
 IMAGE_SIZE = 1086466161
 IMAGE_SHA256 = "f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855"
+CACHE_ENV = "BIFROST_MEDIA_CACHE"  # where the image is kept, when not the checkout's build/android-media-source
 MAX_SYSTEM_IMAGE = 8 << 30
 # The archive carries no NOTICE of its own; this is the provenance every bundle keeps.
 NOTICE = (f"{SOURCE}\n{URL}\nsha256 {IMAGE_SHA256}\n\n"
@@ -171,9 +173,19 @@ def copy_bytes(source, output, length, label=None):
         progress.finish()
 
 
+def media_cache():
+    """Where the pinned download is kept: `BIFROST_MEDIA_CACHE` when set, else the checkout's
+    build/android-media-source.
+
+    The installer AppImage points it at a folder under the user's cache, which outlives the staging tree the install
+    runs from: an install that needs the image again resumes the download instead of fetching 1.09 GB once more."""
+    override = os.environ.get(CACHE_ENV)
+    return Path(override).expanduser() if override else ROOT / "build/android-media-source"
+
+
 def image_archive(archive):
     if archive is None:
-        cache = ROOT / "build/android-media-source"
+        cache = media_cache()
         cache.mkdir(parents=True, exist_ok=True)
         archive = cache / f"{SOURCE}.img.gz"
         if not archive.exists():

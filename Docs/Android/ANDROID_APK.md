@@ -27,8 +27,11 @@ on a terminal one line updates in place (`Android 15 system image  [=====>   ]  
 and piped into a log it prints a line per ten percent. An interrupted download (Ctrl-C, a lost connection, a crash)
 is kept as `NAME.part` beside its destination, and the next run resumes it with an HTTP range request, or starts that file
 again where the server cannot resume; a finished file replaces the destination only after its SHA-256 matches, and a
-resumed file that fails the check is downloaded once more from the start. The rest of this section is the route from a source
-checkout.
+resumed file that fails the check is downloaded once more from the start. The Android image comes in parallel ranges from
+the SourceForge mirrors that answer a short probe fastest, and one measured far slower than the fastest gets no part of it,
+so a throttled mirror cannot hold up the end of the download. The image stays in `~/.cache/bifrost/android-media` for the
+installer AppImage (`build/android-media-source` in a checkout), so a later setup reuses it instead of fetching 1.3 GB
+again. The rest of this section is the route from a source checkout.
 
 Provision Python 3.12 or newer, Clang/LLD, `debugfs` from e2fsprogs and a JDK containing
 `java` and `keytool`. Building the managed launcher also needs `javac`, found through `JAVAC`, `PATH`,
