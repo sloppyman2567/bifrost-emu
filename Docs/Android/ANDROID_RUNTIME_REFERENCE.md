@@ -1156,10 +1156,12 @@ server classes, for one app, user 0 and the default device:
 `notification` accepts `enqueueTextToast`, `enqueueToast` (both return true
 for the caller's own package; a foreign package is a `SecurityException`),
 `cancelToast` and `finishToken`, per Android 15's `INotificationManager.aidl`.
-Android 15's `ToastPresenter.hide` calls `finishToken` after it takes a text
-toast's views down, so an unanswered one throws on the app's main thread;
-the queue's own windows are the token's, and dropping the record releases
-them (an unknown token is only logged, as Android does). `FrameworkToasts`
+`ToastPresenter.hide` calls `finishToken` after `Toast$TN` has removed the
+toast's view (a custom toast, or any toast of an app without
+`CHANGE_TEXT_TOASTS_IN_THE_SYSTEM`); unanswered, it threw on the app's main
+thread. As in `NotificationManagerService` it leaves the queue alone (the
+service only releases the window token) and logs `Toast already killed` for
+an unknown token. `FrameworkToasts`
 queues them as `NotificationManagerService` does: one at a time, 2 s
 (`LENGTH_SHORT`) or 3.5 s (`LENGTH_LONG`), an equal token updates in place,
 `cancelToast` takes the shown one down. A custom toast gets
@@ -1171,8 +1173,9 @@ inflate it logs `APP_TOAST_FAILED` and the app continues. Not modelled:
 background-toast blocking, per-package limits, toast animations are only set
 if the style exists, and the 400 ms animation allowance. Checked in the
 `ManagedDialog` fixture (a `type=2005` window shown, then removed; JIT only).
-`ManagedServiceBatch` only checks that `Toast.show` and `cancel` return, that a
-text toast's `finishToken` is answered and that a foreign package is refused.
+`ManagedServiceBatch` only checks that `Toast.show` and `cancel` return, that
+`finishToken` is answered for a queued and an unknown token and that a foreign
+package is refused.
 
 Any `android.settings.*` intent without a component is declined with
 `START_ABORTED` (`APP_ACTIVITY_SETTINGS_UNAVAILABLE`), not only for Play
