@@ -13,7 +13,7 @@ Each program's notes are below. The app library and `asgard compat` read the And
 | Program | Kind | Status |
 |---|---|---|
 | [SpongeBob – Krusty Cook-Off 5.12.0](Apps/spongebob.md) | Android, Unity/IL2CPP | User-confirmed play to level 16 at about 60 FPS; both age choices reach the lobby. |
-| [Azur Lane 9.3.7](Apps/azur-lane.md) | Android, Unity/IL2CPP | User-reported playable online through a finished battle at about 60 FPS, with sound and Google sign-in. |
+| [Azur Lane 9.3.7](Apps/azur-lane.md) | Android, Unity/IL2CPP | User-reported playable online through a finished battle at about 60 FPS, with sound and Google sign-in. On the LineageOS image its first launch after install crashed once in Unity's surface setup (a null address in the game's own code); the next three launches were fine. |
 | [Arknights 37.7.41](Apps/arknights.md) | Android, Unity/IL2CPP | User-reported playable: a battle at about 60 FPS, with Google sign-in. |
 | The Battle Cats 15.7.0 | Android | User-reported playable and stable at 30 FPS, the game's own limit. |
 | [Umamusume: Pretty Derby](Apps/umamusume.md) | Android, Unity | Global 1.35.5: user-reported playable at 30 FPS, the game's own limit, with Android emulator flag set to Off (with it on, the game closes at start). JP 2.32.0: blocked by the game's device integrity check. |

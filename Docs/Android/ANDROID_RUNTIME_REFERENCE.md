@@ -633,7 +633,7 @@ being destroyed; the host window hides. Asgard's **Return to app** action, or
 Activity stack. Services remain alive. This does not prevent an app from
 terminating itself after requesting HOME. Root Back handling remains separate.
 
-Managed roots contain the verified SDK image's `/system/bin/sh` and a native
+Managed roots contain the verified image's `/system/bin/sh` and a native
 `/system/bin/am` client. The client uses the same peer-UID/token authenticated
 supervisor channel as managed services. It supports `start`/`start-activity`
 with MAIN/HOME (optional DEFAULT), `--user 0`/`current`, and numeric `-f` flags;
@@ -898,6 +898,23 @@ forwarded: no device sets it, and Bionic reads `:Asia/Tokyo` as UTC.
 The property area's serial must not be 0: `CachedProperty` starts there and only looks a name up once it differs, so at 0 every
 cached property in Bionic read as empty. `make test-host-timezone` covers each layout and the serial. A zone missing from the
 image's tzdata reads as GMT; this is not checked at start.
+
+### The image's build fingerprint (2026-12-01)
+
+The LineageOS image's `ro.build.fingerprint` is 96 characters (`generic/lineage_gsi_arm64_vN/lineage_gsi_arm64:15/`
+`BP1A.250505.005/eng.crossg:userdebug/test-keys`), over Bionic's `PROP_VALUE_MAX` of 92. `__system_property_get` and
+`__system_property_read` therefore cannot return it: libc logs "has a value with length 96 that is too large" and the
+caller gets an error instead of the string. `load_android_properties` keeps the image's value deliberately (it names the
+build that runs) and replaces only the `ro.product.*` identity. That is the value a device running this GSI reports, so
+Bifrost passes it through unshortened: the image's build identity is what an app sees, and libc's warning about it is
+accurate. A guest reading `Build.FINGERPRINT` the old way gets an error rather than a string, here and on such a device
+alike.
+
+Azur Lane initialises device-identity SDKs (AiriSDK, Adjust, Firebase, Facebook) just before its first frame. On
+2026-12-01 its first launch after install died in Unity's surface setup with a guest SIGSEGV at a null address
+(`fault_addr=0x0`, `pc=0x735f9287a4`); its next three launches reached the title screen, so the crash is not reproduced
+and the fingerprint is not shown to be the cause. `BIFROST_CRASH_BT=1` prints the guest pc and lr with the library and
+offset whenever the next one is delivered.
 
 ### Saved pictures (MediaStore images, 2026-11-11)
 

@@ -2,7 +2,8 @@
 
 Package: `com.YoStarEN.AzurLane` (installed package version 9.3.7).
 Status: **playable**, online, from the user's report on November 1, 2026: home screen, story, campaign map, formation
-and a finished battle, with working audio and pause/resume.
+and a finished battle, with working audio and pause/resume. It still starts on the LineageOS image (2026-12-01), which
+brought one crash on a first launch; see [known problems](#known-problems).
 
 ## Measurements (2026-11-01, 2.0.0-alpha.3)
 
@@ -28,6 +29,17 @@ Title/login screen:
 ![Azur Lane title and login screen on Bifrost](../Images/AzurLane-2026-10-14/login.png)
 
 These still images do not measure frame pacing or long-session stability.
+
+## Known problems
+
+- **One crash on a first launch (2026-12-01).** The first launch after the install died in Unity's surface setup: the
+  game's own code read a null address (`fault_addr=0x0`, `pc=0x735f9287a4`) before its crash handler was installed, so
+  the process ended with signal 11. Three later launches reached the title screen and the game played, so it is not
+  reproduced. The LineageOS image's `ro.build.fingerprint` is 96 characters, too long for Bionic's property API, so an
+  identity SDK reading it gets an error, as it would on a device running that GSI; Bifrost reports the image's own
+  value. That is a candidate, not a proven cause (see the
+  [runtime reference](../Android/ANDROID_RUNTIME_REFERENCE.md#the-images-build-fingerprint-2026-12-01)). Set
+  `BIFROST_CRASH_BT=1` to have the next one name the library and offset.
 
 ## Remaining work
 

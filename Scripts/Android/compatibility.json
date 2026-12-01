@@ -30,6 +30,9 @@
       "status": "playable",
       "checked": "2026-11-01",
       "evidence": "Played online through a finished battle at about 60 FPS, with sound and Google sign-in.",
+      "notes": [
+        "On the LineageOS image its first launch after install crashed once in Unity's surface setup (a null address in the game's own code, 2026-12-01); the next three launches were fine."
+      ],
       "page": "Docs/Apps/azur-lane.md"
     },
     "com.mobge.Oddmar": {
