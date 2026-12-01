@@ -50,6 +50,9 @@ final class FrameworkProcessRuntime {
         final long requested = android.os.SystemClock.uptimeMillis();
         int pid, uid;
         Object applicationThread;
+        // Held for the child's life: a collected BinderProxy drops its death recipients, and the child's exit would go
+        // unseen (a renderer that exits in onDestroy never sends serviceDoneExecuting).
+        IBinder lifetime;
         volatile boolean dead;
         // Served a manifest receiver: stays cached until it has been idle for IDLE_STOP_MS.
         volatile boolean cached;
@@ -122,6 +125,7 @@ final class FrameworkProcessRuntime {
                             // waits for it (a provider acquirer, which may hold a lock the main thread needs).
                             IBinder lifetime = data.readStrongBinder();
                             if (lifetime == null) throw new SecurityException("Android service process without a lifetime token");
+                            child.lifetime = lifetime;
                             try { lifetime.linkToDeath(() -> died(child), 0); }
                             catch (android.os.RemoteException gone) { died(child); throw new IllegalStateException("Service process has exited"); }
                             PackageInfo pkg = packages.processPackage(child.info.packageName);

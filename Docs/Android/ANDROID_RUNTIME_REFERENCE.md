@@ -1969,7 +1969,10 @@ UID. Application metadata and the WebView provider snapshot cross Binder before
 ActivityThread creates the service. External isolated binding validates the
 manifest flags and uses the caller's package identity with the provider's code.
 The supervisor bounds child count, reaps exits and kills its owned children on
-shutdown. These VMs share a guest root and the host user's permissions; isolated
+shutdown. The app process learns of a child's exit from a death notice on the
+child's lifetime binder, which it keeps for the child's life: a collected
+`BinderProxy` drops its death recipients. The WebView renderer exits inside its
+own `onDestroy` and never reports the stop, so only that notice ends its record. These VMs share a guest root and the host user's permissions; isolated
 Android identity is not a host filesystem or SELinux sandbox.
 
 Service children route outgoing start, stop, bind, unbind, peek and stop-self

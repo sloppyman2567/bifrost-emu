@@ -417,6 +417,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   socket's inode so a retiring or stopping broker never removes a successor's socket. `RealmIdleTests` in
   `test_asgard_stale_broker.py` cover it with the real emulator; a realm with media services attached is not tested.
 - `ProcessHost` starts every service child with `--asgard-service-parent <its pid>` from its single long-lived thread (the parent-death signal follows the spawning thread); keep both, or a killed supervisor leaves orphaned service processes. `asgard.broker_clients` treats `--service-child` processes as clients and other parent-bound helpers as not.
+- `FrameworkProcessRuntime` holds each child's lifetime binder (`Child.lifetime`) while it tracks the child: a collected
+  `BinderProxy` drops its death recipients, and a child that exits in `onDestroy` (the WebView renderer) would never be
+  seen, so the app could not exit. `test_managed_service_execution` (`ExitingRemote`, after a forced GC) covers it.
 - An app session forks service children from its Zygote (`ManagedZygote`, `bifrost-zygote`; see the runtime guide's
   session Zygote). Preload there only what carries no process identity: anything that reads `Process.myUid()`, opens
   Binder or starts a thread belongs in the child. The Zygote initializes every `Framework*` class, so their static

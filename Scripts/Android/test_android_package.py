@@ -4380,6 +4380,7 @@ class PackageTests(unittest.TestCase):
                 component += f'<service android:name="{activity}${service}" android:exported="false"/>'
             component += f'<service android:name="{activity}$LifecycleDisabled" android:enabled="false" android:exported="false"/>'
             component += f'<service android:name="{activity}$LifecycleRemote" android:process=":remote" android:exported="false"/>'
+            component += f'<service android:name="{activity}$ExitingRemote" android:process=":exiting" android:exported="false"/>'
             component += (f'<service android:name="{activity}$Foreground" android:foregroundServiceType="mediaPlayback" android:exported="false"/>'
                           f'<service android:name="{activity}$ForegroundRemote" android:process=":remote" '
                           'android:foregroundServiceType="mediaPlayback" android:exported="false"/>')
