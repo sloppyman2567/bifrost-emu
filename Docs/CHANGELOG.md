@@ -145,6 +145,8 @@ Fixed:
   notice it and exit, and never wait more than 10 seconds for their services.
 - With the LineageOS image, the first launch after Asgard started and the launch after it each rebuilt the game's
   runtime files, adding 2 to 5 seconds before the window opened. Launches now reuse them.
+- With the LineageOS image, every Android game froze for about 4 seconds just as its window first drew, and Google Play
+  services and ad pages took several seconds longer to start. Android's process starter now works again.
 
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 

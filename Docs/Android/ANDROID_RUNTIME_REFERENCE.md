@@ -553,7 +553,9 @@ opens Binder (`ZygoteInit.nativeZygoteInit`) and runs `ManagedLauncher --service
 ask for the caller's identity, so they are initialized only in children. `ProcessHost` follows each child through a
 pidfd (Linux 5.3, Python 3.9). A child ends with the Zygote, the Zygote with the supervisor. Children start as their own
 emulators while the Zygote is preloading, with APK tracing on, without pidfds and after any Zygote failure (logged as
-"Zygote retired" in `processes/zygote.log`). Measured on Battle Cats (2026-11-11): WebView's two processes ready in
+"Zygote retired" in `processes/zygote.log`). `ZygoteHooks.preFork` waits until `/proc/<pid>/task/<pid>/stat` counts
+one thread; the emulator serves it from the guest's tasks, and if the host's file answered instead, ART would abort the
+fork after about 4 s ("Failed to reach single-threaded state") while the app's UI thread waited. Measured on Battle Cats (2026-11-11): WebView's two processes ready in
 0.75-0.8 s after the request instead of about 3.4 s, the Play Store companion in 1.3 s instead of 3.9 s (the slower
 figures are the same build's own-emulator path); microG's two forked processes took 1.7-2.2 s, their own-emulator time
 was not measured. Of microG's time about 0.7 s per process was its class loader: GmsCore keeps 48 MB of dex
