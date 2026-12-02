@@ -44,6 +44,8 @@ have.
   rc.1, so nothing changes in how programs run.
 - The window title and the stats panel name your CPU, shortened to the model (`AMD Ryzen 7 5800X3D`, `Intel Core
   i7-12700K`), and the panel shows it on a line of its own.
+- The in-window stats panel takes about a third of the CPU time it did. Its rounded background is drawn once for each
+  panel size instead of at every refresh, and it looks exactly the same.
 - An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app
   that made a Vulkan device. The panel and the title agree.
 - A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
