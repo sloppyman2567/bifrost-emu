@@ -149,7 +149,8 @@ profiler started and no viewer, about 55 ns more with a viewer connected. Checke
 tools built from the same release (zone names, thread names, frames, a fork-heavy program, target matching), not with the profiler
 window or an Android game.
 
-`BIFROST_REGALLOC_PROFILE=path` writes a row per emitted IR range (`%p` in the path is the process id). It is large: an Android
+`BIFROST_REGALLOC_PROFILE=path` writes a row per emitted IR range (`%p` in the path is the process id; a forked process, such as an
+Android app started from its Zygote, opens its own file). It is large: an Android
 game wrote 3.3 GB in 15 seconds. The file now stops at `BIFROST_REGALLOC_PROFILE_MB` (default 256 MiB, counting what the file
 already holds, since it is appended to), prints a notice on stderr and leaves a `# cap reached` line; blocks translated after that
 are not recorded.

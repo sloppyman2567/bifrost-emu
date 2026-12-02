@@ -97,7 +97,7 @@ A new history section can make an older "not measured" or "next section" line wr
   (`FrostJIT::try_lock_for_fork`), and the child re-creates them and restarts the preemption ticker
   (`reset_after_fork_child`, `Runtime/Fork.cpp`); the private code buffer gives each process its own
   copy. A new JIT lock that a translation, publication or invalidation holds goes into that set. `BIFROST_PERF_MAP` notes
-  its map's length there (every publication holds `blocks_mutex_`) and the child copies that prefix into its own map. When
+  its map's length there (every publication holds `blocks_mutex_`) and the child copies that prefix into its own map. `BIFROST_REGALLOC_PROFILE` reopens its file in a child under the child's `%p`. When
   the locks cannot be taken, or per-thread JITs exist, the child runs interpreted as before. `execve`
   gives the new image a fresh JIT (`Emulator::restart_jit_for_exec`, which abandons the old one because
   the caller is still returning through its code buffer). Anything process-wide a JIT starts must be

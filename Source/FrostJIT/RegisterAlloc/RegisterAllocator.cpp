@@ -46,10 +46,20 @@ void FrostJIT::write_allocation_profile(size_t begin, size_t hot_end, size_t col
     // translated later are not recorded, and the file says so once.
     static uint64_t written = 0;
     static bool capped = false;
+    // A fork child opens its own file (`%p` is its pid): rows from several processes would interleave in one file at
+    // code addresses they share. No translation is running at a fork and every call flushes, so the inherited stream
+    // holds nothing unwritten.
+    static pid_t owner = 0;
     std::lock_guard<std::mutex> lock(output_mutex);
+    if (attempted && owner != getpid()) {
+        if (output) std::fclose(output);
+        output = nullptr;
+        attempted = capped = false;
+    }
     if (capped) return;
     if (!attempted) {
         attempted = true;
+        owner = getpid();
         std::string path = dbg().regalloc_profile;
         if (const auto pos = path.find("%p"); pos != std::string::npos)
             path.replace(pos, 2, std::to_string(getpid()));
