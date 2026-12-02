@@ -426,7 +426,7 @@ void PersistentCache::note_use(const CacheRecordHeader* used) {
 // The segment's header counts too, before the segment exists.
 bool PersistentCache::would_exceed_budget_locked(size_t bytes) const {
     const uint64_t header = segment_fd_ < 0 ? sizeof(CacheFileHeader) : 0;
-    return usage_base_ + written_ + header + pending_.size() + bytes > budget_;
+    return usage_base_ + written_ + in_flight_ + header + pending_.size() + bytes > budget_;
 }
 
 void PersistentCache::append_touches_locked() {
@@ -489,11 +489,12 @@ void PersistentCache::flush() {
         append_touches_locked();
         batch.swap(pending_);
         if (batch.empty() || !open_segment_locked()) return;
+        in_flight_ = batch.size();
     }
-    if (write_all(segment_fd_, batch.data(), batch.size())) {
-        std::lock_guard<std::mutex> lock(mu_);
-        written_ += batch.size();
-    }
+    const bool written = write_all(segment_fd_, batch.data(), batch.size());
+    std::lock_guard<std::mutex> lock(mu_);
+    in_flight_ = 0;
+    if (written) written_ += batch.size();
 }
 
 void PersistentCache::flush_all() {
@@ -508,8 +509,8 @@ void PersistentCache::after_fork_child() {
     c->segment_fd_ = -1;
     c->pending_.clear();
     c->pending_touches_.clear();
-    c->usage_base_ += c->written_;  // the parent's segment is on disk
-    c->written_ = 0;
+    c->usage_base_ += c->written_ + c->in_flight_;  // the parent's segment is on disk, or will be
+    c->written_ = c->in_flight_ = 0;
     c->writer_started_ = false;
     c->pid_ = getpid();
 }

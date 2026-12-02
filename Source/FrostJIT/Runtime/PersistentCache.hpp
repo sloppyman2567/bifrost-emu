@@ -114,6 +114,7 @@ private:
     bool writer_started_ = false, stop_ = false;
     int segment_fd_ = -1;
     uint64_t written_ = 0;
+    uint64_t in_flight_ = 0;  // a batch flush() is writing: counted against the budget until it is in written_
     int pid_ = 0;
 };
 } // namespace arm64emu
