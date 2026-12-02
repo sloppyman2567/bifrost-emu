@@ -39,6 +39,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
+#include <new>
 #include <string>
 namespace arm64emu {
 std::atomic<uint64_t> FrostJIT::next_cache_generation_{1};
@@ -704,17 +706,48 @@ void FrostJIT::remember_code_granules(uint64_t pc, const BlockEntry& entry) {
 // later lines win when a flushed cache reuses an address. The name gives the
 // guest PC and its host-window address, which /proc/<pid>/maps resolves to
 // the guest library.
+namespace {
+// One map per process, as perf looks it up by pid. Every publication holds blocks_mutex_, which a fork takes, so the
+// length noted before the fork is exactly the parent's blocks that the child inherits.
+std::mutex perf_map_mu;
+FILE* perf_map_file;
+char perf_map_path[64];
+long perf_map_length_at_fork = -1;
+}  // namespace
+void FrostJIT::perf_map_before_fork() {
+    std::lock_guard<std::mutex> lock(perf_map_mu);
+    perf_map_length_at_fork = perf_map_file ? ftell(perf_map_file) : -1;
+}
+void FrostJIT::perf_map_after_fork_child() {
+    new (&perf_map_mu) std::mutex();
+    if (!perf_map_file) return;
+    FILE* parent = fopen(perf_map_path, "r");
+    fclose(perf_map_file);  // this process's copy of the descriptor; every line was flushed
+    perf_map_file = nullptr;
+    snprintf(perf_map_path, sizeof(perf_map_path), "/tmp/perf-%d.map", static_cast<int>(getpid()));
+    FILE* own = fopen(perf_map_path, "w");
+    if (own && parent) {
+        char chunk[65536];
+        for (long left = perf_map_length_at_fork; left > 0;) {
+            const size_t got = fread(chunk, 1, std::min<long>(left, sizeof(chunk)), parent);
+            if (!got) break;
+            fwrite(chunk, 1, got, own);
+            left -= static_cast<long>(got);
+        }
+        fflush(own);
+    }
+    if (parent) fclose(parent);
+    perf_map_file = own;
+}
 void FrostJIT::write_perf_map(uint64_t pc, const BlockEntry& entry) {
-    static std::mutex mu;
-    static FILE* file;
     const auto* start = reinterpret_cast<const uint8_t*>(entry.fn);
     if (!start || start < code_buf_ || start >= code_buf_ + code_buf_limit_) return;
     const uint8_t* end = start + entry.emitted_bytes;
-    std::lock_guard<std::mutex> lock(mu);
+    std::lock_guard<std::mutex> lock(perf_map_mu);
+    FILE*& file = perf_map_file;
     if (!file) {
-        char path[64];
-        snprintf(path, sizeof(path), "/tmp/perf-%d.map", static_cast<int>(getpid()));
-        file = fopen(path, "a");
+        snprintf(perf_map_path, sizeof(perf_map_path), "/tmp/perf-%d.map", static_cast<int>(getpid()));
+        file = fopen(perf_map_path, "a");
         if (!file) return;
     }
     fprintf(file, "%llx %llx aarch64:%llx @%llx\n",

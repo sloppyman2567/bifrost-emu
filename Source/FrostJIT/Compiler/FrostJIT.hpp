@@ -1271,6 +1271,9 @@ private:
     void note_published(uint64_t pc, const BlockEntry& entry);  // what every publication records beside blocks_
     void publish_block(uint64_t pc, const BlockEntry& entry);
     void write_perf_map(uint64_t pc, const BlockEntry& entry);  // BIFROST_PERF_MAP
+    // A fork child gets its own perf-<pid>.map, starting with the parent's lines from the fork (its inherited blocks).
+    static void perf_map_before_fork();      // with the fork's JIT locks held
+    static void perf_map_after_fork_child();
     // Back-reference index: maps target_pc → list of source_pcs whose
     // chain_target_pc equals target_pc. Maintained incrementally at
     // translate-time (each block adds itself to its target's back-ref

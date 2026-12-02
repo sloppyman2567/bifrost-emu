@@ -115,7 +115,7 @@ The user-facing switches are listed above and in [Build, configure and contribut
 |---|---|
 | `BIFROST_JIT_THRESHOLD=N` | Interpret a block for N instructions before compiling it (0, the default, compiles from the start; `[jit] threshold` in the config). |
 | `BIFROST_JIT_TRACE / BIFROST_JIT_DUMP / BIFROST_DUMP_PC=0x...` | Trace JIT dispatch; dump each block's IR after the optimizer; restrict that dump to one block pc. |
-| `BIFROST_PERF_MAP` | Write `/tmp/perf-<pid>.map` with guest block names for `perf`. |
+| `BIFROST_PERF_MAP` | Write `/tmp/perf-<pid>.map` with guest block names for `perf`. A forked process (an Android app from its Zygote) gets its own map, starting with the blocks it inherited. |
 | `BIFROST_PROF / BIFROST_PC_HIST / BIFROST_STATS_PERIOD=N` | Where host CPU time goes by thread and part of the translated code, the hottest guest blocks and the hot loops among them, and each thread's time in futex, poll, sleep, I/O, ioctl and GL calls; every N seconds as well as at exit ([JIT.md](PROFILING.md#where-host-time-goes-bifrost_prof)). `BIFROST_PROF=tracy[:TARGET]` sends a Tracy timeline instead, in a build made with `make USE_TRACY=1` ([JIT.md](PROFILING.md#timeline-with-tracy-bifrost_proftracy)). |
 | `BIFROST_BLOCK_PROF / BIFROST_CLASS_PROF / BIFROST_CLASS_PROF_PERIOD=N` | Print the JIT's per-block profile; count interpreter instruction classes, reported every N instructions (default 20,000,000). |
 | `BIFROST_JIT_DISPATCH_STATS / BIFROST_REGALLOC_STATS / BIFROST_FALLBACK_PROFILE=path` | TLS dispatch-cache telemetry; per-block spill and reload density; a complete per-thread inventory of interpreter fallbacks (`%p` in the path becomes the host pid). |

@@ -7,6 +7,7 @@
 // each patch and extend only their own copy.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
+#include "System/Core/DebugFlags.hpp"
 #include <new>
 namespace arm64emu {
 
@@ -21,7 +22,10 @@ bool FrostJIT::try_lock_for_fork() {
     // The compilers work without a lock: hold the pool and find them all idle. While they are not, new compiles wait a
     // moment, or a process whose threads translate all the time would never let the fork in.
     const bool pool = pool_mutex_.try_lock();
-    if (pool && compiling_pcs_.empty()) return true;
+    if (pool && compiling_pcs_.empty()) {
+        if (dbg().jit_perf_map) perf_map_before_fork();
+        return true;
+    }
     if (pool) {
         compiles_paused_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
         pool_mutex_.unlock();
@@ -60,6 +64,7 @@ void FrostJIT::reset_after_fork_child() {
     compile_invalidations_overflow_ = false;
     // MT code returns to the dispatcher (signals, exit) only when the epoch moves, and the parent's ticker is gone.
     if (mt_active()) jit_start_preempt_ticker();
+    if (dbg().jit_perf_map) perf_map_after_fork_child();
 }
 
 }  // namespace arm64emu
