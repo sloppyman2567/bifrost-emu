@@ -38,7 +38,8 @@ A new history section can make an older "not measured" or "next section" line wr
 - Carry's profile and flip (`Carry/HotSide.cpp`, `BIFROST_NO_CARRY_FOLLOW`): a block with exits Carry formed runs a 1,024-entry budget check at its
   common entry and counts each exit's taken tail; the trip stub leaves for the dispatcher before the block runs, so it may only sit where nothing is
   dirty (after the entry loads, before the pc store). `carry_trip` runs in a generated frame with no lock held, takes the table lock, and must keep
-  `back_refs_[pc]` across `retire_blocks_locked` (the retire erases it, and a retranslation whose predecessors were forgotten is chained into by nobody).
+  `back_refs_[pc]` across `retire_blocks_locked` (the retire erases it, and a retranslation whose predecessors were forgotten is chained into by nobody;
+  put the saved list back with `restore_back_refs`, which leaves out predecessors the same retire took).
   A flipped exit's continuation is the branch target, not `pc + 4`: anything that reasons about what runs after a mid-block exit (the NZCV-dead check
   in `SideExit.cpp`) asks `carry_continuation`. A flipped block is not contiguous: it takes the `has_inlined_leaf` path and records its ranges in
   `inlined_ranges_`, so nothing may assume `start_pc + count * 4` for it, and a loop exit that leaves the block early (the two-call limit) must first move `cur_pc` to the
@@ -404,7 +405,9 @@ A new history section can make an older "not measured" or "next section" line wr
   its unpatched form is `kSlotNop5`. MT revokes data cells, never instructions.
 - Per-block bookkeeping is the JIT's largest heap cost (~700k blocks per Android app;
   `[JIT] metadata MiB:` in `Runtime/MemoryStats.cpp`). Keep `BlockEntry` grouped by
-  field size, with 32-bit code offsets. MT keeps no `back_refs_`: a block's edges hang on its
+  field size, with 32-bit code offsets. Single-thread `back_refs_` is exact and has no size cap or rebuild: `retire_blocks_locked` takes each
+  victim out of its targets' lists, and `publish_block` and `register_side_exit_stubs` drop a replaced entry's references (`drop_out_back_refs`).
+  Any new path that removes or replaces a `blocks_` entry must do the same, or the index grows for the life of the JIT. MT keeps no `back_refs_`: a block's edges hang on its
   `BlockEntry::edges`, the edges to a pc on its `mt_targets_` record, and only `link_mt_block`, `refresh_mt_edges` and the retire paths write their cells.
   Add a container to `dump_memory_stats` when you add per-block state, and to
   `release_resources` (`Runtime/Generations.cpp`) when it is per-block or generated code addresses it.

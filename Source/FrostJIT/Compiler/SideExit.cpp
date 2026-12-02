@@ -206,7 +206,9 @@ void FrostJIT::register_side_exit_stubs(uint64_t start_pc) {
         stub.chain_patch_off = static_cast<uint32_t>(it->second[k].slot);
         if (it->second[k].layout) stub.reg_pass = add_reg_pass({0, it->second[k].layout, 0, 0});
         stub.verified_once = true;
-        blocks_[key] = stub;
+        BlockEntry& slot = blocks_[key];
+        drop_out_back_refs(key, slot);  // a stub left by an earlier translation of start_pc
+        slot = stub;
         add_back_ref(stub.chain_target_pc, key);
         keys.push_back(key);
     }

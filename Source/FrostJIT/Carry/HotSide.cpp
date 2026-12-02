@@ -104,7 +104,7 @@ void FrostJIT::retire_for_retranslation_locked(uint64_t pc) {
     std::vector<uint64_t> predecessors;
     if (const auto refs = back_refs_.find(pc); refs != back_refs_.end()) predecessors = refs->second;
     retire_blocks_locked({pc});
-    if (!predecessors.empty()) back_refs_[pc] = std::move(predecessors);
+    restore_back_refs(pc, std::move(predecessors));  // without pc itself, if it looped to itself
 }
 
 }  // namespace arm64emu

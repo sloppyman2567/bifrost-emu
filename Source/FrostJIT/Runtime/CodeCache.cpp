@@ -632,9 +632,7 @@ void FrostJIT::chain_back_references(uint64_t target_pc) {
     // Patch any cached block whose chain_target_pc == target_pc.
     //
     // Uses the back_refs_ index for O(k) lookup (k = number of back-
-    // refs, typically 1-3). Falls back to O(N) scan if the index is
-    // missing for this target_pc — defensive, shouldn't happen since
-    // the index is maintained at translate-time.
+    // refs, typically 1-3); there is no scan of blocks_ (see the end).
     auto target_it = blocks_.find(target_pc);
     if (target_it == blocks_.end()) return;
     const uint8_t* target_fn = (chain_skip_enabled() && target_it->second.chain_entry)
@@ -679,22 +677,28 @@ void FrostJIT::add_back_ref(uint64_t target_pc, uint64_t src_pc) {
     // the MT transition clears this index; keeping it would cost ~80 bytes
     // per block for no reader.
     if (mt_active()) return;
-    // Memory cap: rebuild from the live blocks, dropping targets that only retired blocks named. Patched slots stay: retiring
-    // their target unpatches them through this index (and recycling would reuse the bytes they jump to). The next rebuild
-    // waits until the index has doubled, so live blocks alone never make every insertion rebuild it.
-    if (back_refs_.size() >= back_refs_rebuild_at_) {
-        back_refs_.clear();
-        for (const auto& kv : blocks_) {
-            const BlockEntry& e = kv.second;
-            if (e.chain_target_pc != 0)
-                back_refs_[e.chain_target_pc].push_back(kv.first);
-            if (e.has_taken_chain_slot && e.taken_chain_target_pc != 0 &&
-                e.taken_chain_target_pc != e.chain_target_pc)
-                back_refs_[e.taken_chain_target_pc].push_back(kv.first);
-        }
-        back_refs_rebuild_at_ = std::max<size_t>(1000000, 2 * back_refs_.size());
-    }
     back_refs_[target_pc].push_back(src_pc);
+}
+void FrostJIT::drop_back_refs(uint64_t target_pc, const uint64_t* srcs, size_t count) {
+    const auto it = back_refs_.find(target_pc);
+    if (it == back_refs_.end()) return;
+    auto& list = it->second;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](uint64_t pc) { return std::binary_search(srcs, srcs + count, pc); }),
+               list.end());
+    if (list.empty()) back_refs_.erase(it);
+}
+void FrostJIT::drop_out_back_refs(uint64_t src_pc, const BlockEntry& entry) {
+    // The same two targets publish_translation and register_side_exit_stubs add.
+    const uint64_t target = entry.chain_target_pc, taken = entry.taken_chain_target_pc;
+    if (target != 0) drop_back_refs(target, &src_pc, 1);
+    if (taken != 0 && taken != target) drop_back_refs(taken, &src_pc, 1);
+}
+void FrostJIT::restore_back_refs(uint64_t target_pc, std::vector<uint64_t> predecessors) {
+    predecessors.erase(std::remove_if(predecessors.begin(), predecessors.end(),
+                                      [&](uint64_t pc) { return !blocks_.count(pc); }),
+                       predecessors.end());
+    if (!predecessors.empty()) back_refs_[target_pc] = std::move(predecessors);
 }
 void FrostJIT::remember_code_granules(uint64_t pc, const BlockEntry& entry) {
     // Called under the table lock before publishing any public entry.
@@ -806,7 +810,10 @@ void FrostJIT::note_published(uint64_t pc, const BlockEntry& entry) {
 void FrostJIT::publish_block(uint64_t pc, const BlockEntry& entry) {
     note_published(pc, entry);
     if (recycles_code_) note_chunk_publication(pc, entry, *this);
-    blocks_[pc] = entry;
+    BlockEntry& slot = blocks_[pc];
+    // A replaced entry's slots leave the index (a new entry has no targets yet).
+    if (!mt_active()) drop_out_back_refs(pc, slot);
+    slot = entry;
 }
 
 // Appends the words fetched by the current compile when they are exactly
@@ -990,11 +997,16 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
         write_unpatched_slot(off);
     };
     if (!mt_active()) make_writable();
+    // The victims' own slots leave their targets' lists after the loop, one pass per target.
+    std::vector<std::pair<uint64_t, uint64_t>> out_refs;  // (target, victim)
     for (uint64_t vpc : victims) {
         auto victim_entry = blocks_.find(vpc);
         if (victim_entry != blocks_.end()) {
             retire_mt_source(victim_entry->second);
             if (recycles_code_) note_chunk_retirement(victim_entry->second);
+            const uint64_t target = victim_entry->second.chain_target_pc, taken = victim_entry->second.taken_chain_target_pc;
+            if (!mt_active() && target != 0) out_refs.emplace_back(target, vpc);
+            if (!mt_active() && taken != 0 && taken != target) out_refs.emplace_back(taken, vpc);
         }
         if (mt_active())
             mt_targets_.with(vpc, [](EdgeTarget& target) {
@@ -1030,6 +1042,14 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
         if (tls_last_block_.pc == vpc) tls_last_block_ = LastBlockCache{};
         inline_cache_erase(vpc);
         ibl_erase(vpc);
+    }
+    std::sort(out_refs.begin(), out_refs.end());
+    std::vector<uint64_t> srcs;
+    for (size_t i = 0; i < out_refs.size();) {
+        const uint64_t target = out_refs[i].first;
+        srcs.clear();
+        for (; i < out_refs.size() && out_refs[i].first == target; ++i) srcs.push_back(out_refs[i].second);
+        drop_back_refs(target, srcs.data(), srcs.size());
     }
     std::atomic_thread_fence(std::memory_order_release);
     if (!mt_active()) make_executable();

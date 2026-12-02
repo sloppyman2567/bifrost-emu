@@ -213,7 +213,7 @@ void FrostJIT::recycle_code_chunks() {
         for (uint64_t pc : part)
             if (const auto refs = back_refs_.find(pc); refs != back_refs_.end()) predecessors.emplace_back(pc, refs->second);
         retire_blocks_locked(part);
-        for (auto& kept : predecessors) back_refs_[kept.first] = std::move(kept.second);
+        for (auto& kept : predecessors) restore_back_refs(kept.first, std::move(kept.second));
         retired_blocks += part.size();
     }
     std::unique_lock<std::shared_mutex> table(blocks_mutex_);

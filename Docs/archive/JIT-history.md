@@ -2,6 +2,32 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## An exact back-reference index, and a million cold Lean blocks (2026-12-02)
+
+Workload: a static AArch64 musl program of 316,800 generated C functions (gcc `-O2 -fwrapv`, no loops), each called once,
+so every block is translated and run once. `BIFROST_CARRY=0`, one guest thread, `-v`. QEMU gives the same exit code.
+
+- 1,010,089 blocks, 7,112,025 guest instructions: 7.04 instructions per block (the `code-shape` line; executed
+  instructions over translated blocks, minus an empty program's, gives the same). 244 MB of code, 34.3 bytes per guest
+  instruction, RSS ~695 MB.
+- Compile time 6.60-6.79 s (6.5-6.7 us per block, ~0.94 us per guest instruction) over six runs, 88% of wall time.
+- One compile per run took 0.32-0.38 s. `perf` put it in `add_back_ref`: at 1,000,000 entries the index was cleared and
+  rebuilt from every live block (libc heap code, node allocation and vector growth), dropping nothing because no block had
+  been retired. With 883,710 blocks (index 892,487 entries, under the cap) the worst compile was 62 ms.
+
+Fix: the index is kept exact instead. A retired block leaves its targets' lists (one sorted pass per target), a replaced
+entry drops its references in `publish_block` and stub registration, and lists saved across a retirement are put back
+without the blocks it took (`restore_back_refs`). The cap and rebuild are gone. Same workload, three alternating pairs:
+compile 6.60-6.61 s -> 6.16-6.22 s, worst compile 334-342 ms -> 58-64 ms, wall 7.44-7.54 s -> 7.01-7.07 s, index size
+and RSS unchanged. The workload retires nothing, so the speed-up says nothing about the retire path's cost; its
+correctness rests on the JIT tests. With a 16 MiB cache (110 recycling rounds, 954,182 blocks retired, one run each) the
+index ended at 56,837 entries instead of 83,016, RSS 221 MB instead of 300 MB.
+
+The remaining ~60 ms worst compile is `back_refs_` growing its bucket array: `perf` (10 kHz) found bursts in its
+`_M_insert_unique_node` at 1.2, 2.5 and 5.0 s of about 8, 26 and 38 ms, one per doubling; the last, near 520k entries, is
+the 59 ms compile. Only single-threaded guests are affected: `add_back_ref` returns at once when MT is active, so
+multithreaded programs (every Android app) never had the old rebuild either.
+
 ## A full code cache recycles its oldest chunks (2026-12-02)
 
 Before, a full cache was replaced as a whole (`renew_jit`) and every hot block was translated again: Solar Smash filled two

@@ -1347,8 +1347,9 @@ private:
     // number of back-refs (typically 1-3), instead of O(N) scanning
     // all blocks. This makes it cheap enough to call on every cache
     // hit, not just at translate-time.
+    // Kept exact: a block leaves its targets' lists when it is retired or
+    // replaced (drop_back_refs), so the index never needs a rebuild.
     std::unordered_map<uint64_t, std::vector<uint64_t>> back_refs_;
-    size_t back_refs_rebuild_at_ = 1000000;  // add_back_ref's memory cap
     // Direct BL call sites (see emit_call_rel32_placeholder): code offsets
     // of the patchable `call rel32` slot, keyed by BL target pc, recorded
     // at BL_CALL codegen time. When the target block finally translates,
@@ -1434,10 +1435,15 @@ private:
     // Chain every cached block whose chain slot targets `target_pc`,
     // found through back_refs_ in O(k). No entry means no block targets it.
     void chain_back_references(uint64_t target_pc);
-    // Record that `src_pc`'s chain slot targets `target_pc`. Past the size
-    // cap the index is rebuilt from blocks_ with unpatched slots only, so
-    // no live reference is ever dropped.
+    // Record that `src_pc`'s chain slot targets `target_pc`.
     void add_back_ref(uint64_t target_pc, uint64_t src_pc);
+    // Remove the sorted `srcs` from `target_pc`'s list; an emptied list goes.
+    void drop_back_refs(uint64_t target_pc, const uint64_t* srcs, size_t count);
+    // Remove the references a table entry added for its own slots, before it
+    // is replaced (publish_block, stub registration). Single-thread only.
+    void drop_out_back_refs(uint64_t src_pc, const BlockEntry& entry);
+    // Put back the predecessors saved before a retirement, minus any it retired.
+    void restore_back_refs(uint64_t target_pc, std::vector<uint64_t> predecessors);
     // ── Persistent-cache recording (Runtime/CacheRecording.cpp) ─────
     // A recording compile logs every 64-bit immediate it emits; the sites
     // that embed host addresses name what they point at (note_host_reloc),
