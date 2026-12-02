@@ -22,7 +22,6 @@
 // IR is roughly 40% smaller than the naive IR and runs ~3x faster in
 // the x86 codegen.
 #include "FrostJIT/IR/IR.hpp"
-#include "FrostJIT/IR/SSA/SSA.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <cstdlib>
@@ -285,10 +284,6 @@ void optimize_ir(IRBlock& block) {
     const auto& fwd_ranges = dbg().fwd_ranges;
     if (!fwd_ranges.empty() && !bifrost::DebugFlags::in_ranges(fwd_ranges, block.start_pc))
         fwd_requested = false;
-    // Lean blocks keep the legacy scalar pipeline unless BIFROST_LEAN_SSA=1: the SSA adapter was a third of translation time
-    // for under 1% fewer instructions (Docs/archive/JIT-history.md).
-    block.ssa_optimized = fwd_requested && dbg().lean_ssa && !dbg().no_ssa &&
-        optimize_ir_ssa(block, dbg().ir_validate);
     bool block_has_atomics = false;
     if (fwd_requested) {
         for (const auto& inst : block.insts) {
@@ -298,7 +293,7 @@ void optimize_ir(IRBlock& block) {
             }
         }
     }
-    bool fwd_enabled = fwd_requested && !block_has_atomics && !block.ssa_optimized;
+    bool fwd_enabled = fwd_requested && !block_has_atomics;
     block.fwd_enabled = fwd_enabled;
     static thread_local OptimizerTables tables;
     ConstMap& consts = tables.consts;

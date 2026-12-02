@@ -741,7 +741,6 @@ struct IRBlock {
     // Optimization stats (filled by optimize_ir)
     int dce_removed = 0;
     int fold_subst  = 0;
-    bool ssa_optimized = false; // scalar SSA construction, value numbering and lowering ran
     bool fwd_enabled = false;  // load-forwarding ran (BIFROST_BLOCK_TRACE reports it)
     IRBlock() = default;
 };

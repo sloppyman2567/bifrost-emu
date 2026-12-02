@@ -24,7 +24,7 @@ AArch64 word
 |---|---|
 | Decoder and interpreter, shared by both engines | `Source/Interpreter/` |
 | IR operations, parameters, factories, validation | `IR/IR.hpp`, `Parameters.hpp`, `Factories.hpp`, `Passes/Validate.cpp` |
-| Translating to IR and optimizing it | `IR/Translate/`, `IR/Passes/Optimize.cpp`; scalar SSA in `IR/SSA/` (off by default) |
+| Translating to IR and optimizing it | `IR/Translate/`, `IR/Passes/Optimize.cpp` |
 | Building a block | `Compiler/BlockCompiler.cpp`, `BlockAnalysis.cpp`, `SideExit.cpp`, `RegisterPassing.cpp` |
 | Writing x86_64 code | `CodeGen/Integer/`, `CodeGen/FloatSIMD/`, `CodeGen/Native/`, `Backend/X86Emitter.cpp` |
 | Register allocation | `RegisterAlloc/RegisterAllocator.cpp`; vectors in `CodeGen/FloatSIMD/VectorCache.cpp` |

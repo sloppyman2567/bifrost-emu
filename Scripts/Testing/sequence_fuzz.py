@@ -3,7 +3,7 @@
 
 The JIT and the interpreter share one decoder and some semantic helpers, so `make verify` (JIT against interpreter)
 cannot see a bug they share. This compares both engines with an independent reference, qemu-aarch64, on random
-straight-line sequences, which is also where the JIT's register allocation, SSA, peepholes and flag elision act.
+straight-line sequences, which is also where the JIT's register allocation, IR optimizer, peepholes and flag elision act.
 
 Instructions are random words from the three A64 encoding groups that neither access memory nor branch:
 data processing (immediate), data processing (register) and scalar FP / Advanced SIMD. Register fields are biased

@@ -799,7 +799,7 @@ public:
     // pushes + 6 pops + mov rbp,rsp + sub rsp + mov rbx,rdi + mov r14,rsi
     // + mov rsp,rbp). Correctness rests on: cpu.regs[] being current at
     // every guest-instruction boundary (STORE_REG writes it directly), and
-    // the frame holding only SSA scratch vregs (def-before-use per block,
+    // the frame holding only block-local scratch vregs (def-before-use per block,
     // so cross-block home overlap is harmless). The chain slot moves BEFORE
     // the callee-saved restore; the cold exit (mov rsp,rbp; pop×6; ret) is
     // only reached when the slot is unpatched.

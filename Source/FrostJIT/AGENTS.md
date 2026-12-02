@@ -85,9 +85,8 @@ A new history section can make an older "not measured" or "next section" line wr
   entry register is in place or movable. A copy is forgotten when its host is overwritten only if that guest still lives there: clearing it after
   the guest moved on claimed a garbage host on a register exchange and miscompiled ART. `register_passing_plan` (host, in `make verify`) simulates
   the steps; a temporary `cmp host, [cpu.regs]; je; ud2` per claimed copy after the fix-ups (not kept) is how that bug was found.
-- `IR/` owns typed instructions, translation, scalar SSA, optimization and
-  validation. Factories/readers are the parameter contract. SSA currently models
-  scalar values; do not assume MemorySSA or complete vector/FP state coverage.
+- `IR/` owns typed instructions, translation, optimization and validation.
+  Factories/readers are the parameter contract.
 - `CodeGen/` owns operation emission; `Backend/` owns host instruction encoding;
   `RegisterAlloc/` owns scalar mappings and spills; `Runtime/` owns dispatch,
   caching, fault recovery and profiling. Sparse host-side tables (fault sites,
@@ -278,7 +277,7 @@ A new history section can make an older "not measured" or "next section" line wr
   (`emit_simd_qc_unless_equal`); differential verification does not compare
   FPSR, so check it against QEMU.
 - Translation cost counts: a pass that costs more translation time than the code it saves is not worth running on every block
-  (`[JIT] compile:` in `-v`; the Lean SSA adapter was dropped for that, `BIFROST_LEAN_SSA=1` brings it back). Per-block state
+  (`[JIT] compile:` in `-v`; the scalar SSA pass was dropped for that and later removed). Per-block state
   that only a debug mode reads is built only in that mode: `record_verification_stores` runs under `BIFROST_JIT_VERIFY` alone, so
   anything new that replay needs from a block must be recorded there too. Clearing a 4096-entry table per block is a cost, and so is a hash
   node per vreg: `optimize_ir` keeps its per-block state in thread-local `EpochTable`s (O(1) clear, no allocation), so a new per-block map

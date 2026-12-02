@@ -40,6 +40,8 @@ have.
   look like a hang.
 - You can stop an install with the Stop button and start it again later; it carries on from what was already downloaded.
   Reinstalling and uninstalling ask first.
+- The JIT's scalar SSA pass is gone, and so are `BIFROST_LEAN_SSA` and `BIFROST_NO_SSA`. It had been off by default since
+  rc.1, so nothing changes in how programs run.
 - The window title and the stats panel name your CPU, shortened to the model (`AMD Ryzen 7 5800X3D`, `Intel Core
   i7-12700K`), and the panel shows it on a line of its own.
 - An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app

@@ -2,6 +2,20 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Scalar SSA removed (2026-12-02)
+
+`IR/SSA/` (837 lines), `Tests/Host/ir_ssa.cpp`, the `test-ir-ssa` rule and its place in `make verify`, `IRBlock::ssa_optimized` and the
+`BIFROST_LEAN_SSA` / `BIFROST_NO_SSA` switches are gone. Since 2026-11-23 (below) the pass ran on no block unless `BIFROST_LEAN_SSA=1`
+was set; the gate in `optimize_ir` never looked at Carry, so Carry blocks never ran it either, and the multi-block graph had had no user
+since Tier-2 was removed. What it bought when it ran is in the 2026-11-23 section: 0.64% fewer CoreMark instructions for a third of
+translation time. The Carry region design in the guide does not use it. Forwarding (`fwd_enabled`) now depends only on the request and
+on the block having no atomics, which is what it was whenever SSA did not run.
+
+Checked: full build (`USE_SDL2=1 USE_THUNK_GL=1 all lib`; the three `-Wstringop-overflow` warnings in `NativeStructure.cpp` come from the
+unchanged file and appear on the previous commit too), `make verify` (114 differential fixtures, 18 threaded oracle runs) and
+`run_tests.sh --strict --filter jit` (61 of 62; `jit_mt_publication` timed out while the header change made its library build a full
+rebuild, and passed alone) and `window_bounds`. No game was run; generated code does not change when the switch is off.
+
 ## Soft pins: loop-invariant registers beside the pins (2026-11-29)
 
 Asked for as "extend the register passing properly" for CoreMark. Reading the code first changed the target: the two matrix loops

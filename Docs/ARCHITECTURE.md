@@ -10,7 +10,7 @@ the emulator's memory, signal, syscall, loader and host-service implementations.
 flowchart LR
     ELF["ARM64 ELF / APK"] --> Loader["Loader + dynamic linker"]
     Loader --> Decoder
-    Decoder --> IR["IR translator<br/>scalar SSA + passes"]
+    Decoder --> IR["IR translator<br/>+ passes"]
     IR --> JIT["FrostJIT<br/>x86_64 codegen"]
     Decoder --> Interp["Reference interpreter"]
     JIT <-->|"fallback, verify"| Interp
@@ -55,8 +55,8 @@ Read [the JIT guide](JIT.md) before changing the compiler or JIT-facing decoder.
 inline leaves and decides whether a successor overwrites NZCV first; `BlockCompiler.cpp` orchestrates Lean translation, emission and
 publication; `LeanPrescan.hpp` holds the per-op plan Lean makes for a block before compiling it (fold requests, pin plan) and
 `LeanPrescan.cpp` the scans that fill it. `VerificationStores.cpp` collects store footprints for differential
-replay (only under `BIFROST_JIT_VERIFY`). IR construction, scalar SSA and optimization are in `IR/Builder.*`,
-`IR/SSA/` and `IR/Passes/`; translation is in `IR/Translate/`. `IR/IR.hpp`
+replay (only under `BIFROST_JIT_VERIFY`). IR construction and optimization are in `IR/Builder.*` and
+`IR/Passes/`; translation is in `IR/Translate/`. `IR/IR.hpp`
 declares `IROp` and `IRInst` and includes the typed parameter structs
 (`IR/Parameters.hpp`) and their inline factories/readers (`IR/Factories.hpp`).
 
