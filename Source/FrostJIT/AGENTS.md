@@ -373,7 +373,10 @@ A new history section can make an older "not measured" or "next section" line wr
   `carry_promote`, before the invalidation is logged) and never cleared: whoever inserts into `blocks_`, `carry_rounds_`, `carry_done_`,
   `carry_follow_taken_` or `carry_hot_` adds the pc first. Side-exit stub keys are the exception (ST only,
   never looked up through the filter).
-- `mt_targets_` records keep their address until `release_resources` (in-flight compiles hold pointers): empty them with `reset`, never `clear`, while the JIT runs. Whatever
+- `mt_targets_` records keep their address while a compile may hold them (it finds them before it takes the table lock). Find one with
+  `edge_target`, which stamps the epoch in `touched`, and empty them with `reset_edge_targets`, which stamps every one, never with
+  `mt_targets_.at`, `reset` or `clear` while the JIT runs. A compaction erases a record with no `in`, no `block` and `touched` older
+  than `jit_generations::passed_epoch()` (`sweep_edge_targets_locked`): no compile spans a dispatch boundary, so none still holds it. Whatever
   removes an entry from `blocks_` must clear `EdgeTarget::block`. A shard lock is taken inside the table lock or alone, and nothing is locked inside it.
 - Cache maintenance and mprotect keep a Lean block whose recorded
   instruction words (`code_words_`) are unchanged. A translation must depend
@@ -421,6 +424,9 @@ A new history section can make an older "not measured" or "next section" line wr
     out-edges in `note_chunk_retirement`). A new kind needs the same.
   - A new index into `code_words_`, `flag_dep_table_`, `reg_pass_`, `reg_stubs_` or `mt_edges_` held outside a live `BlockEntry` must be rebased
     by `compact_side_tables_locked`, or must not live across a recycle (which holds the compile lock and the exclusive table lock).
+  - The same compaction prunes the per-pc tables that would otherwise keep every pc ever translated: `code_index_` drops pcs not in
+    `blocks_`, `retired_pcs_` is emptied (the `recompiles` count then misses a pc retired before it) and dead `mt_targets_` records
+    are swept (`records_swept=` in `[JIT] recycling:`). A new per-pc table that outlives its blocks needs a prune there too.
   - A direct-call or patch record that names a code offset must be purged when its chunk is recycled, as `recycle_code_chunks` does for
     `pending_call_sites_` and `direct_call_sites_`.
   - A compile that rewinds to a saved offset must not take a new lease in between (the disk-cache proof compile never does).

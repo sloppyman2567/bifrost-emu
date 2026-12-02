@@ -265,10 +265,10 @@ void FrostJIT::dump_code_cache_stats() {
     }
     if (recycles_code_) {
         std::lock_guard<std::mutex> lease(lease_mutex_);
-        fprintf(stderr, "[JIT] recycling: rounds=%llu blocks=%llu chunks_reused=%llu waits=%llu compactions=%llu free=%zu draining=%zu sealed=%zu\n",
+        fprintf(stderr, "[JIT] recycling: rounds=%llu blocks=%llu chunks_reused=%llu waits=%llu compactions=%llu records_swept=%llu free=%zu draining=%zu sealed=%zu\n",
                 (unsigned long long)recycle_rounds.load(), (unsigned long long)recycle_blocks.load(),
                 (unsigned long long)recycle_chunks.load(), (unsigned long long)recycle_waits.load(),
-                (unsigned long long)recycle_compactions.load(), free_chunks_.size(), draining_chunks_.size(), sealed_chunks_.size());
+                (unsigned long long)recycle_compactions.load(), (unsigned long long)recycle_records_swept.load(), free_chunks_.size(), draining_chunks_.size(), sealed_chunks_.size());
     }
     // Shape of the published code: guest instructions covered against host bytes emitted, to
     // tell bytes-per-instruction growth from sheer block count when the cache is large.
@@ -376,7 +376,7 @@ void FrostJIT::collect_edges(BlockEntry& entry) {
                 for (const SideExitSlot& exit : compiled_side_exits_)
                     if (exit.slot == edge.slot) edge.layout = exit.layout;
         }
-        if (mt_active()) edge.to = &core_->mt_targets_.at(edge.target_pc);
+        if (mt_active()) edge.to = &core_->edge_target(edge.target_pc);
         edge.next_out = entry.edges;
         entry.edges = &edge;
     }
@@ -487,6 +487,15 @@ void FrostJIT::emit_indirect_branch_probe() {
     }
 }
 // Points an edge at its target's translation, or at the edge's own cold exit when there is none.
+FrostJIT::EdgeTarget& FrostJIT::edge_target(uint64_t pc) {
+    return mt_targets_.at(pc, [](EdgeTarget& target) {
+        target.touched = jit_generations::g_epoch.load(std::memory_order_seq_cst);
+    });
+}
+void FrostJIT::reset_edge_targets() {
+    // Stamped as found now: an in-flight compile may hold any of them.
+    mt_targets_.reset({nullptr, nullptr, jit_generations::g_epoch.load(std::memory_order_seq_cst)});
+}
 void FrostJIT::link_mt_edge(MtEdge& edge, const BlockEntry* target) {
     uint64_t to = 0;
     if (target && target->fn && !target->interp_only)
@@ -1065,7 +1074,7 @@ void FrostJIT::invalidate_all() {
         edge->live = false;
         edge->target.store(0, std::memory_order_release);
     }
-    mt_targets_.reset();
+    reset_edge_targets();
     if (blocks_.empty()) return;
     for (const auto& kv : blocks_) retired_pcs_.insert(kv.first);
     if (mt_active()) {
@@ -1115,7 +1124,7 @@ void FrostJIT::enter_multithreaded() {
         edge->live = false;
         edge->target.store(0, std::memory_order_release);
     }
-    mt_targets_.reset();
+    reset_edge_targets();
     for (auto& kv : blocks_) {
         auto& entry = kv.second;
         for (size_t off : {entry.chain_patch_off, entry.taken_chain_patch_off})

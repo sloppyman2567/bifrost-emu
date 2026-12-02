@@ -44,10 +44,13 @@ for budget in (1,64):
     assert generations,'No generation counters'
     retired,released=map(int,generations[-1])
     rounds=int(re.findall(r'recycling: rounds=(\d+)',log)[-1])
+    swept=int(re.findall(r'recycling: .* records_swept=(\d+)',log)[-1])
     if budget==1:
         # The 1 MiB cache fills over and over: its oldest chunks are reused instead of falling back to
-        # the interpreter for good, and any instance replaced meanwhile is released.
+        # the interpreter for good, and any instance replaced meanwhile is released. Compactions also
+        # free the edge records of pcs that are no longer chain targets.
         assert rounds>=1 and released>=retired-1,(rounds,retired,released)
+        assert swept>0,'Compactions kept every edge record'
     else:
         assert growths>0 and overflows==0 and fallbacks==0 and retired==0 and rounds==0,(growths,overflows,fallbacks,retired,rounds)
         assert translated<20000,'Cached fallback targets are being recompiled'

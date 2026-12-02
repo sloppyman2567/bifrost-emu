@@ -11,7 +11,8 @@
 //
 // Generated code addresses Carry profiles, Lean budgets and the cells of its out-edges directly, so those are reused or
 // freed with the chunk's bytes, not when its blocks are retired. The indexed side tables (code words, flag deps, register
-// passing) are rebuilt from the live blocks when they have doubled since the last rebuild.
+// passing) are rebuilt from the live blocks when they have doubled since the last rebuild, and the per-pc tables (code index,
+// retired pcs, edge records) forget the pcs whose code is gone.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
 #include <algorithm>
@@ -247,8 +248,8 @@ void FrostJIT::compact_side_tables_if_grown_locked() {
     if (tables >= 2 * std::max<size_t>(side_tables_after_compaction_, size_t{1} << 16)) compact_side_tables_locked();
 }
 
-// Rebuilds the indexed side tables from the live blocks and drops the edges of reused chunks. Under the compile lock, the
-// exclusive table lock and lease_mutex_: nothing else holds an index into the core's tables then.
+// Rebuilds the indexed side tables from the live blocks, drops the edges of reused chunks and prunes the per-pc tables. Under
+// the compile lock, the exclusive table lock and lease_mutex_: nothing else holds an index into the core's tables then.
 void FrostJIT::compact_side_tables_locked() {
     decltype(code_words_) words;
     decltype(flag_dep_table_) deps;
@@ -285,8 +286,27 @@ void FrostJIT::compact_side_tables_locked() {
     reg_pass_.swap(passes);
     reg_stubs_.swap(stubs);
     mt_edges_.swap(edges);  // the old array frees the reclaimed edges
+    // Per-pc tables that would otherwise keep every pc ever translated: the code index lists a retired pc until an invalidation
+    // visits its granules, the recompile count remembers each retired pc, and an edge record stays after its last edge goes.
+    code_index_.visit(0, UINT64_MAX, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
+    {
+        decltype(retired_pcs_) empty;
+        retired_pcs_.swap(empty);
+    }
+    recycle_records_swept.fetch_add(sweep_edge_targets_locked(), std::memory_order_relaxed);
     side_tables_after_compaction_ = code_words_.size() + flag_dep_table_.size() + reg_pass_.size() + reg_stubs_.size() + mt_edges_.size();
     recycle_compactions.fetch_add(1, std::memory_order_relaxed);
+}
+
+// A record goes when nothing needs it: no edge links to it, no block is published at it, and no compile can still hold it. A
+// compile finds its records after its thread's last dispatch boundary and publishes or gives up before the next one, and a
+// thread parked in a syscall is not compiling (Generations.hpp), so once every thread has passed an epoch after `touched`,
+// the compiles that found the record have ended. A compile that asks for the pc later makes a new record.
+size_t FrostJIT::sweep_edge_targets_locked() {
+    const uint64_t passed = jit_generations::passed_epoch();
+    return mt_targets_.erase_if([&](uint64_t, const EdgeTarget& target) {
+        return !target.in && !target.block && target.touched < passed;
+    });
 }
 
 }  // namespace arm64emu

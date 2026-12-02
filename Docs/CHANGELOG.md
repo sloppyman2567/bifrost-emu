@@ -48,6 +48,8 @@ have.
   running that code, and keeps the rest, so a game that fills the cache doesn't have to translate everything again. If a thread
   holds on to old code for too long, the cache is replaced as a whole, as before. `[JIT] recycling:` in the `-v` stats
   shows how often it happened.
+- A JIT that recycles its cache also forgets the bookkeeping for code it freed, so its memory stops growing with all the
+  code it ever translated. With a 16 MiB cache and eight threads compiling new code, it used about 120 MB less memory.
 - A single-threaded program no longer stalls for about a third of a second once the JIT holds a million blocks. Its index
   of which blocks jump to which was rebuilt from scratch at that size; it now stays exact as blocks come and go.
 - The in-window stats panel takes about a third of the CPU time it did. Its rounded background is drawn once for each

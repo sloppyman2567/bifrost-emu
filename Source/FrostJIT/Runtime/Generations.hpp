@@ -73,6 +73,8 @@ uint64_t retire(FrostJIT* retired);
 // every thread has passed it, i.e. none can still run the retired code.
 uint64_t fence();
 bool passed(uint64_t epoch);
+// The newest epoch every thread has passed (passed(e) for every e up to it), for a caller that asks about many epochs.
+uint64_t passed_epoch();
 // The instance is about to be destroyed (its emulator is going away): drop it from the queue and
 // wait for a release the reaper has already started on it.
 void forget(FrostJIT* jit);

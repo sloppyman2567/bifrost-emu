@@ -259,7 +259,7 @@ void FrostJIT::flush_cache() {
     // the next translation: W^X violated during execution).
     std::unique_lock<std::shared_mutex> lock(blocks_mutex_);
     blocks_.clear();
-    mt_targets_.reset();
+    reset_edge_targets();
     reg_pass_.clear();
     reg_stubs_.clear();
     side_stubs_.clear();

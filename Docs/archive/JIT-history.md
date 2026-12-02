@@ -2,6 +2,35 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Recycling forgets the per-pc tables of freed code (2026-12-02)
+
+Recycling freed the code but kept three per-pc tables for every pc ever translated (previous sections): `code_index_` listed a
+retired pc until an invalidation visited its granules, `retired_pcs_` held every retired pc for the `recompiles` count, and
+`mt_targets_` kept a record for every chain target, since an in-flight compile may hold a pointer to one. The side-table
+compaction (when the side tables have doubled) now prunes all three: `code_index_` drops pcs not in `blocks_` (the rule
+invalidation already used), `retired_pcs_` is emptied, and `sweep_edge_targets_locked` erases records with no in-edge, no block
+and a `touched` epoch older than `jit_generations::passed_epoch()`. `edge_target` stamps `touched` at each lookup and
+`reset_edge_targets` stamps every record, so a compile that found a record before the sweep has passed a dispatch boundary,
+and so has ended, before the record can go.
+
+Window-free A/B against the recycling commit (`df56935d`), three alternating runs each, medians, Ryzen 7 5800X3D:
+
+| Workload | Wall | RSS | JIT metadata |
+|---|---|---|---|
+| ART bootstrap, 512 MiB | 1.034 -> 1.042 s | 193 -> 194 MB | 16.4 -> 16.5 MiB |
+| ART bootstrap, 8 MiB | 1.185 -> 1.203 s (ranges overlap) | 148 -> 147 MB | 13.1 -> 10.8 MiB |
+| 1M cold blocks, 1 thread, 16 MiB | 6.78 -> 6.67 s | 216 -> 158 MB | 74 -> 17 MiB |
+| 1M cold blocks, 8 threads, 16 MiB | 1.887 -> 1.575 s | 306 -> 185 MB | 151 -> 21 MiB |
+| 1M cold blocks, 8 threads, 128 MiB | 2.05 -> 2.06 s | 563 -> 523 MB | 265 -> 211 MiB |
+
+The 8-thread 16 MiB run swept 1.29M records. At 128 MiB the gain is smaller: with 14 rounds the tables are pruned only a few
+times, and the end state holds what grew since the last compaction. The worst compile stayed at 1.7-2.5 ms. Against the
+renewal commit (`c7c366bf`) the 8-thread 16 MiB case is now 1.31 -> 1.58 s instead of 1.31 -> 1.89 s.
+
+Checked: `run_tests.sh --strict --filter jit` 62/62 with `BIFROST_JIT_CACHE_MB=1` and 61/62 at the default budget, the one
+failure being the `exec_jit` line-count flake fixed in the commit before (it failed 1 of 30 on `df56935d` too); `make verify`;
+`jit_cache` now requires `records_swept` above zero at 1 MiB. Not run: any game or windowed app, a cache filling at 512 MiB.
+
 ## An exact back-reference index, and a million cold Lean blocks (2026-12-02)
 
 Workload: a static AArch64 musl program of 316,800 generated C functions (gcc `-O2 -fwrapv`, no loops), each called once,
@@ -63,7 +92,7 @@ Memory: the per-pc tables now outlive the code. At 128 MiB with 8 threads the JI
 (`retired_pcs_` 28 MiB for 681k pcs, `mt_targets_` records 80 against 18 MiB, edges waiting for compaction 58 against 21 MiB,
 code index 19 against 5 MiB), RSS 563 MB against 370 MB. They grow with every distinct pc ever translated, which in this
 program is every block; a game that mostly translates the same code again grows far less. `retired_pcs_` only feeds the
-`recompiles` count.
+`recompiles` count. (Compaction prunes them since: see "Recycling forgets the per-pc tables of freed code".)
 
 Checked: `run_tests.sh --strict --filter jit` (62 of 62) at the default budget and with `BIFROST_JIT_CACHE_MB=1` exported,
 `make verify` (114 differential fixtures, 18 threaded oracle runs), before and after slicing; all A/B runs exited 0 with the

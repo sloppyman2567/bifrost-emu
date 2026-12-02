@@ -53,8 +53,8 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
   either.
 - **Keeping translations.** Turn the disk cache on by default once a game shows a gain. A full code cache now recycles its oldest chunks;
   hot blocks in them are still translated again, so keep those when it's cheap to tell them apart.
-- **Recycling costs.** With many threads compiling new code into a full cache, retiring old blocks queues on the table lock, and the per-pc
-  tables keep growing with all the code ever translated. Make retiring cheaper and let those tables shrink.
+- **Recycling costs.** With many threads compiling new code into a full cache, retiring old blocks queues on the table lock. Make retiring
+  cheaper. The tables kept per address are only trimmed when the side tables have doubled, so a big cache still holds a lot between trims.
 - **Textures.** A faster ASTC to BC7 encoder, and a cache that survives a restart.
 - **Vulkan frames.** Every frame is copied through the CPU. Share buffers with the GPU instead (dma-buf).
 - **Shaders.** Not measured yet.

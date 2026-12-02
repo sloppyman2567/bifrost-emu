@@ -649,10 +649,18 @@ public:
     SegmentedArray<std::unique_ptr<MtEdge>> mt_edges_;
     // A guest pc as a target of multithreaded edges: the edges of published blocks to it, and its translation in blocks_. A
     // compile finds the records it needs (or makes them) before it locks the table, so that publication follows pointers.
-    // Written under the table lock and the record's own (mt_targets_.mutex_of): either is enough to read. Records are never
-    // removed while the JIT runs, and whatever removes an entry from blocks_ clears `block`.
-    struct EdgeTarget { MtEdge* in = nullptr; const BlockEntry* block = nullptr; };
+    // Written under the table lock and the record's own (mt_targets_.mutex_of): either is enough to read. Whatever removes an
+    // entry from blocks_ clears `block`. A compile holds the records it found until it publishes or gives up, so a record
+    // goes (sweep_edge_targets_locked) only when nothing links to it and every thread has passed an epoch after `touched`.
+    struct EdgeTarget {
+        MtEdge* in = nullptr;
+        const BlockEntry* block = nullptr;
+        uint64_t touched = 0;  // jit_generations::g_epoch when edge_target last returned it
+    };
     LockedMap<EdgeTarget> mt_targets_;
+    EdgeTarget& edge_target(uint64_t pc);  // the record of pc, made if missing; call it on the core
+    void reset_edge_targets();             // empties every record, which keeps its address
+    size_t sweep_edge_targets_locked();
     size_t compile_edge_mark_ = 0;  // mt_edges_ size when this compile began
     void collect_edges(BlockEntry& entry);
     void link_mt_edge(MtEdge& edge, const BlockEntry* target);
@@ -687,6 +695,7 @@ public:
     std::atomic<uint64_t> code_cache_overflows{0};
     // Chunk recycling (Runtime/CodeRecycling.cpp): batches retired, chunks reused, blocks retired, side-table compactions.
     std::atomic<uint64_t> recycle_rounds{0}, recycle_chunks{0}, recycle_blocks{0}, recycle_compactions{0}, recycle_waits{0};
+    std::atomic<uint64_t> recycle_records_swept{0};  // mt_targets_ records erased by compactions
     std::atomic<uint64_t> code_cache_budget_fallbacks{0};
     void dump_code_cache_stats();
     // Host heap held by per-block bookkeeping (Runtime/MemoryStats.cpp).
@@ -1388,7 +1397,8 @@ private:
     // One past the highest recorded call slot; rewind_codegen purges records
     // in a discarded tail only when this lies beyond the rewind point.
     size_t call_site_end_ = 0;
-    // Retired Lean PCs, so a later publication counts as a recompile.
+    // Retired Lean PCs, so a later publication counts as a recompile. Recycling empties it at each compaction, so the count
+    // misses a pc retired before the last one.
     Sharded<std::unordered_set<uint64_t>> retired_pcs_;
     // MT Lean compiles publish under the exclusive lock. Where they are
     // serialized (compile_mutex_) they run under the shared one, otherwise

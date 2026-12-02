@@ -261,7 +261,7 @@ bool FrostJIT::compile_entry_parallel(Emulator& emu, uint64_t pc, BlockEntry& ou
 
 // What a publication needs that can be found or made before the table is locked.
 void FrostJIT::prepare_publication(uint64_t pc) {
-    staged_self_ = &core_->mt_targets_.at(pc);
+    staged_self_ = &core_->edge_target(pc);
     staged_nodes_.emplace(pc, staged_entry_);
     staged_node_ = staged_nodes_.extract(pc);
 }

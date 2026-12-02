@@ -102,6 +102,14 @@ public:
         std::lock_guard<std::mutex> lock(shard.mutex);
         return shard.map[key];
     }
+    // As at(key), calling fn(value) under the shard's lock first.
+    template <class Fn> Value& at(uint64_t key, Fn&& fn) {
+        Shard& shard = shard_of(key);
+        std::lock_guard<std::mutex> lock(shard.mutex);
+        Value& value = shard.map[key];
+        fn(value);
+        return value;
+    }
     // fn(value) under the shard's lock, if there is one.
     template <class Fn> void with(uint64_t key, Fn&& fn) {
         Shard& shard = shard_of(key);
@@ -109,14 +117,25 @@ public:
         const auto it = shard.map.find(key);
         if (it != shard.map.end()) fn(it->second);
     }
-    // Empties every value; they keep their addresses.
-    void reset() {
+    // Sets every value to `empty`; they keep their addresses.
+    void reset(const Value& empty = Value()) {
         for (Shard& shard : shards_) {
             std::lock_guard<std::mutex> lock(shard.mutex);
-            for (auto& kv : shard.map) kv.second = Value();
+            for (auto& kv : shard.map) kv.second = empty;
         }
     }
     void clear() { for (Shard& shard : shards_) std::unordered_map<uint64_t, Value>().swap(shard.map); }
+    // Erases the values drop(key, value) answers true for, each shard under its lock; returns how many.
+    template <class Drop> size_t erase_if(Drop&& drop) {
+        size_t erased = 0;
+        for (Shard& shard : shards_) {
+            std::lock_guard<std::mutex> lock(shard.mutex);
+            for (auto it = shard.map.begin(); it != shard.map.end();)
+                if (drop(it->first, it->second)) { it = shard.map.erase(it); ++erased; }
+                else ++it;
+        }
+        return erased;
+    }
     void renew_locks() { for (Shard& shard : shards_) new (&shard.mutex) std::mutex(); }  // in a fork child
     size_t size() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.map.size(); } return n; }
     size_t bucket_count() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.map.bucket_count(); } return n; }

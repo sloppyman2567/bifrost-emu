@@ -1772,7 +1772,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
 void FrostJIT::publish_translation(uint64_t start_pc, const BlockEntry& entry) {
     publish_block(start_pc, entry);
     blocks_translated++;
-    if (mt_active()) { link_mt_block(start_pc, mt_targets_.at(start_pc), blocks_[start_pc]); return; }
+    if (mt_active()) { link_mt_block(start_pc, edge_target(start_pc), blocks_[start_pc]); return; }
     // Maintain the back-reference index: this block's fall-through and
     // taken slots target T, so chain_back_references(T) finds it in O(k)
     // when T is translated later (e.g. a loop whose back-edge target is

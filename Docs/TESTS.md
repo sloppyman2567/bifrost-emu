@@ -235,7 +235,7 @@ and empty hosts) and then `/proc/meminfo` against `sysinfo` inside the guest at 
 replaced. The default layout must show at least 20 recycling rounds and release any instance it did replace. In the ordinary-frame layout
 (`BIFROST_NO_CHAIN_SKIP=1`) threads stay in generated frames, so the first drain never finishes, the instance is replaced once after
 `kDrainPatience` and falls back to the interpreter as before; only correctness is checked there. `test_jit_cache.sh` expects recycling at 1 MiB and
-none at 64 MiB. Running the `--filter jit` set with `BIFROST_JIT_CACHE_MB=1` exported puts every test that does not choose its own budget under
+none at 64 MiB, and at 1 MiB at least one jump-target record forgotten by a rebuild (`records_swept=`). Running the `--filter jit` set with `BIFROST_JIT_CACHE_MB=1` exported puts every test that does not choose its own budget under
 constant recycling.
 
 ### Code-cache generations (2026-10-25)

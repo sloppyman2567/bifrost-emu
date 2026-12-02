@@ -160,6 +160,17 @@ bool passed(uint64_t epoch) {
     return quiescent(r, epoch, blocking);
 }
 
+uint64_t passed_epoch() {
+    Registry& r = registry();
+    std::lock_guard<std::mutex> g(r.mu);
+    uint64_t epoch = g_epoch.load(std::memory_order_seq_cst);
+    for (const ThreadSlot* slot : r.slots) {
+        if (slot->parked.load(std::memory_order_seq_cst)) continue;
+        epoch = std::min(epoch, slot->acked.load(std::memory_order_acquire));
+    }
+    return epoch;
+}
+
 void forget(FrostJIT* jit) {
     Registry& r = registry();
     std::unique_lock<std::mutex> lock(r.mu);
