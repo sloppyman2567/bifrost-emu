@@ -105,7 +105,7 @@ mid-block exit. `carried_flags` and `carried_flags_bit` read NZCV after an exit 
 functions each, once, and 400 shared ones. Every seventh function loads from and stores to an unmapped page, with the faults counted exactly; one thread
 keeps rewriting a function the others call, and one forks three times. A model in C gives every result. `jit_mt_compile.elf THREADS FUNCTIONS FORKS`
 sets the sizes. One run rarely shows a race: loop it, with a small `kCodeChunk` ([contract](../Source/FrostJIT/AGENTS.md)). It does not cover
-signals other than its own faults, code-cache renewal (`jit_generations`) or a game.
+signals other than its own faults, code-cache recycling and renewal (`jit_generations`) or a game.
 
 ### Carry follows the hot side of an exit (2026-11-24)
 
@@ -229,6 +229,15 @@ fails on the old build). `test_guest_memory.sh` checks the policy function on th
 and empty hosts) and then `/proc/meminfo` against `sysinfo` inside the guest at the default cap, 2048 MB and no cap
 (toybox's field order, `free <= available <= total`, no swap, the expected total).
 
+### Code-chunk recycling (2026-12-02)
+
+`test_jit_generations.sh` and `test_jit_cache.sh` keep their fixtures and budgets, but a 1 MiB cache now recycles its chunks instead of being
+replaced. The default layout must show at least 20 recycling rounds and release any instance it did replace. In the ordinary-frame layout
+(`BIFROST_NO_CHAIN_SKIP=1`) threads stay in generated frames, so the first drain never finishes, the instance is replaced once after
+`kDrainPatience` and falls back to the interpreter as before; only correctness is checked there. `test_jit_cache.sh` expects recycling at 1 MiB and
+none at 64 MiB. Running the `--filter jit` set with `BIFROST_JIT_CACHE_MB=1` exported puts every test that does not choose its own budget under
+constant recycling.
+
 ### Code-cache generations (2026-10-25)
 
 `Tests/Unit/jit_cache_generations.c`, run by `Scripts/Testing/test_jit_generations.sh` (about 8 s), forces a
@@ -236,8 +245,8 @@ and empty hosts) and then `/proc/meminfo` against `sysinfo` inside the guest at 
 one waits in a futex inside a nested call, two run nested call loops that compile throughout, the main thread
 rewrites code with instruction-cache maintenance, a 3 ms timer delivers signals, and a child forks afterwards;
 every result is checked. The default layout must release each retired generation; the ordinary-frame layout
-(`BIFROST_NO_CHAIN_SKIP=1`) keeps only the first and falls back, which the script accepts. `test_jit_cache.sh` now
-expects renewals at a 1 MiB budget.
+(`BIFROST_NO_CHAIN_SKIP=1`) keeps only the first and falls back, which the script accepts. `test_jit_cache.sh` then
+expected renewals at a 1 MiB budget (recycling since 2026-12-02, above).
 
 Run on the final build: the 333 unit, integration, toybox and real-world runs (`--quick`) passed at the default
 budget. With `BIFROST_JIT_CACHE_MB=1`, 332 of those 333 passed (the one failure was a Tier-2 test, removed since), and the 22 dynamic-linking runs selected with

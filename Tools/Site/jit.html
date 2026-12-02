@@ -32,8 +32,8 @@
     iterations, past branches and from one block to the next, and ARM condition flags stay in the PC's own flags wherever the next instruction can use them.</p></div>
     <div><h3>Native vector and float math</h3><p>ARM NEON and floating-point instructions become SSE and AVX
     instructions. The JIT needs SSE4.1 and FMA3, and uses AVX2 and other extensions where your CPU has them.</p></div>
-    <div><h3>One cache for every thread</h3><p>A game's threads share one JIT. A full code cache (512 MiB by default) is
-    replaced as a whole and the old code freed once no thread can still be running it.</p></div>
+    <div><h3>One cache for every thread</h3><p>A game's threads share one JIT. When the code cache (512 MiB by default) fills up,
+    its oldest code is freed once no thread can still be running it, and the rest stays.</p></div>
     <div><h3>Warm helper processes</h3><p>Android starts an app's helper processes by forking a prepared process. Each
     child keeps the parent's translations, so it starts out running native code.</p></div>
   </div>

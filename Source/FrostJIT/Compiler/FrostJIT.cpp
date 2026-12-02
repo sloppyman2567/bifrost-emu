@@ -123,7 +123,7 @@ thread_local uint32_t FrostJIT::tls_inline_cache_mask_ = 0;
 thread_local uint32_t FrostJIT::tls_inline_cache_evictions_ = 0;
 std::atomic<size_t> FrostJIT::inline_cache_bytes_{0};
 std::atomic<uint64_t> FrostJIT::dispatch_caches_{0};
-std::atomic<uint64_t> FrostJIT::cache_bumps_[5];
+std::atomic<uint64_t> FrostJIT::cache_bumps_[6];
 // The hot path reads a plain TLS pointer (no TLS-init call); a pthread key
 // destructor frees the sets when a dispatching thread exits.
 static pthread_key_t inline_cache_key() {

@@ -408,13 +408,32 @@ A new history section can make an older "not measured" or "next section" line wr
   `BlockEntry::edges`, the edges to a pc on its `mt_targets_` record, and only `link_mt_block`, `refresh_mt_edges` and the retire paths write their cells.
   Add a container to `dump_memory_stats` when you add per-block state, and to
   `release_resources` (`Runtime/Generations.cpp`) when it is per-block or generated code addresses it.
-- A full code cache is replaced as a whole: `Emulator::renew_jit` makes a fresh `FrostJIT` current and
-  retires the old one, which the reaper releases only once every thread acked a dispatch boundary with no
-  generated frames (`cpu.jit_call_depth == 0` in `run_block`) or is parked in a syscall that C++ runs
-  (`Runtime/Generations.hpp` has the protocol). The object outlives its release because generated code
-  addresses its members. A helper that generated code calls finds its instance with
+- The shared instance recycles its code chunks oldest first (`Runtime/CodeRecycling.cpp`, [guide](../../Docs/JIT.md#a-full-cache)).
+  Code bytes are reused only after `jit_generations::fence` and `passed`: every thread acked a dispatch boundary with no generated frames
+  (`cpu.jit_call_depth == 0` in `run_block`) or is parked in a syscall that C++ runs. So:
+  - Every publication goes through `publish_block` or `adopt_staged`, which record the block's pc in its chunk (`note_chunk_publication`). A block
+    published another way is never retired by recycling, and anything chained to it would jump into reused bytes.
+  - An object that generated code addresses and that is made per compile is recorded in its block's chunk and reused or freed when the chunk
+    drains, never when the block retires (Carry profiles and Lean budgets through `new_carry_profile` / `new_lean_budget`, a retired block's
+    out-edges in `note_chunk_retirement`). A new kind needs the same.
+  - A new index into `code_words_`, `flag_dep_table_`, `reg_pass_`, `reg_stubs_` or `mt_edges_` held outside a live `BlockEntry` must be rebased
+    by `compact_side_tables_locked`, or must not live across a recycle (which holds the compile lock and the exclusive table lock).
+  - A direct-call or patch record that names a code offset must be purged when its chunk is recycled, as `recycle_code_chunks` does for
+    `pending_call_sites_` and `direct_call_sites_`.
+  - A compile that rewinds to a saved offset must not take a new lease in between (the disk-cache proof compile never does).
+  - Code shared by every block (the cold stubs) is pinned through `pin_code_range`.
+  - A round holds the compile lock throughout (which keeps the reaper and other rounds out) but the table lock only per slice of
+    `kRetireSlice` victims in MT code. Anything decided before a slice is checked again under its lock (a victim must still lie in the
+    batch), and `recycling_now_` makes a lease that fails meanwhile wait instead of renewing. A batch retired under one hold stalled
+    every publishing thread for 88-90 ms at a 128 MiB cache.
+  `jit_generations` covers it (1 MiB budget, threads in syscalls, nested calls, code changes, signals, a fork); for more pressure run the
+  `--filter jit` set with `BIFROST_JIT_CACHE_MB=1`.
+- When recycling is blocked (a thread stays in generated frames past `kDrainPatience`, or nothing is sealed) or the instance does not
+  recycle, a full code cache is replaced as a whole: `Emulator::renew_jit` makes a fresh `FrostJIT` current and retires the old one, which
+  the reaper releases under the same rule (`Runtime/Generations.hpp` has the protocol). The object outlives its release because generated
+  code addresses its members. A helper that generated code calls finds its instance with
   `FrostJIT::running(emu)`, never `emu.jit()`, and a loop that dispatches blocks must follow the current
-  instance (`jit_call_helper` retargets). Never block for long inside generated frames: that pins a generation.
+  instance (`jit_call_helper` retargets). Never block for long inside generated frames: that holds up recycling and pins a generation.
 - Under chain-skip, Lean exits leave RDI/RSI undefined: every chain target must enter past its
   prologue's `mov rbx, rdi` and emulator store (`chain_entry`), and code on the way (MT chain slot, IBL
   probe) addresses the CPU through RBX. A new chain target or edge stub

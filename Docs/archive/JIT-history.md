@@ -2,6 +2,49 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A full code cache recycles its oldest chunks (2026-12-02)
+
+Before, a full cache was replaced as a whole (`renew_jit`) and every hot block was translated again: Solar Smash filled two
+512 MiB caches, and 87% of the second one's blocks re-translated pcs of the first. Now the shared instance leases 256 KiB
+chunks to every compiler, core included, and when a sixteenth of the budget is left it retires the blocks of the oldest eighth
+of the sealed chunks and reuses their bytes once every thread has passed an epoch fence (guide: [A full cache](../JIT.md#a-full-cache)).
+Renewal stays as the fallback (a thread in generated frames past 100 ms, nothing sealed, per-thread JITs).
+
+The first version retired a whole batch under one hold of the table lock. Measured with a throwaway timer around the round
+(8 threads, the 1M-block program below, 16 MiB cache): 160 rounds held the locks 555 ms in all, 3.5 ms on average and 10.4 ms
+at most, 0.57 us per retired block, while the other threads waited 2,398 ms for the lock. At 128 MiB the worst compile stall
+was 88-90 ms; a 512 MiB batch is about 250,000 blocks, about 140 ms at that rate. So in MT code the round now retires 1,024
+blocks per hold (`kRetireSlice`, about 0.6 ms), checking each victim again under that hold, and `recycling_now_` keeps a lease
+that fails meanwhile from renewing. Worst stall at 128 MiB: 1.9-2.1 ms. Slicing did not change throughput: the table lock is
+near saturated by publications at 8 threads, so the retire work queues behind it either way (lock wait 3.7-4.0 s sliced,
+2.1-2.4 s unsliced).
+
+Window-free A/B against HEAD (`c7c366bf`, renewal), wall time, three alternating runs each, medians, Ryzen 7 5800X3D:
+
+| Workload | HEAD | Recycling |
+|---|---|---|
+| ART bootstrap, 512 MiB (never fills) | 1.044 s | 1.045 s |
+| ART bootstrap, 8 MiB (41 rounds, 82k blocks retired) | 1.325 s | 1.199 s |
+| 1M cold blocks, 1 thread, 16 MiB (151 rounds) | 6.640 s | 6.879 s |
+| 1M cold blocks, 8 threads, 16 MiB (160 rounds) | 1.312 s | 1.943 s (sliced 1.89-1.92 s) |
+| 1M cold blocks, 8 threads, 128 MiB (14 rounds) | 1.575 s | 1.97 s (sliced 1.94-1.95 s) |
+
+Recycling wins where hot code would be translated again (ART at 8 MiB, -9.5%) and loses where every block is new and runs
+once, since a renewal drops such code for free: +3.6% on one thread, +25-48% with eight threads all compiling. CPU time
+barely moves (user 8.5-8.6 s against 8.0-8.2 s at 16 MiB); the threads wait on the table lock.
+
+Memory: the per-pc tables now outlive the code. At 128 MiB with 8 threads the JIT metadata was 266 MiB against 95 MiB
+(`retired_pcs_` 28 MiB for 681k pcs, `mt_targets_` records 80 against 18 MiB, edges waiting for compaction 58 against 21 MiB,
+code index 19 against 5 MiB), RSS 563 MB against 370 MB. They grow with every distinct pc ever translated, which in this
+program is every block; a game that mostly translates the same code again grows far less. `retired_pcs_` only feeds the
+`recompiles` count.
+
+Checked: `run_tests.sh --strict --filter jit` (62 of 62) at the default budget and with `BIFROST_JIT_CACHE_MB=1` exported,
+`make verify` (114 differential fixtures, 18 threaded oracle runs), before and after slicing; all A/B runs exited 0 with the
+same executed-instruction counts in single-thread runs. Not run: any game or app with a window, a cache that fills at the
+default 512 MiB, per-thread JITs (`BIFROST_NO_SHARED_JIT`), and a recycle racing an `invalidate_all` between slices (reasoned
+from the code: later slices find no blocks).
+
 ## Scalar SSA removed (2026-12-02)
 
 `IR/SSA/` (837 lines), `Tests/Host/ir_ssa.cpp`, the `test-ir-ssa` rule and its place in `make verify`, `IRBlock::ssa_optimized` and the

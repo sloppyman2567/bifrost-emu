@@ -151,6 +151,15 @@ uint64_t retire(FrostJIT* retired) {
     return epoch;
 }
 
+uint64_t fence() { return g_epoch.fetch_add(1, std::memory_order_seq_cst) + 1; }
+
+bool passed(uint64_t epoch) {
+    Registry& r = registry();
+    std::lock_guard<std::mutex> g(r.mu);
+    size_t blocking = 0;
+    return quiescent(r, epoch, blocking);
+}
+
 void forget(FrostJIT* jit) {
     Registry& r = registry();
     std::unique_lock<std::mutex> lock(r.mu);
@@ -241,6 +250,12 @@ void FrostJIT::release_resources() {
     clear(carry_toggles_);
     clear(carry_rounds_);
     clear(lean_budgets_);
+    clear(code_chunks_);
+    clear(sealed_chunks_);
+    clear(free_chunks_);
+    clear(draining_chunks_);
+    clear(free_carry_profiles_);
+    clear(free_lean_budgets_);
     clear(carry_hot_);
     clear(retired_pcs_);
     clear(compile_invalidations_);

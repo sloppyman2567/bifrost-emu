@@ -500,8 +500,8 @@ public:
     // dispatched through a different FrostJIT instance and threw its whole cache away.
     std::atomic<uint64_t> dispatch_wipes_gen_{0}, dispatch_wipes_owner_{0};
     // Which call site bumped the dispatch-cache generation: retire, invalidate_all, the MT clear,
-    // flush_cache, watchdog. Reported on the dispatch-cache line.
-    static std::atomic<uint64_t> cache_bumps_[5];
+    // flush_cache, watchdog, a freed chunk after compiles waited for one. Reported on the dispatch-cache line.
+    static std::atomic<uint64_t> cache_bumps_[6];
     static std::atomic<uint64_t> dispatch_caches_;  // ensure_inline_cache is static
     static size_t inline_cache_set(uint64_t pc) {
         return ((pc >> 2) ^ (pc >> 17)) & tls_inline_cache_mask_;
@@ -643,6 +643,7 @@ public:
         uint32_t slot = 0;  // code offset the edge was emitted for
         std::atomic<bool> live{true};  // written under the table lock
         bool cold_entry = false;
+        bool reclaimed = false;  // its source's chunk was reused: the next compaction frees it (under lease_mutex_)
     };
     void retire_blocks_locked(const std::vector<uint64_t>& victims);
     SegmentedArray<std::unique_ptr<MtEdge>> mt_edges_;
@@ -684,6 +685,8 @@ public:
     void flush_cache();
     std::atomic<uint64_t> code_cache_growths{0};
     std::atomic<uint64_t> code_cache_overflows{0};
+    // Chunk recycling (Runtime/CodeRecycling.cpp): batches retired, chunks reused, blocks retired, side-table compactions.
+    std::atomic<uint64_t> recycle_rounds{0}, recycle_chunks{0}, recycle_blocks{0}, recycle_compactions{0}, recycle_waits{0};
     std::atomic<uint64_t> code_cache_budget_fallbacks{0};
     void dump_code_cache_stats();
     // Host heap held by per-block bookkeeping (Runtime/MemoryStats.cpp).
@@ -721,12 +724,15 @@ public:
     // every block. Rare — full O(N) scan.
     void invalidate_all();
     // ── Generations (Runtime/Generations.{hpp,cpp}) ─────────────────
-    // A full code cache is replaced as a whole: Emulator::renew_jit publishes a fresh
-    // FrostJIT and calls retire() on this one. Its code stays valid until the reaper finds
+    // A full code cache that cannot recycle its chunks (Runtime/CodeRecycling.cpp) is replaced
+    // as a whole: Emulator::renew_jit publishes a fresh FrostJIT and calls retire() on this one. Its code stays valid until the reaper finds
     // every thread past it; release_resources() then frees the code mapping and the
     // per-block metadata and leaves the object (generated code addresses its members).
     // Only the emulator's shared instance is renewable.
-    void set_renewable(bool on) { renewable_ = on; }
+    void set_renewable(bool on) {
+        renewable_ = on;
+        if (on) start_code_recycling();
+    }
     uint64_t unguarded_access_count() const { return unguarded_accesses.load(std::memory_order_relaxed); }
     bool renewable() const { return renewable_; }
     bool retired() const { return retired_.load(std::memory_order_acquire); }
@@ -848,7 +854,7 @@ private:
     static constexpr size_t kCodeChunk = 256 * 1024;
     std::atomic<size_t> code_next_lease_{0};
     std::mutex lease_mutex_;
-    bool lease_code_chunk(size_t& start);   // on the core
+    bool lease_code_chunk(size_t& start, size_t previous_end);  // on the core; previous_end ends the caller's last lease, 0 if none
     bool take_code_lease();                 // this compiler's next chunk
     bool renewable_ = false;
     std::atomic<bool> renewal_wanted_{false}, retired_{false}, released_{false};
@@ -1047,6 +1053,66 @@ private:
     PcFilter<11> carry_tripped_;  // the blocks in carry_rounds_ (and so carry_done_) and the branches in carry_follow_taken_
     std::deque<int32_t> lean_budgets_;         // addressed by generated code: never freed before the JIT
     int32_t* lean_budget_ = nullptr;           // this compile
+    CarryProfile* new_carry_profile();         // reused from a recycled chunk when one is free
+    int32_t* new_lean_budget();
+    // ── Code chunk recycling (Runtime/CodeRecycling.cpp) ─────────────────────────────────────────────────────────────────
+    // The shared instance reuses its oldest chunks instead of being replaced when its budget runs out. A batch of sealed chunks
+    // has its blocks retired (retire_blocks_locked) and its bytes are leased again once every thread has passed the epoch of
+    // that retirement (jit_generations::fence). The core leases chunks like any compiler, so no block spans two of them.
+    // What generated code in a chunk addresses (Carry profiles, Lean budgets, the out-edges of its blocks) is reused or freed
+    // with its bytes; the indexed side tables are rebuilt from the live blocks when they have doubled.
+    struct CodeChunk {
+        enum State : uint8_t { Unused, Open, Sealed, Draining, Free };
+        State state = Unused;
+        bool pinned = false;                  // holds the cold stubs every block shares: never recycled
+        uint64_t drain_epoch = 0;
+        // Written by publication and retirement under the exclusive table lock while the chunk is open or sealed, and by
+        // the lease path under lease_mutex_ once it drains.
+        std::vector<uint64_t> pcs;            // blocks published here, some since replaced or retired
+        std::vector<CarryProfile*> profiles;  // what those blocks' code addresses
+        std::vector<int32_t*> budgets;
+        std::vector<MtEdge*> edges;           // out-edges of its retired blocks, unlinked from their targets
+    };
+    bool recycles_code_ = false;              // the core of the renewable instance
+    std::vector<CodeChunk> code_chunks_;      // one per chunk of the budget; states under lease_mutex_
+    std::deque<uint32_t> sealed_chunks_;      // oldest first
+    std::vector<uint32_t> free_chunks_, draining_chunks_;
+    std::vector<CarryProfile*> free_carry_profiles_;  // under lease_mutex_, as the two below
+    std::vector<int32_t*> free_lean_budgets_;
+    std::atomic<bool> recycle_wanted_{false};
+    // A lease failed while a batch can be retired or has been draining for less than kDrainPatience: a compile interprets
+    // for now instead of asking for a renewal. A thread that stays in generated frames blocks a drain for as long as it
+    // does, and then the old path (interpreter fallback, renewal) is cheaper than failing compile after compile.
+    static constexpr std::chrono::milliseconds kDrainPatience{100};
+    std::atomic<bool> recycle_pending_{false};
+    bool recycle_waited_ = false;  // under lease_mutex_, as the start below: such a compile happened since the last drain
+    bool recycling_now_ = false;   // under lease_mutex_: a round is retiring its batch (neither sealed nor draining)
+    // Blocks a round retires per hold of the table lock in multithreaded code (about 0.6 ms).
+    static constexpr size_t kRetireSlice = 1024;
+    std::chrono::steady_clock::time_point drain_started_{};
+    size_t side_tables_after_compaction_ = 0;
+    std::pair<size_t, size_t> cold_stubs_range_{0, 0};  // {offset, bytes}
+    void start_code_recycling();
+    // The chunk generated code at `code` lies in, or SIZE_MAX outside the buffer.
+    size_t code_chunk_of(const void* code) const {
+        const auto* at = static_cast<const uint8_t*>(code);
+        if (!code_buf_ || at < code_buf_ || at >= code_buf_ + code_chunks_.size() * kCodeChunk) return SIZE_MAX;
+        return static_cast<size_t>(at - code_buf_) / kCodeChunk;
+    }
+    void seal_code_chunk_locked(size_t chunk);
+    bool reuse_code_chunk_locked(size_t& start);
+    void finish_drain_locked();
+    void pin_code_range(size_t start, size_t end);
+    void note_chunk_publication(uint64_t pc, const BlockEntry& entry, FrostJIT& compiler);
+    void note_chunk_retirement(const BlockEntry& entry);
+    void compact_side_tables_locked();
+    void compact_side_tables_if_grown_locked();  // when they have doubled since the last rebuild
+public:
+    // After a compile: retires the oldest batch when free chunks run low. Holds the compile lock throughout and the table
+    // lock a slice at a time.
+    void recycle_code_chunks();
+    bool recycle_wanted() const { return recycles_code_ && recycle_wanted_.load(std::memory_order_relaxed); }
+private:
     std::atomic<uint64_t> lean_budgeted{0};    // budgets made, on the core
     std::unordered_set<uint64_t> carry_hot_;   // under blocks_mutex_: block pcs translated with Carry from now on
     PcFilter<14> carry_hot_starts_;            // the pcs in carry_hot_
@@ -1282,6 +1348,7 @@ private:
     // all blocks. This makes it cheap enough to call on every cache
     // hit, not just at translate-time.
     std::unordered_map<uint64_t, std::vector<uint64_t>> back_refs_;
+    size_t back_refs_rebuild_at_ = 1000000;  // add_back_ref's memory cap
     // Direct BL call sites (see emit_call_rel32_placeholder): code offsets
     // of the patchable `call rel32` slot, keyed by BL target pc, recorded
     // at BL_CALL codegen time. When the target block finally translates,

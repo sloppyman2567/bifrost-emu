@@ -99,10 +99,12 @@ bool FrostJIT::staged_entry_invalidated(uint64_t pc) {
     }
     return false;
 }
-// A compile that ran the code budget out asks the emulator for a successor. This runs
-// with no table or compiler lock held; Emulator::renew_jit retires this instance.
+// A compile that found few free chunks recycles the oldest; one that ran the code budget out
+// asks the emulator for a successor. This runs with no table or compiler lock held;
+// Emulator::renew_jit retires this instance.
 bool FrostJIT::translate_entry(Emulator& emu, uint64_t pc, BlockEntry& out) {
     const bool found = compile_entry(emu, pc, out);
+    if (recycle_wanted()) recycle_code_chunks();
     if (renewal_wanted()) emu.renew_jit(this);
     return found;
 }
@@ -240,7 +242,8 @@ void FrostJIT::dump_compile_stats() {
 }
 std::vector<std::pair<size_t, size_t>> FrostJIT::published_code() {
     std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
-    std::vector<std::pair<size_t, size_t>> ranges{{0, code_buf_used_}};  // the core's own
+    // The core's own code: its cold stubs, or everything below its emission point when it does not recycle (leases).
+    std::vector<std::pair<size_t, size_t>> ranges{recycles_code_ ? cold_stubs_range_ : std::make_pair(size_t{0}, code_buf_used_)};
     for (const auto& kv : blocks_)
         if (kv.second.fn) ranges.emplace_back(reinterpret_cast<const uint8_t*>(kv.second.fn) - code_buf_, kv.second.emitted_bytes);
     return ranges;
@@ -259,6 +262,13 @@ void FrostJIT::dump_code_cache_stats() {
         jit_generations::counts(retired, released);
         fprintf(stderr, "[JIT] generations: retired=%zu released=%zu blocked_by_threads=%zu this=%s\n", retired,
                 released, jit_generations::blockers(), retired_.load(std::memory_order_relaxed) ? "retired" : "current");
+    }
+    if (recycles_code_) {
+        std::lock_guard<std::mutex> lease(lease_mutex_);
+        fprintf(stderr, "[JIT] recycling: rounds=%llu blocks=%llu chunks_reused=%llu waits=%llu compactions=%llu free=%zu draining=%zu sealed=%zu\n",
+                (unsigned long long)recycle_rounds.load(), (unsigned long long)recycle_blocks.load(),
+                (unsigned long long)recycle_chunks.load(), (unsigned long long)recycle_waits.load(),
+                (unsigned long long)recycle_compactions.load(), free_chunks_.size(), draining_chunks_.size(), sealed_chunks_.size());
     }
     // Shape of the published code: guest instructions covered against host bytes emitted, to
     // tell bytes-per-instruction growth from sheer block count when the cache is large.
@@ -303,7 +313,7 @@ void FrostJIT::dump_code_cache_stats() {
         fprintf(stderr, "[JIT] register passing: edges into the register entry=%llu, into a partial-entry stub=%llu, into a plain entry of a block that has one=%llu\n",
                 (unsigned long long)rp_edges_passed_.load(), (unsigned long long)rp_edges_partial_.load(), (unsigned long long)rp_edges_plain_.load());
     if (dispatch_stats_enabled_) {
-        fprintf(stderr, "[JIT] dispatch-cache: last=%llu way0=%llu way1=%llu table=%llu indirect=%llu evictions=%llu miss_empty=%llu miss_half=%llu miss_full=%llu wipes_gen=%llu wipes_owner=%llu caches=%llu bumps=%llu,%llu,%llu,%llu,%llu sets_max=%d ways=2\n",
+        fprintf(stderr, "[JIT] dispatch-cache: last=%llu way0=%llu way1=%llu table=%llu indirect=%llu evictions=%llu miss_empty=%llu miss_half=%llu miss_full=%llu wipes_gen=%llu wipes_owner=%llu caches=%llu bumps=%llu,%llu,%llu,%llu,%llu,%llu sets_max=%d ways=2\n",
                 (unsigned long long)dispatch_last_hits_.load(std::memory_order_relaxed),
                 (unsigned long long)dispatch_way0_hits_.load(std::memory_order_relaxed),
                 (unsigned long long)dispatch_way1_hits_.load(std::memory_order_relaxed),
@@ -321,6 +331,7 @@ void FrostJIT::dump_code_cache_stats() {
                 (unsigned long long)cache_bumps_[2].load(std::memory_order_relaxed),
                 (unsigned long long)cache_bumps_[3].load(std::memory_order_relaxed),
                 (unsigned long long)cache_bumps_[4].load(std::memory_order_relaxed),
+                (unsigned long long)cache_bumps_[5].load(std::memory_order_relaxed),
                 INLINE_CACHE_SETS);
     }
 }
@@ -668,20 +679,20 @@ void FrostJIT::add_back_ref(uint64_t target_pc, uint64_t src_pc) {
     // the MT transition clears this index; keeping it would cost ~80 bytes
     // per block for no reader.
     if (mt_active()) return;
-    // Memory cap. Patched slots never need their entry again, so rebuild
-    // from the slots that are still unpatched instead of clearing.
-    constexpr size_t kBackRefCap = 1000000;
-    if (back_refs_.size() >= kBackRefCap) {
+    // Memory cap: rebuild from the live blocks, dropping targets that only retired blocks named. Patched slots stay: retiring
+    // their target unpatches them through this index (and recycling would reuse the bytes they jump to). The next rebuild
+    // waits until the index has doubled, so live blocks alone never make every insertion rebuild it.
+    if (back_refs_.size() >= back_refs_rebuild_at_) {
         back_refs_.clear();
         for (const auto& kv : blocks_) {
             const BlockEntry& e = kv.second;
-            if (!e.chained && e.chain_target_pc != 0)
+            if (e.chain_target_pc != 0)
                 back_refs_[e.chain_target_pc].push_back(kv.first);
-            if (!e.taken_chained && e.has_taken_chain_slot &&
-                e.taken_chain_target_pc != 0 &&
+            if (e.has_taken_chain_slot && e.taken_chain_target_pc != 0 &&
                 e.taken_chain_target_pc != e.chain_target_pc)
                 back_refs_[e.taken_chain_target_pc].push_back(kv.first);
         }
+        back_refs_rebuild_at_ = std::max<size_t>(1000000, 2 * back_refs_.size());
     }
     back_refs_[target_pc].push_back(src_pc);
 }
@@ -794,6 +805,7 @@ void FrostJIT::note_published(uint64_t pc, const BlockEntry& entry) {
 }
 void FrostJIT::publish_block(uint64_t pc, const BlockEntry& entry) {
     note_published(pc, entry);
+    if (recycles_code_) note_chunk_publication(pc, entry, *this);
     blocks_[pc] = entry;
 }
 
@@ -980,7 +992,10 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
     if (!mt_active()) make_writable();
     for (uint64_t vpc : victims) {
         auto victim_entry = blocks_.find(vpc);
-        if (victim_entry != blocks_.end()) retire_mt_source(victim_entry->second);
+        if (victim_entry != blocks_.end()) {
+            retire_mt_source(victim_entry->second);
+            if (recycles_code_) note_chunk_retirement(victim_entry->second);
+        }
         if (mt_active())
             mt_targets_.with(vpc, [](EdgeTarget& target) {
                 target.block = nullptr;
@@ -1005,7 +1020,7 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
             }
             back_refs_.erase(bref);
         }
-        // 3. Erase the victim (code bytes leak — never reused, see header).
+        // 3. Erase the victim. Its bytes are reused only by chunk recycling, after an epoch fence (CodeRecycling.cpp).
         // Direct calls into it return to their slow path and are queued in
         // pending_call_sites_, so a retranslation re-patches them.
         if (!mt_active()) unpatch_direct_calls(vpc);

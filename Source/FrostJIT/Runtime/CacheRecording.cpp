@@ -567,7 +567,10 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         disk_cache_->rejected.fetch_add(1, std::memory_order_relaxed);
         return nullptr;
     }
-    if (!ensure_code_space(body.code_bytes)) return nullptr;
+    // A recycling core continues in a fresh chunk, as a compile does.
+    if (!ensure_code_space(body.code_bytes) &&
+        !(recycles_code_ && code_lease_end_ - code_buf_used_ < kCodeChunk && take_code_lease() && ensure_code_space(body.code_bytes)))
+        return nullptr;
     make_writable();
     const size_t block_start = code_buf_used_;
     uint8_t* dst = code_buf_ + block_start;

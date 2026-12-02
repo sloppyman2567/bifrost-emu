@@ -204,8 +204,8 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
 
 ### Publication
 
-Other threads may be running a block while it's replaced, so only data changes, never code. Removing a block clears the addresses that lead to it. Its code stays until the whole cache
-is released. Tests: `jit_mt_loops`, `jit_mt_publication`.
+Other threads may be running a block while it's replaced, so only data changes, never code. Removing a block clears the addresses that lead to it. Its code stays until its chunk is recycled
+or the whole cache is released ([A full cache](#a-full-cache)). Tests: `jit_mt_loops`, `jit_mt_publication`.
 
 ### Preemption
 
@@ -239,8 +239,21 @@ instructions are the same and still executable. `CodeIndex` finds the affected b
 
 ### A full cache
 
-The cache uses 512 MiB by default (`BIFROST_JIT_CACHE_MB`). When it's full, a new one replaces it, and the old one is released when no thread can still be using it
-(`Runtime/Generations.hpp`). Only one old cache can wait to be released. Until then, a full new one falls back to the interpreter. Tests: `jit_cache`, `jit_generations`.
+The cache uses 512 MiB by default (`BIFROST_JIT_CACHE_MB`), split into 256 KiB chunks. Every compiler, the core included, writes into a chunk of its own,
+so a block never spans two. When only a sixteenth of the cache is left, the oldest eighth of the full chunks is recycled (`Runtime/CodeRecycling.cpp`):
+
+- Their blocks are retired the way changed code is: chain slots, edges, direct calls and dispatch caches stop pointing at them. A hot block among them
+  is translated again on its next run, as Carry straight away if it had been promoted. With several threads this happens 1,024 blocks at a time, so
+  other threads can publish in between instead of waiting for the whole batch.
+- The bytes are reused once every thread has passed a dispatch boundary since then, or is parked in a syscall (`jit_generations::fence` and `passed`,
+  `Runtime/Generations.hpp`). The Carry profiles, Lean budgets and edges their code used are reused or freed then too.
+- A compile that finds no free chunk meanwhile runs its block in the interpreter and tries again next time. After 100 ms of waiting, or with nothing left
+  to recycle, the old path takes over: a new cache replaces the full one, the old one is released when no thread can still be using it, and only one old
+  cache can wait for that. Until then, a full new one falls back to the interpreter.
+- The tables beside the code (instruction words, flag dependencies, register passing, edges) are rebuilt from the live blocks whenever they've doubled.
+
+Only the emulator's shared JIT recycles; per-thread JITs keep the old path. `[JIT] recycling:` in the `-v` stats counts rounds, retired blocks, reused
+chunks, waits and rebuilds. Tests: `jit_cache`, `jit_generations`.
 
 ### Persistent translation cache
 

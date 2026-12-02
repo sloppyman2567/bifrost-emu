@@ -307,7 +307,7 @@ UNIT_TESTS=(
     # A malformed PT_INTERP file ends the launch with an "interpreter:" error instead of a host fault.
     "interp_elf_validation|Scripts/Testing/test_interp_elf_validation.sh||60|interp_elf_validation: ALL PASS|HOST_JIT"
     "jit_cache|Scripts/Testing/test_jit_cache.sh||65|jit_cache: ALL PASS|HOST_JIT"
-    # A full code cache is replaced as a whole while threads sleep in syscalls, nest calls, rewrite code and take signals.
+    # A full code cache recycles its chunks (or is replaced) while threads sleep in syscalls, nest calls, rewrite code and take signals.
     "jit_generations|Scripts/Testing/test_jit_generations.sh||120|jit_generations: ALL PASS|HOST_JIT"
     # The persistent JIT cache: reuse across launches, verify, damage, budget, concurrent writers, pruning.
     "jit_disk_cache|Scripts/Testing/test_jit_disk_cache.sh||120|jit_disk_cache: ALL PASS|HOST_JIT"

@@ -754,9 +754,7 @@ if (demote_interp) {
         for (const CarryExit& e : carry_exits_)
             if (e.eligible) { ++n; fits &= e.pc >= start_pc && e.pc - start_pc < UINT32_MAX; }
         if (n > 0 && n <= kCarryMaxExits && fits) {
-            carry_profiles_.emplace_back();
-            core_->carry_profiled.fetch_add(1, std::memory_order_relaxed);
-            carry_profile_ = &carry_profiles_.back();
+            carry_profile_ = new_carry_profile();
             carry_profile_->block_pc = start_pc;
             carry_profile_->budget = kCarryProfileBudget;
             for (const CarryExit& e : carry_exits_) {
@@ -839,9 +837,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // A Lean block that Carry would translate differently (a register entry, or formation outside a loop: a loop that stays one
         // block comes out the same) counts its entries towards its Carry translation (emit_carry_budget_check, carry_promote).
         if (lean_first && !carry_hot && (rp_eligible || (side_exits_allowed && !loop_block))) {
-            lean_budgets_.push_back(static_cast<int32_t>(dbg().carry_after));
-            lean_budget_ = &lean_budgets_.back();
-            core_->lean_budgeted.fetch_add(1, std::memory_order_relaxed);
+            lean_budget_ = new_lean_budget();
+            *lean_budget_ = static_cast<int32_t>(dbg().carry_after);
         }
     }
     if (defer_pc_store()) {
@@ -1604,11 +1601,20 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     note_profile_sections(block_start, epilogue_off, recovery_start);
     if (code_buf_overflow_) {
         rewind_codegen(block_start);
-        // The chunk is full, not the buffer: once more in a fresh one. A block is far smaller than a chunk.
-        if (core_ != this && code_lease_end_ - block_start < kCodeChunk && take_code_lease()) {
+        // The chunk is full, not the buffer: once more in a fresh one. A block is far smaller than a chunk. Never for a
+        // disk-cache proof compile: its caller rewinds to where it began, which would be in the chunk this lease seals.
+        if ((core_ != this || recycles_code_) && !record_oracle_ && code_lease_end_ - block_start < kCodeChunk && take_code_lease()) {
             discard_staged();
             make_executable();
             return translate_block(emu, start_pc);
+        }
+        // A proof compile that does not fit leaves the block unrecorded; the budget is not the reason. Recycling is freeing
+        // chunks: interpret for now and translate again once one is free (no fallback entry, no renewal).
+        if (record_oracle_ || (core_->recycles_code_ && core_->recycle_pending_.load(std::memory_order_relaxed))) {
+            discard_staged();
+            if (!record_oracle_) core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
+            make_executable();
+            return nullptr;
         }
         // The budget is fixed for this JIT. Cache the failure so every
         // subsequent call does not repeat decode/IR/codegen before stepping.

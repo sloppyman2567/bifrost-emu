@@ -62,22 +62,44 @@ FrostJIT::FrostJIT(FrostJIT& core) {
     init_compiler_state();
 }
 
-// A chunk of the code buffer for one compiler. The stubs every block shares precede the first one.
-bool FrostJIT::lease_code_chunk(size_t& start) {
+// A chunk of the code buffer for one compiler: the next unused one, or, once the budget is used up, one that recycling
+// freed (Runtime/CodeRecycling.cpp). The caller's previous chunk is sealed: nothing more is written there.
+bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end) {
     std::lock_guard<std::mutex> lock(lease_mutex_);
+    if (recycles_code_ && previous_end) seal_code_chunk_locked((previous_end - 1) / kCodeChunk);
     start = code_next_lease_.load(std::memory_order_relaxed);
-    if (!code_buf_ || start > code_buf_limit_ || code_buf_limit_ - start < kCodeChunk) return false;
-    const size_t next = start + kCodeChunk;
-    code_next_lease_.store(next, std::memory_order_relaxed);
-    if (next > code_capacity_) {
-        code_capacity_ = std::min(code_buf_limit_, std::max(next, code_capacity_ * 2));
-        code_cache_growths.fetch_add(1, std::memory_order_relaxed);
+    if (code_buf_ && start <= code_buf_limit_ && code_buf_limit_ - start >= kCodeChunk) {
+        const size_t next = start + kCodeChunk;
+        code_next_lease_.store(next, std::memory_order_relaxed);
+        if (next > code_capacity_) {
+            code_capacity_ = std::min(code_buf_limit_, std::max(next, code_capacity_ * 2));
+            code_cache_growths.fetch_add(1, std::memory_order_relaxed);
+        }
+    } else if (!recycles_code_ || !reuse_code_chunk_locked(start)) {
+        if (recycles_code_) {
+            const bool pending = recycling_now_ ||
+                                 (draining_chunks_.empty() ? !sealed_chunks_.empty()
+                                                           : std::chrono::steady_clock::now() - drain_started_ < kDrainPatience);
+            recycle_pending_.store(pending, std::memory_order_relaxed);
+            recycle_waited_ |= pending;
+            recycle_wanted_.store(true, std::memory_order_relaxed);
+        }
+        return false;
+    }
+    if (recycles_code_) {
+        code_chunks_[start / kCodeChunk].state = CodeChunk::Open;
+        // Retire the next batch while a sixteenth of the budget is left, so that it has drained before it is needed.
+        const size_t total = code_chunks_.size();
+        const size_t next = code_next_lease_.load(std::memory_order_relaxed);
+        const size_t left = free_chunks_.size() + (next < code_buf_limit_ ? (code_buf_limit_ - next) / kCodeChunk : 0);
+        if (left <= std::max<size_t>(1, total / 16) && draining_chunks_.empty())
+            recycle_wanted_.store(true, std::memory_order_relaxed);
     }
     return true;
 }
 bool FrostJIT::take_code_lease() {
     size_t start = 0;
-    if (!core_->lease_code_chunk(start)) return false;
+    if (!core_->lease_code_chunk(start, code_lease_end_)) return false;
     code_buf_used_ = start;
     code_lease_end_ = start + kCodeChunk;
     return true;
@@ -109,8 +131,10 @@ int FrostJIT::set_up_compilers(Emulator& emu) {
     if (!cold_stubs_ready_ && fault_sites_ && guest_memory_ && window_base_ && !dbg().fault_trace) emit_cold_stubs();
     make_executable();
     if (code_buf_overflow_) return 0;
-    code_lease_end_ = std::min(code_buf_limit_, (code_buf_used_ / kCodeChunk + 1) * kCodeChunk);
-    code_next_lease_.store(code_lease_end_, std::memory_order_relaxed);
+    if (!recycles_code_) {  // a recycling core already compiles in a leased chunk
+        code_lease_end_ = std::min(code_buf_limit_, (code_buf_used_ / kCodeChunk + 1) * kCodeChunk);
+        code_next_lease_.store(code_lease_end_, std::memory_order_relaxed);
+    }
     return wanted;
 }
 
@@ -269,6 +293,7 @@ void FrostJIT::adopt_staged(FrostJIT& compiler, uint64_t pc, BlockEntry& out) {
     compiler.mt_edges_.clear();
     compiler.staged_ = false;
     note_published(pc, compiler.staged_node_.mapped());
+    if (recycles_code_) note_chunk_publication(pc, compiler.staged_node_.mapped(), compiler);
     const BlockEntry& entry = blocks_.insert_node(std::move(compiler.staged_node_));
     if (!compiler.staged_linked_) return;
     blocks_translated++;

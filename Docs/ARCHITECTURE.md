@@ -69,8 +69,9 @@ bridges live in `Runtime/`. Code outside `Source/FrostJIT/` uses a JIT only thro
 is private to the JIT, so changing it rebuilds only the JIT. `Runtime/Compilers.cpp` lets several threads
 translate at once, `Runtime/GrowingTables.hpp`, `Runtime/CodeIndex.hpp` and `Runtime/PcFilter.hpp`
 hold the containers of the block tables and `Runtime/SpinWait.hpp` the short
-waits, `Runtime/Generations.*` replaces a full code cache
-and releases the old one, and `Runtime/CacheRecording.cpp` (recording, proof
+waits, `Runtime/CodeRecycling.cpp` reuses the oldest code chunks when the cache fills,
+`Runtime/Generations.*` holds the epoch that says when no thread can run retired code and replaces
+a cache that cannot recycle, and `Runtime/CacheRecording.cpp` (recording, proof
 compile, install) with `Runtime/PersistentCache.*` (on-disk store) form the
 experimental cross-launch translation cache. `Runtime/SampleProfile.*` is the `BIFROST_PROF` sampler's report:
 per-thread sample rings and a registry of each block's entry, body, exit and cold code. `System/Core/WaitProfile.*` is its

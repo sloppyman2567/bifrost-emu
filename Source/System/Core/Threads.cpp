@@ -87,8 +87,8 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
     // for table mutations, released before block execution.
     // Opt out via BIFROST_NO_SHARED_JIT=1 for per-thread JIT (lock-free,
     // 64 MiB per thread).
-    // Shared mode re-reads the current instance on every dispatch: a full code cache is replaced
-    // by a fresh FrostJIT (Emulator::renew_jit).
+    // Shared mode re-reads the current instance on every dispatch: a full code cache that cannot
+    // recycle its chunks is replaced by a fresh FrostJIT (Emulator::renew_jit).
     FrostJIT* own_jit = gt->jit.get();
     bool use_jit = (own_jit != nullptr || emu->jit_.get() != nullptr);
     constexpr uint64_t HANG_LIMIT = 50'000'000;

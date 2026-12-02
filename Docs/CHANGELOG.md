@@ -44,6 +44,10 @@ have.
   rc.1, so nothing changes in how programs run.
 - The window title and the stats panel name your CPU, shortened to the model (`AMD Ryzen 7 5800X3D`, `Intel Core
   i7-12700K`), and the panel shows it on a line of its own.
+- A full JIT code cache no longer throws away every translation. It now frees its oldest eighth once no thread can still be
+  running that code, and keeps the rest, so a game that fills the cache doesn't have to translate everything again. If a thread
+  holds on to old code for too long, the cache is replaced as a whole, as before. `[JIT] recycling:` in the `-v` stats
+  shows how often it happened.
 - The in-window stats panel takes about a third of the CPU time it did. Its rounded background is drawn once for each
   panel size instead of at every refresh, and it looks exactly the same.
 - An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app

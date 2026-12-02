@@ -450,6 +450,7 @@ void FrostJIT::emit_cold_stubs() {
         code_buf_overflow_ = false;
         return;
     }
+    core_->pin_code_range(start, code_buf_used_);
     cold_stubs_ready_ = true;
 }
 void FrostJIT::flush_deferred_guards() {

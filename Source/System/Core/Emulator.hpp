@@ -92,7 +92,7 @@ void dump_decode_error(const CPU& cpu, const Memory& mem, uint32_t inst);
 // ── Emulator ──────────────────────────────────────────────────────────
 struct SimdDpFields;
 // Every FrostJIT an emulator has created. The last one added is current; earlier ones were
-// retired by Emulator::renew_jit (their code cache filled up) and live as long as the process,
+// retired by Emulator::renew_jit (their code cache filled up and could not recycle) and live as long as the process,
 // because generated code still addresses their members (see FrostJIT/Runtime/Generations.hpp).
 bool jit_released(const FrostJIT* jit);  // FrostJIT::released(), for JitSet's templates
 class JitSet {
