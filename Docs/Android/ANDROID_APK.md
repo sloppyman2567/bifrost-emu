@@ -721,7 +721,8 @@ preserves saves. Launch verifies stored package/runtime/adapter hashes before
 execution. Every SHA-256 the scripts take goes through `Tools/Android/file_digests.py`,
 which reuses a file's digest while its device, inode, size, modification time and change
 time are unchanged (`~/.cache/bifrost/file-digests.sqlite`; `BIFROST_FILE_DIGEST_CACHE=0`
-hashes everything). Any write, permission or timestamp change moves the change time,
+hashes everything). Apps running side by side share it without waiting on each other: new digests are written in short
+batches, never held in an open transaction for a session. Any write, permission or timestamp change moves the change time,
 which an unprivileged process cannot set back, so ordinary modification is still found;
 changes outside the kernel's write path (disk corruption, raw device writes) are found
 only by a full hash after the cache is deleted. Rehashing about 1.8 GiB of unchanged

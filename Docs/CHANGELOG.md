@@ -53,6 +53,9 @@ have.
 - `notification.finishToken` is answered now. Android 15 calls it when a toast's views are taken down, and it came
   back unsupported, which ended Azur Lane's Yostar sign-in with exit status 1 on a fresh install ([#18](https://github.com/sloppyman2567/bifrost-emu/issues/18)).
   An installed Asgard needs `asgard realm stop` and `sudo make install-asgard` to pick the launcher up.
+- An app opened while another one runs, such as microG when a game asks for Google sign-in, starts about 5 seconds
+  sooner. The running app kept the file-hash cache locked, so the new launch waited 5 seconds for it and then checked
+  every file without the cache. An installed Asgard needs `sudo make install-asgard` to pick this up.
 - The window stats read `/proc` with plain reads, so an entry that vanishes mid-read no longer throws out of a
   presented frame and ends an app when `window_stats` is on.
 
