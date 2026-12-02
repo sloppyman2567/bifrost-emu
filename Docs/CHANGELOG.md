@@ -58,6 +58,9 @@ have.
 - An app opened while another one runs, such as microG when a game asks for Google sign-in, starts about 5 seconds
   sooner. The running app kept the file-hash cache locked, so the new launch waited 5 seconds for it and then checked
   every file without the cache. An installed Asgard needs `sudo make install-asgard` to pick this up.
+- A thread waiting in `sigsuspend` or `sigtimedwait` no longer wakes up for a signal it ignores. It used to wake early and
+  keep its temporary signal mask, and that could later leave crash signals blocked and end an app with a SIGSEGV in
+  `boot.oat`, as Zenless Zone Zero now and then did. Whether this was ZZZ's cause hasn't been confirmed yet.
 - The window stats read `/proc` with plain reads, so an entry that vanishes mid-read no longer throws out of a
   presented frame and ends an app when `window_stats` is on.
 

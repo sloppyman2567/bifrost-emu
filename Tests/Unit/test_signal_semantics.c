@@ -11,6 +11,9 @@
 //   4. Process-directed kill() blocked by every thread stays pending for
 //      the process and reaches another thread's sigtimedwait.
 //   5. A worker thread's SIGILL handler runs and the thread continues.
+//   6. A pending signal that is ignored neither ends sigsuspend nor leaves
+//      its temporary mask behind (a handler later restored that stale mask,
+//      SIGSEGV with it, and ART's next suspend-check fault killed the app).
 //
 // Build: make setup-tests
 // Run:   ./bifrost-emu Tests/Unit/test_signal_semantics.elf
@@ -111,6 +114,68 @@ static int test_sigsuspend(void) {
     if (g_susp_count == 0)     return -5;
     if (!usr2_blocked)         return -6;   // pre-fix: temporary mask leaked
     if (!usr1_blocked)         return -7;
+    return 0;
+}
+
+// ── 2b. an ignored pending signal does not end sigsuspend ─────────────
+static pthread_t g_ign_main;
+static void* ign_sender(void* unused) {
+    (void)unused;
+    struct timespec d = {0, 50 * 1000 * 1000};
+    nanosleep(&d, NULL);
+    pthread_kill(g_ign_main, SIGUSR1);
+    return NULL;
+}
+
+static int test_sigsuspend_ignored(void) {
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_handler = h_susp;
+    sigemptyset(&a.sa_mask);
+    if (sigaction(SIGUSR1, &a, NULL) != 0) return -1;
+    struct sigaction ign, old_pipe;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    if (sigaction(SIGPIPE, &ign, &old_pipe) != 0) return -2;
+
+    sigset_t base, wait, cur, orig;
+    sigemptyset(&base);
+    sigaddset(&base, SIGUSR1);
+    sigaddset(&base, SIGPIPE);
+    if (sigprocmask(SIG_SETMASK, &base, &orig) != 0) return -3;
+    raise(SIGPIPE);                        // blocked, so it stays pending though ignored
+
+    // The wait unblocks SIGPIPE and SIGUSR1 and blocks the SIGUSR2 marker. Linux discards the
+    // ignored SIGPIPE and keeps waiting until SIGUSR1's handler runs.
+    sigemptyset(&wait);
+    sigaddset(&wait, SIGUSR2);
+    g_susp_count = 0;
+    g_ign_main = pthread_self();
+    pthread_t sender;
+    if (pthread_create(&sender, NULL, ign_sender, NULL) != 0) return -4;
+    errno = 0;
+    int r = sigsuspend(&wait);
+    int e = errno;
+    int handled = g_susp_count;
+    pthread_join(sender, NULL);
+    if (!handled) {                        // the broken path returned early: let SIGUSR1 land now
+        sigset_t usr1;
+        sigemptyset(&usr1);
+        sigaddset(&usr1, SIGUSR1);
+        sigprocmask(SIG_UNBLOCK, &usr1, NULL);
+    }
+
+    memset(&cur, 0, sizeof cur);
+    if (sigprocmask(SIG_SETMASK, NULL, &cur) != 0) return -5;
+    int usr2_blocked = sigismember(&cur, SIGUSR2);
+    int usr1_blocked = sigismember(&cur, SIGUSR1);
+    sigprocmask(SIG_SETMASK, &orig, NULL);
+    sigaction(SIGPIPE, &old_pipe, NULL);
+
+    if (r != -1 || e != EINTR) return -6;
+    if (!handled)              return -7;   // pre-fix: returned for the ignored SIGPIPE
+    if (usr2_blocked)          return -8;   // pre-fix: the temporary mask stayed
+    if (!usr1_blocked)         return -9;
     return 0;
 }
 
@@ -420,6 +485,8 @@ int main(void) {
     printf("sigaction alias: %s\n", r1 == 0 ? "ok" : "bad");
     int r2 = test_sigsuspend();
     printf("sigsuspend mask: %s\n", r2 == 0 ? "ok" : "bad");
+    int r12 = test_sigsuspend_ignored();
+    printf("sigsuspend past an ignored pending signal: %s (%d)\n", r12 == 0 ? "ok" : "bad", r12);
     int r3 = test_cross_thread();
     printf("cross-thread delivery: %s (%d/%d)\n",
            r3 == 0 ? "ok" : "bad", (int)g_recv, XT_N);
@@ -436,9 +503,9 @@ int main(void) {
     printf("self-directed signals: %s\n", r10 == 0 ? "ok" : "bad");
     int r11 = test_kill_zero();
     printf("kill(pid, 0) existence check: %s\n", r11 == 0 ? "ok" : "bad");
-    if (r0 || r1 || r2 || r3 || r4 || r5 || r6 || r7 || r8 || r9 || r10 || r11) {
-        printf("FAIL (r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d r7=%d r8=%d r9=%d r10=%d r11=%d)\n",
-               r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11);
+    if (r0 || r1 || r2 || r3 || r4 || r5 || r6 || r7 || r8 || r9 || r10 || r11 || r12) {
+        printf("FAIL (r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d r7=%d r8=%d r9=%d r10=%d r11=%d r12=%d)\n",
+               r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12);
         return 1;
     }
     printf("signal semantics: ALL PASS\n");

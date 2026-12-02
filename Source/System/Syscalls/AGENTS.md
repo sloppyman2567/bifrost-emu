@@ -104,6 +104,11 @@
   SI_USER. A queued signal is delivered as soon as `rt_sigreturn`, `rt_sigprocmask` or `rt_sigsuspend` unblocks it
   (`deliver_unblocked_pending`): Crashpad and Bionic's `abort()` re-raise to their own thread from inside a handler, and
   the signal must reach the restored handler before the faulting instruction runs again. `test_sigqueueinfo` covers it.
+- A pending signal counts as delivered only when `deliver_signal` pushed a handler frame (`deliver_pending_signals`,
+  `drain_*`, `handle_eintr`); an ignored one is consumed and `rt_sigsuspend` / `rt_sigtimedwait` keep waiting, as Linux
+  does. Returning early left the temporary mask in place and `sigsuspend_active` set, so the next frame saved that stale
+  mask; with SIGSEGV in it, the thread's next fault took the forced default and ended the app. `test_signal_semantics`
+  (`test_sigsuspend_ignored`) covers it.
 - POSIX timers (107-111) are `GuestTimers` (`Core/Emulator/`): one host timerfd per timer, so arming, absolute times,
   intervals and expiry counts are the kernel's, and a service thread queues each expiry (`Emulator::send_timer_signal`).
   A timer keeps one signal queued; later expiries raise its overrun. A forked child inherits none and `execve` destroys

@@ -312,7 +312,8 @@ void fault_trace_sigreturn(const CPU& restored, const SignalFrame& frame);
 // the queue. (Linux limits this to non-core-dump signals; Bifrost writes
 // no core, so it applies to all terminating defaults.)
 bool signal_kills_process(Emulator& emu, const CPU& target, int signo);
-// Deliver any pending signals that are no longer blocked. Called after
-// rt_sigprocmask unblocks signals. Returns the number of signals delivered.
+// Deliver the first pending signal that is no longer blocked and has a
+// handler; ignored ones on the way are consumed. Returns 1 when a handler
+// frame was pushed, else 0 (a waiting call keeps waiting).
 int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab);
 } // namespace arm64emu

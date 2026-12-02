@@ -441,7 +441,8 @@ UNIT_TESTS=(
     # blocking call so shutdown completes. A hang fails via the timeout.
     "test_exit_blocked|Tests/Unit/test_exit_blocked.elf||10"
     # Dedicated signal-delivery regression: rt_sigaction
-    # aliasing, sigsuspend pre-suspend mask restore, and cross-thread
+    # aliasing, sigsuspend pre-suspend mask restore, sigsuspend waiting
+    # through an ignored pending signal, and cross-thread
     # delivery through the per-CPU pending queue + per-CPU signal frames.
     "test_signal_semantics|Tests/Unit/test_signal_semantics.elf||20|ALL PASS"
     "test_sigreturn_context|Tests/Unit/test_sigreturn_context.elf||20|ALL PASS"

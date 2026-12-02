@@ -830,10 +830,10 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
 // ── deliver_pending_signals ────────────────────────────────────────────
 // Drain signals that were queued as pending (because they were blocked at
 // delivery time) and are now unblocked. Called after rt_sigprocmask
-// changes the mask. Only delivers one signal per call — the handler will
+// changes the mask. Only delivers one handler per call — the handler will
 // modify cpu.pc, and we need to return so the run loop picks up the new
 // PC. Multiple pending signals are delivered one at a time as the run
-// loop calls us again.
+// loop calls us again. Ignored signals are consumed without counting.
 int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
     uint64_t pending = cpu.sigpending.load(std::memory_order_relaxed);
     while (pending) {
@@ -852,8 +852,11 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
             fprintf(stderr, "[signal] delivering pending signal %d "
                     "(unblocked)\n", signo);
         }
-        deliver_signal(emu, cpu, sigtab, signo);
-        return 1;  // one at a time — handler modified cpu.pc
+        // One handler frame at a time: it changed cpu.pc. An ignored signal is only consumed, and
+        // counts as nothing delivered: rt_sigsuspend and rt_sigtimedwait keep waiting through it,
+        // as Linux does, instead of returning with their temporary mask still in place.
+        if (deliver_signal(emu, cpu, sigtab, signo)) return 1;
+        if (!cpu.running) return 0;  // the default action ended the process
     }
     // Then process-directed signals that every thread blocked when sent.
     uint64_t shared = emu.shared_sigpending() & ~cpu.sigmask.load();
@@ -864,9 +867,10 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
         if (!emu.take_shared_signal(signo, &info)) continue;  // another thread took it
         const CPU::PendingSig* previous = cpu.active_siginfo;
         if (info.caller_siginfo) cpu.active_siginfo = &info;
-        deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
+        const bool delivered = deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
         cpu.active_siginfo = previous;
-        return 1;
+        if (delivered) return 1;
+        if (!cpu.running) return 0;
     }
     return 0;
 }
