@@ -3,9 +3,10 @@
 // Carry formation continues a block past a forward conditional branch along its fall-through and makes the branch's taken side an exit.
 // When the branch is taken more often than not, the common path leaves through an exit tail (stores, an NZCV commit, a chain slot) and
 // the code it goes on to runs in a block of its own. A block that Carry formed exits in therefore starts with a short profile: a budget
-// of entries (kCarryProfileBudget) and a count of how often each exit was taken. When the budget runs out the block leaves for the
-// dispatcher before it runs (nothing is dirty at an entry), carry_trip picks the first exit taken more than half of the time, and the
-// block is retired. The next translation follows that branch's target instead (BlockCompiler.cpp): the exit leaves on the fall-through
+// of passes (kCarryProfileBudget: entries, and the back edges of a block that loops to itself, which skip the entry) and a count of
+// how often each exit was taken. When the budget runs out the block leaves for the dispatcher before it runs (nothing is dirty at an
+// entry; a back edge that spends it leaves through its own exit first), carry_trip picks the first exit taken more than half of the
+// time, and the block is retired. The next translation follows that branch's target instead (BlockCompiler.cpp): the exit leaves on the fall-through
 // side, and the hot code is copied in even where a block already starts, so the register state stays in host registers across it.
 //
 // The same budget and trip serve Lean first, Carry when hot (BIFROST_CARRY_AFTER): a new block that Carry would translate differently is
@@ -21,6 +22,7 @@ extern "C" void jit_carry_trip(FrostJIT* jit, FrostJIT::CarryProfile* profile) {
 extern "C" void jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc) { jit->carry_promote(budget, pc); }
 
 // The entry budget, an exit profile's or a Lean block's (a block has one or the other): `sub dword [rax], 1; jle trip`. RAX is free at an entry.
+// A self-loop's back edge spends an exit profile's budget too (emit_selfloop_backedge, Branch.cpp), since it skips the entry.
 void FrostJIT::emit_carry_budget_check() {
     int32_t* const budget = carry_profile_ ? &carry_profile_->budget : lean_budget_;
     if (!budget) return;
@@ -53,9 +55,9 @@ void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
 void FrostJIT::carry_trip(CarryProfile* p) {
     if (p->tripped.exchange(true)) return;  // another thread's entry got here first; this one just leaves
     carry_trips.fetch_add(1, std::memory_order_relaxed);
-    const uint64_t entries = static_cast<uint64_t>(kCarryProfileBudget) + (p->budget < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(p->budget)) : 0);
+    const uint64_t passes = static_cast<uint64_t>(kCarryProfileBudget) + (p->budget < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(p->budget)) : 0);
     // Exit i is evaluated only when the exits before it were not taken.
-    uint64_t left = entries;
+    uint64_t left = passes;
     int pick = -1;
     for (int i = 0; i < p->exits; ++i) {
         const uint64_t taken = p->taken[i];
@@ -71,13 +73,22 @@ void FrostJIT::carry_trip(CarryProfile* p) {
     bool changed = false;
     if (pick >= 0) {
         const uint64_t branch = block_pc + p->branch_off[pick];
-        uint8_t& toggles = carry_toggles_[branch];
-        if (toggles < 2) {
-            ++toggles;
-            carry_tripped_.add(branch);
-            if (!carry_follow_taken_.erase(branch)) carry_follow_taken_.insert(branch);
-            carry_flips.fetch_add(1, std::memory_order_relaxed);
-            changed = true;
+        // The exit is the side this translation does not go on along, so the branch should be followed the other way round from
+        // how it was compiled here. The decision is shared by every block that holds the branch, and another one may have made
+        // it since this one compiled: set it, never toggle it, or that block's choice is undone.
+        const bool follow = !(p->flipped & (1u << pick));
+        if (follow != (carry_follow_taken_.count(branch) != 0)) {
+            uint8_t& toggles = carry_toggles_[branch];
+            if (toggles < 2) {
+                ++toggles;
+                carry_tripped_.add(branch);
+                if (follow) carry_follow_taken_.insert(branch);
+                else carry_follow_taken_.erase(branch);
+                carry_flips.fetch_add(1, std::memory_order_relaxed);
+                changed = true;
+            }
+        } else {
+            changed = true;  // already decided that way: this translation is out of date, the next one follows the shared choice
         }
     }
     // A block whose last round changed nothing, or that had its rounds, is translated without profile code from now on.

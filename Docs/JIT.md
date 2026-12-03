@@ -127,7 +127,10 @@ the entry once they get Carry themselves. Loops that stay one block don't count,
 ### Following the hot side of an exit
 
 A block like that counts how often each exit is taken. After 1,024 runs, `carry_trip` picks the first exit that's taken more than half the time and throws the block away, and the new
-translation follows that side instead. A branch is flipped at most twice and a block is redone at most three times. Test: `jit_carry_follow`.
+translation follows that side instead. A block that loops to itself counts each trip around the loop as a run too, because its back edge skips the
+entry. Following a branch can close a loop like that, and the loop's own exit would otherwise look like the hot side. The choice is kept per branch
+and shared by every block that has the branch, so a trip sets it to what that block measured rather than switching it back and forth. A branch is
+flipped at most twice and a block is redone at most three times. Test: `jit_carry_follow`.
 
 ### Register passing
 

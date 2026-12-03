@@ -52,6 +52,9 @@ have.
   code it ever translated. With a 16 MiB cache and eight threads compiling new code, it used about 120 MB less memory.
 - A single-threaded program no longer stalls for about a third of a second once the JIT holds a million blocks. Its index
   of which blocks jump to which was rebuilt from scratch at that size; it now stays exact as blocks come and go.
+- A hot loop whose body is split by a branch now stays one piece of translated code that keeps its registers. The JIT used to
+  undo the branch choice that joined it: it counted how often the loop was entered instead of how often it went round, and
+  another block with the same branch could switch the choice back. CoreMark runs about half a percent faster.
 - The in-window stats panel takes about a third of the CPU time it did. Its rounded background is drawn once for each
   panel size instead of at every refresh, and it looks exactly the same.
 - An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app

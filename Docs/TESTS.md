@@ -115,7 +115,9 @@ only, alternating, mostly), in phases so a branch is flipped and flipped back, a
 it, and a loop with a call before the branch and one at its target (the flipped block reaches the two-call limit at that call), against C, then repeat them on four threads (each with its own pattern array: a shared one made the fixture fail with Carry off). They run with
 `BIFROST_CARRY=1`, with `BIFROST_NO_CARRY_FOLLOW=1`, with Carry off, with chaining off, in the ordinary frame layout, with IR validation and with
 register passing off, all with `BIFROST_CARRY_AFTER=0` (Carry on the first translation); with the feature on, `-v` must report at least one flipped
-branch. A last run keeps the default, Lean first: `-v` must report blocks given Carry and a flipped branch. `jit_side_exit` gained `flag_live`, `flag_dead`,
+branch. A last run keeps the default, Lean first: `-v` must report blocks given Carry and a flipped branch. The `loop` and `loop-mt`
+modes run a loop that closes only through a followed `b.ne`, entered also past its head so a second block holds that branch: with Carry
+at once, `-v` must report exactly one flipped branch, and they must pass with chaining off. `jit_side_exit` gained `flag_live`, `flag_dead`,
 `flag_live_bit` and `cover_exit` for the exit flag store and the guard cover. They do not cover a game or the persistent cache (blocks with mid-block
 exits are not recorded).
 

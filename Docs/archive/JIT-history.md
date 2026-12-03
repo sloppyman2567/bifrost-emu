@@ -2,6 +2,51 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Carry keeps the loops its follow closes (2026-12-02)
+
+The region model (`Docs/JIT.md`, retaining guest state across regions) puts about 45% of CoreMark's modeled saving in loops made of
+several blocks (25.1% of cycles with loops in regions, 13.7% acyclic). Joining the two blocks of `core_state_transition`'s digit loop
+(`0x402900` and `0x40299c`) was modeled at -1.0% ops and -1.2% cycles. Carry follow should already form that loop: following the
+`b.ne` at `0x402918` makes `0x402900` branch back to itself. It formed and then came apart, for two reasons:
+
+- The profile counted entries. A self-loop's back edge jumps past the entry's budget check, and an exit is taken at most once per
+  entry, so the exit most runs leave the loop by looked like the hot side and following it broke the loop. The back edge now spends
+  the budget too (`emit_selfloop_backedge`) and leaves through its own exit when it is spent; `carry_trip` divides by passes.
+- `carry_trip` toggled the shared follow decision. Block `0x402908`, translated before the flip, tripped asking for the same follow
+  (57@4, 903@10) and its toggle erased the loop's (trip log with only the first fix: `0x402900` pick=2 with 0@4 138@c 735@18, then
+  `0x402908` pick=1, then `0x402900` pick=-1 with 136@c 149@18). The trip now sets the decision from the exit's `flipped` bit.
+
+CoreMark 250,000 iterations, `taskset -c 6`, five alternating pairs, all validated, base `75807435`:
+
+| | Instructions | Cycles (mean) | Cycles (best) | Iterations/s |
+|---|---|---|---|---|
+| base | 165.472G | 48.469G | 48.259G | 22,905 |
+| fixed | 164.506G (-0.58%) | 48.210G (-0.53%) | 47.830G (-0.89%) | 23,030 (+0.55%) |
+
+At 30,000 iterations with `-v`, executed blocks fell from 1,133,498,819 to 1,100,621,350; carry follow profiled/trips/flips went
+from 104/98/36 to 98/93/29. Against the model, on a scratch binary at 200,000 iterations: keeping the loop gave -0.52% instructions
+and -1.04% cycles, and also dropping the per-pass NZCV store (an unsound switch) gave -1.09% and -1.19%, so the model's -1.2%
+matches a loop that keeps everything in registers. The kept loop still stores NZCV on every pass: `flags_loop_carried_` is set
+because the target of its mid-block `cbz` exit is not proven flag-dead. Removing that needs lazy flags across the back edge or a
+recompute at the exit. Leaving loop blocks unprofiled also kept the loop, but executed more blocks (1,110,940,366 at 30,000
+iterations) and was dropped.
+
+Bench programs, three runs each, minimum cycles: `mips`, `memcpy`, `sort`, `matrix`, `dispatch` and `directbl` moved within
+0.01% in instructions and within 1% in cycles, both ways. `fib` rose 0.55% in instructions, and its cycles stayed within noise
+(seven runs, medians +0.4%, ranges overlap). Three trips measured its branch `0x400954` taken 655, 723 and 733 times in 1,024. The
+old toggle undid the first one's follow at the second and refused the third at the two-flip limit; now the follow stays, and that
+path executes 2.5% more blocks (28.77M to 29.48M). Whether "taken more than half the time" is the right rule for recursive code
+was not looked into. ART JNI bootstrap, five runs each: all passed, instructions flat (medians 6.600G and 6.599G), cycles medians
+3.752G to 3.730G with overlapping ranges; flips 587 to 547.
+
+`jit_carry_follow` gained `loop` and `loop-mt` modes (`close_loop`, and `close_mid`, which enters past the head): the base binary
+flips the branch twice in both, and a scratch build with either fix alone flips it twice too; with both it is flipped once. Running
+`close_mid` before the head was ever translated cut the head's translation at `close_mid`'s entry and the loop never formed, so
+the fixture calls `close_loop` once first. Checked: `make verify` (114 differential fixtures, 18 threaded oracle runs) and
+`run_tests.sh --strict` over the JIT filter, 66/66. Not covered: no game was run, and the `loop-mt` mode has one active thread
+(the second only makes the code multithreaded). `matrix_test`'s hot loops are nested (inner self-loops at `0x401f84` and
+`0x401de0`), so they need regions that hold a loop inside a loop.
+
 ## Recycling forgets the per-pc tables of freed code (2026-12-02)
 
 Recycling freed the code but kept three per-pc tables for every pc ever translated (previous sections): `code_index_` listed a

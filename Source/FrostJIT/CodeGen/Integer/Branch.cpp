@@ -44,6 +44,19 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     // cpu.regs[] first, or the next iteration's LOAD_REG reads the previous
     // iteration's value. Mapping and dirty state stay for the exits below.
     store_dirty_unpinned_arch_regs();
+    // R11 may hold a deferred STORE_REG value. Use only RAX, preserving
+    // its old mapping before the guard and writing the next PC on cold exit.
+    if (mt_active() || carry_profile_) clobber_host_reg(RAX);
+    // A loop that profiles its exits (Carry/HotSide.cpp) spends its budget per pass, not per entry: the back edge skips the
+    // entry's check, and an exit is taken at most once per entry, so a budget of entries made the exit most runs leave by
+    // look like the hot side, and following it broke the loop. A spent budget leaves through this edge's own exit, and the
+    // next entry trips.
+    size_t spent = SIZE_MAX;
+    if (carry_profile_) {
+        emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&carry_profile_->budget));
+        emit_byte(0x83); emit_byte(0x28); emit_byte(0x01);  // sub dword [rax], 1
+        spent = emit_jcc_rel32_placeholder(0xE);            // jle
+    }
     if (!mt_active()) {
         // The loop-layout reconcile belongs only to the patched edge: an
         // unpatched slot (differential replay) falls into the caller's exit,
@@ -53,11 +66,9 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
         selfloop_target_off_ = block_body_start_off_;
         selfloop_reconcile_after_ = true;
         emit_byte(0xE9); emit_u32(0);
+        if (spent != SIZE_MAX) patch_jcc_rel32(spent, static_cast<int32_t>(code_buf_used_ - (spent + 6)));
         return true;
     }
-    // R11 may hold a deferred STORE_REG value. Use only RAX, preserving
-    // its old mapping before the guard and writing the next PC on cold exit.
-    clobber_host_reg(RAX);
     selfloop_patch_off_ = code_buf_used_;
     // Published MT code is immutable, so the body is a direct jump. It leaves
     // on the callback sentinel or when the preemption epoch moves (a tick or
@@ -76,6 +87,7 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     emit_u32(static_cast<uint32_t>(static_cast<int32_t>(block_body_start_off_ - (code_buf_used_ + 4))));
     patch_jcc_rel32(expired, static_cast<int32_t>(code_buf_used_ - (expired + 6)));
     if (stop) patch_jcc_rel32(stop, static_cast<int32_t>(code_buf_used_ - (stop + 6)));
+    if (spent != SIZE_MAX) patch_jcc_rel32(spent, static_cast<int32_t>(code_buf_used_ - (spent + 6)));
     emit_mov_imm_to_rax(target_pc);
     // The caller emits the taken cold exit, committing GPRs and vectors.
     return true;

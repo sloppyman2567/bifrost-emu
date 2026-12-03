@@ -35,16 +35,20 @@ A new history section can make an older "not measured" or "next section" line wr
   branch barriers must stay (dead-store elimination clears at a branch). In ST code its chain slot lives in a stub `BlockEntry` under `side_exit_key`; anything
   that enumerates `blocks_` must tolerate those entries (no guest pc, `fn` null), and anything that retires a block must retire its `side_stubs_`.
   In MT code the slot is an edge of the block (`collect_edges` gives it the exit's layout). Such a block is `has_call` and unrecordable; `jit_side_exit` covers it.
-- Carry's profile and flip (`Carry/HotSide.cpp`, `BIFROST_NO_CARRY_FOLLOW`): a block with exits Carry formed runs a 1,024-entry budget check at its
+- Carry's profile and flip (`Carry/HotSide.cpp`, `BIFROST_NO_CARRY_FOLLOW`): a block with exits Carry formed runs a 1,024-pass budget check at its
   common entry and counts each exit's taken tail; the trip stub leaves for the dispatcher before the block runs, so it may only sit where nothing is
-  dirty (after the entry loads, before the pc store). `carry_trip` runs in a generated frame with no lock held, takes the table lock, and must keep
+  dirty (after the entry loads, before the pc store). A self-loop's back edge skips that entry, so it spends the same budget (`emit_selfloop_backedge`,
+  after the flags are committed and before the slot or the MT poll) and leaves through the edge's own exit when it is spent; the next entry trips.
+  Counting entries alone made a loop's usual way out look like its hot side. The decision lives per branch pc (`carry_follow_taken_`) and is shared
+  by every block that holds the branch: `carry_trip` sets it from the exit's `flipped` bit (this translation's direction), never toggles it, since
+  another block may have decided since this one compiled. `carry_trip` runs in a generated frame with no lock held, takes the table lock, and must keep
   `back_refs_[pc]` across `retire_blocks_locked` (the retire erases it, and a retranslation whose predecessors were forgotten is chained into by nobody;
   put the saved list back with `restore_back_refs`, which leaves out predecessors the same retire took).
   A flipped exit's continuation is the branch target, not `pc + 4`: anything that reasons about what runs after a mid-block exit (the NZCV-dead check
   in `SideExit.cpp`) asks `carry_continuation`. A flipped block is not contiguous: it takes the `has_inlined_leaf` path and records its ranges in
   `inlined_ranges_`, so nothing may assume `start_pc + count * 4` for it, and a loop exit that leaves the block early (the two-call limit) must first move `cur_pc` to the
   first untranslated instruction, because a non-contiguous block takes its next pc from it. The profile structs live until the JIT is released, because retired code still
-  addresses them. `jit_carry_follow` covers it.
+  addresses them. `jit_carry_follow` covers it; its `loop` and `loop-mt` modes fail with a second flip if either the pass count or the set decision is undone.
 - Lean first, Carry when hot (`BIFROST_CARRY_AFTER`, `carry_promote` in `Carry/HotSide.cpp`): a Lean block that Carry would translate differently gets a
   budget (one `int32_t` in `lean_budgets_`, never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
   an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without

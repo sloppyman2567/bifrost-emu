@@ -1011,10 +1011,12 @@ private:
     std::unordered_map<uint64_t, std::vector<uint64_t>> side_stubs_;      // block pc -> the stub keys in blocks_
     bool block_has_side_exit_ = false;
     // ── Following the hot side of a mid-block exit (BIFROST_CARRY; Carry/HotSide.cpp) ──────────────────────────
-    // A block with exits Carry formed starts with a profile: an entry budget and a count of taken exits per exit. When the budget runs out the
-    // block leaves for the dispatcher before running (carry_trip), the first exit taken more than half of the time is flipped (the block goes
-    // on at the branch's target, and the exit leaves on the other side), and the block is retired so the next dispatch translates it again.
-    // The decision is stored by branch pc (carry_follow_taken_); a block that had its rounds is translated without profile code (carry_done_).
+    // A block with exits Carry formed starts with a profile: a budget of passes (entries, and back edges of a block that loops to itself) and
+    // a count of taken exits per exit. When the budget runs out the block leaves for the dispatcher before running (carry_trip), the branch
+    // of the first exit taken more than half of the time is set to be followed the other way round from this translation (the block goes on
+    // along the exit's side, and the exit leaves on the other), and the block is retired so the next dispatch translates it again. The
+    // decision is stored by branch pc (carry_follow_taken_), shared by every block that holds the branch, so a trip sets it and never
+    // toggles it; a block that had its rounds is translated without profile code (carry_done_).
     struct CarryExit {
         uint64_t pc;      // the guest branch
         uint64_t cont;    // where the code goes on after the exit (pc + 4, or the branch target when the exit was flipped)
@@ -1032,9 +1034,9 @@ private:
     }
 public:
     static constexpr int kCarryMaxExits = 6;
-    static constexpr int32_t kCarryProfileBudget = 1024;  // entries a profiled block runs before its decision
+    static constexpr int32_t kCarryProfileBudget = 1024;  // passes a profiled block runs before its decision (entries and back edges)
     struct CarryProfile {
-        int32_t budget = 0;                   // entries left
+        int32_t budget = 0;                   // passes left: each entry, and each back edge of a block that loops to itself
         uint32_t taken[kCarryMaxExits] = {};  // times each exit was taken
         uint32_t branch_off[kCarryMaxExits] = {};  // each exit's branch pc minus the block's
         uint64_t block_pc = 0;

@@ -3,11 +3,17 @@
 // branch's target and leaves on the fall-through side. Each loop below has a forward cbnz, tbnz or b.ne whose direction comes from a
 // pattern array, and runs over patterns that are taken always, never, only for bit 1, alternating and mostly, in phases, so a branch is
 // flipped and flipped back, and every result is checked against C. The same loops then run on four threads, which trip the profile at once.
+//
+// `loop` and `loop-mt` run only close_loop and close_mid. close_loop is a loop that closes only through a followed b.ne, so its back edge
+// skips the block's entry, and most of its runs end on the other side of that branch. close_mid enters the same code past its head, so a
+// second block holds the branch and was compiled before it was flipped. The profile must count the loop's passes, not its entries, and a trip must set the shared
+// decision, not toggle it: either mistake flips the branch back and breaks the loop, which the test script sees as a second flip.
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // x0 = pattern, x1 = n, x2 = seed.
 extern uint64_t bias_cbnz(const uint64_t *, uint64_t n, uint64_t seed);
@@ -17,6 +23,11 @@ extern uint64_t bias_cond(const uint64_t *, uint64_t n, uint64_t seed);
 extern uint64_t bias_flags(const uint64_t *, uint64_t n, uint64_t seed);
 // A call before the branch and one at its target: the flipped block reaches the two-call limit at the target's call.
 extern uint64_t bias_calls(const uint64_t *, uint64_t n, uint64_t seed);
+// x0 points one character before a string: count its leading digits, + 1000 when they end at 'e' or 'E', + 2000 at ',' or NUL, + 1 at
+// anything else.
+// close_mid starts at the second character test, so it does not check the first character for NUL.
+extern uint64_t close_loop(const char *before);
+extern uint64_t close_mid(const char *before);
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: " __VA_ARGS__); printf("\n"); __atomic_fetch_add(&failures, 1, __ATOMIC_RELAXED); } } while (0)
@@ -56,6 +67,45 @@ static uint64_t model_calls(const uint64_t *p, uint64_t n, uint64_t seed) {
     return x4 ^ x5;
 }
 
+static uint64_t model_close(const char *before, int mid) {
+    uint64_t n = 0;
+    for (const unsigned char *c = (const unsigned char *)before + 1;; ++c) {
+        if ((*c == 0 && !(mid && c == (const unsigned char *)before + 1)) || *c == ',') return n + 2000;
+        if ((*c & 0xdf) == 'E') return n + 1000;
+        if ((unsigned char)(*c - '0') > 9) return n + 1;  // the asm counts the character before it tests it
+        ++n;
+    }
+}
+// Mostly digit runs ending at 'e', a few at ',' or another character; each starts with a pad character the pre-index skips.
+static const char *const close_strings[8] = {" 1234567e", " 98765e", " 31415926e", " 2718,", " 1234567e", " 4242x", " 600613e", " 7e"};
+static uint64_t close_expect[8][2];
+static uint64_t close_calls(uint64_t (*fn)(const char *), int mid, unsigned calls) {
+    uint64_t bad = 0;  // no branch on the result: the driver loop must not add flips of its own
+    for (unsigned i = 0; i < calls; ++i) bad |= fn(close_strings[i & 7]) ^ close_expect[i & 7][mid];
+    return bad;
+}
+static int idle_pipe[2];
+static void *idle(void *arg) { (void)arg; char c; while (read(idle_pipe[0], &c, 1) < 0) {} return NULL; }
+static int run_close(int threaded) {
+    pthread_t helper;
+    if (threaded) {  // a second thread from the start: every block is compiled as multithreaded code
+        if (pipe(idle_pipe) != 0 || pthread_create(&helper, NULL, idle, NULL) != 0) { puts("jit_carry_follow loop: no thread"); return 1; }
+    }
+    for (int k = 0; k < 8; ++k) {
+        close_expect[k][0] = model_close(close_strings[k], 0);
+        close_expect[k][1] = model_close(close_strings[k], 1);
+    }
+    uint64_t bad = close_calls(close_loop, 0, 1);  // the head first: a block start past it would cut its translation there
+    bad |= close_calls(close_mid, 1, 1);           // the block past the head is compiled before the branch is flipped
+    bad |= close_calls(close_loop, 0, 3000);       // the head flips the branch and becomes a loop, whose profile then trips
+    bad |= close_calls(close_mid, 1, 1500);        // the stale block past the head trips, asking for the flip already made
+    bad |= close_calls(close_loop, 0, 3000);
+    if (threaded) { if (write(idle_pipe[1], "x", 1) != 1) bad = 1; pthread_join(helper, NULL); }
+    if (bad) { puts("jit_carry_follow loop: FAIL"); return 1; }
+    puts("jit_carry_follow loop: PASS");
+    return 0;
+}
+
 enum { N = 3000 };
 static void fill(uint64_t *p, int kind, unsigned salt) {
     for (int i = 0; i < N; ++i) {
@@ -82,13 +132,23 @@ static void run_all(unsigned rounds) {
             CHECK(bias_cond(p, N, seed) == model(p, N, seed, 0), "bias_cond pattern %d", order[k]);
             CHECK(bias_flags(p, N, seed) == model_flags(p, N, seed), "bias_flags pattern %d", order[k]);
             CHECK(bias_calls(p, N, seed) == model_calls(p, N, seed), "bias_calls pattern %d", order[k]);
+            for (int c = 0; c < 8; ++c) {
+                CHECK(close_loop(close_strings[c]) == close_expect[c][0], "close_loop string %d", c);
+                CHECK(close_mid(close_strings[c]) == close_expect[c][1], "close_mid string %d", c);
+            }
         }
     }
     free(pat);
 }
 static void *worker(void *arg) { (void)arg; run_all(2); return NULL; }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "loop") == 0) return run_close(0);
+    if (argc > 1 && strcmp(argv[1], "loop-mt") == 0) return run_close(1);
+    for (int k = 0; k < 8; ++k) {
+        close_expect[k][0] = model_close(close_strings[k], 0);
+        close_expect[k][1] = model_close(close_strings[k], 1);
+    }
     run_all(3);
     pthread_t threads[4];
     for (int i = 0; i < 4; ++i) pthread_create(&threads[i], NULL, worker, NULL);
@@ -166,4 +226,27 @@ __asm__(".text\n.align 4\n.global bias_cbnz\n.type bias_cbnz,%function\nbias_cbn
         "9: eor x0, x4, x5\n mov x30, x20\n ret\n"
         "7: add x4, x4, #7\n ret\n"
         "8: add x5, x5, x4\n ret\n"
-        ".size bias_calls,.-bias_calls\n");
+        ".size bias_calls,.-bias_calls\n"
+        ".global close_loop\n.type close_loop,%function\nclose_loop:\n"
+        " mov x3, #0\n"
+        "1: ldrb w2, [x0, #1]!\n"
+        " cbz w2, 8f\n"
+        "3: cmp w2, #','\n"
+        " b.eq 8f\n"
+        " and w4, w2, #0xffffffdf\n"
+        " cmp w4, #'E'\n"
+        " b.ne 2f\n"
+        " add x0, x3, #1000\n ret\n"
+        "2: sub w2, w2, #'0'\n"
+        " and w2, w2, #0xff\n"
+        " add x3, x3, #1\n"
+        " cmp w2, #9\n"
+        " b.ls 1b\n"
+        " mov x0, x3\n ret\n"
+        "8: add x0, x3, #2000\n ret\n"
+        ".size close_loop,.-close_loop\n"
+        ".global close_mid\n.type close_mid,%function\nclose_mid:\n"
+        " mov x3, #0\n"
+        " ldrb w2, [x0, #1]!\n"
+        " b 3b\n"
+        ".size close_mid,.-close_mid\n");
