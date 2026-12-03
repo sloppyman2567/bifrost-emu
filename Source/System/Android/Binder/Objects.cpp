@@ -6,10 +6,27 @@
 #include <limits>
 namespace arm64emu::yggdrasil {
 namespace { constexpr size_t MAX_OBJECTS = 1024, MAX_PARCEL_OBJECTS = 64; }
-void BinderNode::prune_death(Handle& handle) {
-    if (!handle.death || handle.strong || handle.weak || handle.temporary_strong || handle.temporary_weak) return;
-    auto death = std::move(handle.death); death->cancelled = true;
-    deaths_.erase(std::remove(deaths_.begin(), deaths_.end(), death), deaths_.end());
+// A handle goes away with its last strong or weak count, its death notification with it, as Linux frees a ref in
+// binder_dec_ref_olocked: the table holds only what the process still references, never every proxy it ever had.
+void BinderNode::prune_handle(std::map<uint32_t, Handle>::iterator it) {
+    auto& handle = it->second;
+    if (handle.strong || handle.weak || handle.temporary_strong || handle.temporary_weak) return;
+    if (auto death = std::move(handle.death)) {
+        death->cancelled = true;
+        deaths_.erase(std::remove(deaths_.begin(), deaths_.end(), death), deaths_.end());
+    }
+    handles_.erase(it);
+}
+// An owned object is forgotten once nothing refers to it, as Linux frees a node: no reference from any process, no
+// BR_INCREFS or BR_ACQUIRE left unanswered, and no one-way call to it queued or running (a Linux buffer holds its
+// target node). Publishing the same pointer again makes a new object. The context manager's object stays.
+void BinderNode::forget_if_unused(std::shared_ptr<Object> object) {
+    if (object->strong || object->weak || object->pending_strong || object->pending_weak || object->async_active) return;
+    if (this == domain_->manager && object->pointer == domain_->manager_ptr) return;
+    if (std::any_of(incoming_.begin(), incoming_.end(), [&](const Event& event) { return event.async_object == object; }))
+        return;
+    auto found = owned_objects_.find(object->pointer);
+    if (found != owned_objects_.end() && found->second == object) owned_objects_.erase(found);
 }
 void BinderNode::notify_death(const std::shared_ptr<BinderDeath>& death) {
     if (death->queued || death->cancelled) return;
@@ -103,6 +120,7 @@ void BinderNode::change_reference(const std::shared_ptr<Object>& object, int str
     if (!had_strong && has_strong) { ++object->pending_strong; send(BF_BR_ACQUIRE); }
     if (had_strong && !has_strong) send(BF_BR_RELEASE);
     if (had_weak && !has_weak) send(BF_BR_DECREFS);
+    if (!has_weak) owner->forget_if_unused(object);
     owner->ready_.notify_all();
 }
 int BinderNode::reference_command(uint32_t command, const uint8_t* bytes) {
@@ -112,7 +130,7 @@ int BinderNode::reference_command(uint32_t command, const uint8_t* bytes) {
         if (found == owned_objects_.end() || found->second->cookie != value.cookie) return -EINVAL;
         uint32_t& pending = command == BF_BC_INCREFS_DONE ? found->second->pending_weak : found->second->pending_strong;
         if (!pending) return -EINVAL;
-        --pending; return 0;
+        --pending; forget_if_unused(found->second); return 0;
     }
     uint32_t id; memcpy(&id, bytes, 4);
     if (id == 0) return domain_->manager || domain_->service_manager ? 0 : -EINVAL;
@@ -130,7 +148,7 @@ int BinderNode::reference_command(uint32_t command, const uint8_t* bytes) {
     }
     if (increment) ++count; else --count;
     change_reference(h.object, weak ? 0 : increment ? 1 : -1, weak ? increment ? 1 : -1 : 0);
-    prune_death(h);
+    prune_handle(it);
     return 0;
 }
 void BinderNode::drop_buffer_references(uint64_t address) {
@@ -141,7 +159,7 @@ void BinderNode::drop_buffer_references(uint64_t address) {
         if (handle == handles_.end()) continue;
         auto& count = ref.weak ? handle->second.temporary_weak : handle->second.temporary_strong;
         if (count) { --count; change_reference(ref.object, ref.weak ? 0 : -1, ref.weak ? -1 : 0); }
-        prune_death(handle->second);
+        prune_handle(handle);
     }
     buffer_references_.erase(it);
 }

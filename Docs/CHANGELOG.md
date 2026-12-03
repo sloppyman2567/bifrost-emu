@@ -100,6 +100,9 @@ have.
   presented frame and ends an app when `window_stats` is on.
 - Opening Asgard while its library was already running could fail with a timeout instead of bringing the library to
   the front.
+- Android apps no longer start refusing Binder calls a few minutes in. Handles and objects an app had released were
+  never freed, so once it had been given 1,024 of them every new call into it failed. In Subway Surfers, microG then
+  kept failing to start and the game froze for about 16 seconds at a time. They're freed now, as on Android.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

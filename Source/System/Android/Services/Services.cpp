@@ -196,8 +196,10 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
                         }
                         domain_->services[name] = {object, priority, stability};
                         for (const auto &ref : incoming.references) {
-                            --handles_.at(ref.handle).temporary_strong;
+                            auto handle = handles_.find(ref.handle);
+                            --handle->second.temporary_strong;
                             change_reference(ref.object, -1, 0);
+                            prune_handle(handle);
                         }
                         result.write<int32_t>(0);
                     }

@@ -160,9 +160,12 @@ host-backed descriptors. Unsupported ioctls return `ENOTTY`; unsupported command
 streams return `EINVAL`; transactions with unsupported objects receive
 `BR_FAILED_REPLY` and an `ENOTSUP` extended error. Malformed object offsets return
 an `EINVAL` extended error. Handle 0 is pinned while its manager endpoint is open.
-Each endpoint is limited to 1,024 objects/handles, 1,024 outstanding death records,
-64 objects and 64 descriptors per parcel. The 1 MiB transaction budget includes
-aligned data, offsets and scatter buffers.
+Each endpoint is limited to 1,024 live objects, 1,024 live handles, 1,024 outstanding death records,
+64 objects and 64 descriptors per parcel. As in Linux, a handle is freed with its last strong or weak
+reference, and an object once no handle, unanswered `BR_INCREFS`/`BR_ACQUIRE` or one-way call refers
+to it, so the limits count only what is still in use. The 1 MiB transaction budget includes
+aligned data, offsets and scatter buffers. The first transaction an endpoint refuses for one of these
+limits prints a `[binder] limits:` line; `BIFROST_BINDER_TRACE=1` prints one for every refusal.
 
 The opt-in service-manager subset below supports named native endpoints. Full
 Android servicemanager/framework compatibility remains incomplete. The separate
@@ -275,7 +278,8 @@ while an acquire-and-read ioctl waits for death, looper requests,
 unsolicited/duplicate registration, thread exit and a zero worker limit. It runs
 locally under both engines and through the broker with real Bionic.
 
-`test_asgard.py` also exercises 1,000 ioctls on one persistent stream, all four
+The objects fixture publishes and releases 1,100 objects one at a time, more than
+either table holds. `test_asgard.py` also exercises 1,000 ioctls on one persistent stream, all four
 JIT/interpreter combinations of independent server/client processes with nested
 SG buffers and descriptors, killed-server death recipients in both engines,
 and eight concurrent clients completing 1,600 checked request/reply calls.
