@@ -120,8 +120,9 @@ SORTS = (("name", "Name"), ("played", "Recently played"))
 FAILED = ("failed", "timed_out", "interrupted")
 MIN_CARD, MAX_CARD, GAP = 208, 280, 18
 GUTTER = 10  # between the cards and the scrollbar
-# The gamepad layout: tiles and type for arm's length, no controls that need a mouse or a keyboard.
-BIG_ICON, BIG_MIN_CARD, BIG_MAX_CARD, BIG_FONT = 150, 300, 380, 1.3
+# The gamepad layout: type for arm's length, the focused app large over one row of tiles, no controls that need a mouse or a
+# keyboard. A tile's side is a share of the window's height, within limits; the focused tile is larger by TILE_FOCUS.
+BIG_FONT, TILE_SHARE, TILE_LIMITS, TILE_FOCUS, TILE_GAP = 1.3, .16, (84, 200), 1.3, 26
 
 
 def installable(paths):
@@ -148,11 +149,13 @@ def poll_wait(minimized, active, busy):
     return 1.5 if active or busy else 10.0
 
 
-def activity_line(app, now=None):
-    """Second line of a card: the latest session in a few words, and whether it needs attention."""
+def activity_line(app, now=None, live=False):
+    """Second line of a card, and of the console's hero: the latest session in a few words, and whether it needs attention.
+    `live` counts a running session in seconds, for the hero, where it ticks."""
     now = time.time() if now is None else now
     session = app["session"]; state = session.get("state", "stopped"); started = session.get("started_at")
-    if state == "running" and started: return "Running for " + span(now - started), ""
+    if state == "running" and started:
+        return ("Playing for " + playing_span(now - started) if live else "Running for " + span(now - started)), ""
     if state in ACTIVE: return STATES.get(state, state), ""
     if state in FAILED + ("exited",) and (ending := session_ending(session)): return ending[0], "problem"
     if started: return "Played " + clock(started, now), ""
@@ -172,6 +175,19 @@ def compat_badge(entry):
     label, icon, tone = COMPAT_BADGES.get(status if status in COMPAT_BADGES else "untested")
     tip = "\n".join([entry.get("evidence") or "No test is recorded for this app."] + ["• " + note for note in entry.get("notes", [])])
     return {"label": label, "glyph": icon, "tone": tone, "tip": tip}
+
+
+# The statuses a tile draws an icon for, with the same glyph and tone its pill uses; an app without a recorded status keeps
+# a clean tile, since most apps have none.
+COMPAT_TILE_STATUSES = ("playable", "flaky", "blocked", "title", "runs")
+
+
+def compat_mark(entry):
+    """A tile's compatibility icon: the pill's glyph, its theme tone and the status word, or None when nothing is recorded."""
+    status = entry.get("status")
+    if status not in COMPAT_TILE_STATUSES: return None
+    label, glyph_name, tone = COMPAT_BADGES[status]
+    return glyph_name, tone, label
 
 
 TILE_COLORS = ("#d4574e", "#d9822b", "#b8962e", "#3f9e57", "#2f9d95", "#3a85c8", "#6b63d1", "#a95bc4", "#cc5a8d", "#6d7b8a")
@@ -324,6 +340,13 @@ def span(seconds):
     if seconds < 60: return f"{seconds} s"
     if seconds < 3600: return f"{seconds // 60} min"
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
+
+
+def playing_span(seconds):
+    """A running session's time as a clock reads it: 12:34, or 1:02:03 past an hour (seconds, so it can count live)."""
+    seconds = max(0, int(seconds))
+    if seconds < 3600: return f"{seconds // 60}:{seconds % 60:02d}"
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
 def describe_session(session, now=None):
@@ -707,8 +730,15 @@ def settings_dialog(window, app, settings):
             self.setObjectName("padsettings"); self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             self.resize(min(1000, round(window.width() * 0.82)), round(window.height() * 0.9))
             self.finished.connect(self.release)
-            heading = QLabel(app["label"]); font = heading.font(); font.setPointSizeF(font.pointSizeF() * 1.5); font.setBold(True)
-            heading.setFont(font); layout = self.layout(); layout.insertWidget(0, heading)
+            # The console's header, so this reads as the same screen: the app's art large, its name at console size and the
+            # clock, over the same blurred art showing through the panel.
+            header = QWidget(); head = QHBoxLayout(header); head.setContentsMargins(0, 0, 0, 6); head.setSpacing(16)
+            badge = QLabel(); side = max(48, min(84, round(window.height() * .055)))
+            badge.setPixmap(window.app_artwork(app, side)); badge.setFixedSize(side, side)
+            heading = QLabel(app["label"]); font = heading.font(); font.setPointSizeF(font.pointSizeF() * 2)
+            font.setBold(True); heading.setFont(font)
+            head.addWidget(badge); head.addWidget(heading, 1)
+            layout = self.layout(); layout.insertWidget(0, header)
             self.pad_rows = []
             changed = self.refresh_rows
 
@@ -848,8 +878,8 @@ def build(state, application, settings=None, pads=None):
     `pads` is the gamepad backend (see android_gamepad): None opens SDL3's, False leaves gamepads out."""
     try:
         from qt_binding.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
-        from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath,
-                                 QPalette, QPixmap)
+        from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QLinearGradient, QPainter,
+                                 QPainterPath, QPalette, QPixmap)
         from qt_binding.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                      QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                      QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
@@ -857,7 +887,7 @@ def build(state, application, settings=None, pads=None):
         raise ValueError("The desktop launcher requires PySide6 or PyQt6; the CLI works without it") from error
     application.setApplicationName("Asgard")
     icon_size, spacing = 88, GAP
-    base_font = QFont(application.font())
+    base_font, base_palette = QFont(application.font()), QPalette(application.palette())
 
     def theme():
         """Colors for the current palette; the stylesheet and every glyph derive from them."""
@@ -870,6 +900,21 @@ def build(state, application, settings=None, pads=None):
                 "on_accent": palette.color(role.HighlightedText),
                 "danger": QColor("#ff6b78" if dark else "#c0392b"), "good": QColor("#3ddc84" if dark else "#1e8e4e"),
                 "warn": QColor("#f2a73b" if dark else "#b5650d")}
+
+    def cinema_palette():
+        """The gamepad layout's colors: light type on a dark ground whatever the desktop's theme, since the focused app's art
+        is drawn darkened behind everything. The desktop's accent stays. Every role is opaque: the stylesheet names some."""
+        role = QPalette.ColorRole
+        palette = QPalette(QColor("#2a2f38"), QColor("#16191f"))
+        for name, color in (("Window", "#16191f"), ("WindowText", "#f2f4f7"), ("Base", "#1e2229"), ("AlternateBase", "#232830"),
+                            ("Text", "#f2f4f7"), ("Button", "#2a2f38"), ("ButtonText", "#f2f4f7"), ("Mid", "#454c57"),
+                            ("PlaceholderText", "#a9b1bc"), ("ToolTipBase", "#232830"), ("ToolTipText", "#f2f4f7"),
+                            ("HighlightedText", "#ffffff")):
+            palette.setColor(getattr(role, name), QColor(color))
+        palette.setColor(role.Highlight, application.palette().color(role.Highlight))
+        for name in ("WindowText", "Text", "ButtonText"):
+            palette.setColor(QPalette.ColorGroup.Disabled, getattr(role, name), QColor("#6c7480"))
+        return palette
 
     def tint(color, alpha):
         return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
@@ -956,15 +1001,19 @@ def build(state, application, settings=None, pads=None):
         QFrame#padrow[tone="danger"] QLabel#padvalue, QFrame#padrow[tone="danger"] QLabel {{ color: {danger.name()}; }}
         QLabel#padvalue {{ color: {colors["accent_text"].name()}; font-weight: 600; }}
         QLabel#padvalue[on="true"] {{ color: {good.name()}; }}
-        QDialog#padsettings {{ background: palette(window); border: 2px solid palette(mid); border-radius: 18px; }}
+        QDialog#padsettings {{ background: rgba(13, 16, 20, 192); border: 2px solid rgba(255, 255, 255, .16); border-radius: 18px; }}
         QLabel#padkey {{ border: 2px solid {colors["muted"].name()}; border-radius: 14px; min-height: 24px; max-height: 24px;
             min-width: 24px; padding: 0 7px; font-weight: 700; qproperty-alignment: AlignCenter; }}
         QFrame#hints {{ border: none; border-top: 1px solid {tint(colors["text"], .18)}; }}
         """ + (f"""
-        QFrame#card {{ border-width: 4px; border-radius: 20px; }}
-        QFrame#card:focus, QFrame#card[selected="true"] {{ background: {tint(accent, .16)}; }}
-        QPushButton#play {{ min-height: 46px; border-radius: 12px; }}
         QDialog QPushButton {{ min-height: 44px; }}
+        QPushButton#heroplay {{ background: #ffffff; color: #111418; border: 3px solid transparent; }}
+        QPushButton#heroplay:hover {{ background: #dde2e8; }}
+        QPushButton#heroplay:disabled {{ background: rgba(255, 255, 255, .35); color: rgba(17, 20, 24, .75); }}
+        QPushButton#herosettings {{ background: rgba(255, 255, 255, .06); color: #ffffff; border: 3px solid rgba(255, 255, 255, .8); }}
+        QPushButton#herosettings:hover {{ background: rgba(255, 255, 255, .16); }}
+        QScrollArea#row, QScrollArea#row > QWidget, QScrollArea#row > QWidget > QWidget {{ background: transparent; border: none; }}
+        QFrame#hints {{ border-top: none; }}
         """ if big else "")
 
     ICON = 18
@@ -1009,6 +1058,13 @@ def build(state, application, settings=None, pads=None):
         elif name == "question":
             ring(9, 9, 6.8); path = QPainterPath(); path.moveTo(6.8, 7.1); path.cubicTo(6.8, 4.5, 11.2, 4.5, 11.2, 7.1)
             path.cubicTo(11.2, 8.7, 9, 8.9, 9, 10.6); painter.drawPath(path); painter.setBrush(color); ring(9, 12.8, .55)
+        elif name == "menu":        # Start: the three lines the pads print on that button
+            for y in (5.2, 9, 12.8): line(4, y, 14, y)
+        elif name == "select":      # Select (or View/Back): the two overlapping screens its button shows
+            heavy = painter.pen(); heavy.setWidthF(2.2); painter.setPen(heavy)       # two thin outlines vanish in a 16 px cap
+            painter.drawRoundedRect(QRectF(3.1, 4.5, 8.8, 6.8), 1.8, 1.8)
+            painter.drawRoundedRect(QRectF(6.1, 7.3, 8.8, 6.8), 1.8, 1.8)
+            painter.setPen(pen)
 
     def glyph(name, kind="text"):
         """A monochrome vector icon; `kind` picks its colors, and its hover (Active) variant."""
@@ -1021,7 +1077,8 @@ def build(state, application, settings=None, pads=None):
                           "danger": (colors["danger"], QColor("white")),
                           "good": (colors["good"], QColor("white")),
                           "warn": (colors["warn"], colors["warn"]),
-                          "onaccent": (colors["on_accent"], colors["on_accent"])}[kind]
+                          "onaccent": (colors["on_accent"], colors["on_accent"]),
+                          "ink": (QColor("#111418"), QColor("#111418"))}[kind]   # on the gamepad layout's white Play
         ratio = max(2.0, application.devicePixelRatio())
         icon = QIcon()
         for mode, color in ((QIcon.Mode.Normal, normal), (QIcon.Mode.Active, active),
@@ -1062,6 +1119,17 @@ def build(state, application, settings=None, pads=None):
     def restyle(widget):
         widget.style().unpolish(widget); widget.style().polish(widget)
 
+    def keycap(label, name):
+        """What a hint's key cap shows: the symbol the pad prints on Start (three lines) and Select (two screens), the button's
+        own name on any other. The name stays as the accessible name, which is also what tells the two apart."""
+        label.setAccessibleName(name)
+        symbol = {"Start": "menu", "Select": "select"}.get(name)
+        if symbol:
+            label.setText(""); label.setPixmap(glyph(symbol, "text").pixmap(16, 16))
+        else:
+            label.setPixmap(QPixmap()); label.setText(name)
+        return label
+
     class ClickableLabel(QLabel):
         on_click = None
         def mouseReleaseEvent(self, event):
@@ -1074,6 +1142,25 @@ def build(state, application, settings=None, pads=None):
         import android_desktop
         return android_desktop.compose_adaptive(layers, side, inset)
 
+    def icon_image(app, side):
+        """The app's icon at about `side` device pixels: its adaptive layers composed, or its one image; null when it has none."""
+        layers = app.get("icon_layers")
+        return adaptive_image(layers, side, app.get("icon_inset", 0)) if layers else QImage(app["icon"]) if app.get("icon") else QImage()
+
+    def compat_pill():
+        """A compatibility pill: the status icon and word on a tint of the status color (QFrame#compat in the stylesheet)."""
+        frame = QFrame(); frame.setObjectName("compat")
+        row = QHBoxLayout(frame); row.setContentsMargins(8, 2, 10, 2); row.setSpacing(5)
+        icon, text = QLabel(), QLabel(); row.addWidget(icon); row.addWidget(text)
+        return frame, icon, text
+
+    def show_compat(frame, icon, text, package, size):
+        compat = compat_badge(compat_entry(package))
+        text.setText(compat["label"]); frame.setToolTip(compat["tip"])
+        icon.setFixedSize(size, size); icon.setPixmap(glyph(compat["glyph"], compat["tone"]).pixmap(size, size))
+        frame.setProperty("tone", compat["tone"]); restyle(frame)
+        for child in (icon, text): restyle(child)
+
     def artwork(app, size, ratio, palette):
         """Rounded launcher tile at device pixels: the icon filling it (a padded icon is cropped to its
         pixels), or a tinted tile with the game's initial; a hairline keeps pale icons defined."""
@@ -1083,7 +1170,7 @@ def build(state, application, settings=None, pads=None):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing); painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         path = QPainterPath(); path.addRoundedRect(QRectF(0, 0, size, size), size * .22, size * .22)
         layers = app.get("icon_layers")
-        image = adaptive_image(layers, round(size * ratio), app.get("icon_inset", 0)) if layers else QImage(app["icon"]) if app.get("icon") else QImage()
+        image = icon_image(app, round(size * ratio))
         if not image.isNull():
             box = None if layers else opaque_bounds(image)
             if box and box[2] * box[3] < .97 * image.width() * image.height():
@@ -1173,7 +1260,65 @@ def build(state, application, settings=None, pads=None):
         box.exec()
         return box.clickedButton() is accept
 
-    class Card(QFrame):
+    class CardInput:
+        """Mouse and keys of an app's card or tile (mixed in ahead of its Qt class): a click selects it, a double click,
+        Return or Space plays it, the arrows move between apps, and the Menu key or a right click opens its menu."""
+        def mousePressEvent(self, event):
+            self.window.select(self.app["package"]); super().mousePressEvent(event)
+
+        def mouseDoubleClickEvent(self, event):
+            self.window.activate_card(self.app)
+
+        def focusInEvent(self, event):
+            self.window.select(self.app["package"]); super().focusInEvent(event)
+
+        def keyPressEvent(self, event):
+            key, package = event.key(), self.app["package"]
+            moves = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space): self.window.activate_card(self.app)
+            elif key == Qt.Key.Key_Up and self.window.big: self.window.focus_hero()     # the app's own Play, just above
+            elif key in moves: self.window.move_focus(package, *moves[key])
+            elif key == Qt.Key.Key_Menu: self.window.card_menu(self.app, self.mapToGlobal(self.rect().center()), keyboard=True)
+            else: super().keyPressEvent(event)
+
+        def contextMenuEvent(self, event):
+            self.window.select(self.app["package"]); self.window.card_menu(self.app, event.globalPos())
+
+    class HeroButton(QPushButton):
+        """The gamepad layout's Play and Settings buttons. A pad walks between them with Up and Down, so the two large buttons
+        a mouse clicks are buttons it can choose too; Space and Return press them as they press any QPushButton."""
+        def __init__(self, window, text=""):
+            super().__init__(text)
+            self.window_ = window
+
+        def focusInEvent(self, event):
+            super().focusInEvent(event)
+            self.update()
+            self.window_.update_hints()          # A presses the button it is on, and the hint bar says which
+
+        def focusOutEvent(self, event):
+            super().focusOutEvent(event)
+            self.update()
+
+        def paintEvent(self, event):
+            """The button, and a ring while the pad is on it. Drawn here, not in the stylesheet: a rule for `:focus` never
+            reached these two buttons, which carry a stylesheet of their own for their shape."""
+            super().paintEvent(event)
+            if not self.hasFocus(): return
+            painter = QPainter(self); painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            width = 5
+            pen = painter.pen(); pen.setColor(self.palette().color(QPalette.ColorRole.Highlight)); pen.setWidthF(width)
+            painter.setPen(pen); painter.setBrush(Qt.BrushStyle.NoBrush)
+            radius = (self.height() - width) / 2
+            painter.drawRoundedRect(QRectF(width / 2, width / 2, self.width() - width, self.height() - width), radius, radius)
+            painter.end()
+
+        def keyPressEvent(self, event):
+            if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down): self.window_.hero_move(event.key() == Qt.Key.Key_Down)
+            else: super().keyPressEvent(event)
+
+    class Card(CardInput, QFrame):
+        """An app in the desktop layout's grid: icon, name, compatibility, last session and its buttons."""
         def __init__(self, window, app):
             super().__init__()
             self.window, self.app, self.art, self.card_width = window, app, None, MIN_CARD
@@ -1188,11 +1333,7 @@ def build(state, application, settings=None, pads=None):
             layout.addLayout(top); layout.addSpacing(8)
             centered = Qt.AlignmentFlag.AlignHCenter
             self.title = scaled(QLabel(), 1.1, True); self.title.setAlignment(centered)
-            # The compatibility pill: the status icon and word on a tint of the status color.
-            self.compat = QFrame(); self.compat.setObjectName("compat")
-            pill = QHBoxLayout(self.compat); pill.setContentsMargins(8, 2, 10, 2); pill.setSpacing(5)
-            self.compat_icon = QLabel(); self.compat_icon.setFixedSize(14, 14); self.compat_text = QLabel()
-            pill.addWidget(self.compat_icon); pill.addWidget(self.compat_text)
+            self.compat, self.compat_icon, self.compat_text = compat_pill()
             self.meta = muted(QLabel()); self.meta.setAlignment(centered)
             self.window_of_card = window
             self.line = muted(ClickableLabel()); self.line.setObjectName("line"); self.line.setAlignment(centered)
@@ -1214,6 +1355,7 @@ def build(state, application, settings=None, pads=None):
             self.history.setToolTip("Last session")
             self.history.clicked.connect(lambda: window.open_drawer(self.app["package"]))
             actions.addWidget(self.action, 1); actions.addSpacing(4); actions.addWidget(self.gear); actions.addWidget(self.history)
+            for button in (self.action, self.gear, self.history): button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             layout.addLayout(actions)
             self.update_app(app)
 
@@ -1251,13 +1393,7 @@ def build(state, application, settings=None, pads=None):
             else: self.line.unsetCursor()
             self.line.setForegroundRole(QPalette.ColorRole.WindowText if tone else QPalette.ColorRole.PlaceholderText)
             restyle(self.line)
-            compat = compat_badge(compat_entry(app["package"]))
-            self.compat_text.setText(compat["label"]); self.compat.setToolTip(compat["tip"])
-            size = 18 if self.window.big else 14   # in step with the gamepad layout's larger type
-            self.compat_icon.setFixedSize(size, size)
-            self.compat_icon.setPixmap(glyph(compat["glyph"], compat["tone"]).pixmap(size, size))
-            self.compat.setProperty("tone", compat["tone"]); restyle(self.compat)
-            for child in (self.compat_icon, self.compat_text): restyle(child)
+            show_compat(self.compat, self.compat_icon, self.compat_text, app["package"], 14)
             self.badge.setText(rule["badge"] or ""); self.badge.setVisible(bool(rule["badge"]))
             self.badge.setProperty("state", (rule["badge"] or "").lower()); restyle(self.badge)
             self.action.setText(rule["text"]); self.action.setEnabled(rule["enabled"])
@@ -1267,10 +1403,6 @@ def build(state, application, settings=None, pads=None):
             self.action.setIconSize(QSize(ICON, ICON))
             self.gear.setIcon(glyph("tune", "muted")); self.history.setIcon(glyph("history", "muted"))
             self.action.setToolTip(rule.get("reason", ""))
-            big = self.window.big
-            for button in (self.gear, self.history): button.setVisible(not big)
-            for button in (self.action, self.gear, self.history):
-                button.setFocusPolicy(Qt.FocusPolicy.NoFocus if big else Qt.FocusPolicy.StrongFocus)
             session = app["session"]
             self.history.setEnabled(bool(session.get("session_id") or app.get("error")))
             self.developer.setText(f"{app['package']}\nUID {session.get('uid', '—')} · PID {session.get('pid') or '—'}")
@@ -1279,25 +1411,119 @@ def build(state, application, settings=None, pads=None):
         def set_selected(self, value):
             self.setProperty("selected", value); restyle(self)
 
-        def mousePressEvent(self, event):
-            self.window.select(self.app["package"]); super().mousePressEvent(event)
+    class Tile(CardInput, QWidget):
+        """An app in the gamepad layout's row: its icon alone, larger and ringed while it is the focused app, with a dot while
+        it runs and, in its corner, the pill's icon for what compatibility.json records about it. The focused app's name, state
+        and buttons are drawn large above the row (Library.show_hero)."""
+        RING = 12   # room around the icon for the focus ring, its dark edge included
 
-        def mouseDoubleClickEvent(self, event):
-            self.window.activate_card(self.app)
+        def __init__(self, window, app):
+            super().__init__()
+            self.window, self.app, self.art, self.pixmap, self.badge, self.mark, self.selected = window, app, None, None, None, None, False
+            self.setObjectName("card"); self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.update_app(app)
 
-        def focusInEvent(self, event):
-            self.window.select(self.app["package"]); super().focusInEvent(event)
+        def side(self):
+            return round(self.window.tile_side * (TILE_FOCUS if self.selected else 1))
 
-        def keyPressEvent(self, event):
-            key, package = event.key(), self.app["package"]
-            moves = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space): self.window.activate_card(self.app)
-            elif key in moves: self.window.move_focus(package, *moves[key])
-            elif key == Qt.Key.Key_Menu: self.window.card_menu(self.app, self.mapToGlobal(self.rect().center()), keyboard=True)
-            else: super().keyPressEvent(event)
+        def update_app(self, app, pending=None):
+            self.app = app
+            ratio, largest = self.devicePixelRatioF(), round(self.window.tile_side * TILE_FOCUS)
+            art = (app.get("icon"), str(app.get("icon_layers")), app["label"], ratio, largest, self.palette().cacheKey())
+            badge = card_state(app, pending)["badge"]
+            mark = compat_mark(compat_entry(app["package"]))
+            changed = art != self.art or badge != self.badge or mark != self.mark   # repaint a tile only when its look changed
+            if art != self.art:
+                self.art = art; self.pixmap = artwork(app, largest, ratio, self.palette())
+            self.badge, self.mark = badge, mark
+            self.setToolTip(app["label"] + (" — " + mark[2] if mark else "")); self.setAccessibleName(app["label"])
+            self.fit(changed)
 
-        def contextMenuEvent(self, event):
-            self.window.select(self.app["package"]); self.window.card_menu(self.app, event.globalPos())
+        def fit(self, repaint=True):
+            outer = self.side() + 2 * self.RING
+            if self.width() != outer or self.height() != outer: self.setFixedSize(outer, outer)
+            elif repaint: self.update()
+
+        def set_selected(self, value):
+            if value != self.selected: self.selected = value; self.fit()
+
+        def paintEvent(self, event):
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing); painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            side = self.side(); box = QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
+            painter.drawPixmap(box, self.pixmap, QRectF(self.pixmap.rect()))
+            pen = painter.pen()
+            if self.selected:
+                # A dark edge under the light ring, so the selection stays visible over a pale icon or a light backdrop.
+                outline = box.adjusted(-8, -8, 8, 8); radius = side * .22 + 8; painter.setBrush(Qt.BrushStyle.NoBrush)
+                pen.setColor(QColor(0, 0, 0, 160)); pen.setWidthF(9.5); painter.setPen(pen)
+                painter.drawRoundedRect(outline, radius, radius)
+                pen.setColor(QColor("white")); pen.setWidthF(4.5); painter.setPen(pen)
+                painter.drawRoundedRect(outline, radius, radius)
+            if self.badge:        # Running or Starting
+                radius = max(6.0, side * .07); centre = QPointF(box.right() - radius * 1.5, box.top() + radius * 1.5)
+                pen.setColor(QColor("#16191f")); pen.setWidthF(3); painter.setPen(pen)
+                painter.setBrush(QColor("#3ddc84" if self.badge == "Running" else "#f2a73b"))
+                painter.drawEllipse(centre, radius, radius)
+            if self.mark:         # what is recorded about this app: the pill's own icon, drawn large
+                mark, tone, _ = self.mark
+                colors = theme(); size = side * .30; pad = side * .045
+                painter.save()
+                painter.translate(box.right() - size - pad, box.bottom() - size - pad); painter.scale(size / 18, size / 18)
+                scale = size / 18; pen = painter.pen()
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap); pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                pen.setColor(QColor(0, 0, 0, 170)); pen.setWidthF(4.6 / scale)   # a dark edge keeps it readable on any art
+                painter.setPen(pen); draw_glyph(painter, mark)
+                pen.setColor(colors[tone] if tone in colors else colors["muted"]); pen.setWidthF(1.9 / scale)
+                painter.setPen(pen); draw_glyph(painter, mark)
+                painter.restore()
+            painter.end()
+
+    class Backdrop(QWidget):
+        """The library window's body. In the gamepad layout it draws the focused app's art behind everything, blurred (scaled
+        down to a few pixels and back up, doubling at each step: one large bilinear step leaves a lattice of visible kinks) and
+        darkened toward the text on the left and the row at the bottom."""
+        def __init__(self, window):
+            super().__init__()
+            self.window_, self.key, self.art, self.cover, self.cover_size = window, None, None, None, None
+
+        def set_app(self, app):
+            """Draw `app`'s art from now on; None for none (an empty library)."""
+            key = (app.get("icon"), str(app.get("icon_layers")), app["label"]) if app else None
+            if key == self.key: return
+            self.key, self.cover, self.art = key, None, None
+            if app is None: self.update(); return
+            image = icon_image(app, 128)
+            if image.isNull():
+                image = QImage(1, 1, QImage.Format.Format_ARGB32); image.fill(QColor(tile_color(app["label"])))
+            free, smooth = Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation
+            self.art = image.scaled(24, 24, free, smooth)
+            self.update()
+
+        def paintEvent(self, event):
+            if not self.window_.big: return
+            painter = QPainter(self); width, height = self.width(), self.height()
+            painter.fillRect(self.rect(), QColor("#0d1014"))
+            if self.art is not None:
+                if self.cover is None or self.cover_size != (width, height):
+                    self.cover_size, image, smooth = (width, height), self.art, Qt.TransformationMode.SmoothTransformation
+                    while image.width() * 2 < max(width, height):
+                        image = image.scaled(image.width() * 2, image.height() * 2, Qt.AspectRatioMode.IgnoreAspectRatio, smooth)
+                    self.cover = QPixmap.fromImage(image.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatioByExpanding, smooth))
+                painter.drawPixmap((width - self.cover.width()) // 2, (height - self.cover.height()) // 2, self.cover)
+            shade = QLinearGradient(0, 0, width * .75, height)
+            shade.setColorAt(0, QColor(0, 0, 0, 120)); shade.setColorAt(1, QColor(0, 0, 0, 215))
+            painter.fillRect(self.rect(), shade)
+            floor = QLinearGradient(0, height * .55, 0, height)
+            floor.setColorAt(0, QColor(0, 0, 0, 0)); floor.setColorAt(1, QColor(0, 0, 0, 200))
+            painter.fillRect(self.rect(), floor)
+            painter.end()
+
+    class RowScroll(QScrollArea):
+        """The gamepad layout's row of tiles: it scrolls sideways, also to a mouse wheel turned up and down."""
+        def wheelEvent(self, event):
+            delta, bar = event.angleDelta(), self.horizontalScrollBar()
+            bar.setValue(bar.value() - (delta.y() or delta.x())); event.accept()
 
     class GoogleAccounts(QDialog):
         """Accounts signed in on this device. Sign-in is microG's own window with Google's page."""
@@ -1414,19 +1640,19 @@ def build(state, application, settings=None, pads=None):
             self.selected, self.drawer_package, self.drawer_stamp, self.drawer_scanned = None, None, None, 0
             self.order, self.announce = [], None
             self.settings = settings or QSettings("Asgard", "Library")
-            # layout: auto follows the input (a pad press switches to the gamepad layout), or big, or desktop.
-            self.big, self.pad_layout, self.pad_reader, self.pad_name = False, str(self.settings.value("layout", "auto")), None, ""
-            self.card_limits, self.fullscreen_wanted, self.was_active = (MIN_CARD, MAX_CARD), False, set()
+            # layout: desktop, or anything else for the gamepad layout (the default; earlier versions wrote auto or big).
+            self.big, self.pad_layout, self.pad_reader, self.pad_name = False, str(self.settings.value("layout", "big")), None, ""
+            self.fullscreen_wanted, self.was_active, self.tile_side, self.hero_text = False, set(), TILE_LIMITS[0], 14
             self.sheet, self.sheet_widget = None, None   # the open Sheet; the settings page while it is drawn in this window
             self.metrics, self.polled, self.install_queue, self.install_batch = None, 0.0, [], None
             self.setup_status, self.setting_up, self.notice_action_run = None, False, None  # what asgard setup --check last said
             self.setWindowTitle("Asgard"); self.setMinimumSize(720, 480); self.setAcceptDrops(True)
             self.setWindowIcon(application.windowIcon()); self.theming = False
-            body = QWidget(); outer = QVBoxLayout(body)
+            body = self.backdrop = Backdrop(self); outer = QVBoxLayout(body)
             outer.setContentsMargins(24, 20, 24, 16); outer.setSpacing(12)
             heading = QHBoxLayout(); heading.setSpacing(10)
             titles = QVBoxLayout(); titles.setSpacing(0)
-            titles.addWidget(scaled(QLabel("App library"), 1.8, True))
+            self.heading = scaled(QLabel("App library"), 1.8, True); titles.addWidget(self.heading)
             self.summary = muted(QLabel()); titles.addWidget(self.summary)
             heading.addLayout(titles); heading.addStretch()
             self.search = QLineEdit(); self.search.setObjectName("search"); self.search.setPlaceholderText("Search apps")
@@ -1452,6 +1678,7 @@ def build(state, application, settings=None, pads=None):
             self.search.setMinimumWidth(140); self.search.setMaximumWidth(380)
             heading.addWidget(self.search); heading.addWidget(self.sort_button)
             heading.addWidget(self.google_button); heading.addWidget(self.install_button)
+            self.clock = scaled(QLabel(), 1.4, True); self.clock.hide(); heading.addWidget(self.clock)   # the gamepad layout's
             outer.addLayout(heading)
             self.progress = QFrame(); self.progress.setObjectName("progress")
             row = QHBoxLayout(self.progress); row.setContentsMargins(12, 8, 12, 8)
@@ -1491,6 +1718,7 @@ def build(state, application, settings=None, pads=None):
                 if isinstance(widget, QLabel): widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 column.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter)
             column.setSpacing(10); column.addStretch(); self.pages.addWidget(empty)
+            self.pages.addWidget(self.build_cinema())
             middle.addWidget(self.pages, 1); middle.addWidget(self.build_drawer())
             outer.addLayout(middle, 1)
             self.developer_box = self.build_developer(); outer.addWidget(self.developer_box)
@@ -1505,17 +1733,127 @@ def build(state, application, settings=None, pads=None):
             geometry = self.settings.value("geometry")
             if not (geometry and self.restoreGeometry(geometry)): self.resize(1080, 720)
             self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(1500)
-            if self.pad_layout == "big" or (self.pad_layout == "auto" and android_gamepad.in_game_mode()): self.set_big(True)
+            # The hero's playing time counts in seconds, so the console page gets a tick of its own while an app runs.
+            self.hero_timer = QTimer(self); self.hero_timer.timeout.connect(self.tick_hero); self.hero_timer.start(1000)
+            if self.pad_layout != "desktop": self.set_big(True)
             self.render(True); self.refresh()
 
+        def build_cinema(self):
+            """The gamepad layout's page: the focused app large (name, compatibility, last play, Play and Settings) over one
+            row of tiles. The pad lives in the row and steps up to the two buttons with Up."""
+            page = QWidget(); column = QVBoxLayout(page); column.setContentsMargins(8, 0, 0, 0); column.setSpacing(0)
+            self.hero_title = QLabel(); self.hero_title.setObjectName("herotitle")
+            self.hero_compat, self.hero_compat_icon, self.hero_compat_text = compat_pill()
+            self.hero_line = muted(ClickableLabel()); self.hero_line.setObjectName("line")
+            details = QHBoxLayout(); details.setSpacing(14)
+            for widget in (self.hero_compat, self.hero_line): details.addWidget(widget)
+            details.addStretch()
+            self.hero_play = HeroButton(self); self.hero_play.setObjectName("heroplay")
+            self.hero_play.clicked.connect(lambda: self.on_selected_soon(self.act))
+            self.hero_settings = HeroButton(self, "Settings"); self.hero_settings.setObjectName("herosettings")
+            self.hero_settings.clicked.connect(lambda: self.on_selected_soon(self.configure))
+            buttons = QHBoxLayout(); buttons.setSpacing(18)
+            for button in (self.hero_play, self.hero_settings):
+                button.setFocusPolicy(Qt.FocusPolicy.StrongFocus); buttons.addWidget(button)
+            buttons.addStretch()
+            self.row_scroll = RowScroll(); self.row_scroll.setObjectName("row"); self.row_scroll.setWidgetResizable(True)
+            self.row_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.row_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.row_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            strip = QWidget(); self.row = QHBoxLayout(strip); self.row.setContentsMargins(0, 0, 24, 0)
+            self.row.setSpacing(TILE_GAP); self.row.addStretch(); self.row_scroll.setWidget(strip)
+            self.row_scroll.viewport().setAutoFillBackground(False); strip.setAutoFillBackground(False)
+            column.addStretch(3); column.addWidget(self.hero_title); column.addSpacing(8); column.addLayout(details)
+            column.addSpacing(26); column.addLayout(buttons); column.addStretch(2); column.addWidget(self.row_scroll)
+            return page
+
+        def fit_cinema(self):
+            """Size the gamepad layout to the window: the tiles to a share of its height, and the name with them."""
+            if not self.big: return
+            height = self.height()
+            side = max(TILE_LIMITS[0], min(TILE_LIMITS[1], round(height * TILE_SHARE)))
+            if side != self.tile_side:
+                self.tile_side = side
+                for tile in self.cards.values(): tile.update_app(tile.app, self.pending.get(tile.app["package"]))
+            self.row_scroll.setFixedHeight(round(side * TILE_FOCUS) + 2 * Tile.RING + 6)
+            def sized(widget, pixels, weight=None):
+                font = QFont(widget.font()); font.setPixelSize(pixels)
+                if weight is not None: font.setWeight(weight)
+                widget.setFont(font)
+            sized(self.hero_title, max(34, min(104, round(height * .082))), QFont.Weight.ExtraBold)
+            self.hero_text = max(14, min(30, round(height * .025)))      # the pill, the badge and the last-session line
+            for label in (self.hero_compat_text, self.hero_line): sized(label, self.hero_text)
+            pixels = max(15, min(32, round(height * .027))); tall = round(pixels * 2.1)
+            for button in (self.hero_play, self.hero_settings):
+                sized(button, pixels, QFont.Weight.Bold); button.setFixedHeight(tall)
+                # A pill at any size; the ring while the pad is on it is drawn by the button (HeroButton.paintEvent).
+                button.setStyleSheet(f"border-radius: {tall // 2}px; padding: 0 {pixels}px;")
+            self.hero_play.setIconSize(QSize(round(pixels * .8), round(pixels * .8)))
+            self.show_hero()
+
+        def show_hero(self):
+            """The focused app, large: its name, compatibility, last session, and its Play and Settings buttons."""
+            app = self.app(self.selected)
+            if not self.big: return
+            self.backdrop.set_app(app)
+            if app is None: return
+            rule = card_state(app, self.pending.get(app["package"]))
+            label = app["label"]
+            shown = self.hero_title.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, max(200, self.pages.width() - 40))
+            self.hero_title.setText(shown); self.hero_title.setToolTip(label if shown != label else "")
+            show_compat(self.hero_compat, self.hero_compat_icon, self.hero_compat_text, app["package"], round(self.hero_text * .9))
+            text, tone = self.hero_status(app)
+            self.hero_line.setText(text); self.hero_line.setProperty("tone", tone)
+            self.hero_line.on_click = (lambda: self.open_drawer(app["package"])) if tone else None
+            self.hero_line.setForegroundRole(QPalette.ColorRole.WindowText if tone else QPalette.ColorRole.PlaceholderText)
+            restyle(self.hero_line)
+            self.hero_play.setText(rule["text"]); self.hero_play.setEnabled(rule["enabled"])
+            self.hero_play.setToolTip(rule.get("reason", ""))
+            self.hero_play.setIcon(glyph("stop" if rule["action"] == "stop" else "play", "ink"))
+
+        def on_selected(self, run):
+            app = self.app(self.selected)
+            if app: run(app)
+
+        def app_artwork(self, app, side):
+            """An app's rounded tile at `side` pixels, as the console's row draws it, for the pages drawn inside this window."""
+            return artwork(app, side, max(2.0, application.devicePixelRatio()), self.palette())
+
+        def hero_status(self, app):
+            """The hero's one status line: what the app is doing, with the time it has been playing. One line, not a badge and
+            a line saying the same thing twice."""
+            pending = self.pending.get(app["package"])
+            if pending: return ("Starting…" if pending == "play" else "Stopping…"), ""
+            return activity_line(app, live=True)
+
+        def tick_hero(self):
+            """Keep the hero's playing time counting between polls; nothing else about the app changes every second."""
+            if not self.big or self.sheet_active(): return
+            app = self.app(self.selected)
+            if app is None or app["session"].get("state") not in ACTIVE: return
+            text, _ = self.hero_status(app)
+            if text != self.hero_line.text(): self.hero_line.setText(text)
+
+        def on_selected_soon(self, run):
+            """A hero button's action, run after the press that asked for it is delivered. Opening a page from inside the
+            button's own event leaves the button holding the mouse and the key it was pressed with, and the page then takes
+            neither; the card menu (a sheet) defers the same way. The app is the one selected when the button was pressed."""
+            app = self.app(self.selected)
+            if app: QTimer.singleShot(0, lambda: run(app))
+
         def build_hints(self):
-            """The bar of button hints at the bottom of the gamepad layout; its keys are drawn by the stylesheet."""
+            """The bar of button hints at the bottom of the gamepad layout; its keys are drawn by the stylesheet. A click on
+            a hint does what its button does, so a mouse reaches everything the pad does."""
             self.hints = QFrame(); self.hints.setObjectName("hints")
-            row = QHBoxLayout(self.hints); row.setContentsMargins(4, 10, 4, 0); row.setSpacing(8)
-            self.hint_parts = []
+            row = QHBoxLayout(self.hints); row.setContentsMargins(4, 10, 4, 0); row.setSpacing(24)
+            self.hint_parts, self.hint_boxes = [], []
             for _ in range(6):
-                key, text = QLabel(), muted(QLabel()); key.setObjectName("padkey")
-                self.hint_parts.append((key, text)); row.addWidget(key); row.addWidget(text); row.addSpacing(16)
+                box = QWidget(); pair = QHBoxLayout(box); pair.setContentsMargins(0, 0, 0, 0); pair.setSpacing(8)
+                key, text = ClickableLabel(), muted(ClickableLabel()); key.setObjectName("padkey")
+                for label in (key, text):
+                    label.setCursor(Qt.CursorShape.PointingHandCursor); pair.addWidget(label)
+                    label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+                self.hint_parts.append((key, text)); self.hint_boxes.append(box); row.addWidget(box)
             row.addStretch(); self.hints.hide()
             return self.hints
 
@@ -1526,56 +1864,94 @@ def build(state, application, settings=None, pads=None):
             app = self.app(self.selected)
             rule = card_state(app, self.pending.get(app["package"])) if app else None
             if self.sheet_active():
-                for (key, text), (name, words, visible) in zip(self.hint_parts, (
-                        (label(android_gamepad.SOUTH, "A"), "Choose", True), ("", "", False), ("", "", False), ("", "", False),
-                        (label(android_gamepad.EAST, "B"), "Back", True), ("", "", False))):
-                    key.setText(name); text.setText(words); key.setVisible(visible); text.setVisible(visible)
-                return
-            closing = self.drawer.isVisible() or self.notice.isVisible()
-            history = bool(app and (app["session"].get("session_id") or app.get("error")))   # something to look at
-            shown = ((label(android_gamepad.SOUTH, "A"), rule["text"] if rule else "Select", True),
-                     (label(android_gamepad.WEST, "X"), "Sort", True), (label(android_gamepad.NORTH, "Y"), "Menu", True),
-                     ("Select", "Last session", history and not self.drawer.isVisible()),
-                     (label(android_gamepad.EAST, "B"), "Close", closing), ("Start", "Library menu", True))
-            for (key, text), (name, words, visible) in zip(self.hint_parts, shown):
-                key.setText(name); text.setText(words); key.setVisible(visible); text.setVisible(visible)
+                shown = ((label(android_gamepad.SOUTH, "A"), "Choose", True, None), ("", "", False, None), ("", "", False, None),
+                         ("", "", False, None), (label(android_gamepad.EAST, "B"), "Back", True, None), ("", "", False, None))
+            else:
+                closing = self.drawer.isVisible() or self.notice.isVisible()
+                history = bool(app and (app["session"].get("session_id") or app.get("error")))   # something to look at
+                # On the hero's buttons A presses the one it is on; on a tile it plays or stops the app.
+                if self.hero_play.hasFocus(): primary, run = (self.hero_play.text() or "Play"), self.hero_play.click
+                elif self.hero_settings.hasFocus(): primary, run = "Settings", self.hero_settings.click
+                else: primary, run = (rule["text"] if rule else "Select"), lambda: self.on_selected(self.activate_card)
+                shown = ((label(android_gamepad.SOUTH, "A"), primary, True, run),
+                         (label(android_gamepad.WEST, "X"), "Sort", True, self.cycle_sort),
+                         (label(android_gamepad.NORTH, "Y"), "Menu", True,
+                          lambda: self.on_selected(lambda app: self.card_menu(app, None, keyboard=True))),
+                         ("Select", "Last session", history and not self.drawer.isVisible(), self.show_details),
+                         (label(android_gamepad.EAST, "B"), "Close" if closing else "Leave full screen",
+                          closing or self.isFullScreen(), self.go_back),
+                         ("Start", "Library menu", True, self.launcher_menu))
+            for box, (key, text), (name, words, visible, run) in zip(self.hint_boxes, self.hint_parts, shown):
+                keycap(key, name); text.setText(words); box.setVisible(visible)
+                # The stylesheet's min-width is an explicit minimum, which a layout honours over the Fixed policy.
+                key.setMinimumWidth(key.sizeHint().width())
+                key.on_click = text.on_click = run
+            self.fit_hints()
+
+        def fit_hints(self):
+            """Narrow the gaps between the hints until they fit the window (its smallest width included)."""
+            row = self.hints.layout(); row.setSpacing(24)
+            if row.minimumSize().width() > self.centralWidget().width() - 48: row.setSpacing(10)
 
         def set_big(self, on, remember=False):
-            """The gamepad layout (large tiles, hints, no mouse-only controls) or the desktop one."""
-            nonlocal icon_size
+            """The gamepad layout (the focused app large over one row of tiles, in its own dark colors, with button hints and
+            none of the controls that need a mouse) or the desktop one (a grid of cards)."""
+            nonlocal base_palette
             if remember: self.settings.setValue("layout", "big" if on else "desktop"); self.pad_layout = "big" if on else "desktop"
             if on == self.big: return
+            if on:            # while the desktop cards are still there: both re-render them
+                self.search.clear()                      # a filter the gamepad layout has no box to show or clear
+                self.developer_toggle.setChecked(False)
             self.big = on
-            icon_size = BIG_ICON if on else 88
+            self.theming = True                          # apply_theme follows, once
+            if on: base_palette = QPalette(application.palette())
+            application.setPalette(cinema_palette() if on else base_palette)
+            self.theming = False
             font = QFont(base_font)
             if on: font.setPointSizeF(font.pointSizeF() * BIG_FONT)
             application.setFont(font)
-            if on: self.developer_toggle.setChecked(False)
             for widget in (self.search, self.sort_button, self.google_button, self.install_button, self.developer_box):
                 widget.setVisible(not on)
-            self.hints.setVisible(on)
-            self.card_limits = (BIG_MIN_CARD, BIG_MAX_CARD) if on else (MIN_CARD, MAX_CARD)
-            for card in self.cards.values():                         # their fonts and icons are set when they are built
-                self.grid.removeWidget(card); card.hide(); card.deleteLater()
-            # No card, no place in the grid: restyling resizes the viewport at once, and reflow() walks the order.
-            self.cards.clear(); self.order = []; self.apply_theme(); self.update_hints()
+            self.hints.setVisible(on); self.clock.setVisible(on); self.heading.setText("Asgard" if on else "App library")
+            self.clock.setText(time_of_day(time.localtime()))
+            for card in self.cards.values():             # a grid's cards or a row's tiles: the other layout builds its own
+                (self.grid if on else self.row).removeWidget(card); card.hide(); card.deleteLater()
+            # No card, no place in the layout: restyling resizes the viewport at once, and reflow() walks the order.
+            self.cards.clear(); self.order = []; self.fit_cinema(); self.apply_theme(); self.update_hints()
+            self.backdrop.update()
             QTimer.singleShot(0, self.focus_card)
+
+        def choose_layout(self, big):
+            """The Start menu's layout entry: remembered, and the gamepad layout full screen, as it opens."""
+            self.set_big(big, remember=True); self.set_fullscreen(big)
 
         def focus_card(self):
             """Focus the selected card, else the first one; the empty library's button when there are none."""
             card = self.cards.get(self.selected) or (self.cards.get(self.order[0]) if self.order else None)
-            if card is not None and card.isVisible(): card.setFocus(); self.scroll.ensureWidgetVisible(card)
+            if card is not None and card.isVisible(): card.setFocus(); self.reveal(card)
             elif self.pages.currentIndex() == 1 and self.empty_install.isVisible(): self.empty_install.setFocus()
             return card is not None
 
+        def focus_hero(self):
+            """Up from the row: the focused app's own buttons, which a mouse reaches by clicking them."""
+            (self.hero_settings if self.hero_settings.hasFocus() else self.hero_play).setFocus()
+            self.update_hints()
+
+        def hero_move(self, down):
+            """Up and Down among the hero's two buttons; Down past Settings returns to the selected tile."""
+            if not down: self.hero_play.setFocus()
+            elif self.hero_play.hasFocus(): self.hero_settings.setFocus()
+            else: self.focus_card()
+            self.update_hints()
+
         def pad_wake(self):
-            """A pad press while nothing here shows it is listening: take the gamepad layout when the layout follows
-            the input, and put the focus on a card. True when that was all the press was for."""
-            if not self.big and self.pad_layout == "auto":
-                self.set_big(True); return True
+            """A pad press while no card has the focus: put the focus on one. In the desktop layout that is all the press is
+            for (True), since no card showed it was selected; the gamepad layout always rings its selected tile, so the press
+            goes on to act on it. The hero's own buttons count as somewhere the pad already is."""
             focused = application.focusWidget()
-            if focused is not None and focused.objectName() == "card": return False
-            self.focus_card(); return True
+            if focused is not None and (focused.objectName() == "card" or focused in (self.hero_play, self.hero_settings)):
+                return False
+            self.focus_card(); return not self.big
 
         def pad_action(self, action):
             """What only the library does with a pad action; True when it took the action. Menus and dialogs, which
@@ -1585,27 +1961,39 @@ def build(state, application, settings=None, pads=None):
                 self.sheet.close_sheet(); return True
             if self.sheet_active(): return False      # its rows (or the settings page, with its own Start and Y) take the rest
             if self.pad_wake(): return True
-            if action == "sort":
-                keys = [key for key, _ in SORTS]
-                self.set_sort(keys[(keys.index(self.sort_mode) + 1) % len(keys)])
-                self.show_notice("Sorted by " + dict(SORTS)[self.sort_mode].lower(), timeout=1500)
+            if action == "sort": self.cycle_sort()
             elif action == "options": self.launcher_menu()
-            elif action == "details":
-                # The pad's Select: what the card's red line or history button opens with a mouse.
-                app = self.app(self.selected)
-                if app and (app["session"].get("session_id") or app.get("error")): self.open_drawer(app["package"])
-                else: self.show_notice("Nothing has been recorded for this app yet.", timeout=2500)
-            elif action == "back":
-                if self.drawer.isVisible(): self.close_drawer()
-                elif self.notice.isVisible(): self.notice.hide()
-                self.update_hints()
+            elif action == "details": self.show_details()
+            elif action == "back": self.go_back()
             elif action in ("page_up", "page_down") and self.selected in self.order:
-                card = self.cards[self.selected]; rows = max(1, self.scroll.viewport().height() // (card.height() + GAP))
-                index = self.order.index(self.selected) + (1 if action == "page_down" else -1) * rows * self.columns
+                if self.big:     # a row's width of tiles
+                    step = max(1, self.row_scroll.viewport().width() // (self.tile_side + TILE_GAP))
+                else:            # a screenful of the grid's rows
+                    card = self.cards[self.selected]
+                    step = max(1, self.scroll.viewport().height() // (card.height() + GAP)) * self.columns
+                index = self.order.index(self.selected) + (1 if action == "page_down" else -1) * step
                 target = self.cards[self.order[max(0, min(len(self.order) - 1, index))]]
-                target.setFocus(); self.scroll.ensureWidgetVisible(target)
+                target.setFocus(); self.reveal(target)
             else: return False
             return True
+
+        def cycle_sort(self):
+            keys = [key for key, _ in SORTS]
+            self.set_sort(keys[(keys.index(self.sort_mode) + 1) % len(keys)])
+            self.show_notice("Sorted by " + dict(SORTS)[self.sort_mode].lower(), timeout=1500)
+
+        def show_details(self):
+            """The pad's Select: what the card's red line or history button opens with a mouse."""
+            app = self.app(self.selected)
+            if app and (app["session"].get("session_id") or app.get("error")): self.open_drawer(app["package"])
+            else: self.show_notice("Nothing has been recorded for this app yet.", timeout=2500)
+
+        def go_back(self):
+            """B or Esc: close the drawer or the notice; with neither open, leave full screen. It never quits the library."""
+            if self.drawer.isVisible(): self.close_drawer()
+            elif self.notice.isVisible(): self.notice.hide()
+            elif self.isFullScreen(): self.set_fullscreen(False)
+            self.update_hints()
 
         def sheet_active(self):
             return self.sheet is not None or self.sheet_widget is not None
@@ -1633,7 +2021,7 @@ def build(state, application, settings=None, pads=None):
                 *([("Set up Asgard…", self.setup_asgard, True, "")] if setup else []),
                 ("Install APK…", self.install, True, ""), ("Google account…", self.google_account, True, ""),
                 ("Sort by " + ("recently played" if self.sort_mode == "name" else "name"), lambda: self.pad_action("sort"), True, ""),
-                ("Desktop layout" if self.big else "Gamepad layout", lambda: self.set_big(not self.big, remember=True), True, ""),
+                ("Desktop layout" if self.big else "Gamepad layout", lambda: self.choose_layout(not self.big), True, ""),
                 ("Leave full screen" if self.isFullScreen() else "Full screen",
                  lambda: self.set_fullscreen(not self.isFullScreen()), True, ""),
                 ("Quit the library", self.close, True, "danger")])
@@ -1790,12 +2178,14 @@ def build(state, application, settings=None, pads=None):
             for app in self.apps:
                 card = self.cards.get(app["package"])
                 if card is None:
-                    card = self.cards[app["package"]] = Card(self, app); relayout = True
+                    card = self.cards[app["package"]] = (Tile if self.big else Card)(self, app); relayout = True
                     card.set_selected(app["package"] == self.selected)
                 else:
                     card.update_app(app, self.pending.get(app["package"]))
             order = [a["package"] for a in visible]
             if relayout or order != self.order: self.reflow(order)
+            if self.big and self.order and self.selected not in self.order: self.select(self.order[0])   # the hero shows one
+            else: self.show_hero()
             self.update_hints()
             self.update_summary()
             if not self.apps:
@@ -1809,7 +2199,7 @@ def build(state, application, settings=None, pads=None):
                 self.empty_hint.setFixedHeight(self.empty_hint.heightForWidth(420))
                 self.empty_install.hide(); self.pages.setCurrentIndex(1)
             else:
-                self.pages.setCurrentIndex(0)
+                self.pages.setCurrentIndex(2 if self.big else 0)
 
         def update_summary(self):
             running = sum(a["session"].get("state") in ACTIVE for a in self.apps)
@@ -1822,20 +2212,27 @@ def build(state, application, settings=None, pads=None):
 
         def reflow(self, order=None):
             if order is not None: self.order = order
-            columns, width = grid_metrics(self.scroll.viewport().width() - GUTTER, *self.card_limits)
-            self.columns, self.metrics = columns, (columns, width)
-            focused = application.focusWidget()      # taking the cards out of the grid drops the focus
+            focused = application.focusWidget()      # taking the cards out of their layout drops the focus
             keep = focused.app["package"] if focused is not None and focused.objectName() == "card" else None
+            hero = focused if focused in (self.hero_play, self.hero_settings) else None
             for card in self.cards.values():
-                self.grid.removeWidget(card); card.hide()
+                (self.row if self.big else self.grid).removeWidget(card); card.hide()
             previous = None
             self.order = [package for package in self.order if package in self.cards]
+            if self.big:                             # one row: Up and Down have nowhere to go
+                self.columns, self.metrics = max(1, len(self.order)), None
+            else:
+                columns, width = grid_metrics(self.scroll.viewport().width() - GUTTER)
+                self.columns, self.metrics = columns, (columns, width)
             for index, package in enumerate(self.order):
-                card = self.cards[package]; card.set_width(width)
-                self.grid.addWidget(card, index // columns, index % columns); card.show()
+                card = self.cards[package]
+                if self.big: self.row.insertWidget(index, card, 0, Qt.AlignmentFlag.AlignVCenter)
+                else: card.set_width(width); self.grid.addWidget(card, index // columns, index % columns)
+                card.show()
                 if previous: QWidget.setTabOrder(previous, card)
                 previous = card
             if keep in self.order: self.cards[keep].setFocus()
+            elif hero is not None: hero.setFocus()
 
         def eventFilter(self, watched, event):
             # The viewport gets its size after the window's own resize event, so only
@@ -1846,22 +2243,28 @@ def build(state, application, settings=None, pads=None):
                     viewport = self.scroll.viewport()
                 except RuntimeError:
                     return False
-                if watched is viewport and grid_metrics(viewport.width() - GUTTER, *self.card_limits) != self.metrics:
+                if not self.big and watched is viewport and grid_metrics(viewport.width() - GUTTER) != self.metrics:
                     self.reflow()
             return super().eventFilter(watched, event)
 
         def resizeEvent(self, event):
             super().resizeEvent(event)
-            self.layout_overlays()
+            self.layout_overlays(); self.fit_cinema()
+            if self.big: self.fit_hints()
             self.google_button.setText("Google account" if self.width() >= 900 else "")
 
         def changeEvent(self, event):
             super().changeEvent(event)
+            if event.type() == QEvent.Type.WindowStateChange: self.update_hints()    # B's hint: leave full screen
             if event.type() in (QEvent.Type.ActivationChange, QEvent.Type.WindowStateChange) \
                     and self.isActiveWindow() and not self.isMinimized():
                 self.refresh()
             elif event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange) and not self.theming:
                 self.theming = True; self.apply_theme(); self.theming = False
+
+        def keyPressEvent(self, event):
+            if event.key() == Qt.Key.Key_Escape: self.go_back()
+            else: super().keyPressEvent(event)
 
         def closeEvent(self, event):
             self.settings.setValue("geometry", self.saveGeometry())
@@ -1891,6 +2294,7 @@ def build(state, application, settings=None, pads=None):
             busy = bool(self.pending) or any(a["session"].get("state") in ACTIVE for a in self.apps)
             wait = poll_wait(self.isMinimized() or not self.isVisible(), self.isActiveWindow(), busy)
             if wait is not None and time.monotonic() - self.polled >= wait: self.refresh()
+            if self.big: self.clock.setText(time_of_day(time.localtime()))
 
         def set_sort(self, mode, save=True):
             labels = dict(SORTS)
@@ -1914,7 +2318,15 @@ def build(state, application, settings=None, pads=None):
             if package not in self.order: return
             index = self.order.index(package) + dx + dy * self.columns
             if 0 <= index < len(self.order):
-                card = self.cards[self.order[index]]; card.setFocus(); self.scroll.ensureWidgetVisible(card)
+                card = self.cards[self.order[index]]; card.setFocus(); self.reveal(card)
+
+        def reveal(self, card):
+            """Scroll a card into view. The row scrolls to the selected tile by itself (select)."""
+            if not self.big: self.scroll.ensureWidgetVisible(card)
+
+        def reveal_selected(self):
+            tile = self.cards.get(self.selected)
+            if self.big and tile is not None and tile.isVisible(): self.row_scroll.ensureWidgetVisible(tile, self.tile_side, 0)
 
         def build_menu(self, app):
             menu = QMenu(self); rule = card_state(app, self.pending.get(app["package"]))
@@ -1975,6 +2387,8 @@ def build(state, application, settings=None, pads=None):
             self.selected = package
             for name, card in self.cards.items(): card.set_selected(name == package)
             if self.drawer.isVisible() and package != self.drawer_package: self.open_drawer(package)
+            if self.big:                                 # after the layout has taken the focused tile's new size
+                self.show_hero(); QTimer.singleShot(0, self.reveal_selected)
             self.update_hints()
 
         def act(self, app):
@@ -2024,7 +2438,15 @@ def build(state, application, settings=None, pads=None):
             directory = self.state / app["package"]
             opened = load_settings(directory)
             dialog = settings_dialog(self, app, opened)
-            if dialog.exec() == QDialog.DialogCode.Accepted:
+            if self.big:
+                # The gamepad page is drawn inside this window, as the sheets are: a modal window of its own takes the pad's
+                # keys differently and costs a round trip to the compositor before it can be seen.
+                loop = QEventLoop(); dialog.finished.connect(loop.quit)
+                dialog.show(); loop.exec()
+                accepted = dialog.result() == QDialog.DialogCode.Accepted
+            else:
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            if accepted:
                 try:
                     # Apply only this dialog's edits: `asgard config` may have saved others while it was open.
                     edited = dialog.result_settings(); current = load_settings(directory)
@@ -2292,13 +2714,17 @@ def show(state, fullscreen=False):
             path.unlink()
         if not server.listen(str(path)): raise RuntimeError(server.errorString())
     window = build(state, application)
-    # Full screen when asked for, and in Steam's Game Mode, where a pad is all there is.
-    window.fullscreen_wanted = fullscreen or android_gamepad.in_game_mode()
+    # Full screen in the gamepad layout (the default), when asked for, and in Steam's Game Mode, where a pad is all there is.
+    window.fullscreen_wanted = fullscreen or window.big or android_gamepad.in_game_mode()
     window.present()
     window.check_setup()
+    # Each accepted socket is held until it disconnects. Its wrapper and its `receive` slot refer only to each other, and
+    # PyQt6 drops the slot when a garbage collection frees that pair: the request's line then never reached `receive`, and
+    # a second `asgard launcher` timed out instead of bringing this window forward. PySide6 keeps the slot.
+    clients = set()
     def activate():
         while server.hasPendingConnections():
-            client = server.nextPendingConnection()
+            client = server.nextPendingConnection(); clients.add(client)
             def receive(client=client):
                 if not client.canReadLine(): return
                 if bytes(client.readLine(64)) != b'activate\n':
@@ -2308,7 +2734,9 @@ def show(state, fullscreen=False):
                 window.present()
                 client.write(b'ok\n'); client.flush(); client.disconnectFromServer()
             client.readyRead.connect(receive)
-            client.disconnected.connect(client.deleteLater)
+            def gone(client=client):
+                clients.discard(client); client.deleteLater()
+            client.disconnected.connect(gone)
             timer = QTimer(client); timer.setSingleShot(True)
             timer.timeout.connect(client.abort); timer.start(1000)
             receive()

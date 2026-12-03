@@ -59,6 +59,26 @@ have.
 - A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
   165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
   the Android guide, say to set it to 60 Hz there.
+- The app library opens full screen in a new layout. The game you're on fills the screen: its name, one status line that
+  counts the time a running game has been playing, its Play and Settings buttons, and its own art blurred behind it.
+  All your games sit in one row along the bottom. B or Esc leaves full screen, and the buttons in the hint bar can be
+  clicked. The focused game's tile has a white ring over a dark one, so it reads on a pale icon too. Each tile carries a
+  small icon for what the compatibility list records, the same one its pill shows: a check for playable, a warning
+  triangle for flaky, a struck-through circle for blocked, an i for a title screen, and an i for an app that only starts.
+  Apps with no recorded status have no icon. For the old grid of cards, open the library menu (Start, or click
+  "Library menu") and choose Desktop layout.
+- The pad can press the focused app's own Play and Settings buttons in that layout. Up from the row of games moves to Play,
+  Down to Settings and Down again back to the row; A presses whichever is chosen and the hint bar names it. The button the
+  pad is on draws a ring in the desktop's accent colour, so you can see where a press will land. Before, those two buttons
+  could only be clicked with a mouse.
+- The hint bar draws Start as the three-line button and Select as the two-screen one, the symbols a pad prints on them,
+  instead of the words "Start" and "Select".
+- An app's settings in that layout open as the page inside the library window, not as a modal window of their own, so they
+  come up straight away and the pad keeps steering them: A changes a row, Start saves, Y restores the defaults, B cancels.
+  Opening them from the app's own Settings button now works like opening them from the card menu: the button acts after
+  the press is delivered, instead of opening the page while it still holds the press.
+- The settings page wears the console's header: the app's icon and its name at the console's size, over the app's art
+  showing through a translucent panel. The rows are unchanged.
 
 ### Fixed (a toast hide no longer ends a game's sign-in)
 
@@ -73,6 +93,8 @@ have.
   `boot.oat`, as Zenless Zone Zero now and then did. Whether this was ZZZ's cause hasn't been confirmed yet.
 - The window stats read `/proc` with plain reads, so an entry that vanishes mid-read no longer throws out of a
   presented frame and ends an app when `window_stats` is on.
+- Opening Asgard while its library was already running could fail with a timeout instead of bringing the library to
+  the front.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

@@ -1035,8 +1035,9 @@ class LauncherLibraryTests(unittest.TestCase):
             raise unittest.SkipTest("neither PySide6 nor PyQt6 is installed")
         with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
             cls.qt = QApplication.instance() or QApplication([])
-        from qt_binding.QtGui import QFont
+        from qt_binding.QtGui import QFont, QPalette
         cls.font = QFont(cls.qt.font())      # the gamepad layout scales the application's font: put it back after each test
+        cls.palette = QPalette(cls.qt.palette())                                         # and sets its own colors
 
     def setUp(self):
         from qt_binding.QtCore import QSettings
@@ -1046,6 +1047,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "state").mkdir()
         self.settings = QSettings(str(self.root / "library.ini"), QSettings.Format.IniFormat)
+        self.settings.setValue("layout", "desktop")      # the grid's tests; the gamepad layout (the default) has its own
         self.windows, self.dialogs = [], []
         self.window = self.open_window()
 
@@ -1056,7 +1058,7 @@ class LauncherLibraryTests(unittest.TestCase):
             if getattr(window, "pad_timer", None): window.pad_timer.stop()
             for job in list(window.jobs): job.kill(); job.waitForFinished(2000)   # no child outlives its window
             window.deleteLater()
-        self.qt.setFont(self.font)
+        self.qt.setFont(self.font); self.qt.setPalette(self.palette)
         self.qt.processEvents()
         self.temporary.cleanup()
 
@@ -1339,22 +1341,140 @@ class LauncherLibraryTests(unittest.TestCase):
             self.window.google_button.click(); self.settle(lambda: bool(shown))
         self.assertTrue(shown)
 
-    def test_the_first_pad_press_switches_to_the_gamepad_layout_and_focuses_a_card(self):
+    def test_the_library_opens_in_the_gamepad_layout_with_the_focused_app_shown_large(self):
         import android_gamepad as pads
+        from qt_binding.QtGui import QPalette
+        self.settings.remove("layout")                              # the default
         window = self.pad_window()
-        self.assertFalse(window.big)
-        self.assertTrue(window.search.isVisible() and window.install_button.isVisible())
-        self.press(window, pads.DPAD_DOWN)
         self.assertTrue(window.big)
+        self.assertEqual(window.pages.currentIndex(), 2)            # the hero and the row, not the grid
         self.assertFalse(window.search.isVisible() or window.install_button.isVisible() or window.google_button.isVisible()
                          or window.developer_box.isVisible())
         self.assertTrue(window.hints.isVisible())
-        card = window.cards[window.order[0]]
-        self.assertEqual(card.icon.width(), self.launcher.BIG_ICON)
-        self.assertFalse(card.gear.isVisible() or card.history.isVisible())
-        self.assertIs(self.qt.focusWidget(), card)                  # that first press only woke it up: nothing moved
-        self.assertEqual(window.columns, self.launcher.grid_metrics(window.scroll.viewport().width() - self.launcher.GUTTER,
-                                                                    *window.card_limits)[0])
+        self.assertLess(self.qt.palette().color(QPalette.ColorRole.Window).lightness(), 64)   # its own dark colors
+        first, second = window.order[:2]
+        self.assertEqual(window.selected, first)                    # the hero always shows an app
+        self.assertEqual(window.hero_title.text(), window.app(first)["label"])
+        self.press(window, pads.DPAD_DOWN)                          # wakes: the selected tile takes the focus
+        self.assertIs(self.qt.focusWidget(), window.cards[first])
+        self.press(window, pads.DPAD_DOWN)                          # one row: Down has nowhere to go
+        self.assertIs(self.qt.focusWidget(), window.cards[first])
+        self.press(window, pads.DPAD_RIGHT)
+        self.assertIs(self.qt.focusWidget(), window.cards[second])
+        self.assertEqual(window.hero_title.text(), window.app(second)["label"])
+        self.assertGreater(window.cards[second].width(), window.cards[first].width())       # the focused tile is the large one
+        with patch.object(window, "act") as act:
+            self.press(window, pads.SOUTH)
+        act.assert_called_once_with(window.cards[second].app)
+        window.set_big(False); self.settle()
+        self.assertEqual(self.qt.palette(), self.palette)           # the desktop's colors come back
+
+    def test_tiles_badge_what_the_compatibility_list_records(self):
+        """A tile says what is known about the app at a glance: a green check for verified playable, an amber mark for flaky,
+        and nothing at all for an app with no recorded status."""
+        import json, pathlib
+        import android_compat
+        from qt_binding.QtGui import QColor, QImage
+        window = self.pad_window(layout="big")
+        playable, flaky, untested = window.order[0], window.order[1], window.order[2]
+        data = {"schema_version": 1, "statuses": {"playable": "Plays.", "flaky": "Sometimes hangs."},
+                "apps": {playable: {"name": "Fixture", "status": "playable", "evidence": "Plays.", "checked": "2026-12"},
+                         flaky: {"name": "Other", "status": "flaky", "evidence": "Hangs.", "checked": "2026-12"}}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "compatibility.json"; path.write_text(json.dumps(data))
+            # DATA gives the launcher a new stamp so it reads again; load()'s default path is bound at def time.
+            with patch.object(android_compat, "DATA", path), patch.object(android_compat, "load", return_value=data):
+                for package in (playable, flaky, untested): window.cards[package].update_app(window.app(package))
+                self.assertEqual(window.cards[playable].mark, ("check", "good", "Playable"))
+                self.assertEqual(window.cards[flaky].mark, ("warn", "warn", "Flaky"))
+                self.assertIsNone(window.cards[untested].mark)
+                self.assertTrue(window.cards[playable].toolTip().endswith("— Playable"))
+                self.assertEqual(window.cards[untested].toolTip(), window.app(untested)["label"])
+
+                def painted(tile, tones):     # the icon itself, in the tone of either theme
+                    image = QImage(tile.size(), QImage.Format.Format_ARGB32)
+                    image.fill(QColor(0, 0, 0, 0)); tile.render(image)
+                    return sum(1 for x in range(image.width()) for y in range(image.height())
+                               if image.pixelColor(x, y).name() in tones)
+                green, amber = ("#3ddc84", "#1e8e4e"), ("#f2a73b", "#b5650d")
+                self.assertGreater(painted(window.cards[playable], green), 20)
+                self.assertGreater(painted(window.cards[flaky], amber), 20)     # the warning triangle
+                self.assertEqual(painted(window.cards[untested], green + amber), 0)
+
+    def test_the_hero_shows_one_status_line_with_the_playing_time_counting(self):
+        """The hero had a badge saying Running over a line saying Running for 25 min: one line now, counting in seconds."""
+        window = self.pad_window(layout="big")
+        app = window.app(window.order[0])
+        self.assertFalse(hasattr(window, "hero_badge"))
+        app["session"].update({"state": "running", "started_at": time.time() - 75})
+        window.show_hero()
+        self.assertEqual(window.hero_line.text(), "Playing for 1:15")
+        app["session"]["started_at"] = time.time() - 76
+        window.tick_hero()
+        self.assertEqual(window.hero_line.text(), "Playing for 1:16")      # counts without waiting for the next poll
+        app["session"].update({"state": "stopped", "started_at": time.time() - 3600})
+        window.tick_hero()
+        self.assertEqual(window.hero_line.text(), "Playing for 1:16")      # nothing to count while it is not running
+
+    def test_the_hero_buttons_draw_a_ring_when_the_pad_is_on_them(self):
+        """A styled QPushButton draws no focus of its own: without a :focus border the pad sat on Play or Settings invisibly."""
+        import android_gamepad as pads
+        window = self.pad_window(layout="big")
+        self.press(window, pads.DPAD_DOWN)                              # the tile wakes and takes the focus
+        settings_resting = window.hero_settings.grab().toImage()
+        play_resting = window.hero_play.grab().toImage()
+        self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)   # Play, then Settings
+        self.assertIs(self.qt.focusWidget(), window.hero_settings)
+        self.settle()
+        self.assertNotEqual(window.hero_settings.grab().toImage(), settings_resting)   # the focus ring is drawn
+        self.press(window, pads.DPAD_UP)
+        self.assertIs(self.qt.focusWidget(), window.hero_play)
+        self.settle()
+        self.assertNotEqual(window.hero_play.grab().toImage(), play_resting)
+
+    def test_up_from_the_row_reaches_the_hero_buttons_and_chooses_them(self):
+        """The large Play and Settings are buttons a pad can reach: Up from the row, A to press, Down back."""
+        import android_gamepad as pads
+        window = self.pad_window(layout="big")
+        self.press(window, pads.DPAD_DOWN)                          # wakes the library: the selected tile takes the focus
+        self.assertIs(self.qt.focusWidget(), window.cards[window.selected])
+        self.press(window, pads.DPAD_UP)
+        self.assertIs(self.qt.focusWidget(), window.hero_play)
+        self.assertEqual(window.hint_parts[0][1].text(), window.hero_play.text())
+        played = []
+        with patch.object(window, "act", lambda app: played.append(app["package"])):
+            self.press(window, pads.SOUTH)
+        self.assertEqual(played, [window.selected])
+        self.press(window, pads.DPAD_DOWN)                          # Play -> Settings
+        self.assertIs(self.qt.focusWidget(), window.hero_settings)
+        self.assertEqual(window.hint_parts[0][1].text(), "Settings")
+        opened = []
+        with patch.object(window, "configure", lambda app: opened.append(app["package"])):
+            self.press(window, pads.SOUTH)
+        self.assertEqual(opened, [window.selected])
+        self.press(window, pads.DPAD_DOWN)                          # Settings -> the row
+        self.assertEqual(self.qt.focusWidget().objectName(), "card")
+
+    def test_b_and_esc_leave_full_screen_and_a_hint_click_does_what_its_button_does(self):
+        import android_gamepad as pads
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="big")
+        shown = lambda: [(key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
+        window.set_fullscreen(True); self.settle(window.isFullScreen)
+        self.assertIn(("B", "Leave full screen"), shown())
+        self.press(window, pads.EAST)
+        self.settle(lambda: not window.isFullScreen())
+        self.assertTrue(window.isVisible() and not window.fullscreen_wanted)
+        self.assertNotIn(("B", "Leave full screen"), shown())
+        window.set_fullscreen(True); self.settle(window.isFullScreen)
+        self.press(window, pads.DPAD_DOWN)                          # a tile has the focus; Esc goes past it to the window
+        QTest.keyClick(self.qt.focusWidget(), Qt.Key.Key_Escape)
+        self.settle(lambda: not window.isFullScreen())
+        key, text = window.hint_parts[1]
+        self.assertEqual(text.text(), "Sort")
+        QTest.mouseClick(text, Qt.MouseButton.LeftButton)
+        self.assertEqual(window.sort_mode, "played")
 
     def test_the_pad_moves_between_cards_and_launches_the_focused_one(self):
         import android_gamepad as pads
@@ -1375,7 +1495,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_x_sorts_start_opens_the_library_menu_and_b_closes_it_and_the_drawer(self):
         import android_gamepad as pads
-        window = self.pad_window()
+        window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)
         self.press(window, pads.WEST)
         self.assertEqual(window.sort_mode, "played")
@@ -1399,7 +1519,7 @@ class LauncherLibraryTests(unittest.TestCase):
         window = self.pad_window(layout="big")
         window.apps[0] = dict(window.apps[0], session={"state": "failed", "session_id": "abc"})
         window.render(); self.settle()
-        shown = lambda: [(key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
+        shown = lambda: [(key.accessibleName() or key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
         self.press(window, pads.DPAD_DOWN)                                   # focus the first card
         self.assertIn(("Select", "Last session"), shown())                   # this app has something to look at
         self.press(window, pads.BACK)
@@ -1541,6 +1661,37 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_UP)
         self.assertNotEqual(self.row(), "Uninstall…")               # and the page still answers the pad
 
+    def test_opening_settings_in_the_gamepad_layout_shows_a_page_and_not_a_modal_window(self):
+        """What the Settings button and the card menu run: the page appears inside the library, with no window and no modal
+        grab of its own, and closing it leaves the library as it was."""
+        from qt_binding.QtCore import QTimer
+        window = self.pad_window(layout="big")
+        seen = {}
+        def close_it():
+            page = window.sheet_widget
+            seen["page"] = page is not None and not page.isWindow() and page.parentWidget() is window.centralWidget()
+            seen["modal"] = self.qt.activeModalWidget()
+            seen["active"] = self.qt.activeWindow() is window
+            if page is not None: page.reject()
+        QTimer.singleShot(300, close_it)
+        window.configure(window.apps[0])
+        self.assertTrue(seen["page"])
+        self.assertIsNone(seen["modal"])                             # nothing modal: the pad keeps steering this window
+        self.assertTrue(seen["active"])
+        self.assertIsNone(window.sheet_widget); self.assertTrue(window.pages.isEnabled())
+
+    def test_the_gamepad_settings_page_wears_the_console_header_and_shows_the_art_through(self):
+        """The prototype from the console screen: the app's art behind a translucent panel, its icon and name large."""
+        from qt_binding.QtGui import QPalette
+        from qt_binding.QtWidgets import QLabel
+        window = self.pad_window(layout="big")
+        page = self.settings_dialog(window)
+        labels = [label.text() for label in page.findChildren(QLabel) if label.text()]
+        self.assertIn(window.apps[0]["label"], labels)                  # the header names the app
+        self.assertTrue(any(label.pixmap() and not label.pixmap().isNull() for label in page.findChildren(QLabel)))
+        centre = window.grab().toImage().pixelColor(page.mapTo(window, page.rect().center())).name()
+        self.assertNotEqual(centre, window.palette().color(QPalette.ColorRole.Window).name())   # the art shows through
+
     def test_the_gamepad_settings_page_is_inside_the_window_not_a_window_of_its_own(self):
         import android_gamepad as pads
         window = self.pad_window(layout="big")
@@ -1578,7 +1729,8 @@ class LauncherLibraryTests(unittest.TestCase):
         window.hide(); self.settle()
         self.assertIsNone(self.qt.activeWindow())
         self.press(window, pads.DPAD_DOWN, pads.SOUTH)
-        self.assertFalse(window.big)
+        focused = self.qt.focusWidget()
+        self.assertTrue(focused is None or focused.objectName() != "card")          # the presses moved nothing
         window.show(); window.activateWindow(); self.settle()
         self.pad.buttons = {pads.SOUTH}; window.pad_tick()          # still held when the window comes back
         with patch.object(window, "act") as act:
@@ -1598,8 +1750,8 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_switching_layout_never_leaves_the_grid_walking_cards_that_are_gone(self):
         """The launcher aborted with a KeyError: a resize during the switch reflowed an order whose cards were cleared."""
         import android_gamepad as pads
-        window = self.pad_window()
-        self.press(window, pads.DPAD_DOWN)                          # to the gamepad layout and back, with resizes between
+        window = self.pad_window(layout="big")                      # the gamepad layout and back, with resizes between
+        self.press(window, pads.DPAD_DOWN)
         window.resize(900, 600); self.settle()
         window.set_big(False); window.resize(1100, 700); self.settle()
         self.assertEqual(sorted(window.order), sorted(window.cards))
@@ -1844,13 +1996,27 @@ class LauncherLibraryTests(unittest.TestCase):
         import android_gamepad as pads
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)
-        shown = lambda: [(key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
+        shown = lambda: [(key.accessibleName() or key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
         self.assertEqual(shown(), [("A", "Play"), ("X", "Sort"), ("Y", "Menu"), ("Start", "Library menu")])
         window.apps[0] = dict(window.apps[0], session={"state": "running"})
         window.render(); self.settle()
         self.assertEqual(shown()[0], ("A", "Stop"))                 # the first card is the one focused
         window.open_drawer(window.order[0]); self.settle()
         self.assertIn(("B", "Close"), shown())
+
+    def test_start_and_select_hints_draw_the_pads_own_symbols(self):
+        """Start is the three-line button and Select the two-screen one, so their caps show those, not the words."""
+        import android_gamepad as pads
+        window = self.pad_window(layout="big")
+        window.apps[0] = dict(window.apps[0], session={"state": "stopped", "session_id": "s1"})   # Select has something to open
+        window.render(); self.settle()
+        self.press(window, pads.DPAD_DOWN)
+        keys = {key.accessibleName(): key for key, text in window.hint_parts if key.isVisible()}
+        for name in ("Start", "Select"):
+            self.assertFalse(keys[name].pixmap().isNull(), name)     # drawn, not typed
+            self.assertEqual(keys[name].text(), "")
+        self.assertTrue(keys["A"].pixmap().isNull())                  # a face button keeps its letter
+        self.assertEqual(keys["A"].text(), "A")
 
     def test_keyboard_and_double_click_play_but_not_a_disabled_game(self):
         from qt_binding.QtCore import Qt
@@ -2131,6 +2297,31 @@ class LauncherLibraryTests(unittest.TestCase):
             finally:
                 stop_launcher(launcher)
 
+
+    def test_a_second_launch_reaches_the_library_through_garbage_collections(self):
+        """PyQt6 dropped the accepted socket's readyRead slot when a garbage collection freed the socket's wrapper and the
+        slot together (they refer only to each other): the request's line never reached the library, and a second
+        `asgard launcher` timed out. A thread in the launcher collects every millisecond here, so that moment is hit."""
+        from android_launcher import activate_existing
+        state = self.root / "collected-state"; state.mkdir()
+        site = self.root / "site"; site.mkdir()
+        (site / "sitecustomize.py").write_text("import gc, threading, time\n"
+                                               "def collect():\n    while True: time.sleep(0.001); gc.collect()\n"
+                                               "threading.Thread(target=collect, daemon=True).start()\n")
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(self.root), PYTHONPATH=str(site))
+        with (self.root / "collected.log").open("w") as log:
+            launcher = subprocess.Popen([sys.executable, str(ROOT / "Scripts/Android/asgard.py"),
+                                         "--state-root", str(state), "launcher"], stdout=log, stderr=subprocess.STDOUT, env=env,
+                                         start_new_session=True)
+            try:
+                deadline = time.monotonic() + 20
+                while not activate_existing(state):                  # TimeoutError: the library never answered
+                    if launcher.poll() is not None or time.monotonic() >= deadline:
+                        self.fail("Offscreen Asgard launcher did not start: " + (self.root / "collected.log").read_text()[-2000:])
+                    time.sleep(0.1)
+                for _ in range(5): self.assertTrue(activate_existing(state))
+            finally:
+                stop_launcher(launcher)
 
     def test_ctrl_c_ends_the_launcher_cleanly_instead_of_aborting_it(self):
         """KeyboardInterrupt raised inside a timer slot made PyQt abort the process (SIGABRT) when Ctrl-C was pressed."""

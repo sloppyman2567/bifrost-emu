@@ -431,9 +431,10 @@ the file's structure and page links.
 
 `python3 Scripts/Android/asgard.py launcher` opens the optional Qt app
 library using the same install and session supervisor as the CLI. An app it starts shows up in a system monitor as
-that app (with the name and icon of its menu entry), not under the library window.
+that app (with the name and icon of its menu entry), not under the library window. It opens full screen in the gamepad
+layout (see Gamepad below); the Start menu's "Desktop layout" entry switches to the grid of cards described here.
 
-Each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
+In the desktop layout each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
 the latest session ("Played Today 1:08 PM", "Running for 25 min", or in red what went wrong, such as "Crashed in native
 code"), with Play/Stop, per-app settings and last-session buttons. Colors come from the desktop
 palette and the icons are drawn by the launcher, so the look does not depend on an icon
@@ -464,12 +465,13 @@ library reads pads through SDL3's gamepad API with ctypes (the library the Andro
 system, else the copy `make bootstrap` builds into `Tools/sdl3` or `PREFIX/lib/bifrost`; without SDL3 the library works as before).
 The pad becomes key presses on the focused widget, so cards, menus and dialogs all work: the d-pad or left stick moves, **A**
 plays, stops or presses (Space on buttons, check boxes and combo boxes), **B** closes the menu, dialog or details drawer (it never
-quits the library), **Y** opens the card's menu, **Select/View** opens the focused app's last session (what a mouse opens with the card's history button or its red line; the hint bar shows it only when there is something to look at), **X** changes the sort order, **LB/RB** jump a page of cards (or change tab in a
+quits the library; with none of them open it leaves full screen), **Y** opens the card's menu, **Select/View** opens the focused app's last session (what a mouse opens with the card's history button or its red line; the hint bar shows it only when there is something to look at), **X** changes the sort order, **LB/RB** jump a page of cards or a row's width of tiles (or change tab in a
 dialog) and **Start** opens a library menu with Install APK, Google account, sort, the layout, full screen and Quit. In a dialog
 Up and Down walk the focus order. Face buttons are named as the pad names them (A or Cross), by position: the bottom one confirms.
 
 In the gamepad layout an app's settings are a large panel over the library (82% of its width, 90% of its height, the library in view
-behind it) of large rows, one per setting, over the same widgets the desktop
+behind it), translucent so the app's art shows through, with the console's header at its top: the app's icon and name large.
+Below it are large rows, one per setting, over the same widgets the desktop
 dialog uses (so saving and validation are the same): Up and Down move between rows, **Left and Right change the value** (a choice
 steps through its options and wraps; A steps on too), A switches an On/Off row, **Y** restores the defaults, **Start** saves and
 **B** cancels, and the rows at the bottom (Clear data, Uninstall, Restore defaults, Save, Cancel) act on A. A row whose setting
@@ -481,7 +483,9 @@ the confirmation before Clear data or Uninstall, and the settings page are drawn
 backdrop, and the cards underneath cannot take the focus or a click. A popup menu or message box is a separate window that takes
 keys and focus differently from the cards the pad steers; one froze at "Uninstall" for the maintainer. A sheet's rows are the same
 large rows as the settings page: Up and Down move, A chooses, B or a click on the backdrop closes it, and the focus returns to
-where it came from. A mouse's right-click menu and the desktop layout's dialogs are unchanged.
+where it came from. The settings page opens as that page, not as a modal window of its own, so it comes up at once and the pad
+keeps steering it: A changes a row, Start saves, Y restores the defaults and B cancels. A mouse's right-click menu and the desktop
+layout's dialogs are unchanged.
 
 In the desktop layout the dialog is the one a mouse uses, and a pad drives it too: Up and Down walk the controls, A toggles a
 check box or opens a combo box's list (Up, Down and A choose in it), LB and RB switch between General and Compatibility, and the
@@ -489,15 +493,30 @@ device-property table keeps Up and Down until its cursor is on the first or last
 control that has the focus, since check boxes and combo boxes show none of their own under the library's stylesheet. Typing a
 property name or value needs a keyboard: on SteamOS, Steam's on-screen keyboard types into the focused cell.
 
-The pad switches the library to a **gamepad layout**: 150 px icons on tiles of 300 to 380 px, larger type, a bar of button hints
-at the bottom (the focused app's action reads Play, Stop or Return to app), and none of the controls that need a mouse or a
-keyboard (search, Install, Google account, Developer, the per-card buttons). The layout is chosen by the `layout` setting (Qt
-settings, `Asgard/Library`): `auto` (the default) switches at the first pad press, and also at startup in Steam's Game Mode or
-a gamescope session; the Start menu's "Desktop layout" and "Gamepad layout" entries set `desktop` or `big` for good.
-`asgard launcher --fullscreen` opens full screen, as the library does by itself in Game Mode. Game Mode is recognised by
+The library opens full screen in the **gamepad layout**. The focused app is shown large: its name, compatibility pill, one
+status line (which counts the playing time in seconds while it runs), and Play and Settings buttons, over its own icon blurred
+and darkened to fill the window. All apps sit in one row of
+icon tiles along the bottom; Left and Right move along it, and the focused tile grows and gets a white ring with a dark edge,
+so it shows over a pale icon. A dot on a tile
+means the app is running (green) or starting (amber). A small icon in the corner says what the compatibility list records
+about the app: the same icon the compatibility pill shows (a check for playable, a warning triangle for flaky, a struck-through circle for
+blocked, and so on). An app with no recorded
+status has no badge. The layout has its own dark colors whatever the desktop theme, a clock
+at the top right, and a bar of button hints at the bottom (A reads Play, Stop or Return to app). Tile and type sizes follow
+the window's height, so it also works in a window. Its caps for Start and Select show the three-line and two-screen symbols
+the pads print on those buttons, not the words. Up from the row moves the pad to the focused app's Play button, Down to
+Settings and Down again back to the row, and A presses the one it is on (the A hint names it, and the button under the pad
+draws a ring in the desktop accent colour). A click on a hint does what its
+button does, which is how a mouse reaches the Start menu; nothing else here needs a keyboard or mouse (search, Install,
+Google account and Developer are left out; Start has the first two).
+
+The layout is the `layout` setting (Qt settings, `Asgard/Library`): `desktop` for the grid of cards, anything else for the
+gamepad layout (the default; earlier versions wrote `auto` or `big`). The Start menu's "Desktop layout" and "Gamepad layout"
+entries change it for good, and the gamepad layout goes full screen with it. In Steam's Game Mode or a gamescope session the
+library opens full screen in either layout, and `asgard launcher --fullscreen` does that anywhere. Game Mode is recognised by
 `SteamGamepadUI=1` (what one forum report found Steam setting; Valve documents no such variable) or `GAMESCOPE_WAYLAND_DISPLAY`,
-neither verified here, so the first pad press switches the layout as well. When an app ends, the library in the gamepad layout
-asks for the focus back; a maximised library stays maximised.
+neither verified here. When an app ends, the library in the gamepad layout asks for the focus back; a maximised library
+stays maximised.
 
 Only a library window in front reacts: a game started from the library reads the same pad, so a press there never also launches
 or stops something here, and a button still held when the library returns is ignored until it is released. A pad that fails is

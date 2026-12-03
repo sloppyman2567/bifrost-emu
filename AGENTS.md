@@ -53,7 +53,8 @@ graphics/audio adapters.
   `download_progress.fetch`. The setup step list in `Scripts/Android/android_provisioning.py` stays in step with
   the Makefile's `android-provision` and `install-asgard.py`.
 - In the desktop library an uncaught exception in a Qt slot aborts the process (PyQt6): catch it in the gamepad path, and
-  end `QProcess` children before Qt destroys them.
+  end `QProcess` children before Qt destroys them. PyQt6 also drops a Python slot when a garbage collection frees it
+  together with the wrapper of an object Qt made (an accepted socket the slot refers to): hold such objects until they finish.
 - The installer AppImage (`Tools/AppImage/`, built by `build-appimage.sh`) bundles PySide6, never PyQt6, and builds its
   native parts in Ubuntu 24.04 (glibc 2.39), yet runs on glibc 2.38: the build fails if any file it carries imports a
   symbol newer than `GLIBC_2.38` or `GLIBCXX_3.4.32`, or if the emulator lacks the SDL3 window backend. Its native part

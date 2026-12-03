@@ -1128,8 +1128,8 @@ def main():
         command.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     launcher = commands.add_parser("launcher", help="open the desktop app library")
     launcher.add_argument("--fullscreen", action="store_true",
-                          help="open full screen (the default in Steam's Game Mode); a gamepad press switches the library to its "
-                               "large-tile layout")
+                          help="open full screen, also in the desktop layout (the gamepad layout and Steam's Game Mode "
+                               "open full screen anyway)")
     commands.add_parser("refresh-icons", help="read the adaptive icons of apps installed before they were supported")
     desktop = commands.add_parser("desktop", help="make menu entries for the installed apps, or remove them")
     desktop.add_argument("--remove", action="store_true", help="remove every entry this state root made")
