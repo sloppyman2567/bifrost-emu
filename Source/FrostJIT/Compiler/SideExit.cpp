@@ -176,7 +176,7 @@ void FrostJIT::flush_deferred_side_exits() {
         invalidate_host_regs(1u << RAX);
         if (carry_profile_) {  // count the taken exit
             for (int i = 0; i < carry_profile_->exits; ++i) {
-                if (carry_profile_->block_pc + carry_profile_->branch_off[i] != exit.branch_pc) continue;
+                if (carry_profile_->block_pc + static_cast<int64_t>(carry_profile_->branch_off[i]) != exit.branch_pc) continue;
                 emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&carry_profile_->taken[i]));
                 emit_byte(0x83); emit_byte(0x00); emit_byte(0x01);  // add dword [rax], 1
                 break;

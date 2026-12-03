@@ -8,6 +8,10 @@
 // skips the block's entry, and most of its runs end on the other side of that branch. close_mid enters the same code past its head, so a
 // second block holds the branch and was compiled before it was flipped. The profile must count the loop's passes, not its entries, and a trip must set the shared
 // decision, not toggle it: either mistake flips the branch back and breaks the loop, which the test script sees as a second flip.
+//
+// `jump` and `jump-mt` run only jump_back, whose entry jumps back to code placed before it: a call, then a forward cbnz that is taken
+// most of the time. The jump is followed (its tail ends at the call). With BIFROST_NO_CHAIN_SKIP=1 the block also goes on past the
+// call, so the cbnz's exit lies below the block's start, and its profile must still trip and flip the branch.
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +32,8 @@ extern uint64_t bias_calls(const uint64_t *, uint64_t n, uint64_t seed);
 // close_mid starts at the second character test, so it does not check the first character for NUL.
 extern uint64_t close_loop(const char *before);
 extern uint64_t close_mid(const char *before);
+// x0 = value, x1 = seed: the bias_cbnz body once, reached through a backward jump.
+extern uint64_t jump_back(uint64_t v, uint64_t seed);
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: " __VA_ARGS__); printf("\n"); __atomic_fetch_add(&failures, 1, __ATOMIC_RELAXED); } } while (0)
@@ -106,6 +112,29 @@ static int run_close(int threaded) {
     return 0;
 }
 
+static uint64_t model_jump(uint64_t v, uint64_t seed) {
+    uint64_t x4 = seed, x5 = 0;
+    if (v == 0) { x4 += 13; x5 ^= x4; }
+    x4 += v;
+    x5 += x4 << 1;
+    return x4 ^ x5;
+}
+static int run_jump(int threaded) {
+    pthread_t helper;
+    if (threaded) {
+        if (pipe(idle_pipe) != 0 || pthread_create(&helper, NULL, idle, NULL) != 0) { puts("jit_carry_follow jump: no thread"); return 1; }
+    }
+    uint64_t bad = 0;  // no branch on the result, as in close_calls
+    for (unsigned i = 0; i < 6000; ++i) {
+        const uint64_t v = i % 10 ? i : 0, seed = 31 + (i & 7);
+        bad |= jump_back(v, seed) ^ model_jump(v, seed);
+    }
+    if (threaded) { if (write(idle_pipe[1], "x", 1) != 1) bad = 1; pthread_join(helper, NULL); }
+    if (bad) { puts("jit_carry_follow jump: FAIL"); return 1; }
+    puts("jit_carry_follow jump: PASS");
+    return 0;
+}
+
 enum { N = 3000 };
 static void fill(uint64_t *p, int kind, unsigned salt) {
     for (int i = 0; i < N; ++i) {
@@ -145,6 +174,8 @@ static void *worker(void *arg) { (void)arg; run_all(2); return NULL; }
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "loop") == 0) return run_close(0);
     if (argc > 1 && strcmp(argv[1], "loop-mt") == 0) return run_close(1);
+    if (argc > 1 && strcmp(argv[1], "jump") == 0) return run_jump(0);
+    if (argc > 1 && strcmp(argv[1], "jump-mt") == 0) return run_jump(1);
     for (int k = 0; k < 8; ++k) {
         close_expect[k][0] = model_close(close_strings[k], 0);
         close_expect[k][1] = model_close(close_strings[k], 1);
@@ -249,4 +280,17 @@ __asm__(".text\n.align 4\n.global bias_cbnz\n.type bias_cbnz,%function\nbias_cbn
         " mov x3, #0\n"
         " ldrb w2, [x0, #1]!\n"
         " b 3b\n"
-        ".size close_mid,.-close_mid\n");
+        ".size close_mid,.-close_mid\n"
+        "6: bl 8f\n"  // jump_back's body, before its entry
+        " cbnz x6, 7f\n"
+        " add x4, x4, #13\n"
+        " eor x5, x5, x4\n"
+        "7: add x4, x4, x6\n"
+        " add x5, x5, x4, lsl #1\n"
+        " eor x0, x4, x5\n"
+        " mov x30, x9\n ret\n"
+        "8: ret\n"
+        ".global jump_back\n.type jump_back,%function\njump_back:\n"
+        " mov x9, x30\n mov x6, x0\n mov x4, x1\n mov x5, #0\n"
+        " b 6b\n"
+        ".size jump_back,.-jump_back\n");

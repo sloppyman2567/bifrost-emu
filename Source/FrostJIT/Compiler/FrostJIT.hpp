@@ -1035,10 +1035,11 @@ private:
 public:
     static constexpr int kCarryMaxExits = 6;
     static constexpr int32_t kCarryProfileBudget = 1024;  // passes a profiled block runs before its decision (entries and back edges)
+    static constexpr int kCarryJumpTail = 16;             // longest tail a Carry block copies in through an unconditional jump
     struct CarryProfile {
         int32_t budget = 0;                   // passes left: each entry, and each back edge of a block that loops to itself
         uint32_t taken[kCarryMaxExits] = {};  // times each exit was taken
-        uint32_t branch_off[kCarryMaxExits] = {};  // each exit's branch pc minus the block's
+        int32_t branch_off[kCarryMaxExits] = {};   // each exit's branch pc minus the block's (negative past a call after a backward jump)
         uint64_t block_pc = 0;
         uint8_t exits = 0;
         uint8_t flipped = 0;                  // bit i: exit i is already a flipped one
@@ -1132,6 +1133,7 @@ private:
     // Retires the block at pc so the next dispatch translates it again, keeping the predecessors it is chained from (under the table lock).
     void retire_for_retranslation_locked(uint64_t pc);
     std::atomic<uint64_t> side_exit_blocks{0};  // blocks translated with a mid-block exit (-v)
+    std::atomic<uint64_t> carry_jumps_followed{0};  // unconditional jumps a Carry translation went on through (-v)
     static constexpr uint64_t kSideExitKeyBit = 1ull << 63;
     static uint64_t side_exit_key(uint64_t pc, size_t index) { return kSideExitKeyBit | (pc << 8) | index; }
     // Scan from the block start for a loop whose only inner branches are CBZ/CBNZ exits (see translate_block).
@@ -2622,6 +2624,11 @@ private:
     // ends with a branch back to start_pc when the first control transfer at
     // or after `pc` is one within `limit` instructions of the start, else 0.
     int selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int limit);
+    // A formation hint, like selfloop_extent: how many instructions the path a Carry translation would take from `from` runs
+    // before it ends (a return, call, indirect branch, trap, backward conditional branch or code that can't be read), or -1 if
+    // `from` can't be read, the path holds a forward conditional branch, branches back to `from` (a loop head) or to `start`
+    // (the block's own start), or doesn't end within `limit`.
+    int jump_tail_length(uint64_t from, uint64_t start, int limit);
     // Materialize host flags (NZCV) to cpu.pstate, preserving the current
     // RFLAGS around the materialization (which clobbers RAX/RCX/RDX).
     // Used at block exits (BRCOND fall-through and taken paths) where the

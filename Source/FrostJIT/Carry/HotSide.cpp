@@ -72,7 +72,7 @@ void FrostJIT::carry_trip(CarryProfile* p) {
     ++rounds;
     bool changed = false;
     if (pick >= 0) {
-        const uint64_t branch = block_pc + p->branch_off[pick];
+        const uint64_t branch = block_pc + static_cast<int64_t>(p->branch_off[pick]);
         // The exit is the side this translation does not go on along, so the branch should be followed the other way round from
         // how it was compiled here. The decision is shared by every block that holds the branch, and another one may have made
         // it since this one compiled: set it, never toggle it, or that block's choice is undone.

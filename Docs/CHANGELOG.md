@@ -55,6 +55,8 @@ have.
 - A hot loop whose body is split by a branch now stays one piece of translated code that keeps its registers. The JIT used to
   undo the branch choice that joined it: it counted how often the loop was entered instead of how often it went round, and
   another block with the same branch could switch the choice back. CoreMark runs about half a percent faster.
+- A short shared ending, such as a function's last store and `ret`, now runs inside each hot block that jumps to it instead of as
+  a block of its own. CoreMark runs about one and a half percent faster, and Android start-up is unchanged.
 - The in-window stats panel takes about a third of the CPU time it did. Its rounded background is drawn once for each
   panel size instead of at every refresh, and it looks exactly the same.
 - An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app

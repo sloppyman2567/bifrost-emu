@@ -49,6 +49,18 @@ A new history section can make an older "not measured" or "next section" line wr
   `inlined_ranges_`, so nothing may assume `start_pc + count * 4` for it, and a loop exit that leaves the block early (the two-call limit) must first move `cur_pc` to the
   first untranslated instruction, because a non-contiguous block takes its next pc from it. The profile structs live until the JIT is released, because retired code still
   addresses them. `jit_carry_follow` covers it; its `loop` and `loop-mt` modes fail with a second flip if either the pass count or the set decision is undone.
+- Carry through an unconditional jump (`translate_block`, `jump_tail_length` in `Compiler/Flags.cpp`, `-v` line `carry jumps followed`): a Carry
+  block goes on at a `b`'s target when the path there ends (return, call, indirect branch, trap, backward conditional branch) within
+  `kCarryJumpTail` (16) instructions and the block's room, holds no forward conditional branch, and branches back to neither the target (a loop
+  head) nor the block's start. A copied forward branch would share its `carry_follow_taken_` decision with blocks that reach it another way (on
+  bench_sort one copy's flip made the loop in another leave at every pass). The walk is a hint, like `selfloop_extent`; it counts a call as an end,
+  which holds while chain-skip ends blocks at calls, and with `BIFROST_NO_CHAIN_SKIP=1` the block and the copy go on past it. Such a block is
+  non-contiguous like a flipped one: each run it follows is an entry of `inlined_ranges_`, counted on the last entry, which holds because leaf
+  inlining, the other writer, turns Carry formation off (`side_exits_allowed`); `block_holds` refuses code the block already holds. Past a call its exits can sit below its start, so `CarryProfile::branch_off` is
+  signed and a profile is kept only when every offset fits 32 bits. Internal follows add no block start and no cycle inside the block, so every
+  cycle still crosses a backward chain edge, where `jit_stop_pc` and the preemption poll sit. No follow into a registered native libc routine: its
+  native entry exists only at a block start. `jit_carry_follow` covers it: `jump` and `jump-mt` (with `BIFROST_NO_CHAIN_SKIP=1` the flipped branch
+  lies below the block's start).
 - Lean first, Carry when hot (`BIFROST_CARRY_AFTER`, `carry_promote` in `Carry/HotSide.cpp`): a Lean block that Carry would translate differently gets a
   budget (one `int32_t` in `lean_budgets_`, never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
   an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without

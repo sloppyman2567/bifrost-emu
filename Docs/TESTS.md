@@ -117,7 +117,9 @@ it, and a loop with a call before the branch and one at its target (the flipped 
 register passing off, all with `BIFROST_CARRY_AFTER=0` (Carry on the first translation); with the feature on, `-v` must report at least one flipped
 branch. A last run keeps the default, Lean first: `-v` must report blocks given Carry and a flipped branch. The `loop` and `loop-mt`
 modes run a loop that closes only through a followed `b.ne`, entered also past its head so a second block holds that branch: with Carry
-at once, `-v` must report exactly one flipped branch, and they must pass with chaining off. `jit_side_exit` gained `flag_live`, `flag_dead`,
+at once, `-v` must report exactly one flipped branch, and they must pass with chaining off. The `jump` and `jump-mt` modes jump back
+to a call followed by a mostly taken `cbnz`: `-v` must report a followed jump and a flipped branch, also with `BIFROST_NO_CHAIN_SKIP=1`,
+where the block goes on past the call and the branch lies below the block's start. `jit_side_exit` gained `flag_live`, `flag_dead`,
 `flag_live_bit` and `cover_exit` for the exit flag store and the guard cover. They do not cover a game or the persistent cache (blocks with mid-block
 exits are not recorded).
 

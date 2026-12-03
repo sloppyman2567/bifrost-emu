@@ -2,6 +2,69 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Carry goes on through short straight jumps (2026-12-03)
+
+The first step suggested after the kept loop (next section) was to drop its per-pass NZCV store. It was skipped: the scratch build
+there measured -1.04% cycles for the loop alone and -1.19% with the store dropped, so the store is worth about 0.15%, and dropping
+it soundly needs lazy flags across the back edge or a recompute at the exit. The step taken instead joins acyclic edges: a Carry
+block goes on through an unconditional `b` (`jump_tail_length`, `kCarryJumpTail`). The main CoreMark win is the shared
+`str x3, [x5]; ret` ending of `core_state_transition`, which now runs in each block that jumps to it.
+
+How the rule was found, all on a 5800X3D pinned to core 6, instructions:u and cycles:u, base `fc4a475c`:
+
+- Following every `b` (except into the block's own start, code it holds, or a native libc routine) cost `bench_fib` +0.85%
+  instructions and about +2% cycles: followed jumps closed short loops (self-loops 11 -> 15) that ran a few passes per entry.
+  Refusing a path that branches back to the block's start or to the target fixed that.
+- With no length cap: CoreMark 200,000 iterations -1.43% instructions, cycles median -0.27%; ART JNI bootstrap (five runs each)
+  +0.96% instructions, +1.7% cycles median, compile time +1.2%. The extra was translation (emulator samples +2.2%, spread over
+  `optimize_ir`, `decode`, `translate_mem`, `translate_to_ir`; the walk itself 6 samples): every block that jumps to a tail
+  translates its own copy. JIT code samples fell 0.7%.
+- A cap sweep (instructions; CoreMark with `-v`, whose base is 149.484G, so only comparable within the column):
+
+  | Cap | CoreMark (-v) | bench_fib | ART bootstrap (3 runs) | Jumps followed in ART |
+  |---|---|---|---|---|
+  | none | 146.636G | 1.11145G | 6.915-6.936G | 1,597 |
+  | 4 | 148.153G | 1.11618G | 6.843-6.856G | 240 |
+  | 8 | 147.902G | 1.11284G | 6.851-6.857G | 464 |
+  | 16 | 146.682G | 1.11147G | 6.870-6.873G | 849 |
+  | 32 | 146.639G | 1.11148G | 6.895-6.897G | 1,326 |
+
+  Base: fib 1.1158G, ART 6.844-6.855G.
+- At cap 16, `bench_sort` ran 0.36% fewer instructions but +1.72% cycles (seven runs, median; best +1.94%). musl's smoothsort
+  `sift` reaches its loop head `0x55cc` through `b` from two paths: `0x566c` after `sub w19, w19, #1` and `0x5670` after
+  `sub w19, w19, #2`. Each block copied the head, and the `0x5670` copy, where `b.le` at `0x55d4` (w19 <= 1) is mostly taken,
+  flipped that branch. The decision is shared per branch pc, so the 10-instruction retranslation of `0x5670` left at `0x55d8` at
+  every pass that went on (samples at `0x55d8`: 2 -> 74); the single `0x55cc` block of the base had seen both paths and never
+  flipped. With `BIFROST_NO_CARRY_FOLLOW=1` in both builds the cap-16 build was neutral (-0.14% median). A tail with a forward
+  conditional branch is now refused, which keeps every copied branch out of a shared decision.
+
+Final rule, cap 16 and straight tails, against the same base:
+
+| | Instructions | Cycles |
+|---|---|---|
+| CoreMark 200,000 iterations (cycles: seven rounds alternating base, cap 16 alone, final) | 131.659G -> 129.849G (-1.38%) | median -1.56%, best -1.41% (cap 16 alone: -1.82%, -1.63%; ranges overlap) |
+| `bench_fib`, three runs | -0.38% | median -0.93%, best -1.24% |
+| `bench_sort`, three runs | +0.02% | median -0.97%, best +0.42% |
+| ART JNI bootstrap, five runs, all passed | 6.849G -> 6.854G (+0.08%) | median +0.16%, ranges overlap; compile time +0.55% |
+
+`memcpy`, `matrix`, `mips`, `dispatch` and `directbl` stayed within 0.07% in instructions and moved both ways in cycles by up
+to 2% (three runs). In ART 394-397 jumps were followed. All CoreMark runs gave CRC 0x4983. One CoreMark run of the five-pair A/B
+took 53.6G cycles against 38.2-38.5G for the others and was left out of the comparison.
+
+A followed run is counted on the last entry of `inlined_ranges_`. Leaf inlining also appends there, but it turns Carry
+formation off (`side_exits_allowed`), so no leaf is inlined inside a followed run; a fix for that case was dropped as
+unreachable. A call ends the walk, which matches blocks only while chain-skip ends them at calls. With `BIFROST_NO_CHAIN_SKIP=1`
+the copy goes on past the call, and its exits can lie below the block's start. The old unsigned `branch_off` dropped the profile
+of such a block: the unsigned build follows the jump in `jit_carry_follow jump` with chain-skip off but flips nothing. With the
+signed offset it flips the branch.
+
+Checked: `jit_carry_follow` (32 checks), `make verify` (114 differential fixtures, 18 threaded oracle runs) and
+`run_tests.sh --strict --filter 'jit|carry|native_libc|side_exit|selfloop|fork_jit|mt_'`, 66 of 66 on the final build.
+An earlier run of that filter failed `carry_report`, which also fails on the base binary (1 of 20 runs there, 2 of 20 on this
+one). It runs with Carry off, and its sampled loop sometimes shows only 2 or 3 of its 4 blocks and 4 registers. Not tested:
+any game, and the headless build. Loops of several blocks are still not formed: a jump whose path leads back to the block's
+start is refused.
+
 ## Carry keeps the loops its follow closes (2026-12-02)
 
 The region model (`Docs/JIT.md`, retaining guest state across regions) puts about 45% of CoreMark's modeled saving in loops made of

@@ -6,7 +6,9 @@
 # statistics must show flipped branches (otherwise the test proves nothing), and with it off none. A last run keeps Lean first, Carry when hot:
 # blocks must be given Carry, and a branch must still be flipped after that. The `loop` and `loop-mt` modes run a loop that closes only through
 # a followed branch, with a second block holding that branch: the branch must be flipped exactly once (a profile that counted the loop's entries
-# instead of its passes, or a trip that toggled the shared decision, flips it back).
+# instead of its passes, or a trip that toggled the shared decision, flips it back). The `jump` and `jump-mt` modes run a block that goes on
+# through a backward jump to a call: the jump must be followed and the forward branch after the call flipped, also with BIFROST_NO_CHAIN_SKIP=1,
+# where the block goes on past the call and the branch lies below the block's start.
 set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
@@ -20,6 +22,7 @@ run() { env -u BIFROST_ROOT -u BIFROST_CARRY -u BIFROST_CARRY_AFTER -u BIFROST_N
 flipped() { sed -n 's/.*branches flipped=\([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
 passes() { grep -c 'jit_carry_follow: ALL PASS' <<<"$1" || true; }
 promoted() { sed -n 's/.*given Carry=\([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
+followed() { sed -n 's/.*carry jumps followed: \([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
 
 out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0); check "following on: the fixture passes" 1 "$(passes "$out")"
 check "following on: at least one branch is flipped" 1 "$(awk -v n="$(flipped "$out")" 'BEGIN { print (n+0 >= 1) }')"
@@ -37,6 +40,15 @@ for MODE in loop loop-mt; do
     out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0); check "$MODE: the fixture passes" 1 "$(grep -c 'jit_carry_follow loop: PASS' <<<"$out" || true)"
     check "$MODE: the branch that closes the loop is flipped once and kept" 1 "$(flipped "$out")"
     out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0 BIFROST_NO_CHAIN=1); check "$MODE, no chaining: the fixture passes" 1 "$(grep -c 'jit_carry_follow loop: PASS' <<<"$out" || true)"
+done
+for MODE in jump jump-mt; do
+    out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0); check "$MODE: the fixture passes" 1 "$(grep -c 'jit_carry_follow jump: PASS' <<<"$out" || true)"
+    check "$MODE: a jump is followed" 1 "$(awk -v n="$(followed "$out")" 'BEGIN { print (n+0 >= 1) }')"
+    check "$MODE: the branch past the backward jump is flipped" 1 "$(awk -v n="$(flipped "$out")" 'BEGIN { print (n+0 >= 1) }')"
+    out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0 BIFROST_NO_CHAIN_SKIP=1); check "$MODE, ordinary frames: the fixture passes" 1 "$(grep -c 'jit_carry_follow jump: PASS' <<<"$out" || true)"
+    check "$MODE, ordinary frames: a jump is followed" 1 "$(awk -v n="$(followed "$out")" 'BEGIN { print (n+0 >= 1) }')"
+    check "$MODE, ordinary frames: the branch below the block's start is flipped" 1 "$(awk -v n="$(flipped "$out")" 'BEGIN { print (n+0 >= 1) }')"
+    out=$(run BIFROST_CARRY=0); check "$MODE, Carry off: the fixture passes" 1 "$(grep -c 'jit_carry_follow jump: PASS' <<<"$out" || true)"
 done
 
 [[ $fail -eq 0 ]] && echo "jit_carry_follow: ALL PASS"

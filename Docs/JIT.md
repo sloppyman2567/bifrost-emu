@@ -113,7 +113,15 @@ replay and aren't stored in the disk cache. Test: `jit_side_exit`.
 
 With Carry, any forward conditional branch can become a mid-block exit, up to six in a block, except a `b.cond` right after an `fcmp` outside a loop
 (its exit costs more than the edge it saves there). The block continues with the instruction after the branch.
-Backward branches still end it. It's off while the disk cache is recording. For an Android app it's "JIT Carry" on the settings page.
+Backward conditional branches still end it. It's off while the disk cache is recording. For an Android app it's "JIT Carry" on the settings page.
+
+A Carry block also goes on through an unconditional `b`, so a shared ending like `str x3, [x5]; ret` runs in the block instead of one
+of its own. Every block that jumps there translates its own copy, so it only does this when the code there is short and straight: the
+path must end (a return, call, indirect branch or backward branch) within 16 instructions, fit in the block and hold no forward
+conditional branch. A copied branch would share its follow choice with the blocks that already have it, though it's reached another
+way there. It doesn't follow a jump to its own start, into code it already holds, to a loop head, onto a path that branches back to its
+start (that would make a loop, and short loops lose more at their entry than they save), or to a native libc routine. `-v` prints how
+many it followed. Test: `jit_carry_follow` (`jump` modes).
 
 ### Lean first, Carry when hot
 

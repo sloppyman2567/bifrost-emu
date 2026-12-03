@@ -325,6 +325,45 @@ int FrostJIT::selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int lim
     }
     return 0;
 }
+// A hint in the same way: it decides only where a Carry translation goes on, and the words it reads become part of a block only
+// if they are then translated. It walks the path a Carry translation takes: an unconditional jump is taken, and a backward
+// conditional branch that goes elsewhere ends the path, as it ends a block, and so does code that can't be read past the target's
+// first word (the target itself must be readable). A forward conditional branch refuses the tail: its
+// copy would share the branch's follow decision with the blocks that already hold it, though it is reached another way here
+// (bench_sort: a flip measured in one copy made the loop in another leave at every pass).
+int FrostJIT::jump_tail_length(uint64_t from, uint64_t start, int limit) {
+    if (!window_base_ || !guest_memory_) return -1;
+    const uint64_t window = guest_memory_->window_size();
+    const auto* flags = guest_memory_->direct_page_flags();
+    constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+    uint64_t pc = from;
+    for (int n = 0; n < limit; ++n) {
+        const uint64_t at = fetch_address(pc);
+        if ((at & 3) || at > window - 4) return n ? n : -1;
+        const uint8_t f = flags[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
+        if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return n ? n : -1;
+        uint32_t word;
+        std::memcpy(&word, window_base_ + at, sizeof word);
+        DecodedInst d;
+        if (!decode(d, word)) return n ? n : -1;
+        const uint64_t target = pc + static_cast<uint64_t>(d.imm);
+        switch (d.cls) {
+            case InstClass::Bcond: case InstClass::CBZ: case InstClass::CBNZ: case InstClass::TBZ: case InstClass::TBNZ:
+                return d.imm <= 0 && target != from && target != start ? n + 1 : -1;
+            case InstClass::B:
+                if (target == from || target == start) return -1;
+                pc = target;
+                break;
+            case InstClass::BL: case InstClass::BLR: case InstClass::BR: case InstClass::RET:
+            case InstClass::SVC: case InstClass::BRK: case InstClass::UNKNOWN:
+                return n + 1;
+            default:
+                pc += 4;
+                break;
+        }
+    }
+    return -1;
+}
 // ── Block chaining helpers ──────────────────────────────────────────────
 // Patch a block's 5-byte chain slot (originally `ret` + 4 NOPs) in place
 // to `jmp rel32` → target_fn. x86 is icache-coherent, so no explicit

@@ -283,6 +283,18 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     };
     uint64_t split_skip_pc = 0;  // a followed branch's target: its code is copied even when a block starts there
     bool followed_run = false;
+    uint64_t first_run_end = 0;  // once a branch or jump was followed: the end of the run that starts at start_pc
+    // Whether the block already holds the instruction at pc: the run from start_pc and each followed range, the current one up to cur_pc.
+    auto block_holds = [&](uint64_t pc) {
+        if (pc >= start_pc && pc < (followed_run ? first_run_end : cur_pc + 4)) return true;
+        for (size_t i = 0; i < inlined_ranges_.size(); ++i) {
+            const uint64_t from = inlined_ranges_[i].first;
+            const uint64_t end = i + 1 == inlined_ranges_.size() && followed_run
+                ? cur_pc + 4 : from + static_cast<uint64_t>(inlined_ranges_[i].second) * 4;
+            if (pc >= from && pc < end) return true;
+        }
+        return false;
+    };
     // A loop body up to twice the cap stays one block (selfloop_extent).
     int block_cap = max_block_insts;
     bool loop_probed = false;
@@ -424,6 +436,34 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                 // IR is discarded — it lived only in leaf_block).
             }
         }
+        // ── Carry through an unconditional jump ──────────────────────
+        // A `b` emits nothing and the block goes on at its target, as at a followed branch, so the edge joins the block and the
+        // tail it jumps to is copied in. Only a short straight tail is: it must end (a return, call, indirect branch or backward
+        // branch) within kCarryJumpTail instructions and the room the block has left, because every block that jumps there
+        // translates its own copy (with no cap, Android start-up ran about 1% more instructions), and hold no forward conditional
+        // branch (jump_tail_length says why). Not to the block's own start (that is the loop's back edge), code the block already
+        // holds, a loop head (the block would copy its first pass), a path that branches back to the block's start (the jump would
+        // close a loop, and a loop of a few passes per entry loses more at its entry and exits than it saves: bench_fib) or a
+        // registered native libc routine (its native entry exists only at a block start).
+        if (carry_formation && d.cls == InstClass::B && instr_count + 2 < block_cap) {
+            const uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
+            if (target != start_pc && !block_holds(target) &&
+                (dbg().no_native_libc || emu.native_libc().find(target) == NativeLibcKind::None) &&
+                jump_tail_length(target, start_pc, std::min(kCarryJumpTail, block_cap - instr_count - 1)) >= 0) {
+                block_words_.push_back(inst);
+                instr_count++;
+                ir_block.count = instr_count;
+                if (followed_run) ++inlined_ranges_.back().second;
+                else first_run_end = cur_pc + 4;
+                cur_pc = target;
+                split_skip_pc = target;
+                followed_run = true;
+                has_inlined_leaf = true;
+                inlined_ranges_.emplace_back(target, 0);
+                core_->carry_jumps_followed.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+        }
         bool will_call_interp = jit_analysis::instr_will_call_interp(d);
         if (will_call_interp && call_interp_count >= MAX_CALL_INTERP_PER_BLOCK && instr_count > 0) {
             // Split here — the next instruction starts a new block.
@@ -515,6 +555,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
             if (follow_to) {
                 // The code from here is not contiguous with the block start: like an inlined leaf, it is a range of its own
                 // for invalidation, and the block's next pc is where the last instruction left cur_pc.
+                if (!followed_run) first_run_end = cur_pc + 4;
                 cur_pc = follow_to;
                 split_skip_pc = follow_to;
                 followed_run = true;
@@ -752,14 +793,14 @@ if (demote_interp) {
         int n = 0;
         bool fits = true;
         for (const CarryExit& e : carry_exits_)
-            if (e.eligible) { ++n; fits &= e.pc >= start_pc && e.pc - start_pc < UINT32_MAX; }
+            if (e.eligible) { ++n; fits &= static_cast<int64_t>(e.pc - start_pc) == static_cast<int32_t>(e.pc - start_pc); }
         if (n > 0 && n <= kCarryMaxExits && fits) {
             carry_profile_ = new_carry_profile();
             carry_profile_->block_pc = start_pc;
             carry_profile_->budget = kCarryProfileBudget;
             for (const CarryExit& e : carry_exits_) {
                 if (!e.eligible) continue;
-                carry_profile_->branch_off[carry_profile_->exits] = static_cast<uint32_t>(e.pc - start_pc);
+                carry_profile_->branch_off[carry_profile_->exits] = static_cast<int32_t>(e.pc - start_pc);
                 if (e.flipped) carry_profile_->flipped |= static_cast<uint8_t>(1u << carry_profile_->exits);
                 ++carry_profile_->exits;
             }
