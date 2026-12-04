@@ -117,6 +117,8 @@ have.
 - Static programs built with the Android NDK now run; NDK r30's CoreMark builds work. Bionic's allocator uses tagged
   addresses (extra bits in the top byte), and a Linux program can now turn them on, including for `mprotect`, `munmap`,
   `mremap`, `msync` and `madvise`. Android apps behave as before.
+- Programs can resize pipes (`F_SETPIPE_SZ`). Zenless Zone Zero's own crash reporter needs it, and without it left a
+  nearly empty report.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

@@ -653,6 +653,14 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                     ret_host(r);
                     return 0;
                 }
+                case F_SETPIPE_SZ:    // 1031, integer size: the host rounds it and applies pipe-max-size
+                case F_GETPIPE_SZ: {  // 1032 (crash dumpers resize their argument pipe)
+                    if (hfd < 0) { ret_err(EBADF); return 0; }  // Linux answers EBADF for anything but a pipe
+                    int r = ::fcntl(hfd, cmd, static_cast<int>(a2));
+                    if (r < 0) { ret_errno(); return 0; }
+                    ret_host(r);
+                    return 0;
+                }
                 default:
                     // Unknown cmd: return -EINVAL, not 0, so the guest knows the cmd is unsupported (a 0 from F_DUPFD_CLOEXEC
                     // would read as fd 0, stdin).
