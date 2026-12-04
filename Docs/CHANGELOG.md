@@ -91,6 +91,10 @@ have.
 - Many common audio, video and math instructions no longer drop out of the JIT: saturating and rounding vector math,
   pairwise sums, conversions with a fixed number of fraction bits, and rounding a float to an unsigned integer. Code
   that leans on them, such as an audio mixer, can run many times faster.
+- The Google sign-in window a game opens is readable on a dark desktop. microG draws a white card there but takes the
+  text colours from the system theme, so the text all but vanished. That window now opens light.
+- `BIFROST_ANDROID_THEME=light|dark` works now. It never reached the app before. An installed Asgard needs its usual
+  update to pick up both.
 
 ### Fixed (a toast hide no longer ends a game's sign-in)
 

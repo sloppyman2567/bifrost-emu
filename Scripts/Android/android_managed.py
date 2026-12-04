@@ -377,6 +377,16 @@ def resolution_environment(environ):
     return {"BIFROST_ANDROID_RESOLUTION": value}
 
 
+def theme_environment(environ):
+    """The guest variable for a fixed light or dark system theme; unset follows the desktop's colour scheme."""
+    theme = environ.get("BIFROST_ANDROID_THEME")
+    if theme in (None, ""):
+        return {}
+    if theme not in ("light", "dark"):
+        raise ValueError("BIFROST_ANDROID_THEME must be light or dark")
+    return {"BIFROST_ANDROID_THEME": theme}
+
+
 def set_soname(path, soname):
     """Rewrite DT_SONAME in place; the new name must not be longer."""
     data = bytearray(path.read_bytes())
@@ -1415,7 +1425,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                                       ROOT / "build/android-art/rootfs",
                                       ROOT / "build/android-adapters", dex, media_mask)
         guest_env = dict(guest_env, **network.result(), **window_mode_environment(os.environ),
-                         **resolution_environment(os.environ))
+                         **resolution_environment(os.environ), **theme_environment(os.environ))
         guest_env["PATH"] = "/system/bin:/apex/com.android.runtime/bin"
         session_preload = {"LD_PRELOAD": "/system/lib64/" + BINDER_ATTACH}
     process_session.update(phase="Optimizing Android app code")

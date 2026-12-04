@@ -381,6 +381,9 @@ class ActivityRelay:
         prepare(self.state, activity, directory, self.requester(directory))
         # This process carries the game's saved settings. The Google window keeps its own size: it must not save over the game's.
         environment = {k: v for k, v in os.environ.items() if k not in android_settings.WINDOW_ENVIRONMENT}
+        # microG's sign-in consent screen (signin_confirm.xml) paints a white card but takes its text colours from the
+        # system theme, so at night the text all but vanishes. The Google window opens light unless a theme is fixed.
+        if not environment.get("BIFROST_ANDROID_THEME"): environment["BIFROST_ANDROID_THEME"] = "light"
         started = android_package.start_background(GMS, self.state, self.options, environment)
         pid, stopping, ended = started.get("supervisor_pid"), False, None
         self.last = pid

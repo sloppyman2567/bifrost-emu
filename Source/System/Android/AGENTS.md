@@ -115,9 +115,10 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `FrameworkRemoteActivities` hands the marshalled Intent to the supervisor
   (`ProcessHost` operation `activity`, `android_google.ActivityRelay`), which
   runs it as that system app's session in its own window and returns the
-  result. The session's root reports the app as its caller and finishes on
-  Back; the app's `AccountAuthenticatorResponse` never crosses (a stand-in is
-  relayed). A manifest receiver declared for another process runs there through
+  result. That window defaults to `BIFROST_ANDROID_THEME=light`: microG's
+  consent card is hard-coded white while its text follows night mode. The
+  session's root reports the app as its caller and finishes on Back; the app's
+  `AccountAuthenticatorResponse` never crosses (a stand-in is relayed). A manifest receiver declared for another process runs there through
   `FrameworkProcessRuntime.receiver` (oneway, the process stays cached); keep it
   unordered and keep the component on the delivered Intent. Keep the request path validation and the always-written
   `result.json` (the guest polls for it). Host code reads and copies
@@ -136,6 +137,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - The desktop's colour scheme (`BIFROST_WINDOW_THEME`, private queue event `0x103`, host call 27) is the system's night mode:
   every uiMode comes from `FrameworkUiMode.configurationUiMode()`, never a constant. The backend reports a change of light or
   dark, never unknown, and a backend that cannot tell leaves the app light. Native queues drop the event, like `0x102`.
+- The emulator passes no `BIFROST_*` variable on to a guest: a switch the Java launcher reads is added to the guest
+  environment in `android_managed.launch_managed`.
 - F11 in a game window is the host's fullscreen key: the SDL3 backend takes the press, repeat and release, so it never
   reaches an app. A window that closed maximised is created maximised (landscape only; a portrait one is maximised on the first
   poll), so the app never sees a second size. Any other remembered size (`BIFROST_ANDROID_WINDOW_STATE`,

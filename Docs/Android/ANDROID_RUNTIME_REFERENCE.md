@@ -2559,7 +2559,9 @@ A change while the app runs arrives as the private queue event `EVENT_TYPE_THEME
 configuration to the process (`ActivityThread.handleConfigurationChanged`), notifies window contexts
 (`FrameworkDisplay.uiModeChanged`) and the Activities (`FrameworkActivities.configurationChanged`), so an Activity that does not
 declare `uiMode` in `configChanges` is relaunched and one that does gets `onConfigurationChanged`, as on a phone whose night
-mode flips. `BIFROST_ANDROID_THEME=light|dark` fixes the mode and ignores the desktop. Night mode stays locked for apps:
+mode flips. `BIFROST_ANDROID_THEME=light|dark` fixes the mode and ignores the desktop. The emulator passes no `BIFROST_*`
+variable on to a guest by itself, so the launch adds this one (`android_managed.theme_environment`); until 2026-12-04 it
+did not, and the switch did nothing. Night mode stays locked for apps:
 `setNightMode` is ignored, and `setApplicationNightMode` accepts AUTO, CUSTOM and the mode the system is already in, but still
 throws for the opposite one (a per-app configuration is not modelled).
 
@@ -2631,6 +2633,10 @@ screen unexpectedly. A window that opened maximised returns to the remembered si
 A Google window that a game opens (`android_google.ActivityRelay`) is started without the game's window settings
 (`android_settings.WINDOW_ENVIRONMENT`). It used to inherit the state file and save its own size over the game's: Hungry Shark
 World's file was rewritten at 02:31:08 on 2026-11-25, the second the sign-in window's log ended.
+
+The same window opens light unless `BIFROST_ANDROID_THEME` is set (2026-12-04). microG v0.3.17.252432's sign-in consent
+layout (`signin_confirm.xml`, the same on its `master` that day) paints `@android:color/white` under a `DayNight` Material 3
+theme, so on a dark desktop its text was `#E6E0E9` and `#CAC4D0` on white.
 
 **The window's own surface is committed on every window event (2026-11-25).** On Wayland SDL acknowledges a configure and leaves
 the commit to the window's next frame (`ConfigureWindowGeometry`, SDL 3.4.20: "the client needs to commit a new frame for the
