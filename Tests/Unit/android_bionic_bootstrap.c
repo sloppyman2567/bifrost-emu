@@ -17,6 +17,8 @@ extern void* mmap(void*, unsigned long, int, int, int, long);
 extern int munmap(void*, unsigned long);
 extern int prctl(int, ...);
 extern int printf(const char*, ...);
+extern void* malloc(unsigned long);
+extern void free(void*);
 extern void* memcpy(void*, const void*, unsigned long);
 extern unsigned long getauxval(unsigned long);
 extern int getpagesize(void);
@@ -235,6 +237,11 @@ int main(int argc, char** argv, char** envp) {
     if (!library) { printf("dlopen: %s\n", dlerror()); return 4; }
     double (*square_root)(double) = (double (*)(double))dlsym(library, "sqrt");
     if (!square_root || square_root(81.0) != 9.0 || dlclose(library)) return 5;
+    // Android refuses the tagged-address prctls: on success Bionic would tag every heap pointer.
+    void* heap = malloc(32);
+    if (prctl(55, 1L, 0L, 0L, 0L) != -1 || prctl(56, 0L, 0L, 0L, 0L) != -1 || !heap || (unsigned long)heap >> 56)
+        return 19;
+    free(heap);
     if (getenv("BIFROST_ANDROID_DEVICE_TEST")) {
         int binder_identity = check_binder_identity();
         if (binder_identity) { printf("Binder sender identity check failed: %d\n", binder_identity); return 12; }

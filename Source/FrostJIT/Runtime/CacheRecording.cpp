@@ -158,8 +158,11 @@ bool FrostJIT::wide_guest_pc(uint64_t value) const {
 
 // ── Setup ──────────────────────────────────────────────────────────────
 bool FrostJIT::disk_cache_ready(Emulator& emu) {
-    if (disk_cache_checked_) return disk_cache_ != nullptr;
+    // An instance kept across a data TBI change (no fresh JIT could replace it) stops using the cache it
+    // opened: its records belong to the other setting.
+    if (disk_cache_checked_) return disk_cache_ != nullptr && disk_cache_tbi_ == data_tbi();
     disk_cache_checked_ = true;
+    disk_cache_tbi_ = data_tbi();
     if (PersistentCache::configured_mode() == PersistentCache::Mode::Off) return false;
     // Translations these switches shape carry state no record describes.
     static const bool leaf_inline = dbg().enable_leaf_inline;

@@ -138,6 +138,9 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
 - Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
   Linux game crashes strangely, rule that out first.
+- A Linux program only has the top byte of an address ignored after it turns tagged addresses on, where arm64 Linux always ignores it. One that uses tags
+  without asking crashes here, and its signal handler sees the tag.
+- A program with a single thread that waits on a futex with a timeout gets an immediate success instead of waiting.
 
 ### JIT code layout
 
@@ -147,6 +150,9 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 ### Testing
 
 - Run the full tests on an AVX-512 machine, and more games on RDNA 4.
+- `jit_mt_publication` fails about once in a thousand runs: its multithreaded signal-return check sees a dispatch stop at the signal trampoline,
+  with the program's state still right.
+- After a header change, a host test can time out once while it rebuilds the headless library inside its own time limit.
 - Fedora, openSUSE and Alpine have had little or no testing ([support](SUPPORT.md)).
 
 ## Games that don't work

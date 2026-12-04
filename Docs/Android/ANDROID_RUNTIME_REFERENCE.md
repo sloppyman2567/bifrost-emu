@@ -3293,19 +3293,26 @@ The Android profile ignores the top byte on data accesses, preserves the
 pointer's register value, and keeps mapping/protection checks on the resolved
 address. It covers direct/sparse memory, atomics, thunk pointer translation and
 forked memory state. Instruction addresses are not untagged. This is data TBI,
-not MTE support or permission to claim memory-tag checking works. A Linux
-program gets the same data TBI when it enables the tagged-address ABI with
-`prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE)`, which is what Bionic
-calls at startup; MTE control bits are refused as on a kernel without MTE.
+not MTE support or permission to claim memory-tag checking works.
+
+The Android profile refuses `PR_SET_TAGGED_ADDR_CTRL` and
+`PR_GET_TAGGED_ADDR_CTRL` with `EINVAL`: on success Bionic tags every heap
+pointer, and the Android syscall and thunk paths have not been checked with
+tagged pointers. A Linux program gets both. Its first enable turns the same data
+TBI on until `execve`, the ABI flag itself is per thread, and MTE control bits
+are refused as on a kernel without MTE. `munmap`, `mremap` (the old address),
+`mprotect`, `msync` and `madvise` strip the tag in every profile, as arm64 Linux
+does. A private futex stays keyed by the address as passed, tag included, also
+as Linux does.
+
 FrostJIT untags the final data address in a scratch register before its guards
 (`emit_untag_data_address`), so tagged heap accesses stay native; before that,
 every one failed the window bound and was interpreted (about a quarter of
 Zenless Zone Zero's guest instructions during startup). The exclusive monitor
 keeps the tagged address, as the interpreter does. `android_loader_host` runs
-tagged accesses through both engines and requires no interpreter step.
-Open gap (found 2026-10-12, not fixed): a faulting tagged access reports
-`si_addr` with its tag (e.g. `1 << 56`). Linux 5.11+ clears the tag bits unless
-the handler sets `SA_EXPOSE_TAGBITS`, and QEMU 11.1 reports the untagged address.
+tagged accesses through both engines and requires no interpreter step. A
+faulting tagged access reports `si_addr` without its tag; a handler cannot ask
+for the tag with `SA_EXPOSE_TAGBITS`.
 
 Runtime pages remain 4096 bytes. The fixture uses 16384-byte ELF alignment;
 the real Android linker, pthreads and dlopen work with this combination in

@@ -158,10 +158,10 @@ instructions to fold together, and the code generator checks the same conditions
 ### Guards
 
 A normal load or store, a single Q register or a single element of a vector (`ld1 {v0.s}[1]`) included, checks the address against the end of guest memory and then accesses it directly. Guest page protection is the host's own, so a forbidden access faults and is
-handled. Android's pointer tags are removed from a copy of the address. A second access to an address that was just checked skips the check (`scan_covered_guards`).
+handled. Pointer tags (Android, or a Linux program that turned tagged addresses on) are removed from a copy of the address. A second access to an address that was just checked skips the check (`scan_covered_guards`).
 Pairs check everything first.
 
-A Linux program (no Android pointer tags) skips the check altogether until it opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
+A Linux program skips the check altogether until it turns tagged addresses on or opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
 reaches whatever the host has mapped there, and faults only if nothing is. An address up to 1 GiB below zero (a small negative offset from a null pointer)
 wraps to just below guest memory, where a 1 GiB empty gap makes it fault; the JIT's own header page sits below that gap. Opening a userfaultfd replaces the
 JIT with one that checks again, because a page registered as missing reads zero on the host. Android always checks. Tests: `jit_wild_pointer`,

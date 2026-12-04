@@ -202,21 +202,27 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
                 case PR_SET_THP_DISABLE:
                     if (a1 > 1 || a2 || a3 || a4) { ret_err(EINVAL); return 0; }
                     emu.guest_thp_disabled.store(a1 != 0); ret_host(0); return 0;
-                case 55: {  // PR_SET_TAGGED_ADDR_CTRL — the tagged-address ABI
+                // The tagged-address ABI, for Linux programs only. Android keeps its data TBI but refuses
+                // both: on success Bionic tags every heap pointer, and the Android syscall and thunk paths
+                // have not been checked with tagged pointers.
+                case 55: {  // PR_SET_TAGGED_ADDR_CTRL
                     constexpr uint64_t kTaggedAddrEnable = 1 << 0;  // PR_TAGGED_ADDR_ENABLE
-                    // Accept PR_TAGGED_ADDR_ENABLE (top-byte ignore, what Bionic's Scudo needs for its chunk
-                    // headers and its TBI heap level). The MTE control bits (PR_MTE_TCF_*, the excluded tag
-                    // mask, PR_MTE_TAG_SET_NONZERO) stay unsupported: a kernel without MTE rejects them with
-                    // EINVAL, which is what makes Bionic fall back to the plain tagged-address ABI.
-                    if ((a1 & ~kTaggedAddrEnable) || a2 || a3 || a4) {
+                    // The MTE control bits (PR_MTE_TCF_*, the tag mask) are refused as on a kernel without
+                    // MTE, which makes Bionic fall back to the plain tagged-address ABI.
+                    if (emu.android_runtime() || (a1 & ~kTaggedAddrEnable) || a2 || a3 || a4) {
                         ret_err(EINVAL); return 0;
                     }
-                    emu.set_data_top_byte_ignore((a1 & kTaggedAddrEnable) != 0);
+                    cpu.tagged_addr_abi = a1 != 0;
+                    // arm64 Linux ignores the top byte of every user data access, whatever this prctl says.
+                    // Bifrost turns that on with the first enable (until then accesses can stay unguarded)
+                    // and keeps it until execve; disabling the ABI does not switch it off.
+                    if (a1) emu.set_data_top_byte_ignore(true);
                     ret_host(0);
                     return 0;
                 }
                 case 56:  // PR_GET_TAGGED_ADDR_CTRL
-                    ret_host(mem_.data_top_byte_ignore() ? 1 : 0);
+                    if (emu.android_runtime() || a1 || a2 || a3 || a4) { ret_err(EINVAL); return 0; }
+                    ret_host(cpu.tagged_addr_abi ? 1 : 0);
                     return 0;
                 case PR_SET_NAME: {  // 15 — name the calling thread (comm)
                     // Read the name from guest memory (a1). Max 16 bytes

@@ -114,10 +114,9 @@ have.
 - Android apps no longer start refusing Binder calls a few minutes in. Handles and objects an app had released were
   never freed, so once it had been given 1,024 of them every new call into it failed. In Subway Surfers, microG then
   kept failing to start and the game froze for about 16 seconds at a time. They're freed now, as on Android.
-- A static program built with the Android NDK now gets past its first memory allocation. Bionic's allocator writes
-  bookkeeping at an address tagged in the top byte and expects the kernel to ignore it; `prctl(PR_SET_TAGGED_ADDR_CTRL,
-  PR_TAGGED_ADDR_ENABLE)` now turns that on, while an MTE request still fails the way it does on a phone without MTE.
-  NDK r30's `-O2` CoreMark binary now runs.
+- Static programs built with the Android NDK now run; NDK r30's CoreMark builds work. Bionic's allocator uses tagged
+  addresses (extra bits in the top byte), and a Linux program can now turn them on, including for `mprotect`, `munmap`,
+  `mremap`, `msync` and `madvise`. Android apps behave as before.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

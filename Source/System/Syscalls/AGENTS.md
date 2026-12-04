@@ -130,6 +130,12 @@
 - Memory operations retain alias/file identity and userfaultfd registration;
   TLS allocation stays consistent with the loader's layout. Follow those scoped
   guides when changing their syscall entry points.
+- Tagged addresses: `PR_SET/GET_TAGGED_ADDR_CTRL` are for Linux guests only. Under `--android-runtime` they stay EINVAL, because success makes
+  Bionic tag every heap pointer (`android_bionic_bootstrap` checks). The ABI flag is per thread (`CPU::tagged_addr_abi`: inherited, cleared by
+  execve); data TBI is process-wide, never switched off by the prctl, and cleared by a Linux execve. `munmap`, `mremap`'s old address,
+  `mprotect`, `msync` and `madvise` untag at the top of `syscall_mem` (`Memory::untagged_address`); a new memory-management call that uses its
+  address as a number must too. A private futex stays keyed by the address as passed (kernel `get_futex_key`; qemu-aarch64 strips it and is no
+  reference there). `test_prctl` covers it.
 - Compatibility families belong in `Compatibility.cpp`; unsupported semantics
   should fail deliberately rather than returning guessed successful values.
 - Each family handler (`Files/`, `Process/`, `HostCalls/`, ...; see the source

@@ -569,6 +569,9 @@ const Memory::FilePage* Memory::file_page_locked(uint64_t addr) const {
     return it == file_pages_.end() ? nullptr : &it->second;
 }
 volatile uint32_t* Memory::shared_futex_word(uint64_t addr) const {
+    // The kernel keys a shared futex by its page, so a tag does not make it another futex (a private
+    // one is keyed by the address as passed, tag and all).
+    addr = data_address(addr);
     if (addr % sizeof(uint32_t) || addr >= window_size_ || window_size_ - addr < sizeof(uint32_t))
         return nullptr;
     std::shared_lock<std::shared_mutex> lock(mu_);

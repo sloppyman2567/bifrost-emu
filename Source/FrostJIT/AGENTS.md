@@ -156,7 +156,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `guard_checked_` records that the earlier access really emitted its compare. A covered access is still a registered fault site
   with its fault exit (`DeferredGuard::covered` drops only the compare and the page checks); an acquire load is never covered.
   Add an op to the scan's list only if it cannot branch, call, fault or write the base. `jit_guard_stubs` has the pair cases.
-- Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without Android pointer tags in
+- Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without data TBI in
   the shared JIT, while `Memory::uffd_tracking()` is off, outside recording, verification and store tracing. It relies on two things: guest pages
   fault through host protection, and `redirect_memory_fault` takes a SIGSEGV at a registered site whatever its address (the interpreter replays the
   access; SIGBUS keeps the window test, as it trusts the address). The userfaultfd syscall calls `Emulator::require_jit_guards`, which renews the JIT
@@ -269,13 +269,16 @@ A new history section can make an older "not measured" or "next section" line wr
   ends the frame need not. A new call site, or a new entry that skips the cold prologue, keeps that contract. A build with a compare-and-trap
   of R10 at every chain entry (a temporary `cmp r10, imm64; je; ud2` after `chain_entry_off_`, not kept) caught `emit_native_libc_entry`,
   which called its helper without saving R10; `native_libc` and `jit_native_libc` run it.
-- Guest data TBI (`Memory::data_address`): every native data access untags its final address. It is on for the Android profile, and a Linux guest turns it on with `prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE)` (Bionic's allocator needs it);
+- Guest data TBI (`Memory::data_address`) is on for the Android profile, and for a Linux guest from its first `PR_SET_TAGGED_ADDR_CTRL` enable until
+  `execve`; `Emulator::set_data_top_byte_ignore` renews the JIT then (or invalidates it all when a retired instance still waits).
+  Every native data access untags its final address
   (base + offset) with `emit_untag_data_address` in a scratch copy before the bound and page checks;
   the guest register keeps its tag. Where `WIN_REG` holds the window base (the Lean scalar and 16-byte
   guards, whose bound compare reads the header page through it) the untag is one `and reg, [WIN_REG +
   Memory::JIT_UNTAG_MASK_OFF]`; call it with `window_valid = true` only there. Elsewhere, where the limit
   is an immediate and `WIN_REG` may not be loaded, it stays `shl reg, 8; shr reg, 8`. A new access path that skips it is correct but interprets every
-  tagged (Scudo heap) access. `data_tbi()` is part of the disk-cache fingerprint.
+  tagged (Scudo heap) access. `data_tbi()` is part of the disk-cache fingerprint, and an instance whose setting changes after it opened a cache stops
+  using it (`disk_cache_ready`). `prctl` (`Tests/Apps/test_prctl.c`) covers a Linux guest turning it on.
 - A scalar FP load or store is `LOAD_MEM` + `FMOV_G2F` or `FMOV_F2G` + `STORE_MEM`,
   never `SIMD_LDST`: that op is not cache-compatible and would veto the XMM cache
   for the whole block. Vd is written only after the load, so a fault leaves it intact.

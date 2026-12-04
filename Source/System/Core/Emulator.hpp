@@ -152,10 +152,10 @@ public:
         vfs_.set_process_identity(10000, 10000);
     }
     bool android_runtime() const { return android_runtime_; }
-    // The tagged-address ABI: every data address has its top byte ignored. Android turns this on for
-    // Bionic's allocator; a Linux guest asks for it with prctl(PR_SET_TAGGED_ADDR_CTRL). A change
-    // retires the JIT's translations, because data_tbi() decides at translation time whether each
-    // data access untags (and whether Linux accesses may skip their guards).
+    // Data TBI: every data address has its top byte ignored. The Android profile has it from the start;
+    // a Linux guest gets it with its first PR_SET_TAGGED_ADDR_CTRL enable. A change retires the JIT's
+    // translations, because data_tbi() decides at translation time whether each data access untags (and
+    // whether Linux accesses may skip their guards).
     void set_data_top_byte_ignore(bool enabled);
     // Run dynamic glibc/musl programs under their own guest ld.so, as a
     // kernel exec does, instead of the in-emulator DynamicLinker.

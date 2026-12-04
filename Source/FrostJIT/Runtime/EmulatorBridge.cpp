@@ -250,7 +250,8 @@ void Emulator::set_data_top_byte_ignore(bool enabled) {
     if (mem_.data_top_byte_ignore() == enabled) return;
     mem_.set_data_top_byte_ignore(enabled);
     // data_tbi() is read while translating: it decides whether a data access untags its effective address and whether
-    // a Linux access can stay unguarded. Code translated under the old value cannot be kept.
+    // a Linux access can stay unguarded. Code translated under the old value cannot be kept. A Linux program only
+    // turns it on here (execve turns it off and builds a fresh JIT itself).
     if (!jit_ || !jit_enabled_) return;
     FrostJIT* current = jit_.get();
     if (!current) return;

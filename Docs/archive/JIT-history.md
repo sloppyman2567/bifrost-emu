@@ -2,6 +2,37 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Tagged addresses: Android refused again, memory calls untag (2026-12-04)
+
+`fa35da7d` accepted `PR_SET_TAGGED_ADDR_CTRL` in every guest. In Android
+processes Bionic's startup then tagged every heap pointer `0xb4` (a probe
+against the pinned runtime: `malloc(32)` untagged on the build before,
+`0xb400...` after), and `mprotect` on a heap page failed with ENOMEM because
+the memory-management calls used the tagged value. `munmap` and `madvise`
+returned success and did nothing. Android refuses both prctls again; the five
+calls untag as `mm/` does. Disabling the ABI no longer turns data TBI off, a
+Linux `execve` clears both, and PR_GET rejects nonzero arguments. Private
+futex keys keep the tag: `get_futex_key` uses the address as passed.
+qemu-aarch64 11.1.3 differs there and in ignoring a tagged
+`MADV_DONTNEED`, so the kernel sources were the reference for both.
+
+The persistent cache's fingerprint holds `data_tbi()` and is computed once per
+instance, so an instance kept across a change (no fresh JIT available) could
+have reloaded records of the other setting; `disk_cache_ready` now stops using
+it. Found by reading the code, not reproduced.
+
+Checked: a 62-call tagged-pointer sweep built static with glibc and with NDK
+r30 Bionic (all pass on both engines); NDK CoreMark `-O2` and `-O3` validate
+(about 15,200 and 15,600 iterations/s, one run each, nothing to compare with);
+`make verify`; `test_android_bionic.sh`; 98 of 100 selected JIT tests and 29 of
+29 selected interpreter tests. The two JIT failures were
+`test_fork_lock_contention` (known) and `jit_mt_publication`, killed at its
+limit while rebuilding the headless library. Looping that test's binary gave
+no hang, and 2 failures in about 2,400 runs: with multithreading on, the
+second warmed signal return stopped at the trampoline instead of chaining, and
+the next dispatch finished with the expected state. Not run: games, Android
+apps, graphics or Binder paths with tagged pointers, a real arm64 kernel.
+
 ## Shuffles, element inserts and single vector accesses stay native (2026-12-03, finished 2026-12-04)
 
 Two causes found in game-style kernels. ZIP/UZP/TRN and INS (element) were

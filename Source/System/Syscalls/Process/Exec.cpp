@@ -486,8 +486,13 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
         mem_.map_range(0, 4096);
     }
     // The new image gets its own JIT (see restart_jit_for_exec); Android's exec branch keeps the
-    // interpreter, as before.
-    if (!emu.android_runtime_) emu.restart_jit_for_exec();
+    // interpreter, as before. A Linux image also starts without the tagged-address ABI or data TBI
+    // (flush_tagged_addr_state); this comes after the last read through the old image's pointers.
+    cpu.tagged_addr_abi = false;
+    if (!emu.android_runtime_) {
+        mem_.set_data_top_byte_ignore(false);
+        emu.restart_jit_for_exec();
+    }
     emu.fork_child_exec_done_.store(true, std::memory_order_release);
     // Return 0 to indicate execve succeeded (the syscall doesn't
     // actually return on success — we just set PC to the entry

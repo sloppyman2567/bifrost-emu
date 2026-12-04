@@ -1499,6 +1499,7 @@ private:
     struct BlockProfileCounts { uint64_t v[8]; };
     PersistentCache* disk_cache_ = nullptr;
     bool disk_cache_checked_ = false;
+    bool disk_cache_tbi_ = false;  // data_tbi() in the opened cache's fingerprint
     struct { uint64_t file_key = 0, file_offset = 0; } record_origin_;
     size_t record_flagdep_mark_ = 0, record_call_end_ = 0;
     bool record_unrecordable_ = false;
@@ -1555,11 +1556,12 @@ private:
     // the window base here) it is one `and reg, [WIN_REG + JIT_UNTAG_MASK_OFF]`;
     // without it, `shl reg, 8; shr reg, 8`, which needs no register.
     bool data_tbi() const { return guest_memory_ && guest_memory_->data_top_byte_ignore(); }
-    // Plain scalar loads and stores without the gate compare (compile_guarded_mem): a Linux guest (no Android pointer tags) in the
-    // shared JIT, before any userfaultfd exists. Guest pages fault through host protection as always, and an address past the window
-    // reaches the host's memory beyond it: a wild pointer faults only if nothing is mapped there (redirect_memory_fault takes any
-    // SIGSEGV at a registered site). An address within Memory::WINDOW_GUARD_GAP below 2^64 wraps into the PROT_NONE gap below the
-    // base and always faults. Emulator::require_jit_guards replaces the JIT when the guest opens a userfaultfd.
+    // Plain scalar loads and stores without the gate compare (compile_guarded_mem): a guest without data TBI (a Linux program
+    // that has not enabled the tagged-address ABI) in the shared JIT, before any userfaultfd exists. Guest pages fault through
+    // host protection as always, and an address past the window reaches the host's memory beyond it: a wild pointer faults only
+    // if nothing is mapped there (redirect_memory_fault takes any SIGSEGV at a registered site). An address within
+    // Memory::WINDOW_GUARD_GAP below 2^64 wraps into the PROT_NONE gap below the base and always faults.
+    // Emulator::require_jit_guards replaces the JIT when the guest opens a userfaultfd.
     bool access_unguarded() const;  // CodeGen/Integer/Memory.cpp
     std::atomic<uint64_t> unguarded_accesses{0};  // accesses compiled without the gate compare (-v), on the core
     void emit_untag_data_address(int reg, bool window_valid = false);

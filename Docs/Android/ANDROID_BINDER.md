@@ -248,9 +248,11 @@ GLOBAL/PRIVATE_EXPEDITED/SYNC_CORE commands, records guest registration state,
 and reports a filtered support mask. RSEQ barriers and CPU-targeted requests
 are not advertised. A local atomic fence is insufficient for this operation.
 
-`PR_SET/GET_TAGGED_ADDR_CTRL` remain unsupported (`EINVAL`). Existing Android
-CPU data-TBI support does not establish the full per-thread tagged-syscall ABI
-or MTE semantics, so these options do not claim success.
+`PR_SET/GET_TAGGED_ADDR_CTRL` remain unsupported (`EINVAL`) under
+`--android-runtime`. Existing Android CPU data-TBI support does not establish the
+full tagged-syscall ABI or MTE semantics, and success would make Bionic tag every
+heap pointer. Linux programs get the two options
+([Pointer tags and page sizes](ANDROID_RUNTIME_REFERENCE.md#pointer-tags-and-page-sizes)).
 
 ## Verification
 

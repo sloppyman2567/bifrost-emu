@@ -101,10 +101,13 @@ public:
     uint64_t pie_base() const { return pie_base_; }
     uint64_t stack_top() const { return stack_top_; }
     static bool aslr_disabled();
-    // Android/Bionic uses top-byte tags for internal allocator pointers even
-    // without MTE (a Scudo chunk header sits at `pointer | 2 << 56`), and a
-    // Linux guest can ask for the same ABI with prctl(PR_SET_TAGGED_ADDR_CTRL).
-    // Read at translation time (data_tbi()), so a change retires JIT code.
+    // Top-byte-ignore on data accesses. Android/Bionic uses tags for internal
+    // allocator pointers even without MTE (a Scudo chunk header sits at
+    // `pointer | 2 << 56`), so its profile has it from the start. A Linux
+    // program gets it when it first enables the tagged-address ABI
+    // (prctl(PR_SET_TAGGED_ADDR_CTRL)) and loses it at execve. The JIT reads it
+    // while translating (data_tbi()), so a change while code runs goes through
+    // Emulator::set_data_top_byte_ignore.
     void set_data_top_byte_ignore(bool enabled) {
         data_top_byte_ignore_.store(enabled, std::memory_order_relaxed);
     }
@@ -121,6 +124,11 @@ public:
     static constexpr uint64_t DATA_ADDRESS_MASK = 0x00FFFFFFFFFFFFFFULL;
     uint64_t data_address(uint64_t addr) const {
         return data_top_byte_ignore_ ? addr & DATA_ADDRESS_MASK : addr;
+    }
+    // arm64's untagged_addr(), for the address of a memory-management syscall:
+    // the top byte of a user address (bit 55 clear) is a tag.
+    static constexpr uint64_t untagged_address(uint64_t addr) {
+        return (addr >> 55) & 1 ? addr : addr & DATA_ADDRESS_MASK;
     }
     // ── Mapping ───────────────────────────────────────────────────────
     // Map [addr, addr+size) read/write (ELF segments, brk, stacks).

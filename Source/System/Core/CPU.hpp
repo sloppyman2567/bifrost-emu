@@ -104,6 +104,9 @@ public:
     // instead of 1. This lets the child detect it's a forked process
     // (getpid() != parent_pid) and reset signal handlers accordingly.
     bool no_new_privs = false;
+    // PR_SET_TAGGED_ADDR_CTRL: per thread, inherited by new threads and cleared by execve, as on Linux.
+    // Data accesses ignore the top byte through Memory, whatever this says.
+    bool tagged_addr_abi = false;
     uint64_t timer_slack_ns = 50000;
     uint64_t timer_slack_default_ns = 50000;
     int tid = 1;
@@ -477,6 +480,7 @@ public:
         tpidrro_el0 = src.tpidrro_el0;
         tid = src.tid;
         no_new_privs = src.no_new_privs;
+        tagged_addr_abi = src.tagged_addr_abi;
         timer_slack_ns = src.timer_slack_ns;
         timer_slack_default_ns = src.timer_slack_ns;
         is_fork_process = src.is_fork_process;

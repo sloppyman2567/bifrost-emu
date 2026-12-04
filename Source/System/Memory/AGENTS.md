@@ -54,7 +54,10 @@ State shared between them goes in `MemoryInternal.hpp`.
   `/proc/self/pagemap`; keep it in step with what `mappings_snapshot` calls file-backed, and never build a snapshot per entry.
 - `shared_futex_word` answers whether a 32-bit word lies in a writable MAP_SHARED
   file mapping and gives its host address; the futex syscall depends on it.
+  It strips a data tag first, as the kernel keys a shared futex by its page.
   Anonymous MAP_SHARED mappings are not covered.
+- `data_address` strips a tag only under data TBI (accesses); `untagged_address`
+  always does, for the memory-management syscalls (see the syscall guide).
 - MADV_REMOVE punches writable shared file mappings; reject unsupported,
   private, read-only and unmapped ranges with the appropriate errno. Do not
   report successful discard while retaining stale data. Check wrapping lengths.
