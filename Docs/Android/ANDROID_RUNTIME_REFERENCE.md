@@ -1887,6 +1887,14 @@ from-space and the 1 GiB linear-alloc pool above it; since guest memory became
 one host reservation (2026-10-07) both sides use the same per-page state. The short framework probe
 never compacts; the Activity probe does.
 
+Threads still run during that pause: ART registers linear alloc before moving
+it for that reason. So the move shows the destination to no one until its pages
+have arrived, `UFFDIO_COPY` reads its source under the same lock that installs
+it, and a registered range Bifrost empties is registered with the host's
+userfaultfd too (`HostUserfault.cpp`), which faults a thread that had already
+passed its software check. Where the host offers no userfaultfd, only that last
+window stays open.
+
 ### Managed framework service modules (2026-10-09)
 
 The managed launcher separates the local Binder registration into

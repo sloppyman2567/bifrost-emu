@@ -458,6 +458,7 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
         std::unique_lock<std::shared_mutex> copy_lock(mu_);
         // Read-only and PROT_NONE sources move without weakening their
         // guest permissions: host access is opened only for the copy.
+        disarm_host_userfault_locked(old_addr, old_addr + copy_size);  // it reads missing pages too
         (void)set_direct_prot(old_addr, old_addr + copy_size, PROT_READ | PROT_WRITE);
         std::memcpy(direct_window_ + new_addr, direct_window_ + old_addr, copy_size);
         // Every old page keeps its protection; new tail pages inherit the

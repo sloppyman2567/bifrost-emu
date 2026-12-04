@@ -117,6 +117,9 @@ have.
 - Static programs built with the Android NDK now run; NDK r30's CoreMark builds work. Bionic's allocator uses tagged
   addresses (extra bits in the top byte), and a Linux program can now turn them on, including for `mprotect`, `munmap`,
   `mremap`, `msync` and `madvise`. Android apps behave as before.
+- Android apps could crash while the garbage collector moved memory, because a running thread read an empty page.
+  Bifrost now hands that job to your kernel's own fault handling. Zenless Zone Zero crashed this way once, though
+  that isn't proven to be the same bug.
 - Programs can resize pipes (`F_SETPIPE_SZ`). Zenless Zone Zero's own crash reporter needs it, and without it left a
   nearly empty report.
 

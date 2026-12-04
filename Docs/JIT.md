@@ -164,7 +164,7 @@ Pairs check everything first.
 A Linux program skips the check altogether until it turns tagged addresses on or opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
 reaches whatever the host has mapped there, and faults only if nothing is. An address up to 1 GiB below zero (a small negative offset from a null pointer)
 wraps to just below guest memory, where a 1 GiB empty gap makes it fault; the JIT's own header page sits below that gap. Opening a userfaultfd replaces the
-JIT with one that checks again, because a page registered as missing reads zero on the host. Android always checks. Tests: `jit_wild_pointer`,
+JIT with one that checks again, because a page registered as missing can read zero on the host. Android always checks. Tests: `jit_wild_pointer`,
 `jit_window_bounds`, `test_userfaultfd`.
 
 ### Registered native memory faults
@@ -178,7 +178,8 @@ Test: `jit_host_fault`.
 ### Software page checks
 
 One byte in front of guest memory switches all accesses to a slower check. It's only set while a page is registered with userfaultfd and missing, because the host's protection can't
-show that. Tests: `test_userfaultfd`, `test_mem_guard`, `jit_guard_stubs`.
+show that. A thread can pass the check just before another thread empties the page, so a registered range that Bifrost empties is also registered with the host kernel
+(`HostUserfault.cpp`): the late access faults and becomes the guest's SIGBUS. Tests: `memory_dontunmap`, `test_userfaultfd`, `test_mem_guard`, `jit_guard_stubs`.
 
 ### Atomics and exclusives
 

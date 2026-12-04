@@ -105,8 +105,6 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 
 ### Android
 
-- While Android's garbage collector moves memory, a thread that is running at that moment can read an empty page instead of
-  waiting for it. A stress test reproduces it. Zenless Zone Zero crashed the same way once, but that link isn't proven.
 - An Android app can hang while it quits: after `System.exit`, its process and window stay until it is killed. The app's own exit
   code is what waits (an Android app's `exit_group` ends the process at once), and what it waits for isn't known yet.
 

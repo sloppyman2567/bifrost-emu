@@ -119,6 +119,11 @@ static void native_fault_handler(int signo, siginfo_t* info, void* context) {
         errno = saved_errno;
         return;
     }
+    // Emulator or library code that checked a page and then lost it to a userfaultfd move or discard.
+    if (signo == SIGBUS && info && info->si_code == BUS_ADRERR && Memory::resolve_host_userfault(info->si_addr)) {
+        errno = saved_errno;
+        return;
+    }
     // Respect an embedder's prior handler for faults outside registered guest
     // accesses. Default faults still terminate with the original host signal.
     const auto& previous = signo == SIGBUS ? previous_bus : previous_segv;
@@ -169,6 +174,7 @@ void FrostJIT::init_fault_recovery() {
             return;
         }
         handlers_installed = true;
+        Memory::enable_host_userfault();
     });
     if (!handlers_installed) { ::munmap(p, bytes); return; }
     fault_sites_ = static_cast<std::atomic<uint64_t>*>(p);

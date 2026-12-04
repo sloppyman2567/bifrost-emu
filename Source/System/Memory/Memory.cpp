@@ -8,7 +8,8 @@
 // Guest storage is dense and keeps the host's transparent-huge-page setting; the
 // sparse per-page flag mirror opts out (HostPagePolicy.hpp).
 // Allocation.cpp places and frees mappings; Discard.cpp implements madvise,
-// userfaultfd and MREMAP_DONTUNMAP.
+// userfaultfd and MREMAP_DONTUNMAP; HostUserfault.cpp the host userfaultfd
+// behind it.
 #include "System/Memory/Memory.hpp"
 #include "System/Memory/MemoryInternal.hpp"
 #include "System/Core/DebugFlags.hpp"
@@ -223,6 +224,7 @@ uint64_t Memory::random_offset(uint64_t range) {
     return (entropy % npages) * PAGE_SIZE;
 }
 Memory::~Memory() {
+    release_host_userfault();
     if (direct_window_) ::munmap(direct_window_ - PAGE_SIZE - WINDOW_GUARD_GAP, PAGE_SIZE + WINDOW_GUARD_GAP + window_size_);
     if (direct_page_flags_) ::munmap(direct_page_flags_, window_size_ / PAGE_SIZE);
 }
@@ -324,8 +326,11 @@ void Memory::set_software_checks(bool on) {
 }
 void Memory::set_page_flags_locked(uint64_t page, uint8_t flags) {
     auto& slot = direct_page_flags_[page];
-    const bool was = software_check_page(slot.load(std::memory_order_relaxed));
+    const uint8_t old = slot.load(std::memory_order_relaxed);
+    const bool was = software_check_page(old);
     const bool now = software_check_page(flags);
+    uffd_registered_pages_ += (flags & GUEST_PAGE_UFFD_REGISTERED) != 0;
+    uffd_registered_pages_ -= (old & GUEST_PAGE_UFFD_REGISTERED) != 0;
     // Raised before the page needs it; generated code reads it right before
     // each access, as it reads the page flags themselves on the checked path.
     if (now && !was && software_check_pages_.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -341,6 +346,7 @@ void Memory::set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
                                 bool combine, bool keep_uffd) {
     if (lo >= hi) return;
     mappings_changed_locked();
+    if (!keep_uffd) disarm_host_userfault_locked(lo, hi);
     auto flags_for = [&](uint8_t old, uint8_t page_prot) {
         const uint8_t uffd = keep_uffd ? (old & GUEST_PAGE_UFFD_BITS) : 0;
         page_prot = effective_page_prot(page_prot);
@@ -423,6 +429,7 @@ void Memory::set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
 void Memory::clear_mapping_locked(uint64_t lo, uint64_t hi) {
     hi = std::min(hi, window_size_);
     if (lo >= hi) return;
+    disarm_host_userfault_locked(lo, hi);
     const bool track = uffd_tracking_.load(std::memory_order_acquire);
     auto it = vmas_.upper_bound(lo);
     if (it != vmas_.begin()) --it;
@@ -450,6 +457,7 @@ void Memory::clear_mapping_locked(uint64_t lo, uint64_t hi) {
 void Memory::zero_range_locked(uint64_t lo, uint64_t hi, bool noreserve) {
     hi = std::min(hi, window_size_);
     if (lo >= hi) return;
+    disarm_host_userfault_locked(lo, hi);  // the memset below must not fault
     // Low-region pages are zeroed eagerly: guests that fully rewrite large
     // buffers every frame would otherwise take a fault per page (a measured
     // 20x slower reuse). Above it, and for virtual reservations that can
@@ -482,15 +490,19 @@ void Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
         const uint64_t at = std::max(addr, p * PAGE_SIZE);
         uint8_t flags = direct_page_flags_[p].load(std::memory_order_acquire);
         if (!(flags & PAGE_MAPPED)) {
-            // No access on this page: unmapped, or mapped PROT_NONE.
+            // No access on this page: unmapped, mapped PROT_NONE, or the destination of a move that is still
+            // running (mremap_dontunmap publishes it before it releases mu_).
             uint8_t prot = 0;
             bool mapped;
             {
                 std::shared_lock<std::shared_mutex> g(mu_);
+                flags = direct_page_flags_[p].load(std::memory_order_acquire);
                 mapped = mapping_prot_at_locked(at, prot);
             }
-            if (mapped && access == 0) continue;
-            throw UnmappedMemory(at, write, mapped);
+            if (!(flags & PAGE_MAPPED)) {
+                if (mapped && access == 0) continue;
+                throw UnmappedMemory(at, write, mapped);
+            }
         }
         if (access && (flags & access) != access)
             throw UnmappedMemory(at, write, true);
@@ -780,6 +792,7 @@ int Memory::map_file(uint64_t addr, uint64_t size, int fd,
     int host_prot = 0;
     if (prot & (GUEST_PROT_READ | GUEST_PROT_EXEC)) host_prot |= PROT_READ;
     if (prot & GUEST_PROT_WRITE) host_prot |= PROT_WRITE;
+    disarm_host_userfault_locked(addr, addr + length);
     void* alias = ::mmap(direct_window_ + addr, length, host_prot,
                          (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED,
                          fd, static_cast<off_t>(offset));
@@ -810,6 +823,7 @@ void Memory::restore_anonymous(uint64_t addr, uint64_t size) {
         __builtin_add_overflow(end, PAGE_MASK, &end)) return;
     end = std::min<uint64_t>(end & ~PAGE_MASK, window_size_);
     std::unique_lock<std::shared_mutex> g(mu_);
+    disarm_host_userfault_locked(addr, end);
     void* mapped = ::mmap(direct_window_ + addr, end - addr, PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
     if (mapped == MAP_FAILED) throw std::bad_alloc();

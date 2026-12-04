@@ -263,7 +263,7 @@ public:
     }
     // Set while some page's host protection admits a native access the guest
     // must not make (software_check_page): a userfaultfd registered missing
-    // page, whose host page reads zero. The JIT then checks page flags on
+    // page, whose host page may read zero. The JIT then checks page flags on
     // every access. ART calls
     // userfaultfd when libart loads but has registered missing pages only
     // while a compaction runs, so the flag is normally clear. Sticky instead
@@ -316,10 +316,11 @@ public:
     // A forked child inherits no registration (no UFFD_FEATURE_EVENT_FORK);
     // its missing pages become ordinary zero pages.
     void uffd_drop_registrations();
-    // UFFDIO_COPY (src != nullptr) / UFFDIO_ZEROPAGE (src == nullptr) of
-    // whole pages. Returns bytes filled, or -ENOENT when [dst, dst+len) is
-    // not one registered range, or -EEXIST at the first present page.
-    int64_t uffd_fill(uint64_t dst, const uint8_t* src, uint64_t len);
+    // UFFDIO_COPY (copy, from guest address src) / UFFDIO_ZEROPAGE of whole
+    // pages. Returns bytes filled, or -ENOENT when [dst, dst+len) is not one
+    // registered range, -EFAULT for an unreadable source page, or -EEXIST at
+    // the first present page.
+    int64_t uffd_fill(uint64_t dst, uint64_t src, uint64_t len, bool copy);
     // MREMAP_DONTUNMAP: move [old_addr, +len) to fixed_addr (or a new
     // range when 0). The old range stays mapped with its permissions and
     // registration, but empty. Returns the new address or -errno.
@@ -327,6 +328,14 @@ public:
     // Off: mremap_dontunmap copies every run, as on a host whose kernel
     // refuses the page-table move (before Linux 5.7). For tests.
     void set_host_page_moves(bool on) { host_page_moves_.store(on, std::memory_order_relaxed); }
+    // ── Host userfaultfd (HostUserfault.cpp) ──────────────────────────
+    // Once the caller's host SIGBUS handler passes the faults it does not
+    // claim to resolve_host_userfault, a guest-registered range that Bifrost
+    // empties is registered with the host kernel too.
+    static void enable_host_userfault();
+    // True: run the faulting host access again. Async-signal-safe.
+    static bool resolve_host_userfault(const void* address);
+    bool host_userfault_armed(uint64_t addr) const;
     // Isolated callback-stack allocation: usable_size bytes with a
     // PROT_NONE guard page on BOTH sides, placed like a normal mmap_alloc
     // block. Host-thread guest callbacks (audio pump, GLFW / SDL / Android
@@ -563,6 +572,25 @@ private:
     std::map<uint64_t, uint64_t> free_ranges_;
     std::atomic<bool> uffd_tracking_{false};
     std::atomic<bool> host_page_moves_{true};  // set_host_page_moves
+    // Host userfaultfd (HostUserfault.cpp). host_armed_ (start → end, the ranges
+    // registered with the host) and the _locked functions need mu_.
+    static constexpr int kHostUffdUntried = -2;
+    std::atomic<int> host_uffd_{kHostUffdUntried};  // -1: the host offers none
+    std::map<uint64_t, uint64_t> host_armed_;
+    bool open_host_userfault_locked();
+    void arm_host_userfault_locked(uint64_t lo, uint64_t hi);
+    void disarm_host_userfault_locked(uint64_t lo, uint64_t hi);
+    bool host_armed_locked(uint64_t addr) const;
+    // One page of a fill: 1 installed, 0 write it as usual, negative errno.
+    int host_userfault_fill_locked(uint64_t at, const uint8_t* src);
+    void close_host_userfault_locked();
+    void release_host_userfault();  // the destructor's
+    // Pages carrying GUEST_PAGE_UFFD_REGISTERED; under mu_.
+    uint64_t uffd_registered_pages_ = 0;
+    // Marks the registered pages of [lo, hi) missing and arms them, ahead of a discard.
+    void claim_registered_locked(uint64_t lo, uint64_t hi);
+    // Whether the page at addr (any alignment) can be read as a fill's source.
+    bool fill_source_locked(uint64_t addr);
     std::atomic<bool>* jit_software_checks_ = nullptr;  // in the header page
     // The access a page with VMA permissions `prot` grants, as Linux arm64's
     // protection_map (arch/arm64/mm/mmap.c) sets its PTE: VM_WRITE and VM_EXEC
@@ -574,7 +602,8 @@ private:
             ? static_cast<uint8_t>(prot | GUEST_PROT_READ) : prot;
     }
     // A page native JIT code must not access through host protection alone:
-    // userfaultfd registered and missing (its host page reads zero). Every other
+    // userfaultfd registered and missing (its host page may read zero; a range
+    // Bifrost emptied is also registered with the host, HostUserfault.cpp). Every other
     // mapped page's host protection grants exactly its guest access.
     static constexpr bool software_check_page(uint8_t flags) {
         return (flags & PAGE_MAPPED) &&
