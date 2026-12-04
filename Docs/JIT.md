@@ -157,7 +157,7 @@ instructions to fold together, and the code generator checks the same conditions
 
 ### Guards
 
-A normal load or store checks the address against the end of guest memory and then accesses it directly. Guest page protection is the host's own, so a forbidden access faults and is
+A normal load or store, a single Q register or a single element of a vector (`ld1 {v0.s}[1]`) included, checks the address against the end of guest memory and then accesses it directly. Guest page protection is the host's own, so a forbidden access faults and is
 handled. Android's pointer tags are removed from a copy of the address. A second access to an address that was just checked skips the check (`scan_covered_guards`).
 Pairs check everything first.
 

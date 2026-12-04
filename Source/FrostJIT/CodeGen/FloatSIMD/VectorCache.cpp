@@ -136,6 +136,10 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             read(inst.src1); read(inst.src2); write(inst.dest); return true;
         case IROp::SIMD_FP_UNARY:
             read(inst.src1); write(inst.dest); return true;
+        case IROp::SIMD_PERMUTE:  // ZIP/UZP/TRN: both sources, whole destination
+            read(inst.src1); read(inst.src2); write(inst.dest); return true;
+        case IROp::SIMD_INS:      // one element of Vn into Vd, the rest of Vd kept
+            read(inst.src1); read(inst.dest); write(inst.dest); return true;
         case IROp::SIMD_XTN: {
             const auto p = inst.xtn_params();
             // The interpreter forms stay boundaries: they run with the cache off.

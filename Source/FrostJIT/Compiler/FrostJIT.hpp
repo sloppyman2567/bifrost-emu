@@ -886,7 +886,7 @@ private:
     size_t memory_fault_stub_ = 0; // current IR op, zero when software-only
     bool struct_guard_emitted_ = false; // SIMD_STRUCT_MEM's guard was emitted ahead of the cache switch-off
     bool compile_guarded_mem(const IRInst& inst);
-    bool compile_guarded_vec16(const IRInst& inst);
+    bool compile_guarded_vector(const IRInst& inst);  // single LD16/ST16 and single-lane LD1/ST1
     void emit_memory_fault_exit(const IRInst& inst, bool recoverable);
     // Lean guarded accesses keep only the bounds and sticky software-check
     // tests inline. The software page checks and the recoverable fault exit
@@ -2178,6 +2178,9 @@ private:
     bool compile_simd_lane_(const IRInst& inst);       // SIMD_STRUCT_LANE: single-lane LD1/ST1
     bool compile_simd_shifts_(const IRInst& inst);
     bool compile_simd_elements_(const IRInst& inst);
+    // ZIP/UZP/TRN between pinned XMMs (vector cache); xd may alias xa or xb.
+    void emit_permute_cached(uint8_t opc6, int esize, bool q, int xd, int xa, int xb,
+                             const uint8_t maskA[16], const uint8_t maskB[16]);
     bool compile_simd_widening_(const IRInst& inst);
     // Inline SSE/AVX2 bodies for SIMD_NATIVE_EXTRA kinds (CodeGen/Native/
     // NativeSIMDInline.cpp). The predicate is exact: the emitter succeeds

@@ -1388,7 +1388,8 @@ if [ "$RUN_UNIT" = "1" ]; then
     OLD_RUN_ENV=("${RUN_ENV[@]}")
     RUN_ENV=("BIFROST_JIT_SOFTWARE_GUARD=1" "${RUN_ENV[@]}")
     run_category "Unit tests (software guards)" \
-        "jit_pin_inplace_software_guard|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS|JIT"
+        "jit_pin_inplace_software_guard|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS|JIT" \
+        "jit_neon_struct_software_guard|Tests/Unit/jit_neon_struct.elf||15|jit_neon_struct: ALL PASS|JIT"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
 [ "$RUN_INTEGRATION" = "1" ] && run_category "Integration tests" "${INTEGRATION_TESTS[@]}"

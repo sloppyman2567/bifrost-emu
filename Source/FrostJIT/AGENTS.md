@@ -250,8 +250,14 @@ A new history section can make an older "not measured" or "next section" line wr
   allocation happens before the condition's jcc so both paths end with one register state; the false path loads the
   immediate through `mov eax; add al, 0x7f; sahf`, saving RAX when it is mapped. Its `#imm` fold and the `fold_ahead_kind_`
   CCMP entry must agree (constant src2 read only by the CCMP, 64-bit needs an imm32 fit). AL and NV always compare.
-- A single LD16/ST16 in Lean is `compile_guarded_vec16`. Its 16-byte page checks stay in its own
-  tail: the shared cold stubs exist for widths up to 8 (`flush_deferred_guards` checks `g.width`).
+- A single LD16/ST16 and a single-lane LD1/ST1 of one register in Lean are `compile_guarded_vector`: the scalar
+  guard, then one `movupd`, `pinsr*` or `pextr*` on the live XMM, and unguarded like a scalar access where
+  `access_unguarded` allows it. A 16-byte access keeps its page checks in its own tail: the shared cold stubs exist
+  for widths up to 8 (`flush_deferred_guards` checks `g.width`). Pairs, register lists and lane forms of several
+  registers keep `emit_memory_guard`. `jit_neon_struct` faults each of these at a page edge, with software guards too.
+- `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert
+  reads Vd). Their cache-off paths read and write `cpu.v`, and a cached operand without an XMM would fall to
+  `emit_call_interp`, which the allocator does not expect: the admission scan guarantees the XMMs.
 - Block growth past the cap is only for loops (`selfloop_extent`, at most twice the cap); its look-ahead
   reads mapped executable pages directly and must stay a hint that adds no code-word dependency. A known block start inside
   the loop does not cut it when the words show the loop closing on this block's start (`selfloop_extent`, or

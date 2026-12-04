@@ -2,6 +2,44 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Shuffles, element inserts and single vector accesses stay native (2026-12-03, finished 2026-12-04)
+
+Two causes found in game-style kernels. ZIP/UZP/TRN and INS (element) were
+vector cache boundaries: the memory path built its `pshufb` masks from
+immediates every time, and an insert was a GPR read-modify-write of `cpu.v`.
+Single-lane LD1/ST1 went through the software guard (`emit_memory_guard`,
+about 22 host instructions a lane), and a single Q load or store never took
+the unguarded mode. Now both shuffles and inserts work between the pinned XMMs,
+and the lane forms share the guarded 16-byte emitter (`compile_guarded_vector`).
+
+Measured on 2026-12-03 per frame against HEAD `2a362770`: collide -55.7%
+cycles (-52.6% host instructions), skinning -45.5% (-50.4%), anim -12.6%
+(-17.2%). The first build put the 16-byte check's two scratch values in one
+register; `jit_guard_stubs` and `jit_window_bounds` caught it.
+
+That run also reported culling about 14% slower with an unchanged instruction
+count. On 2026-12-04 it did not reproduce. The hot block (58 guest, 2,928 host
+instructions) is byte for byte the same in both builds, apart from addresses.
+The two binaries saved that day gave 366.2M and 362.8M cycles over 2,000
+frames (medians of 7). Per frame, taken as the difference of 9,000 and 3,000
+frame runs, four builds with and without the change lay between 102.7k and
+106.9k cycles, and one binary varied by up to 4% between rounds. Padding every
+block to move placement spread medians by 2.4%. The method of that day took the
+difference of 300 and 900 frame runs, each carrying about 156M cycles of start-up
+whose swing (4.9M over 12 runs) is some 8% of the difference. The 117k-119k
+values themselves did not recur and are not explained.
+
+Finished on 2026-12-04: `jit_neon_struct` faults every single-lane size and
+`ldr q`/`str q` at a page edge, onto missing and read-only pages, with a dirty
+cached vector, and checks the replayed instruction. It passes on QEMU, the JIT,
+the JIT with software guards and the interpreter; a build with the lane index
+flipped fails 39 of its checks. `sequence_fuzz.py` with its pool biased to
+ZIP/UZP/TRN and INS ran 12,000 sequences of up to 24 instructions with no
+mismatch against QEMU. The Tracy build compiles and runs; its new zone names
+were not viewed, as no capture tool was at hand.
+
+Not measured: games, and these page edges under Android pointer tags.
+
 ## Common NEON forms out of the interpreter (2026-12-04)
 
 A sweep ran one representative of 8,334 data-processing and FP/SIMD instruction

@@ -53,6 +53,69 @@ static void build_permute_masks(uint8_t opc6, int esize, bool q,
         }
     }
 }
+// A ZIP/UZP/TRN between pinned XMMs (vector cache). A form whose result is one
+// x86 unpack or shufps gets that; UZP/TRN of bytes and halfwords take pshufb
+// with the memory path's masks, built in XMM1/XMM2 through RAX (XMM0-2 are the
+// cache's scratch). xd may be xa or xb: each instruction reads its sources
+// before it writes, and the two-step TRN goes through XMM0.
+void FrostJIT::emit_permute_cached(uint8_t opc6, int esize, bool q, int xd, int xa, int xb,
+                                   const uint8_t maskA[16], const uint8_t maskB[16]) {
+    const bool part = opc6 == 0x16 || opc6 == 0x1A || opc6 == 0x1E;  // the *2 forms
+    const bool zip = opc6 == 0x0E || opc6 == 0x1E;
+    const bool uzp = opc6 == 0x06 || opc6 == 0x16;
+    // vpunpck{l,h}{bw,wd,dq,qdq} dst, xa, xb: xa's elements in the even slots.
+    auto unpack = [&](bool high, int size) {
+        static constexpr uint8_t lo[4] = {0x60, 0x61, 0x62, 0x6C}, hi[4] = {0x68, 0x69, 0x6A, 0x6D};
+        const int k = size == 1 ? 0 : size == 2 ? 1 : size == 4 ? 2 : 3;
+        emit_vex3(1, false, xa, 1, xd, xb, true, high ? hi[k] : lo[k]);
+    };
+    // A 64-bit result taken from an unpack of the low halves: bytes 0-7 (zeroing the rest) or 8-15.
+    auto low_or_high_half = [&]() {
+        if (!part) { emit_vec_zero_upper(xd); return; }
+        emit_vex3(1, false, xd, 1, 3, xd, true, 0x73);  // vpsrldq xd, xd, 8
+        emit_byte(8);
+    };
+    if ((q ? 16 : 8) / esize == 2) {
+        // Two elements: ZIP1 = UZP1 = TRN1 = {a0, b0}, the *2 forms {a1, b1}.
+        if (q) { unpack(part, 8); return; }
+        unpack(false, 4);  // {a0, b0, a1, b1}
+        low_or_high_half();
+        return;
+    }
+    if (zip) {
+        unpack(q && part, esize);  // Q=0: ZIP1 in bytes 0-7 of the low unpack, ZIP2 in bytes 8-15
+        if (!q) low_or_high_half();
+        return;
+    }
+    if (esize == 4) {  // Q=1 here: the 64-bit .2s forms are the two-element case
+        // vshufps 0x88 = {a0, a2, b0, b2} (UZP1), 0xDD = {a1, a3, b1, b3} (UZP2);
+        // TRN reorders that to {a0, b0, a2, b2} / {a1, b1, a3, b3} with vpshufd 0xD8.
+        emit_vex3(1, false, xa, 0, uzp ? xd : 0, xb, true, 0xC6);
+        emit_byte(part ? 0xDD : 0x88);
+        if (!uzp) {
+            emit_vex3(1, false, 0, 1, xd, 0, true, 0x70);  // vpshufd xd, xmm0, 0xD8
+            emit_byte(0xD8);
+        }
+        return;
+    }
+    // UZP/TRN of bytes and halfwords. Bytes past a 64-bit result are 0x80 in both masks, so they come out zero.
+    flush_invalidate_host_regs(1u << RAX);
+    auto mask_into = [&](int xmm, const uint8_t m[16]) {
+        uint64_t lo, hi;
+        std::memcpy(&lo, m, 8);
+        std::memcpy(&hi, m + 8, 8);
+        emit_mov_imm64(RAX, lo);
+        emit_vex3(1, true, 0, 1, xmm, RAX, true, 0x6E);    // vmovq xmm, rax
+        emit_mov_imm64(RAX, hi);
+        emit_vex3(3, true, xmm, 1, xmm, RAX, true, 0x22);  // vpinsrq xmm, xmm, rax, 1
+        emit_byte(1);
+    };
+    mask_into(1, maskA);
+    mask_into(2, maskB);
+    emit_vex3(2, false, xa, 1, 1, 1, true, 0x00);  // vpshufb xmm1, xa, xmm1
+    emit_vex3(2, false, xb, 1, 2, 2, true, 0x00);  // vpshufb xmm2, xb, xmm2
+    emit_vex3(1, false, 1, 1, xd, 2, true, 0xEB);  // vpor xd, xmm1, xmm2
+}
 bool FrostJIT::simd_xtn_inline(unsigned subop, unsigned esize) const {
     if (subop == 0) return true;  // XTN: every source size
     if (esize != 2 && esize != 4) return false;
@@ -496,14 +559,50 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
             store_vec(0, static_cast<int>(inst.dest), q);
             return true;
         }
-        // ── SIMD INS (element, vector → element) — native GPR RMW ───
+        // ── SIMD INS (element, vector → element) ───────────────────
         // Copies the element at sidx (aux) of src1 into the element at
-        // didx (imm / esize) of dest. GPR-mediated read-modify-write on
-        // cpu.v_lo/v_hi (never vec-cache pinned). flags_op = Q.
+        // didx (imm / esize) of dest; every other bit of dest is kept.
+        // flags_op = Q. A cached op (vec_inst_operands): with the vector
+        // cache on, one insert between the pinned XMMs; without it, a GPR
+        // read-modify-write on cpu.v_lo/v_hi.
         case IROp::SIMD_INS: {
-            if (vec_cache_active_) { emit_call_interp(inst.arm_pc, false); return true; }
             const SimdInsParams ip = inst.ins_params();
             const int esize = static_cast<int>(ip.esize);
+            if (vec_cache_active_) {
+                const int xd = vec_xmm(inst.dest), xs = vec_xmm(inst.src1);
+                if (xd < 0 || xs < 0 || fp_cache_active_ ||
+                    (esize != 1 && esize != 2 && esize != 4 && esize != 8)) {
+                    emit_call_interp(inst.arm_pc, false);
+                    return true;
+                }
+                const int didx = static_cast<int>(ip.dst_off) / esize;
+                const int sidx = static_cast<int>(ip.sidx);
+                if (esize == 8) {
+                    // vshufpd: lane 0 from the first source, lane 1 from the second.
+                    if (didx == 0) emit_vex3(1, false, xs, 1, xd, xd, true, 0xC6);  // xd = {xs[sidx], xd[1]}
+                    else emit_vex3(1, false, xd, 1, xd, xs, true, 0xC6);            // xd = {xd[0], xs[sidx]}
+                    emit_byte(static_cast<uint8_t>(didx == 0 ? (sidx & 1) | 2 : (sidx & 1) << 1));
+                } else if (esize == 4) {
+                    emit_vex3(3, false, xd, 1, xd, xs, true, 0x21);  // vinsertps xd, xd, xs
+                    emit_byte(static_cast<uint8_t>((sidx & 3) << 6 | (didx & 3) << 4));
+                } else {
+                    // Bytes and halfwords pass through EAX: vpextr then vpinsr.
+                    flush_invalidate_host_regs(1u << RAX);
+                    if (esize == 2) {
+                        emit_vex3(1, false, 0, 1, RAX, xs, true, 0xC5);  // vpextrw eax, xs
+                        emit_byte(static_cast<uint8_t>(sidx & 7));
+                        emit_vex3(1, false, xd, 1, xd, RAX, true, 0xC4);  // vpinsrw xd, xd, eax
+                        emit_byte(static_cast<uint8_t>(didx & 7));
+                    } else {
+                        emit_vex3(3, false, 0, 1, xs, RAX, true, 0x14);  // vpextrb eax, xs
+                        emit_byte(static_cast<uint8_t>(sidx & 15));
+                        emit_vex3(3, false, xd, 1, xd, RAX, true, 0x20);  // vpinsrb xd, xd, eax
+                        emit_byte(static_cast<uint8_t>(didx & 15));
+                    }
+                }
+                vec_cache_mark_dirty(static_cast<int>(inst.dest));
+                return true;
+            }
             const int src_byte = static_cast<int>(ip.sidx) * esize;
             const int32_t soff = vlo_off(static_cast<int>(inst.src1)) + src_byte;
             const int dst_byte = static_cast<int>(ip.dst_off);
@@ -532,25 +631,37 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
             emit_store(CPU_REG, doff, RAX);
             return true;
         }
-        // ── SIMD PERMUTE (ZIP1/ZIP2/UZP1/UZP2/TRN1/TRN2) — SSSE3 ─────
+        // ── SIMD PERMUTE (ZIP1/ZIP2/UZP1/UZP2/TRN1/TRN2) ──────────────
         // Element-wise permute of two source vectors. imm = opc6
         // (0x06 UZP1, 0x0A TRN1, 0x0E ZIP1, 0x16 UZP2, 0x1A TRN2, 0x1E
-        // ZIP2). Memory path: reads cpu.v_lo/v_hi directly (never
-        // vec-cache pinned), so all XMM regs are free scratch. Requires
-        // SSSE3 (pshufb): the two 16-byte control masks select bytes from
-        // each source (0x80 elsewhere -> 0) and the masked halves POR
-        // together. XMM0=A, XMM1=B, XMM2/3=maskA/maskB.
+        // ZIP2). A cached op (vec_inst_operands): with the vector cache on
+        // it works between the pinned XMMs (unpack/shufps forms, else
+        // pshufb with masks built in XMM1/XMM2). Without it, the memory
+        // path reads cpu.v_lo/v_hi, so all XMM regs are free scratch;
+        // it needs SSSE3 (pshufb): the two 16-byte control masks select
+        // bytes from each source (0x80 elsewhere -> 0) and the masked
+        // halves POR together. XMM0=A, XMM1=B, XMM2/3=maskA/maskB.
         case IROp::SIMD_PERMUTE: {
-            if (vec_cache_active_ || !has_ssse3()) {
-                emit_call_interp(inst.arm_pc, false);
-                return true;
-            }
             const SimdBinopParams pp = inst.permute_params();
             const int esize = static_cast<int>(pp.esize);
             const bool q = pp.q;
             uint8_t maskA[16], maskB[16];
             build_permute_masks(static_cast<uint8_t>(pp.subop), esize, q,
                                 maskA, maskB);
+            if (vec_cache_active_) {
+                const int xd = vec_xmm(inst.dest), xa = vec_xmm(inst.src1), xb = vec_xmm(inst.src2);
+                if (xd < 0 || xa < 0 || xb < 0 || fp_cache_active_) {
+                    emit_call_interp(inst.arm_pc, false);
+                    return true;
+                }
+                emit_permute_cached(static_cast<uint8_t>(pp.subop), esize, q, xd, xa, xb, maskA, maskB);
+                vec_cache_mark_dirty(static_cast<int>(inst.dest));
+                return true;
+            }
+            if (!has_ssse3()) {
+                emit_call_interp(inst.arm_pc, false);
+                return true;
+            }
             clobber_flags();
             load_vec(0, static_cast<int>(inst.src1));   // X0 = A
             load_vec(1, static_cast<int>(inst.src2));   // X1 = B
