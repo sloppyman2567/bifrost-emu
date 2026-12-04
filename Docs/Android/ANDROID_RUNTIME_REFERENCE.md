@@ -3293,7 +3293,10 @@ The Android profile ignores the top byte on data accesses, preserves the
 pointer's register value, and keeps mapping/protection checks on the resolved
 address. It covers direct/sparse memory, atomics, thunk pointer translation and
 forked memory state. Instruction addresses are not untagged. This is data TBI,
-not MTE support or permission to claim memory-tag checking works.
+not MTE support or permission to claim memory-tag checking works. A Linux
+program gets the same data TBI when it enables the tagged-address ABI with
+`prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE)`, which is what Bionic
+calls at startup; MTE control bits are refused as on a kernel without MTE.
 FrostJIT untags the final data address in a scratch register before its guards
 (`emit_untag_data_address`), so tagged heap accesses stay native; before that,
 every one failed the window bound and was interpreted (about a quarter of

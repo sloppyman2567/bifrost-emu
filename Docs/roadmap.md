@@ -138,7 +138,6 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
 - Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
   Linux game crashes strangely, rule that out first.
-- A Linux program's signal handler sees a tagged address in full, where Linux on arm64 strips the top byte (Android apps already get it stripped).
 
 ### JIT code layout
 

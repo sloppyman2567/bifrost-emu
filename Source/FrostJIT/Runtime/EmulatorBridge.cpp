@@ -246,6 +246,18 @@ void Emulator::require_jit_guards() {
     // A previous instance is still waiting to be released: drop this one's translations instead.
     current->invalidate_range(0, mem_.window_size(), CodeInvalidation::Map);
 }
+void Emulator::set_data_top_byte_ignore(bool enabled) {
+    if (mem_.data_top_byte_ignore() == enabled) return;
+    mem_.set_data_top_byte_ignore(enabled);
+    // data_tbi() is read while translating: it decides whether a data access untags its effective address and whether
+    // a Linux access can stay unguarded. Code translated under the old value cannot be kept.
+    if (!jit_ || !jit_enabled_) return;
+    FrostJIT* current = jit_.get();
+    if (!current) return;
+    if (renew_jit(current, "the guest changed tagged-address control")) return;
+    // A previous instance is still waiting to be released: drop this one's translations instead.
+    current->invalidate_range(0, mem_.window_size(), CodeInvalidation::Map);
+}
 void Emulator::restart_jit_for_exec() {
     if (!jit_ && !jit_wanted_) return;
     // Abandon the old JIT instead of destroying it: this thread is still inside its code buffer

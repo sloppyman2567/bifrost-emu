@@ -1547,7 +1547,8 @@ private:
     // the limit loaded into `scratch` for a width without an entry (never gated).
     static constexpr int kJccA = 7, kJccAE = 3;
     int emit_window_bound_cmp(int idx, uint64_t width, int scratch, bool gate);
-    // Android data TBI (Memory::data_address): clear bits 63:56 of the final
+    // Guest data TBI (Memory::data_address; Android, or a Linux guest that
+    // enabled prctl(PR_SET_TAGGED_ADDR_CTRL)): clear bits 63:56 of the final
     // data address in `reg` before its bound check and access. `reg` must be a
     // scratch copy; the guest register keeps its tag. Emits nothing without
     // TBI, and clobbers host flags otherwise. With `window_valid` (WIN_REG holds

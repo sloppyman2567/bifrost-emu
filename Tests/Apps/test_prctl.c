@@ -31,6 +31,18 @@
 #include <dirent.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <stdint.h>
+
+// Older libc headers predate the tagged-address controls.
+#ifndef PR_SET_TAGGED_ADDR_CTRL
+#define PR_SET_TAGGED_ADDR_CTRL 55
+#endif
+#ifndef PR_GET_TAGGED_ADDR_CTRL
+#define PR_GET_TAGGED_ADDR_CTRL 56
+#endif
+#ifndef PR_TAGGED_ADDR_ENABLE
+#define PR_TAGGED_ADDR_ENABLE (1UL << 0)
+#endif
 
 static int passes = 0;
 static int failures = 0;
@@ -211,6 +223,51 @@ int main(void) {
         errno = 0;
         CHECK(open("/proc/self/task/999999/comm", O_RDONLY) < 0 && errno == ENOENT,
               "an unknown task has no comm");
+    }
+
+    // 10. Tagged addresses (PR_SET_TAGGED_ADDR_CTRL / PR_GET_TAGGED_ADDR_CTRL).
+    // Bionic's Scudo stores its chunk headers at `pointer | 2 << 56` even when MTE is off, and relies on
+    // the kernel ignoring the top byte once this ABI is enabled. A guest that asks for it must therefore
+    // reach memory through a tagged pointer, or its first allocation crashes.
+    {
+        char text[64];
+        int ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        n = snprintf(text, sizeof(text), "PR_GET_TAGGED_ADDR_CTRL: r=%d\n", ctrl);
+        write(2, text, n);
+        CHECK(ctrl >= 0, "PR_GET_TAGGED_ADDR_CTRL is supported");
+        r = prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0, 0, 0);
+        n = snprintf(text, sizeof(text), "PR_SET_TAGGED_ADDR_CTRL: r=%d errno=%d\n", r, errno);
+        write(2, text, n);
+        CHECK(r == 0, "PR_SET_TAGGED_ADDR_CTRL enables tagged addresses");
+        ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        CHECK(ctrl >= 0 && (ctrl & PR_TAGGED_ADDR_ENABLE) != 0, "PR_GET reports tagged addresses on");
+
+        static unsigned char buffer[256];
+        volatile unsigned char *tagged = (volatile unsigned char *)
+            ((uintptr_t)buffer | (2ULL << 56));
+        int same = 1;
+        for (int i = 0; i < 240; i++) tagged[i] = (unsigned char)(i ^ 0x5a);
+        for (int i = 0; i < 240; i++) same &= buffer[i] == (unsigned char)(i ^ 0x5a);
+        CHECK(same, "a tagged pointer reads and writes the untagged bytes");
+
+        void *heap = malloc(64);
+        CHECK(heap != NULL, "malloc after enabling tagged addresses");
+        if (heap) {
+            volatile unsigned char *tagged_heap = (volatile unsigned char *)
+                ((uintptr_t)heap | (2ULL << 56));
+            tagged_heap[7] = 0xa5;
+            CHECK(((unsigned char *)heap)[7] == 0xa5, "a tagged heap pointer writes the allocation");
+            free(heap);
+        }
+
+        // MTE control bits are still refused (a kernel without MTE returns EINVAL).
+        errno = 0;
+        r = prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE | (1UL << 1), 0, 0, 0);
+        CHECK(r == -1 && errno == EINVAL, "MTE control bits are refused");
+
+        r = prctl(PR_SET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        CHECK(r == 0 && ctrl == 0, "PR_SET_TAGGED_ADDR_CTRL(0) turns tagged addresses off");
     }
 
     // Final summary.

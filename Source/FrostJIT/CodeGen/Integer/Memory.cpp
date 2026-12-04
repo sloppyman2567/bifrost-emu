@@ -83,7 +83,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     const uint16_t saved_pins = pinned_host_regs_;
     pinned_host_regs_ |= (1u << address);
     if (!load) pinned_host_regs_ |= (1u << value);
-    // A tagged address (Android data TBI) is untagged in a copy: the access
+    // A tagged address (guest data TBI) is untagged in a copy: the access
     // and its checks use `effective`, the guest register keeps its tag.
     int effective = address;
     if (mp.offset || data_tbi()) {

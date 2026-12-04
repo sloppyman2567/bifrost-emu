@@ -101,10 +101,16 @@ public:
     uint64_t pie_base() const { return pie_base_; }
     uint64_t stack_top() const { return stack_top_; }
     static bool aslr_disabled();
-    // Configure once before starting any guest CPU. Android/Bionic uses
-    // top-byte tags for internal allocator pointers even without MTE.
-    void set_data_top_byte_ignore(bool enabled) { data_top_byte_ignore_ = enabled; }
-    bool data_top_byte_ignore() const { return data_top_byte_ignore_; }
+    // Android/Bionic uses top-byte tags for internal allocator pointers even
+    // without MTE (a Scudo chunk header sits at `pointer | 2 << 56`), and a
+    // Linux guest can ask for the same ABI with prctl(PR_SET_TAGGED_ADDR_CTRL).
+    // Read at translation time (data_tbi()), so a change retires JIT code.
+    void set_data_top_byte_ignore(bool enabled) {
+        data_top_byte_ignore_.store(enabled, std::memory_order_relaxed);
+    }
+    bool data_top_byte_ignore() const {
+        return data_top_byte_ignore_.load(std::memory_order_relaxed);
+    }
     // Android profile: unhinted mappings that do not fit below the main
     // stack go above LOW_REGION_SIZE instead of filling the low 4 GiB.
     // Linux places them top-down, high; ART and Bionic then expect low
@@ -457,7 +463,7 @@ public:
 private:
     std::function<void(uint64_t, uint64_t, int, uint64_t)> exec_map_hook_;
     void record_write(uint64_t addr, const void* src, size_t n);
-    bool data_top_byte_ignore_ = false;
+    std::atomic<bool> data_top_byte_ignore_{false};
     bool low_hints_reserved_ = false;
     static constexpr uint8_t PAGE_MAPPED = GUEST_PAGE_MAPPED;
     uint8_t* direct_window_ = nullptr;

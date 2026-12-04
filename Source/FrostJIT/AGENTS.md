@@ -269,7 +269,7 @@ A new history section can make an older "not measured" or "next section" line wr
   ends the frame need not. A new call site, or a new entry that skips the cold prologue, keeps that contract. A build with a compare-and-trap
   of R10 at every chain entry (a temporary `cmp r10, imm64; je; ud2` after `chain_entry_off_`, not kept) caught `emit_native_libc_entry`,
   which called its helper without saving R10; `native_libc` and `jit_native_libc` run it.
-- Android data TBI (`Memory::data_address`): every native data access untags its final address
+- Guest data TBI (`Memory::data_address`): every native data access untags its final address. It is on for the Android profile, and a Linux guest turns it on with `prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE)` (Bionic's allocator needs it);
   (base + offset) with `emit_untag_data_address` in a scratch copy before the bound and page checks;
   the guest register keeps its tag. Where `WIN_REG` holds the window base (the Lean scalar and 16-byte
   guards, whose bound compare reads the header page through it) the untag is one `and reg, [WIN_REG +
