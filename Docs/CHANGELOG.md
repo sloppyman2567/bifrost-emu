@@ -84,6 +84,8 @@ have.
   the press is delivered, instead of opening the page while it still holds the press.
 - The settings page wears the console's header: the app's icon and its name at the console's size, over the app's art
   showing through a translucent panel. The rows are unchanged.
+- The Tracy timeline shows which translations are hot code being redone, and when threads wait for the translator's
+  lock or old code is being cleared out.
 - Many common audio, video and math instructions no longer drop out of the JIT: saturating and rounding vector math,
   pairwise sums, conversions with a fixed number of fraction bits, and rounding a float to an unsigned integer. Code
   that leans on them, such as an audio mixer, can run many times faster.

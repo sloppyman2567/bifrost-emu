@@ -28,6 +28,7 @@
 #include "System/Core/CPU.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include "System/Core/TracyProfile.hpp"
 #include "Bifrost/Version.hpp"  // CODENAME
 #include <stdexcept>
 #include <sys/mman.h>
@@ -71,12 +72,14 @@ uint64_t (*FrostJIT::translate_and_lookup(Emulator& emu, uint64_t pc))(CPU*, Emu
 // Another thread holds the table for a microsecond or two: spin before sleeping.
 void FrostJIT::lock_table_shared() {
     if (blocks_mutex_.try_lock_shared()) return;
+    BIFROST_ZONE("table lock wait");
     const auto start = std::chrono::steady_clock::now();
     if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock_shared(); })) blocks_mutex_.lock_shared();
     table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
 }
 void FrostJIT::lock_table() {
     if (blocks_mutex_.try_lock()) return;
+    BIFROST_ZONE("table lock wait");
     const auto start = std::chrono::steady_clock::now();
     if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock(); })) blocks_mutex_.lock();
     table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);

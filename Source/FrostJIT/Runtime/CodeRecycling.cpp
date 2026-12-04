@@ -15,6 +15,7 @@
 // retired pcs, edge records) forget the pcs whose code is gone.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
+#include "System/Core/TracyProfile.hpp"
 #include <algorithm>
 #include <cstring>
 #include <new>
@@ -188,6 +189,8 @@ void FrostJIT::recycle_code_chunks() {
         // The batch has left the sealed list and is not draining yet: a compile that finds no chunk meanwhile must wait, not renew.
         recycling_now_ = true;
     }
+    BIFROST_INSTANT("code cache recycling: oldest chunks retired");
+    BIFROST_ZONE("code cache recycling");
     // Retired under the table lock a slice at a time: a batch is an eighth of the cache (about 250,000 blocks of a 512 MiB
     // one, at about 0.6 us each), and every thread that publishes waits while the lock is held. Single-thread code retires
     // in one go: no other thread waits, and each retire_blocks_locked call toggles W^X on the whole buffer.

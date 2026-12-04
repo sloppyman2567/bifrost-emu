@@ -47,6 +47,7 @@ extern thread_local bool blr_call_disabled_;
 uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*) {
     ProfTranslateGuard prof_g;
     BIFROST_ZONE("translate block");
+    BIFROST_ZONE_CPU_TIME(start_pc);
     struct CompileTimer {
         FrostJIT* jit;
         std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -254,6 +255,8 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     const bool carry_hot = lean_first && core_->carry_hot_starts_.may_contain(start_pc) &&
                            with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
     const bool carry_now = dbg().carry && (!lean_first || carry_hot);
+    // On the timeline: which translation this is (its text names the guest pc; a pc seen again is a translation made again).
+    BIFROST_ZONE_RENAME(carry_now ? "translate carry" : "translate lean");
     // Carry formation (on unless BIFROST_CARRY=0): past any forward conditional branch the block goes on along its fall-through, the taken side
     // becomes a mid-block exit, and the guest registers stay in host registers across what used to be a block edge.
     const bool carry_formation = carry_now && side_exits_allowed;
