@@ -4,24 +4,26 @@ How fast the JIT is on one PC. These numbers are for comparing builds on the sam
 
 ## CoreMark, one thread
 
-CoreMark (November 29, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
-seconds, pinned to one core. The rc.2 and rc.1 rows were measured on November 29, taking turns, while the desktop was in use; the native, beta.3 and QEMU rows are
-from November 25. How it was measured: [rc.2](archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
+CoreMark (December 3, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
+seconds, pinned to one core. The rc.3, native and QEMU rows were measured on December 3; the rc.2 and rc.1 rows were measured on November 29, taking turns,
+while the desktop was in use, and the beta.3 row is from November 25. How it was measured: [rc.3](archive/JIT-history.md#rc3-measurements-2026-12-03),
+[rc.2](archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
 
 | Build | Median iterations/s |
 |---|---|
-| Native x86_64 (gcc 16.2.1, `-O2`) | 38,647 |
+| Native x86_64 (gcc 16.2.1, `-O2`) | 38,688 |
+| bifrost-emu 2.0.0-rc.3 (JIT) | 23,003 |
 | bifrost-emu 2.0.0-rc.2 (JIT) | 21,768 |
 | bifrost-emu 2.0.0-rc.1 (JIT) | 19,821 |
 | bifrost-emu 2.0.0-beta.3 (JIT, headless build) | 14,898 |
-| QEMU 11.1.3 user mode (TCG) | 7,648 |
+| QEMU 11.1.3 user mode (TCG) | 8,028 |
 
-That's a bit over half of native speed, 2.8 times QEMU, and about 10% faster than rc.1. Runs differ by a few percent, and older versions of this page used a
+That's 59.5% of native speed, 2.9 times QEMU, and 5.7% faster than rc.2, which was 9.8% faster than rc.1. Runs differ by a few percent, and older versions of this page used a
 different build of CoreMark, so only compare numbers from the same table.
 
 ## CoreMark, several threads
 
-Iterations per second for all threads together. These are rc.1's figures from November 25; rc.2 hasn't been measured with several threads yet.
+Iterations per second for all threads together. These are rc.1's figures from November 25; rc.3 and rc.2 haven't been measured with several threads yet.
 
 | Threads | Native | bifrost-emu | QEMU | bifrost-emu / native |
 |---|---|---|---|---|
@@ -63,3 +65,10 @@ Each benchmark with the interpreter and with the JIT in rc.2, pinned to one core
 
 You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT and PCLMULQDQ when the CPU
 has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](Apps/doom3.md).
+
+## Game-style kernels
+
+Nine kernels rebuilt from engine shapes (hash, a VM loop, an audio mixer, collision, particles, culling, animation blending,
+skinning and 4x4 matrix multiplication) take about 3.9 times as long as an x86-64 build of the same source, as a geometric
+mean. The worst is culling at about 13 times. They are a reconstruction that isn't in the tree, so they can't be re-run from a
+checkout. Details: [the 2026-12-04 checkpoint](archive/JIT-history.md#common-neon-forms-out-of-the-interpreter-2026-12-04).

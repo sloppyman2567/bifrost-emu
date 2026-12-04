@@ -114,6 +114,102 @@ it. Clang accepts the changed files (syntax check only).
 Not measured: games, Android media decoding, another physical machine and
 `--fpcr` fuzzing. The kernels are not in the tree.
 
+## The nine game-style kernels, rebuilt and re-measured (2026-12-03)
+
+The set of 2026-11-23 was a reconstruction and was not kept, so its 4.8 times
+native could not be re-run. Nine kernels were written again from the shapes that
+section names: `hash` (open addressing, probe and lookup), `vm` (a bytecode over
+eight registers), `audiomix` (16-bit PCM to float, clamps, back to int),
+`collide` (sphere against a box), `particles` (structure of arrays, gravity,
+drag, bounce), `cull` (six planes, early out), `anim` (two keyframes blended per
+bone), `skinning` (four bones a vertex, matrix times vector) and `matmul` (4x4,
+512 times a frame, chained). One source, clang 23.1.5, built for AArch64
+(static) and for x86-64-v3, `-O3 -ffp-contract=off` on both, so the checksums
+can be compared; they were equal in every run.
+
+Method: `taskset -c 3`, three interleaved native and guest runs, medians; per
+kernel 50 warm-up frames, then 300 timed frames with `clock_gettime` in the
+program, so translation is not in the figure. The guest is this tree's root
+`bifrost-emu` (2.0.0-rc.3, built 2026-12-03 05:56, HEAD `ef271d0a`; the four
+uncommitted Source edits are Tracy zones, inert without `BIFROST_PROF=tracy`).
+The governor was `powersave`: `performance` needs a password here.
+
+| Kernel | Native ns/frame | Guest ns/frame | Times native |
+|---|---|---|---|
+| hash | 17,692 | 29,413 | 1.66 |
+| vm | 11,820 | 7,308 | 0.62 |
+| audiomix | 1,625 | 304,892 | 187.7 |
+| collide | 1,507 | 14,146 | 9.4 |
+| particles | 9,242 | 34,911 | 3.8 |
+| cull | 1,990 | 24,258 | 12.2 |
+| anim | 9,335 | 100,874 | 10.8 |
+| skinning | 9,614 | 83,706 | 8.7 |
+| matmul | 9,491 | 38,696 | 4.1 |
+
+Geometric mean over the nine: 6.8 times native, 14.7% of native. Without the
+audio mixer, 4.5 times, 22.2%. The 4.8 times of 2026-11-23 is not a number to
+compare against: different source, another machine state, and the commits in
+between.
+
+Two rows are not the JIT's steady state:
+
+- **The audio mixer's block runs in the interpreter.** `[JIT] code-shape`
+  reports `interp_only=1`, and `BIFROST_FALLBACK_PROFILE` names its body: the
+  hot pcs execute vector fixed-point converts such as `scvtf v9.4s, v9.4s, #15`
+  (`0x4f31e529`). Neither generated table matches that form: `simd::classify`
+  returns `UNKNOWN`, and `fpfixed::classify` knows only the SIMD-scalar form
+  `0x5f...` (`scvtf d9, d9, #15`). So each one is a `CALL_INTERP`, and the block
+  trips `BlockAnalysis.cpp`'s demotion: 17 pcs run 89,600 times each. The same
+  source built with `-fno-vectorize -fno-slp-vectorize` has no such op and
+  runs 45.2 us a frame in the guest, 27 times the 1.6 us vectorised native
+  build; the native no-vector build was not measured, so that pair is
+  incomplete. Lowering the vector form would reach this kernel; the other eight
+  do not hit it.
+- **`vm` is 0.62 times native:** the guest is faster than native. Not explained;
+  the native build's four-way switch code is the likely place, and it was
+  not investigated.
+
+Checked: the checksums are equal in every run. Native run to run stayed within
+10% of its median except `skinning` (9.47-10.77 us, 13%) and `cull` (1.79-2.10
+us).
+
+The native reference is real code, not a loop the compiler removed: the audio
+mixer stays linear at 1,648 to 1,699 ns a frame from 300 to 4,800 frames (32 G
+instructions over 5,100). But the ratio moves with the machine. A later run of
+the same build put native at 1,933 ns a frame, so the same guest time reads 158
+times, not 188: 187.7 is the top of a 158 to 188 range, not a fixed number.
+
+Not measured: CoreMark again, games, another machine, code placement, the audio
+mixer's native no-vector build. The nine kernels are not in the tree, so the set
+cannot be re-run from a checkout; it has to be written again.
+
+## rc.3 measurements (2026-12-03)
+
+The figures of [PERFORMANCE.md](../PERFORMANCE.md) for 2.0.0-rc.3. The build is this checkout's (`bifrost-emu 2.0.0-rc.3`, HEAD `2a362770`,
+built 2026-12-03), full SDL/GL configuration; nothing was rebuilt or reverted for the run, and no `BIFROST_` switch was set.
+`Tests/Unit/coremark.elf 0 0 0 250000` (250,000 iterations, so every run lasts over ten seconds; `crclist` 0xe714 and `crcfinal` 0x5275
+in every run, which QEMU 11.1.3 also prints at that count), pinned to core 3 with the governor on `performance`, three rounds. Native is
+upstream `eembc/coremark` at `1f483d5` built `gcc 16.2.1 -O2`, 400,000 iterations, three rounds on the same core. QEMU is 11.1.3 user
+mode on the same guest binary, one round.
+
+| Round | rc.3 it/s | Native it/s |
+|---|---|---|
+| 1 | 22,839 | 38,688 |
+| 2 | 23,330 | 38,892 |
+| 3 | 23,003 | 38,458 |
+
+Medians: 23,003 against native 38,688, so 59.5% of native and +5.7% over rc.2's 21,768. QEMU measured 8,028, so rc.3 is 2.86 times it.
+The same binary at the 200,000 iterations the runner uses lasts 8.6-8.7 s a run, under CoreMark's ten-second floor, and measured 23,071;
+native at 600,000 measured 38,797, so the iteration count moves the rate by under 0.5%.
+
+Host instructions, one round each with `perf stat -e instructions:u,cycles:u` on the same core: a 300,000-iteration run retires 194.6 G
+(649k an iteration, 129.8 G at 200,000, as the commit itself measured) at 3.36 IPC, against native's 131.2 G at 400,000 (328k an
+iteration) at 2.87 IPC. The JIT retires 1.98 times as many instructions and takes 1.69 times the time, because translated code retires
+them faster.
+
+Not re-measured: CoreMark with several threads, the `bench_*` programs, translation time, and interpreter mode (250,000 iterations there
+would take about 18 minutes).
+
 ## Carry goes on through short straight jumps (2026-12-03)
 
 The first step suggested after the kept loop (next section) was to drop its per-pass NZCV store. It was skipped: the scratch build
