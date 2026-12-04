@@ -299,6 +299,7 @@ UNIT_TESTS=(
     "jit_addsub_sp_operand|Tests/Unit/jit_addsub_sp_operand.elf||10|jit_addsub_sp_operand: ALL PASS"
     "jit_unallocated_dp_register|Tests/Unit/jit_unallocated_dp_register.elf||10|jit_unallocated_dp_register: ALL PASS"
     "round_away|Tests/Unit/jit_round_away.elf||5|round_away: ALL PASS"
+    "jit_fcvt_unsigned|Tests/Unit/jit_fcvt_unsigned.elf||20|jit_fcvt_unsigned: 120000 cases, ALL PASS"
     "doom_gap|Tests/Unit/jit_doom_gap.elf||10|doom_gap: ALL PASS"
     # An exec'd fork child drops the parent's memory instead of copying it (host /proc measurement).
     "fork_exec_memory|Scripts/Testing/test_fork_exec_memory.sh||75|fork_exec_memory: ALL PASS|HOST_JIT"

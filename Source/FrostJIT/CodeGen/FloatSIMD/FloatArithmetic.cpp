@@ -335,29 +335,21 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // ARM FCVT rounding mode, encoded in `cond` (see
             // FloatSIMD.cpp): bits[1:0] = rmode (0=N nearest-even,
             // 1=P +inf, 2=M -inf, 3=Z toward-zero), bit 2 = A (ties-away).
-            // Signed ties-away uses the shared fractional adjustment helper;
-            // unsigned non-Z modes retain their interpreter fallback.
+            // Ties-away uses the shared fractional adjustment helper.
             uint8_t rmode = fp.rounding & 3;
             const bool is_away = (fp.rounding & 4) != 0;
-            if (is_unsigned) {
-                if (rmode != 3) {
-                    emit_call_interp(inst.arm_pc, false);
-                    return true;
-                }
-            } else if (rmode != 3) {
-                // N/P/M rounding uses roundsd/roundss (SSE4.1): N rounds
-                // explicitly (nearest-even, MXCSR-independent) so the
-                // saturation pre-check below sees the rounded value.
-                // Without it the interpreter writes Xd, and dest (a scratch
-                // the translator stores to Xd next) has to take that value.
-                if (!has_sse41()) {
-                    emit_call_interp(inst.arm_pc, false);
-                    kill_vreg(inst.dest);
-                    int d = alloc_reg();
-                    emit_load_arm(d, fp.rd);
-                    set_vreg_reg(inst.dest, d);
-                    return true;
-                }
+            // N/P/M/A rounding uses roundsd/roundss (SSE4.1): N rounds
+            // explicitly (nearest-even, MXCSR-independent) so the
+            // saturation pre-check below sees the rounded value.
+            // Without it the interpreter writes Xd, and dest (a scratch
+            // the translator stores to Xd next) has to take that value.
+            if (rmode != 3 && !has_sse41()) {
+                emit_call_interp(inst.arm_pc, false);
+                kill_vreg(inst.dest);
+                int d = alloc_reg();
+                emit_load_arm(d, fp.rd);
+                set_vreg_reg(inst.dest, d);
+                return true;
             }
             // Validate FP register index (src1 is an FP reg index 0-31).
             check_fp_reg_index(inst.src1, "FP_F2I src1");
@@ -375,6 +367,17 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 //   if (xmm0 >= 2^63) { xmm0 -= 2^63; CVTTSD2SI rax; rax += 2^63 }
                 //   else                CVTTSD2SI rax
                 // Use RCX for the comparison constant.
+                //
+                // The other rounding modes round XMM0 to an integral value
+                // first; the saturation tests and the truncation then see it
+                // (a value that rounds up to -0.0 still converts to 0).
+                if (is_away) {
+                    emit_fp_round_away(is_double);
+                } else if (rmode != 3) {
+                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
+                    emit_byte(is_double ? 0x0B : 0x0A); emit_byte(0xC0);  // rounds{s,d} xmm0, xmm0
+                    emit_byte(rmode == 0 ? 0 : rmode == 1 ? 2 : 1);      // N nearest-even, P ceil, M floor
+                }
                 //
                 // Upper saturation first: src >= 2^64 (X dest) or >= 2^32
                 // (W dest) must give all-ones. Without this, 2^64+ took the

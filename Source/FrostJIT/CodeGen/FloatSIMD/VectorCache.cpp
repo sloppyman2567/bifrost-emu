@@ -93,8 +93,12 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             if (kind == NativeSimdKind::Extract || kind == NativeSimdKind::CompareFp ||
                 kind == NativeSimdKind::Select || kind == NativeSimdKind::MultiplyAdd ||
                 kind == NativeSimdKind::WidenThree || kind == NativeSimdKind::HalvingAdd ||
-                kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc)
+                kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc ||
+                kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift)
                 read((w >> 16) & 31);
+            // A halfword element by index names Vm in four bits (bit 20 belongs to the index).
+            if (kind == NativeSimdKind::SatMulHigh)
+                read((w >> 16) & (((w >> 24) & 1) && ((w >> 22) & 3) == 1 ? 15 : 31));
             if (kind == NativeSimdKind::Select || kind == NativeSimdKind::MultiplyAdd ||
                 kind == NativeSimdKind::AbsDiffAcc)
                 read(w & 31);

@@ -140,7 +140,11 @@ A new history section can make an older "not measured" or "next section" line wr
   host test (`make test-native-simd-helpers`, part of `make verify`) runs every
   body against the same QEMU hashes. `vec_inst_operands` lists each kind's
   vector reads and writes by hand; add a new kind there (a kind that accumulates
-  into Vd reads it).
+  into Vd reads it, and a halfword element by index names Vm in four bits only).
+  A row takes precedence over `simd_dp.txt`, so it must not cover a word that table
+  already lowers. The generator pins Vd, Vn and Vm to V2, V0 and V1: it never runs an
+  odd halfword element index, a high Vm or an aliased register, which
+  `sequence_fuzz.py` does when its pool is given those words.
 - A block that starts a registered guest `memcpy`/`memmove`/`memset` (`NativeLibcRoutines`, `Emulator::native_libc()`) begins
   with `emit_native_libc_entry`, emitted at the chain entry before anything is cached. It leaves by the dynamic
   `CALL_INTERP` exit, so it must stay where no register, flag or vector state is live, and `jit_native_libc` must leave `cpu.pc`
@@ -292,8 +296,13 @@ A new history section can make an older "not measured" or "next section" line wr
   source lane size from `immh` (twice the destination's); 64-bit sources stay interpreted in the emitter and in
   `BlockAnalysis` alike. `jit_shrn_sat` (matches QEMU) covers every subop, shift and half.
 - Native saturating integer SIMD must set FPSR.QC like the interpreter
-  (`emit_simd_qc_unless_equal`); differential verification does not compare
-  FPSR, so check it against QEMU.
+  (`emit_simd_qc_unless_equal`, or `emit_simd_qc_if_nonzero` with a mask of the
+  saturated lanes; with Q=0 the unused lanes must not reach either); differential
+  verification does not compare FPSR, so check it against QEMU. `jit_native_simd_gen`
+  and the helper host test hash QC, over integer corner inputs as well.
+- Scalar `FCVT{N,P,M,Z,A}{S,U}` round XMM0 to an integral value and then share one
+  saturating truncation per signedness. `jit_fcvt_unsigned` checks the unsigned forms
+  against integer arithmetic on the input bits.
 - Translation cost counts: a pass that costs more translation time than the code it saves is not worth running on every block
   (`[JIT] compile:` in `-v`; the scalar SSA pass was dropped for that and later removed). Per-block state
   that only a debug mode reads is built only in that mode: `record_verification_stores` runs under `BIFROST_JIT_VERIFY` alone, so

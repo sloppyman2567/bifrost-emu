@@ -183,4 +183,13 @@ void FrostJIT::emit_simd_qc_unless_equal(int xa, int xb, bool q) {
     emit_u32(1u << 27);
     patch_jcc_rel8(skip, static_cast<int8_t>(code_buf_used_ - (skip + 2)));
 }
+// The same for an emitter that already has a mask of the saturated lanes: set
+// FPSR.QC unless xmm is all zero. Needs SSE4.1; clobbers host flags only.
+void FrostJIT::emit_simd_qc_if_nonzero(int xmm) {
+    sse2_38(0x17, xmm, xmm);                    // ptest: ZF = all zero
+    const size_t skip = emit_jcc_rel8_placeholder(0x4);  // JZ
+    emit_byte(0x81); emit_modrm_disp(1, CPU_REG, FPSR_OFF);  // or dword [cpu+FPSR], QC
+    emit_u32(1u << 27);
+    patch_jcc_rel8(skip, static_cast<int8_t>(code_buf_used_ - (skip + 2)));
+}
 }  // namespace arm64emu

@@ -4,8 +4,9 @@
 // (Tests/Unit/jit_native_simd_gen.c) mostly exercises the inline emitters. The
 // run<KIND> helpers still serve what an emitter declines (scalar forms,
 // 64-bit signed shifts, hosts without SSE4.1), so this test calls every helper
-// directly over the fixture's inputs. fill() and the hash must match that
-// fixture (Tools/CodeGen/nativegen.py, TEST template).
+// directly over the fixture's inputs. fill(), fill_corners() and the hash (v2,
+// then FPSR.QC) must match that fixture (Tools/CodeGen/nativegen.py, TEST
+// template).
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include "Generated/NativeSimdTable.hpp"
 #include "System/Core/CPU.hpp"
@@ -35,6 +36,22 @@ const uint16_t f16s[] = {
     0xfe02, 0x7bff, 0x0001, 0x83ff, 0x0400, 0x3555, 0xd2a3,
 };
 
+constexpr unsigned INPUTS = 64, CORNERS = 64;
+uint64_t corner(unsigned bits, unsigned i) {
+    const uint64_t max = ~0ull >> (65 - bits), min = max + 1;
+    const uint64_t pool[16] = {0, 1, ~0ull, max, min, max - 1, min + 1, max >> 1, 2, ~1ull,
+                               bits - 1, bits, bits + 1, 1 - static_cast<uint64_t>(bits),
+                               -static_cast<uint64_t>(bits), ~static_cast<uint64_t>(bits)};
+    return pool[i % 16];
+}
+void fill_corners(V* v, unsigned k, unsigned shift) {
+    const unsigned size = 1u << (k % 4), group = (k - INPUTS) / 4;
+    for (unsigned lane = 0; lane < 16 / size; ++lane) {
+        const uint64_t value = corner(8 * size, group + lane + shift);
+        std::memcpy(v->b + size * lane, &value, size);
+    }
+}
+
 void fill(V* v, unsigned k) {
     for (unsigned lane = 0; lane < 16; ++lane) {
         const unsigned sel = k * 7 + lane * (k % 5 + 1) + k / 3;
@@ -51,11 +68,19 @@ uint32_t helper_hash(NativeSimdFn fn, uint32_t word, CPU* cpu) {
     uint32_t h = 2166136261u;
     for (unsigned dn = 0; dn < 2; ++dn) {
         cpu->fpcr = dn ? 1u << 25 : 0;
-        for (unsigned k = 0; k < 64; ++k) {
+        for (unsigned k = 0; k < INPUTS + CORNERS; ++k) {
             V n, m, d, out;
-            fill(&n, k);
-            fill(&m, k + 17);
-            for (int i = 0; i < 16; ++i) d.b[i] = static_cast<uint8_t>(0xa5 ^ (i * 29 + k));
+            if (k < INPUTS) {
+                fill(&n, k);
+                fill(&m, k + 17);
+                for (int i = 0; i < 16; ++i) d.b[i] = static_cast<uint8_t>(0xa5 ^ (i * 29 + k));
+            } else {
+                const unsigned group = (k - INPUTS) / 4;
+                fill_corners(&n, k, 0);
+                fill_corners(&m, k, group < 8 ? 0 : group - 7);
+                fill_corners(&d, k, 3);
+            }
+            cpu->fpsr = 0;
             std::memcpy(&cpu->v[0].lo, n.b, 8); std::memcpy(&cpu->v[0].hi, n.b + 8, 8);
             std::memcpy(&cpu->v[1].lo, m.b, 8); std::memcpy(&cpu->v[1].hi, m.b + 8, 8);
             std::memcpy(&cpu->v[2].lo, d.b, 8); std::memcpy(&cpu->v[2].hi, d.b + 8, 8);
@@ -63,6 +88,7 @@ uint32_t helper_hash(NativeSimdFn fn, uint32_t word, CPU* cpu) {
             fn(cpu, word);
             std::memcpy(out.b, &cpu->v[2].lo, 8); std::memcpy(out.b + 8, &cpu->v[2].hi, 8);
             for (int i = 0; i < 16; ++i) h = (h ^ out.b[i]) * 16777619u;
+            h = (h ^ ((cpu->fpsr >> 27) & 1)) * 16777619u;
         }
     }
     return h ? h : 1;

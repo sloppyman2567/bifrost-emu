@@ -422,8 +422,8 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 bool is_unsigned = (op >> 16) & 1;
                 uint8_t sf = (op >> 31) & 1;
                 if (ftype <= 1) {
-                    // Unsigned non-Z rounding remains on the reference path.
-                    if (is_unsigned && (is_away || rmode != 3)) {
+                    // FCVTA{S,U} exist with rmode 00 only; the reference path raises SIGILL for the rest.
+                    if (is_away && rmode != 0) {
                         block.insts.push_back(IRInst::make(IROp::CALL_INTERP, 0, 0, 0, 0, cur_pc));
                         return true;
                     }

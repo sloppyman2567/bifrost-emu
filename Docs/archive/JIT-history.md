@@ -2,6 +2,80 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Common NEON forms out of the interpreter (2026-12-04)
+
+A sweep ran one representative of 8,334 data-processing and FP/SIMD instruction
+forms, taken from 1,344 guest libraries (a form needed 20 uses in at least two),
+in a three-instruction loop under `BIFROST_FALLBACK_PROFILE`. 96 plain ARMv8.0
+FP/SIMD forms ran in the interpreter (92,926 static uses of 14.4 million FP/SIMD
+words). One such instruction in a nine-instruction loop took it from 1.2 ns to
+41-91 ns a pass, and a loop of three `sqadd.4s`, demoted to `interp_only`, ran
+at 307 ns where QEMU took about 20.
+
+Now native, as `native_simd.txt` kinds: SQADD/UQADD/SQSUB/UQSUB (32 and 64-bit
+vector, all scalar), SQSHL/SRSHL/SQRSHL and the U forms by register, scalar SSHL
+and USHL Dd, SQDMULH/SQRDMULH (vector, scalar, by element),
+SQDMULL/SQDMLAL/SQDMLSL, SUQADD/USQADD/SQABS/SQNEG, SQSHL/UQSHL/SQSHLU by
+immediate, ADDP Dd, the scalar FP pairwise ops, FMAXV/FMINV/FMAXNMV/FMINNMV,
+vector SCVTF/UCVTF/FCVTZS/FCVTZU with fraction bits, and UCVTF/FCVTZU .2d.
+Inline: SatAddSub .2s/.4s, SatMulHigh vector, SRSHL/URSHL .2s/.4s (AVX2),
+FADDP, ADDP Dd and the .2s/.4s fixed-point conversions. Scalar
+FCVTNU/PU/MU/AU no longer fall back either. Every row was checked before it was
+added: each word it accepts fell back before and runs under QEMU, so no row
+displaces a `simd_dp.txt` lowering or accepts an unallocated encoding.
+
+After: 22 baseline forms still fall back (8,695 static uses): TBL with three or
+four registers and TBX (6), FCVT between half and single or double (3), vector
+CLZ (5) and 8 others (64-bit shifts by immediate such as `sshr .2d, #63`,
+scalar `sshr`/`sli` Dd, scalar compares, `facgt`). AES and SHA also still fall
+back; `AT_HWCAP` does not advertise them.
+
+| One instruction among eight `add`s, ns a pass | Before | After |
+|---|---|---|
+| `faddp s` | 47.8 | 1.26 |
+| `scvtf .4s, #15` | 56.1 | 1.14 |
+| `fcvtpu x, s` | 43.3 | 2.06 |
+| `sqadd .4s` | 90.6 | 1.63 |
+| three `sqadd .4s` alone | 307 | 2.29 |
+| (native sibling, eight `add`s and `add .4s`) | 1.13 | 1.15 |
+
+Nine game-style kernels rebuilt from engine shapes and kept outside the tree
+(hash, VM loop, audio mixer, collide, particles, cull, anim, skinning, matmul),
+per steady-state frame, cycles against native: the audio mixer went from 189 to
+6.6 times (host instructions per guest instruction 116 to 6.1). The other eight
+moved within noise against the binary before this change (cycles within 4%,
+instructions within 1%). Checksums equal native for all nine. Timed inside the
+program (three interleaved runs, `taskset -c 3`, governor `performance`, load
+about 2 to 4): hash 1.62, vm 0.61, audiomix 6.9, collide 5.0, particles 3.7,
+cull 13.3, anim 8.8, skinning 3.3, matmul 3.9 times native; geometric mean 3.9,
+3.6 without the audio mixer. Those figures also include the then-uncommitted
+shuffle, element insert and lane-load changes, which are what moved skinning,
+collide and anim.
+
+Checked: `jit_native_simd_gen` now adds 64 integer-corner inputs per encoding
+and hashes FPSR.QC with v2; all 3,909 accepted encodings equal QEMU 11.1.3 in the
+JIT, in the interpreter and through the helper host test. It pins the register
+fields, so `sequence_fuzz.py` was run with its pool biased to the new words
+(random registers, element indices and immediates, mixed with other FP/SIMD
+words): 9,600 sequences of up to 12 and, with the conversions added, 12,000 of
+up to 24 instructions, no mismatch in either engine against QEMU. The new
+`jit_fcvt_unsigned` checks 120,000 conversions against integer arithmetic on the
+input bits (QEMU passes it too). The new FP paths share the limits of the other
+native FP code: FPCR rounding modes, FZ and the IEEE exception flags are not
+modelled.
+
+`generated-check`, `make verify` (115 differential fixtures, 18 threaded oracle
+runs), the strict `jit|simd|fp` filter (105 of 105), the strict toybox and
+real-program suites (65 of 65) and the ART JNI bootstrap passed. Both new
+fixtures also pass on a headless build made with GCC 13.3 in Ubuntu 24.04, there
+again with AVX2 detection forced off (a throwaway copy; SRSHL/URSHL then take
+the helper), and on `qemu-x86_64 -cpu Haswell` with the full build. A CPU model
+without AVX2 could not be emulated here: this distribution's own libraries need
+it. Clang accepts the changed files (syntax check only).
+
+Not measured: games, Android media decoding, another physical machine and
+`--fpcr` fuzzing. The kernels are not in the tree.
+
 ## Carry goes on through short straight jumps (2026-12-03)
 
 The first step suggested after the kept loop (next section) was to drop its per-pass NZCV store. It was skipped: the scratch build

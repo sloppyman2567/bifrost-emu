@@ -117,14 +117,11 @@ bool instr_will_call_interp(const DecodedInst& d) {
                     return fp_gate >= 0 && !(fp_gate & 0x08);
             }
             // FCVT{N,P,M,Z,A}{S,U} — FP→int with explicit rounding mode.
-            // rmode = bits[20:19] (0=N,1=P,2=M,3=Z); bit[18]=A (ties-away);
-            // bit[16]=U. Mirror of FloatSIMD.cpp's FP_SCALAR block:
-            // Unsigned non-Z variants still fall back to CALL_INTERP.
+            // rmode = bits[20:19] (0=N,1=P,2=M,3=Z); bit[18]=A (ties-away,
+            // rmode 00 only). Mirror of FloatSIMD.cpp's FP_SCALAR block.
             if ((op & 0x7F220000) == 0x1E200000 && ((op >> 10) & 0x3F) == 0) {
-                bool away = (op >> 18) & 1;
-                uint8_t rmode = (op >> 19) & 3;
-                bool is_unsigned = (op >> 16) & 1;
-                if (is_unsigned && (away || rmode != 3))
+                const bool away = (op >> 18) & 1;
+                if (away && ((op >> 19) & 3) != 0)
                     return true;
                 return fp_gate >= 0 && !(fp_gate & 0x10);
             }

@@ -209,7 +209,11 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
 - A scalar operation copies a cached operand into its scratch register with a full `movaps`. A `movss` copy would wait for the previous
   operation's result and turn the whole block into one chain.
 - `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.
-- The other SIMD instructions call helpers in `CodeGen/Native/`. They must preserve R10.
+- `Tools/CodeGen/native_simd.txt` lists a further set of encodings by kind, among them the saturating and rounding integer
+  forms, scalar pairwise and FP across-lanes reductions and the vector conversions with fraction bits. Their common
+  arrangements are inline SSE or AVX2; the rest call a C++ helper per kind in `CodeGen/Native/`, which must preserve R10. A
+  block with such a helper call doesn't cache vectors. Saturation sets FPSR.QC. `jit_native_simd_gen` runs every listed
+  encoding and compares its result and QC with QEMU.
 
 ## Multithreaded code
 

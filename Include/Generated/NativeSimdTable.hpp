@@ -43,7 +43,16 @@ namespace arm64emu {
     X(AbsDiffAcc) \
     X(PairwiseFp) \
     X(Reciprocal) \
-    X(RoundConvertFp)
+    X(RoundConvertFp) \
+    X(SatAddSub) \
+    X(SatRoundShift) \
+    X(SatMulHigh) \
+    X(SatUnary) \
+    X(SatShiftImm) \
+    X(SatMulLong) \
+    X(FixedConvert) \
+    X(PairScalar) \
+    X(AcrossFp)
 
 enum class NativeSimdKind : uint8_t {
     None,
@@ -93,6 +102,8 @@ inline NativeSimdKind classify_native_simd(uint32_t w) {
     if ((w & 0xBFBFFC00U) == 0x2EA19800U && (fp_lanes)) return K::RoundFp;  // FRINTI
     if ((w & 0xBFBFFC00U) == 0x0EA18800U && (fp_lanes)) return K::RoundFp;  // FRINTP
     if ((w & 0xBFFFFC00U) == 0x0E61D800U && (q)) return K::Convert64;  // SCVTF_2D
+    if ((w & 0xBFFFFC00U) == 0x2E61D800U && (q)) return K::Convert64;  // UCVTF_2D
+    if ((w & 0xBFFFFC00U) == 0x2EE1B800U && (q)) return K::Convert64;  // FCVTZU_2D
     if ((w & 0xBFFFFC00U) == 0x0EE1B800U && (q)) return K::Convert64;  // FCVTZS_2D
     if ((w & 0xFFE0FC00U) == 0x5EE08400U) return K::ScalarAdd;  // ADD_D
     if ((w & 0xBF3FFC00U) == 0x0E31B800U && (across_size)) return K::ReduceAdd;  // ADDV
@@ -142,6 +153,49 @@ inline NativeSimdKind classify_native_simd(uint32_t w) {
     if ((w & 0x9FBFFC00U) == 0x0EA1A800U && (fp_lanes)) return K::RoundConvertFp;  // FCVTP_V
     if ((w & 0x9FBFFC00U) == 0x0E21B800U && (fp_lanes)) return K::RoundConvertFp;  // FCVTM_V
     if ((w & 0x9FBFFC00U) == 0x0E21C800U && (fp_lanes)) return K::RoundConvertFp;  // FCVTA_V
+    if ((w & 0x9F20FC00U) == 0x0E200C00U && (sz >= 2 && (sz < 3 || q))) return K::SatAddSub;  // SQADD
+    if ((w & 0x9F20FC00U) == 0x0E202C00U && (sz >= 2 && (sz < 3 || q))) return K::SatAddSub;  // SQSUB
+    if ((w & 0xDF20FC00U) == 0x5E200C00U) return K::SatAddSub;  // SQADD_S
+    if ((w & 0xDF20FC00U) == 0x5E202C00U) return K::SatAddSub;  // SQSUB_S
+    if ((w & 0x9F20FC00U) == 0x0E204C00U && (sz < 3 || q)) return K::SatRoundShift;  // SQSHL
+    if ((w & 0x9F20FC00U) == 0x0E205400U && (sz < 3 || q)) return K::SatRoundShift;  // SRSHL
+    if ((w & 0x9F20FC00U) == 0x0E205C00U && (sz < 3 || q)) return K::SatRoundShift;  // SQRSHL
+    if ((w & 0xDF20FC00U) == 0x5E204C00U) return K::SatRoundShift;  // SQSHL_S
+    if ((w & 0xDF20FC00U) == 0x5E205400U && (sz == 3)) return K::SatRoundShift;  // SRSHL_D
+    if ((w & 0xDF20FC00U) == 0x5E205C00U) return K::SatRoundShift;  // SQRSHL_S
+    if ((w & 0xDF20FC00U) == 0x5E204400U && (sz == 3)) return K::SatRoundShift;  // SSHL_D
+    if ((w & 0x9F20FC00U) == 0x0E20B400U && (sz == 1 || sz == 2)) return K::SatMulHigh;  // SQDMULH
+    if ((w & 0xDF20FC00U) == 0x5E20B400U && (sz == 1 || sz == 2)) return K::SatMulHigh;  // SQDMULH_S
+    if ((w & 0xBF00E400U) == 0x0F00C000U && (sz == 1 || sz == 2)) return K::SatMulHigh;  // SQDMULH_E
+    if ((w & 0xFF00E400U) == 0x5F00C000U && (sz == 1 || sz == 2)) return K::SatMulHigh;  // SQDMULH_ES
+    if ((w & 0x9F3FFC00U) == 0x0E203800U && (sz < 3 || q)) return K::SatUnary;  // SUQADD
+    if ((w & 0x9F3FFC00U) == 0x0E207800U && (sz < 3 || q)) return K::SatUnary;  // SQABS
+    if ((w & 0xDF3FFC00U) == 0x5E203800U) return K::SatUnary;  // SUQADD_S
+    if ((w & 0xDF3FFC00U) == 0x5E207800U) return K::SatUnary;  // SQABS_S
+    if ((w & 0xBF80FC00U) == 0x2F006400U && (h && (h < 8 || q))) return K::SatShiftImm;  // SQSHLU
+    if ((w & 0x9F80FC00U) == 0x0F007400U && (h && (h < 8 || q))) return K::SatShiftImm;  // SQSHL_I
+    if ((w & 0xFF80FC00U) == 0x7F006400U && (h)) return K::SatShiftImm;  // SQSHLU_S
+    if ((w & 0xDF80FC00U) == 0x5F007400U && (h)) return K::SatShiftImm;  // SQSHL_IS
+    if ((w & 0xBF20FC00U) == 0x0E209000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLAL
+    if ((w & 0xBF20FC00U) == 0x0E20B000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLSL
+    if ((w & 0xBF20FC00U) == 0x0E20D000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMULL
+    if ((w & 0xFF20FC00U) == 0x5E209000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLAL_S
+    if ((w & 0xFF20FC00U) == 0x5E20B000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLSL_S
+    if ((w & 0xFF20FC00U) == 0x5E20D000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMULL_S
+    if ((w & 0xBF00F400U) == 0x0F003000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLAL_E
+    if ((w & 0xBF00F400U) == 0x0F007000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLSL_E
+    if ((w & 0xBF00F400U) == 0x0F00B000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMULL_E
+    if ((w & 0xFF00F400U) == 0x5F003000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLAL_ES
+    if ((w & 0xFF00F400U) == 0x5F007000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMLSL_ES
+    if ((w & 0xFF00F400U) == 0x5F00B000U && (sz == 1 || sz == 2)) return K::SatMulLong;  // SQDMULL_ES
+    if ((w & 0x9F80FC00U) == 0x0F00E400U && ((h >= 4 && h < 8) || (h >= 8 && q))) return K::FixedConvert;  // CVTF_FIX
+    if ((w & 0x9F80FC00U) == 0x0F00FC00U && ((h >= 4 && h < 8) || (h >= 8 && q))) return K::FixedConvert;  // FCVTZ_FIX
+    if ((w & 0xFFFFFC00U) == 0x5EF1B800U) return K::PairScalar;  // ADDP_D
+    if ((w & 0xFFBFFC00U) == 0x7E30D800U) return K::PairScalar;  // FADDP_S
+    if ((w & 0xFF3FFC00U) == 0x7E30C800U) return K::PairScalar;  // FMAXNMP_S
+    if ((w & 0xFF3FFC00U) == 0x7E30F800U) return K::PairScalar;  // FMAXP_S
+    if ((w & 0xFF7FFC00U) == 0x6E30C800U) return K::AcrossFp;  // FMAXNMV
+    if ((w & 0xFF7FFC00U) == 0x6E30F800U) return K::AcrossFp;  // FMAXV
     return K::None;
 }
 
