@@ -361,6 +361,10 @@ public:
     // `managed` is the managed launcher's op 3, which also takes the private
     // device events; AInputQueue callers never receive them.
     int queue_get_event(uint64_t queue, uint64_t* out_event, bool managed = false);
+    // Pumps the window and takes one queued gamepad connection as an event, leaving every other event queued; false
+    // when there is none. The managed launcher takes the pads connected before app code runs into the first device
+    // list, as InputManagerService.getInputDeviceIds has them: only later ones are reported as added.
+    bool take_gamepad_connection(uint64_t* out_event);
     // AInputQueue_preDispatchEvent: 0 = not consumed.
     int queue_pre_dispatch(uint64_t queue, uint64_t event);
     // AInputQueue_finishEvent.

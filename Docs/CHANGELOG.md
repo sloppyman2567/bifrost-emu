@@ -22,6 +22,8 @@ have.
 - Apps are told what size class the screen is. They saw every window as a phone's, so some, such as NewPipe, could turn
   the window to portrait, for example when leaving full screen.
 - A `SurfaceView` drawn with Vulkan or in software is shown solid, as on a phone. See-through pixels could leave it black.
+- A game could crash at start when a controller was already plugged in, as a Godot game did. Connected controllers are
+  now there from the start, as on a phone.
 - Programs doing a lot of floating-point math can run faster: test programs for culling and matrix math took 12 to 15%
   less time, and a particle one about 4% less. The JIT now uses values where they are instead of copying them first. No
   game has been timed.

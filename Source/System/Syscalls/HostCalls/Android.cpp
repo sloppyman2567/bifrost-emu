@@ -36,23 +36,28 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (!result && !manager.open_host_window()) result = -ENODEV;
                 if (!result) manager.looper_prepare(cpu.tid, 1);
                 ret_host(result);
-            } else if (cpu.regs[0] == 3) {
+            } else if (cpu.regs[0] == 3 || cpu.regs[0] == 33) {
                 // Private managed-window ABI: 55 64-bit words, up to eight
                 // touch pointers. Floats occupy the low 32 bits; no host
-                // pointers cross this boundary.
+                // pointers cross this boundary. 33, before app code runs, takes
+                // only the gamepads already connected, one record per call.
+                const bool startup = cpu.regs[0] == 33;
                 uint64_t data[55]{};
                 const uint64_t address = cpu.regs[1];
                 try { emu.mem().check_access(address, sizeof(data), Memory::GUEST_PROT_WRITE); }
                 catch (const EmuError&) { ret_host(-EFAULT); return 0; }
-                manager.pump_host_events(nullptr);
-                // Java's MessageQueue owns a different platform Looper.
-                // Dispatch callbacks registered through the app's adapter on
-                // this same UI thread, without blocking its Handler.
-                manager.looper_poll(cpu, 0, nullptr, nullptr, nullptr, false);
+                if (!startup) {
+                    manager.pump_host_events(nullptr);
+                    // Java's MessageQueue owns a different platform Looper.
+                    // Dispatch callbacks registered through the app's adapter on
+                    // this same UI thread, without blocking its Handler.
+                    manager.looper_poll(cpu, 0, nullptr, nullptr, nullptr, false);
+                }
                 data[1] = manager.quit_requested();
                 data[2] = manager.width(); data[3] = manager.height();
                 uint64_t event = 0;
-                if (!manager.queue_get_event(manager.input_queue_handle(), &event, true)) {
+                if (startup ? manager.take_gamepad_connection(&event)
+                            : !manager.queue_get_event(manager.input_queue_handle(), &event, true)) {
                     data[0] = manager.event_type(event);
                     data[5] = manager.event_source(event);
                     data[6] = manager.event_device_id(event);

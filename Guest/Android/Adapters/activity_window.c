@@ -306,6 +306,15 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_openWindow(JNIEnv *e, jclass c, jint
 JNIEXPORT jint JNICALL Java_ManagedLauncher_pollWindow(JNIEnv *e, jclass c, jlongArray a) {
     return Java_ActivityProbe_pollWindow(e, c, a);
 }
+// One gamepad already connected as an op-3 device record, or a record whose first word is 0.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_connectedGamepad(JNIEnv *env, jclass type, jlongArray out) {
+    (void)type;
+    uint64_t data[55];
+    if ((*env)->GetArrayLength(env, out) != 55) return -22; // EINVAL
+    long result = bifrost_window(33, (long)data, 0);
+    if (result == 0) (*env)->SetLongArrayRegion(env, out, 0, 55, (const jlong *)data);
+    return (jint)result;
+}
 // The open window's display: pixel width, pixel height and density dpi.
 JNIEXPORT jint JNICALL Java_ManagedLauncher_windowMetrics(JNIEnv *env, jclass type, jlongArray out) {
     (void)type;

@@ -1697,6 +1697,11 @@ focused window through that window's input channel, like every other event (see
 - `IInputManager.getInputDeviceIds`/`getInputDevice` list each pad beside the virtual keyboard, and
   `registerInputDevicesChangedListener` keeps `InputManagerGlobal`'s listener, which hears the (id, generation)
   pairs on every connection and removal, even while the task is hidden.
+- Pads already connected when the app starts are taken before any app code runs (host op 33,
+  `take_gamepad_connection`), so they are in the first device list, as `InputManagerService.getInputDeviceIds` has them,
+  and `InputManagerGlobal` never reports them as added. Godot 4.4.1 lists controllers only once its engine is ready
+  (`initInputDevices`) and an earlier "added" reached it before its `Input` object existed: a SIGSEGV locking that
+  object's mutex (null + 0x13c).
 - Each pad's `InputDevice` (hidden `InputDevice.Builder`, reached by reflection) is external, has sources
   `KEYBOARD|GAMEPAD|JOYSTICK`, keyboard type `NON_ALPHABETIC`, generation 1, a SHA-1 descriptor and the key character
   map of `Generic.kcm` (`FrameworkKeyLayout.GAMEPAD_KEYS`, generated with the virtual keyboard's table). Its motion

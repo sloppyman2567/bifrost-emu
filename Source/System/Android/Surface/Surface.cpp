@@ -987,6 +987,20 @@ int AndroidSurfaceManager::queue_get_event(uint64_t queue,
     return 0;
 }
 
+bool AndroidSurfaceManager::take_gamepad_connection(uint64_t* out_event) {
+    pump_host_events(nullptr);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto found = std::find_if(pending_.begin(), pending_.end(), [](const InputEvent& ev) {
+        return ev.type == EVENT_TYPE_DEVICE && ev.action == 1;
+    });
+    if (found == pending_.end()) return false;
+    const uint64_t handle = alloc_event_slot_(*found);
+    if (!handle) return false;
+    pending_.erase(found);
+    *out_event = handle;
+    return true;
+}
+
 int AndroidSurfaceManager::queue_pre_dispatch(uint64_t /*queue*/,
                                               uint64_t /*event*/) {
     return 0;  // no IME interception — everything goes to the app

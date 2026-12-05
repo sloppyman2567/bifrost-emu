@@ -142,6 +142,7 @@ public final class ManagedLauncher {
     private static native int openWindow(int width, int height);
     private static native int setWindowIdentity(byte[] titleUtf8, int[] argb, int width, int height);
     private static native int pollWindow(long[] event);
+    private static native int connectedGamepad(long[] event);
     // Op 20: starts or stops the host's text input; the rectangle anchors its composition.
     private static native int setTextInput(boolean active, int x, int y, int width, int height);
     static native int setTaskVisible(boolean visible);
@@ -1594,6 +1595,11 @@ public final class ManagedLauncher {
             FrameworkUiMode.setNight(forced != null ? forced : scheme == 2);
             System.out.println("APP_THEME " + (FrameworkUiMode.night() ? "dark" : "light")
                     + (forced != null ? " (fixed by BIFROST_ANDROID_THEME)" : scheme == 0 ? " (the host cannot tell)" : ""));
+            // Controllers connected before the app runs belong to InputManager's first device list, as on a device.
+            // Reported later as added, Godot looked one up before its engine existed and crashed.
+            long[] connected = new long[55];
+            for (int i = 0; i < 16 && connectedGamepad(connected) == 0 && connected[0] == 0x101; i++)
+                gamepads.deviceEvent(connected, KeyCharacterMap.VIRTUAL_KEYBOARD);
             // ActivityThread.updateDefaultDensity: bitmaps an app creates or decodes without a density carry the display's.
             // Without it they get DisplayMetrics.DENSITY_DEVICE (ro.sf.lcd_density, unset here: 160) and an image drawable that
             // scales by density draws them at half size on a 320 dpi window (YouTube's like, dislike and comment icons).

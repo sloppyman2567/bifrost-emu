@@ -313,7 +313,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Gamepads: backends report Android terms (`poll_gamepad`, an append-only plugin field; Xbox 360 key codes, the d-pad
   as hat axes); `AndroidSurfaceManager` owns device ids and controller numbers; `FrameworkGamepads` owns the
   `InputDevice`s, InputManager's listener and `Generic.kcm` fallbacks (the synthetic d-pad is `ViewRootImpl`'s). Keep the ABI enums, the
-  SDL mapping, the op-3 words and `FrameworkGamepads` together. Regenerate `FrameworkKeyLayout.java` (both tables)
+  SDL mapping, the op-3 words and `FrameworkGamepads` together. Pads connected before app code runs go into the first
+  device list (op 33, `take_gamepad_connection`), never reported as added. Regenerate `FrameworkKeyLayout.java` (both tables)
   with `generate-key-layout.py`. Nothing in `ManagedLauncher`'s static initialization may need the main Looper. Run
   `make test-android-sdl-backend`, `make test-android-window-plugin` and `MANAGED_GAMEPADS_OK`
   (`ManagedServiceBatch`).

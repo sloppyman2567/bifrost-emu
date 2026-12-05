@@ -36,6 +36,7 @@ struct State {
   int popup_x = 0, popup_y = 0, popup_w = 0, popup_h = 0;
   bool popup_translucent = false;
   std::vector<uint32_t> presented;  // the last present_pixels, in ARGB
+  std::vector<frost::AndroidWindowGamepad> pads;  // payloads of BIFROST_WINDOW_GAMEPAD events, in order
 };
 class TestBackend final : public frost::AndroidWindowBackend {
 public:
@@ -93,6 +94,12 @@ public:
     state_->popup_translucent = false;
     for (int32_t i = 0; i < w * h; ++i) state_->popup_translucent |= (argb[i] >> 24) > 0 && (argb[i] >> 24) < 255;
     return 0;
+  }
+  int poll_gamepad(frost::AndroidWindowGamepad &pad) override {
+    if (state_->pads.empty()) return 0;
+    pad = state_->pads.front();
+    state_->pads.erase(state_->pads.begin());
+    return 1;
   }
   int present_pixels(int32_t, int32_t, int32_t w, int32_t h, const uint32_t *pixels) override {
     if (!pixels) return -ENOTSUP;
@@ -331,6 +338,27 @@ int main() {
     CHECK(local.open_host_window());
     CHECK(local.width() == 800 && manager.width() == 320);
     CHECK(local.from_surface() != 0);
+    // A pad already connected when the app starts is taken into its first device list; other events stay queued.
+    frost::AndroidWindowEvent pointer{}, connection{};
+    pointer.type = BIFROST_WINDOW_POINTER;
+    pointer.action = 0;
+    connection.type = BIFROST_WINDOW_GAMEPAD;
+    frost::AndroidWindowGamepad pad{};
+    pad.kind = BIFROST_GAMEPAD_ADDED;
+    pad.device = 7;
+    std::snprintf(pad.name, sizeof(pad.name), "pad");
+    independent->pads.push_back(pad);
+    independent->events = {pointer, connection};
+    uint64_t taken = 0, queued = 0;
+    CHECK(local.take_gamepad_connection(&taken));
+    int32_t vendor = 0, product = 0, controller = 0;
+    char name[BIFROST_WINDOW_TEXT_MAX + 1];
+    CHECK(local.event_device(taken, vendor, product, controller, name) == 3 && controller == 1);
+    local.queue_finish_event(local.input_queue_handle(), taken);
+    CHECK(!local.take_gamepad_connection(&taken));
+    CHECK(local.queue_get_event(local.input_queue_handle(), &queued, true) == 0);
+    CHECK(local.event_type(queued) != frost::AndroidSurfaceManager::EVENT_TYPE_DEVICE);
+    local.queue_finish_event(local.input_queue_handle(), queued);
     // RGBA_8888 rows from a producer such as Vulkan, which may leave alpha zero: a translucent layer keeps it, an
     // opaque one (a SurfaceView without an alpha format) must still show the picture.
     auto layer = local.from_surface(300);
