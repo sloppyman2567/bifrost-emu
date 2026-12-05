@@ -1988,6 +1988,10 @@ not have answer as Android 15's services do on such a device (`ManagedServiceBat
 - Rotation watchers get the display's rotation and its changes.
 - The user has no profile badge; `fixupAppDir` has nothing to repair.
 - Input devices have no vibrator or sensor; no sensor can be enabled.
+- The volume is fixed, as `AudioService`'s `mUseFixedVolume`: every stream reads as full, `isVolumeFixed` is true and
+  volume changes are ignored; the desktop's volume sets the loudness.
+- `hasSigningCertificate`, `hasUidSigningCertificate`, `checkSignatures` and `checkUidSignatures` compare the known
+  packages' certificates as the package manager does.
 - No stylus handwriting is delegated, and no dynamic audio policy is accepted.
 - `isProtectedBroadcast` uses the framework's own list; no package has an archived
   icon; `AppWidgetManager.getMaxBitmapMemory` is 1.5 screens of 32-bit pixels.

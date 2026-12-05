@@ -321,6 +321,37 @@ final class FrameworkPackages {
         return false;
     }
 
+    // SigningDetails.hasCertificate and hasSha256Certificate: the single current signer, or an earlier certificate
+    // of its rotation history, against raw X.509 or SHA-256 input; false for an unknown package.
+    private boolean hasCertificate(String name, byte[] certificate, int type) throws Exception {
+        PackageInfo pkg = known(name);
+        Signature[] candidates = pkg == null || certificate == null ? null : signatures(name);
+        if (candidates == null) return false;
+        if (pkg.signingInfo != null && !pkg.signingInfo.hasMultipleSigners() && !fakeSignatures.containsKey(name))
+            candidates = pkg.signingInfo.getSigningCertificateHistory();
+        else if (candidates.length != 1) return false;
+        if (type != PackageManager.CERT_INPUT_RAW_X509 && type != PackageManager.CERT_INPUT_SHA256) return false;
+        for (Signature signature : candidates) {
+            byte[] value = signature.toByteArray();
+            if (type == PackageManager.CERT_INPUT_SHA256)
+                value = java.security.MessageDigest.getInstance("SHA-256").digest(value);
+            if (Arrays.equals(value, certificate)) return true;
+        }
+        return false;
+    }
+
+    // ComputerEngine.checkSignatures over PackageManagerServiceUtils.compareSignatures.
+    private int compareSigners(String first, String second) {
+        if (first == null || second == null || known(first) == null || known(second) == null)
+            return PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
+        Signature[] left = signatures(first), right = signatures(second);
+        if (left == null)
+            return right == null ? PackageManager.SIGNATURE_NEITHER_SIGNED : PackageManager.SIGNATURE_FIRST_NOT_SIGNED;
+        if (right == null) return PackageManager.SIGNATURE_SECOND_NOT_SIGNED;
+        return new java.util.HashSet<>(Arrays.asList(left)).equals(new java.util.HashSet<>(Arrays.asList(right)))
+                ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH;
+    }
+
     private Signature[] signatures(String name) {
         PackageInfo pkg = known(name);  // loads a pending system package, registering its fake signature
         if (pkg == null) return null;
@@ -392,6 +423,15 @@ final class FrameworkPackages {
                             || action.startsWith("android.net.netmon.launchCaptivePortalApp")
                             || protectedBroadcast(action));
                 }
+                case "hasSigningCertificate":
+                    return hasCertificate((String) a[0], (byte[]) a[1], (Integer) a[2]);
+                case "hasUidSigningCertificate": {
+                    String owner = packageForUid((Integer) a[0]);
+                    return owner != null && hasCertificate(owner, (byte[]) a[1], (Integer) a[2]);
+                }
+                case "checkSignatures": return compareSigners((String) a[0], (String) a[1]);
+                case "checkUidSignatures":
+                    return compareSigners(packageForUid((Integer) a[0]), packageForUid((Integer) a[1]));
                 // Nothing is ever archived here, so no package has an archived icon.
                 case "getArchivedAppIcon": return null;
                 case "getSystemAvailableFeatures": {

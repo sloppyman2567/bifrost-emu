@@ -24,6 +24,8 @@ have.
 - A `SurfaceView` drawn with Vulkan or in software is shown solid, as on a phone. See-through pixels could leave it black.
 - A game could crash at start when a controller was already plugged in, as a Godot game did. Connected controllers are
   now there from the start, as on a phone.
+- NewPipe no longer closes at start on a later launch. Apps are also told the volume is fixed now, so your desktop's
+  volume controls loudness, and changing volume inside an app no longer closes it.
 - Programs doing a lot of floating-point math can run faster: test programs for culling and matrix math took 12 to 15%
   less time, and a particle one about 4% less. The JIT now uses values where they are instead of copying them first. No
   game has been timed.

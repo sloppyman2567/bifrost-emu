@@ -569,7 +569,7 @@ public final class ManagedLauncher {
 
     private static void checkAudioService(Context context) throws Exception {
         AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-        if (audio == null || audio.getMode() != AudioManager.MODE_NORMAL || audio.isVolumeFixed()
+        if (audio == null || audio.getMode() != AudioManager.MODE_NORMAL || !audio.isVolumeFixed()
                 || audio.isMusicActive() || activeAudioOutputs() != 0)
             throw new AssertionError("audio service state differs from an idle device");
         System.out.println("ACTIVITY_AUDIO_SERVICE_OK");

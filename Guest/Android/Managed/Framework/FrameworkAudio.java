@@ -34,6 +34,9 @@ final class FrameworkAudio implements FrameworkServices.Call {
         unregisterModeDispatcher,
         getRingerModeExternal,
         isVolumeFixed,
+        setStreamVolumeWithAttribution,
+        adjustStreamVolumeWithAttribution,
+        adjustSuggestedStreamVolume,
         isSpeakerphoneOn,
         isStreamMute,
         areNavigationRepeatSoundEffectsEnabled,
@@ -80,7 +83,6 @@ final class FrameworkAudio implements FrameworkServices.Call {
     private boolean dispatching;
     private final int[] maximum = {5, 7, 7, 15, 7, 7, 15, 7, 15, 15, 15, 15};
     private final int[] minimum = {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
-    private int[] volumes;
     private final Map<IBinder, IBinder.DeathRecipient> routeObservers = new HashMap<>();
     private final AtomicInteger players = new AtomicInteger();
 
@@ -110,8 +112,6 @@ final class FrameworkAudio implements FrameworkServices.Call {
     FrameworkAudio(FrameworkPackages packages) { this.packages = packages; }
 
     void install(FrameworkServices services) throws Exception {
-        volumes = ((int[]) Class.forName("android.media.AudioSystem")
-                .getField("DEFAULT_STREAM_VOLUME").get(null)).clone();
         services.register("audio", "android.media.IAudioService", this);
     }
 
@@ -348,12 +348,17 @@ final class FrameworkAudio implements FrameworkServices.Call {
                 return null;
             }
             case getCurrentAudioFocus: synchronized (this) { return top() == null ? 0 : top().gain; }
-            case getStreamVolume: return volumes[stream(a[0])];
+            // A fixed-volume device (AudioService.mUseFixedVolume): the desktop's volume sets the loudness, every
+            // stream reads as full, and an app's changes return early instead of claiming an effect.
+            case getStreamVolume: return maximum[stream(a[0])];
+            case isVolumeFixed: return true;
+            case setStreamVolumeWithAttribution:
+            case adjustStreamVolumeWithAttribution:
+            case adjustSuggestedStreamVolume: return null;
             case getStreamMaxVolume: return maximum[stream(a[0])];
             case getStreamMinVolume: return minimum[stream(a[0])];
             case getMode: return AudioManager.MODE_NORMAL;
             case getRingerModeExternal: return AudioManager.RINGER_MODE_NORMAL;
-            case isVolumeFixed:
             case isSpeakerphoneOn:
             case isStreamMute:
             case areNavigationRepeatSoundEffectsEnabled: return false;

@@ -1301,6 +1301,32 @@ public final class ManagedServiceBatch {
         check((Boolean) invoke(pm, "isProtectedBroadcast", Intent.ACTION_BOOT_COMPLETED)
                 && !(Boolean) invoke(pm, "isProtectedBroadcast", NAME + ".UNPROTECTED"), "protected broadcasts");
         check(invoke(pm, "getArchivedAppIcon", NAME, android.os.Process.myUserHandle(), NAME) == null, "archived icon");
+        // NewPipe's crash reporter asks for its own certificate while its first Activity is created.
+        android.content.pm.PackageManager packageManager = context.getPackageManager();
+        byte[] platformCertificate = packageManager.getPackageInfo("android", android.content.pm.PackageManager.GET_SIGNATURES)
+                .signatures[0].toByteArray();
+        check(packageManager.hasSigningCertificate("android", platformCertificate,
+                        android.content.pm.PackageManager.CERT_INPUT_RAW_X509)
+                && packageManager.hasSigningCertificate("android",
+                        java.security.MessageDigest.getInstance("SHA-256").digest(platformCertificate),
+                        android.content.pm.PackageManager.CERT_INPUT_SHA256)
+                && !packageManager.hasSigningCertificate("android", new byte[] {1},
+                        android.content.pm.PackageManager.CERT_INPUT_RAW_X509)
+                && !packageManager.hasSigningCertificate("org.bifrost.absent", platformCertificate,
+                        android.content.pm.PackageManager.CERT_INPUT_RAW_X509), "signing certificate queries");
+        check(packageManager.checkSignatures("android", "android") == android.content.pm.PackageManager.SIGNATURE_MATCH
+                && packageManager.checkSignatures("android", "org.bifrost.absent")
+                        == android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE, "signature comparison");
+        AudioManager sound = context.getSystemService(AudioManager.class);
+        int music = AudioManager.STREAM_MUSIC, full = sound.getStreamMaxVolume(music);
+        sound.setStreamVolume(music, 0, 0);
+        sound.adjustStreamVolume(music, AudioManager.ADJUST_LOWER, 0);
+        sound.adjustSuggestedStreamVolume(AudioManager.ADJUST_LOWER, music, 0);
+        check(sound.isVolumeFixed() && sound.getStreamVolume(music) == full, "fixed volume");
+        invoke(endpoint("media_session", "android.media.session.ISessionManager"), "dispatchAdjustVolume", NAME, NAME,
+                music, AudioManager.ADJUST_RAISE, 0);
+        invoke(endpoint("vibrator_manager", "android.os.IVibratorManagerService"), "performHapticFeedbackForInputDevice",
+                0, 0, NAME, 0, 0, 0, "probe", 0, 0);
         android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
         check((Integer) invoke(endpoint("appwidget", "com.android.internal.appwidget.IAppWidgetService"),
                 "getMaxBitmapMemory") >= 6 * Math.min(metrics.widthPixels, metrics.heightPixels), "widget bitmap bound");
