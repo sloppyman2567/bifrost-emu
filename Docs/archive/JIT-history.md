@@ -2,6 +2,45 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Integer programs, and a store-forwarding lead (2026-12-04)
+
+Measured on the build with the `umov` fix below, Ryzen 7 5800X3D, pinned to core 3,
+desktop in use (browser open). Guests: `Tests/Apps/zstd-aarch64` 1.6.0
+(`--single-thread`), the toybox fixture, `coremark.elf`. Input: generated
+lowercase words separated by spaces, no newlines (so `sort` measured nothing).
+
+QEMU cycles over ours, best of three, start-up included: zstd -1 2.47, -3 1.74,
+-12 1.78, -d 2.88, sha256sum
+2.66, sha1sum 1.53, md5sum 1.94, wc 2.15, grep 2.67, a toybox shell loop 3.67,
+CoreMark 2.91.
+
+Marginal cost per guest instruction (4 MiB input minus 1 MiB; guest counts from
+`--no-jit -v`, host counts best of five):
+
+| Program | Guest instr/byte | Host instr/guest | Cycles/guest |
+|---|---|---|---|
+| md5sum | 43.0 | 2.51 | 0.51 |
+| sha1sum | 66.8 | 2.71 | 0.62 |
+| wc | 20.8 | 2.83 | 0.68 |
+| zstd -1 | 38.3 | 2.87 | 0.85 |
+| sha256sum | 126.4 | 2.96 | 0.73 |
+| grep -c | 17.2 | 3.24 | 0.85 |
+| zstd -d | 13.0 | 3.26 | 0.97 |
+| zstd -3 | 42.7 | 3.29 | 1.36 |
+
+Against the host's zstd 1.5.7 on a 128 MiB input (not the guest's version): at -1
+4.36 G cycles against 1.71 G, at -3 7.53 G against 3.36 G.
+`ls_bad_status2.stli_other` (loads a recent store couldn't forward to): 212 M
+against 45 M at -1, 330 M against 88 M at -3. Sampled at -1, 97.8% were in
+generated code. The cost per failure was not measured.
+
+The instructions responsible were not found. perf decodes no forwarding flag in
+this CPU's IBS records, and samples of the counter itself skid by an unknown
+distance. With sampled registers, the nearest earlier load usually had no store
+to its address, or 4 KiB alias of it, within the 40 instructions before it;
+aliases between guest memory loads and guest register stores matched 0.5%.
+Next: measure the skid on a loop with one known failing load.
+
 ## A register copied after `umov` followed its source (2026-12-04)
 
 Found while profiling integer programs: the static AArch64 `zstd` 1.6.0 in
@@ -14,7 +53,8 @@ that entry in place and marked the vreg constant. Carry only put the three in
 one block. A direct guest probe fails without Carry and passes with
 `BIFROST_NO_FWD=1`. `STORE_REG` now drops what was forwarded from the stored
 register's own vreg. `umov` and `smov` are the two ops the translator hands a
-guest destination; the `smov` forms inspected went to the interpreter.
+guest destination; all four `smov` forms in the test went to the interpreter
+(`BIFROST_FALLBACK_PROFILE`), though the IR has a native op for them.
 
 Checked: `jit_fwd_direct_write` (61 checks, same on QEMU) failed 9 on the build
 before; `zstd --single-thread` -12 and -19 output is byte-identical to QEMU's.
