@@ -199,11 +199,9 @@ enum class IROp : uint8_t {
     //   SLI:  dest = (src1 << shift) | (dest & ((1<<shift)-1))  (shift-left insert)
     //   SRI:  dest = (src1 >> shift) | (dest & ~((1<<(esize*8-shift))-1))  (shift-right insert)
     // All operate lane-wise; width = element size in bytes (1, 2, 4, 8);
-    // imm = shift amount (0..esize*8-1); flags_op = Q (1=128-bit, process
-    // v_lo AND v_hi; 0=64-bit, process v_lo only and ZERO v_hi). On AVX2
-    // hosts the JIT emits 256-bit VEX ops (vinserti128/vextracti128 +
-    // vpsllw/vpsrld/vpslld/vpaddw/vpor...) for Q=1; otherwise each 64-bit
-    // half is processed with 128-bit SSE2 ops (functionally identical).
+    // imm = shift amount (0..esize*8-1); flags_op = Q (1=128-bit; 0=64-bit,
+    // the result's v_hi is ZERO). The JIT shifts the whole register with
+    // 128-bit instructions (SIMD/Shifts.cpp).
     SIMD_SHL,      // dest = src1 << imm  (per-lane logical left shift)
     SIMD_USHR,     // dest = src1 >> imm  (per-lane logical right shift)
     SIMD_SSHR,     // dest = src1 >>> imm (per-lane arithmetic right shift)

@@ -900,6 +900,27 @@ int FrostJIT::fp_resolve_operand(int vreg, int scratch, bool is_double) {
     return scratch;
 }
 
+// Both operands in scratch XMM0-2 take the SSE form, which needs dest == x, so x is copied first when it isn't. A cached
+// operand (XMM3-15) takes VEX.LIG, which names three registers; a block that caches registers needs FMA3, so AVX is there.
+// The bits above the result then come from x, an input the op waits for anyway, and no consumer reads them.
+void FrostJIT::emit_fp_scalar(uint8_t opcode, bool is_double, int dest, int x, int y) {
+    if (x < 3 && y < 3) {
+        if (dest != x) {
+            emit_byte(0x0F); emit_byte(0x28); emit_byte(modrm(3, dest, x));  // movaps dest, x
+        }
+        emit_byte(is_double ? 0xF2 : 0xF3); emit_byte(0x0F); emit_byte(opcode);
+        emit_byte(modrm(3, dest, y));
+        return;
+    }
+    emit_vex3(1, false, x, is_double ? 3 : 2, dest, y, true, opcode);
+}
+
+void FrostJIT::emit_fp_ucomis(bool is_double, int x, int y) {
+    if (is_double) emit_byte(0x66);
+    emit_rex_if_needed(x >= 8, false, y >= 8);
+    emit_byte(0x0F); emit_byte(0x2E); emit_byte(modrm(3, x & 7, y & 7));
+}
+
 // Store XMM `xmm` into FP operand `vreg`. When pinned, this is a reg-reg
 // move into the pinned XMM (marked dirty); otherwise it stores to
 // cpu.v[vreg].lo like the non-cached codegen. The caller is responsible

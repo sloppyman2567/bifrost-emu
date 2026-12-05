@@ -16,6 +16,9 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Programs doing a lot of floating-point math can run faster: test programs for culling and matrix math took 12 to 15%
+  less time, and a particle one about 4% less. The JIT now uses values where they are instead of copying them first. No
+  game has been timed.
 - Apps no longer all get your Google account. Switch it on per app in its settings, or with
   `asgard config APP google_account on`. Apps that already had it keep it until you switch them off, which removes it
   from their folder. New apps start without it.

@@ -207,8 +207,10 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
 - Vectors stay in XMM registers within a block when every operation allows it. Blocks with only scalar float code use the same cache: a
   result zeroes the rest of its register in the XMM, and each changed register is written back once, 16 bytes, when the block leaves. A smaller
   cache that holds only the low half is kept for blocks the main one turns down.
-- A scalar operation copies a cached operand into its scratch register with a full `movaps`. A `movss` copy would wait for the previous
-  operation's result and turn the whole block into one chain.
+- A scalar operation reads its cached operands where they are, with a three-operand AVX instruction, and builds the result in a
+  scratch register. Where one is still copied there (the sum a fused multiply-add adds to, `fmov`), it's a full `movaps`: a `movss`
+  copy would wait for the previous operation's result and turn the whole block into one chain.
+- Vector shifts by a constant work on the whole register with 128-bit instructions.
 - `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.
 - `Tools/CodeGen/native_simd.txt` lists a further set of encodings by kind, among them the saturating and rounding integer
   forms, scalar pairwise and FP across-lanes reductions and the vector conversions with fraction bits. Their common

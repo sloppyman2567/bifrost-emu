@@ -290,6 +290,9 @@ A new history section can make an older "not measured" or "next section" line wr
   the lo-only FP cache, which stores a zero to `v_hi` after every scalar result, is the fallback when the vector cache
   declines (a conditional skip that needs one fixed layout). Its zero store stays `pxor; movsd`; an immediate `mov qword` has
   not been re-measured since the operand copies changed (below).
+- Scalar arithmetic, compares, `fsqrt`/`fabs`/`fneg`, `fcvt` and `frint` (not FRINTA) read cached operands in place
+  (`fp_resolve_operand`, `emit_fp_scalar`, `emit_fp_ucomis`). A VEX form is emitted only when an operand is a pin (XMM3-15,
+  so FMA3 and AVX are there); the scratch result then holds that operand's upper bits, which the width rule below covers.
 - `fp_load_operand` copies a pinned operand into scratch XMM0-2 with a full `movaps`. A merging `movss`/`movsd` waits for the
   scratch's previous value, which chains every scalar op of a block into one dependency (anim kernel +27% cycles once the
   zero store's `pxor xmm0` no longer broke the chain; that `pxor` is also why `mov qword` once looked 30% slower). Nothing may

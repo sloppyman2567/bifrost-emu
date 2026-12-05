@@ -164,8 +164,8 @@ public:
     // path even on FMA3-capable CPUs (debugging).
     const CpuFeatures& cpu_features() const { return cpu_features_; }
     bool has_fma3() const { return cpu_features_.has_fma3() && !no_fma3_; }
-    // AVX2 (256-bit VEX SIMD) gating, mirroring has_fma3().
-    // Override via BIFROST_NO_AVX2=1 to force the 128-bit SSE2 path.
+    // AVX2 instruction gating (variable vector shifts), mirroring has_fma3().
+    // Override via BIFROST_NO_AVX2=1 to keep AVX2 instructions out of the code.
     bool has_avx2() const { return cpu_features_.has_avx2() && !no_avx2_; }
     // vDSO clock fast-path range (set by Emulator::enable_jit()).
     void set_vdso_range(uint64_t base, uint64_t size) { vdso_base_ = base; vdso_size_ = size; }
@@ -2592,9 +2592,14 @@ private:
     // Resolve FP operand `vreg` to the XMM that holds its value: the pinned
     // XMM if cached (no code emitted), else `scratch` after loading
     // v[vreg].lo into it. For ops whose arithmetic can take any XMM
-    // (FMADD family) this avoids the redundant copy fp_load_operand emits
-    // for pinned operands.
+    // (scalar arithmetic, compares, conversions, FMA factors) this avoids
+    // the copy fp_load_operand emits for pinned operands.
     int  fp_resolve_operand(int vreg, int scratch, bool is_double);
+    // Scalar op `opcode` (0F map, F3 or F2 by width) as XMM `dest` = x OP y, with x and y from fp_resolve_operand or
+    // fp_load_lane. Cached operands are read where they are (VEX three-operand).
+    void emit_fp_scalar(uint8_t opcode, bool is_double, int dest, int x, int y);
+    // UCOMISS/UCOMISD x, y for any pair of XMM registers.
+    void emit_fp_ucomis(bool is_double, int x, int y);
     // Zero v[vreg].hi (pxor xmm0, xmm0 + movsd [hi], xmm0). No GPR touched.
     // v_hi is never cached in fp-cache blocks, so this is always a memory
     // store. MUST be called after the lo result is stored.

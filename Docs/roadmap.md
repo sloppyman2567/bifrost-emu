@@ -36,7 +36,8 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
   such a loop can show the previous pass's flags to a signal handler. Fixing both was tried and made CoreMark slower, so it waits for a cheaper design.
 - **Loops:** stop reloading values that don't change and storing ones that get overwritten. Keep two more registers across loops, and align loop bodies.
 - **Between blocks:** merge blocks that only have one way in, and make jumps and returns cheaper.
-- **Vectors:** use three-operand AVX-128 instructions to avoid copies, and stop using 256-bit instructions for 128-bit shifts.
+- **Vectors:** many integer vector operations still copy a register before a two-operand instruction. Use the three-operand AVX
+  forms there too, as scalar float math and shifts by a constant do now.
 - **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
   protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, `smov`, some narrowing shifts, and whatever else shows up while Android starts.

@@ -62,7 +62,7 @@ struct CpuFeatures {
     // VEX encoding; AVX2 is not strictly required but always present
     // on shipping FMA3 CPUs).
     bool has_fma3() const { return fma3 && avx; }
-    // True iff the JIT should emit AVX2 (256-bit) codegen. We require
+    // True iff the JIT should emit AVX2 instructions. We require
     // AVX + AVX2 + OS support; AVX-512 is even more expensive in power
     // and not used by the JIT today.
     bool has_avx2() const { return avx && avx2; }

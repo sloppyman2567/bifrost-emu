@@ -2,6 +2,48 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Scalar float math and immediate shifts read their operands in place (2026-12-05)
+
+Scalar FP operations copied each cached operand into XMM0/XMM1 with `movaps`
+before a two-operand SSE instruction. `FP_BINOP` (min/max and by-element
+included), `FCMP`, `FSQRT`, `FABS`, `FNEG`, `FCVT` and `FRINT` (not FRINTA) now
+read the pins and use the VEX.LIG three-operand forms (`emit_fp_scalar`). The
+bits above a VEX scalar result come from the first source (the instruction
+reference's `DEST[127:32] := SRC1[127:32]`), an input the operation already
+waits for, so no false dependency appears. The JIT already requires FMA3, and a
+block only caches registers with it, so there is no new CPU gate.
+
+Immediate vector shifts outside the cache took the register apart: two 64-bit
+loads, `vinserti128`, a 256-bit shift, `vextracti128` and two stores on AVX2
+hosts, or two 64-bit SSE halves. Cached and uncached shifts now share one
+128-bit path through `load_vec`/`store_vec`, and a cached plain shift is
+`vpsll`/`vpsrl`/`vpsra` straight into the destination's pin. An orphaned copy of
+the old shift notes in `SIMD/Memory.cpp` is gone.
+
+Measured on the nine-kernel set of the 2026-12-03 analysis (clang
+`-O3 -ffp-contract=off`, static, headless builds of d8d08d9e and the change,
+pinned to one core of a Ryzen 7 5800X3D, minimum of repeated alternating runs):
+
+- 7 runs each: cull -16.0%, matmul -12.3%, particles -5.0%, the other six within 0.9%.
+  Whole run `instructions:u` -5.2%, `cycles:u` -5.0% (one `perf stat` each).
+- Across 12 code placements (a throwaway padding knob in both builds, 3 runs
+  each), median changes: cull -14.7% (-15.4 to -11.0), matmul -12.7% (-15.2 to
+  -10.9), particles -3.5% (-5.4 to -2.8), the other six within 0.5%. One
+  checksum per kernel everywhere, equal to `qemu-aarch64`'s.
+
+Checked: a throwaway differential of 791 cases (every changed scalar operation
+and every compare condition through branch, select and `mrs`, aliased operands,
+more registers than the cache pins, every shift-by-immediate op, width and Q on
+special and random values) matched `qemu-aarch64` with the interpreter, the old
+JIT and the new one, also with `BIFROST_NO_VEC_CACHE`, without both caches and
+with `BIFROST_CARRY=0`. Its translated code went from 1,257 `movaps` to 17.
+`make verify` (116 fixtures, 18 threaded oracle runs), `run_tests.sh --strict`
+with `--filter jit`, `simd`, `fp` and `fcvt` (65, 34, 17 and 7 tests), and
+`ManagedServiceBatch` with the JIT passed.
+
+Not measured: any game, an Intel or Zen 5 host, CoreMark. Integer vector
+operations that copy before a two-operand instruction are unchanged.
+
 ## The `zstd` store-forwarding lead was a false reading (2026-12-04)
 
 `ls_bad_status2.stli_other` does not count failed forwards. Native probes on the

@@ -144,9 +144,11 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
             flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
             const FpFrintParams fp = inst.fp_frint_params();
             bool is_double = (fp.bits == 64);
-            // Load FP value into XMM0 (fp_load_operand: reg-reg move when
-            // the fp cache pins src1, else memory load).
-            fp_load_operand(0, inst.src1, is_double);
+            // The source: its cached register, or loaded into XMM0 (always, for the round-away sequence).
+            const bool away = (fp.mode & 0x7) == 6;
+            int s = 0;
+            if (away) fp_load_operand(0, inst.src1, is_double);
+            else s = fp_resolve_operand(inst.src1, 0, is_double);
             // x86 rounding mode mapping (SSE4.1 roundsd/roundss imm8):
             //   0 = round-to-nearest (even)
             //   1 = round-down (-inf)
@@ -174,11 +176,14 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
             if (x86_mode == 0xFF) {
                 emit_fp_round_away(is_double);
             } else {
-                // roundsd xmm0, xmm0, imm8:  66 0F 3A 0B C0 imm8
-                // roundss xmm0, xmm0, imm8:  66 0F 3A 0A C0 imm8
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
-                emit_byte(is_double ? 0x0B : 0x0A);
-                emit_byte(0xC0);  // xmm0, xmm0
+                // roundsd/roundss xmm0, s, imm8 (66 0F 3A 0B/0A): VEX.LIG for a cached source.
+                if (s == 0) {
+                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
+                    emit_byte(is_double ? 0x0B : 0x0A);
+                    emit_byte(0xC0);  // xmm0, xmm0
+                } else {
+                    emit_vex3(3, false, s, 1, 0, s, true, is_double ? 0x0B : 0x0A);
+                }
                 emit_byte(x86_mode);
             }
             // NaNs are quieted like Arm; FPCR.DN needs the interpreter step.
