@@ -1699,7 +1699,7 @@ public final class ManagedLauncher {
                     (int) e[19], (int) e[5]);
             // A host gamepad's button (enter_key's BUTTON_A is a plain gamepad-source key of device 1).
             if (e[5] == (InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_GAMEPAD) && e[6] > 1) gamepads.key(event, keys);
-            else keys.dispatch(event, handled -> {});
+            else if (!inputMethod.enterAsAction(event)) keys.dispatch(event, handled -> {});
         } else if (e[0] == 2 && (e[5] & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {  // a gamepad's axes
             MotionEvent event = FrameworkGamepads.motion(e);
             if (!windows.dispatchMotion(event)) activity.dispatchGenericMotionEvent(event);

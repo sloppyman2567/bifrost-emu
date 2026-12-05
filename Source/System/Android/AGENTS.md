@@ -316,16 +316,23 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `make test-android-sdl-backend` (the fake SDL3 in `Tests/Host/android_sdl3_fixture.c`).
 - Host text input: an editor with a live `InputConnection` is bound to a host
   `IInputMethodSession` (`FrameworkInputMethod`; no input channel, so keys keep
-  reaching views). The launcher starts the host's text input from its poll loop
-  (op 20, on the window thread only) and delivers text events (op-3 record: kind
-  in word 4, length in 13, bytes from 14) with `commitText`/`setComposingText`
-  under the connection's current session id. Backends report text as an ordered
+  reaching views). Enter is the exception: in an editor that names an action the
+  launcher performs it once instead (`FrameworkInputMethod.enterAsAction`),
+  because `TextView` runs the app's action listener on both halves of a hardware
+  Enter. Editors that name no action, multi-line ones and a modified Enter keep
+  the key (the first unlike LatinIME). The launcher starts the host's text input
+  from its poll loop (op 20, on the window thread only) and delivers text events
+  (op-3 record: kind in word 4, length in 13, bytes from 14) with
+  `commitText`/`setComposingText` under the connection's current session id.
+  Backends report text as an ordered
   `BIFROST_WINDOW_TEXT` event plus `poll_text` (append-only plugin fields); the
   SDL backend drops a key press that SDL followed with text, so nothing types
   twice. Keep the virtual keyboard's `Virtual.kcm` (type `FULL`) from
   `Tools/Android/generate-key-layout.py`; regenerate `FrameworkKeyLayout.java`,
   never edit it, or text fields stop honoring Backspace. Run
-  `ActivityProbe$InputMethodProbe` and `test_managed_text_input`.
+  `ActivityProbe$InputMethodProbe` (opens no window) and `test_managed_text_input`
+  (needs a real Wayland or X11 window: SDL's offscreen driver cannot host the app's
+  window or popup layers).
 - Pointer icons: host pointer events are touchscreen events, which `ViewRootImpl` resolves no icon for, so after each
   hover `FrameworkWindows` asks the hovered window's view tree on that window's thread (`View.onResolvePointerIcon`, as
   `ViewRootImpl.updatePointerIcon` does; the Activity's decor for a hover no window takes) and `FrameworkCursors`

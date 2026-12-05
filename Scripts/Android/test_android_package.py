@@ -5690,9 +5690,10 @@ class PackageTests(unittest.TestCase):
         # Text from the host's input method (committed text, composition) reaches
         # a focused EditText through its InputConnection, in order with key events.
         # BIFROST_TEXT_SCRIPT pushes the events into the real window's SDL queue.
-        # H arrives with the text it produced and must type once; Backspace is a key.
+        # H arrives with the text it produced and must type once; Backspace is a key;
+        # Enter in this Done field is its editor action, performed once.
         script = ("down:H,text:h;up:H;text:é;edit:ni;text:你;"
-                  "down:Backspace;up:Backspace;text:!")
+                  "down:Backspace;up:Backspace;down:Return;up:Return;text:!")
         state = self.work / "text-input-state"
         bundle = self.work / "text-input.apkm"
         with zipfile.ZipFile(bundle, "w") as archive:
@@ -5718,6 +5719,7 @@ class PackageTests(unittest.TestCase):
             position = text.index(marker, position) + len(marker)
         # The key that produced "h" is not also typed as a key event.
         self.assertNotIn("MANAGED_TEXT_INPUT_TEXT 68 68", text)
+        self.assertEqual(re.findall(r"MANAGED_TEXT_INPUT_ACTION .*", text), ["MANAGED_TEXT_INPUT_ACTION 6 key=false"])
 
     def test_managed_hardware_canvas(self):
         # HWUI's RenderThread, Skia GL and EGL draw through the GL thunk onto

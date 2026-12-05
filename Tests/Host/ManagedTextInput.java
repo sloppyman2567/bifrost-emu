@@ -8,6 +8,7 @@ import android.text.TextWatcher;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -15,8 +16,9 @@ import android.widget.FrameLayout;
 /**
  * A focused EditText receives the host's text through its InputConnection. The
  * window's BIFROST_TEXT_SCRIPT presses H (which produced "h"), commits "é",
- * composes "ni", replaces it with a commit ("你"), presses Backspace and
- * commits "!". Prints the text as code points.
+ * composes "ni", replaces it with a commit ("你"), presses Backspace, presses
+ * Enter and commits "!". Prints the text as code points, and each call of the
+ * Done field's editor action listener.
  */
 public final class ManagedTextInput extends Activity {
     private static final String EXPECTED = "hé!";
@@ -45,6 +47,12 @@ public final class ManagedTextInput extends Activity {
         FrameLayout content = new FrameLayout(this);
         edit = new EditText(this);
         edit.setSingleLine(true);
+        // As a login field that sends its code from here, without looking which half of a key press it was given.
+        edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        edit.setOnEditorActionListener((view, action, key) -> {
+            System.out.println("MANAGED_TEXT_INPUT_ACTION " + action + " key=" + (key != null));
+            return true;
+        });
         content.addView(edit, new FrameLayout.LayoutParams(600, 160));
         setContentView(content);
         edit.addTextChangedListener(new TextWatcher() {

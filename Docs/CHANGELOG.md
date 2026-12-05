@@ -16,6 +16,9 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Pressing Enter in a one-line text box with an action such as Done or Send now does that action once, as a phone's
+  keyboard does. Some apps ran it twice, which is the likely reason Azur Lane called an emailed login code wrong and
+  then logged in anyway. Multi-line boxes and Shift+Enter work as before.
 - Android apps share copied text with the desktop: copy on the desktop and paste in the app, or the other way round,
   while the app's window has focus. It carries plain text only. A focused app can read what you copied last, passwords
   included. To stop it for an app, switch off "Share copied text with the desktop" in its settings or run

@@ -1554,13 +1554,27 @@ reports committed text and composition as text events in order with key events
 (op 3 returns the payload in the same record), and the launcher delivers them
 with `commitText` and `setComposingText` (cursor after the text). A key press
 that produced text is not also delivered as a key event, or each character would
-type twice; Backspace, Delete, Enter, arrows and shortcuts stay key events. The
+type twice; Backspace, Delete, arrows and shortcuts stay key events, and so does
+Enter except as described below. The
 desktop's own input method (layouts, dead keys, CJK composition) supplies the
 text, so non-ASCII input needs no key mapping. See the
 [window plugin interface](ANDROID_WINDOW_PLUGINS.md#text-input-2026-10-20).
 The composition is anchored at the bottom of the window until apps report a
 caret rectangle (`updateCursorAnchorInfo` is accepted and ignored). There is
 still no on-screen keyboard, and `showSoftInput` reports the keyboard hidden.
+
+Enter in an editor that names an action (an `actionLabel`, or Go, Search, Send,
+Next, Done or Previous in `imeOptions`) is not dispatched as a key: the launcher
+calls `performEditorAction` once, on the press, and drops the repeats and the
+release. `TextView` runs an app's editor action listener on the press of a
+hardware Enter and again on its release, so a listener that does not check which
+acted twice. This is LatinIME's rule
+([`InputLogic`](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/refs/tags/android-15.0.0_r36/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java),
+`CODE_ENTER`) with one difference: an editor that names no action keeps the key.
+`TextView` always names one, so only an app's own view gets there, where
+`BaseInputConnection.performEditorAction` would turn a held Enter into a tap.
+Multi-line editors (`IME_FLAG_NO_ENTER_ACTION`), `IME_ACTION_NONE` and a
+modified Enter keep the key too.
 
 The virtual keyboard (id -1, which `KeyCharacterMap.load` falls back to for every
 other device id) now has Android 15's `Virtual.kcm`: type `FULL`, US QWERTY with
@@ -1715,8 +1729,9 @@ is zero. This follows the no-selected-method path in
 [InputMethodManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java).
 It does not install an on-screen keyboard, or implement WindowManager focus
 arbitration, ViewRoot input stages, or cross-process Java framework services.
-Host key events dispatch directly to the Activity; the desktop's text reaches
-an editor through the [host session](#host-text-input-2026-10-20).
+Host key events dispatch directly to the Activity; the desktop's text, and Enter
+in an editor with an action, reach an editor through the
+[host session](#host-text-input-2026-10-20).
 
 Actual WebView construction also exposed `Settings.Config`'s null-name
 `LIST_config` call. The immutable Settings provider now returns a fresh empty
@@ -1726,8 +1741,8 @@ so DeviceConfig consumers apply their defaults. It does not invent flag values.
 
 The focused probe runs on real ART in both engines and checks service
 publication, inventory copy isolation, invalid clients/displays/users/packages,
-synchronous and asynchronous start results, ResultReceiver visibility and
-privileged-operation rejection:
+synchronous and asynchronous start results, ResultReceiver visibility,
+privileged-operation rejection, and host text input with its Enter rule:
 
 ```sh
 python3 Scripts/Android/test_android_framework.py --services \
@@ -3067,7 +3082,8 @@ disables) is delivered as `KEYCODE_BACK` to NativeActivity and managed apps
 alike; that host key then no longer reaches apps under its own code. The
 `enter_key` setting (`[android] enter_key`, `BIFROST_ANDROID_ENTER_KEY`; default
 `enter`) sends Enter as `dpad_center` or `button_a` for games that draw their own
-cursor. `button_a` reports a gamepad source; a text field keeps a plain Enter,
+cursor. `button_a` reports a gamepad source; a text field keeps a plain Enter
+(managed apps may [perform its action](#host-text-input-2026-10-20) instead),
 and a release follows its press. Whether a given game reacts is not checked.
 Back follows `ActivityClientController.onBackPressed` (android-15.0.0_r1):
 a stacked Activity is asked to finish through its `IRequestFinishCallback`,
