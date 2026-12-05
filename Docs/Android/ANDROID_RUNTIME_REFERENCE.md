@@ -1985,6 +1985,16 @@ not have answer as Android 15's services do on such a device (`ManagedServiceBat
 - No stylus handwriting is delegated, and no dynamic audio policy is accepted.
 - `isProtectedBroadcast` uses the framework's own list; no package has an archived
   icon; `AppWidgetManager.getMaxBitmapMemory` is 1.5 screens of 32-bit pixels.
+- Without GNSS or a geocoder every GNSS registration is silent, reverse geocoding
+  fails, and only the passive provider has properties.
+- Notification importance follows `POST_NOTIFICATIONS`; nothing is promoted.
+  The virtual network is always active. No authority is syncable; the master sync
+  switch is stored for the session. No media controller is trusted.
+- No widget is bound and none can be pinned. Host input events can't be verified
+  and the pointer can't be captured. Activities start only on display 0.
+- Picture-in-picture throws `IllegalStateException`, as on a device without it.
+- `getAllocatableBytes`/`allocateBytes` report the data volume's free space less
+  Android's low-storage reserve; nothing is preallocated.
 
 Focused regression gate (requires the provisioned Android framework and JDK):
 

@@ -28,7 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 final class FrameworkMediaSessions implements FrameworkServices.Call {
-    private enum Contract { dispatchMediaKeyEvent, createSession }
+    private enum Contract { dispatchMediaKeyEvent, createSession, isTrusted }
 
     // ISession and ISessionController, the interfaces handed to the app.
     private enum SessionContract {
@@ -80,6 +80,8 @@ final class FrameworkMediaSessions implements FrameworkServices.Call {
         try { contract = Contract.valueOf(method); }
         catch (IllegalArgumentException unknown) { throw new UnsupportedOperationException("media_session." + method); }
         if (contract == Contract.createSession) return createSession((String) a[0], a[1], (String) a[2], (Bundle) a[3], (Integer) a[4]);
+        // MediaSessionService.isTrusted needs MEDIA_CONTENT_CONTROL or an enabled notification listener.
+        if (contract == Contract.isTrusted) return false;
         // dispatchMediaKeyEvent(packageName, asSystemService, keyEvent, needWakeLock)
         enforcePackage((String) a[0]);
         // A null or non-media key is dropped (with a warning in AOSP); a media key

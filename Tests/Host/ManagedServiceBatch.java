@@ -1297,6 +1297,44 @@ public final class ManagedServiceBatch {
                 (method, a) -> { dismissals.add(method); return null; });
         invoke(client, "dismissKeyguard", token, dismiss, null);
         check(dismissals.equals(Arrays.asList("onDismissError")), "dismissing no keyguard: " + dismissals);
+        Object location = endpoint("location", "android.location.ILocationManager");
+        for (String name : new String[] {"unregisterGnssStatusCallback", "unregisterGnssNmeaCallback",
+                "removeGnssMeasurementsListener", "removeGnssAntennaInfoListener", "removeGnssNavigationMessageListener",
+                "removeProviderRequestListener"}) invoke(location, name, new Object[] {null});
+        invoke(location, "registerGnssStatusCallback", null, NAME, null, "listener");
+        denied(() -> invoke(location, "addProviderRequestListener", new Object[] {null}));
+        check(((android.location.provider.ProviderProperties) invoke(location, "getProviderProperties", "passive"))
+                .getAccuracy() == android.location.provider.ProviderProperties.ACCURACY_FINE
+                && !(Boolean) invoke(location, "isGeocodeAvailable"), "passive provider and geocoder");
+        invalid(() -> invoke(location, "getProviderProperties", "gps"));
+        check(!android.location.Geocoder.isPresent(), "a geocoder was claimed");
+        android.app.NotificationManager notifications = context.getSystemService(android.app.NotificationManager.class);
+        check(notifications.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE
+                || notifications.getImportance() == android.app.NotificationManager.IMPORTANCE_DEFAULT, "importance");
+        check(!notifications.canUseFullScreenIntent(), "full screen intent without its permission");
+        android.net.ConnectivityManager network = context.getSystemService(android.net.ConnectivityManager.class);
+        check(network.isDefaultNetworkActive() == (network.getActiveNetwork() != null), "network activity");
+        Object content = endpoint("content", "android.content.IContentService");
+        denied(() -> invoke(content, "getMasterSyncAutomaticallyAsUser", 0));
+        check(!(Boolean) invoke(endpoint("media_session", "android.media.session.ISessionManager"), "isTrusted", NAME,
+                Process.myPid(), Process.myUid()), "media controller trusted");
+        android.appwidget.AppWidgetManager widgets = android.appwidget.AppWidgetManager.getInstance(context);
+        check(widgets.getAppWidgetInfo(1) == null && widgets.getAppWidgetOptions(1).isEmpty(), "unbound widget");
+        invoke(input, "requestPointerCapture", new Binder(), true);
+        Object tasks = endpoint("activity_task", "android.app.IActivityTaskManager");
+        check((Boolean) invoke(tasks, "isActivityStartAllowedOnDisplay", 0, new Intent(), null, 0)
+                && !(Boolean) invoke(tasks, "isActivityStartAllowedOnDisplay", 4, new Intent(), null, 0), "start display");
+        try {
+            invoke(client, "enterPictureInPictureMode", token, null);
+            throw new AssertionError("picture in picture claimed");
+        } catch (IllegalStateException expected) { checks++; }
+        android.os.storage.StorageManager storage = context.getSystemService(android.os.storage.StorageManager.class);
+        java.util.UUID volume = android.os.storage.StorageManager.UUID_DEFAULT;
+        check(storage.getAllocatableBytes(volume) >= 0, "allocatable bytes");
+        try {
+            storage.allocateBytes(volume, Long.MAX_VALUE);
+            throw new AssertionError("allocated more than the volume holds");
+        } catch (java.io.IOException expected) { checks++; }
         check(!(Boolean) invoke(client, "finishActivityAffinity", unknown)
                 && (Boolean) invoke(client, "finishActivityAffinity", token), "finishing a task by affinity");
     }

@@ -730,6 +730,18 @@ public final class ManagedLauncher {
         services.register("mount", "android.os.storage.IStorageManager", (method, a) -> {
             if (method.equals("getVolumeList"))
                 return ((Integer) a[0]) == 0 ? new StorageVolume[] {volume} : new StorageVolume[0];
+            // StorageManagerService.getAllocatableBytes: usable space beyond the low-storage reserve
+            // (a twentieth of the volume, at most 500 MiB); nothing is preallocated.
+            if (method.equals("getAllocatableBytes") || method.equals("allocateBytes")) {
+                java.io.File data = new java.io.File("/data");
+                long free = Math.max(0, data.getUsableSpace() - Math.min(data.getTotalSpace() / 20, 500L << 20));
+                if (method.equals("getAllocatableBytes")) return free;
+                if ((Long) a[1] > free)
+                    throw (RuntimeException) Class.forName("android.os.ParcelableException")
+                            .getConstructor(Throwable.class).newInstance(new java.io.IOException(
+                                    "Failed to allocate " + a[1] + " because only " + free + " allocatable"));
+                return null;
+            }
             // StorageManagerService.fixupAppDir asks vold to reset an app directory's ownership after the app
             // changed it; the directories here are ordinary files of the one user.
             if (method.equals("fixupAppDir")) {
@@ -763,6 +775,10 @@ public final class ManagedLauncher {
                     return gamepads.hasKeys((Integer) a[0], (int[]) a[2], (boolean[]) a[3], KeyCharacterMap.VIRTUAL_KEYBOARD);
                 // No device here can vibrate; a gamepad's rumble code asks.
                 case "getVibratorIds": return new int[0];
+                // Host events carry no signature to verify, and the host pointer cannot be captured.
+                case "verifyInputEvent": java.util.Objects.requireNonNull(a[0], "event"); return null;
+                case "requestPointerCapture": java.util.Objects.requireNonNull(a[0], "channel"); return null;
+                case "vibrateCombined":
                 // InputManagerService on devices without a vibrator or sensors: vibration is dropped, no
                 // sensor can be enabled, and one listener per process may still register.
                 case "vibrate":
@@ -838,7 +854,21 @@ public final class ManagedLauncher {
         audio.install(services);
         new FrameworkMediaRouter(packages).install(services);
         new FrameworkMediaSessions(packages).install(services);
-        services.register("content", "android.content.IContentService", content::call);
+        boolean[] masterSync = {true};
+        services.register("content", "android.content.IContentService", (method, a) -> {
+            // ContentService: no sync adapter is registered, so no authority is syncable, and the master
+            // sync switch starts on.
+            if (method.equals("getIsSyncable") || method.startsWith("getMasterSync")) {
+                requirePermission("READ_SYNC_SETTINGS");
+                return method.equals("getIsSyncable") ? (Object) 0 : (Object) masterSync[0];
+            }
+            if (method.startsWith("setMasterSync")) {
+                requirePermission("WRITE_SYNC_SETTINGS");
+                masterSync[0] = (Boolean) a[0];
+                return null;
+            }
+            return content.call(method, a);
+        });
         services.register("window", "android.view.IWindowManager", (method, a) -> {
             switch (method) {
                 case "hasNavigationBar": return false;
@@ -990,6 +1020,10 @@ public final class ManagedLauncher {
                         case "setShowWhenLocked":
                         case "setInheritShowWhenLocked":
                         case "setTurnScreenOn": return null;
+                        // ensureValidPictureInPictureActivityParams on a device without picture-in-picture.
+                        case "setPictureInPictureParams":
+                        case "enterPictureInPictureMode":
+                            throw new IllegalStateException(method + ": Device doesn't support picture-in-picture mode.");
                         // Window transitions are not animated here (see overridePendingTransition).
                         case "overrideActivityTransition": return null;
                         case "isTopOfTask": return activities.isTopOfTask((IBinder) a[0]);
@@ -1014,6 +1048,8 @@ public final class ManagedLauncher {
             if (method.equals("startActivity") || method.equals("startActivityAsUser"))
                 return activities.start(a);
             if (method.equals("getAppTasks")) return activities.appTasks((String) a[0], services);
+            // Only the default display exists for an Activity to start on.
+            if (method.equals("isActivityStartAllowedOnDisplay")) return (Integer) a[0] == 0;
             // StrictMode asks to hear of blocked background starts; no start is blocked that way here.
             if (method.equals("registerBackgroundActivityStartCallback")) {
                 java.util.Objects.requireNonNull(a[0], "callback");
@@ -1272,6 +1308,10 @@ public final class ManagedLauncher {
      */
     private static void registerProfiles(Object loaded) throws Exception {
         call(loaded, "registerAppInfoToArt", new Class<?>[0]);
+    }
+
+    private static void requirePermission(String name) {
+        if (!packages.granted("android.permission." + name)) throw new SecurityException("Requires " + name);
     }
 
     private static Object call(Object target, String name, Class<?>[] types, Object... arguments)

@@ -51,7 +51,10 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         enqueueToast,
         cancelToast,
         finishToken,
-        getZenMode
+        getZenMode,
+        getPackageImportance,
+        canUseFullScreenIntent,
+        canBePromoted
     }
 
     @Override public String[] methods() {
@@ -251,6 +254,9 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         // NotificationManager.getCurrentInterruptionFilter: Do Not Disturb is off, as on a fresh device
         // (Settings.Global.ZEN_MODE_OFF); it takes no package and needs no permission.
         if (contract == Contract.getZenMode) return 0;
+        // NotificationManagerService.canUseFullScreenIntent: the caller's USE_FULL_SCREEN_INTENT.
+        if (contract == Contract.canUseFullScreenIntent)
+            return packages.granted("android.permission.USE_FULL_SCREEN_INTENT");
         // These are app APIs. Administrative ForPackage/listener operations
         // remain unavailable; POST_NOTIFICATIONS never gates channel creation.
         PackageInfo pkg = owner((String) a[0]);
@@ -258,6 +264,11 @@ final class FrameworkNotifications implements FrameworkServices.Call {
             return packages.checkPermission("android.permission.POST_NOTIFICATIONS", pkg.applicationInfo.uid,
                     android.content.Context.DEVICE_ID_DEFAULT) == PackageManager.PERMISSION_GRANTED;
         if (method.equals("isNotificationPolicyAccessGranted")) return false;
+        if (contract == Contract.getPackageImportance)
+            return packages.granted("android.permission.POST_NOTIFICATIONS")
+                    ? android.app.NotificationManager.IMPORTANCE_DEFAULT : android.app.NotificationManager.IMPORTANCE_NONE;
+        // Promoted ongoing notifications are not offered (no Flags.apiRichOngoing here).
+        if (contract == Contract.canBePromoted) return false;
         if (contract == Contract.canNotifyAsPackage) {
             user((Integer) a[2]);
             if (pkg.packageName.equals(a[1])) return true;

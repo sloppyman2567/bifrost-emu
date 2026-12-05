@@ -12,7 +12,8 @@ import java.util.Objects;
 final class FrameworkAppWidgets implements FrameworkServices.Call {
     private enum Contract {
         getAppWidgetIds, getInstalledProvidersForProfile, isRequestPinAppWidgetSupported, notifyProviderInheritance,
-        getMaxBitmapMemory
+        getMaxBitmapMemory, getAppWidgetInfo, getAppWidgetOptions, notifyAppWidgetViewDataChanged,
+        requestPinAppWidget
     }
 
     @Override public String[] methods() {
@@ -64,6 +65,11 @@ final class FrameworkAppWidgets implements FrameworkServices.Call {
                 int[] metrics = displays.metrics();
                 return 6 * metrics[0] * metrics[1];
             }
+            // No widget is ever bound, so a widget id finds nothing and has no options.
+            case getAppWidgetInfo: enforceCallFromPackage((String) a[0]); return null;
+            case getAppWidgetOptions: enforceCallFromPackage((String) a[0]); return android.os.Bundle.EMPTY;
+            case notifyAppWidgetViewDataChanged: enforceCallFromPackage((String) a[0]); return null;
+            case requestPinAppWidget: return false;
             // ShortcutRequestPinProcessor: pinning needs a default launcher that confirms requests; none exists here.
             case isRequestPinAppWidgetSupported: return false;
             // AppWidgetServiceImpl.notifyProviderInheritance (android-15.0.0_r1): a null array or null
