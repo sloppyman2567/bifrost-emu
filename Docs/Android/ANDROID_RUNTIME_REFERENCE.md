@@ -316,6 +316,12 @@ authenticator transaction (an authenticator reading its own account data).
   lock and replace the file atomically; a process notices another's change
   within about 1.5 s and sends its own receivers `LOGIN_ACCOUNTS_CHANGED`.
   Replacing a runtime root keeps the file.
+- **Who can read it.** The file is not encrypted. It is mode 0600, set on the
+  new file before the data goes in, and each install and launch closes
+  `<state>/.google` and every app's directory to other host users
+  (`close_state_to_others`). That does not keep an app out: the account service
+  runs in each app's own process, so app code can read its root's copy, the
+  Google account's long-lived token included.
 - **Authenticator binds** run with the system's identity
   (`FrameworkServiceRuntime.SYSTEM_BIND`: no export or permission check on the
   target service, which microG declares unexported) and the session app's uid

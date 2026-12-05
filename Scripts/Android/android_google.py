@@ -74,7 +74,7 @@ def prepare(state, activity=LOGIN_ACTIVITY, request=None, requester=None):
     `request` is the host directory of an app's staged request for that Activity and `requester`
     the app (package and label) that asked, which Asgard shows while the window is open."""
     directory = app_directory(state)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     from android_sessions import publish
     publish(directory / "package.json", {
         "schema_version": 1, "package": GMS, "label": "Google account", "system": True,
@@ -177,9 +177,22 @@ def import_shared(state, root):
 
 def _copy_text(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_name(path.name + ".tmp")
-    pending.write_text(json.dumps(value, sort_keys=True) + "\n")
-    pending.replace(path)
+    # A temporary file is owner-only, as the account file this may replace must stay.
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(json.dumps(value, sort_keys=True) + "\n")
+            stream.flush()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def shared_directory(state):
+    """The shared copy's directory, closed to other users from the start."""
+    directory = Path(state) / SHARED
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
 
 
 def games_profile_allowed(state):
@@ -192,7 +205,7 @@ def games_profile_allowed(state):
 
 
 def set_games_profile(state, allowed):
-    _copy_text(Path(state) / SHARED / GAMES_PROFILE, {"version": 1, "allow_create_player": bool(allowed)})
+    _copy_text(shared_directory(state) / GAMES_PROFILE, {"version": 1, "allow_create_player": bool(allowed)})
 
 
 def apply_games_profile(state, root):
@@ -241,7 +254,7 @@ def publish_shared(state, root):
     except (OSError, ValueError):
         pass
     if not (root / ACCOUNTS).is_file(): return False
-    shared = Path(state) / SHARED
+    shared = shared_directory(state)
     for name in IDENTITY:
         if (root / name).is_file(): _copy(root / name, shared / name)
         else: (shared / name).unlink(missing_ok=True)

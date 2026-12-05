@@ -630,6 +630,10 @@ screen (a Google Sign-In button, `AccountManager.addAccount`), it opens in the
 same kind of separate window and returns to the app; the library window then
 says which app asked, and the dialog's hint names it.
 
+The saved sign-in is not encrypted. Asgard keeps it, and every app's folder, closed to other users of the computer, but
+a copy of the state folder (a backup, or a zip of a checkout with `android-state` inside) carries the sign-in with it.
+An app you launch can probably read it too, so sign in only with an account you are willing to trust your apps with.
+
 ## Optional real Media NDK bundle
 
 The Media NDK can run as guest ARM64 code through Bionic. Provision the actual

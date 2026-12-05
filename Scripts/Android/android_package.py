@@ -150,7 +150,7 @@ def manifest_contract(path, aapt2):
 def app_lock(directory, blocking=True, on_busy=None):
     """on_busy: called when a non-blocking lock is taken; if it returns True (it asked the holder to finish), the
     lock is waited for, up to 30 s."""
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (directory / ".install.lock").open("a+b") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
@@ -249,6 +249,40 @@ def require_toolchain(runtime, adapters, aapt2, apksigner):
                              "(or everything that is missing: python3 Scripts/Android/asgard.py setup)")
 
 
+def close_to_others(path):
+    """Remove the group's and other users' access to a file or directory; a symlink is left alone."""
+    try:
+        mode = os.lstat(path).st_mode
+        if not stat.S_ISLNK(mode) and mode & 0o077:
+            os.chmod(path, stat.S_IMODE(mode) & ~0o077)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as error:
+        print(f"Warning: other users of this computer may be able to read {path}: {error}", file=sys.stderr)
+
+
+def close_state_to_others(state):
+    """Close the shared Google accounts and every app's directory under `state` to other users of the computer: they
+    hold sign-in tokens, keys, saves and traces. Directories made before this used the umask's default mode, as did
+    account files a session rewrote."""
+    import android_google
+    if not state.is_dir():
+        return
+    for directory in state.iterdir():
+        if directory.name == android_google.SHARED:
+            accounts = directory / android_google.ACCOUNTS
+        elif PACKAGE.fullmatch(directory.name):
+            accounts = directory / "managed/rootfs" / android_google.ACCOUNTS
+        else:
+            continue
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        close_to_others(directory)
+        # Guest processes write below an app's directory: never follow a link of theirs out of it.
+        if os.path.realpath(accounts).startswith(os.path.realpath(directory) + os.sep):
+            close_to_others(accounts)
+
+
 def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None, *, allow_downgrade=False):
     require_toolchain(runtime, adapters, aapt2, apksigner)
     runtime_module = verify_runtime(runtime)
@@ -257,7 +291,8 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
         name: value for name, value in adapter_metadata["files"].items()
         if not name.startswith("managed/")})
     media_metadata = media.verify(media_root) if media_root is not None else None
-    state.mkdir(parents=True, exist_ok=True)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    close_state_to_others(state)
     with tempfile.TemporaryDirectory(prefix=".apk-validation-", dir=state) as work:
         staging = Path(work)
         # Snapshot the input first: verification and installation see the same bytes.
@@ -631,6 +666,7 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
            emu_args=(), timeout=0, trace_apk=None, trace_after=0, trace_duration=15, session_id=None):
     if not PACKAGE.fullmatch(package):
         raise ValueError("Invalid package name")
+    close_state_to_others(state)
     app = state / package
     from android_sessions import Session, app_id
     from android_managed import cancel_optimizer

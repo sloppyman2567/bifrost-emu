@@ -98,7 +98,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Accounts: `FrameworkAccounts` is Android 15's AccountManagerService for one
   user, one instance per guest process over `FrameworkAccountStore`'s shared
   JSON file (`/data/system/users/0/bifrost-accounts.json`; lock, atomic replace,
-  kept across root replacement). Identity is `Process.myUid()`, never
+  kept across root replacement). The file holds tokens unencrypted: every writer
+  keeps it owner-only (guest `fchmod` before the data, host temporary files), and
+  `android_package.close_state_to_others` (each install and launch) closes
+  `<state>/.google` and app directories to other host users. App code can still
+  read its root's copy, because the service is in-process; that is open. Identity is `Process.myUid()`, never
   `Binder.getCallingUid()`: these services are in-process and an authenticator
   serves transactions under the session's uid. Authenticator binds go through
   `FrameworkServiceRuntime.SYSTEM_BIND`; keep it set only around that

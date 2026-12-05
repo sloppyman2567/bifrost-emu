@@ -1771,6 +1771,21 @@ public final class ManagedServiceBatch {
         } catch (SecurityException refused) { check(!permitted && refused.getMessage().contains("USE_BIOMETRIC"), "canAuthenticate: " + refused); }
         System.out.println("MANAGED_MEDIA_LOCALE_LEGACY_AUTH_OK permitted=" + permitted);
     }
+    // The account file holds sign-in tokens: every write leaves it owner-only, also over an older, open file.
+    private static void accountStore() throws Exception {
+        File file = new File("/data/local/tmp/batch-accounts/accounts.json");
+        file.delete();
+        FrameworkAccountStore store = new FrameworkAccountStore(file);
+        store.update(state -> state.add(new android.accounts.Account("batch", "org.bifrost.batch")));
+        check((android.system.Os.stat(file.getPath()).st_mode & 0777) == 0600, "new account file mode");
+        android.system.Os.chmod(file.getPath(), 0644);
+        store.update(state -> { state.touch(); return null; });
+        check((android.system.Os.stat(file.getPath()).st_mode & 0777) == 0600, "rewritten account file mode");
+        check(store.read().entries.size() == 1, "account file contents");
+        file.delete();
+        System.out.println("MANAGED_ACCOUNT_STORE_OK");
+    }
+
     // The framework's AndroidKeyStore provider over FrameworkKeystore (keystore2 + software KeyMint).
     private static void keystore() throws Exception {
         java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
@@ -2180,6 +2195,7 @@ public final class ManagedServiceBatch {
         battery(context); vibratorAndKeyguard(context); usageAndNetworkStats(context); mediaLocaleLegacyAuth(context); batteryFromSupplies(context); clipboard(context, packages);
         alarmsAccountsLocation(context);
         keystore();
+        accountStore();
         settings(context, system, packages, pkg);
         System.out.println("MANAGED_SETTINGS_OK");
         pendingIntents(context, thread, loaded, packages);

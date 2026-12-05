@@ -3949,6 +3949,7 @@ class GoogleAccountStateTests(unittest.TestCase):
             self.assertEqual(google.accounts(state), [])
             self.assertTrue(google.publish_shared(state, signed_in))
             self.assertEqual([entry["name"] for entry in google.accounts(state)], ["user@example.test"])
+            self.assertEqual((state / google.SHARED).stat().st_mode & 0o077, 0)
             self.assertFalse(google.publish_shared(state, signed_in))
             # The game root receives the accounts and the device registration, not microG's settings.
             self.assertTrue(google.import_shared(state, game))
@@ -3961,6 +3962,7 @@ class GoogleAccountStateTests(unittest.TestCase):
             # Signing out on the host reaches the game at its next launch.
             google.remove(state, "user@example.test")
             self.assertEqual(google.accounts(state), [])
+            self.assertEqual((state / google.SHARED / google.ACCOUNTS).stat().st_mode & 0o777, 0o600)
             self.assertTrue(google.import_shared(state, game))
             self.assertEqual([entry["name"] for entry in json.loads((game / google.ACCOUNTS).read_text())["accounts"]], ["other"])
             with self.assertRaises(ValueError): google.remove(state, "user@example.test")
@@ -3970,6 +3972,33 @@ class GoogleAccountStateTests(unittest.TestCase):
             (game / google.ACCOUNTS).write_text(json.dumps(document))
             self.assertTrue(google.publish_shared(state, game))
             self.assertEqual([entry["name"] for entry in google.accounts(state)], ["user@example.test"])
+
+    def test_state_is_closed_to_other_users(self):
+        # App directories hold sign-in tokens, keys and traces; the usual umask left them open to any local user.
+        import android_google as google
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state"
+            account_files = [state / google.SHARED / google.ACCOUNTS,
+                             state / "org.example.game/managed/rootfs" / google.ACCOUNTS]
+            other = state / "not-an-app"
+            linked = state / "org.example.linked/managed/rootfs" / google.ACCOUNTS
+            for path in [*account_files, other / "file", linked]:
+                path.parent.mkdir(parents=True)
+            for path in account_files:
+                path.write_text("{}")
+                path.chmod(0o644)
+            outside = Path(directory) / "host-file"  # a link a guest planted must not change what it names
+            outside.write_text("")
+            outside.chmod(0o644)
+            linked.symlink_to(outside)
+            directories = [state / google.SHARED, state / "org.example.game", other]
+            for path in directories:
+                path.chmod(0o755)
+            package.close_state_to_others(state)
+            mode = lambda path: path.stat().st_mode & 0o777
+            self.assertEqual([mode(path) for path in account_files], [0o600, 0o600])
+            self.assertEqual([mode(path) for path in directories], [0o700, 0o700, 0o755])
+            self.assertEqual(mode(outside), 0o644)
 
     def test_activity_requests_are_validated_staged_and_answered(self):
         import json
