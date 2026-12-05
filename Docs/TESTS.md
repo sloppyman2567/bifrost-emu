@@ -10,6 +10,36 @@ On 2026-11-01, with every fixture provisioned, the strict suite passed **377/377
 (15 JIT-only tests are not run there), and `make verify` passed 100 differential fixtures plus ten threaded oracle runs. Missing
 fixtures fail strict mode; environment skips (exit 77) stay visible. This is a dated figure, not a claim about the current tree.
 
+## Android app smoke runs
+
+`Scripts/Testing/android_app_smoke.py` tries ten free Android apps from F-Droid, one after another, and says where each
+one first stops. It is not part of the test suite. **It opens real windows**, so run it when you aren't using the desktop,
+and leave the windows alone while it runs: a click changes what the logs show.
+
+```sh
+python3 Scripts/Testing/android_app_smoke.py                    # all ten, 60 seconds each
+python3 Scripts/Testing/android_app_smoke.py --only newpipe     # one of them
+python3 Scripts/Testing/android_app_smoke.py --debug fault      # with more trace channels
+python3 Scripts/Testing/android_app_smoke.py --fetch-only       # download without starting anything
+python3 Scripts/Testing/android_app_smoke.py --judge RUN        # read a finished run's logs again
+```
+
+It needs a provisioned Android setup (`make android-provision`). Downloads, installed apps and results go under
+`build/android-smoke/`; each app is removed again unless you pass `--keep`. The apps and their SHA-256 hashes are pinned in
+`Scripts/Testing/android_smoke_apps.json`. They run without your Google account, with the desktop clipboard turned off and,
+where systemd allows it, under memory, swap and task limits. That is not a sandbox ([security](SECURITY.md)).
+
+| Verdict | What the logs showed |
+|---|---|
+| `presents` | Frames reached the window. It doesn't say the app works. |
+| `one-colour` | Every sampled frame was the same single colour. |
+| `no-frames`, `no-activity` | Still alive at the time limit, but nothing drawn, or no screen resumed. |
+| `main-stall` | The app's main thread was still stuck at the end. |
+| `java-crash`, `native-crash`, `ended-early` | It crashed or exited before the time limit. |
+| `install-failed` | It wouldn't install. |
+
+The report also lists the system calls Bifrost didn't support and the requests to other apps that nothing answered.
+
 ## Test inventory
 
 Original regression sources ship under Bifrost's Unlicense. Generated guest

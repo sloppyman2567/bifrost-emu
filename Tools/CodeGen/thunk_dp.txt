@@ -531,7 +531,7 @@ eglGetSyncAttribKHR       EGL    iiip          -     -              -
 eglSignalSyncKHR          EGL    iii           -     -              -
 eglDupNativeFenceFDANDROID EGL   ii            -     -              -
 eglWaitSyncKHR            EGL    iii           -     -              -
-eglSwapBuffersWithDamageKHR EGL  iipi          -     -              -
+eglSwapBuffersWithDamageKHR EGL  iipi          -     PRESENT        -
 eglSetDamageRegionKHR     EGL    iipi          -     -              -
 
 # ── libSDL2.so / libSDL2-2.0.so.0 ──────────────────────────────────────

@@ -546,7 +546,7 @@ inline constexpr Spec specs[] = {
     {LibFamily::EGL, "eglSignalSyncKHR", "iii", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::EGL, "eglDupNativeFenceFDANDROID", "ii", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::EGL, "eglWaitSyncKHR", "iii", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
-    {LibFamily::EGL, "eglSwapBuffersWithDamageKHR", "iipi", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
+    {LibFamily::EGL, "eglSwapBuffersWithDamageKHR", "iipi", RetKind::PLAIN, Policy::PRESENT, SizeKind::NONE, false},
     {LibFamily::EGL, "eglSetDamageRegionKHR", "iipi", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::SDL, "SDL_Init", "i", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::SDL, "SDL_InitSubSystem", "i", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},

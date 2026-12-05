@@ -219,7 +219,10 @@ BIFROST_FRAME_TRACE=1 ./bifrost-emu app.elf
 - `BIFROST_FRAME_TRACE=1` prints one line per presented frame with the wall
   clock and the frame time, then a summary every 100 frames: rate, mean, max and
   the share of frames over 33, 50 and 100 ms. It sits in the desktop library's
-  present path, so it only prints for a guest that presents there.
+  present path, so it only prints for a guest that presents there. It counts
+  `eglSwapBuffers` and `eglSwapBuffersWithDamageKHR` (what Android's own screens
+  draw with); the pixel samples of the back buffer come with `eglSwapBuffers`
+  only, and Vulkan presents print their own `[window-stats] present` line.
 
 Ranges are guest pcs, `[lo, hi)`. They are only stable when the code's load
 address is: Android's ART relocates its boot image on every run, even with
