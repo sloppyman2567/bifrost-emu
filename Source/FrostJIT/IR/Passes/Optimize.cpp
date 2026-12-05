@@ -437,6 +437,9 @@ void optimize_ir(IRBlock& block) {
     }
     // Pass 1: walk forward, fold constants, propagate copies, cache
     // ARM64 register loads.
+    // Bit v: vreg v (a guest register's own, 0-31) may be held by the tables, because an op wrote it or a
+    // STORE_REG named it. Only then does a store to that register have anything to drop.
+    uint32_t own_vregs = 0;
     for (size_t i = 0; i < block.insts.size(); i++) {
         IRInst& inst = block.insts[i];
         // If this instruction reassigns a vreg, invalidate any copies
@@ -452,6 +455,8 @@ void optimize_ir(IRBlock& block) {
             inst.src2 = copies.find(inst.src2);
         if (inst.aux && copies.has(inst.aux))
             inst.aux = copies.find(inst.aux);
+        const uint16_t named = inst.op == IROp::STORE_REG ? inst.src1 : inst.dest;
+        if (named < 32) own_vregs |= 1u << named;
         switch (inst.op) {
             case IROp::NOP:
                 break;
@@ -521,7 +526,17 @@ void optimize_ir(IRBlock& block) {
                 break;
             }
             case IROp::STORE_REG: {
-                // dest is the ARM64 reg index; src1 is the vreg being stored.
+                // dest is the ARM64 reg index; src1 is the vreg being stored. dest is also the register's own vreg,
+                // which some ops write directly (umov): `mov x8, x5` after one records x8 as vreg 5. This store
+                // changes that vreg's value, so nothing forwarded from it holds any longer.
+                if (inst.src1 != inst.dest) {
+                    consts.clear(inst.dest);
+                    copies.clear(inst.dest);
+                    if (inst.dest < 32 && (own_vregs >> inst.dest & 1)) {  // the scans over both tables
+                        invalidate_vreg_in_cache(inst.dest);
+                        copies.clear_source(inst.dest);
+                    }
+                }
                 arm_reg_cache.set(inst.dest, inst.src1);
                 // The stored value becomes the cached value of arm_reg[dest].
                 if (consts.has(inst.src1))

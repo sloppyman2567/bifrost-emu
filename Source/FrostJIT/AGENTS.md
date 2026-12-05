@@ -327,6 +327,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - Every op that writes an architectural GPR directly must update the optimizer's
   forwarding cache and `writes_arch_gpr_directly()` pin-selection predicate.
   Flags-only ops such as CCMP/CCMN do not write placeholder GPR destinations.
+- After a direct write, vregs 0-31 name values in the forwarding tables, so `STORE_REG` to a register also drops every
+  cache entry, copy and constant held for that register's own vreg. Without it `umov x5; mov x8, x5; mov x5, #0x3f`
+  gave x8 the new x5 (zstd -12 crashed). `jit_fwd_direct_write` covers it.
 - An IR op that reads or writes `cpu.regs[]` by index instead of through vregs must be a barrier in `optimize_ir`'s forwarding pass and its
   dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls), or force the block-wide forwarding veto, which only an LSE `ATOMIC` does.
   `LDXR/STXR/STLR_FAST` use vregs and need neither; `jit_llsc_native` covers registers across them in one block.

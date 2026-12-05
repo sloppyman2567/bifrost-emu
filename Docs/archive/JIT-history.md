@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A register copied after `umov` followed its source (2026-12-04)
+
+Found while profiling integer programs: the static AArch64 `zstd` 1.6.0 in
+`Tests/Apps` segfaulted compressing a 16 MB text at level 12 (512 KB was
+enough); QEMU compressed it. It needed Carry's exit follow, and a flip limit in
+a throwaway build put it on the eighth flip, block `0x42c664` of the row match
+finder. Its IR tested a constant for `cbz x8`: after `umov` wrote x5 directly,
+`mov x8, x5` recorded x8 as x5's own vreg, and the later `mov w5, #0x3f` left
+that entry in place and marked the vreg constant. Carry only put the three in
+one block. A direct guest probe fails without Carry and passes with
+`BIFROST_NO_FWD=1`. `STORE_REG` now drops what was forwarded from the stored
+register's own vreg. `umov` and `smov` are the two ops the translator hands a
+guest destination; the `smov` forms inspected went to the interpreter.
+
+Checked: `jit_fwd_direct_write` (61 checks, same on QEMU) failed 9 on the build
+before; `zstd --single-thread` -12 and -19 output is byte-identical to QEMU's.
+Translation cost: the ART JNI bootstrap runs 0.30% more instructions (6.928 to
+6.949 G, means of six alternating runs); scanning on every store, without the
+`own_vregs` mask, cost 0.61%.
+
 ## `jit_mt_publication`'s signal-return miss was the preemption ticker (2026-12-04)
 
 The multithreaded signal-return check expected the handler's `ret` to chain

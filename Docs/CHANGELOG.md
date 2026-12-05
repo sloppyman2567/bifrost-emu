@@ -126,6 +126,8 @@ have.
   had been woken, so timed waits didn't sleep, and glibc's `sem_timedwait` could spin forever. A signal such as an
   alarm ends the wait, as on Linux.
 - The window stats no longer call a Vulkan game OpenGL ES because the app also draws with GL, for example in its menus.
+- A JIT bug could give a program the wrong value in a register after NEON code moved a vector element into a general
+  register (`umov`). Zstandard crashed this way while compressing at level 12.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 
