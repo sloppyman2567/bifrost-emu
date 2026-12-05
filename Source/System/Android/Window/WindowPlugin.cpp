@@ -32,6 +32,10 @@ public:
       api_.set_text_input = nullptr;
       api_.poll_text = nullptr;
     }
+    if (!api_.poll_clipboard || !api_.set_clipboard) {
+      api_.poll_clipboard = nullptr;
+      api_.set_clipboard = nullptr;
+    }
   }
   ~PluginWindowBackend() override {
     if (instance_) {
@@ -52,6 +56,21 @@ public:
                               + sizeof(api_.set_cursor) || !api_.set_cursor)
       return -ENOTSUP;
     return status(api_.set_cursor(instance_, cursor));
+  }
+  int poll_clipboard(std::string &text) override {
+    if (!api_.poll_clipboard) return -ENOTSUP;
+    const char *utf8 = nullptr;
+    uint32_t length = 0;
+    const int32_t result = api_.poll_clipboard(instance_, &utf8, &length);
+    if (result != 1) return status(result);
+    if (!utf8 || !length || length > BIFROST_WINDOW_CLIPBOARD_MAX || std::memchr(utf8, '\0', length)) return -EPROTO;
+    text.assign(utf8, length);
+    return 1;
+  }
+  int set_clipboard(const std::string &text) override {
+    if (!api_.set_clipboard) return -ENOTSUP;
+    if (text.size() > BIFROST_WINDOW_CLIPBOARD_MAX || text.find('\0') != std::string::npos) return -EINVAL;
+    return status(api_.set_clipboard(instance_, text.c_str(), static_cast<uint32_t>(text.size())));
   }
   int create() {
     int result = status(api_.create(&instance_));

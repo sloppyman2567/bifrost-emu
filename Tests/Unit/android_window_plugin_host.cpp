@@ -52,7 +52,15 @@ int main(int argc, char **argv) {
     CHECK(contents(log).find("cursor -1") == std::string::npos && contents(log).find("cursor 12") == std::string::npos);
     mode("cursor-fail");
     CHECK(manager.set_cursor(BIFROST_WINDOW_CURSOR_TEXT) == -EIO);
+    // The desktop clipboard crosses the plugin both ways.
+    mode("clipboard");
+    manager.pump_host_events(nullptr);
+    std::string clip;
+    CHECK(manager.take_clipboard(clip) == 1 && clip == "from plugin");
     mode("");
+    CHECK(manager.share_clipboard("to plugin") == 0);
+    manager.pump_host_events(nullptr);
+    CHECK(contents(log).find("clipboard 9 to plugin\n") != std::string::npos);
     CHECK(manager.host_native_window() == (uint64_t(800) << 32 | 600));
     CHECK(manager.native_display() != nullptr);
     mode("resize-fail");
@@ -146,7 +154,7 @@ int main(int argc, char **argv) {
     CHECK(!manager.install_window_backend(frost::make_sdl_android_window_backend()));
     // Destructor must close the owned window while the DSO is resident.
   }
-  CHECK(contents(log) == "create\nopen\ntask-hide\ntask-show\ncursor 3\ncursor 1\nclose\ndestroy\nunload\n");
+  CHECK(contents(log) == "create\nopen\ntask-hide\ntask-show\ncursor 3\ncursor 1\nclipboard 9 to plugin\nclose\ndestroy\nunload\n");
   // Poll has its own positive-success contract; poison is discarded.
   auto polling = frost::load_android_window_backend(argv[1], error);
   CHECK(polling);
@@ -251,6 +259,15 @@ int main(int argc, char **argv) {
       CHECK(event.type == BIFROST_WINDOW_TEXT);
       CHECK(texting->poll_text(payload) == -EPROTO && payload.length == 0);
       CHECK(texting->set_text_input(false, 0, 0, 0, 0) == 0);
+    }
+    // Text with a NUL is refused; a plugin from before the clipboard still loads without it.
+    {
+      std::string clip;
+      mode("clipboard-nul");
+      CHECK(texting->poll_clipboard(clip) == -EPROTO);
+      mode("no-clipboard");
+      auto no_clipboard = frost::load_android_window_backend(argv[1], error);
+      CHECK(no_clipboard && no_clipboard->poll_clipboard(clip) == -ENOTSUP && no_clipboard->set_clipboard("x") == -ENOTSUP);
     }
     // A plugin from before set_cursor still loads and everything else works.
     mode("no-cursor");

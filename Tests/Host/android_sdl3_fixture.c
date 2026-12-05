@@ -26,7 +26,7 @@ bool SDL_SetWindowFullscreen(SDL_Window *window, bool fullscreen) {
 SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *window) {
     (void)window;
     const char *state = getenv("BIFROST_TEST_SDL_WINDOW_FLAGS");
-    SDL_WindowFlags flags = SDL_WINDOW_INPUT_FOCUS;
+    SDL_WindowFlags flags = state && strstr(state, "unfocused") ? 0 : SDL_WINDOW_INPUT_FOCUS;
     if (state && strstr(state, "minimized")) flags |= SDL_WINDOW_MINIMIZED;
     if (state && strstr(state, "hidden")) flags |= SDL_WINDOW_HIDDEN;
     if (state && strstr(state, "occluded")) flags |= SDL_WINDOW_OCCLUDED;
@@ -34,6 +34,21 @@ SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *window) {
     if (fake_fullscreen || (state && strstr(state, "fullscreen"))) flags |= SDL_WINDOW_FULLSCREEN;
     return flags;
 }
+/* BIFROST_TEST_SDL_CLIPBOARD is the desktop clipboard's text; a copy is logged as "copy TEXT". */
+char *SDL_GetClipboardText(void) {
+    const char *text = getenv("BIFROST_TEST_SDL_CLIPBOARD");
+    const size_t size = strlen(text ? text : "") + 1;
+    char *copy = malloc(size);
+    if (copy) memcpy(copy, text ? text : "", size);
+    return copy;
+}
+bool SDL_SetClipboardText(const char *text) {
+    char line[256];
+    snprintf(line, sizeof(line), "copy %s", text);
+    record(line);
+    return true;
+}
+void SDL_free(void *memory) { free(memory); }
 /* BIFROST_TEST_SDL_THEME is the desktop's colour scheme: dark, unknown, or (unset) light. */
 SDL_SystemTheme SDL_GetSystemTheme(void) {
     const char *theme = getenv("BIFROST_TEST_SDL_THEME");
@@ -310,12 +325,18 @@ bool SDL_PollEvent(SDL_Event *event) {
     }
     /* theme is the event SDL sends when the desktop's colour scheme changed (it names no window). */
     if (!strcmp(mode, "theme")) { event->type = SDL_EVENT_SYSTEM_THEME_CHANGED; return true; }
+    /* clipboard: another program set the desktop clipboard; clipboard-own: this one did. */
+    if (!strncmp(mode, "clipboard", 9)) {
+        event->type = SDL_EVENT_CLIPBOARD_UPDATE; event->clipboard.owner = !strcmp(mode, "clipboard-own");
+        return true;
+    }
     /* window:NAME is a state event of the window itself, window-other:NAME of another one. */
     if (!strncmp(mode, "window:", 7) || !strncmp(mode, "window-other:", 13)) {
         static const struct { const char *name; SDL_EventType type; } names[] = {
             {"shown", SDL_EVENT_WINDOW_SHOWN}, {"hidden", SDL_EVENT_WINDOW_HIDDEN},
             {"minimized", SDL_EVENT_WINDOW_MINIMIZED}, {"restored", SDL_EVENT_WINDOW_RESTORED},
             {"occluded", SDL_EVENT_WINDOW_OCCLUDED}, {"exposed", SDL_EVENT_WINDOW_EXPOSED},
+            {"focus", SDL_EVENT_WINDOW_FOCUS_GAINED},
         };
         const bool other = mode[6] == '-';
         const char *name = strchr(mode, ':') + 1;

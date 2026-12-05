@@ -324,8 +324,18 @@ window's size, and whether it was maximised, are remembered per app in `launcher
 next start. Position and fullscreen are not remembered; delete the file to forget the rest.
 ([details](ANDROID_RUNTIME_REFERENCE.md#fullscreen-and-remembered-size-2026-11-07))
 
+Copied text is shared with the desktop while the app's window has focus: copy on the desktop and paste in the app, or the
+other way round. Only plain text is carried. A focused app can read what you copied last, passwords included. To keep an
+app's clipboard to itself, turn off "Share copied text with the desktop" in its settings, or run:
+
+```bash
+python3 Scripts/Android/asgard.py config org.example.package clipboard off
+```
+
+([details](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04))
+
 An app's settings in the launcher are its compatibility profile. General
-contains window stats, Back key, network mode, the current bundled Android API,
+contains window stats, Back key, network mode, clipboard sharing, the current bundled Android API,
 a button to open the app environment folder, and "Clear data…" and "Uninstall…".
 Compatibility contains an
 Android emulator flag selector (Runtime default / Off / On) and an editable
@@ -365,6 +375,7 @@ mean the game process has already launched.
 | `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that, and for a game capped at 30 or 60 FPS on a monitor whose rate 60 doesn't divide into (see [Frames on a fast monitor](#frames-on-a-fast-monitor-2026-12-01)) |
 | `menu_entry` | `on`, `off` | whether the app gets a launcher in the desktop's application menu (see [Menu entries](#menu-entries-2026-11-04)); unset follows `asgard desktop --default` (off at first: nothing is added to the menu until you ask) |
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
+| `clipboard` | `on`, `off` | `on` (the default) shares copied plain text with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |
 
 ### Frames on a fast monitor (2026-12-01)
 

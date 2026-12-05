@@ -73,7 +73,8 @@ PadCursorMode current_pad_cursor_mode() {
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
   X(PushEvent) X(GetScancodeFromName) X(GetKeyFromScancode) X(SetWindowAspectRatio) X(GetModState) X(SetWindowFullscreen) \
   X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
-  X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct)
+  X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
+  X(GetClipboardText) X(SetClipboardText) X(free)
 // libSDL3.so.0 from the system; else the copy Tools/Fetch/fetch-sdl3.py builds for hosts without SDL3:
 // <prefix>/lib/bifrost beside an installed emulator, or Tools/sdl3/lib in the checkout above the executable.
 void *open_sdl3() {
@@ -820,6 +821,33 @@ public:
     return -ENOTSUP;
 #endif
   }
+  int poll_clipboard(std::string &text) override {
+#if defined(BIFROST_USE_SDL3)
+    if (!window_ || !clipboard_stale_ || !(sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS)) return 0;
+    clipboard_stale_ = false;
+    // Reads from the client that owns it; SDL bounds how long it waits for the data.
+    char *raw = sdl_.GetClipboardText();
+    if (!raw) return fail("GetClipboardText");
+    const size_t length = std::strlen(raw);
+    const bool carried = length > 0 && length <= BIFROST_WINDOW_CLIPBOARD_MAX;
+    if (carried) text.assign(raw, length);
+    sdl_.free(raw);
+    return carried ? 1 : 0;
+#else
+    (void)text;
+    return -ENOTSUP;
+#endif
+  }
+  int set_clipboard(const std::string &text) override {
+#if defined(BIFROST_USE_SDL3)
+    if (!window_) return -ENODEV;
+    if (!(sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS)) return -EACCES;
+    return sdl_.SetClipboardText(text.c_str()) ? 0 : fail("SetClipboardText");
+#else
+    (void)text;
+    return -ENOTSUP;
+#endif
+  }
   bool window_info(arm64emu::window_stats::WindowInfo &info) override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return false;
@@ -1056,6 +1084,7 @@ public:
     mouse_fingers_ = 0;
     visible_ = true;
     dark_ = false;
+    clipboard_stale_ = false;
     gestures_ = {};
     pending_.clear();
     for (Pad &pad : pads_) sdl_.CloseGamepad(pad.handle);
@@ -1326,6 +1355,13 @@ private:
         save_size();  // now: a game may kill its own process while it closes, and close() then never runs
         out.type = BIFROST_WINDOW_CLOSE; return 1;
       }
+      // The desktop clipboard may have changed: Wayland offers it to a window as it gains focus, and a change made
+      // while focused arrives as an update (our own sets are marked as ours). poll_clipboard reads it.
+      if (e.type == SDL_EVENT_CLIPBOARD_UPDATE) {
+        clipboard_stale_ = clipboard_stale_ || !e.clipboard.owner;
+        continue;
+      }
+      if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED && e.window.windowID == id) clipboard_stale_ = true;
       if (gamepad_event(e, id, out.time_ms)) {
         if (pending_.empty()) continue;
         out = {};
@@ -1930,6 +1966,7 @@ private:
   uint32_t mouse_fingers_ = 0; // bit per mouse finger reported down
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open
+  bool clipboard_stale_ = false;  // the desktop clipboard may have changed since poll_clipboard last read it
   // Wheel, pinch and middle-drag gestures: their synthetic fingers wait in pending_ for the next polls.
   WheelGestures gestures_;
   std::deque<AndroidWindowEvent> pending_;

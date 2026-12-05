@@ -252,12 +252,28 @@ static int32_t set_cursor(void *instance, int32_t cursor) {
     record(line);
     return 0;
 }
+static int32_t poll_clipboard(void *instance, const char **utf8, uint32_t *length) {
+    (void)instance;
+    if (mode("clipboard")) { *utf8 = "from plugin"; *length = 11; return 1; }
+    if (mode("clipboard-nul")) { *utf8 = "a\0b"; *length = 3; return 1; }
+    return 0;
+}
+static int32_t set_clipboard(void *instance, const char *utf8, uint32_t length) {
+    (void)instance;
+    char line[64];
+    snprintf(line, sizeof(line), "clipboard %u %s", length, utf8);
+    record(line);
+    return 0;
+}
 const bifrost_android_window_plugin_v2 *bifrost_android_window_plugin_get_api(uint32_t host_abi) {
     static bifrost_android_window_plugin_v2 api;
     if (host_abi != BIFROST_ANDROID_WINDOW_ABI_V2 || mode("null-api")) return NULL;
     api = (bifrost_android_window_plugin_v2){2, sizeof(api), "c-fixture",
         create, destroy, open_window, close_window, resize, binding, poll_window,
-        show_popup, remove_popup, set_text_input, poll_text, set_task_visible, set_cursor, poll_gamepad};
+        show_popup, remove_popup, set_text_input, poll_text, set_task_visible, set_cursor, poll_gamepad,
+        poll_clipboard, set_clipboard};
+    // Everything but the clipboard (before poll_clipboard was appended).
+    if (mode("no-clipboard")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, poll_clipboard);
     // Everything but gamepads (before poll_gamepad was appended).
     if (mode("no-gamepad")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, poll_gamepad);
     // A descriptor from before the optional popup callbacks were appended.

@@ -929,6 +929,23 @@ class LauncherProfileTests(unittest.TestCase):
         dialog.reset_profile()
         self.assertTrue(dialog.menu.isChecked())  # back to the state's default (on, just above)
 
+    def test_the_clipboard_setting_is_on_by_default_and_off_stops_the_host_sharing(self):
+        from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
+        self.assertIn("clipboard", KEYS)
+        self.assertIs(parse("clipboard", "off"), False)
+        with self.assertRaises(ValueError):
+            parse("clipboard", "sometimes")
+        self.assertEqual(launch_changes({"clipboard": True}), ([], {}))
+        self.assertEqual(launch_changes({"clipboard": False}), ([], {"BIFROST_ANDROID_CLIPBOARD": "0"}))
+        self.assertIn("BIFROST_ANDROID_CLIPBOARD", WINDOW_ENVIRONMENT)   # a sign-in window follows its own setting
+        dialog = self.edit({})
+        self.assertTrue(dialog.clipboard.isChecked())
+        self.assertNotIn("clipboard", dialog.result_settings())
+        dialog.clipboard.setChecked(False)
+        self.assertIs(dialog.result_settings()["clipboard"], False)
+        dialog.reset_profile()
+        self.assertTrue(dialog.clipboard.isChecked())
+
     def test_the_controller_setting_reaches_the_emulator_and_defaults_to_auto(self):
         from android_settings import KEYS, launch_changes, parse
         self.assertIn("controller", KEYS)

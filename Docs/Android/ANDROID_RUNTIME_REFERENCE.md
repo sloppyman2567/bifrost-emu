@@ -1139,7 +1139,7 @@ server classes, for one app, user 0 and the default device:
 | `netstats` | `NetworkStatsService` and its sessions for one app: argument and permission checks as the service has them (package must match the uid, wifi network keys need fine location, another uid's tagged history is refused, network-stack calls are `SecurityException`), usage callbacks register with the 2 MiB minimum threshold and never fire. There is no per-UID traffic accounting: summaries, histories and snapshots are empty, `getMobileIfaces` is empty, and the kernel counters (`getUidStats`, `getIfaceStats`, `getTotalStats`) answer null, which `TrafficStats` reports as `UNSUPPORTED`. The launcher gives `TrafficStats` the app context at bind, as `handleBindApplication` does; without it every counter read throws. |
 | `vibrator_manager` | No vibrators; `VIBRATE` is enforced and accepted vibrations are ignored. |
 | `trust` and `window` keyguard calls | No credential and never locked; `DISABLE_KEYGUARD` gates keyguard locks, `exitKeyguardSecurely` succeeds. |
-| `clipboard` | In-process clipboard with copied `ClipData`, one-hour auto-clear and listeners; reads need the play window's focus. Not shared with the host desktop. |
+| `clipboard` | In-process clipboard with copied `ClipData`, one-hour auto-clear and listeners; reads need the play window's focus. Its plain text is shared with the desktop ([desktop clipboard](#desktop-clipboard-2026-12-04)). |
 | `alarm` | Listener and PendingIntent alarms on a scheduler thread, at least 5 s ahead (`MIN_FUTURITY`), RTC converted to elapsed time. PendingIntent repeats clamp to at least 60 s; `remove(operation)` cancels them. Exact PendingIntent alarms enforce the target-SDK permission policy; exact listener alarms remain exempt. Alarms never restart a stopped process; AlarmClockInfo scheduling is unsupported. |
 | `account` | Android 15's `AccountManagerService` for one user over a shared JSON store; authenticators are bound and run as the system. See [Google accounts](#google-accounts-and-sign-in-2026-10-20). |
 | `media_session` | The sessions an app creates for itself (`FrameworkMediaSessions`, modelled on `MediaSessionRecord`, android-15.0.0_r1): `createSession` returns an `ISession` and its `ISessionController`; the session keeps the metadata, playback state (a playing position moves on with the clock), queue, queue title, extras, rating type, volume (local follows the system music stream, remote is the app's) and flags the app publishes, and tells the registered controller callbacks in order on one thread; a controller's transport commands, `sendCommand` and media buttons reach the app's `ISessionCallback`; `destroySession` tells the controllers and a later `registerCallback` is told at once. Limits: 100 sessions per uid (`SESSION_CREATION_LIMIT_PER_UID`, `Created too many sessions`), the global-priority flag is refused, a media button receiver that starts an activity is ignored. Not modelled: other packages' sessions, session listeners, media key routing (`dispatchMediaKeyEvent` still reaches nobody), local volume commands from a controller, the content-URI grant check on metadata art, `getSessions`. |
@@ -2578,6 +2578,35 @@ queue (`make test-android-window-plugin`), the SDL3 backend's reports against a 
 `UiModeManager` in a dark and light system (`ManagedServiceBatch`). Observed: the maintainer reports YouTube following the
 scheme after a restart. Not checked: a live scheme change on a running app, an Activity that declares `uiMode` itself, and a
 desktop where SDL cannot read the scheme.
+
+### Desktop clipboard (2026-12-04)
+
+Plain text goes both ways between the app's `ClipboardManager` and the desktop clipboard while the app's window has
+keyboard focus. The per-app `clipboard` setting is on by default; off sets `BIFROST_ANDROID_CLIPBOARD=0`, which the host
+reads when the window opens, and the host then neither reads nor writes the desktop clipboard for that app.
+
+- **Desktop to app.** The window backend reports the text after the window gains focus or another program sets it
+  ([plugin `poll_clipboard`](ANDROID_WINDOW_PLUGINS.md#clipboard-2026-12-04)). When it differs from the text both sides
+  last agreed on, the surface manager queues the private event `EVENT_TYPE_CLIPBOARD` (`0x104`; only the managed launcher
+  takes it, native queues drop it). The launcher takes the text with host call 31 and makes it the framework's clip, so
+  listeners hear of it.
+- **App to desktop.** `setPrimaryClip` with text in its first item, in the process that has the play window, leaves
+  through host call 32, and the window thread writes it. `clearPrimaryClip` clears the desktop only while it still holds
+  what the app put there. The one-hour auto-clear never touches the desktop.
+- **Order.** An app copy wins over desktop text the app has not taken yet. A copy the window cannot place for lack of
+  focus is dropped, so it never replaces something copied later.
+- **Limits.** Plain text only: no HTML, images, files or URIs without text. At most 256 KiB either way, and no text with a
+  NUL. A longer app copy is not sent, and the desktop keeps what it had. Desktop text arrives only when it changes, so text
+  the desktop still holds is not offered again after the app's clip was replaced by something without text, or auto-cleared.
+- A window of another app that the session starts (a Google sign-in) does not inherit this setting.
+
+Checked: the surface manager's rules with a recording backend (`make test-android-window-backend`), the plugin ABI with a
+C fixture, including older plugins and text with a NUL (`make test-android-window-plugin`), the SDL3 backend against a
+fake SDL (`make test-android-sdl-backend`), the framework service (`ManagedServiceBatch`, JIT), and the setting and its
+two settings pages (offscreen). A one-off headless run (JIT) also drove the launcher's natives and host calls 31 and 32
+both ways through the plugin fixture. `SDL_ClipboardEvent.owner` is in SDL's headers since 3.2.0. Not checked: a real
+desktop clipboard on any compositor or on X11, a real app copying or pasting, and `ManagedServiceBatch` in the
+interpreter with these checks.
 
 ### Window visibility (2026-11-07)
 

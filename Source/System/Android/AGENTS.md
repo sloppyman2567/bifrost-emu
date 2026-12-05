@@ -137,6 +137,14 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - The desktop's colour scheme (`BIFROST_WINDOW_THEME`, private queue event `0x103`, host call 27) is the system's night mode:
   every uiMode comes from `FrameworkUiMode.configurationUiMode()`, never a constant. The backend reports a change of light or
   dark, never unknown, and a backend that cannot tell leaves the app light. Native queues drop the event, like `0x102`.
+- The desktop clipboard (`FrameworkClipboard`, private queue event `0x104`, host calls 31 and 32, plugin
+  `poll_clipboard`/`set_clipboard`) carries plain text only while the window has focus. The app is untrusted: keep the
+  focus checks in the backend and the size check, the NUL check and the off switch (`BIFROST_ANDROID_CLIPBOARD=0`) in the
+  host, where a guest cannot change them. `ManagedLauncher.CLIPBOARD_MAX` repeats `BIFROST_WINDOW_CLIPBOARD_MAX`.
+  `AndroidSurfaceManager::pump_clipboard_` reads before it writes; a clear takes back only what the app put there, and a
+  copy without focus is dropped, never retried. Native queues drop the event. `ManagedServiceBatch`
+  (`clipboard`) and `test-android-window-backend`, `-window-plugin` and `-sdl-backend` cover it; no test crosses the
+  launcher's JNI natives and the two host calls.
 - The emulator passes no `BIFROST_*` variable on to a guest: a switch the Java launcher reads is added to the guest
   environment in `android_managed.launch_managed`.
 - F11 in a game window is the host's fullscreen key: the SDL3 backend takes the press, repeat and release, so it never

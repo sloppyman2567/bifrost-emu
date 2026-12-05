@@ -1869,7 +1869,9 @@ public final class ManagedServiceBatch {
         manager.setPrimaryClip(android.content.ClipData.newPlainText("code", "unfocused"));
         check(manager.getPrimaryClip() == null && !manager.hasPrimaryClip(), "clipboard readable without window focus");
         // A focused instance: the play window holds focus while it is open.
-        new FrameworkClipboard(packages, () -> true).install(new FrameworkServices());
+        java.util.List<String> shared = new java.util.ArrayList<>();
+        FrameworkClipboard focused = new FrameworkClipboard(packages, () -> true, shared::add);
+        focused.install(new FrameworkServices());
         Object remote = endpoint("clipboard", "android.content.IClipboard");
         int[] changes = new int[1];
         Class<?> listenerType = Class.forName("android.content.IOnPrimaryClipChangedListener");
@@ -1890,6 +1892,11 @@ public final class ManagedServiceBatch {
                 "clipboard text/listener state incorrect");
         invoke(remote, "clearPrimaryClip", NAME, null, 0, 0);
         check(!(Boolean) invoke(remote, "hasPrimaryClip", NAME, null, 0, 0) && changes[0] == 2, "clipboard clear failed");
+        check(shared.equals(java.util.Arrays.asList("GIFT-1234", "")), "app copy and clear not shared: " + shared);
+        focused.fromDesktop("from the desktop");
+        read = (android.content.ClipData) invoke(remote, "getPrimaryClip", NAME, null, 0, 0);
+        check(read != null && "from the desktop".contentEquals(read.getItemAt(0).getText()) && changes[0] == 3
+                && shared.size() == 2, "desktop clipboard text did not become the clip");
         denied(() -> invoke(remote, "setPrimaryClip", clip, "foreign.package", null, 0, 0));
         denied(() -> invoke(remote, "getPrimaryClip", NAME, null, 10, 0));
     }

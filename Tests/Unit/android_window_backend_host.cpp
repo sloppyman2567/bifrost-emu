@@ -25,6 +25,11 @@ struct State {
   int open_width = 0, open_height = 0;
   std::vector<std::shared_ptr<State>> children;
   std::vector<frost::AndroidWindowEvent> events;  // returned by poll, in order
+  // The desktop clipboard: poll_clipboard reports `desktop` once after it changes; set_clipboard records `copies`.
+  std::string desktop;
+  bool desktop_changed = false;
+  std::vector<std::string> copies;
+  int copy_result = 0;
   // Popup layers the manager drew (the stats overlay is one).
   bool popups_unsupported = false;
   std::vector<uint32_t> popup_ids;
@@ -89,6 +94,18 @@ public:
     return 0;
   }
   void set_visible(bool visible) override { state_->hidden = !visible; }
+  int poll_clipboard(std::string &text) override {
+    if (!state_->desktop_changed) return 0;
+    state_->desktop_changed = false;
+    text = state_->desktop;
+    return 1;
+  }
+  int set_clipboard(const std::string &text) override {
+    if (state_->copy_result) return state_->copy_result;
+    state_->copies.push_back(text);
+    state_->desktop = text;
+    return 0;
+  }
   bool window_info(arm64emu::window_stats::WindowInfo &info) override {
     info.title = state_->title;
     info.w = state_->width; info.h = state_->height;
@@ -437,5 +454,61 @@ int main() {
     local.pump_host_events(nullptr);
     CHECK(next() == 111 && next() == -1);
   }
+  // The desktop clipboard: new text reaches the app once, its copies reach the desktop, and its clear takes back only
+  // what it put there itself.
+  auto clip = std::make_shared<State>();
+  {
+    frost::AndroidSurfaceManager local(std::make_unique<TestBackend>(clip));
+    CHECK(local.open_host_window());
+    const uint64_t queue = frost::AndroidSurfaceManager::kQueueBase | 1;
+    std::string text;
+    auto offer = [&](const char *value) {
+      clip->desktop = value;
+      clip->desktop_changed = true;
+      local.pump_host_events(nullptr);
+    };
+    offer("from desktop");
+    uint64_t handle = 0;
+    CHECK(local.queue_get_event(queue, &handle, true) == 0);
+    CHECK(local.event_type(handle) == frost::AndroidSurfaceManager::EVENT_TYPE_CLIPBOARD);
+    local.queue_finish_event(queue, handle);
+    CHECK(local.take_clipboard(text) == 1 && text == "from desktop" && local.take_clipboard(text) == 0);
+    offer("from desktop");  // offered again as the window regains focus: nothing new
+    CHECK(local.queue_get_event(queue, &handle, true) == -11 && local.take_clipboard(text) == 0);
+    CHECK(local.share_clipboard("from app") == 0);
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 1 && clip->desktop == "from app");
+    offer("from app");  // the app's own text coming back
+    CHECK(local.take_clipboard(text) == 0);
+    CHECK(local.share_clipboard("") == 0);
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 2 && clip->desktop.empty());
+    offer("a password");
+    CHECK(local.queue_get_event(queue, &handle) == -11);  // a native input queue never sees clipboard events
+    CHECK(local.share_clipboard("") == 0);                // a clear never takes back another program's text
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 2 && clip->desktop == "a password");
+    clip->copy_result = -EACCES;  // no focus: the copy is dropped, never placed later over something newer
+    CHECK(local.share_clipboard("late") == 0);
+    local.pump_host_events(nullptr);
+    clip->copy_result = 0;
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 2);
+    CHECK(local.share_clipboard(std::string("a\0b", 3)) == -EINVAL);
+    CHECK(local.share_clipboard(std::string(BIFROST_WINDOW_CLIPBOARD_MAX + 1, 'x')) == -EINVAL);
+  }
+  setenv("BIFROST_ANDROID_CLIPBOARD", "0", 1);
+  auto unshared = std::make_shared<State>();
+  {
+    frost::AndroidSurfaceManager local(std::make_unique<TestBackend>(unshared));
+    CHECK(local.open_host_window());
+    unshared->desktop = "kept on the desktop";
+    unshared->desktop_changed = true;
+    local.pump_host_events(nullptr);
+    std::string text;
+    CHECK(local.take_clipboard(text) == -EPERM && local.share_clipboard("from app") == -EPERM);
+    CHECK(unshared->desktop_changed && unshared->copies.empty());  // the host never read or wrote it
+  }
+  unsetenv("BIFROST_ANDROID_CLIPBOARD");
   std::puts("android_window_backend_host: checks passed");
 }

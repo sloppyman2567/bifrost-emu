@@ -126,7 +126,8 @@ public final class ManagedLauncher {
     private static final FrameworkAuth auth = new FrameworkAuth(packages, appOps);
     private static final FrameworkKeyguard keyguard = new FrameworkKeyguard(packages);
     private static final FrameworkKeystore keystore = new FrameworkKeystore();
-    private static final FrameworkClipboard clipboard = new FrameworkClipboard(packages, () -> windowOpen);
+    private static final FrameworkClipboard clipboard =
+            new FrameworkClipboard(packages, () -> windowOpen, ManagedLauncher::copyToDesktop);
     private static final FrameworkAppWidgets appWidgets = new FrameworkAppWidgets(packages);
     private static final FrameworkRoles roles = new FrameworkRoles(packages);
     private static final FrameworkShortcuts shortcuts = new FrameworkShortcuts(packages);
@@ -151,6 +152,23 @@ public final class ManagedLauncher {
     private static native int setCursor(int cursor);
     private static native int windowMetrics(long[] metrics); // pixel width, height, density dpi
     private static native int systemTheme(); // the desktop's colour scheme: 2 dark, 1 light, 0 unknown
+    // Ops 31 and 32: new desktop clipboard text into out (its length, 0 none), and the app's copy ("" takes it back).
+    private static native int takeClipboard(byte[] out);
+    private static native int shareClipboard(byte[] utf8);
+    private static final int CLIPBOARD_MAX = 256 * 1024;  // BIFROST_WINDOW_CLIPBOARD_MAX
+
+    // An app's copy goes to the desktop clipboard; a process without the play window keeps it to itself.
+    private static void copyToDesktop(String text) {
+        if (!windowOpen) return;
+        byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (utf8.length <= CLIPBOARD_MAX) shareClipboard(utf8);
+    }
+
+    private static void desktopClipboardChanged() {
+        byte[] utf8 = new byte[CLIPBOARD_MAX];
+        int length = takeClipboard(utf8);
+        if (length > 0) clipboard.fromDesktop(new String(utf8, 0, length, java.nio.charset.StandardCharsets.UTF_8));
+    }
     private static native int fixWindow(int width, int height); // non-resizable app: scale the host window to fit
 
     // The Resolution setting (BIFROST_ANDROID_RESOLUTION): the short side, in pixels, the app's display is drawn at; 0 follows
@@ -1955,6 +1973,7 @@ public final class ManagedLauncher {
                         if (event[0] == 0x101) gamepads.deviceEvent(event, KeyCharacterMap.VIRTUAL_KEYBOARD);
                         else if (event[0] == 0x102) activities.windowVisible(event[4] != 0, event[12]);
                         else if (event[0] == 0x103) themeChanged(event[4] != 0);
+                        else if (event[0] == 0x104) desktopClipboardChanged();
                         else if (!activities.isBackground()) dispatch(root, event);
                     }
                     activities.update();

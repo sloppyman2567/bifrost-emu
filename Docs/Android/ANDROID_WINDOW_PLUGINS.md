@@ -172,7 +172,7 @@ events into the built-in backend's SDL queue for tests.
 
 ### Pointer shapes (2026-10-28)
 
-V2 descriptors may append `set_cursor(instance, cursor)`, the last optional callback. `cursor` is a
+V2 descriptors may append `set_cursor(instance, cursor)` after the text input pair. `cursor` is a
 `bifrost_android_window_cursor` value: the default arrow, hidden, text, pointer (hand), wait, crosshair, move,
 not-allowed, and the four resize directions. Any other value is `-EINVAL` before it reaches a plugin, and a plugin
 without the callback reports `-ENOTSUP` and keeps loading. The host sends a shape only when it changes. The
@@ -235,6 +235,21 @@ The SDL3 backend reads `SDL_GetSystemTheme()` when the window opens and on each 
 the result only when it differs from the last one reported; SDL's unknown changes nothing. Whether SDL can read a given
 desktop's setting depends on the platform and is not checked here. The guest side
 is in [colour scheme](ANDROID_RUNTIME_REFERENCE.md#colour-scheme-2026-11-08).
+
+### Clipboard (2026-12-04)
+
+V2 descriptors may append `poll_clipboard(instance, utf8, length)` and `set_clipboard(instance, utf8, length)` after
+`poll_gamepad` (both or neither; the host uses the pair only when `struct_size` covers both and both are non-null). The
+text is plain UTF-8, at most `BIFROST_WINDOW_CLIPBOARD_MAX` (256 KiB). `poll_clipboard` answers 1 with the text when the
+clipboard may have changed (the window gained focus, or another program set it), valid until the next call into the
+plugin; 0 for nothing to report; or a negative errno. A 1 with no text, a NUL or too much text is `-EPROTO`.
+`set_clipboard` replaces the text (length 0 clears it; the host's string is NUL-terminated and has no other NUL) and
+answers 0, `-EACCES` without keyboard focus, or another negative errno. Old plugins keep loading, and an app's clipboard
+then stays its own.
+
+The SDL3 backend reads `SDL_GetClipboardText` after the window gains focus or on an `SDL_EVENT_CLIPBOARD_UPDATE` that is
+not its own (the event's `owner` flag), only while the window has focus, and does not report empty or oversized text. The
+guest side is in [desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04).
 
 ## Validation and reproduction
 

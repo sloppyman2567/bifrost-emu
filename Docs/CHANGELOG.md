@@ -16,6 +16,10 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Android apps share copied text with the desktop: copy on the desktop and paste in the app, or the other way round,
+  while the app's window has focus. It carries plain text only. A focused app can read what you copied last, passwords
+  included. To stop it for an app, switch off "Share copied text with the desktop" in its settings or run
+  `asgard config APP clipboard off`.
 - The Android image comes in eight parallel ranges from SourceForge. Each mirror is timed first, and only the fast ones get
   a range, so one throttled mirror can no longer hold up the end of the download.
 - ASTC textures are converted to BC7 on the GPU now, in compute shaders, instead of on the CPU. In Zenless Zone Zero the

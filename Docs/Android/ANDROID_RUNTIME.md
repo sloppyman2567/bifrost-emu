@@ -62,8 +62,8 @@ current compatibility claim. See [current support](../SUPPORT.md#android-scope-a
   an idle realm ends by itself.
 - **A Java framework made of small modules.** Windows, packages, audio, accounts, jobs, notifications and the rest are
   service modules in the managed launcher. Native adapters connect Bionic's EGL, audio and surface libraries to the host.
-- **The desktop is the display.** Windows, input, audio and video decoding go to the host through SDL3 or a window plugin
-  ([plugins](ANDROID_WINDOW_PLUGINS.md)).
+- **The desktop is the display.** Windows, input, copied text, audio and video decoding go to the host through SDL3 or a
+  window plugin ([plugins](ANDROID_WINDOW_PLUGINS.md)).
 - **Google services come from microG,** installed as a privileged system package set in every root.
 
 The parts below are described in the [runtime reference](ANDROID_RUNTIME_REFERENCE.md); the install and run commands are in the
@@ -88,6 +88,7 @@ Each entry is a section of the [runtime reference](ANDROID_RUNTIME_REFERENCE.md)
 - [Native-density play windows](ANDROID_RUNTIME_REFERENCE.md#native-density-play-windows-2026-10-12)
 - [Default bitmap density](ANDROID_RUNTIME_REFERENCE.md#default-bitmap-density-2026-10-28)
 - [Colour scheme](ANDROID_RUNTIME_REFERENCE.md#colour-scheme-2026-11-08)
+- [Desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04)
 - [Managed display enumeration and listeners](ANDROID_RUNTIME_REFERENCE.md#managed-display-enumeration-and-listeners-2026-10-09)
 - [Framework display events](ANDROID_RUNTIME_REFERENCE.md#framework-display-events-2026-10-07)
 - [View dump on demand](ANDROID_RUNTIME_REFERENCE.md#view-dump-on-demand-2026-10-28)

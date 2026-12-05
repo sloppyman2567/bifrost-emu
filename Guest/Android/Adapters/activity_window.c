@@ -332,6 +332,27 @@ JNIEXPORT jlong JNICALL Java_ManagedLauncher_displayPeriod(JNIEnv *env, jclass t
     (void)env; (void)type;
     return (jlong)bifrost_window(30, 0, 0);
 }
+// New desktop clipboard text into `out`, which holds BIFROST_WINDOW_CLIPBOARD_MAX bytes (op 31): its length, 0 for
+// none, or a negative errno.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_takeClipboard(JNIEnv *env, jclass type, jbyteArray out) {
+    (void)type;
+    const jsize capacity = (*env)->GetArrayLength(env, out);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, out, 0);
+    if (!bytes) return -12; // ENOMEM
+    long result = bifrost_window(31, (long)bytes, capacity);
+    (*env)->ReleaseByteArrayElements(env, out, bytes, result > 0 ? 0 : JNI_ABORT);
+    return (jint)result;
+}
+// The app's copy for the desktop clipboard, UTF-8 (op 32); empty takes back what the app put there.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_shareClipboard(JNIEnv *env, jclass type, jbyteArray utf8) {
+    (void)type;
+    const jsize length = (*env)->GetArrayLength(env, utf8);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, utf8, 0);
+    if (!bytes) return -12; // ENOMEM
+    long result = bifrost_window(32, (long)bytes, length);
+    (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
+    return (jint)result;
+}
 // The desktop's colour scheme: 2 dark, 1 light, 0 when the host cannot tell (op 27).
 JNIEXPORT jint JNICALL Java_ManagedLauncher_systemTheme(JNIEnv *env, jclass type) {
     (void)env; (void)type;

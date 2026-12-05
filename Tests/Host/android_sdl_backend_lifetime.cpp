@@ -111,6 +111,29 @@ int main() {
     CHECK(scheme("dark", 1));
     unsetenv("BIFROST_TEST_SDL_THEME");
   }
+  // The desktop clipboard: read once after focus returns or another program sets it, never for our own copy, and read
+  // or written only while the window has focus.
+  {
+    std::string text;
+    auto send = [&](const char *mode) { setenv("BIFROST_TEST_SDL_EVENT", mode, 1); first->poll(event); };
+    setenv("BIFROST_TEST_SDL_CLIPBOARD", "desktop text", 1);
+    CHECK(first->poll_clipboard(text) == 0);
+    send("clipboard-own");
+    CHECK(first->poll_clipboard(text) == 0);
+    send("clipboard");
+    setenv("BIFROST_TEST_SDL_WINDOW_FLAGS", "unfocused", 1);
+    CHECK(first->poll_clipboard(text) == 0 && first->set_clipboard("unfocused") == -EACCES);
+    unsetenv("BIFROST_TEST_SDL_WINDOW_FLAGS");
+    CHECK(first->poll_clipboard(text) == 1 && text == "desktop text" && first->poll_clipboard(text) == 0);
+    send("window:focus");
+    CHECK(first->poll_clipboard(text) == 1);
+    setenv("BIFROST_TEST_SDL_CLIPBOARD", "", 1);
+    send("clipboard");
+    CHECK(first->poll_clipboard(text) == 0);  // an empty clipboard is not reported
+    CHECK(first->set_clipboard("app text") == 0);
+    unsetenv("BIFROST_TEST_SDL_CLIPBOARD");
+    unsetenv("BIFROST_TEST_SDL_EVENT");
+  }
   // The left button is still down from above: a wheel step is not a pinch then.
   setenv("BIFROST_TEST_SDL_EVENT", "gesture-wheel-held:1", 1);
   CHECK(first->poll(event) == 0 && event.type == 0);
@@ -171,7 +194,7 @@ int main() {
 #endif
   // Opening keeps the requested desktop size: no host resize follows creation.
   CHECK(contents(log) == "video-init\nwindow-create\ngamepad-init\nvideo-init\nwindow-create\ngamepad-init\nwindow-icon\nload\n"
-                       "create\ncreate\ndestroy\ngamepad-quit\nwindow-destroy\nvideo-quit\n");
+                       "create\ncreate\ncopy app text\ndestroy\ngamepad-quit\nwindow-destroy\nvideo-quit\n");
   CHECK(second->resize(320, 240, false) == 0);
   second.reset();
   CHECK(contents(log).find("resize\ndestroy\nunload\ngamepad-quit\nwindow-destroy\nvideo-quit\n") != std::string::npos);

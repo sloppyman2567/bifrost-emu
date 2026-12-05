@@ -591,7 +591,13 @@ def settings_dialog(window, app, settings):
             self.network = QComboBox()
             for name, text in zip(NETWORKS, ("Follow this computer", "Offline")): self.network.addItem(text, name)
             self.network.setCurrentIndex(max(0, self.network.findData(settings.get("network", "auto"))))
-            form.addRow("Network", self.network)
+            self.clipboard = QCheckBox("Share copied text with the desktop")
+            self.clipboard.setChecked(settings.get("clipboard", True))
+            self.clipboard.setToolTip("Copy on the desktop and paste in the app, or the other way round, while the app's window "
+                                      "has focus. A focused app can read what you last copied, passwords included")
+            network_row = QHBoxLayout(); network_row.setSpacing(8)  # one row: the dialog fits 720 units, as below
+            network_row.addWidget(self.network); network_row.addWidget(self.clipboard); network_row.addStretch(1)
+            form.addRow("Network", network_row)
             self.window_mode = QComboBox()
             for name, text in WINDOW_MODES: self.window_mode.addItem(text, name)
             self.window_mode.setCurrentIndex(max(0, self.window_mode.findData(settings.get("window_mode", "resizable"))))
@@ -717,7 +723,7 @@ def settings_dialog(window, app, settings):
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.menu.isChecked())
+                            self.clipboard.isChecked(), self.menu.isChecked())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
             else: android_gamepad.focus_ring(self)
@@ -757,6 +763,7 @@ def settings_dialog(window, app, settings):
                     choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), choice("JIT Carry", self.carry),
                     choice("Network", self.network), choice("Window", self.window_mode),
                     choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller), choice("Frame rate", self.frame_rate),
+                    toggle("Share copied text with the desktop", self.clipboard),
                     toggle("Show in the desktop's application menu", self.menu)]
             if managed: rows.append(choice("Android emulator flag", self.emulator))
             clear, uninstall = self.removals
@@ -828,27 +835,28 @@ def settings_dialog(window, app, settings):
             self.back.setCurrentIndex(0); self.enter.setCurrentIndex(0); self.disk_cache.setCurrentIndex(0)
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
-            self.menu.setChecked(self.menu_default)
+            self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True)
             for key, value in defaults.items():   # the app's own defaults, not the global ones
                 if key in self.choices: self.choices[key].setCurrentIndex(max(0, self.choices[key].findData(value)))
                 elif key == "window_stats": self.stats.setChecked(value)
                 elif key == "menu_entry": self.menu.setChecked(value)
+                elif key == "clipboard": self.clipboard.setChecked(value)
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.menu.isChecked())
+                            self.clipboard.isChecked(), self.menu.isChecked())
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
 
         def result_settings(self):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
             for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-                     "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "menu_entry"),
+                     "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "menu_entry"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                      self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                      self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                     self.menu.isChecked()), self.initial):
+                     self.clipboard.isChecked(), self.menu.isChecked()), self.initial):
                 if value != initial or key in result: result[key] = value
             value = self.emulator.currentData()
             if value is not None: result["property.ro.kernel.qemu"] = value

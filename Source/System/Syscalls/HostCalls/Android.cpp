@@ -69,9 +69,11 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                         data[13] = length;
                         std::memcpy(&data[14], text, length);
                     } else if (data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_VISIBILITY) ||
-                               data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_THEME)) {
-                        // The window's visibility (word 4 = 1 visible, 0 not) or the desktop's colour scheme (1 dark,
-                        // 0 light); word 12 the host's time (CLOCK_MONOTONIC ns).
+                               data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_THEME) ||
+                               data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_CLIPBOARD)) {
+                        // The window's visibility (word 4 = 1 visible, 0 not), the desktop's colour scheme (1 dark,
+                        // 0 light) or new desktop clipboard text (op 31 takes it); word 12 the host's time
+                        // (CLOCK_MONOTONIC ns).
                         data[4] = manager.motion_action(event);
                         data[12] = manager.motion_event_time(event);
                     } else if (data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_DEVICE)) {
@@ -228,6 +230,24 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 30) { // Managed display: the display clock's period in nanoseconds.
                 if (!manager.ready()) { ret_host(-ENODEV); return 0; }
                 ret_host(static_cast<uint64_t>(manager.vsync_period_ns()));
+            }
+            else if (cpu.regs[0] == 31) { // Managed clipboard: new desktop text into x1 (x2 bytes); its length, 0 none.
+                if (cpu.regs[2] < BIFROST_WINDOW_CLIPBOARD_MAX) { ret_host(-EINVAL); return 0; }
+                try { emu.mem().check_access(cpu.regs[1], BIFROST_WINDOW_CLIPBOARD_MAX, Memory::GUEST_PROT_WRITE); }
+                catch (const EmuError&) { ret_host(-EFAULT); return 0; }
+                std::string text;
+                const int result = manager.take_clipboard(text);
+                if (result != 1) { ret_host(result); return 0; }
+                emu.mem().write(cpu.regs[1], text.data(), text.size());
+                ret_host(text.size());
+            }
+            else if (cpu.regs[0] == 32) { // Managed clipboard: the app's copy, x2 bytes of UTF-8 at x1 (0 clears it).
+                if (cpu.regs[2] > BIFROST_WINDOW_CLIPBOARD_MAX) { ret_host(-EINVAL); return 0; }
+                try {
+                    std::string text(cpu.regs[2], '\0');
+                    if (!text.empty()) emu.mem().read(cpu.regs[1], &text[0], text.size());
+                    ret_host(manager.share_clipboard(std::move(text)));
+                } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 27) { // Managed display: the desktop's colour scheme, 2 dark, 1 light, 0 unknown.
                 if (!manager.ready()) { ret_host(-ENODEV); return 0; }

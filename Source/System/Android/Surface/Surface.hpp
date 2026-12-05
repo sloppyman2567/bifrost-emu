@@ -126,6 +126,12 @@ public:
     void display_size(int32_t& width, int32_t& height) const;
     // The desktop's colour scheme: 2 dark, 1 light, 0 unknown (the window backend's system_theme()).
     int system_theme() const;
+    // The desktop clipboard, shared as text with the play window while it has focus (the Clipboard setting,
+    // BIFROST_ANDROID_CLIPBOARD=0, turns it off). After an EVENT_TYPE_CLIPBOARD event take_clipboard gives the new
+    // desktop text (1; 0 none). share_clipboard sends the app's copy; empty clears only what the app put there.
+    // Any thread: the window thread's pump makes the backend calls. -EPERM while sharing is off.
+    int take_clipboard(std::string& text);
+    int share_clipboard(std::string text);
     int set_window_identity(const std::string& title, const uint8_t* rgba, int32_t width, int32_t height);
     // The managed launcher's text input: while active the host reports committed
     // text and composition as EVENT_TYPE_TEXT events, in order with key events.
@@ -401,6 +407,8 @@ public:
     // Private: the desktop's colour scheme changed (action 1 dark, 0 light). Only the managed launcher takes it, to
     // change the system's night mode and tell the app.
     static constexpr int32_t EVENT_TYPE_THEME = 0x103;
+    // Private: the desktop clipboard has new text (take_clipboard). Only the managed launcher takes it.
+    static constexpr int32_t EVENT_TYPE_CLIPBOARD = 0x104;
 
  private:
     AndroidSurfaceManager();
@@ -579,6 +587,14 @@ public:
     Slot slots_[32];
     int32_t last_pump_w_ = -1, last_pump_h_ = -1;
     bool stats_overlay_unsupported_ = false;  // the window backend cannot draw popup layers
+    // Clipboard sharing. The strings and flags below it are guarded by mu_.
+    void pump_clipboard_();
+    std::atomic<bool> clipboard_shared_{false};  // set when the window opens
+    std::string clipboard_desktop_;   // the text the desktop and the app last agreed on
+    std::string clipboard_incoming_;  // desktop text waiting for take_clipboard
+    std::string clipboard_outgoing_;  // the app's copy waiting for the window thread
+    bool clipboard_has_incoming_ = false, clipboard_has_outgoing_ = false;
+    bool clipboard_from_app_ = false;  // the desktop holds what the app put there
 
     uint64_t alloc_event_slot_(const InputEvent& ev);  // caller holds mu_
 };

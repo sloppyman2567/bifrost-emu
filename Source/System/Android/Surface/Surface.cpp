@@ -119,6 +119,8 @@ bool AndroidSurfaceManager::open_host_window() {
     vsync_period_ns_.store(display_refresh::period_ns(window_backend_->display_refresh_hz(),
                                                       display_refresh::parse(std::getenv("BIFROST_ANDROID_REFRESH"))),
                            std::memory_order_relaxed);
+    const char* clipboard = std::getenv("BIFROST_ANDROID_CLIPBOARD");
+    clipboard_shared_.store(!clipboard || std::strcmp(clipboard, "0") != 0);
     window_open_ = true;
     return true;
 }
@@ -955,7 +957,7 @@ int AndroidSurfaceManager::queue_get_event(uint64_t queue,
     std::lock_guard<std::mutex> lk(mu_);
     while (!managed && !pending_.empty() &&
            (pending_.front().type == EVENT_TYPE_DEVICE || pending_.front().type == EVENT_TYPE_VISIBILITY ||
-            pending_.front().type == EVENT_TYPE_THEME))
+            pending_.front().type == EVENT_TYPE_THEME || pending_.front().type == EVENT_TYPE_CLIPBOARD))
         pending_.pop_front();
     if (pending_.empty()) return -11;  // -EWOULDBLOCK
     InputEvent ev = pending_.front();
@@ -1406,6 +1408,63 @@ bool AndroidSurfaceManager::translate_touch_(const AndroidWindowEvent& e, int64_
     return true;
 }
 
+int AndroidSurfaceManager::take_clipboard(std::string& text) {
+    if (!clipboard_shared_.load()) return -EPERM;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!clipboard_has_incoming_) return 0;
+    clipboard_has_incoming_ = false;
+    text = std::move(clipboard_incoming_);
+    return 1;
+}
+
+int AndroidSurfaceManager::share_clipboard(std::string text) {
+    if (!clipboard_shared_.load()) return -EPERM;
+    if (text.size() > BIFROST_WINDOW_CLIPBOARD_MAX || text.find('\0') != std::string::npos) return -EINVAL;
+    std::lock_guard<std::mutex> lk(mu_);
+    // The app's copy is newer than desktop text it has not taken yet.
+    if (!text.empty()) clipboard_has_incoming_ = false;
+    clipboard_outgoing_ = std::move(text);
+    clipboard_has_outgoing_ = true;
+    return 0;
+}
+
+void AndroidSurfaceManager::pump_clipboard_() {
+    if (!window_open_ || !clipboard_shared_.load()) return;
+    std::string desktop;
+    const int changed = window_backend_->poll_clipboard(desktop);
+    if (changed == -ENOTSUP) { clipboard_shared_.store(false); return; }
+    std::string outgoing;
+    bool write = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        // A window offered the same text again (every time it gains focus) keeps the app's newer clip.
+        if (changed == 1 && desktop != clipboard_desktop_) {
+            clipboard_desktop_ = desktop;
+            clipboard_from_app_ = false;
+            if (!clipboard_has_outgoing_ || clipboard_outgoing_.empty()) {
+                clipboard_incoming_ = std::move(desktop);
+                clipboard_has_incoming_ = true;
+                InputEvent ev{};
+                ev.type = EVENT_TYPE_CLIPBOARD;
+                ev.down_time_ns = ev.event_time_ns = monotonic_ns();
+                if (pending_.size() >= 256) pending_.pop_front();
+                pending_.push_back(ev);
+            }
+        }
+        if (clipboard_has_outgoing_) {
+            clipboard_has_outgoing_ = false;
+            write = !clipboard_outgoing_.empty() || clipboard_from_app_;
+            outgoing = std::move(clipboard_outgoing_);
+        }
+    }
+    // A copy the window cannot place (no focus) is dropped, so it never replaces something copied later.
+    if (write && window_backend_->set_clipboard(outgoing) == 0) {
+        std::lock_guard<std::mutex> lk(mu_);
+        clipboard_from_app_ = !outgoing.empty();
+        clipboard_desktop_ = std::move(outgoing);
+    }
+}
+
 void AndroidSurfaceManager::pump_host_events(CPU* cpu) {
     arm64emu::window_stats::WindowInfo info;
     if (window_open_ && window_backend_->window_info(info)) {
@@ -1435,6 +1494,7 @@ void AndroidSurfaceManager::pump_host_events(CPU* cpu) {
         }
         translate_window_event_(event);
     }
+    pump_clipboard_();
     if (!cpu || !mem_ || !activity_addr_ || surface_handle_ == 0) return;
     if (last_pump_w_ < 0) { last_pump_w_ = width_; last_pump_h_ = height_; return; }
     if (width_ != last_pump_w_ || height_ != last_pump_h_) {

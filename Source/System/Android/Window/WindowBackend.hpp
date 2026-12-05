@@ -72,6 +72,11 @@ public:
   // The pointer shape over the window, a BIFROST_WINDOW_CURSOR_* value (-EINVAL for any other).
   // The host calls it only when the shape changes.
   virtual int set_cursor(int) { return -ENOTSUP; }
+  // The desktop clipboard's plain text, only while the window has keyboard focus. poll_clipboard answers 1 with the text
+  // once after it may have changed (focus gained, or another client set it), 0 otherwise; text over
+  // BIFROST_WINDOW_CLIPBOARD_MAX is not reported. set_clipboard replaces it (empty clears), -EACCES without focus.
+  virtual int poll_clipboard(std::string &) { return -ENOTSUP; }
+  virtual int set_clipboard(const std::string &) { return -ENOTSUP; }
   // The desktop's colour scheme: 2 dark, 1 light (SDL_SYSTEM_THEME_*), 0 when it cannot tell. Display thread, once the
   // window is open. The managed launcher asks before the app starts and then follows BIFROST_WINDOW_THEME events.
   virtual int system_theme() { return 0; }

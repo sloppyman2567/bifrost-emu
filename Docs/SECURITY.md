@@ -30,6 +30,10 @@ sanitized environment. Do not pass through host devices, sockets, credentials,
 or directories that the guest does not need. Treat GPU and audio passthrough
 as additional trusted host interfaces.
 
+An Android app shares plain text with the desktop clipboard while its window has focus, so it can read what you copied
+last, passwords included. For an app you don't trust, turn that off before starting it:
+`asgard config APP clipboard off`.
+
 Texture data is guest-controlled input to host code. On a host without ASTC the Vulkan thunk decodes the guest's ASTC
 blocks and re-encodes them as BC7, by default in compute shaders on the host GPU and otherwise in the emulator process
 (`Source/System/Graphics/TextureCodec`). The CPU decoder is bounds-checked and was fuzzed with 200,000 random blocks under

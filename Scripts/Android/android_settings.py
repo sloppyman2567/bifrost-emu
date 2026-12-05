@@ -65,7 +65,10 @@ CHOICES = {"window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "frame_rate": tuple(name for name, _ in FRAME_RATES),
            "controller": tuple(name for name, _ in CONTROLLERS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "menu_entry")
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "menu_entry")
+# Settings that are on or off. clipboard is on by default: text copied in the app or on the desktop is shared while the
+# app's window has focus (off sets BIFROST_ANDROID_CLIPBOARD=0).
+SWITCHES = ("window_stats", "menu_entry", "clipboard")
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
 PROPERTY_PREFIX = "property."
 
@@ -91,7 +94,7 @@ def valid(key, value):
     if property_name(key):
         return (isinstance(value, str) and len(value.encode("utf-8", errors="replace")) <= 91
                 and value == value.strip() and all(c.isprintable() for c in value))
-    if key in ("window_stats", "menu_entry"):
+    if key in SWITCHES:
         return type(value) is bool
     return key in CHOICES and isinstance(value, str) and value in CHOICES[key]
 
@@ -136,7 +139,7 @@ def parse(key, text):
         if not valid(key, text):
             raise ValueError("Property values must be trimmed text without control characters, at most 91 UTF-8 bytes")
         return text
-    if key in ("window_stats", "menu_entry"):
+    if key in SWITCHES:
         if text.lower() not in BOOLEANS:
             raise ValueError(f"{key} must be on or off")
         return BOOLEANS[text.lower()]
@@ -193,12 +196,14 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_CONTROLLER"] = settings["controller"]
     if settings.get("frame_rate", "display") != "display":
         env["BIFROST_ANDROID_REFRESH"] = settings["frame_rate"]
+    if settings.get("clipboard") is False:
+        env["BIFROST_ANDROID_CLIPBOARD"] = "0"
     return flags, env
 
 
 # One app's window: never passed on to a window of another app that its session starts (a Google sign-in).
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
-                      "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH")
+                      "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH", "BIFROST_ANDROID_CLIPBOARD")
 
 
 def apply_to_launch(app, options, environment):
