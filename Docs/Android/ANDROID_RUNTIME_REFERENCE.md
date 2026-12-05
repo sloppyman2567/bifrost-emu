@@ -2837,8 +2837,11 @@ same factor so layouts keep their dp sizes. The host scales the panel to the win
 that draws at a lower internal scale sharper.
 
 On a host resize the launcher recomputes the Configuration (`FrameworkDisplay`: `orientation` from the window's width and
-height, `screenWidthDp`, `screenHeightDp`, `smallestScreenWidthDp`), updates the resources, and hands every Activity to
-`FrameworkActivities.configurationChanged`, which relaunches one that does not handle the change (next section).
+height, `screenWidthDp`, `screenHeightDp`, `smallestScreenWidthDp`, and the `screenLayout` size and long classes from them,
+as `DisplayContent` computes them), updates the resources, and hands every Activity to
+`FrameworkActivities.configurationChanged`, which relaunches one that does not handle the change (next section). Until
+2026-12-05 `screenLayout`'s size stayed undefined, so apps took every window for a phone. NewPipe 0.29.3 asks to rotate
+on leaving full screen only below the large class; a session's one portrait request turned and aspect-locked the window.
 
 #### Activity relaunch (2026-11-07)
 

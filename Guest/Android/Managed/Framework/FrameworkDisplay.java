@@ -212,6 +212,17 @@ final class FrameworkDisplay implements FrameworkServices.Call {
         config.screenHeightDp = (int) (height / density + 0.5f);
         config.smallestScreenWidthDp = Math.min(config.screenWidthDp, config.screenHeightDp);
         config.orientation = width > height ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        // DisplayContent.computeScreenAppConfiguration: the size and long bits that apps and resource qualifiers
+        // read (small to xlarge), from the screen in dp. Without them every app sees an undefined, phone-like screen.
+        try {
+            int reset = (Integer) Configuration.class.getMethod("resetScreenLayout", int.class)
+                    .invoke(null, config.screenLayout);
+            int layout = (Integer) Configuration.class.getMethod("reduceScreenLayout", int.class, int.class, int.class)
+                    .invoke(null, reset, Math.max(config.screenWidthDp, config.screenHeightDp), config.smallestScreenWidthDp);
+            config.screenLayout = (layout & ~Configuration.SCREENLAYOUT_ROUND_MASK) | Configuration.SCREENLAYOUT_ROUND_NO;
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Android 15 screen layout classes unavailable", error);
+        }
     }
 
     private void setWindowBounds(Configuration config) throws Exception {

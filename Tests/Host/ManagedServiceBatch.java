@@ -699,6 +699,24 @@ public final class ManagedServiceBatch {
                 && info.reqInputFeatures == 0, "device configuration: " + info);
         check(info.reqGlEsVersion == 0x30000 && info.getGlEsVersion().equals("3.0"), "reqGlEsVersion: " + info.reqGlEsVersion);
     }
+    // The screen's size class from its size in dp, as DisplayContent computes it. NewPipe takes a screen below
+    // "large" for a phone and asks to rotate it to leave full screen.
+    private static void screenLayout() throws Exception {
+        FrameworkDisplay displays = (FrameworkDisplay) launcherField("displays");
+        int[] before = displays.metrics();
+        float density = before[2] / 160f;
+        int mask = android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK;
+        displays.setSize((int) (1230 * density), (int) (692 * density));
+        check((displays.processConfiguration().screenLayout & mask) == android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
+                && (displays.activityOverride().screenLayout & mask)
+                        == android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE,
+                "a 1230x692 dp screen is not large: " + displays.processConfiguration().screenLayout);
+        displays.setSize((int) (389 * density), (int) (692 * density));
+        check((displays.processConfiguration().screenLayout & mask) == android.content.res.Configuration.SCREENLAYOUT_SIZE_NORMAL,
+                "a 389x692 dp screen is not normal: " + displays.processConfiguration().screenLayout);
+        displays.setSize(before[0], before[1]);
+    }
+
     // ActivityManager.getRunningServices for a plain app: the app's own created services, up to maxNum.
     private static void runningServices(Context context) {
         android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
@@ -2339,6 +2357,7 @@ public final class ManagedServiceBatch {
         receivers(context);
         sharedLibraries();
         deviceConfiguration(context);
+        screenLayout();
         audioMode(context);
         mediaSessions(context);
         audioTracks();
