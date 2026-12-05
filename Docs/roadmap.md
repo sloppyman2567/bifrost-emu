@@ -40,9 +40,6 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
 - **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
   protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, `smov`, some narrowing shifts, and whatever else shows up while Android starts.
-- **Store forwarding:** while `zstd` compresses, loads fail to pick up a recent store about four to five times as often as in
-  native code, nearly always in translated code. Which instructions do it isn't known yet
-  ([numbers](archive/JIT-history.md#integer-programs-and-a-store-forwarding-lead-2026-12-04)).
 - **Carry regions:** keep registers loaded across loops made of several blocks ([design](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
 
 It's done when CoreMark, the game-style tests and a real game all run fewer host instructions, with no new bugs and no slower Android start.

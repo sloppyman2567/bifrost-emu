@@ -2,6 +2,48 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## The `zstd` store-forwarding lead was a false reading (2026-12-04)
+
+`ls_bad_status2.stli_other` does not count failed forwards. Native probes on the
+5800X3D: a failed forward in a dependent chain (4-byte store, 8-byte load) costs
+about 18 cycles (19.1 against 1.1 an iteration) and counts 1 to 4 events; an
+8-byte load at +8 inside a 16-byte store forwards and still counts 1; a 4 KiB
+alias counted 0.27 in one loop at no visible cost and 0 in another; reloading an
+address from memory before a load that misses counted 0.08 with nothing to
+forward. perf shows the same IBS record for a failing and a forwarding load.
+Samples of the counter land on the instruction after a failing load.
+
+A throwaway ptrace tracer (Capstone, taking read or write from the mnemonic
+because its access flags call several vector stores reads) single-stepped 80
+windows of 20,000 instructions of `zstd --single-thread` and checked each load
+against the last 64 stores; it classified the probe shapes correctly. In
+translated code, 342,173 loads at -1 and 342,745 at -3: none partially
+overlapped a store and none read inside a wider one. It did find 2 and 85
+partial overlaps among about 24,500 loads of the emulator's own C++ per run, and
+6 among 251,769 in the host's zstd 1.5.7 at -1. Had the 1.46 events per 100
+instructions at -1 been failed forwards, thousands would show. The hottest
+samples sit on guest memory loads with no related store. What fires the counter
+there, and whether it costs anything, is not established. Not covered: stores
+more than 64 back, one page at two addresses, other programs; about 1.5 M of
+14,560 M instructions were traced at -1.
+
+The gap to native `zstd` is mostly more instructions: 2.69 times as many at -1
+(IPC 3.34 against 3.16) and 2.78 times at -3 (2.50 against 2.01). Executed host
+instructions in translated code, from the same traces:
+
+| Kind | -1 | -3 |
+|---|---|---|
+| Guest register loads and stores | 27.4% | 21.3% |
+| Arithmetic and vector work | 16.3% | 19.7% |
+| Register moves, extensions, constants | 13.9% | 13.8% |
+| `lea` | 10.8% | 10.9% |
+| The program's own loads and stores | 10.2% | 10.0% |
+| Guest flags | 5.7% | 6.0% |
+| Branches and jumps | 5.7% | 5.7% |
+| Compares and tests | 4.0% | 4.1% |
+| Spill slots | 3.4% | 4.4% |
+| Push, pop, other CPU fields, rest | 2.5% | 4.3% |
+
 ## Integer programs, and a store-forwarding lead (2026-12-04)
 
 Measured on the build with the `umov` fix below, Ryzen 7 5800X3D, pinned to core 3,
@@ -30,16 +72,9 @@ Marginal cost per guest instruction (4 MiB input minus 1 MiB; guest counts from
 
 Against the host's zstd 1.5.7 on a 128 MiB input (not the guest's version): at -1
 4.36 G cycles against 1.71 G, at -3 7.53 G against 3.36 G.
-`ls_bad_status2.stli_other` (loads a recent store couldn't forward to): 212 M
-against 45 M at -1, 330 M against 88 M at -3. Sampled at -1, 97.8% were in
-generated code. The cost per failure was not measured.
-
-The instructions responsible were not found. perf decodes no forwarding flag in
-this CPU's IBS records, and samples of the counter itself skid by an unknown
-distance. With sampled registers, the nearest earlier load usually had no store
-to its address, or 4 KiB alias of it, within the 40 instructions before it;
-aliases between guest memory loads and guest register stores matched 0.5%.
-Next: measure the skid on a loop with one known failing load.
+`ls_bad_status2.stli_other`: 212 M against 45 M at -1, 330 M against 88 M at -3,
+97.8% of the -1 samples in generated code. This was read as failed store
+forwarding, which it is not: see the section above.
 
 ## A register copied after `umov` followed its source (2026-12-04)
 
