@@ -2619,9 +2619,9 @@ Checked: the surface manager's rules with a recording backend (`make test-androi
 C fixture, including older plugins and text with a NUL (`make test-android-window-plugin`), the SDL3 backend against a
 fake SDL (`make test-android-sdl-backend`), the framework service (`ManagedServiceBatch`, JIT), and the setting and its
 two settings pages (offscreen). A one-off headless run (JIT) also drove the launcher's natives and host calls 31 and 32
-both ways through the plugin fixture. `SDL_ClipboardEvent.owner` is in SDL's headers since 3.2.0. Not checked: a real
-desktop clipboard on any compositor or on X11, a real app copying or pasting, and `ManagedServiceBatch` in the
-interpreter with these checks.
+both ways through the plugin fixture. `SDL_ClipboardEvent.owner` is in SDL's headers since 3.2.0. A user reported the
+clipboard working in Azur Lane on their desktop (2026-12-05); which directions they used was not recorded. Not checked:
+other compositors, X11 by itself, and `ManagedServiceBatch` in the interpreter with these checks.
 
 ### Window visibility (2026-11-07)
 
