@@ -618,6 +618,8 @@ private:
     std::mutex threads_mu_;
     std::atomic<int> next_tid_{2};
     std::atomic<int> alive_threads_{0};
+    // Timed waits of a lone guest thread parked on a private word's host futex; a wake must reach them there.
+    std::atomic<int> private_host_waiters_{0};
     // ── SDL thunk threads (SDL_CreateThread / SDL_WaitThread) ──────────
     // The game spawns worker threads (timer/music/event) via
     // SDL_CreateThread and joins them with SDL_WaitThread. These are real

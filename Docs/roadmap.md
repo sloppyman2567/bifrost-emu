@@ -140,7 +140,12 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
   Linux game crashes strangely, rule that out first.
 - A Linux program only has the top byte of an address ignored after it turns tagged addresses on, where arm64 Linux always ignores it. One that uses tags
   without asking crashes here, and its signal handler sees the tag.
-- A program with a single thread that waits on a futex with a timeout gets an immediate success instead of waiting.
+- A program with a single thread that waits on a futex without a timeout returns at once instead of blocking, so such a
+  wait burns a CPU core until the value changes.
+- While a program has a second thread, an outside signal such as an alarm doesn't interrupt a futex wait. If every
+  thread is waiting, the signal isn't handled until a wait ends.
+- Memory a program shares with its forked child (anonymous `MAP_SHARED`) isn't shared: what the child writes stays in
+  the child.
 
 ### JIT code layout
 

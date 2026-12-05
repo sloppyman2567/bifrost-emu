@@ -56,7 +56,7 @@ State shared between them goes in `MemoryInternal.hpp`.
 - `shared_futex_word` answers whether a 32-bit word lies in a writable MAP_SHARED
   file mapping and gives its host address; the futex syscall depends on it.
   It strips a data tag first, as the kernel keys a shared futex by its page.
-  Anonymous MAP_SHARED mappings are not covered.
+  Anonymous MAP_SHARED mappings are not covered: they are private memory today, so a fork child does not share them.
 - `data_address` strips a tag only under data TBI (accesses); `untagged_address`
   always does, for the memory-management syscalls (see the syscall guide).
 - MADV_REMOVE punches writable shared file mappings; reject unsupported,

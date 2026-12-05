@@ -457,6 +457,8 @@ UNIT_TESTS=(
     "test_posix_timers|Tests/Unit/test_posix_timers.elf||30|ALL PASS"
     # FUTEX_CMP_REQUEUE takes nr_requeue from the timeout slot, not val3.
     "test_futex_requeue|Tests/Unit/test_futex_requeue.elf||15|4/4 checks passed"
+    # A lone thread's timed futex wait sleeps, times out and takes signals.
+    "test_futex_timed|Tests/Unit/test_futex_timed.elf||20|7/7 checks passed"
     # fork() with live guest threads: the child must not inherit joinable
     # host std::threads for threads that no longer exist.
     "test_fork_threads|Tests/Unit/test_fork_threads.elf||20|ALL PASS"

@@ -122,6 +122,9 @@ have.
   that isn't proven to be the same bug.
 - Programs can resize pipes (`F_SETPIPE_SZ`). Zenless Zone Zero's own crash reporter needs it, and without it left a
   nearly empty report.
+- A Linux program with a single thread now really waits on a futex with a timeout. It used to be told at once that it
+  had been woken, so timed waits didn't sleep, and glibc's `sem_timedwait` could spin forever. A signal such as an
+  alarm ends the wait, as on Linux.
 - The window stats no longer call a Vulkan game OpenGL ES because the app also draws with GL, for example in its menus.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)

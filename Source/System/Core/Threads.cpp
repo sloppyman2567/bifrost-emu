@@ -1082,7 +1082,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         // can throw and destroying them calls std::terminate. Leak the
         // handles instead — a forked child normally execve()s immediately,
         // and a child that doesn't gets a clean single-threaded state
-        // (alive_threads_=0 re-enables the single-thread futex fast path).
+        // (alive_threads_=0 re-enables the single-thread futex paths).
         // threads_mu_ and sdl_threads_mu_ are still held from before the fork (unlocked here), or, after the
         // fallback above, locked here as they always were.
         if (!threads_lock.owns_lock()) threads_lock.lock();

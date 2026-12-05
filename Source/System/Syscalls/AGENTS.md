@@ -120,10 +120,16 @@
   memfd, ashmem, files) waits, wakes and requeues through the host futex on its
   host address, so another mapping of the page, in this or another process,
   reaches the same waiters (AudioTrack's control block). Other words keep the
-  in-process table keyed by guest address. A host wait interrupted by
-  `KICK_SIGNAL` with no pending guest signal returns 0, a spurious wake.
+  in-process table keyed by guest address. A host wait interrupted by a signal
+  returns EINTR if `handle_eintr` delivered a handler, else 0, a spurious wake.
   `futex_shared_memfd` covers it. `BIFROST_NO_SHARED_FUTEX=1` (DebugFlags) switches the
-  host path off, to A/B a suspected futex problem on the same build.
+  shared path off, to A/B a suspected futex problem on the same build.
+- With no other guest thread alive, a timed wait on a private word is a private host futex wait too: the in-process
+  condition variable sleeps through forwarded host signals. A host thread running guest code (audio callback, SDL event
+  filter) is not counted in `alive_threads_`, so `FUTEX_WAKE`, `WAKE_BITSET` and requeue forward the wake to the host
+  futex while `private_host_waiters_` is nonzero (a requeue wakes such a waiter instead of moving it). A new path that
+  wakes guest waiters while no guest thread is alive must do the same. An untimed wait with no other thread alive still
+  returns 0 without blocking. `test_futex_timed` covers the lone thread's timed waits; the forwarding has no test.
 - JIT invalidation calls name their `CodeInvalidation` reason. Only cache
   maintenance and mprotect may keep translations with unchanged bytes;
   mapping replacement, unmap, remap and discard always retire them.
