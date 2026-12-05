@@ -392,6 +392,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `cache_generation_`, which does make every thread drop all of its dispatch caches and IBL; keep that for anything a stale entry
   could still name.
   Forward static edges carry no poll; ST code keeps the 256-edge budget. MT `BL` calls through a revocable cell.
+  A test that expects an MT indirect branch to chain must allow for the ticker ending the lease between the grant and
+  the probe, which exits to the dispatcher with correct state (`jit_mt_publication` retries when the epoch moved).
 - Several threads compile at once in MT code ([guide](../../Docs/JIT.md#several-compilers-at-once)). Codegen reads the core's tables only through
   `with_table`, keeps nothing that points into one, and changes none: what a compile creates goes into the compiler's own containers and
   `adopt_staged` moves it (rebase a new kind of offset there, empty a new container in `discard_staged`, and copy a new member that codegen

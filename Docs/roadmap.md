@@ -150,8 +150,6 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 ### Testing
 
 - Run the full tests on an AVX-512 machine, and more games on RDNA 4.
-- `jit_mt_publication` fails about once in a thousand runs: its multithreaded signal-return check sees a dispatch stop at the signal trampoline,
-  with the program's state still right.
 - After a header change, a host test can time out once while it rebuilds the headless library inside its own time limit.
 - Fedora, openSUSE and Alpine have had little or no testing ([support](SUPPORT.md)).
 

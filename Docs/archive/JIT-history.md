@@ -2,6 +2,22 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## `jit_mt_publication`'s signal-return miss was the preemption ticker (2026-12-04)
+
+The multithreaded signal-return check expected the handler's `ret` to chain
+through the signal trampoline on every repeat after the first. An MT
+indirect-branch probe misses when the epoch has moved since the dispatcher's
+grant, and the ticker moves it every millisecond, so a tick landing in that
+window leaves at the trampoline. That is preemption working: the next dispatch
+finishes with the expected state. The test now retries such a miss (MT only,
+only when the epoch moved) and still requires two chained returns. No emulator
+code changed.
+
+Checked with a temporary harness repeating the check: 3 misses in 20,000 runs,
+all with the epoch moved during that dispatch; with a thread advancing the epoch
+without pause, 198 of 200 runs missed. The fixed check ran 30,000 times in each
+of MT and ST with no failure.
+
 ## Tagged addresses: Android refused again, memory calls untag (2026-12-04)
 
 `fa35da7d` accepted `PR_SET_TAGGED_ADDR_CTRL` in every guest. In Android

@@ -130,7 +130,13 @@ static bool check_signal_return(bool mt) {
     CPU warm;
     warm.pc = resume; warm.regs[30] = stop;
     if (j->run_block(warm, *e) != stop || warm.regs[19] != 1) return false;
-    for (unsigned repeat = 0; repeat < 3; ++repeat) {
+    // The first return leaves at the trampoline and fills the IBL; the next two chain through it. In MT code the
+    // ticker can end the lease between the dispatcher's grant and the handler's `ret`, whose probe then leaves at
+    // the trampoline too: that is a preemption, so it earns a retry.
+    const bool can_chain = FrostJIT::chain_skip_enabled() && !dbg().no_chain;
+    unsigned passes = 0;
+    for (unsigned attempt = 0; passes < 3; ++attempt) {
+        if (attempt == 100) { std::fputs("signal return was preempted at every attempt\n", stderr); return false; }
         CPU cpu;
         cpu.pc = resume; cpu.sp = top; cpu.regs[30] = stop;
         cpu.regs[19] = 41; cpu.set_nzcv(0xa0000000);
@@ -141,13 +147,16 @@ static bool check_signal_return(bool mt) {
             while (cpu.jit_svc_pc) pc = j->run_block(cpu, *e);
             return pc;
         };
+        const uint32_t epoch = g_jit_preempt_epoch.load();
         const uint64_t next = dispatch();
-        const bool chained = repeat && FrostJIT::chain_skip_enabled() && !dbg().no_chain;
-        if (next != (chained ? resume : TRAMPOLINE_ADDR)) return false;
-        if (!chained && dispatch() != resume) return false;
+        const bool chained = passes && can_chain;
+        const bool preempted = mt && chained && next == TRAMPOLINE_ADDR && g_jit_preempt_epoch.load() != epoch;
+        if (!preempted && next != (chained ? resume : TRAMPOLINE_ADDR)) return false;
+        if ((!chained || preempted) && dispatch() != resume) return false;
         if (!cpu.sig_frames.empty() || cpu.sp != top || cpu.regs[19] != 41 ||
             cpu.regs[30] != stop || cpu.sigmask || (cpu.nzcv() & 0xf0000000) != 0xa0000000)
             return false;
+        if (!preempted) ++passes;
     }
     // Executable host stop addresses and nested helper return boundaries
     // must still exit before running a warmed target's first instruction.
