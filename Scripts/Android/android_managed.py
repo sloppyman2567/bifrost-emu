@@ -1434,10 +1434,9 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
     if not metadata.get("system"):
         dexopt(app / "managed", root, metadata, code, emu, guest_env, no_jit)
     process_session.update(phase="Starting Android app process")
-    # The Google accounts signed in on this device, with microG's registration for them.
-    android_google.import_shared(app.parent, root)
-    # The user's choice about letting microG create a Play Games profile (off until chosen).
-    android_google.apply_games_profile(app.parent, root)
+    # The Google accounts signed in on this device, with microG's registration for them, for microG's own app and an
+    # app switched on to use them; any other app's root has them taken out.
+    shares_google = android_google.prepare_session(app, root, bool(metadata.get("system")))
     # An app's request for one of microG's Activities (this session is the system app's) or none.
     request = metadata.get("request") if metadata.get("system") else None
     if metadata.get("system"): android_google.stage_request(root, request)
@@ -1476,8 +1475,13 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
         for name in ("logdw", "dnsproxyd"):
             (root / "dev/socket" / name).unlink(missing_ok=True)
         with log_path.open("wb") as log, logd_path.open("wb") as sink, ExitStack() as services:
+            def refuse_google():
+                print(f"{metadata['package']} asked for a Google window, but it may not use your Google account. To allow "
+                      f"it: asgard config {metadata['package']} google_account on, then start it again.", flush=True)
+                process_session.update(google_refused=True)
             relay = None if metadata.get("system") else android_google.ActivityRelay(
-                app.parent, root, android_google.session_options(emu, emu_args, no_jit, window_plugin))
+                app.parent, root, android_google.session_options(emu, emu_args, no_jit, window_plugin),
+                None if shares_google else refuse_google)
             process_host = services.enter_context(closing(ProcessHost(guest_root, emu,
                     list(emu_args) + (["--no-jit"] if no_jit else [])
                     + (["--android-window-plugin", str(window_plugin)] if window_plugin else []),
@@ -1497,7 +1501,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
             finally:
                 (root / "dev/socket/logdw").unlink(missing_ok=True)
                 if completion: completion()
-                else: android_google.publish_shared(app.parent, root)
+                elif shares_google: android_google.publish_shared(app.parent, root)
                 collect_trace(trace_directory, app / "managed/traces")
                 if trace_directory is not None: shutil.rmtree(trace_directory)
         if status:

@@ -16,9 +16,12 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Apps no longer all get your Google account. Switch it on per app in its settings, or with
+  `asgard config APP google_account on`. Apps that already had it keep it until you switch them off, which removes it
+  from their folder. New apps start without it.
 - The saved Google sign-in and every app's folder are now closed to other users of your computer. Some account files
   could be read by anyone with a login on it. This takes effect at the next install or launch of any app. The sign-in
-  still isn't encrypted, and an app you launch can probably read it.
+  still isn't encrypted, and an app you allow to use it can probably read it.
 - Pressing Enter in a one-line text box with an action such as Done or Send now does that action once, as a phone's
   keyboard does. Some apps ran it twice, which is why Azur Lane called an emailed login code wrong and then logged in
   anyway. Multi-line boxes and Shift+Enter work as before.

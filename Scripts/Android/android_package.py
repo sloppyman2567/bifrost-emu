@@ -1022,8 +1022,10 @@ def configure(args):
     app = args.state_root / args.package
     if not PACKAGE.fullmatch(args.package) or not (app / "package.json").is_file():
         raise ValueError("Package is not installed: " + args.package)
+    import android_google
     settings = android_settings.load(app)
-    defaults = android_settings.app_defaults(args.package)
+    defaults = {"google_account": android_google.holds_sign_in(app / "managed/rootfs"),
+                **android_settings.app_defaults(args.package)}
     if args.key and not android_settings.known(args.key):
         raise ValueError("Unknown setting: " + args.key)
     if args.reset:
@@ -1041,8 +1043,14 @@ def configure(args):
         return 0
     if (args.reset or args.value is not None) and args.key in (None, "menu_entry"):
         update_desktop(args.state_root, args.package)
+    removed = settings.get("google_account") is False and args.value is not None and args.key == "google_account"
+    waiting = removed and not android_google.switch_saved(app)
     if args.json:
         print(json.dumps(settings))
+    elif waiting:
+        print("Saved; the app is running, so the Google sign-in leaves its folder the next time it starts")
+    elif removed:
+        print("Saved; the Google sign-in is out of this app's folder")
     elif args.reset or args.value is not None:
         print("Saved; applies the next time the app starts")
     else:

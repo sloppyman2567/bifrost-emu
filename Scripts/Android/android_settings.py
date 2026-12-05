@@ -65,10 +65,12 @@ CHOICES = {"window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "frame_rate": tuple(name for name, _ in FRAME_RATES),
            "controller": tuple(name for name, _ in CONTROLLERS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "menu_entry")
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "menu_entry",
+        "google_account")
 # Settings that are on or off. clipboard is on by default: text copied in the app or on the desktop is shared while the
-# app's window has focus (off sets BIFROST_ANDROID_CLIPBOARD=0).
-SWITCHES = ("window_stats", "menu_entry", "clipboard")
+# app's window has focus (off sets BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
+# sign-in (android_google); unset, only an app that already holds the account does.
+SWITCHES = ("window_stats", "menu_entry", "clipboard", "google_account")
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
 PROPERTY_PREFIX = "property."
 

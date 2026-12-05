@@ -112,9 +112,16 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   never succeeding silently. `Scripts/Android/android_google.py` runs microG's
   sign-in UI as a session of the provisioned system app (`metadata.system`,
   UID 19998, no dexopt, `runApp` uses the lazily parsed system `PackageInfo`) and
-  shares accounts across roots through `<state>/.google` (import before each
-  managed launch, publish after; microG settings stay per root). Run
-  `test_managed_accounts_service` and `GoogleAccountStateTests`. Activities of
+  shares the sign-in through `<state>/.google` (import before a managed launch,
+  publish after; microG settings stay per root). Only microG's own app and apps
+  allowed by `google_account` (`android_google.allowed`; unset means only a root
+  that already held an account) may import, publish or open a Google window, and
+  only `com.google` accounts are shared; every other path that would give a root
+  or its app the account needs the same check, and a root switched off is cleared
+  (`withdraw`, which refuses guest-redirected directories). Host writes to an
+  account file take its `.lock` (`set_google_accounts`). Run
+  `test_managed_accounts_service`, `test_managed_google_activity_window` and
+  `GoogleAccountStateTests`. Activities of
   `com.google.android.gms` that an app starts never load into the app:
   `FrameworkRemoteActivities` hands the marshalled Intent to the supervisor
   (`ProcessHost` operation `activity`, `android_google.ActivityRelay`), which

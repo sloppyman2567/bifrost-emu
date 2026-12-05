@@ -3959,19 +3959,26 @@ class GoogleAccountStateTests(unittest.TestCase):
                              "<map>safetynet</map>")
             self.assertFalse(google.import_shared(state, game))
             self.assertFalse(google.publish_shared(state, game))  # imported, unchanged
+            # Only Google accounts travel: another app's account stays in its root, and the game's own survives imports.
+            names = lambda root: [entry["name"] for entry in json.loads((root / google.ACCOUNTS).read_text())["accounts"]]
+            self.assertEqual(names(game), ["user@example.test"])
+            document = json.loads((game / google.ACCOUNTS).read_text())
+            document["accounts"].append(dict(self.ACCOUNT["accounts"][1], name="player"))
+            (game / google.ACCOUNTS).write_text(json.dumps(document))
+            self.assertFalse(google.publish_shared(state, game))
             # Signing out on the host reaches the game at its next launch.
             google.remove(state, "user@example.test")
             self.assertEqual(google.accounts(state), [])
             self.assertEqual((state / google.SHARED / google.ACCOUNTS).stat().st_mode & 0o777, 0o600)
             self.assertTrue(google.import_shared(state, game))
-            self.assertEqual([entry["name"] for entry in json.loads((game / google.ACCOUNTS).read_text())["accounts"]], ["other"])
+            self.assertEqual(names(game), ["player"])
             with self.assertRaises(ValueError): google.remove(state, "user@example.test")
-            # An account the game added itself is published when its session ends.
+            # A sign-in made inside the game's root is published when its session ends, without the game's own account.
             document = json.loads((game / google.ACCOUNTS).read_text())
             document["accounts"].append(self.ACCOUNT["accounts"][0]); document["revision"] += 1
             (game / google.ACCOUNTS).write_text(json.dumps(document))
             self.assertTrue(google.publish_shared(state, game))
-            self.assertEqual([entry["name"] for entry in google.accounts(state)], ["user@example.test"])
+            self.assertEqual(names(state / google.SHARED), ["user@example.test"])
 
     def test_state_is_closed_to_other_users(self):
         # App directories hold sign-in tokens, keys and traces; the usual umask left them open to any local user.
@@ -4000,6 +4007,53 @@ class GoogleAccountStateTests(unittest.TestCase):
             self.assertEqual([mode(path) for path in directories], [0o700, 0o700, 0o755])
             self.assertEqual(mode(outside), 0o644)
 
+    def test_only_apps_allowed_the_google_account_get_it(self):
+        import json
+        import android_google as google
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            device = state / "device-root"
+            fresh, holder = state / "org.example.fresh", state / "org.example.holder"
+            root = lambda app: app / "managed/rootfs"
+            for target in (device, root(holder)):
+                (target / google.ACCOUNTS).parent.mkdir(parents=True)
+                (target / google.ACCOUNTS).write_text(json.dumps(self.ACCOUNT))
+            root(fresh).mkdir(parents=True)
+            self.assertTrue(google.publish_shared(state, device))
+            types = lambda app: [e["type"] for e in json.loads((root(app) / google.ACCOUNTS).read_text())["accounts"]]
+            # Never chosen: a new app gets nothing; one that already held the account keeps it, as its saved choice.
+            self.assertFalse(google.prepare_session(fresh, root(fresh)))
+            self.assertFalse((root(fresh) / google.ACCOUNTS).exists())
+            self.assertTrue(google.prepare_session(holder, root(holder)))
+            self.assertIs(android_settings.load(holder)["google_account"], True)
+            # Switched off: the Google account and microG's data leave at once, the app's own account stays, and a link
+            # the guest planted among that data is removed rather than followed.
+            outside = state / "host-folder"
+            outside.mkdir()
+            (outside / "file").write_text("host data")
+            (root(holder) / google.DATA / "databases").mkdir(parents=True, exist_ok=True)
+            (root(holder) / google.DATA / "databases/link").symlink_to(outside, target_is_directory=True)
+            android_settings.save(holder, {"google_account": False})
+            with package.app_lock(holder):  # running: its next start does it
+                self.assertFalse(google.switch_saved(holder))
+            self.assertTrue(google.switch_saved(holder))
+            self.assertEqual(types(holder), ["org.example"])
+            self.assertFalse((root(holder) / google.DATA).exists())
+            self.assertFalse((root(holder) / google.MARKER).exists())
+            self.assertEqual((outside / "file").read_text(), "host data")
+            self.assertFalse(google.prepare_session(holder, root(holder)))
+            self.assertEqual(types(holder), ["org.example"])
+            # Switched on: the next start brings the sign-in. microG's own app always has it.
+            android_settings.save(fresh, {"google_account": True})
+            self.assertTrue(google.prepare_session(fresh, root(fresh)))
+            self.assertEqual(types(fresh), ["com.google"])
+            self.assertTrue(google.prepare_session(state / google.GMS, device, system=True))
+            # A data directory the guest redirected is refused, never emptied.
+            (root(fresh) / "data/user").mkdir(parents=True)
+            (root(fresh) / "data/user/0").symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(OSError): google.withdraw(root(fresh))
+            self.assertEqual((outside / "file").read_text(), "host data")
+
     def test_activity_requests_are_validated_staged_and_answered(self):
         import json
         import android_google as google
@@ -4020,6 +4074,13 @@ class GoogleAccountStateTests(unittest.TestCase):
             guest = "/data/user/0/org.example.game/cache/google-activity/" + identifier
             self.assertEqual(relay.request(guest), request.resolve())
             self.assertEqual(relay.requester(request), {"package": "org.example.game", "label": "Example Game"})
+            # An app that may not use the account gets no window, which would run with it: the refusal is reported.
+            refused = []
+            with patch('android_package.start_background') as start:
+                google.ActivityRelay(state, root, [], lambda: refused.append(True)).run(request)
+            start.assert_not_called()
+            self.assertEqual(refused, [True])
+            self.assertIn("google_account", json.loads((request / "result.json").read_text())["error"])
             escaped = state / "outside"
             (escaped / "google-activity").mkdir(parents=True)
             (cache / ("b" * 32)).symlink_to(escaped, target_is_directory=True)
@@ -5857,6 +5918,7 @@ class PackageTests(unittest.TestCase):
             archive.write(self.apk("google-activity", managed="ManagedGoogleActivity"), "base.apk")
             archive.write(self.split, "split.apk")
         self.install(bundle, state)
+        android_settings.save(state / "org.bifrost.fixture", {"google_account": True})  # else no Google window opens
         # As Asgard runs it: the app and the Google window share one Binder realm.
         realm = Path(tempfile.mkdtemp(prefix="bfrealm-"))
         broker = subprocess.Popen([str(ARGS.emu.resolve()), "--asgard-broker", str(realm / "broker.sock")],

@@ -320,8 +320,8 @@ authenticator transaction (an authenticator reading its own account data).
   new file before the data goes in, and each install and launch closes
   `<state>/.google` and every app's directory to other host users
   (`close_state_to_others`). That does not keep an app out: the account service
-  runs in each app's own process, so app code can read its root's copy, the
-  Google account's long-lived token included.
+  runs in each app's own process, so an app that was given the sign-in can read
+  its root's copy, the Google account's long-lived token included.
 - **Authenticator binds** run with the system's identity
   (`FrameworkServiceRuntime.SYSTEM_BIND`: no export or permission check on the
   target service, which microG declares unexported) and the session app's uid
@@ -336,12 +336,20 @@ authenticator transaction (an authenticator reading its own account data).
   parsing an installed APK. There is no dexopt for it. microG's own UI then
   shows Google's embedded setup page in a WebView and stores the account
   through `AccountManager` as microG's authenticator.
-- **One sign-in for every app.** `<state>/.google/` keeps a copy of the
-  accounts file and microG's registration of the device (`checkin.xml`,
-  `gservices.db`, account caches). `launch_managed` imports it into a root
-  before each session and publishes the root's files after the session if they
-  changed, so signing in (or out, `google remove`) in one session reaches the
-  others at their next start. microG's settings file stays per root.
+- **One sign-in, per app by switch.** `<state>/.google/` keeps the Google
+  accounts and microG's registration of the device (`checkin.xml`,
+  `gservices.db`, account caches). Before each managed session,
+  `android_google.prepare_session` imports it into the root of microG's own app
+  and of an app allowed the account, and publishes that root's sign-in after the
+  session if it changed, so signing in (or out, `google remove`) reaches the
+  others at their next start. Only `com.google` accounts travel: a root keeps
+  its other accounts, and they are never copied to another root. An app is
+  allowed by its `google_account` setting; without a saved choice only a root
+  that already holds a Google account is, and that is then saved. Every other
+  root has the Google accounts and microG's and the companion's data directories
+  removed (once, if it ever had them), and `ActivityRelay` refuses the Google
+  windows it asks for, since they would run with the account. microG's settings
+  file stays per root.
 - Asgard's library window has a "Google account…" dialog: the account list,
   "Sign in with Google…", "microG settings…" and "Remove". The system app is
   not listed as a game.

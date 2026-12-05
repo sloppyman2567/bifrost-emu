@@ -645,16 +645,26 @@ def settings_dialog(window, app, settings):
             self.menu_default = android_desktop.default_on(window.state)
             self.menu = QCheckBox("Show a launcher for this app in the desktop's application menu")
             self.menu.setChecked(settings.get("menu_entry", self.menu_default)); form.addRow("Application menu", self.menu)
+            import android_google
+            self.google_default = android_google.holds_sign_in(window.state / app["package"] / "managed/rootfs")
+            self.google = QCheckBox("Let this app use your Google account")
+            self.google.setChecked(settings.get("google_account", self.google_default))
+            self.google.setEnabled(app.get("launcher") == "managed_activity")
+            self.google.setToolTip("The app can sign in with the account you added to Asgard, and can likely read the saved "
+                                   "sign-in, so allow only apps you trust. Turning this off removes the sign-in from the "
+                                   "app's folder")
+            form.addRow("Google account", self.google)
             self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
                             "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate}
-            form.addRow("Runtime", dim(QLabel(f"Android API {API} · bundled runtime")))
             directory = window.state / app["package"]
             folder = QPushButton("Open app folder")
             folder.setToolTip("The app environment: its files, data and logs")
             folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory.resolve()))))
-            form.addRow("Files", folder)
+            files_row = QHBoxLayout(); files_row.setSpacing(8)  # the runtime beside it: the dialog fits 720 units
+            files_row.addWidget(folder); files_row.addWidget(dim(QLabel(f"Android API {API} · bundled runtime"))); files_row.addStretch(1)
+            form.addRow("Files", files_row)
             page.addStretch(1)
             removal = QHBoxLayout(); removal.setSpacing(8)
             running = app["session"].get("state") in ACTIVE
@@ -723,7 +733,7 @@ def settings_dialog(window, app, settings):
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.clipboard.isChecked(), self.menu.isChecked())
+                            self.clipboard.isChecked(), self.menu.isChecked(), self.google.isChecked())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
             else: android_gamepad.focus_ring(self)
@@ -765,7 +775,8 @@ def settings_dialog(window, app, settings):
                     choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller), choice("Frame rate", self.frame_rate),
                     toggle("Share copied text with the desktop", self.clipboard),
                     toggle("Show in the desktop's application menu", self.menu)]
-            if managed: rows.append(choice("Android emulator flag", self.emulator))
+            if managed: rows += [toggle("Let this app use your Google account", self.google),
+                                 choice("Android emulator flag", self.emulator)]
             clear, uninstall = self.removals
             rows += [action("Clear data…", clear.click, clear.isEnabled),
                      action("Uninstall…", uninstall.click, uninstall.isEnabled, "danger"),
@@ -835,28 +846,30 @@ def settings_dialog(window, app, settings):
             self.back.setCurrentIndex(0); self.enter.setCurrentIndex(0); self.disk_cache.setCurrentIndex(0)
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
-            self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True)
+            self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.google.setChecked(self.google_default)
             for key, value in defaults.items():   # the app's own defaults, not the global ones
                 if key in self.choices: self.choices[key].setCurrentIndex(max(0, self.choices[key].findData(value)))
                 elif key == "window_stats": self.stats.setChecked(value)
                 elif key == "menu_entry": self.menu.setChecked(value)
                 elif key == "clipboard": self.clipboard.setChecked(value)
+                elif key == "google_account": self.google.setChecked(value)
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.clipboard.isChecked(), self.menu.isChecked())
+                            self.clipboard.isChecked(), self.menu.isChecked(), self.google.isChecked())
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
 
         def result_settings(self):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
             for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-                     "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "menu_entry"),
+                     "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "menu_entry",
+                     "google_account"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                      self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                      self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                     self.clipboard.isChecked(), self.menu.isChecked()), self.initial):
+                     self.clipboard.isChecked(), self.menu.isChecked(), self.google.isChecked()), self.initial):
                 if value != initial or key in result: result[key] = value
             value = self.emulator.currentData()
             if value is not None: result["property.ro.kernel.qemu"] = value
@@ -1543,10 +1556,10 @@ def build(state, application, settings=None, pads=None):
             heading = QHBoxLayout()
             badge = QLabel("Experimental"); badge.setObjectName("badge"); heading.addWidget(badge); heading.addStretch()
             layout.addLayout(heading)
-            self.intro = muted(QLabel("Sign in once and every app on this device can use the account. Sign-in opens "
-                                      "microG's window showing Google's own page; your password goes to Google, "
-                                      "never to Asgard. This is experimental: some apps and Google services may "
-                                      "not work with it."))
+            self.intro = muted(QLabel("Sign in once, then allow each app that should use the account in its settings. "
+                                      "Sign-in opens microG's window showing Google's own page; your password goes to "
+                                      "Google, never to Asgard. This is experimental: some apps and Google services "
+                                      "may not work with it."))
             self.intro.setWordWrap(True); layout.addWidget(self.intro)
             self.accounts = QListWidget(); self.accounts.setMinimumHeight(90); layout.addWidget(self.accounts)
             self.hint = muted(QLabel()); self.hint.setWordWrap(True); layout.addWidget(self.hint)
@@ -1614,9 +1627,9 @@ def build(state, application, settings=None, pads=None):
             elif self.signing_in:
                 self.hint.setText("A microG window is open. Finish there; the account appears here when it closes.")
             elif not getattr(self, "found", []):
-                self.hint.setText("No Google account is signed in. Apps that need Google Play services will ask for one.")
+                self.hint.setText("No Google account is signed in. Sign in here, then allow the apps that should use it.")
             else:
-                self.hint.setText("Apps pick up account changes the next time they start.")
+                self.hint.setText("Allowed apps pick up account changes the next time they start.")
             self.update_buttons()
             self.fit()
 
@@ -1679,7 +1692,7 @@ def build(state, application, settings=None, pads=None):
             self.install_button = QPushButton(glyph("plus", "onaccent"), "Install APK…")
             self.install_button.setObjectName("primary"); self.install_button.setIconSize(QSize(ICON, ICON))
             self.install_button.clicked.connect(self.install)
-            self.google_requester = None
+            self.google_requester, self.google_refusals = None, set()
             self.google_button = QPushButton(glyph("person", "text"), "Google account")
             self.google_button.setObjectName("ghost"); self.google_button.setToolTip("Google account (experimental)…")
             self.google_button.setIconSize(QSize(ICON, ICON)); self.google_button.clicked.connect(self.google_account)
@@ -2421,7 +2434,15 @@ def build(state, application, settings=None, pads=None):
             GoogleAccounts(self).exec()
 
         def google_request(self, listed):
-            """Say which app an open Google window belongs to, while its window is up."""
+            """Say which app an open Google window belongs to, while its window is up, and once which running app was
+            refused one."""
+            for app in listed:
+                session = app["session"]
+                if session.get("google_refused") and session.get("state") in ACTIVE \
+                        and session.get("session_id") not in self.google_refusals:
+                    self.google_refusals.add(session.get("session_id"))
+                    self.show_notice(f"{app['label']} asked for your Google account, which it isn't allowed to use. To allow "
+                                     "it, turn that on in its settings and start it again.")
             window = next((a for a in listed if a.get("system") and a["package"] == "com.google.android.gms"
                            and a["session"].get("state") in ACTIVE), None)
             requester = window.get("requester") if window else None
@@ -2462,6 +2483,9 @@ def build(state, application, settings=None, pads=None):
                         if key not in edited: current.pop(key, None)
                         elif edited[key] != opened.get(key): current[key] = edited[key]
                     save_settings(directory, current)
+                    if current.get("google_account") != opened.get("google_account"):
+                        import android_google
+                        android_google.switch_saved(directory)
                     if current.get("menu_entry") != opened.get("menu_entry"):
                         import android_package
                         android_package.update_desktop(self.state, app["package"])

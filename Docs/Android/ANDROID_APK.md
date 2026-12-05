@@ -375,6 +375,7 @@ mean the game process has already launched.
 | `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that, and for a game capped at 30 or 60 FPS on a monitor whose rate 60 doesn't divide into (see [Frames on a fast monitor](#frames-on-a-fast-monitor-2026-12-01)) |
 | `menu_entry` | `on`, `off` | whether the app gets a launcher in the desktop's application menu (see [Menu entries](#menu-entries-2026-11-04)); unset follows `asgard desktop --default` (off at first: nothing is added to the menu until you ask) |
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
+| `google_account` | `on`, `off` | whether the app may use the Google account you added to Asgard (see [Google account](#google-account)). Unset, only an app that already had the account has it; an app that has it can likely read the saved sign-in |
 | `clipboard` | `on`, `off` | `on` (the default) shares copied plain text with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |
 
 ### Frames on a fast monitor (2026-12-01)
@@ -619,9 +620,16 @@ accounts: the signed-in list, "Sign in with Google…" (microG's own window with
 Google's embedded sign-in page; the password goes to Google, not to Asgard),
 "microG settings…" and "Remove". The same actions exist on the command line:
 `asgard.py google sign-in|settings`, `google accounts [--json]` and
-`google remove ACCOUNT`. One sign-in serves every app: accounts are kept under
-`<state>/.google` and imported into an app's root at each launch; microG's
-settings stay per app. The maintainer reports that Google sign-in works in Arknights,
+`google remove ACCOUNT`. You sign in once, but an app gets the account only after you switch it on, in the app's
+settings ("Let this app use your Google account") or with:
+
+```bash
+asgard config APP google_account on
+```
+
+An app that already had your sign-in keeps it. New apps start without it, and Google windows they ask for are refused;
+the library says so. Switching an app off removes the sign-in and microG's data from its folder, at once if the app
+isn't running. The maintainer reports that Google sign-in works in Arknights,
 Azur Lane and Zenless Zone Zero; Hungry Shark World also signs in to Play Games (2026-11-25), but another
 game's own Play Games sign-in can still fail. See the
 [runtime guide](ANDROID_RUNTIME_REFERENCE.md#google-accounts-and-sign-in-2026-10-20) for
@@ -632,7 +640,7 @@ says which app asked, and the dialog's hint names it.
 
 The saved sign-in is not encrypted. Asgard keeps it, and every app's folder, closed to other users of the computer, but
 a copy of the state folder (a backup, or a zip of a checkout with `android-state` inside) carries the sign-in with it.
-An app you launch can probably read it too, so sign in only with an account you are willing to trust your apps with.
+An app you switch on can probably read it too, so allow only apps you trust.
 
 ## Optional real Media NDK bundle
 
