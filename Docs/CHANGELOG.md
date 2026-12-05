@@ -60,7 +60,7 @@ have.
 - The in-window stats panel takes about a third of the CPU time it did. Its rounded background is drawn once for each
   panel size instead of at every refresh, and it looks exactly the same.
 - An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app
-  that made a Vulkan device. The panel and the title agree.
+  with a Vulkan device. The panel and the title agree.
 - A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
   165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
   the Android guide, say to set it to 60 Hz there.
@@ -122,6 +122,7 @@ have.
   that isn't proven to be the same bug.
 - Programs can resize pipes (`F_SETPIPE_SZ`). Zenless Zone Zero's own crash reporter needs it, and without it left a
   nearly empty report.
+- The window stats no longer call a Vulkan game OpenGL ES because the app also draws with GL, for example in its menus.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 

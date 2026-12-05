@@ -232,6 +232,8 @@
   (`StatsOverlay`) is one ARGB image: an Android window backend shows it as a popup layer, and the X11 desktop
   HUD helper draws the same image from the figures in its `Packet` (`overlay_stats` builds both). Never draw
   statistics through guest GL or Vulkan state. Mode/title/overlay defaults live in `DebugFlags.hpp`.
+  An Android window's API label follows the present path: pixel presents read Vulkan while a device lives
+  (`vkCreateDevice` less `vkDestroyDevice`), whatever GL contexts the app also makes current; `window_stats_clock` covers it.
   The panel follows MangoHud's default look (colours from its `MangoHud.conf`). `overlay_rows` builds rows of
   cells and `render_overlay` lays them out and rasterizes Roboto Medium from `Include/Generated/OverlayFont.hpp`
   (outlines, so any size; `Tools/CodeGen/overlayfont.py FONT.ttf OUT` writes it and names the font's version and

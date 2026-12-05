@@ -398,14 +398,16 @@ static std::string host_vulkan_name() {
   return name;
 }
 
-// The guest's own graphics API, for an Android window's backend label: a successful eglMakeCurrent means the app
-// draws with OpenGL ES, a successful vkCreateDevice that it draws with Vulkan. The last one wins, since an app that
-// tries one API and falls back to the other presents with the one it kept. Read as a hint by the title and overlay,
-// so a word-sized store is enough.
-static const char *g_guest_api = nullptr;
+// The guest's own graphics API, for an Android window's backend label. An EGL swap is OpenGL ES. A frame handed
+// over as pixels (Android Surface) is labelled Vulkan while the app holds a Vulkan device, whatever GL contexts it
+// also makes current (its Java views can draw with GL beside a Vulkan game). With no device, as after a Vulkan probe
+// that fell back, it is OpenGL ES once a context was current. Only a hint for the title and overlay.
+static std::atomic<int> g_vk_devices{0};
+static std::atomic<bool> g_gl_used{false};
 static std::string api_label(const std::string &backend) {
   if (backend.rfind("Android", 0) != 0 || backend.find(" (") != std::string::npos) return backend;
-  return g_guest_api ? backend + " (" + g_guest_api + ")" : backend;
+  if (backend != "Android EGL" && g_vk_devices.load(std::memory_order_relaxed) > 0) return backend + " (Vulkan)";
+  return g_gl_used.load(std::memory_order_relaxed) ? backend + " (OpenGL ES)" : backend;
 }
 
 struct State {
@@ -740,8 +742,9 @@ void forget(void *window) {
   }
 }
 void api(const std::string &name, const uint64_t *a, uint64_t result) {
-  if (name == "eglMakeCurrent" && result) g_guest_api = "OpenGL ES";
-  else if (name == "vkCreateDevice" && result == 0) g_guest_api = "Vulkan";
+  if (name == "eglMakeCurrent" && result) g_gl_used.store(true, std::memory_order_relaxed);
+  else if (name == "vkCreateDevice" && static_cast<int32_t>(result) == 0) g_vk_devices.fetch_add(1, std::memory_order_relaxed);
+  else if (name == "vkDestroyDevice" && a[0]) g_vk_devices.fetch_sub(1, std::memory_order_relaxed);
 #if defined(BIFROST_USE_SDL2)
   if (enabled() && (name == "SDL_PollEvent" || name == "SDL_PumpEvents" ||
                     name == "glfwPollEvents")) {

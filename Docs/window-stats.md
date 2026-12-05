@@ -19,10 +19,10 @@ Android apps keep both choices per app (`window_stats` and `window_stats_mode`, 
 The display includes the presentation backend, FPS, window size in physical
 pixels and total presented frames. On a scaled (HiDPI) display this is the
 drawable size, not the smaller logical size the desktop reports. The original game title is retained.
-On an **Android window** the backend names the API the app draws with: `Android EGL (OpenGL ES)` once it has made a GL
-context current, `Android Surface (Vulkan)` once it has created a Vulkan device. Whichever it did last wins, so an app
-that tries one API and falls back to the other is labelled with the one it kept; an app that did neither keeps the
-plain backend name.
+On an **Android window** the backend names the API the app draws with. Frames swapped through EGL read
+`Android EGL (OpenGL ES)`. Frames handed over as pixels read `Android Surface (Vulkan)` while the app has a Vulkan
+device, even if it also draws with GL, and `Android Surface (OpenGL ES)` if it only has a GL context. An app that
+used neither keeps the plain backend name.
 
 Experimental hardware fields show the host CPU by name and the current GL renderer name
 without CPU/GPU prefixes, emulator session RAM / total system RAM, and emulator
