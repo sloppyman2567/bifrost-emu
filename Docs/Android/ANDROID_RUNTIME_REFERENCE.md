@@ -1971,6 +1971,21 @@ hosted. `IActivityClientController`'s `setShowWhenLocked`,
 no lock screen and the screen never turns off. `ManagedServiceBatch`
 (`lockScreenFlagsAndPlatformPackage`) covers both.
 
+Calls that apps' framework and library code reaches for features this device does
+not have answer as Android 15's services do on such a device (`ManagedServiceBatch`
+`absentFeatures`):
+
+- StrictMode reports and callbacks, the activity locus id and the process state
+  summary are validated and dropped.
+- `isTopOfTask`, `shouldUpRecreateTask` and `finishActivityAffinity` follow the one
+  task's stack and task affinity; `dismissKeyguard` answers `onDismissError`.
+- Rotation watchers get the display's rotation and its changes.
+- The user has no profile badge; `fixupAppDir` has nothing to repair.
+- Input devices have no vibrator or sensor; no sensor can be enabled.
+- No stylus handwriting is delegated, and no dynamic audio policy is accepted.
+- `isProtectedBroadcast` uses the framework's own list; no package has an archived
+  icon; `AppWidgetManager.getMaxBitmapMemory` is 1.5 screens of 32-bit pixels.
+
 Focused regression gate (requires the provisioned Android framework and JDK):
 
 ```bash

@@ -40,6 +40,7 @@ public final class ManagedServiceBatch {
     private static int checks;
     private static volatile CountDownLatch manifestDelivery, serviceDelivery, resultDelivery;
     private static volatile Intent manifestIntent, serviceIntent, resultIntent;
+    private static volatile IBinder rootToken;  // the Activity pendingIntents attaches
     private static final List<Long> manifestTimes = java.util.Collections.synchronizedList(new ArrayList<>());
     public static final class ProbeReceiver extends BroadcastReceiver {
         @Override public void onReceive(Context context, Intent intent) {
@@ -225,6 +226,7 @@ public final class ManagedServiceBatch {
         ((FrameworkServiceRuntime) launcherField("serviceRuntime")).attach(thread, context.getApplicationInfo());
         FrameworkActivities activities = (FrameworkActivities) launcherField("activities");
         Binder token = new Binder();
+        rootToken = token;
         ActivityInfo info = new ActivityInfo(); info.applicationInfo = context.getApplicationInfo();
         info.packageName = NAME; info.name = ProbeActivity.class.getName();
         Intent launch = new Intent().setComponent(new ComponentName(NAME, info.name));
@@ -1228,6 +1230,75 @@ public final class ManagedServiceBatch {
         check(platform.activities == null && platform.permissions == null, "platform parts nobody asked for");
         check(pm.getApplicationInfo("android", 0).sourceDir.equals("/system/framework/framework-res.apk"),
                 "platform application");
+    }
+
+    // Calls that apps' framework code reaches on devices without the feature behind them: each answers as Android's
+    // service does there. The Activity ones use the task pendingIntents set up, and finish it last.
+    private static void absentFeatures(Context context) throws Exception {
+        Object am = endpoint("activity", "android.app.IActivityManager");
+        invoke(am, "handleApplicationStrictModeViolation", null, 0, null);
+        invoke(am, "registerStrictModeCallback", new Binder());
+        invoke(am, "setProcessStateSummary", new byte[128]);
+        invalid(() -> invoke(am, "setProcessStateSummary", new byte[129]));
+        invoke(am, "setActivityLocusContext", new ComponentName(NAME, "Probe"), null, new Binder());
+        denied(() -> invoke(am, "setActivityLocusContext", new ComponentName("foreign.package", "Probe"), null, new Binder()));
+        Object window = endpoint("window", "android.view.IWindowManager");
+        check((Integer) invoke(window, "getPreferredOptionsPanelGravity", 0)
+                == (android.view.Gravity.CENTER | android.view.Gravity.BOTTOM), "options panel gravity");
+        invoke(window, "showStrictModeViolation", true);
+        FrameworkDisplay displays = (FrameworkDisplay) launcherField("displays");
+        List<Integer> rotations = new ArrayList<>();
+        Object watcher = new FrameworkServices().local("rotation-probe", "android.view.IRotationWatcher", (method, a) -> {
+            rotations.add((Integer) a[0]); return null;
+        });
+        int rotation = (Integer) invoke(window, "watchRotation", watcher, 0);
+        check(rotation == displays.rotation(), "rotation watcher registration");
+        displays.setRotation((rotation + 1) % 4);
+        invoke(window, "removeRotationWatcher", watcher);
+        displays.setRotation(rotation);
+        check(rotations.equals(Arrays.asList((rotation + 1) % 4)), "rotation changes delivered: " + rotations);
+        invalid(() -> invoke(window, "watchRotation", watcher, 7));
+        Object users = endpoint("user", "android.os.IUserManager");
+        check(!(Boolean) invoke(users, "hasBadge", 0) && (Integer) invoke(users, "getUserBadgeColorResId", 0) == 0
+                && (Integer) invoke(users, "getUserBadgeDarkColorResId", 0) == 0
+                && (Integer) invoke(users, "getMainDisplayIdAssignedToUser", 0) == 0, "badges of the one user");
+        invoke(endpoint("mount", "android.os.storage.IStorageManager"), "fixupAppDir",
+                "/storage/emulated/0/Android/data/" + NAME + "/");
+        Object input = endpoint("input", "android.hardware.input.IInputManager");
+        Object sensors = new FrameworkServices().local("sensor-probe", "android.hardware.input.IInputSensorEventListener",
+                (method, a) -> null);
+        check((Boolean) invoke(input, "registerSensorListener", sensors)
+                && !(Boolean) invoke(input, "registerSensorListener", sensors)
+                && !(Boolean) invoke(input, "enableSensor", -1, 1, 1000, 0), "input sensors");
+        invoke(input, "disableSensor", -1, 1);
+        invoke(input, "unregisterSensorListener", sensors);
+        invoke(input, "cancelVibrate", -1, new Binder());
+        check((Boolean) invoke(endpoint("activity_task", "android.app.IActivityTaskManager"),
+                "registerBackgroundActivityStartCallback", new Binder()), "background start callback");
+        Object audio = endpoint("audio", "android.media.IAudioService");
+        check(invoke(audio, "registerAudioPolicy", null, null, false, false, false, false, null,
+                context.getAttributionSource()) == null, "a dynamic audio policy was accepted");
+        invoke(audio, "unregisterAudioPolicyAsync", new Object[] {null});
+        Object pm = endpoint("package", "android.content.pm.IPackageManager");
+        check((Boolean) invoke(pm, "isProtectedBroadcast", Intent.ACTION_BOOT_COMPLETED)
+                && !(Boolean) invoke(pm, "isProtectedBroadcast", NAME + ".UNPROTECTED"), "protected broadcasts");
+        check(invoke(pm, "getArchivedAppIcon", NAME, android.os.Process.myUserHandle(), NAME) == null, "archived icon");
+        android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+        check((Integer) invoke(endpoint("appwidget", "com.android.internal.appwidget.IAppWidgetService"),
+                "getMaxBitmapMemory") >= 6 * Math.min(metrics.widthPixels, metrics.heightPixels), "widget bitmap bound");
+        Object client = invoke(endpoint("activity_task", "android.app.IActivityTaskManager"), "getActivityClientController");
+        IBinder token = rootToken, unknown = new Binder();
+        check((Boolean) invoke(client, "isTopOfTask", token) && !(Boolean) invoke(client, "isTopOfTask", unknown), "top of task");
+        check((Boolean) invoke(client, "shouldUpRecreateTask", token, "other.affinity")
+                && !(Boolean) invoke(client, "shouldUpRecreateTask", unknown, "other.affinity"), "up navigation affinity");
+        invoke(client, "overrideActivityTransition", token, true, 0, 0, 0);
+        List<String> dismissals = new ArrayList<>();
+        Object dismiss = new FrameworkServices().local("dismiss-probe", "com.android.internal.policy.IKeyguardDismissCallback",
+                (method, a) -> { dismissals.add(method); return null; });
+        invoke(client, "dismissKeyguard", token, dismiss, null);
+        check(dismissals.equals(Arrays.asList("onDismissError")), "dismissing no keyguard: " + dismissals);
+        check(!(Boolean) invoke(client, "finishActivityAffinity", unknown)
+                && (Boolean) invoke(client, "finishActivityAffinity", token), "finishing a task by affinity");
     }
 
     private static void permissions(Context context) throws Exception {
@@ -2246,6 +2317,7 @@ public final class ManagedServiceBatch {
         System.out.println("MANAGED_SETTINGS_OK");
         pendingIntents(context, thread, loaded, packages);
         System.out.println("MANAGED_PENDING_INTENTS_OK");
+        absentFeatures(context);
         pkg.requestedPermissions = new String[0]; pkg.requestedPermissionsFlags = new int[0];
         packages.install(system, pkg);
         Object wifi = endpoint("wifi", "android.net.wifi.IWifiManager");

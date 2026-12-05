@@ -501,6 +501,34 @@ final class FrameworkActivities {
         return true;
     }
 
+    // ActivityClientController.isTopOfTask: the topmost Activity that is not finishing.
+    synchronized boolean isTopOfTask(IBinder token) {
+        for (int i = stack.size() - 1; i >= 0; --i)
+            if (!stack.get(i).activity.isFinishing()) return stack.get(i).token == token;
+        return false;
+    }
+
+    // Task.shouldUpRecreateTaskLocked: Up needs a new task when the parent's affinity is not this Activity's.
+    synchronized boolean shouldUpRecreateTask(IBinder token, String affinity) {
+        Record record = find(token);
+        return record != null && (record.info.taskAffinity == null || !record.info.taskAffinity.equals(affinity));
+    }
+
+    // ActivityClientController.finishActivityAffinity: the Activity and those directly below it with its affinity
+    // finish. The caller marks itself finished from the answer; the others are finished here.
+    boolean finishAffinity(IBinder token) {
+        List<Record> below = new ArrayList<>();
+        synchronized (this) {
+            Record record = find(token);
+            if (record == null) return false;
+            for (int i = stack.indexOf(record) - 1; i >= 0
+                    && java.util.Objects.equals(stack.get(i).info.taskAffinity, record.info.taskAffinity); --i)
+                below.add(stack.get(i));
+        }
+        for (Record each : below) each.activity.finish();
+        return true;
+    }
+
     // The launcher Activity (task root); before attach, every known token is.
     synchronized boolean isRoot(IBinder token) {
         return stack.isEmpty() || stack.get(0).token == token;

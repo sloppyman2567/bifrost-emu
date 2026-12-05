@@ -383,6 +383,17 @@ final class FrameworkPackages {
             switch (method) {
                 case "hasSystemFeature":
                     return hasSystemFeature((String) a[0], (Integer) a[1]);
+                // The framework's own <protected-broadcast> names, plus the prefixes PackageManagerService adds.
+                case "isProtectedBroadcast": {
+                    String action = (String) a[0];
+                    return action != null && (action.startsWith("android.net.netmon.lingerExpired")
+                            || action.startsWith("com.android.server.sip.SipWakeupTimer")
+                            || action.startsWith("com.android.internal.telephony.data-reconnect")
+                            || action.startsWith("android.net.netmon.launchCaptivePortalApp")
+                            || protectedBroadcast(action));
+                }
+                // Nothing is ever archived here, so no package has an archived icon.
+                case "getArchivedAppIcon": return null;
                 case "getSystemAvailableFeatures": {
                     List<String> names = new ArrayList<>(serviceFeatures);
                     if (systemPackages.containsKey("com.android.webview")) names.add(PackageManager.FEATURE_WEBVIEW);

@@ -56,6 +56,8 @@ final class FrameworkAudio implements FrameworkServices.Call {
         canBeSpatialized,
         registerSpatializerCallback,
         unregisterSpatializerCallback,
+        registerAudioPolicy,
+        unregisterAudioPolicyAsync,
         trackPlayer,
         getDevicesForAttributesUnprotected,
         playerAttributes,
@@ -428,6 +430,10 @@ final class FrameworkAudio implements FrameworkServices.Call {
             case trackPlayer:
                 Objects.requireNonNull(a[0], "player id card");
                 return players.incrementAndGet();
+            // AudioService.isPolicyRegisterAllowed: a dynamic policy needs MODIFY_AUDIO_ROUTING or a media
+            // projection, neither of which an app has here, so registration is refused and none exists to remove.
+            case registerAudioPolicy: Objects.requireNonNull(a[7], "attributionSource"); return null;
+            case unregisterAudioPolicyAsync: return null;
             case playerAttributes:
             case playerEvent:
             case playerSessionId:

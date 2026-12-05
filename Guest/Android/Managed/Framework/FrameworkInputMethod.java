@@ -331,6 +331,12 @@ final class FrameworkInputMethod {
             case "addVirtualStylusIdForTestSession":
             case "setStylusWindowIdleTimeoutForTest":
                 throw new SecurityException("Privileged input-method operation: " + method);
+            // InputMethodManagerService: no stylus handwriting was delegated, so there is none to accept.
+            case "acceptStylusHandwritingDelegation": return false;
+            case "acceptStylusHandwritingDelegationAsync":
+                Class.forName(INTERNAL + "IBooleanListener").getMethod("onResult", boolean.class)
+                        .invoke(a[a.length - 1], false);
+                return null;
             default: throw new UnsupportedOperationException("input_method." + method);
         }
     }

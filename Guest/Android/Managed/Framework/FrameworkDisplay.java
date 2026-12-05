@@ -9,6 +9,8 @@ import java.lang.reflect.Array;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 final class FrameworkDisplay implements FrameworkServices.Call {
@@ -94,6 +96,24 @@ final class FrameworkDisplay implements FrameworkServices.Call {
 
     synchronized int rotation() { return rotation; }
 
+    // WindowManagerService.watchRotation: the current rotation now, each later one through the watcher.
+    private final Map<android.os.IBinder, android.os.IInterface> rotationWatchers = new java.util.HashMap<>();
+
+    synchronized int watchRotation(android.os.IInterface watcher, int displayId) throws Exception {
+        if (displayId != 0)
+            throw new IllegalArgumentException("Trying to register rotation event for invalid display: " + displayId);
+        android.os.IBinder binder = watcher.asBinder();
+        if (!rotationWatchers.containsKey(binder)) {
+            binder.linkToDeath(() -> removeRotationWatcher(watcher), 0);
+            rotationWatchers.put(binder, watcher);
+        }
+        return rotation;
+    }
+
+    synchronized void removeRotationWatcher(android.os.IInterface watcher) {
+        rotationWatchers.remove(watcher.asBinder());
+    }
+
     void setRotation(int value) throws Exception {
         if (value < 0 || value > 3) throw new IllegalArgumentException("Invalid display rotation");
         synchronized (this) {
@@ -102,6 +122,11 @@ final class FrameworkDisplay implements FrameworkServices.Call {
             rotation = value;
         }
         notifyChanged();
+        List<android.os.IInterface> watching;
+        synchronized (this) { watching = new java.util.ArrayList<>(rotationWatchers.values()); }
+        for (android.os.IInterface watcher : watching)
+            Class.forName("android.view.IRotationWatcher").getMethod("onRotationChanged", int.class)
+                    .invoke(watcher, value);
     }
 
     private Object windowContextInfo() throws Exception {

@@ -10,7 +10,10 @@ import android.os.Process;
 import java.util.Objects;
 
 final class FrameworkAppWidgets implements FrameworkServices.Call {
-    private enum Contract { getAppWidgetIds, getInstalledProvidersForProfile, isRequestPinAppWidgetSupported, notifyProviderInheritance }
+    private enum Contract {
+        getAppWidgetIds, getInstalledProvidersForProfile, isRequestPinAppWidgetSupported, notifyProviderInheritance,
+        getMaxBitmapMemory
+    }
 
     @Override public String[] methods() {
         Contract[] values = Contract.values();
@@ -21,7 +24,11 @@ final class FrameworkAppWidgets implements FrameworkServices.Call {
 
     private final FrameworkPackages packages;
 
-    FrameworkAppWidgets(FrameworkPackages packages) { this.packages = packages; }
+    private final FrameworkDisplay displays;
+
+    FrameworkAppWidgets(FrameworkPackages packages, FrameworkDisplay displays) {
+        this.packages = packages; this.displays = displays;
+    }
 
     // AppWidgetServiceImpl.SecurityPolicy.enforceCallFromPackage: the package must be the caller's own.
     private void enforceCallFromPackage(String packageName) {
@@ -51,6 +58,11 @@ final class FrameworkAppWidgets implements FrameworkServices.Call {
                 enforceCallFromPackage((String) a[2]);
                 return Class.forName("android.content.pm.ParceledListSlice")
                         .getConstructor(java.util.List.class).newInstance(new java.util.ArrayList<Object>());
+            }
+            // AppWidgetServiceImpl.computeMaximumWidgetBitmapMemory: 1.5 screens of 32-bit pixels.
+            case getMaxBitmapMemory: {
+                int[] metrics = displays.metrics();
+                return 6 * metrics[0] * metrics[1];
             }
             // ShortcutRequestPinProcessor: pinning needs a default launcher that confirms requests; none exists here.
             case isRequestPinAppWidgetSupported: return false;

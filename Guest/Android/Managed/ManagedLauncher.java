@@ -128,7 +128,7 @@ public final class ManagedLauncher {
     private static final FrameworkKeystore keystore = new FrameworkKeystore();
     private static final FrameworkClipboard clipboard =
             new FrameworkClipboard(packages, () -> windowOpen, ManagedLauncher::copyToDesktop);
-    private static final FrameworkAppWidgets appWidgets = new FrameworkAppWidgets(packages);
+    private static final FrameworkAppWidgets appWidgets = new FrameworkAppWidgets(packages, displays);
     private static final FrameworkRoles roles = new FrameworkRoles(packages);
     private static final FrameworkShortcuts shortcuts = new FrameworkShortcuts(packages);
     private static final FrameworkAlarms alarms = new FrameworkAlarms(packages);
@@ -730,6 +730,12 @@ public final class ManagedLauncher {
         services.register("mount", "android.os.storage.IStorageManager", (method, a) -> {
             if (method.equals("getVolumeList"))
                 return ((Integer) a[0]) == 0 ? new StorageVolume[] {volume} : new StorageVolume[0];
+            // StorageManagerService.fixupAppDir asks vold to reset an app directory's ownership after the app
+            // changed it; the directories here are ordinary files of the one user.
+            if (method.equals("fixupAppDir")) {
+                java.util.Objects.requireNonNull(a[0], "path");
+                return null;
+            }
             if (method.equals("mkdirs")) {
                 appDirectories((String) a[0], (String) a[1]);
                 return null;
@@ -742,6 +748,7 @@ public final class ManagedLauncher {
         // this service: the play loop pumps them from the window backend and
         // dispatches them to the Activity directly, bypassing ViewRootImpl's
         // input stages (which are not attached here).
+        java.util.Set<IBinder> sensorListeners = ConcurrentHashMap.newKeySet();
         services.register("input", "android.hardware.input.IInputManager", (method, a) -> {
             switch (method) {
                 // DeviceConfig holds no velocity-tracker override, as on a
@@ -756,6 +763,21 @@ public final class ManagedLauncher {
                     return gamepads.hasKeys((Integer) a[0], (int[]) a[2], (boolean[]) a[3], KeyCharacterMap.VIRTUAL_KEYBOARD);
                 // No device here can vibrate; a gamepad's rumble code asks.
                 case "getVibratorIds": return new int[0];
+                // InputManagerService on devices without a vibrator or sensors: vibration is dropped, no
+                // sensor can be enabled, and one listener per process may still register.
+                case "vibrate":
+                case "cancelVibrate":
+                case "disableSensor": return null;
+                case "enableSensor": return false;
+                case "registerSensorListener": {
+                    IBinder token = ((IInterface) java.util.Objects.requireNonNull(a[0], "listener")).asBinder();
+                    synchronized (sensorListeners) {
+                        return sensorListeners.isEmpty() && sensorListeners.add(token);
+                    }
+                }
+                case "unregisterSensorListener":
+                    sensorListeners.remove(((IInterface) java.util.Objects.requireNonNull(a[0], "listener")).asBinder());
+                    return null;
                 case "getInputDevice":
                     return ((Integer) a[0]) == KeyCharacterMap.VIRTUAL_KEYBOARD
                             ? virtualKeyboardDevice() : gamepads.device((Integer) a[0]);
@@ -826,6 +848,12 @@ public final class ManagedLauncher {
                     windows.setInTouchMode((Boolean) a[0]);
                     return null;
                 case "isInTouchMode": return windows.inTouchMode();
+                // DisplayContent.getPreferredOptionsPanelGravity without a side navigation bar.
+                case "getPreferredOptionsPanelGravity": return android.view.Gravity.CENTER | android.view.Gravity.BOTTOM;
+                // StrictMode's red border around the screen; there is no screen decoration here.
+                case "showStrictModeViolation": return null;
+                case "watchRotation": return displays.watchRotation((IInterface) a[0], (Integer) a[1]);
+                case "removeRotationWatcher": displays.removeRotationWatcher((IInterface) a[0]); return null;
                 case "getCurrentAnimatorScale": return 1f;
                 case "getWindowInsets": return displays.windowInsets((Integer) a[0], a[2]);
                 case "attachWindowContextToDisplayArea":
@@ -962,6 +990,21 @@ public final class ManagedLauncher {
                         case "setShowWhenLocked":
                         case "setInheritShowWhenLocked":
                         case "setTurnScreenOn": return null;
+                        // Window transitions are not animated here (see overridePendingTransition).
+                        case "overrideActivityTransition": return null;
+                        case "isTopOfTask": return activities.isTopOfTask((IBinder) a[0]);
+                        case "shouldUpRecreateTask":
+                            return activities.shouldUpRecreateTask((IBinder) a[0], (String) a[1]);
+                        case "finishActivityAffinity": return activities.finishAffinity((IBinder) a[0]);
+                        // (token, callback, message): PhoneWindowManager answers onDismissError when no
+                        // keyguard is showing; a message needs a signature permission.
+                        case "dismissKeyguard":
+                            if (a[2] != null && !packages.granted("android.permission.SHOW_KEYGUARD_MESSAGE"))
+                                throw new SecurityException("dismissKeyguard requires SHOW_KEYGUARD_MESSAGE");
+                            if (a[1] != null)
+                                Class.forName("com.android.internal.policy.IKeyguardDismissCallback")
+                                        .getMethod("onDismissError").invoke(a[1]);
+                            return null;
                         default: throw unsupported("activity_client", method);
                     }
                 });
@@ -971,6 +1014,11 @@ public final class ManagedLauncher {
             if (method.equals("startActivity") || method.equals("startActivityAsUser"))
                 return activities.start(a);
             if (method.equals("getAppTasks")) return activities.appTasks((String) a[0], services);
+            // StrictMode asks to hear of blocked background starts; no start is blocked that way here.
+            if (method.equals("registerBackgroundActivityStartCallback")) {
+                java.util.Objects.requireNonNull(a[0], "callback");
+                return true;
+            }
             // (maxNum, filterOnlyVisibleRecents, keepIntentExtra, displayId)
             if (method.equals("getTasks"))
                 return activities.runningTasks((Integer) a[0], (Boolean) a[2], (Integer) a[3]);
@@ -1192,6 +1240,27 @@ public final class ManagedLauncher {
             if (method.equals("unregisterReceiver")) { broadcasts.unregister(a[0]); return null; }
             // Scheduling hint for HardwareRenderer's thread; no priority policy here.
             if (method.equals("setRenderThread")) return null;
+            // StrictMode's reports: ActivityManagerService writes violations to DropBox, which is not kept here,
+            // and calls a registered callback only for unsafe Intents, which are not detected.
+            if (method.equals("handleApplicationStrictModeViolation")) return null;
+            if (method.equals("registerStrictModeCallback")) {
+                java.util.Objects.requireNonNull(a[0], "callback");
+                return null;
+            }
+            // ActivityManagerService.setActivityLocusContext: the Activity's package must be the caller's. The locus
+            // goes to usage statistics and the launcher, neither of which reads it here.
+            if (method.equals("setActivityLocusContext")) {
+                if (packages.packageUid(((ComponentName) a[0]).getPackageName()) != Process.myUid())
+                    throw new SecurityException("Cannot set the locus id of another package");
+                return null;
+            }
+            // ActivityManagerService.MAX_STATE_DATA_SIZE; the summary is only read back with a process exit
+            // record, and none are kept.
+            if (method.equals("setProcessStateSummary")) {
+                if (a[0] != null && ((byte[]) a[0]).length > 128)
+                    throw new IllegalArgumentException("Data size is too large");
+                return null;
+            }
             throw unsupported("activity", method);
         });
     }
