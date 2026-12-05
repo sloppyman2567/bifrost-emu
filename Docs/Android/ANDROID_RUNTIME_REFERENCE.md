@@ -1070,7 +1070,8 @@ emulated CPU instead of the host: video stays available, and is slower.
   `isValid()`, because an empty fence answers false to `awaitForever()` in android-15.0.0_r1), locks the buffer with
   `lockBuffer` (`surface_buffers.c`: `AHardwareBuffer_lockPlanes`, the call a non-opaque reader's CPU consumer makes, giving
   Y, U, V or one RGBA plane with their strides) and passes the plane addresses to the host with `presentPlanes`: op 26
-  swizzles RGBA and op 25 converts YUV (matrix and range from the dataspace, producer row and pixel stride), for the
+  swizzles RGBA (forcing alpha to opaque on an opaque layer, one whose SurfaceView format has no alpha, as SurfaceFlinger
+  does; GPU producers often leave it zero) and op 25 converts YUV (matrix and range from the dataspace, producer row and pixel stride), for the
   visible region only. The crop an acquired Image reports is its whole buffer, which is what is presented. A format that is
   neither RGBA nor YUV 4:2:0, or HDR, is logged once as `APP_SURFACE_UNREADABLE` and that surface stops consuming rather
   than taking the app down; each change of the frames' HAL format is logged as `APP_SURFACE_FRAME_FORMAT`. Packing an

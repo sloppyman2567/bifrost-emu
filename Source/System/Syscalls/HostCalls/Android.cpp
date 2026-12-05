@@ -410,19 +410,8 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                     const uint8_t* source = emu.mem().guest_to_host_ptr(
                             static_cast<uint64_t>(r[13]), Memory::GUEST_PROT_READ, static_cast<size_t>(size));
                     if (!source) { ret_host(-EFAULT); return 0; }
-                    static thread_local std::vector<uint32_t> argb;
-                    argb.resize(static_cast<size_t>(w * h));
-                    for (int64_t row = 0; row < h; ++row) {
-                        const uint8_t* in = source + (top + row - crop_top) * r[15] +
-                                                    (left - crop_left) * r[16];
-                        uint32_t* out = argb.data() + row * w;
-                        for (int64_t col = 0; col < w; ++col, in += 4)
-                            out[col] = (static_cast<uint32_t>(in[3]) << 24) |
-                                       (static_cast<uint32_t>(in[0]) << 16) |
-                                       (static_cast<uint32_t>(in[1]) << 8) |
-                                       static_cast<uint32_t>(in[2]);
-                    }
-                    ret_host(manager.present_pixels(handle, r[1], r[2], w, h, argb.data()));
+                    ret_host(manager.present_rgba(handle, r[1], r[2], w, h,
+                            source + (top - crop_top) * r[15] + (left - crop_left) * r[16], r[15]));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else ret_host(-EINVAL);

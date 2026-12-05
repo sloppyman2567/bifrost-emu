@@ -155,6 +155,11 @@ public:
     int bind_native_window(uint64_t guest_window, uint64_t handle, int32_t width = 0, int32_t height = 0);
     uint64_t surface_handle(uint64_t guest_window) const;
     int present_pixels(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels);
+    // Presents w x h pixels of RGBA_8888 rows (a gralloc buffer's bytes), row_stride bytes apart. An opaque
+    // surface's alpha is ignored, as SurfaceFlinger ignores it on an opaque layer (SurfaceControl.OPAQUE, which a
+    // SurfaceView without an alpha format sets): GPU producers often leave it zero.
+    int present_rgba(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rows,
+                     int64_t row_stride);
     // A surface's frame in window pixels and the size of the buffer scaled to it (SurfaceHolder.setFixedSize; the
     // frame's size otherwise). width()/height() report that holder size.
     int surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h);

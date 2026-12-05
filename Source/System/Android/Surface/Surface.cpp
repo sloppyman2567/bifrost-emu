@@ -245,6 +245,20 @@ int AndroidSurfaceManager::present_pixels(uint64_t handle, int32_t x, int32_t y,
     if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface");
     return result;
 }
+int AndroidSurfaceManager::present_rgba(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
+        const uint8_t* rows, int64_t row_stride) {
+    const uint32_t opaque = surface_opaque(handle) ? 0xFF000000u : 0u;
+    static thread_local std::vector<uint32_t> argb;
+    argb.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+    for (int64_t row = 0; row < h; ++row) {
+        const uint8_t* in = rows + row * row_stride;
+        uint32_t* out = argb.data() + row * w;
+        for (int64_t col = 0; col < w; ++col, in += 4)
+            out[col] = opaque | (static_cast<uint32_t>(in[3]) << 24) | (static_cast<uint32_t>(in[0]) << 16) |
+                       (static_cast<uint32_t>(in[1]) << 8) | static_cast<uint32_t>(in[2]);
+    }
+    return present_pixels(handle, x, y, w, h, argb.data());
+}
 int AndroidSurfaceManager::surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
                                             int32_t buffer_w, int32_t buffer_h) {
     std::lock_guard<std::mutex> lock(surface_mu_);

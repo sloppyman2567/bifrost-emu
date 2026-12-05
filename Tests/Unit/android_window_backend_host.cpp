@@ -35,6 +35,7 @@ struct State {
   std::vector<uint32_t> popup_ids;
   int popup_x = 0, popup_y = 0, popup_w = 0, popup_h = 0;
   bool popup_translucent = false;
+  std::vector<uint32_t> presented;  // the last present_pixels, in ARGB
 };
 class TestBackend final : public frost::AndroidWindowBackend {
 public:
@@ -91,6 +92,11 @@ public:
     state_->popup_x = x; state_->popup_y = y; state_->popup_w = w; state_->popup_h = h;
     state_->popup_translucent = false;
     for (int32_t i = 0; i < w * h; ++i) state_->popup_translucent |= (argb[i] >> 24) > 0 && (argb[i] >> 24) < 255;
+    return 0;
+  }
+  int present_pixels(int32_t, int32_t, int32_t w, int32_t h, const uint32_t *pixels) override {
+    if (!pixels) return -ENOTSUP;
+    state_->presented.assign(pixels, pixels + w * h);
     return 0;
   }
   void set_visible(bool visible) override { state_->hidden = !visible; }
@@ -325,6 +331,17 @@ int main() {
     CHECK(local.open_host_window());
     CHECK(local.width() == 800 && manager.width() == 320);
     CHECK(local.from_surface() != 0);
+    // RGBA_8888 rows from a producer such as Vulkan, which may leave alpha zero: a translucent layer keeps it, an
+    // opaque one (a SurfaceView without an alpha format) must still show the picture.
+    auto layer = local.from_surface(300);
+    CHECK(layer != 0 && independent->children.size() == 1);
+    const uint8_t rows[12] = {0x11, 0x22, 0x33, 0x00, 0x44, 0x55, 0x66, 0x80, 0xEE, 0xEE, 0xEE, 0xEE};
+    auto &presented = independent->children.back()->presented;
+    CHECK(local.present_rgba(layer, 0, 0, 2, 1, rows, 12) == 0);
+    CHECK(presented == std::vector<uint32_t>({0x00112233u, 0x80445566u}));
+    CHECK(local.set_surface_opaque(layer, true) == 0);
+    CHECK(local.present_rgba(layer, 0, 0, 2, 1, rows, 12) == 0);
+    CHECK(presented == std::vector<uint32_t>({0xFF112233u, 0xFF445566u}));
   }
   CHECK(!independent->opened);
   // The overlay on a 1280x720 window: a translucent panel near the top-left corner, redrawn once per update.
