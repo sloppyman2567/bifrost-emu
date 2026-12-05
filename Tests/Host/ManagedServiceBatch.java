@@ -1143,6 +1143,30 @@ public final class ManagedServiceBatch {
         denied(() -> invoke(remote, "getConnectionInfo", "foreign", null));
         android.net.DhcpInfo dhcp = manager.getDhcpInfo();
         check(dhcp.ipAddress == 0 && dhcp.gateway == 0, "virtual DHCP invented host addresses");
+        // ExoPlayer holds a Wi-Fi lock while it plays; an app closed on the first acquire.
+        android.net.wifi.WifiManager.WifiLock lock = manager.createWifiLock(
+                android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "servicebatch");
+        lock.acquire();
+        check(lock.isHeld(), "Wi-Fi lock not held");
+        lock.release();
+        check(!lock.isHeld(), "Wi-Fi lock not released");
+        IBinder token = new Binder();
+        check((Boolean) invoke(remote, "acquireWifiLock", token, 1, "twice", null, NAME, null)
+                && !(Boolean) invoke(remote, "acquireWifiLock", token, 1, "twice", null, NAME, null)
+                && (Boolean) invoke(remote, "releaseWifiLock", token)
+                && !(Boolean) invoke(remote, "releaseWifiLock", token), "Wi-Fi lock ownership");
+        try {
+            invoke(remote, "acquireWifiLock", token, 99, "mode", null, NAME, null);
+            throw new AssertionError("unknown Wi-Fi lock mode accepted");
+        } catch (IllegalArgumentException expected) { checks++; }
+        denied(() -> invoke(remote, "updateWifiLockWorkSource", token, null, NAME, null));
+        android.net.wifi.WifiManager.MulticastLock multicast = manager.createMulticastLock("servicebatch");
+        multicast.acquire();
+        check(multicast.isHeld() && (Boolean) invoke(remote, "isMulticastEnabled"), "multicast lock not held");
+        invoke(remote, "releaseMulticastLock", token, "servicebatch");
+        check((Boolean) invoke(remote, "isMulticastEnabled"), "another binder released a multicast lock");
+        multicast.release();
+        check(!(Boolean) invoke(remote, "isMulticastEnabled"), "multicast lock not released");
     }
 
     private static void uiMode(Context context) throws Exception {
@@ -1184,6 +1208,26 @@ public final class ManagedServiceBatch {
         Object remote = endpoint("uimode", "android.app.IUiModeManager");
         invalid(() -> invoke(remote, "setNightMode", 7));
         denied(() -> invoke(remote, "getActiveProjectionTypes"));
+    }
+
+    // IActivityClientController's lock screen flags complete for any token, and the framework resolves by name as the
+    // system package "android" with the platform certificate. An app ended on the first and another on the second.
+    private static void lockScreenFlagsAndPlatformPackage(Context context) throws Exception {
+        Object client = invoke(endpoint("activity_task", "android.app.IActivityTaskManager"), "getActivityClientController");
+        IBinder token = new Binder();
+        invoke(client, "setShowWhenLocked", token, true);
+        invoke(client, "setInheritShowWhenLocked", token, true);
+        invoke(client, "setTurnScreenOn", token, true);
+        android.content.pm.PackageManager pm = context.getPackageManager();
+        PackageInfo platform = pm.getPackageInfo("android", android.content.pm.PackageManager.GET_SIGNATURES
+                | android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+        check(platform.applicationInfo.uid == Process.SYSTEM_UID
+                && (platform.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0, "platform package identity");
+        check(platform.signatures != null && platform.signatures.length == 1 && platform.signingInfo != null,
+                "platform certificate missing");
+        check(platform.activities == null && platform.permissions == null, "platform parts nobody asked for");
+        check(pm.getApplicationInfo("android", 0).sourceDir.equals("/system/framework/framework-res.apk"),
+                "platform application");
     }
 
     private static void permissions(Context context) throws Exception {
@@ -2159,7 +2203,8 @@ public final class ManagedServiceBatch {
         new File(info.dataDir).mkdirs();
         pkg.requestedPermissions = new String[] {"android.permission.WAKE_LOCK", "android.permission.MODIFY_AUDIO_SETTINGS",
                 "android.permission.ACCESS_WIFI_STATE", "android.permission.CHANGE_WIFI_STATE",
-                "android.permission.VIBRATE", "android.permission.DISABLE_KEYGUARD"};
+                "android.permission.VIBRATE", "android.permission.DISABLE_KEYGUARD",
+                "android.permission.CHANGE_WIFI_MULTICAST_STATE"};
         pkg.requestedPermissionsFlags = new int[pkg.requestedPermissions.length];
         packages.install(system, pkg);
         Class<?> compatibility = Class.forName("android.content.res.CompatibilityInfo");
@@ -2192,6 +2237,7 @@ public final class ManagedServiceBatch {
         audioEffects();
         notifications(context, packages); audio(context); nativeServices(); power(context); wifi(context); connectivity(context);
         uiMode(context); permissions(context); appOps(context, packages); appWidgets(context); roles(context); shortcuts(context);
+        lockScreenFlagsAndPlatformPackage(context);
         battery(context); vibratorAndKeyguard(context); usageAndNetworkStats(context); mediaLocaleLegacyAuth(context); batteryFromSupplies(context); clipboard(context, packages);
         alarmsAccountsLocation(context);
         keystore();

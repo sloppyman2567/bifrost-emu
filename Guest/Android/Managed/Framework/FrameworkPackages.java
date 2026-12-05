@@ -153,11 +153,37 @@ final class FrameworkPackages {
         return pkg == null ? null : copy(pkg, PackageInfo.CREATOR);
     }
 
-    // Installed app, then system packages, then peers: the names are unique.
+    // The framework is a package too: PackageManagerService knows framework-res.apk as "android", owned by the
+    // system uid and signed with the image's platform certificate, which apps read to recognise system callers
+    // (androidx.media's PackageValidator, run when a media browser service is created). It answers lookups by name
+    // only: it is not in the package lists, and this profile hosts none of its components.
+    private static final String PLATFORM_PACKAGE = "android", PLATFORM_APK = "/system/framework/framework-res.apk";
+    private volatile Context platformContext;  // parses it on the first lookup; set at install
+    private PackageInfo platform;
+
+    private synchronized PackageInfo platformPackage() {
+        if (platform == null && platformContext != null) {
+            PackageInfo pkg = FrameworkParseCache.archiveInfo(platformContext.getPackageManager(), PLATFORM_APK,
+                    PackageManager.GET_META_DATA | PackageManager.GET_PERMISSIONS | PackageManager.GET_SIGNATURES
+                            | PackageManager.GET_SIGNING_CERTIFICATES);
+            if (pkg == null || !PLATFORM_PACKAGE.equals(pkg.packageName) || pkg.signingInfo == null)
+                throw new IllegalStateException("platform package unavailable");
+            ApplicationInfo app = pkg.applicationInfo;
+            app.sourceDir = app.publicSourceDir = PLATFORM_APK;
+            app.dataDir = "/data/system";
+            app.uid = Process.SYSTEM_UID;
+            app.flags |= ApplicationInfo.FLAG_SYSTEM;
+            platform = pkg;
+        }
+        return platform;
+    }
+
+    // Installed app, then the framework, system packages and peers: the names are unique.
     private PackageInfo known(String name) {
         if (name == null) return null;
         PackageInfo pkg = installed;
         if (pkg != null && pkg.packageName.equals(name)) return pkg;
+        if (name.equals(PLATFORM_PACKAGE)) return platformPackage();
         pkg = system(name);
         return pkg != null ? pkg : peers.get(name);
     }
@@ -862,9 +888,10 @@ final class FrameworkPackages {
         // The runtime image is immutable. Retain its definitions independently
         // of app installation/grants, as PackageManager's permission registry
         // does; app permissions and target-dependent grants are rebuilt below.
+        platformContext = system;
         if (platformPermissions == null) {
             PackageInfo platform = FrameworkParseCache.archiveInfo(system.getPackageManager(),
-                    "/system/framework/framework-res.apk", PackageManager.GET_PERMISSIONS);
+                    PLATFORM_APK, PackageManager.GET_PERMISSIONS);
             if (platform == null || platform.permissions == null)
                 throw new IllegalStateException("platform permission definitions unavailable");
             Map<String, PermissionInfo> definitions = new java.util.HashMap<>();
@@ -999,7 +1026,7 @@ final class FrameworkPackages {
     // chooseBestActivity: no match, the only match, or a first match with a
     // higher priority or a different default. An even tie asks the user
     // through the platform ResolverActivity, which this profile does not
-    // model (no preferred activities, no "android" package).
+    // model (no preferred activities, none of the "android" package's Activities).
     private android.content.pm.ResolveInfo resolveActivity(Intent intent, String type, long flags, int userId)
             throws Exception {
         List<android.content.pm.ResolveInfo> query = queryActivities(intent, type, flags, userId);

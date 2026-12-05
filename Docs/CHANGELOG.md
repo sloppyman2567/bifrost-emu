@@ -16,6 +16,8 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Some Android apps no longer close: ones that ask to show over the lock screen, as Organic Maps does, ones that look up
+  the `android` package, as NewPipe's player does, and ones that take a Wi-Fi lock while playing.
 - Programs doing a lot of floating-point math can run faster: test programs for culling and matrix math took 12 to 15%
   less time, and a particle one about 4% less. The JIT now uses values where they are instead of copying them first. No
   game has been timed.

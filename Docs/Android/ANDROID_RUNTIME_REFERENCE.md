@@ -838,6 +838,10 @@ Mainline package relocation. Scan callbacks have bounded registration and
 death cleanup; without a scan backend they produce no events. Access/change
 permissions and package checks apply. `getVerboseLoggingLevel`, queried during
 manager construction, is permission-free as specified by Android's WifiManager.
+Wi-Fi locks and multicast locks follow `WifiLockManager` and
+`WifiMulticastLockManager`'s ownership rules (each behind its own permission, dropped
+when the owner dies) and change nothing on the host; ExoPlayer takes a Wi-Fi lock
+while it plays.
 
 Power supports permission-checked, token-owned wake locks, reference counting
 through the public PowerManager client, state callbacks, attribution checks
@@ -1957,6 +1961,15 @@ Parcel copy boundary, so modifying returned arrays, metadata or ApplicationInfo
 cannot change later queries or the launcher's installed snapshot. The local Binder
 proxy implements identity equality/hash codes without sending Object methods to a
 service handler. Unknown service operations still throw explicitly.
+
+The framework resolves by name as the system package `android` (UID 1000), parsed
+from the image's `framework-res.apk` on the first lookup, with the image's platform
+certificate. androidx.media's `PackageValidator` reads it when a media browser
+service is created. It is not in the package lists, and none of its components are
+hosted. `IActivityClientController`'s `setShowWhenLocked`,
+`setInheritShowWhenLocked` and `setTurnScreenOn` complete without effect: there is
+no lock screen and the screen never turns off. `ManagedServiceBatch`
+(`lockScreenFlagsAndPlatformPackage`) covers both.
 
 Focused regression gate (requires the provisioned Android framework and JDK):
 

@@ -956,6 +956,12 @@ public final class ManagedLauncher {
                             if (orientations.containsKey((IBinder) a[0]))
                                 orientations.put((IBinder) a[0], (Integer) a[1]);
                             return null;
+                        // ActivityClientController only records these on a known ActivityRecord (unknown
+                        // tokens are ignored). There is no lock screen and the screen never turns off
+                        // here, so there is nothing for the flags to change.
+                        case "setShowWhenLocked":
+                        case "setInheritShowWhenLocked":
+                        case "setTurnScreenOn": return null;
                         default: throw unsupported("activity_client", method);
                     }
                 });
