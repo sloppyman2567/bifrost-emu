@@ -6,7 +6,7 @@ from SDL and is exposed as Linux device nodes.
 
 ## Graphics, audio and display thunking
 
-bifrost-emu forwards guest GL/EGL/SDL2/ALSA/Vulkan calls to the host's
+bifrost-emu forwards guest GL/EGL/SDL2/Vulkan calls to the host's
 native libraries via a **thunk** layer. This is **enabled by default** —
 no env var needed. Build with `make USE_SDL2=1 USE_THUNK_GL=1` so host
 headers/libs are linked.
@@ -19,8 +19,10 @@ host range (`SDL_PollEvent`). Trampolines end with `ret` after `svc`.
 dlopen of libGL/libSDL2 uses the thunk when the on-disk `.so` is not
 AArch64 (so host x86_64 libs are never executed as guest code).
 
-A host without a sound device behaves like a silent one: audio streams drain
-in real time, so a guest neither hangs on `/dev/dsp` nor runs unpaced.
+Sound isn't forwarded to the host's audio libraries. bifrost-emu mixes every
+guest stream itself and plays one 48 kHz stereo output on the host. A host
+without a sound device behaves like a silent one: audio streams drain in real
+time, so a guest neither hangs on `/dev/dsp` nor runs unpaced.
 
 Modern GL is covered: `glMapBuffer`/`glMapBufferRange` map the host
 buffer and give the guest a guest-window bounce of the same range, copied

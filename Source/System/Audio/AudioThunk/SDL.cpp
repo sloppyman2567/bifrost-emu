@@ -60,7 +60,7 @@ std::optional<int64_t> AudioDispatch::sdl() {
         }
         // pmu still held: slot stays valid through engine open + obtained.
         slot.engine_stream = I.engine
-            ? I.engine->stream_open(fmt, slot.rate, slot.ch) : 0;
+            ? I.engine->stream_open(fmt, slot.rate, slot.ch, 0, sdl_speakers(slot.ch)) : 0;
         if (slot.engine_stream) I.engine->stream_pause(slot.engine_stream, true);
         if (I.engine && !slot.engine_stream) {
             if (slot.bounce) {
@@ -205,16 +205,17 @@ std::optional<int64_t> AudioDispatch::sdl() {
         if (it != I.sdl_devs_.end()) {
             top_up_queue(it->second);
             // Honest unplayed backlog: our pending buffer PLUS whatever
-            // already sits in the device's engine stream ring (converted
-            // back to guest input bytes). Real SDL reports everything
+            // already sits in the device's engine stream ring (counted in
+            // guest input bytes). Real SDL reports everything
             // queued-but-unplayed; under-reporting makes guests that
             // pace generation off this value over-produce.
             r = (int64_t)(it->second.pending.size() - it->second.pending_off);
-            if (it->second.engine_stream && I.engine) {
+            uint64_t written = 0, read = 0;
+            if (it->second.engine_stream && I.engine &&
+                I.engine->stream_frame_counters(it->second.engine_stream, written, read)) {
                 const size_t frame_sz =
                     (size_t)fmt_size(it->second.fmt) * it->second.ch;
-                r += (int64_t)(I.engine->stream_queued_frames(
-                                   it->second.engine_stream) * frame_sz);
+                r += (int64_t)((written - read) * frame_sz);
             }
         }
         tr(r); return r;

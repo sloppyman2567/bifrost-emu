@@ -16,6 +16,10 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Sound no longer takes its quality from whichever sound plays first. A mono or low-quality first sound used to affect
+  everything after it, and could silence one side of a stereo sound. Output is now always 48 kHz stereo, and surround
+  sound is mixed down instead of losing channels. Linux programs that wait for ALSA or PulseAudio to finish playing now
+  really wait, and are told how much is still queued.
 - Some Android apps no longer close: ones that ask to show over the lock screen, as Organic Maps does, ones that look up
   the `android` package, as NewPipe's player does, and ones that take a Wi-Fi lock while playing. About 70 more system
   calls that apps' libraries can make are now answered as a phone without that feature answers them.

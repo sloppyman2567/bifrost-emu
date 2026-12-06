@@ -56,7 +56,7 @@ std::optional<int64_t> AudioDispatch::alsa() {
         tr(0); return 0;
     }
     if (name == "snd_pcm_writei") {
-        std::lock_guard<std::recursive_mutex> g(I.mu);
+        std::unique_lock<std::recursive_mutex> g(I.mu);
         auto it = I.alsa_pcms_.find(R(0));
         int64_t rc = -EIO;
         if (it != I.alsa_pcms_.end() && I.engine) {
@@ -86,60 +86,59 @@ std::optional<int64_t> AudioDispatch::alsa() {
                 // only final once hw_params have been set).
                 if (!it->second.engine_stream)
                     it->second.engine_stream = I.engine->stream_open(
-                        it->second.fmt, it->second.rate, it->second.ch);
+                        it->second.fmt, it->second.rate, it->second.ch, 0,
+                        alsa_speakers(it->second.ch));
                 // Blocking semantics: wait out a full ring (bounded) so
                 // the guest's pointer advances only past played frames.
                 // A short return here would skip the remainder (chipmunk).
-                size_t acc = it->second.engine_stream
-                    ? stream_write_wait(it->second.engine_stream,
-                                        it->second.fmt, it->second.rate,
-                                        it->second.ch, tmp.data(), bytes)
+                // Wait without I.mu: delay and drain must not queue behind it.
+                const AudioThunkImpl::AlsaPcm pcm = it->second;
+                g.unlock();
+                size_t acc = pcm.engine_stream
+                    ? stream_write_wait(pcm.engine_stream, pcm.fmt, pcm.rate,
+                                        pcm.ch, tmp.data(), bytes)
                     : 0;
-                rc = it->second.engine_stream
-                    ? (int64_t)(acc / ((size_t)fsz * it->second.ch)) : -EIO;
+                rc = pcm.engine_stream
+                    ? (int64_t)(acc / ((size_t)fsz * pcm.ch)) : -EIO;
             } else rc = frames;
         }
         tr(rc); return rc;
     }
     if (name == "snd_pcm_avail_update") { tr(4096); return 4096; }
+    // The pcm's engine stream and rate; stream 0 for an unknown handle or one not written yet.
+    auto playing = [&](uint64_t handle) {
+        std::lock_guard<std::recursive_mutex> g(I.mu);
+        auto it = I.alsa_pcms_.find(handle);
+        return it == I.alsa_pcms_.end() || !I.engine
+            ? std::pair<int, uint32_t>{0, 0} : std::pair<int, uint32_t>{it->second.engine_stream, it->second.rate};
+    };
     if (name == "snd_pcm_delay") {
-        uint64_t p = R(1);
-        if (p) wr64(I, p, 0);
+        const auto [estream, rate] = playing(R(0));
+        const uint64_t p = R(1);
+        if (p) {
+            // Frames until a sample written now is heard, rounded up.
+            const uint64_t ns = estream ? I.engine->stream_delay(estream).count() : 0;
+            wr64(I, p, (ns * rate + 999999999u) / 1000000000u);
+        }
         tr(0); return 0;
     }
-    if (name == "snd_pcm_drain" || name == "snd_pcm_drop" ||
+    // Waits without I.mu, here and in close, so other pcms keep playing.
+    if (name == "snd_pcm_drain") {
+        if (const int estream = playing(R(0)).first) I.engine->stream_drain(estream);
+        tr(0); return 0;
+    }
+    if (name == "snd_pcm_drop" ||
         name == "snd_pcm_pause" || name == "snd_pcm_recover" ||
         name == "snd_pcm_prepare" || name == "snd_pcm_start") {
         tr(0); return 0;
     }
     if (name == "snd_pcm_close") {
         const uint64_t h = R(0);
-        int estream = 0;
-        {
-            // Snapshot the stream under lock, then DRAIN WITHOUT the lock:
-            // the loop sleeps up to 5 s and holding I.mu that long stalls
-            // every other audio dispatch (writei spins on stream_write_wait
-            // needing the same mutex). Re-find under lock before closing —
-            // a concurrent close may have taken the handle meanwhile.
-            std::lock_guard<std::recursive_mutex> g(I.mu);
-            auto it = I.alsa_pcms_.find(h);
-            if (it != I.alsa_pcms_.end()) estream = it->second.engine_stream;
-        }
-        if (estream && I.engine) {
-            // Drain-on-close: let the already-queued tail play out
-            // before destroying the stream, or the end of the sound
-            // is cut off. Bounded, and bails early if the mixer
-            // isn't draining (e.g. headless — no silent 5 s stall).
-            size_t last = SIZE_MAX;
-            int still = 0;
-            for (int i = 0; i < 500; i++) {   // 500 x 10 ms = 5 s max
-                size_t q = I.engine->stream_queued_frames(estream);
-                if (q == 0) break;
-                if (q == last && ++still >= 20) break;
-                if (q != last) { last = q; still = 0; }
-                usleep(10000);
-            }
-        }
+        // Drain-on-close: let the already-queued tail play out before
+        // destroying the stream, or the end of the sound is cut off.
+        // Re-find under the lock afterwards — a concurrent close may have
+        // taken the handle meanwhile.
+        if (const int estream = playing(h).first) I.engine->stream_drain(estream);
         {
             std::lock_guard<std::recursive_mutex> g(I.mu);
             auto it = I.alsa_pcms_.find(h);

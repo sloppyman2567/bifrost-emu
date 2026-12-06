@@ -88,6 +88,17 @@ int main(void) {
             if (hp_params) (void)hp_params(pcm, hp);
             long r = wr(pcm, buf, N);
             CHECK(r == N, "snd_pcm_writei returns frames");
+            typedef int (*delay_t)(void*, long*);
+            typedef int (*drain_t)(void*);
+            delay_t delay = (delay_t)SYM(ha, "snd_pcm_delay");
+            drain_t drain = (drain_t)SYM(ha, "snd_pcm_drain");
+            CHECK(delay && drain, "ALSA delay and drain resolve");
+            if (delay && drain) {
+                long left = -1;
+                CHECK(delay(pcm, &left) == 0 && left > 0, "snd_pcm_delay reports unplayed frames");
+                CHECK(drain(pcm) == 0, "snd_pcm_drain");
+                CHECK(delay(pcm, &left) == 0 && left == 0, "snd_pcm_drain returns when all is played");
+            }
             (void)cl(pcm);
         }
     }
@@ -146,6 +157,16 @@ int main(void) {
                     mono[i] = (int16_t)(1000 * __builtin_sin(i * 0.1));
                 CHECK(pw(pa, mono, sizeof(mono), NULL) == 0,
                       "pa_simple_write succeeds");
+                typedef uint64_t (*latency_t)(void*, int*);
+                typedef int (*pdrain_t)(void*, int*);
+                latency_t latency = (latency_t)SYM(hp, "pa_simple_get_latency");
+                pdrain_t pdrain = (pdrain_t)SYM(hp, "pa_simple_drain");
+                CHECK(latency && pdrain, "pa_simple latency and drain resolve");
+                if (latency && pdrain) {
+                    CHECK(latency(pa, NULL) > 0, "pa_simple_get_latency reports unplayed time");
+                    CHECK(pdrain(pa, NULL) == 0 && latency(pa, NULL) == 0,
+                          "pa_simple_drain returns when all is played");
+                }
             }
         }
     }
