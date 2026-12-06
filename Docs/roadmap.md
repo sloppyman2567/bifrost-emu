@@ -93,6 +93,9 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - YouTube keeps its landscape layout when the window gets narrow.
 - Check that a minimised game really pauses on KWin and other Wayland desktops.
 - Check rotation in Umamusume, and opening maximised in Geometry Dash Lite and Family Island.
+- A paused video scrolled out of view comes back blank until you press play. One scrolled partly off keeps its old size.
+- Scrolling a video completely out of view could close the app. This was found in the code and hasn't been seen to happen.
+- A video shown more than 4096 pixels wide or tall, as on a 5K screen, would close the app. Also found in the code.
 - WebView processes use 350 to 450 MiB each and sometimes don't stop when they should (Battle Cats).
 
 ### 6. More games
