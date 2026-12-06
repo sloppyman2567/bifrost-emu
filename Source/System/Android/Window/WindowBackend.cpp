@@ -428,7 +428,9 @@ public:
     // Desktop units per app pixel: the window's pixel ratio divided by the fit scale.
     const double fit = g_fit.scale.load();
     const double ratio = ratio_->load() / fit;
-    scale_.apply(w, h, ratio, scaled);
+    // Held pixels of another size are stretched to the frame, which needs a destination at a ratio of 1 too.
+    const bool stretched = holds_shape(w, h) && (w != held_w_ || h != held_h_);
+    scale_.apply(w, h, ratio, scaled || stretched);
     const double window_ratio = ratio_->load();
     const int32_t dx = int32_t(std::lround((x * fit + g_fit.x.load()) / window_ratio));
     const int32_t dy = int32_t(std::lround((y * fit + g_fit.y.load()) / window_ratio));
@@ -438,8 +440,16 @@ public:
       x_ = dx; y_ = dy;
     }
   }
+  // Only show() commits a surface it drew, and a paused video sends it no next frame: apply a new size to the pixels
+  // held, stretched until one comes. Not to another cut of the frame (a layer scrolled partly off), which stretching
+  // would distort, nor to a native window's surface, which is EGL's to commit.
+  void apply_to_held(int32_t w, int32_t h) {
+    if (!holds_shape(w, h)) return;
+    wl_surface_commit(surface_); wl_display_flush(display_);
+  }
   void hide() {
     if (!surface_) return;
+    held_w_ = held_h_ = 0;
     wl_surface_attach(surface_, nullptr, 0, 0);
     wl_surface_commit(surface_); wl_display_flush(display_);
   }
@@ -464,6 +474,7 @@ public:
     for (auto &buffer : buffers_)
       if (&buffer != target) buffer.stale.unite(change);
     target->busy = true;
+    held_w_ = w; held_h_ = h;
     geometry(x, y, w, h);
     wl_surface_attach(surface_, target->buffer, 0, 0);
     // Damage says what differs from the buffer shown before, which held everything but `change`.
@@ -477,6 +488,11 @@ public:
     return 0;
   }
 private:
+  // Whether the pixels held have a w x h frame's shape, to within 1% (a resized layer rounds each side).
+  bool holds_shape(int32_t w, int32_t h) const {
+    const int64_t a = int64_t(w) * held_h_, b = int64_t(h) * held_w_;
+    return held_w_ > 0 && std::llabs(a - b) * 100 <= a;
+  }
   // stale: the part of the pixels that changed since this buffer last held them (all of a new buffer).
   struct Buffer { wl_buffer *buffer = nullptr; void *data = nullptr; size_t size = 0; int32_t w = 0, h = 0; bool busy = false;
                   PixelBox stale; };
@@ -517,6 +533,7 @@ private:
   SurfaceScale scale_;
   Buffer buffers_[2];
   int32_t x_ = INT32_MIN, y_ = INT32_MIN; // desktop coordinates
+  int32_t held_w_ = 0, held_h_ = 0;  // the pixels show() last put up; 0 for none, as on a native window's surface
   int32_t last_x_ = 0, last_y_ = 0, last_w_ = 0, last_h_ = 0; // app pixels
   bool last_scaled_ = false;
 };
@@ -704,6 +721,7 @@ public:
   int resize(int32_t width, int32_t height, bool) override {
     if (!window_ || width <= 0 || height <= 0) return -EINVAL;
     pixels_->geometry(0, 0, width, height);
+    pixels_->apply_to_held(width, height);
     egl_.resize(window_, width, height, 0, 0);
     return 0;
   }
@@ -720,6 +738,7 @@ public:
     const int32_t shown_w = swap ? layer.buffer_h : layer.buffer_w, shown_h = swap ? layer.buffer_w : layer.buffer_h;
     pixels_->buffer_transform(wayland_buffer_transform(layer.transform));
     pixels_->geometry(layer.x, layer.y, layer.w, layer.h, shown_w != layer.w || shown_h != layer.h);
+    pixels_->apply_to_held(layer.w, layer.h);
     egl_.resize(window_, layer.buffer_w, layer.buffer_h, 0, 0);
     return 0;
   }

@@ -145,6 +145,10 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   surface plus every subsurface: a video or popup layer reaching past the edge grew or moved it (KWin pushed a maximised
   window down after a video was closed). Never declare them on libdecor's `xdg_surface`, which declares its own round the
   title bar. The fake SDL3 tests have no `xdg_surface`; check a change with `WAYLAND_DEBUG=client` on a real compositor.
+- Only `WaylandPixels::show` commits a layer it drew, so `surface_geometry` and `resize` commit held pixels themselves
+  (`apply_to_held`) when the new frame has their shape: a paused video made full screen otherwise moved there and kept its
+  old size. Never commit a native window's surface there (EGL's), and never stretch another cut of the frame: a paused
+  layer whose visible part changes keeps its old size until the next frame.
 - Window visibility (`BIFROST_WINDOW_VISIBILITY`, private queue event `0x102`) is taken only by the managed launcher and
   filtered from native queues. The backend reports a change of the window's flags, never one event per SDL event, and
   `FrameworkActivities.windowVisible` stops or resumes the Activities without asking the window to hide or show again
