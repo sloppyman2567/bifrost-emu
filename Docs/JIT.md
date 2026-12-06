@@ -211,6 +211,8 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   scratch register. Where one is still copied there (the sum a fused multiply-add adds to, `fmov`), it's a full `movaps`: a `movss`
   copy would wait for the previous operation's result and turn the whole block into one chain.
 - Vector shifts by a constant work on the whole register with 128-bit instructions.
+- With cached registers, `EXT`, the bit selects (`BSL`, `BIT`, `BIF`), widening shifts, widening add, subtract and multiply, and 16-
+  and 32-bit `MLA`, `MLS` and `MUL` work straight on them with three-operand AVX instructions.
 - `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.
 - `Tools/CodeGen/native_simd.txt` lists a further set of encodings by kind, among them the saturating and rounding integer
   forms, scalar pairwise and FP across-lanes reductions and the vector conversions with fraction bits. Their common

@@ -213,6 +213,9 @@ A new history section can make an older "not measured" or "next section" line wr
   (`lane`, IR `cond` = element + 1); `fp_decode::scalar_fp_by_element` decides for the translator
   and `BlockAnalysis` alike. The element comes from `fp_load_lane`: under the low-half FP cache an
   upper-half element is read from memory, never from the XMM.
+- A native inline integer body takes its VEX path only when every operand is held by the vector cache (`held` in
+  `emit_native_simd_inline`, never under the low-half FP cache): XMM0-1 are its only scratch and Vd is written after every
+  source is read. The generated fixture pins V0-V2, so a change there also needs a differential over aliased and high registers.
 - Vector FMLA/FMLS by element are `SIMD_FP_FMA` with a lane (`fp_decode::vector_fp_fma_by_element`,
   checked before the native SIMD table). Single-register LD1R is `LOAD_MEM` + `SIMD_DUP`.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`

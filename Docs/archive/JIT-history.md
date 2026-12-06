@@ -2,6 +2,36 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Integer vector extracts, selects, widening math and multiply-add work in place (2026-12-05)
+
+The inline bodies in `NativeSIMDInline.cpp` copied each cached operand into
+XMM0-2, worked there with two-operand SSE and copied the result back. `EXT`,
+`BSL`/`BIT`/`BIF`, `SSHLL`/`USHLL`/`SHLL` (so `SXTL`/`UXTL`), the widening
+add, subtract, multiply and multiply-accumulate forms, and 16- and 32-bit lane
+`MLA`/`MLS`/`MUL` now name the cached registers in VEX forms when every operand
+is held (`vpalignr`, `vpmovsx`/`vpmovzx`, `vpxor`/`vpand`). Byte-lane multiplies
+and the uncached paths are unchanged. No new CPU gate: the cache needs FMA3.
+
+Nine-kernel set (the 2026-12-03 sources, clang, static), HEAD's build against the
+change, 5800X3D, one pinned core, per-frame user counts from the difference of a
+long and a short run, median of 5 alternating runs, one code placement:
+
+- audio mixer: instructions -11.0%, cycles -5.3% (run spread 2.7%).
+- collision: instructions -13.7%, cycles -7.9% (spread 7.2%).
+- skinning: instructions -9.9%, cycles -0.1%: the copies removed there were free.
+- hash, VM, particles, culling, animation, matrices: instructions unchanged,
+  cycles within 0.8%.
+
+Checksums equal `qemu-aarch64`'s. A throwaway differential of 2232 cases (every
+changed form, offsets and shifts, low and high registers, every aliasing pattern)
+matched `qemu-aarch64` in the old JIT, the new one, the interpreter, with
+`BIFROST_CARRY=0`, `BIFROST_CARRY_AFTER=0` and `BIFROST_NO_VEC_CACHE`; its
+register-to-register vector copies in translated code went from 7058 to 483.
+`make verify`, `run_tests.sh --strict` with `--filter jit` (65) and `simd|neon`
+(45) and `ManagedServiceBatch` with the JIT (855 checks) passed.
+
+Not measured: any game, other code placements, an Intel or Zen 5 host, CoreMark.
+
 ## Scalar float math and immediate shifts read their operands in place (2026-12-05)
 
 Scalar FP operations copied each cached operand into XMM0/XMM1 with `movaps`
@@ -42,7 +72,8 @@ with `--filter jit`, `simd`, `fp` and `fcvt` (65, 34, 17 and 7 tests), and
 `ManagedServiceBatch` with the JIT passed.
 
 Not measured: any game, an Intel or Zen 5 host, CoreMark. Integer vector
-operations that copy before a two-operand instruction are unchanged.
+operations that copy before a two-operand instruction were unchanged here; the
+section above covers part of them.
 
 ## The `zstd` store-forwarding lead was a false reading (2026-12-04)
 

@@ -16,6 +16,8 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Some work on groups of whole numbers, as in audio mixing and collision code, now takes fewer steps. Two test programs
+  ran 11 and 14% fewer processor instructions and took 5 and 8% less time; others were unchanged. No game has been timed.
 - With an app's window maximised, going into a video and back out no longer leaves the window pushed down past the
   bottom of the screen, as happened in NewPipe on KDE. Videos and pop-ups can't stretch or move the window now.
 - Sound no longer takes its quality from whichever sound plays first. A mono or low-quality first sound used to affect

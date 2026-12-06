@@ -103,6 +103,22 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         else sse_fp(0xC2, dst, src);
         emit_byte(predicate);
     };
+    // With its operands held by the vector cache, an integer body below names the allocator's registers in VEX forms
+    // instead of copying them through scratch (the cache needs FMA3, so AVX is there). XMM0-1 stay the only scratch,
+    // and Vd is written only once every source has been read. xm means Vm only for the kinds that have one.
+    const int xd = vec_xmm(rd), xn = vec_xmm(rn), xm = vec_xmm(rm);
+    const bool held = !fp_cache_active_ && xd >= 0 && xn >= 0;
+    auto vex = [&](int map, uint8_t op, int dest, int a, int b) { emit_vex3(map, false, a, 1, dest, b, true, op); };
+    // The shift-by-immediate group (66 0F 71/72/73 /digit ib) names its destination in VEX.vvvv.
+    auto vex_shift = [&](uint8_t op, int digit, int dest, int src, unsigned count) {
+        emit_vex3(1, false, dest, 1, digit, src, true, op);
+        emit_byte(static_cast<uint8_t>(count));
+    };
+    auto held_result = [&](bool full) {
+        if (!full) emit_vec_zero_upper(xd);
+        vec_cache_mark_dirty(rd);
+        return true;
+    };
     switch (classify_native_simd(w)) {
         case NativeSimdKind::WidenShift:
         case NativeSimdKind::WidenHigh: {
@@ -111,6 +127,14 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             const unsigned lane = high ? sz : 31u - __builtin_clz(h);
             const unsigned bits = 8u << lane;
             const unsigned shift = high ? bits : ((w >> 16) & 127) - bits;
+            if (held) {
+                int source = xn;
+                if (q) { vex_shift(0x73, 3, 0, xn, 8); source = 0; }        // vpsrldq: upper half
+                const int widen = (!high && !u ? 0x20 : 0x30) + (lane == 0 ? 0 : lane == 1 ? 3 : 5);
+                vex(2, static_cast<uint8_t>(widen), xd, 0, source);          // vpmov{s,z}x{bw,wd,dq}
+                if (shift) vex_shift(static_cast<uint8_t>(0x71 + lane), 6, xd, xd, shift);
+                return held_result(true);
+            }
             load_vec(0, rn);
             if (q) sse2_imm(0x73, 0, 3, 8);     // selected upper half
             sse2_op(0xEF, 1, 1);
@@ -192,6 +216,16 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         }
         case NativeSimdKind::Extract: {
             const uint8_t off = (w >> 11) & 15;
+            if (held && xm >= 0) {
+                if (q) {
+                    vex(3, 0x0F, xd, xm, xn);                                // vpalignr: (Vm:Vn) >> off bytes
+                    emit_byte(off);
+                } else {
+                    vex(1, 0x6C, 0, xn, xm);                                 // vpunpcklqdq: Vn.8B : Vm.8B
+                    vex_shift(0x73, 3, xd, 0, off);                          // vpsrldq
+                }
+                return held_result(q);
+            }
             if (q) {
                 load_vec(0, rn);
                 load_vec(1, rm);
@@ -348,6 +382,13 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             const int base = which == 1 ? 1 : which == 2 ? 2 : 0;   // m, d, n
             const int other = which == 1 ? 0 : which == 2 ? 0 : 2;  // n, n, d
             const int mask = which == 1 ? 2 : 1;                    // d, m, m
+            if (held && xm >= 0) {
+                const int reg[3] = {xn, xm, xd};
+                vex(1, 0xEF, 0, reg[other], reg[base]);             // vpxor
+                vex(1, 0xDB, 0, 0, reg[mask]);                      // vpand
+                vex(1, 0xEF, xd, 0, reg[base]);                     // vpxor
+                return held_result(q);
+            }
             load_vec(0, rn);
             load_vec(1, rm);
             load_vec(2, rd);
@@ -394,6 +435,14 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         }
         case NativeSimdKind::MultiplyAdd: {
             // MLA/MLS: d +- n * m per lane, and MUL: n * m, modulo the lane width.
+            if (held && xm >= 0 && sz != 0) {                       // bytes have no multiply: below
+                const bool mul_only = (w >> 11) & 1;
+                const int product = mul_only ? xd : 0;
+                if (sz == 1) vex(1, 0xD5, product, xn, xm);         // vpmullw
+                else vex(2, 0x40, product, xn, xm);                 // vpmulld
+                if (!mul_only) vex(1, static_cast<uint8_t>((u ? 0xF8 : 0xFC) + sz), xd, xd, 0);  // vpsub/vpadd
+                return held_result(q);
+            }
             load_vec(0, rn);
             load_vec(1, rm);
             if (sz == 0) {
@@ -438,6 +487,27 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             const int extend = (u ? 0x30 : 0x20) + (sz == 0 ? 0 : sz == 1 ? 3 : 5);  // pmov{s,z}x{bw,wd,dq}
             const int add = sz == 0 ? 0xFD : sz == 1 ? 0xFE : 0xD4;                  // paddw/d/q
             const int sub = sz == 0 ? 0xF9 : sz == 1 ? 0xFA : 0xFB;                  // psubw/d/q
+            if (held && xm >= 0) {
+                // A narrow operand, widened into `scratch` from the half Q names.
+                auto widened = [&](int source, int scratch) {
+                    if (q) { vex_shift(0x73, 3, scratch, source, 8); source = scratch; }
+                    vex(2, static_cast<uint8_t>(extend), scratch, 0, source);
+                    return scratch;
+                };
+                const int b = widened(xm, 1);
+                const int a = wide_n ? xn : widened(xn, 0);
+                if (op <= 0x3) {
+                    vex(1, static_cast<uint8_t>(op <= 0x1 ? add : sub), xd, a, b);
+                } else {
+                    const int product = op == 0xC ? xd : 0;
+                    if (sz == 0) vex(1, 0xD5, product, a, b);                // vpmullw
+                    else if (sz == 1) vex(2, 0x40, product, a, b);           // vpmulld
+                    else if (u) vex(1, 0xF4, product, a, b);                 // vpmuludq
+                    else vex(2, 0x28, product, a, b);                        // vpmuldq
+                    if (op != 0xC) vex(1, static_cast<uint8_t>(op == 0x8 ? add : sub), xd, xd, 0);
+                }
+                return held_result(true);
+            }
             load_vec(0, rn);
             load_vec(1, rm);
             if (q) {
