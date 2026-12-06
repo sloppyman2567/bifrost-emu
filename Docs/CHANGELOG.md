@@ -16,8 +16,8 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
-- With an app's window maximised, going into a video and back out should no longer leave the window pushed down past
-  the bottom of the screen, as happened in NewPipe on KDE. Videos and pop-ups can't stretch or move the window now.
+- With an app's window maximised, going into a video and back out no longer leaves the window pushed down past the
+  bottom of the screen, as happened in NewPipe on KDE. Videos and pop-ups can't stretch or move the window now.
 - Sound no longer takes its quality from whichever sound plays first. A mono or low-quality first sound used to affect
   everything after it, and could silence one side of a stereo sound. Output is now always 48 kHz stereo, and surround
   sound is mixed down instead of losing channels. Linux programs that wait for ALSA or PulseAudio to finish playing now
