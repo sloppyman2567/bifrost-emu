@@ -140,6 +140,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   from 1), drawn through the locked `show_popup`: translucent, never an input target, at most four updates a second,
   and asked once of a backend that returns `-ENOTSUP`. Test with the recording backend in
   `Tests/Unit/android_window_backend_host.cpp`.
+- The SDL window declares its own bounds (`declare_window_geometry`, from an SDL event watch so a new size shares the
+  commit that acknowledges it). SDL declares none on a compositor with `wp_viewporter`, and then the window is its
+  surface plus every subsurface: a video or popup layer reaching past the edge grew or moved it (KWin pushed a maximised
+  window down after a video was closed). Never declare them on libdecor's `xdg_surface`, which declares its own round the
+  title bar. The fake SDL3 tests have no `xdg_surface`; check a change with `WAYLAND_DEBUG=client` on a real compositor.
 - Window visibility (`BIFROST_WINDOW_VISIBILITY`, private queue event `0x102`) is taken only by the managed launcher and
   filtered from native queues. The backend reports a change of the window's flags, never one event per SDL event, and
   `FrameworkActivities.windowVisible` stops or resumes the Activities without asking the window to hide or show again

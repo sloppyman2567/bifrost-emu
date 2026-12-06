@@ -72,6 +72,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(GetDisplayForWindow) X(GetDisplayBounds) X(GetCurrentDisplayMode) X(GetTicksNS) X(GetSystemTheme) \
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
   X(PushEvent) X(GetScancodeFromName) X(GetKeyFromScancode) X(SetWindowAspectRatio) X(GetModState) X(SetWindowFullscreen) \
+  X(AddEventWatch) X(RemoveEventWatch) \
   X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
   X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
   X(GetClipboardText) X(SetClipboardText) X(free)
@@ -1053,6 +1054,8 @@ public:
     window_ = configured ? sdl_.CreateWindowWithProperties(props) : nullptr;
     sdl_.DestroyProperties(props);
     if (!window_) { sdl_.QuitSubSystem(SDL_INIT_VIDEO); return fail("window creation"); }
+    sdl_.AddEventWatch(watch_window, this);
+    declare_window_geometry();
     if (!update_ratio(width_, height_)) { close(); return fail("window size query"); }
     panel_long_ = std::max(width, height); panel_short_ = std::min(width, height);
     open_panel_w_ = open_panel_h_ = 0;
@@ -1102,6 +1105,7 @@ public:
         if (shape) sdl_.DestroyCursor(shape);
         shape = nullptr;
       }
+      sdl_.RemoveEventWatch(watch_window, this);
       sdl_.DestroyWindow(window_);
       window_ = nullptr;
       sdl_.QuitSubSystem(SDL_INIT_VIDEO);
@@ -1939,6 +1943,33 @@ private:
     wl_window_ = nullptr;
     wl_fns_.reset();
     binding_ = {};
+  }
+  // The window's bounds are its own surface: declare them (xdg_surface.set_window_geometry). SDL does not on a compositor
+  // with wp_viewporter, and undeclared they are that surface plus every subsurface (xdg-shell), so a video or popup layer
+  // reaching past the window grows or moves it: KWin pushed a maximised window down. Only on the xdg_surface SDL made,
+  // which carries its wl_surface's user data (SDL_waylandwindow.c); libdecor's, round its title bar, declares its own.
+  void declare_window_geometry() {
+    const auto props = sdl_.GetWindowProperties(window_);
+    auto proxy = [&](const char *name) { return static_cast<wl_proxy *>(sdl_.GetPointerProperty(props, name, nullptr)); };
+    wl_proxy *xdg = proxy(SDL_PROP_WINDOW_WAYLAND_XDG_SURFACE_POINTER);
+    // Without its toplevel role the request is a protocol error.
+    if (!xdg || !proxy(SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER)) return;
+    wl_proxy *surface = proxy(SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER);
+    int w = 0, h = 0;
+    if (!surface || wl_proxy_get_user_data(xdg) != wl_proxy_get_user_data(surface) ||
+        !sdl_.GetWindowSize(window_, &w, &h) || w <= 0 || h <= 0)
+      return;
+    constexpr uint32_t kSetWindowGeometry = 3;  // ThirdParty/WaylandXML/xdg-shell.xml, xdg_surface
+    wl_proxy_marshal_flags(xdg, kSetWindowGeometry, nullptr, wl_proxy_get_version(xdg), 0, 0, 0, w, h);
+  }
+  // SDL sends a new size from inside its configure handler, before it acknowledges it: declared here, the bounds are
+  // part of the same commit. Declaring them again on any other window event covers a window shown anew.
+  static bool SDLCALL watch_window(void *data, SDL_Event *event) {
+    auto &self = *static_cast<SdlAndroidWindowBackend *>(data);
+    if (self.window_ && event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST &&
+        event->window.windowID == self.sdl_.GetWindowID(self.window_))
+      self.declare_window_geometry();
+    return true;
   }
   // Managed SurfaceView layers are subsurfaces; nothing else draws into the
   // SDL window's own surface then (its wl_egl_window may exist but stays
