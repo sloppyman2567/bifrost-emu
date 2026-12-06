@@ -2216,7 +2216,7 @@ private:
     void emit_mask(int xmm, uint64_t c);
     void emit_mask16(int xmm, const uint8_t m[16]);
     void emit_simd_qc_unless_equal(int xa, int xb, bool q);
-    void emit_simd_qc_if_nonzero(int xmm);
+    void emit_simd_qc_if_nonzero(int xmm, bool ymm = false);
     // ── ALU / memory / branch codegen ────────
     // Three sub-dispatchers split out of compile_ir_inst() for
     // readability. Each is a member function so it has full access to
@@ -2610,9 +2610,10 @@ private:
     void emit_vmovq_xmm_to_gpr(int gpr, int xmm);
     // VEX 3-byte emission for the cached SIMD paths (map: 1=0F, 2=0F38,
     // 3=0F3A; vvvv = NDS source reg (0 for reserved); pp: 0=none, 1=66,
-    // 2=F3, 3=F2; W selects the instruction's 64-bit form where applicable).
+    // 2=F3, 3=F2; W selects the instruction's 64-bit form where applicable;
+    // l256 the YMM form, after which the emitter owes a VZEROUPPER).
     void emit_vex3(int map, bool w, int vvvv, int pp, int reg_field,
-                   int rm_field, bool rm_is_reg, uint8_t opcode);
+                   int rm_field, bool rm_is_reg, uint8_t opcode, bool l256 = false);
     void emit_vex_fma(int dest, int src1, int src2, bool is_double, bool is_sub);
     void emit_vex_fp_binop(int dest, int src1, int src2,
                            uint8_t op_byte, bool is_double);

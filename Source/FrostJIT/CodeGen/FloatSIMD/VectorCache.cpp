@@ -793,17 +793,17 @@ void FrostJIT::vec_cache_mark_dirty(int vreg) {
 // the ModRM reg/rm fields; R~/B~ extend them exactly like REX.R/REX.B.
 // L=0 (128-bit) always; pp: 0=no prefix, 1=66, 2=F3, 3=F2.
 void FrostJIT::emit_vex3(int map, bool w, int vvvv, int pp, int reg_field,
-                         int rm_field, bool rm_is_reg, uint8_t opcode) {
+                         int rm_field, bool rm_is_reg, uint8_t opcode, bool l256) {
     uint8_t b1 = 0;
     b1 |= (reg_field < 8) ? 0x80 : 0x00;  // VEX.R
     b1 |= 0x40;                            // VEX.X = 1
     b1 |= (!rm_is_reg || rm_field < 8) ? 0x20 : 0x00;  // VEX.B
     b1 |= static_cast<uint8_t>(map & 0x1F);
     emit_byte(0xC4); emit_byte(b1);
-    // byte2 = [W] [vvvv~] [L] [pp] — L=0 (128-bit), pp in bits 1-0.
+    // byte2 = [W] [vvvv~] [L] [pp] — L picks 128 or 256 bits, pp in bits 1-0.
     emit_byte(static_cast<uint8_t>((w ? 0x80 : 0) |
                                    (((~vvvv) & 0xF) << 3) |
-                                   (pp & 3)));
+                                   (l256 ? 4 : 0) | (pp & 3)));
     emit_byte(opcode);
     emit_byte(static_cast<uint8_t>((rm_is_reg ? 0xC0 : 0) |
                                    ((reg_field & 7) << 3) | (rm_field & 7)));

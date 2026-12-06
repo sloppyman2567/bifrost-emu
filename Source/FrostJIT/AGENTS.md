@@ -145,6 +145,11 @@ A new history section can make an older "not measured" or "next section" line wr
   already lowers. The generator pins Vd, Vn and Vm to V2, V0 and V1: it never runs an
   odd halfword element index, a high Vm or an aliased register, which
   `sequence_fuzz.py` does when its pool is given those words.
+- A body that uses YMM (`emit_vex3` with `l256`) stays in YMM0-2, runs `vzeroupper` before any legacy-encoded SSE (the rest of the
+  code buffer is legacy SSE) and needs `has_avx2()`. A body that borrows XMM3 or higher
+  must be refused by `native_simd_cache_compatible`: the byte and halfword `SatRoundShift` is the one YMM user, and its `.16b` form
+  needs XMM3. `jit_native_simd_gen` covers each form; aliasing and exhaustive lane values were checked with a throwaway QEMU
+  comparison (see the history).
 - A block that starts a registered guest `memcpy`/`memmove`/`memset` (`NativeLibcRoutines`, `Emulator::native_libc()`) begins
   with `emit_native_libc_entry`, emitted at the chain entry before anything is cached. It leaves by the dynamic
   `CALL_INTERP` exit, so it must stay where no register, flag or vector state is live, and `jit_native_libc` must leave `cpu.pc`

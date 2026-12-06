@@ -217,8 +217,11 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
 - `Tools/CodeGen/native_simd.txt` lists a further set of encodings by kind, among them the saturating and rounding integer
   forms, scalar pairwise and FP across-lanes reductions and the vector conversions with fraction bits. Their common
   arrangements are inline SSE or AVX2; the rest call a C++ helper per kind in `CodeGen/Native/`, which must preserve R10. A
-  block with such a helper call doesn't cache vectors. Saturation sets FPSR.QC. `jit_native_simd_gen` runs every listed
-  encoding and compares its result and QC with QEMU.
+  helper call is a boundary for the vector cache: every cached vector is written back before it and reloaded when next read.
+  Saturation sets FPSR.QC. `jit_native_simd_gen` runs every listed encoding and compares its result and QC with QEMU.
+- The register shifts `SQSHL`, `SRSHL` and `SQRSHL` (and `UQSHL`, `URSHL`, `UQRSHL`) on bytes and halfwords are inline too. x86 has no
+  variable shift below AVX-512BW, so eight lanes at a time widen to dwords in YMM0-2, shift with `vpsllvd`/`vpsravd`, clamp for the
+  saturating forms, narrow and run `vzeroupper`. Saturating word forms, 64-bit lanes and the scalar forms still call the helper.
 
 ## Multithreaded code
 

@@ -18,6 +18,8 @@ have.
 
 - Some work on groups of whole numbers, as in audio mixing and collision code, now takes fewer steps. Two test programs
   ran 11 and 14% fewer processor instructions and took 5 and 8% less time; others were unchanged. No game has been timed.
+- Android's video decoder is about 2.5 times faster on a 1080p test clip. Most of its time went into a kind of vector
+  shift that now runs as native code. No app has been timed yet, NewPipe included.
 - A paused video that you make full screen, or take out of it, should now change size right away. It used to move but
   keep its old size until you pressed play.
 - With an app's window maximised, going into a video and back out no longer leaves the window pushed down past the

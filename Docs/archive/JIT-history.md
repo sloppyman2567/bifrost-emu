@@ -2,6 +2,41 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Register shifts on bytes and halfwords are native (2026-12-05)
+
+`SQSHL`, `SRSHL`, `SQRSHL` and their unsigned forms on `.8b`, `.16b`, `.4h` and `.8h` called the C++ helper
+`run<SatRoundShift>`; only `SRSHL`/`URSHL` on `.2s`/`.4s` were inline. A decoder run (below) counted 128,699,224 calls of
+`SRSHL .8h` and 776 of `UQSHL .8h`, and nothing else (a throwaway counter in a copy of the helper, outside the repo); every
+call had the same count in all eight lanes. `perf` put the helper at 25.0% of the decoder process's samples.
+
+Now `NativeSIMDInline.cpp` widens eight lanes to dwords in YMM0-2 (`vpmovsx`/`vpmovzx`), shifts left with `vpsllvd`
+and right with `vpsravd`, rounds with `(y + 1) >> 1` for `y = n >> ~b` (zero for a positive count), clamps for the
+saturating forms with `vpmin`/`vpmax` and sets QC from a `vptest` of what was clamped, then narrows with a pack and
+runs `vzeroupper`. `.16b` makes two passes and borrows XMM3, so `native_simd_cache_compatible` refuses it (a boundary
+for the vector cache, as the helper was). `emit_vex3` gained an `l256` argument. Needs AVX2; hosts without it keep the helper.
+
+Android's `c2.android.avc.decoder` on a 60-frame 1080p H.264 test clip, HEAD's build against the change, 5800X3D, three
+alternating rounds of eight passes, first pass left out:
+
+- time per pass: 1.76-1.85 s before, 0.69-0.77 s after.
+- CPU time of the whole run (including starting the runtime): 43.5-43.8 s before, 24.3-24.7 s after.
+- `perf` samples in the decoder process for eight passes: 55,601 before, 26,437 after, with no helper left in the profile.
+
+That is more than the helper's own 25%: the call also writes every cached vector back and the result returns through
+memory. The split between those costs was not measured. The guide used to say that a helper call stops a block from
+caching vectors; it is a boundary (`vec_cache_may_enable`), and the guide now says so.
+
+Checked against `qemu-aarch64`: the 60 decoded frames' CRCs equal the host ffmpeg's; a throwaway program of 392 cases
+(every form, exhaustive operands for byte and halfword lanes at all 256 counts, random operands, FPSR.QC, low and high
+registers, every aliasing pattern; 41.4 million executions) matched in the old JIT, the new JIT, with
+`BIFROST_NO_VEC_CACHE=1` and with `BIFROST_NO_AVX2=1`; `sequence_fuzz.py` with an extra pool of these words (seeds 1
+and 2, 9,600 sequences) found no mismatch. `jit_native_simd_gen` covers all 42 vector forms. `make verify`,
+`run_tests.sh --strict` with `--filter jit` (65) and `simd|neon` (45), `make generated-check` and `ManagedServiceBatch`
+with the JIT (855 checks) passed.
+
+Not measured: any app or game, NewPipe playing 1080p on screen, an Intel or Zen 5 host. Left on the helper: the saturating
+word forms, 64-bit lanes and the scalar forms (none ran in the decoder).
+
 ## Integer vector extracts, selects, widening math and multiply-add work in place (2026-12-05)
 
 The inline bodies in `NativeSIMDInline.cpp` copied each cached operand into
