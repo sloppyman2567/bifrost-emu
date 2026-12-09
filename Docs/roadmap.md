@@ -150,6 +150,11 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - Memory a program shares with its forked child (anonymous `MAP_SHARED`) isn't shared: what the child writes stays in
   the child.
 
+### JIT results
+
+- `fcvtzu` can give 0 instead of the largest 32-bit number for a huge input (2^63 to 2^64 after scaling). It happens when the
+  result goes to a SIMD register, or when the instruction has fraction bits. The interpreter gets it right.
+
 ### JIT code layout
 
 - Move the register-passing and vector-cache state out of `FrostJIT.hpp` the way the pre-scan tables went, and pull the four pre-scans that
