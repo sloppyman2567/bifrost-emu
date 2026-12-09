@@ -345,6 +345,7 @@ UNIT_TESTS=(
     # MREMAP_DONTUNMAP of a 1 GiB pool: the host page-table move matches the copy and costs less than half of it.
     "memory_dontunmap|Scripts/Testing/test_memory_dontunmap.sh||120|memory_dontunmap: ALL PASS|HOST_JIT"
     "late_tls|Scripts/Testing/test_late_tls.sh||60|late TLS regression: PASS|HOST_JIT"
+    "missing_symbol|Scripts/Testing/test_missing_symbol.sh||120|missing_symbol: ALL PASS|HOST_JIT"
     "rootfs_profile|Scripts/Testing/test_rootfs_profile.sh||60|PASS uninstall removes the profile|HOST_JIT"
     "sdl_surface_format|Scripts/Testing/test_sdl_surface_format.sh||60|ALL PASS: copied SDL surface formats and palettes|HOST_JIT"
     "window_stats|Scripts/Testing/test_window_stats.sh||150|window_stats regression: ALL PASS|HOST_JIT"

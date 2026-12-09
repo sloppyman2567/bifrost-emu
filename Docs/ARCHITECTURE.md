@@ -105,7 +105,8 @@ Large host adapters are divided by the APIs or protocols they implement:
   `DisplayProxy` class and share its state; splitting does not create separate
   display instances.
 - `Loader/DynamicLinker/`: parsing, library search/loading, symbol lookup,
-  relocations, linking, dlopen, glibc patches, ld-linux shims and thread TLS.
+  relocations, linking, dlopen, stubs that name missing functions, glibc patches,
+  ld-linux shims and thread TLS.
 - `Loader/RootfsDiscovery.cpp`: the library root (`BIFROST_ROOT`, else the selected
   rootfs profile, else a default rootfs next to the executable or in the user/system
   data directories) and `--rootfs-list`.

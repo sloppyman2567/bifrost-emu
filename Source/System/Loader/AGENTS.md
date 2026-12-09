@@ -37,6 +37,12 @@
 - Keep parsing, relocations, symbol/version lookup, ifunc resolution and dlopen
   lifetimes coherent across the `DynamicLinker/` split. Its private header owns
   shared ELF layouts/constants; trace configuration belongs in shared helpers.
+- A strong function import that nothing defines gets `missing_function_stub_` (`DynamicLinker/MissingSymbols.cpp`),
+  not 0: calling it writes ld.so's `symbol lookup error` line to the guest's stderr and exits 127. Every place that
+  binds a slot calls it (three in `Link.cpp`, two in `Dlopen.cpp`), and a new binding path must too. Weak and data
+  references stay 0 (programs test them), a word that is not a PLT slot is stubbed only when its symbol is typed as a
+  function, and it reports at the call, never at load, so a program with an unused missing import still runs. Under
+  `--guest-ld` the guest's ld.so does its own reporting. `test_missing_symbol.sh` covers it.
 - ld.so never runs the main executable's initializers; `__libc_start_main` does.
   glibc 2.34+ runs the program's non-NULL `init` (legacy `_start`, imports
   `__libc_start_main@GLIBC_2.<34`) or else walks `link_map`, which native dynlink

@@ -193,8 +193,8 @@ bool DynamicLinker::link(CPU& cpu,
             continue;
         }
     }
-    // Without its C library nothing can run; stop here rather than crash at
-    // the first unresolved libc call.
+    // Without its C library nothing can run; stop here rather than fail at
+    // the first libc call.
     if (!missing_libc.empty()) {
         error_ = "cannot find the C library " + missing_libc;
         return false;
@@ -335,6 +335,7 @@ bool DynamicLinker::link(CPU& cpu,
                             if (S == 0 && s.st_shndx != SHN_UNDEF_) {
                                 S = obj.base_addr + s.st_value;
                             }
+                            if (S == 0 && A == 0) S = missing_function_stub_(obj, sym, false);
                             value = S + A;
                             mem_.store<uint64_t>(target, value);
                             // Debug trace for _rtld_global_ro resolution.
@@ -464,6 +465,7 @@ bool DynamicLinker::link(CPU& cpu,
                             if (S == 0 && s.st_shndx != SHN_UNDEF_) {
                                 S = obj.base_addr + s.st_value;
                             }
+                            if (S == 0 && A == 0) S = missing_function_stub_(obj, sym, true);
                             mem_.store<uint64_t>(target, S + A);
                         }
                     }
@@ -498,6 +500,7 @@ bool DynamicLinker::link(CPU& cpu,
                             if (S == 0 && s.st_shndx != SHN_UNDEF_) {
                                 S = obj.base_addr + s.st_value;
                             }
+                            if (S == 0 && A == 0) S = missing_function_stub_(obj, sym, true);
                             mem_.store<uint64_t>(target, S + A);
                             if (dynlink_trace_enabled() &&
                                 (name == "_dl_allocate_tls" ||

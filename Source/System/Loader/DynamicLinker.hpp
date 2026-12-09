@@ -718,6 +718,12 @@ private:
     // Apply all pending COPY relocations. Called after all objects'
     // RELATIVE/ABS64/GLOB_DAT/JUMP_SLOT/IRELATIVE relocations are done.
     void apply_pending_copies_();
+
+    // The address for a slot whose strong function import is defined nowhere: a guest stub that names it and exits
+    // 127 when called, 0 for a weak or data reference (MissingSymbols.cpp). `plt_slot` is a JUMP_SLOT relocation.
+    uint64_t missing_function_stub_(const LoadedObject& obj, uint32_t sym_idx, bool plt_slot);
+    std::unordered_map<std::string, uint64_t> missing_stubs_;  // by the line each one prints
+    uint64_t missing_stub_next_ = 0, missing_stub_end_ = 0;
     // produces these by default; without them, libc's .init_array / .got /
     // .data.rel.ro relative pointers never get fixed up. RELR is a stream
     // of uint64_t words encoding R_AARCH64_RELATIVE relocations in a

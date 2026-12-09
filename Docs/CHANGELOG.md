@@ -16,6 +16,8 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- A Linux program that calls a library function Bifrost can't find now names the function and stops, instead of
+  crashing without saying why. Programs that never call it run as before. `--guest-ld` already did this.
 - Some work on groups of whole numbers, as in audio mixing and collision code, now takes fewer steps. Two test programs
   ran 11 and 14% fewer processor instructions and took 5 and 8% less time; others were unchanged. No game has been timed.
 - Android's video decoder is about 2.5 times faster on a 1080p test clip. Most of its time went into a kind of vector
