@@ -190,6 +190,9 @@ public:
     // ABM, which returns a bit index and is undefined for zero;
     // emit_clz64_reg uses BSR explicitly there.
     bool has_lzcnt() const { return cpu_features_.lzcnt; }
+    // BMI2 (rorx: a rotate that writes a third register and leaves the flags alone). Not implied by FMA3: Piledriver has
+    // FMA3 without BMI2, and rorx would SIGILL there.
+    bool has_bmi2() const { return cpu_features_.bmi2; }
     // crypto instruction set detection.
     bool has_aesni()     const { return cpu_features_.has_aesni(); }
     bool has_pclmulqdq() const { return cpu_features_.has_pclmulqdq(); }

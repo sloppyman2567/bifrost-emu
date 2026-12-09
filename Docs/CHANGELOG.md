@@ -18,6 +18,8 @@ have.
 
 - `fcvtzu` gave 0 instead of 4294967295 for a very large input when it wrote a 32-bit result into a vector register or had
   fraction bits. It now gives 4294967295, as the interpreter and QEMU do.
+- A bit-field extract (`ubfx`) on a CPU with BMI2 is one instruction shorter when its source is still needed. CoreMark
+  runs 0.9% fewer instructions and about 0.8% fewer cycles. `BIFROST_NO_RORX=1` turns it off.
 - Loops of plain integer work can now keep six values in processor registers instead of four. CoreMark runs a
   little under 2% fewer instructions and about 1% fewer cycles. No game has been timed.
 - Translated code can now use twelve processor registers instead of ten. In one run of Solar Smash this saved

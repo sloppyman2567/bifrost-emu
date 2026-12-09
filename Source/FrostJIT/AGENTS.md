@@ -462,6 +462,11 @@ A new history section can make an older "not measured" or "next section" line wr
   `make verify`, the `jit` tests and `sequence_fuzz.py`.
 - A bare `0x40` REX selects SIL/DIL over DH/BH: `emit_rex_if_needed` is only for operations
   with no byte register.
+- An instruction past the SSE4.1/FMA3 floor is chosen from `CpuFeatures` at emit time (`has_bmi2()`, `has_lzcnt()`, ...), and the old
+  sequence stays for hosts without it. A `BIFROST_NO_*` switch forces that sequence on any CPU, so tests reach the fallback; the
+  persistent cache key hashes the feature bits and the switch values. A zero-extending `UBFM` field above bit 0 (`ubfx`) whose source
+  is still needed is `rorx d, s, lsb` then a mask when BMI2 is there (`BIFROST_NO_RORX=1` turns it off); the VEX prefix carries R and B
+  inverted. `jit_bfm_extract` covers it exhaustively and `test_host_cpu_models.sh` runs it on an emulated Haswell.
 - Restore the complete ST chain-skip slot through `write_unpatched_slot`;
   its unpatched form is `kSlotNop5`. MT revokes data cells, never instructions.
 - Per-block bookkeeping is the JIT's largest heap cost (~700k blocks per Android app;

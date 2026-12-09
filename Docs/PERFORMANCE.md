@@ -66,7 +66,7 @@ Each benchmark with the interpreter and with the JIT in rc.2, pinned to one core
 | matrix 256×256 | 12.0 MFLOPS | ~1,286 MFLOPS | ~107x |
 | bench_mips (800M instructions) | ~53 MIPS | ~4,545 MIPS | ~86x |
 
-You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT and PCLMULQDQ when the CPU
+You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2 and PCLMULQDQ when the CPU
 has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](Apps/doom3.md).
 
 ## Game-style kernels

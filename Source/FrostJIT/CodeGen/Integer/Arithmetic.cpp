@@ -24,6 +24,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/Emulator.hpp"
 #include "FrostJIT/IR/IR.hpp"
+#include "System/Core/DebugFlags.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <array>
@@ -823,8 +824,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 d = s1;
             } else {
                 d = result_reg(inst.src1, s1);
-                if (d != s1) emit_mov_reg(d, s1);
             }
+            // A zero-extended field above bit 0 that is not a plain shift (ubfx) is `rorx d, s1, lsb` then a mask when BMI2
+            // is there: the rotate writes a third register, so the source needs no copy first.
+            const int field_len = imms - immr + 1;
+            const bool rorx_extract = d != s1 && inst.op == IROp::UBFM && immr > 0 && imms >= immr &&
+                                      imms != (width == 64 ? 63 : 31) && field_len <= 31 && has_bmi2() && !dbg().no_rorx;
+            if (d != s1 && !rorx_extract) emit_mov_reg(d, s1);
             // The source is in `d` and the result stays there. 32-bit forms
             // use 32-bit instructions, which ignore the input's upper half and
             // zero the output's. Immediate shifts only: a rotate through CL
@@ -870,7 +876,18 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 if (!sign) {
                     if (immr == 0) keep_low(flen);          // uxtb/uxth/ubfx at bit 0 (flen == width: a move)
                     else if (imms == top) shr_imm(immr);    // lsr
-                    else if (flen <= 31) { shr_imm(immr); keep_low(flen); }
+                    else if (flen <= 31) {
+                        if (rorx_extract) {
+                            // rorx d, s1, immr (VEX.LZ.F2.0F3A F0 /r ib): R and B are inverted in the VEX prefix.
+                            emit_byte(0xC4);
+                            emit_byte(static_cast<uint8_t>(0xE3 & ~((((d >> 3) & 1) << 7) | (((s1 >> 3) & 1) << 5))));
+                            emit_byte(width == 64 ? 0xFB : 0x7B);
+                            emit_byte(0xF0); emit_byte(modrm(3, d & 7, s1 & 7)); emit_byte(static_cast<uint8_t>(immr));
+                        } else {
+                            shr_imm(immr);
+                        }
+                        keep_low(flen);
+                    }
                     else { shl_imm(top - imms); shr_imm(top - imms + immr); }
                 } else if (imms == top) {
                     if (immr == 0) { if (width == 32) keep_low(32); }  // a move

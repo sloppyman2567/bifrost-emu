@@ -2,6 +2,43 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Bit-field extracts with rorx; a seventh loop pin did not pay (2026-12-09)
+
+Question: CoreMark's matrix kernel runs at IPC 4.7, so each host instruction in its loops costs cycles. The two hot scalar loops (guest `0x401f84`,
+the bit-extract tail, and `0x401de0`, the multiply loop) against the guest code and a gcc 16.2 `-O3` x86-64 build of the same source (built in a
+temp directory; different compiler, so counts are indicative). Instructions per pass:
+
+| Loop | Guest | Native `-O3` | JIT |
+|---|---|---|---|
+| `0x401f84` | 11 | 16 | 23 |
+| `0x401de0` | 8 | 10 | 16 |
+
+The JIT's extras per pass: three reloads of the invariants x19, x20 and x21 from the CPU struct (nine candidates for six pins), two `lea` that form
+window base + guest base + scaled index (no x86 address holds all three), and one or two register copies (`ubfx` writes a copy of its source, `madd`
+is three-operand). The two loops are 57% of the kernel's instructions (63.8k and 58.9k of 216.3k per iteration); entry and exit work is 7% and 10% of
+their blocks, so the bodies dominate. They are single-block self-loops, so cross-block register work does not reach them.
+
+Seventh pin, tried and reverted: R9 added to `PIN_REGS` (R8 is clobbered by flag preparation every pass and R11 is the MT chain-slot scratch). Host
+instructions per iteration 638,725 to 638,076 (-0.10%). `BIFROST_CODE_DUMP` shows both hot loops still at six pins with the three reloads: the
+picker declines a seventh pin where it would leave too few temporaries, so only a few other loops took it.
+
+`rorx`: a zero-extending field above bit 0 (`ubfx`) whose source is still needed was `mov d,s; shr d,lsb; and d,mask`; with BMI2 it is
+`rorx d,s,lsb; and d,mask`, gated on `CpuFeatures` and off with `BIFROST_NO_RORX=1`. Instructions 638,725 to 633,039 per iteration (-0.89%,
+deterministic; the loop-`0x401f84` body is 21 instead of 23). Cycles, 12 code placements (a throwaway `TMPPAD` of int3 bytes before every block, 0 to
+61 bytes), two runs each, alternating, `perf stat` on one core, CoreMark 120,000 iterations: median -0.82%, mean -0.82% +/- 0.88 (sd), fewer cycles in
+9 of 12 (placements from -2.4% to +0.6%; the same config run twice differs by a median 0.52%, at most 2.04%). All 48 runs kept the CRC.
+
+Address forms, measured on the same host (L1-resident pointer chase, cycles per dependent load): `[rax]` 4.01, `[r10+rax]` 4.01, `[rax+8]` 4.00,
+`[r10+rax+8]` 5.01, `lea rax,[rax+8]; [r10+rax]` 5.01. Indexed addressing is free; a base + index + displacement load costs one cycle more, so
+folding a constant offset into the address saves the instruction (3.2% of CoreMark's executed ops are such `lea`s) and no latency.
+
+Checked: `jit_bfm_extract` (3,102,720 checks) in the JIT, under `BIFROST_JIT_VERIFY` and with `BIFROST_NO_RORX=1`, and it runs 315k fewer
+instructions with `rorx` on; on an emulated Haswell (`test_host_cpu_models.sh` and the same test, QEMU decodes the hand-assembled VEX bytes);
+`verify_jit.sh` 117 differential fixtures and 19 threaded oracle runs; the JIT-filtered `run_tests.sh --strict` 108 of 109 (`jit_mt_publication`
+timed out in the run that rebuilt the host library and passed alone in 3 s); unit, toybox and real-world 303 of 305 with 2 skipped
+(`fork_stuck_report` greps the process name and passed under a `bifrost-emu` link; `test_fork_lock_contention` timed out, left alone). Not run: a game;
+a host without BMI2 (`BIFROST_NO_RORX=1` takes the same code path, and `Haswell,-bmi2` was not tried: the host libraries are built for BMI2); Intel and Zen 5.
+
 ## Loops pin six registers when nothing in them calls out (2026-12-08)
 
 `PIN_REGS` is R12-R15 and then RSI and RDI. The extra two are taken only when `loop_allows_extra_pins` admits every op of the
