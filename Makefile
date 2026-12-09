@@ -41,6 +41,13 @@ PKGCONFIG := env PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config
 
 CXX      ?= g++
 INCDIR   := Include
+BUILD_PROFILE ?= release
+# `make debug` builds the debug profile with ASan and UBSan. These are defaults set here, not command-line values: a command-line
+# CXXFLAGS would override every `CXXFLAGS +=` below (the ffmpeg flags, and the generated-include path of CacheRecording.cpp).
+ifeq ($(BUILD_PROFILE),debug)
+CXXFLAGS ?= -O0 -g -std=c++17 -pthread -Wall -Wextra -fsanitize=address,undefined -I$(INCDIR) -ISource -MMD -MP
+LDFLAGS  ?= -pthread -fsanitize=address,undefined
+endif
 CXXFLAGS ?= -O3 -std=c++17 -pthread -Wall -Wextra -I$(INCDIR) -ISource -MMD -MP
 LDFLAGS  ?= -pthread
 
@@ -54,7 +61,6 @@ ifneq ($(shell $(PKGCONFIG) --exists libavcodec libavutil libswscale 2>/dev/null
 endif
 endif
 
-BUILD_PROFILE ?= release
 USE_SDL2 ?= 1
 USE_THUNK_GL ?= 1
 # Android host window only; guest SDL2 thunk ABI remains unchanged.
@@ -404,9 +410,7 @@ $(LIB): $(LIB_OBJECTS) $(SOURCE_STAMP) Makefile
 # Debug + ASan/UBSan build uses isolated objects and can coexist with release.
 debug:
 	$(MAKE) BUILD_PROFILE=debug BUILD_DIR=build/debug TARGET=build/debug/bifrost-emu-dbg \
-	  USE_SDL2=0 USE_THUNK_GL=0 \
-	  CXXFLAGS='-O0 -g -std=c++17 -pthread -Wall -Wextra -fsanitize=address,undefined -MMD -MP -I$(INCDIR) -ISource' \
-	  LDFLAGS='-pthread -fsanitize=address,undefined' all
+	  USE_SDL2=0 USE_THUNK_GL=0 all
 
 # ── Test runner ────────────────────────────────────────────────────────
 # `make check` runs the standalone test script (Scripts/Testing/run_tests.sh),
