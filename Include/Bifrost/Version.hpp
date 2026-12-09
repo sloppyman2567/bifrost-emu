@@ -258,6 +258,9 @@ namespace arm64emu {
 //   windows work without a system SDL3, an installer AppImage carries everything it needs, and that installer says what
 //   it is doing, can be stopped and asks before reinstalling or removing; see CHANGELOG.md. What keeps it from being
 //   production grade is in Docs/roadmap.md.
-constexpr const char* VERSION  = "2.0.0-rc.3";
+// 2.0.0 (2026-12-09): a new full-screen app library, Google accounts and clipboard sharing switched on per app, ASTC
+//   textures converted on the GPU, and a JIT with twelve registers, six loop pins and a cache that recycles; see CHANGELOG.md.
+//   What keeps it from being production grade is in Docs/roadmap.md.
+constexpr const char* VERSION  = "2.0.0";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

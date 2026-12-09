@@ -9,7 +9,7 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 [Website](https://sloppyman2567.github.io/bifrost-emu/) · [Install](Docs/INSTALL.md) · [What has been run](Docs/COMPATIBILITY.md) · [Screenshots](Docs/SCREENSHOTS.md) · [Changelog](Docs/CHANGELOG.md)
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
-[![Version: 2.0.0-rc.3](https://img.shields.io/badge/version-2.0.0--rc.3-green.svg)](Docs/CHANGELOG.md)
+[![Version: 2.0.0](https://img.shields.io/badge/version-2.0.0-green.svg)](Docs/CHANGELOG.md)
 [![Android games: 15 of 19 playable](https://img.shields.io/badge/Android%20games-15%20of%2019%20playable-brightgreen.svg)](Docs/COMPATIBILITY.md)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
@@ -32,8 +32,8 @@ There is no phone, no emulated device and no virtual machine to set up. It trans
 | Asgard | Its Android layer. `bifrost-emu game.apk` installs a game and starts it, and `asgard launcher` opens a library of what you installed. |
 
 > [!NOTE]
-> This is a release candidate. Most games tried so far play well, but it isn't production grade yet, so expect
-> some rough edges, especially with Android apps.
+> Most games tried so far play well, but it isn't production grade yet, so expect some rough edges, especially with
+> Android apps.
 > [What has been run](Docs/COMPATIBILITY.md) says which.
 
 ## Quick start

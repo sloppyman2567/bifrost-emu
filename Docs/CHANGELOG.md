@@ -8,13 +8,7 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
 
-## [2.0.0-rc.3] — the LineageOS base image, and an installer you can watch and stop (2026-12-01)
-
-This is the third release candidate. The Android runtime, framework and media libraries now come from the pinned LineageOS
-22.2 arm64 image (Android 15). LineageOS is Apache-2.0, so its image can be downloaded and unpacked; Google's Android SDK
-images cannot. Video is decoded by the image's own `c2.android.*` decoders, on the emulated CPU, because the image has no
-vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
-have.
+## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
 - A video bigger than 4096 pixels wide or tall, as full screen on a 5K display, no longer closes the app. It isn't shown
   at that size yet, and it comes back when the window gets smaller.
@@ -68,34 +62,16 @@ have.
   while the app's window has focus. It carries plain text only. A focused app can read what you copied last, passwords
   included. To stop it for an app, switch off "Share copied text with the desktop" in its settings or run
   `asgard config APP clipboard off`.
-- The Android image comes in eight parallel ranges from SourceForge. Each mirror is timed first, and only the fast ones get
-  a range, so one throttled mirror can no longer hold up the end of the download.
 - ASTC textures are converted to BC7 on the GPU now, in compute shaders, instead of on the CPU. In Zenless Zone Zero the
   CPU conversion had taken most of the CPU while textures streamed in, and it held up the game's render thread. The GPU
   version uses BC7's single-line mode only, so cartoon-style textures can look slightly softer. To go back to the CPU
   encoder, run with `BIFROST_VK_ASTC_GPU=0`.
-- The installer keeps the downloaded image in `~/.cache/bifrost/android-media`. An install that needs it again carries on
-  instead of downloading 1.1 GB once more.
-- Android apps open a window on a machine with no SDL3 of its own, such as a Steam Deck. The AppImage's emulator had been
-  built before SDL3 was fetched, and make 4.3 (Ubuntu 24.04, Debian 12) ignored the makefile's pkg-config path, so it had
-  no SDL3 code at all.
-- `sh install.sh` asks what to install, the emulator alone (with or without a Linux rootfs) or with Asgard. Where the
-  distribution has no SDL3 package it installs what building SDL3 needs.
-- There is an installer AppImage: one file that carries its own Python, Qt, Java and SDL3, so it needs no administrator
-  password and nothing to build. Build it with `Tools/AppImage/build-appimage.sh`.
 - A fast mouse no longer makes a slow Android app fall behind the pointer, and moving it while the app hitches can no
   longer push a click out of the input queue. Mouse moves the app hasn't taken yet are merged, as Android merges them.
 - The AppImage runs on glibc 2.38 too, so Fedora 39 works. Its build stops if anything it carries would need a newer
   glibc or C++ library, or if the emulator came out without SDL3.
-- The installer window says what it is doing. Each step gets a line in plain words, the download fills the bar, and a clock
-  shows how long it has been running. The steps also print as they go, so unpacking the image and copying Asgard no longer
-  look like a hang.
-- You can stop an install with the Stop button and start it again later; it carries on from what was already downloaded.
-  Reinstalling and uninstalling ask first.
 - The JIT's scalar SSA pass is gone, and so are `BIFROST_LEAN_SSA` and `BIFROST_NO_SSA`. It had been off by default since
   rc.1, so nothing changes in how programs run.
-- The window title and the stats panel name your CPU, shortened to the model (`AMD Ryzen 7 5800X3D`, `Intel Core
-  i7-12700K`), and the panel shows it on a line of its own.
 - A full JIT code cache no longer throws away every translation. It now frees its oldest eighth once no thread can still be
   running that code, and keeps the rest, so a game that fills the cache doesn't have to translate everything again. If a thread
   holds on to old code for too long, the cache is replaced as a whole, as before. `[JIT] recycling:` in the `-v` stats
@@ -111,11 +87,6 @@ have.
   a block of its own. CoreMark runs about one and a half percent faster, and Android start-up is unchanged.
 - The in-window stats panel takes about a third of the CPU time it did. Its rounded background is drawn once for each
   panel size instead of at every refresh, and it looks exactly the same.
-- An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app
-  with a Vulkan device. The panel and the title agree.
-- A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
-  165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
-  the Android guide, say to set it to 60 Hz there.
 - The app library opens full screen in a new layout. The game you're on fills the screen: its name, one status line that
   counts the time a running game has been playing, its Play and Settings buttons, and its own art blurred behind it.
   All your games sit in one row along the bottom. B or Esc leaves full screen, and the buttons in the hint bar can be
@@ -147,7 +118,6 @@ have.
   text colours from the system theme, so the text all but vanished. That window now opens light.
 - `BIFROST_ANDROID_THEME=light|dark` works now. It never reached the app before. An installed Asgard needs its usual
   update to pick up both.
-
 ### Fixed (a toast hide no longer ends a game's sign-in)
 
 - `notification.finishToken` is answered now. Android 15 calls it when a toast's views are taken down, and it came
@@ -180,6 +150,38 @@ have.
 - The window stats no longer call a Vulkan game OpenGL ES because the app also draws with GL, for example in its menus.
 - A JIT bug could give a program the wrong value in a register after NEON code moved a vector element into a general
   register (`umov`). Zstandard crashed this way while compressing at level 12.
+
+## [2.0.0-rc.3] — the LineageOS base image, and an installer you can watch and stop (2026-12-01)
+
+This is the third release candidate. The Android runtime, framework and media libraries now come from the pinned LineageOS
+22.2 arm64 image (Android 15). LineageOS is Apache-2.0, so its image can be downloaded and unpacked; Google's Android SDK
+images cannot. Video is decoded by the image's own `c2.android.*` decoders, on the emulated CPU, because the image has no
+vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
+have.
+
+- The Android image comes in eight parallel ranges from SourceForge. Each mirror is timed first, and only the fast ones get
+  a range, so one throttled mirror can no longer hold up the end of the download.
+- The installer keeps the downloaded image in `~/.cache/bifrost/android-media`. An install that needs it again carries on
+  instead of downloading 1.1 GB once more.
+- Android apps open a window on a machine with no SDL3 of its own, such as a Steam Deck. The AppImage's emulator had been
+  built before SDL3 was fetched, and make 4.3 (Ubuntu 24.04, Debian 12) ignored the makefile's pkg-config path, so it had
+  no SDL3 code at all.
+- `sh install.sh` asks what to install, the emulator alone (with or without a Linux rootfs) or with Asgard. Where the
+  distribution has no SDL3 package it installs what building SDL3 needs.
+- There is an installer AppImage: one file that carries its own Python, Qt, Java and SDL3, so it needs no administrator
+  password and nothing to build. Build it with `Tools/AppImage/build-appimage.sh`.
+- The installer window says what it is doing. Each step gets a line in plain words, the download fills the bar, and a clock
+  shows how long it has been running. The steps also print as they go, so unpacking the image and copying Asgard no longer
+  look like a hang.
+- You can stop an install with the Stop button and start it again later; it carries on from what was already downloaded.
+  Reinstalling and uninstalling ask first.
+- The window title and the stats panel name your CPU, shortened to the model (`AMD Ryzen 7 5800X3D`, `Intel Core
+  i7-12700K`), and the panel shows it on a line of its own.
+- An Android window says which graphics API the app draws with: `Android EGL (OpenGL ES)`, or `(Vulkan)` for an app
+  with a Vulkan device. The panel and the title agree.
+- A 60 or 30 FPS game can't keep its frame rate on a monitor whose rate 60 doesn't divide into (144, 165, 200 Hz); at
+  165 Hz it settles at 55 and 27.5 FPS. The Frame rate setting's text, and the new "Frames on a fast monitor" section in
+  the Android guide, say to set it to 60 Hz there.
 
 ## [2.0.0-rc.2] — faster float and loop code, cheaper memory freeing in Android apps, and fixes for exit, Vulkan and memory use (2026-11-29)
 
