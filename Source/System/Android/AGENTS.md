@@ -269,6 +269,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `AndroidSurfaceManager::present_rgba`, which ignores alpha on an opaque layer; `test-android-window-backend`); a new producer
   format is a case there, not a new reader. `FrameworkSurfaceBuffersProbe` and
   `test_managed_surface_view_takes_every_producer_format` cover it (the second fails on a reader that is rebuilt).
+  A visible region over `FrameworkSurfaces.MAX_PRESENT_EDGE` (4096 on an edge) is never presented: `consume` skips the frame
+  and logs `APP_SURFACE_TOO_LARGE` once, because `present` throws for it and an exception on the frame thread closes the
+  app. Any new caller of `present` checks `presentable` first; the probe checks the rule, not the 5K path.
 - A window whose `ViewRootImpl` took its surface (`NativeActivity`) is never drawn by `FrameworkWindows`.
   `FrameworkSurfaces.updateTaken` gives the taken holder a host surface in `performTraversals` order, on the window's
   thread. The managed `libandroid.so` forwards `AInputQueue_`/`AInputEvent_`/`AKeyEvent_`/`AMotionEvent_` to the real

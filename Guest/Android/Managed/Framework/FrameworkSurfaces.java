@@ -65,6 +65,7 @@ final class FrameworkSurfaces {
         boolean cpu;  // frames arrive through the ImageReader (a video), not a native window
         boolean gpu;  // producer's buffers are not CPU-lockable: nothing can be shown
         int frameFormat;  // the HAL format of the last frame shown, to log a change once
+        boolean oversizeLogged;  // the region has been too large to present since the last frame that was shown
         boolean closed;
         Entry(SurfaceView view, SurfaceHolder holder, Handler thread, Object owner, long window, ImageReader reader) {
             this.view = view; this.holder = holder; this.thread = thread; this.owner = owner; this.window = window;
@@ -435,6 +436,13 @@ final class FrameworkSurfaces {
         return ImageReader.newInstance(width, height, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_CPU_READ_OFTEN);
     }
 
+    // The widest or tallest visible region one present converts: a layer larger than this on its own edge (a full-screen video
+    // on a 5K screen) is not shown, and its frames are skipped without throwing.
+    static final int MAX_PRESENT_EDGE = 4096;
+    static boolean presentable(int regionWidth, int regionHeight) {
+        return regionWidth > 0 && regionHeight > 0 && regionWidth <= MAX_PRESENT_EDGE && regionHeight <= MAX_PRESENT_EDGE;
+    }
+
     // Presents the visible region [left,right) x [top,bottom) of the width x height layer from the image: the host converts
     // only that region, so a video far larger than the window costs what shows. An opaque Image has no planes; its
     // HardwareBuffer is locked for the call and read as RGBA or YUV 4:2:0. The lock does not wait for the producer, so its
@@ -442,7 +450,7 @@ final class FrameworkSurfaces {
     // even on failure. The crop an acquired Image reports is its whole buffer, which is what is presented.
     private int present(Entry entry, int x, int y, Image image, int width, int height, int left, int top, int right, int bottom) {
         int regionWidth = right - left, regionHeight = bottom - top;
-        if (width <= 0 || height <= 0 || regionWidth <= 0 || regionHeight <= 0 || regionWidth > 4096 || regionHeight > 4096)
+        if (width <= 0 || height <= 0 || !presentable(regionWidth, regionHeight))
             throw new IllegalArgumentException("Surface image dimensions");
         // Wait only on a valid fence: an empty one (a producer that had nothing to wait for) answers false to awaitForever()
         // in android-15.0.0_r1, whatever its documentation says (SyncFence.await is "mNativePtr != 0 && nWait(...)").
@@ -495,11 +503,21 @@ final class FrameworkSurfaces {
             entry.cpu = true;
             int w = entry.clipRight - entry.clipLeft, h = entry.clipBottom - entry.clipTop;
             if (w <= 0 || h <= 0) return;  // scrolled out: the layer shows nothing
+            if (!presentable(w, h)) {
+                // Too large to present: present would throw on this thread and the app would close. Skip the frame (the
+                // image closes on return) and keep the layer, so the video returns when the window is smaller.
+                if (!entry.oversizeLogged) {
+                    entry.oversizeLogged = true;
+                    System.out.println("APP_SURFACE_TOO_LARGE " + w + "x" + h);
+                }
+                return;
+            }
             long acquired = System.nanoTime();
             int result = present(entry, entry.x + entry.clipLeft, entry.y + entry.clipTop, image, entry.width,
                     entry.height, entry.clipLeft, entry.clipTop, entry.clipRight, entry.clipBottom);
             long presented = System.nanoTime();
             if (result != 0 && result != -11) throw new IllegalStateException("Surface presentation: " + result);
+            entry.oversizeLogged = false;
             note(acquired - start, presented - acquired, (long) w * h);
         } catch (UnsupportedOperationException error) {
             // A frame this path cannot show (a format that is neither RGBA nor YUV 4:2:0, HDR, or an unknown colour
