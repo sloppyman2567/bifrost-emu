@@ -16,6 +16,8 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- `fcvtzu` gave 0 instead of 4294967295 for a very large input when it wrote a 32-bit result into a vector register or had
+  fraction bits. It now gives 4294967295, as the interpreter and QEMU do.
 - Loops of plain integer work can now keep six values in processor registers instead of four. CoreMark runs a
   little under 2% fewer instructions and about 1% fewer cycles. No game has been timed.
 - Translated code can now use twelve processor registers instead of ten. In one run of Solar Smash this saved

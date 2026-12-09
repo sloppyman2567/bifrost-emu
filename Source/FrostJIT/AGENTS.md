@@ -322,7 +322,9 @@ A new history section can make an older "not measured" or "next section" line wr
   and the helper host test hash QC, over integer corner inputs as well.
 - Scalar `FCVT{N,P,M,Z,A}{S,U}` round XMM0 to an integral value and then share one
   saturating truncation per signedness. `jit_fcvt_unsigned` checks the unsigned forms
-  against integer arithmetic on the input bits.
+  against integer arithmetic on the input bits. `FP_F2I_FIXED` (fraction bits, or a SIMD-register result) narrows an unsigned
+  32-bit result with an unsigned compare: a scaled input in [2^63, 2^64) leaves bit 63 set and must saturate, never read as
+  negative. `jit_fcvt_fixed` checks those forms.
 - Translation cost counts: a pass that costs more translation time than the code it saves is not worth running on every block
   (`[JIT] compile:` in `-v`; the scalar SSA pass was dropped for that and later removed). Per-block state
   that only a debug mode reads is built only in that mode: `record_verification_stores` runs under `BIFROST_JIT_VERIFY` alone, so

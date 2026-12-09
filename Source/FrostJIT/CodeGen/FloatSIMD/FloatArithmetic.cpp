@@ -644,10 +644,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 emit_mov_imm64(RCX, 0x8000000000000000ULL);
                 emit_byte(0x48); emit_byte(0x01); emit_byte(0xC8);  // add rax, rcx
                 size_t jmp_large = emit_jmp_rel32_placeholder();
-                // v >= 2^64 → UINT_MAX (full width for 64-bit dest; the
-                // 32-bit clamp below narrows it to 0xFFFFFFFF, and it must
-                // NOT be 0xFFFFFFFFFFFFFFFF because that would read as a
-                // negative sign-extended value and clamp to 0 instead).
+                // v >= 2^64 → UINT_MAX of the destination width.
                 size_t hi_path = code_buf_used_;
                 patch_jcc_rel32(jae_hi, static_cast<int32_t>(hi_path - (jae_hi + 6)));
                 if (is_64bit_dest)
@@ -699,47 +696,16 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 // returns INT32_MIN (0x80000000) on out-of-range for 32-bit
                 // form, but we used 64-bit form. Manual clamp needed.
                 if (is_unsigned) {
-                    // Clamp negative → 0, > UINT32_MAX → UINT32_MAX.
-                    // Code layout (after the test rax,rax):
-                    //   JS negative_path           ; if rax < 0, jump to negative path
-                    //   ; non-negative path:
-                    //   cmp rax, 0xFFFFFFFF
-                    //   JBE ok_path                ; if rax <= UINT32_MAX, ok
-                    //   mov eax, 0xFFFFFFFF        ; clamp to UINT32_MAX
-                    //   jmp done                   ; skip negative path
-                    // ok_path:
-                    //   jmp done                   ; (fall-through to done, skip negative)
-                    // negative_path:
-                    //   mov eax, 0                 ; clamp negative to 0
-                    // done:
-                    //
-                    // The `done` target is bound AFTER the negative path's
-                    // `mov eax, 0`: a jump that landed on it would overwrite
-                    // every non-negative result with 0.
-                    emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);  // test rax, rax
-                    size_t js_patch = emit_jcc_rel32_placeholder(0x8);  // JS (negative)
-                    // Non-negative: cmp rax, 0xFFFFFFFF; jbe ok; else clamp.
+                    // Clamp to UINT32_MAX. Negatives and NaN are already 0 here
+                    // (the unsigned conversion above gives 0 for them), so a
+                    // value with bit 63 set is a large positive one (scaled
+                    // input in [2^63, 2^64)) and must saturate: compare as
+                    // unsigned, never test the sign.
                     emit_mov_imm32_zext(RCX, 0xFFFFFFFFu);
                     emit_byte(0x48); emit_byte(0x39); emit_byte(0xC8);  // cmp rax, rcx
                     size_t jbe_patch = emit_jcc_rel32_placeholder(0x6);  // JBE
-                    // Clamp to UINT32_MAX.
                     emit_mov_imm32_zext(RAX, 0xFFFFFFFFu);
-                    // Skip the negative path (jump to done, which is AFTER
-                    // the negative path's `mov eax, 0`).
-                    size_t jmp_past_neg = emit_jmp_rel32_placeholder();
-                    // ok_path: rax is already correct (from cvttsd2si).
-                    // Also skip the negative path.
-                    size_t ok_path = code_buf_used_;
-                    patch_jcc_rel32(jbe_patch, static_cast<int32_t>(ok_path - (jbe_patch + 6)));
-                    size_t jmp_ok_done = emit_jmp_rel32_placeholder();
-                    // negative_path (target of JS): rax = 0.
-                    size_t negative_path = code_buf_used_;
-                    patch_jcc_rel32(js_patch, static_cast<int32_t>(negative_path - (js_patch + 6)));
-                    emit_mov_imm32_zext(RAX, 0);
-                    // done: both jmp_past_neg and jmp_ok_done land here.
-                    size_t done_target = code_buf_used_;
-                    patch_jmp_rel32(jmp_past_neg, static_cast<int32_t>(done_target - (jmp_past_neg + 5)));
-                    patch_jmp_rel32(jmp_ok_done, static_cast<int32_t>(done_target - (jmp_ok_done + 5)));
+                    patch_jcc_rel32(jbe_patch, static_cast<int32_t>(code_buf_used_ - (jbe_patch + 6)));
                 } else {
                     // Signed 32-bit: clamp to [INT32_MIN, INT32_MAX].
                     // NOTE: INT32_MIN must be sign-extended to 64-bit for the
