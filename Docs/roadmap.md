@@ -164,7 +164,7 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 
 ## Games that don't work
 
-23 games have been tried and 20 are playable; see [What has been run](COMPATIBILITY.md).
+24 games have been tried and 19 are playable (15 of 19 on Android, 4 of 5 on Linux); see [What has been run](COMPATIBILITY.md).
 
 - **Roblox** logs in and joins a game, then the server disconnects it after about three minutes with error 304 ("missing or corrupted files"). The cause isn't known. It
   probably isn't Google attestation: Roblox doesn't use it by default, and the games tried in Sober work fine. Sober runs the Android build of Roblox too, without
