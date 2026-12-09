@@ -5,7 +5,8 @@ The plain steps. The [README](../README.md) is the short version and the
 [support matrix](SUPPORT.md).
 
 You need an x86_64 Linux PC with SSE4.1 and FMA3 (the JIT will not start without them; `--no-jit` runs on any x86-64 CPU),
-about 1.3 GB to download and about 1.3 GB of disk for the Android part.
+about 1.3 GB to download and about 1.3 GB of disk for the Android part. To check the CPU, run
+`grep -ow -E 'sse4_1|fma' /proc/cpuinfo | sort -u`: it should print `fma` and `sse4_1`.
 
 ## Install
 

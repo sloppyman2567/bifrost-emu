@@ -254,16 +254,18 @@ def main():
     panel = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
              'stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/>'
              '<path d="M9.5 4v16"/></svg>')
-    pages = (("", "Home"), ("install/", "Install"), ("games/", "Games"), ("screenshots/", "Screenshots"), ("jit/", "JIT"))
+    pages = (("", "Home"), ("install/", "Install"), ("games/", "Games"), ("screenshots/", "Screenshots"))
+    technical = (("jit/", "How it works"),)  # in the sidebar beside the project links, not among the pages a player looks for
 
     def render(name, title, path, description, structured, **values):
-        nav = "".join(f'<a href="{url}{target}"{" aria-current=\"page\"" if target == path else ""}>{label}</a>'
-                      for target, label in pages)
+        def links(entries):
+            return "".join(f'<a href="{url}{target}"{" aria-current=\"page\"" if target == path else ""}>{label}</a>'
+                           for target, label in entries)
         main = string.Template(Path(__file__).with_name(name).read_text()).substitute(url=url, repo=REPO, **values)
         page = string.Template(Path(__file__).with_name("layout.html").read_text()).substitute(
             title=html.escape(title), description=html.escape(description), canonical=url + path, url=url, repo=REPO,
-            og_image=url + "social-preview.png", icon=icon, nav=nav, panel=panel, json_ld=json.dumps(structured, separators=(",", ":")).replace("</", "<\\/"),
-            version=html.escape(version), main=main)
+            og_image=url + "social-preview.png", icon=icon, nav=links(pages), more=links(technical), panel=panel,
+            json_ld=json.dumps(structured, separators=(",", ":")).replace("</", "<\\/"), version=html.escape(version), main=main)
         target = args.output / path / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(page)
@@ -312,7 +314,7 @@ def main():
         today = datetime.date.today().isoformat()
     (args.output / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "".join(f"  <url><loc>{url}{path}</loc><lastmod>{today}</lastmod></url>\n" for path, _ in pages)
+        + "".join(f"  <url><loc>{url}{path}</loc><lastmod>{today}</lastmod></url>\n" for path, _ in pages + technical)
         + "</urlset>\n")
     print(f"Wrote {args.output.relative_to(ROOT) if args.output.is_relative_to(ROOT) else args.output} for {url}")
 

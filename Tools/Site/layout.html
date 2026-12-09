@@ -160,6 +160,8 @@ pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px
   font: 14px/1.55 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; margin: 0 0 16px; }
 code { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; font-size: 0.92em; }
 .small { font-size: 14px; color: var(--muted); }
+.needs { margin: 0 0 16px; padding-left: 20px; color: var(--muted); max-width: 700px; }
+.needs li { margin: 6px 0; }
 .flow { list-style: none; counter-reset: step; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px;
   margin: 0 0 18px; padding: 0; }
 .flow li { counter-increment: step; position: relative; background: var(--surface); border: 1px solid var(--line);
@@ -230,6 +232,7 @@ footer a { color: var(--muted); }
   <div class="side-links" id="side-links">
   <nav aria-label="Site">$nav</nav>
   <nav class="ext" aria-label="Project">
+    $more
     <a href="$repo">Source</a>
     <a href="$repo/blob/main/Docs/CHANGELOG.md">Changelog</a>
     <a href="$repo/blob/main/Docs/roadmap.md">Roadmap</a>

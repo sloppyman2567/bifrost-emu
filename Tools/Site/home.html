@@ -1,10 +1,9 @@
 <div class="hero">
   <span class="badge">Release candidate</span>
-  <h1>Run ARM64 Android games and Linux apps on your x86_64 Linux PC</h1>
-  <p>bifrost-emu lets your Linux PC run games and apps made for ARM64 phones and boards: Android games straight from
-  their APK, and ARM64 Linux programs. They run on your own graphics card, sound and controllers, with no phone and no
-  virtual machine. It's free and open source. Most games tried so far play well, but it isn't production grade yet: some
-  crash, run slowly or don't start.</p>
+  <h1>Play Android games on your Linux PC</h1>
+  <p>bifrost-emu runs Android games straight from their APK, with no phone and no virtual machine. They use your own
+  graphics card, sound and controllers. It also runs programs built for ARM64 Linux. It's free and open source. Most games
+  tried so far play well, but it isn't production grade yet: some crash, run slowly or don't start.</p>
   <div class="actions">
     <a class="button primary" href="${url}install/">Get started</a>
     <a class="button" href="$repo">View on GitHub</a>
@@ -18,20 +17,23 @@ $gameplay
 </div>
 
 <section id="features" aria-labelledby="features-title">
-  <h2 id="features-title">Run Android games and ARM64 apps on Linux</h2>
-  <p class="lead">Games built for ARM64 run on an ordinary x86_64 Linux PC, as if they were made for it.</p>
+  <h2 id="features-title">Play Android games on Linux</h2>
+  <p class="lead">Games made for phones run on an ordinary Linux PC, as if they were made for it.</p>
   <div class="features">
-    <div><h3>Android games from an APK</h3><p>Run <code>bifrost-emu game.apk</code> and it installs and starts the game,
+    <div><h3>Start a game from its APK</h3><p>Run <code>bifrost-emu game.apk</code> and it installs and starts the game,
     on a real Android 15 system that runs on your desktop.</p></div>
-    <div><h3>ARM64 Linux programs too</h3><p>Games and tools built for ARM64 Linux, the kind made for phones and
-    single-board computers, start like any other program.</p></div>
+    <div><h3>A library of your games</h3><p><code>asgard launcher</code> opens a library of what you installed. The game
+    you pick fills the screen with its Play and Settings buttons, and your other games sit in a row below it. A small icon
+    on a game shows its status in the compatibility list, when it has one. A grid of cards is one menu choice away.</p></div>
+    <div><h3>Controllers, keyboard and mouse</h3><p>Gamepads work as an Xbox-style controller, and you can pick and start
+    a game in the library with one. For apps that only take touch, a gamepad can act as a cursor: the left stick moves
+    it and A taps. The mouse stands in for touch.</p></div>
     <div><h3>Your graphics card</h3><p>OpenGL and Vulkan go straight to your own GPU, and Android windows draw at your
     monitor's full resolution.</p></div>
-    <div><h3>Controllers, keyboard and mouse</h3><p>Gamepads work as an Xbox-style controller, and for apps that only take
-    touch a gamepad can act as a cursor too: the left stick moves it and A taps. The mouse stands in for touch.</p></div>
-    <div><h3>Fast where it works</h3><p>ARM code is translated into native PC code while the game runs. Some games
-    reach about 60 FPS; others are still slow.</p></div>
-    <div><h3>Free</h3><p>Open source and in the public domain (Unlicense).</p></div>
+    <div><h3>Smooth where it works</h3><p>Some games reach about 60 FPS; others are still slow. The speed comes from
+    translating the game's code into your PC's own code while it runs.</p></div>
+    <div><h3>ARM64 Linux programs too</h3><p>Games and tools built for ARM64 Linux, the kind made for phones and
+    single-board computers, start like any other program.</p></div>
   </div>
   <p class="small" style="margin-top: 24px">How it works, for the technically curious: <a href="${url}jit/">the JIT and its
   speed</a>, the <a href="$repo#architecture">architecture overview</a> and the
@@ -51,20 +53,21 @@ $playable_names
 <section id="faq" aria-labelledby="faq-title">
   <h2 id="faq-title">Common questions</h2>
   <div class="features">
-    <div><h3>What is bifrost-emu?</h3><p>A free, open-source user-mode emulator for ARM64 (AArch64) Linux. A JIT compiler
-    translates ARM64 code to x86_64 as it runs, so Linux programs and Android apps made for ARM run on an x86_64 Linux
-    PC.</p></div>
     <div><h3>Can I run Android games on Linux without a phone?</h3><p>Yes: <code>bifrost-emu game.apk</code> installs and starts
     the game on a real Android 15 system (Asgard) that runs on your desktop. No phone, no virtual machine and no Android
     image to flash. <a href="${url}install/">Install steps</a>.</p></div>
+    <div><h3>Which games work?</h3><p>$playable of $games recorded Android games are playable, as reported by the maintainer; see the
+    <a href="${url}games/">compatibility list</a> for each game's status and what is not confirmed.</p></div>
+    <div><h3>What does it run on?</h3><p>A 64-bit Intel or AMD PC (x86_64) running Linux, with a CPU that has SSE4.1 and FMA3.
+    The <a href="${url}install/#requirements">install page</a> shows how to check. ARM hosts, Windows and macOS are not supported.
+    It is experimental: games can crash, run slowly or not start.</p></div>
     <div><h3>How is it different from Waydroid?</h3><p>Waydroid <a href="https://docs.waydro.id/">runs a full Android system in a
     Linux container</a> and needs binder support in the host kernel. bifrost-emu emulates ARM64 itself and provides its own
     virtual <code>/dev/binder</code>, so it needs no container and no Android kernel modules.</p></div>
+    <div><h3>What is bifrost-emu?</h3><p>A free, open-source user-mode emulator for ARM64 (AArch64) Linux. A JIT compiler
+    translates ARM64 code to x86_64 as it runs, so Linux programs and Android apps made for ARM run on an x86_64 Linux
+    PC.</p></div>
     <div><h3>Is it like qemu-user?</h3><p>For Linux programs, yes: it plays the part of <code>qemu-aarch64</code>
     user-mode emulation, without needing QEMU, and adds the Android runtime and GPU, audio and input forwarding.</p></div>
-    <div><h3>Which games work?</h3><p>$playable of $games recorded Android games are playable, as reported by the maintainer; see the
-    <a href="${url}games/">compatibility list</a> for each game's status and what is not confirmed.</p></div>
-    <div><h3>What does it run on?</h3><p>x86_64 Linux with SSE4.1 and FMA3. ARM hosts, Windows and macOS are not supported.
-    It is experimental: games can crash, run slowly or not start.</p></div>
   </div>
 </section>
