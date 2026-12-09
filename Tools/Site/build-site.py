@@ -173,7 +173,8 @@ def performance():
 
 def screenshots(output, url):
     """The screenshots of Docs/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
-    one (a gameplay loop) is copied as it is. Also the home page's figure for the first gameplay loop ("" without one)."""
+    one (a gameplay loop) is copied as it is. Each still tile links to its image, since the tile crops it. Also the home page's
+    figure for the first gameplay loop ("" without one)."""
     try:
         from PIL import Image
     except ImportError:
@@ -200,9 +201,11 @@ def screenshots(output, url):
         if animated and not hero:  # shown at the top of the home page, so not lazy
             hero = (f'  <figure class="wide hero-shot"><img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
                     f'bifrost-emu" width="{width}" height="{height}" decoding="async"></figure>')
-        shots.append(f'    {figure}<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
-                     f'height="{height}" loading="lazy" decoding="async"><figcaption>{html.escape(caption)}'
-                     f"</figcaption></figure>")
+        picture = (f'<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
+                   f'height="{height}" loading="lazy" decoding="async">')
+        if not animated:  # a tile is cropped to 16:9, so it links to the whole picture
+            picture = f'<a href="{url}images/{stem}.webp">{picture}</a>'
+        shots.append(f"    {figure}{picture}<figcaption>{html.escape(caption)}</figcaption></figure>")
     if not shots:
         raise SystemExit("Docs/SCREENSHOTS.md has no screenshots")
     return "\n".join(shots), hero
