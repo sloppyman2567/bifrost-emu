@@ -1076,7 +1076,8 @@ emulated CPU instead of the host: video stays available, and is slower.
   neither RGBA nor YUV 4:2:0, or HDR, is logged once as `APP_SURFACE_UNREADABLE` and that surface stops consuming rather
   than taking the app down; each change of the frames' HAL format is logged as `APP_SURFACE_FRAME_FORMAT`. A visible region
   wider or taller than 4096 pixels (a full-screen video on a 5K screen) is not presented: its frames are skipped and
-  `APP_SURFACE_TOO_LARGE` is logged once, and the video returns when the region is smaller. Packing an
+  `APP_SURFACE_TOO_LARGE` is logged once, and the video returns when the region is smaller. A position or visibility change
+  the host answers with `-EAGAIN` (both of the layer's buffers are held by the compositor) is retried, not thrown. Packing an
   `int[]` in the guest cost about 150 ms for 1600×900 per frame, while the host path measures 1.5–3.2 ms and leaves the
   frame rate guest-render-bound. Checked with `FrameworkSurfaceBuffersProbe` (known YUV and RGBA frames read back pixel
   for pixel, the producer switching on one reader, `lockCanvas`, an RGB_565 refusal) and `ManagedSurfaceFormats` (a real VP9

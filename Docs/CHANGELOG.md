@@ -18,6 +18,8 @@ have.
 
 - A video bigger than 4096 pixels wide or tall, as full screen on a 5K display, no longer closes the app. It isn't shown
   at that size yet, and it comes back when the window gets smaller.
+- Moving or hiding a video layer at a moment when the compositor is busy no longer closes the app. The change is tried
+  again a moment later.
 - `fcvtzu` gave 0 instead of 4294967295 for a very large input when it wrote a 32-bit result into a vector register or had
   fraction bits. It now gives 4294967295, as the interpreter and QEMU do.
 - A bit-field extract (`ubfx`) on a CPU with BMI2 is one instruction shorter when its source is still needed. CoreMark

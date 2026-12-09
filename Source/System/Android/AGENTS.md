@@ -272,6 +272,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   A visible region over `FrameworkSurfaces.MAX_PRESENT_EDGE` (4096 on an edge) is never presented: `consume` skips the frame
   and logs `APP_SURFACE_TOO_LARGE` once, because `present` throws for it and an exception on the frame thread closes the
   app. Any new caller of `present` checks `presentable` first; the probe checks the rule, not the 5K path.
+  Placing a layer goes through `placeLayer`: `-EAGAIN` (both of its buffers held by the compositor) is never thrown. It marks the
+  entry `unplaced`, which `update` and `updateTaken` honour before they skip an unchanged layer, and posts up to 8 retries to the
+  window's thread; any other failure throws. No test induces `-EAGAIN`.
 - A window whose `ViewRootImpl` took its surface (`NativeActivity`) is never drawn by `FrameworkWindows`.
   `FrameworkSurfaces.updateTaken` gives the taken holder a host surface in `performTraversals` order, on the window's
   thread. The managed `libandroid.so` forwards `AInputQueue_`/`AInputEvent_`/`AKeyEvent_`/`AMotionEvent_` to the real
