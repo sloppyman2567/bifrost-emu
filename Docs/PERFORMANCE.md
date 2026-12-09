@@ -4,22 +4,25 @@ How fast the JIT is on one PC. These numbers are for comparing builds on the sam
 
 ## CoreMark, one thread
 
-CoreMark (December 3, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
-seconds, pinned to one core. The rc.3, native and QEMU rows were measured on December 3; the rc.2 and rc.1 rows were measured on November 29, taking turns,
+CoreMark (December 9, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
+seconds, pinned to one core. The development build was measured by itself on December 9. It is rc.3 plus 60 commits, among them twelve host registers
+and six-register loop pins. The rc.3, native and QEMU rows were measured on December 3; the rc.2 and rc.1 rows were measured on November 29, taking turns,
 while the desktop was in use, and the beta.3 row is from November 25. How it was measured: [rc.3](archive/JIT-history.md#rc3-measurements-2026-12-03),
 [rc.2](archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
 
 | Build | Median iterations/s |
 |---|---|
 | Native x86_64 (gcc 16.2.1, `-O2`) | 38,688 |
+| bifrost-emu after 2.0.0-rc.3 (JIT, development build) | 23,157 |
 | bifrost-emu 2.0.0-rc.3 (JIT) | 23,003 |
 | bifrost-emu 2.0.0-rc.2 (JIT) | 21,768 |
 | bifrost-emu 2.0.0-rc.1 (JIT) | 19,821 |
 | bifrost-emu 2.0.0-beta.3 (JIT, headless build) | 14,898 |
 | QEMU 11.1.3 user mode (TCG) | 8,028 |
 
-That's 59.5% of native speed, 2.9 times QEMU, and 5.7% faster than rc.2, which was 9.8% faster than rc.1. Runs differ by a few percent, and older versions of this page used a
-different build of CoreMark, so only compare numbers from the same table.
+That's 59.9% of native speed and 2.9 times QEMU. It is 0.7% faster than rc.3, which was 5.7% faster than rc.2, which was 9.8% faster than rc.1. Runs differ by a few
+percent, and the development build and rc.3 weren't measured taking turns, so the 0.7% shows no change. Older versions of this page used a different build of CoreMark,
+so only compare numbers from the same table.
 
 ## CoreMark, several threads
 
