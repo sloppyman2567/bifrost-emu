@@ -237,8 +237,9 @@ runtime, about 7 s) builds `Tests/Unit/android_bionic_memory.c` against the actu
 
 `Tests/Unit/jit_emitter_slow_paths.cpp` (`run_tests.sh` entry `jit_emitter_slow_paths`, a few seconds) emits the JIT's
 helper-call sequences into a code buffer, runs them and checks them against the plain x86 result: `emit_call_aligned` keeps
-the flags and the stack alignment for 0 to 3 pushes, the store slow path passes the value for any source register, and the
-load slow path matches the fast path for 1, 2, 4 and 8 bytes with and without sign extension. Guest code does not reach
+the flags and the stack alignment for 0 to 3 pushes, the store slow path passes the value for any source register, the
+load slow path matches the fast path for 1, 2, 4 and 8 bytes with and without sign extension, and both pass the address
+from any register, RDI and RSI included. Guest code does not reach
 these paths today, so no guest fixture covers them. It does not check the other emitters.
 
 ### Persistent JIT cache (2026-10-26)

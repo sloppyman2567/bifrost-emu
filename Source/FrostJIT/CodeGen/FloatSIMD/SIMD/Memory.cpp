@@ -57,9 +57,7 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
         // jbe + add window.
         case IROp::SIMD_LD16: {
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             const Ld16Params lp = inst.ld16_params();
             uint32_t nregs = lp.count ? lp.count : 1;
@@ -154,9 +152,7 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
         }
         case IROp::SIMD_ST16: {
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             const St16Params sp = inst.st16_params();
             uint32_t nregs = sp.count ? sp.count : 1;

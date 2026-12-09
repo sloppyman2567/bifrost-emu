@@ -126,7 +126,7 @@ bool FrostJIT::compile_simd_structure_(const IRInst& inst) {
     constexpr int SRC[4] = {0, 1, 2, 12};
 
     clobber_flags();
-    constexpr uint16_t SCRATCH = (1u << RAX) | (1u << RCX) | (1u << RDX) | (1u << R8) | (1u << R9) | (1u << R11);
+    constexpr uint16_t SCRATCH = ALLOC_CALLER_SAVED_MASK;
     flush_invalidate_host_regs(SCRATCH);
     load_vreg_to_reg(RAX, inst.src1);
     emit_untag_data_address(RAX);

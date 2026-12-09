@@ -1068,8 +1068,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // last use, instead of keeping them cached until eviction. Without
     // this, the register allocator treats all vregs as live until the end
     // of the block, causing unnecessary spills when register pressure is
-    // high (e.g., 5+ live vregs but 10 host regs, with 4+ dead vregs
-    // occupying the other regs).
+    // high (e.g., a few live vregs while dead ones occupy the rest of the
+    // host regs).
     //
     // Only scratch vregs (33+) are tracked for killing. ARM reg vregs
     // (0-31) represent architectural state that must be flushed to

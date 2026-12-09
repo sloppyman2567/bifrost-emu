@@ -110,7 +110,7 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
          inst.op == IROp::LDXR_FAST || inst.op == IROp::STXR_FAST || inst.op == IROp::STLR_FAST);
     clobber_flags();
     const uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX) |
-        (recoverable ? ((1u << R8) | (1u << R9) | (1u << R11)) : 0);
+        (recoverable ? ALLOC_CALLER_SAVED_MASK : 0);
     flush_invalidate_host_regs(scratch);
     load_vreg_to_reg(RAX, address);
     // The software-only path preserves the scratch registers for its emitter.

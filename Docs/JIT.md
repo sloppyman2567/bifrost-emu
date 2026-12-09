@@ -47,8 +47,8 @@ published code never changes, and anything that has to change is kept in data th
 
 ### Host registers
 
-RBX points to the CPU state, R10 to the start of guest memory, and RBP to the frame. R10 is loaded once when a chain of blocks is entered. Ten registers can be
-allocated: RAX, RCX, RDX, R8, R9, R11 and R12 to R15. XMM3 to XMM15 hold guest vectors, and XMM0 to XMM2 are scratch.
+RBX points to the CPU state, R10 to the start of guest memory, and RBP to the frame. R10 is loaded once when a chain of blocks is entered. Twelve registers can be
+allocated: RAX, RCX, RDX, R8, R9, R11, R12 to R15, RSI and RDI. RSI and RDI are taken last. XMM3 to XMM15 hold guest vectors, and XMM0 to XMM2 are scratch.
 
 ## Adding or changing an instruction
 

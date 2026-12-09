@@ -39,9 +39,7 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
     const int w = inst.llsc_width();
     if (w != 1 && w != 2 && w != 4 && w != 8) return false;
     const bool exclusive = inst.llsc_exclusive();
-    constexpr uint16_t MEM_CLOBBER =
-        (1u << RAX) | (1u << RCX) | (1u << RDX) |
-        (1u << R8)  | (1u << R9)  | (1u << R11);
+    constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
     const size_t generic_stub = memory_fault_stub_;
     clobber_flags();
     flush_invalidate_host_regs(MEM_CLOBBER);

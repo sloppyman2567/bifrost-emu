@@ -23,7 +23,8 @@
 //         caller-saved, so every C call that returns into generated code
 //         pushes and pops it.
 //   RBP = the block's frame (stack slots of spilled vregs).
-//   RAX, RCX, RDX, R8, R9, R11 and R12-R15 are allocatable (ALLOC_REGS);
+//   RAX, RCX, RDX, R8, R9, R11, R12-R15, RSI and RDI are allocatable (ALLOC_REGS; RSI and RDI
+//   carry the arguments only until the prologue has stored them);
 //   a self-loop pins up to four guest registers in R12-R15 (PIN_REGS).
 //   The Emulator* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
@@ -1729,18 +1730,17 @@ private:
     // spilled if dirty.
     //
     // Scratch x86 regs available for allocation:
-    //   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11
-    //   Callee-saved (preserved by C calls): R12, R13, R15
+    //   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11, RSI, RDI
+    //   Callee-saved (preserved by C calls): R12, R13, R14, R15
     // Persistent: RBX=CPU, R10=window, RBP=frame. R14 is allocatable
     // (emu lives in CPU::jit_emu, see emit_load_emu).
     //
-    // The pool includes R12/R13/R15 (callee-saved). This gives 9
-    // registers instead of 6, and vregs cached in callee-saved regs
+    // The pool includes callee-saved registers: vregs cached in them
     // survive CALL_INTERP without spilling — the C calling convention
     // preserves them across calls. This dramatically reduces eviction
     // traffic in SIMD-heavy blocks that fall back to the interpreter
     // frequently.
-    static constexpr int NUM_ALLOC_REGS = 10;
+    static constexpr int NUM_ALLOC_REGS = 12;
     // Translation complexity budgets.
     // These bound scratch/frame growth, not the precise peak live set.
     // Retain the original 32-instruction allowance for dense instructions.
@@ -1756,13 +1756,16 @@ private:
     // register-pressure evictions, so its hot blocks never exceed 9 live
     // vregs); kept as a strict allocator capacity increase for
     // pressure-heavy blocks that DO exceed 9 live vregs.
-    static constexpr int ALLOC_REGS[10] = {RAX, RCX, RDX, R8, R9, R11, R12, R13, R15, R14};
+    // RSI and RDI come last, so the allocator reaches them only when the ten before them are taken. Like R8, R9 and R11 they
+    // are caller-saved: a memory access or a helper call flushes ALLOC_CALLER_SAVED_MASK before it loads them as arguments.
+    // Their byte forms (SIL, DIL) need a REX prefix.
+    static constexpr int ALLOC_REGS[12] = {RAX, RCX, RDX, R8, R9, R11, R12, R13, R15, R14, RSI, RDI};
     // Phase 2 (self-loop pinning): loop-carried, loop-invariant and (for
     // their stores) written-first arch GPR vregs are
     // PINNED to fixed callee-saved host regs for the whole loop. The pin pool
     // is a subset of ALLOC_REGS (R12/R13/R14/R15): callee-saved (survives
     // memory-op C calls), OUTSIDE the flag-prep clobber set (RAX/RCX/RDX/R8)
-    // and the MEM_CLOBBER set (RAX/RCX/RDX/R8/R9/R11), and never written
+    // and the MEM_CLOBBER set (ALLOC_CALLER_SAVED_MASK), and never written
     // directly by any codegen path (only ever touched via the alloc pool —
     // so excluding them from the pool guarantees they hold only pinned
     // values). The prologue preloads each pinned vreg from cpu.regs[] before
@@ -1906,13 +1909,17 @@ private:
     // R12/R13/R14/R15 are callee-saved → preserved across calls.
     static constexpr bool is_caller_saved(int r) {
         return r == RAX || r == RCX || r == RDX ||
+               r == RSI || r == RDI ||
                r == R8  || r == R9  || r == R11 ||
                r == R10;  // WIN_REG is caller-saved too
     }
+    // The allocatable registers a C call clobbers: what every memory access with a slow path, atomic, SIMD helper and
+    // interpreter step flushes and invalidates before it sets up its arguments.
+    static constexpr uint16_t ALLOC_CALLER_SAVED_MASK =
+        (1u << RAX) | (1u << RCX) | (1u << RDX) | (1u << RSI) | (1u << RDI) |
+        (1u << R8)  | (1u << R9)  | (1u << R11);
     // Bitmask of all caller-saved host regs (used as a fast `mask` arg).
-    static constexpr uint16_t CALLER_SAVED_MASK =
-        (1u << RAX) | (1u << RCX) | (1u << RDX) |
-        (1u << R8)  | (1u << R9)  | (1u << R11) | (1u << R10);
+    static constexpr uint16_t CALLER_SAVED_MASK = ALLOC_CALLER_SAVED_MASK | (1u << R10);
     // vreg → x86 reg (or -1 if spilled to stack).
     int vreg_home_[4096];
     // x86 reg → vreg currently in it (or -1).

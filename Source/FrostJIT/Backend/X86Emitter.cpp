@@ -820,12 +820,12 @@ extern "C" {
 //   reg_vreg_[r]  = vreg currently in x86 reg r, or -1.
 //   vreg_dirty_[v] = true if the cached value differs from cpu.regs[]/stack.
 //
-// Available x86 regs (10 total):
-//   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11
+// Available x86 regs (12 total):
+//   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11, RSI, RDI
 //   Callee-saved (preserved by C calls): R12, R13, R14, R15
-// Reserved: RBX=CPU, R10=window, RBP=frame, RSP=stack. Emu lives in the
-// frame slot, not R14.
-// constexpr int FrostJIT::ALLOC_REGS[] = {RAX,RCX,RDX,R8,R9,R11,R12,R13,R15,R14};
+// Reserved: RBX=CPU, R10=window, RBP=frame, RSP=stack. Emu lives in
+// CPU::jit_emu, not R14.
+// constexpr int FrostJIT::ALLOC_REGS[] = {RAX,RCX,RDX,R8,R9,R11,R12,R13,R15,R14,RSI,RDI};
 // (defined in FrostJIT.hpp; vregs cached in R12-R15 survive CALL_INTERP)
 // ── emit_load_mem / emit_store_mem ─────────────────────────────────────
 // Memory access through the guest reservation (R10 = its base) when the
@@ -914,9 +914,10 @@ void FrostJIT::emit_load_mem(int dst, int addr_reg, int32_t off, int w,
         //
         // Args: RDI = emu, RSI = cpu, RDX = addr, RCX = width
         emit_push(WIN_REG);                  // 1 push — ODD, helper will sub rsp,8
+        // The address first: idx may be RSI or RDI, which the two moves below overwrite.
+        if (idx != RDX) emit_mov_reg(RDX, idx); // rdx = addr (+off already in idx)
         emit_load_emu(RDI); // rdi = emu
         emit_mov_reg(RSI, CPU_REG);          // rsi = cpu (for SIGSEGV delivery)
-        if (idx != RDX) emit_mov_reg(RDX, idx); // rdx = addr (+off already in idx)
         emit_mov_imm32(RCX, w);              // rcx = width
         emit_call_aligned(&jit_load_mem_slow, /*num_pushed=*/1);
         emit_pop(WIN_REG);                   // restore R10
@@ -1005,9 +1006,10 @@ void FrostJIT::emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, boo
         // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=val, R8=width
         emit_push(src_reg);            // save val — 1 push
         emit_push(WIN_REG);            // save R10      — 2 pushes (EVEN)
+        // The address first: idx may be RSI or RDI, which the two moves below overwrite.
+        if (idx != RDX) emit_mov_reg(RDX, idx); // rdx = addr (sum in idx)
         emit_load_emu(RDI); // rdi = emu
         emit_mov_reg(RSI, CPU_REG);    // rsi = cpu (for SIGSEGV delivery)
-        if (idx != RDX) emit_mov_reg(RDX, idx); // rdx = addr (sum in idx)
         // rcx = val, from the stack copy pushed above (below R10): src_reg may be
         // RDX or RCX, which the moves into RDX and RCX would overwrite or swap.
         emit_load(RCX, RSP, 8);

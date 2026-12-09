@@ -2,6 +2,63 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Twelve allocatable registers: RSI and RDI (2026-12-08)
+
+`ALLOC_REGS` grew from ten registers to twelve. RSI and RDI come last, so the allocator reaches them only when the other
+ten are taken. They are caller-saved: the sites that listed RAX, RCX, RDX, R8, R9 and R11 by hand now use
+`ALLOC_CALLER_SAVED_MASK`, and the slow paths of `emit_load_mem`/`emit_store_mem` move the address to RDX before they
+load RDI and RSI. They are not loop pins and not register-passing hosts.
+
+Checked twice, with RSI and RDI first in the order (so almost every block uses them) and with the final order: `make
+verify`; 140 unit tests matching the JIT, SIMD, FP, atomics, thread and exec names; 19 integration and dynamic tests
+without windows; 65 toybox and real-world tests; `sequence_fuzz.py` seeds 1, 7 and 11 (4,800 sequences each); the window-free
+ART bootstrap 15 times; CoreMark under `BIFROST_JIT_VERIFY`. All passed apart from two things HEAD does too: the `fcvtzu`
+case in the roadmap (seed 1), and one logged `PC DIVERGENCE` in CoreMark's block at `0x407eac`, not traced.
+`jit_emitter_slow_paths` now uses RSI and RDI as address, source and destination and checks the address the load helper
+gets; with the ordering undone it fails 448 cases, all with the address in RSI or RDI. The test guide says guest code does
+not reach these slow paths today (not rechecked), so the ordering protects a path nothing currently takes.
+
+Speed, against a clean build of `75079b3c`, Ryzen 7 5800X3D, `performance` governor, alternating pairs, user-mode counters:
+
+- Instructions: CoreMark +0.02%, six `bench_*` programs -0.05% to +0.04%, ART bootstrap inside run-to-run noise.
+- CoreMark cycles, 23 pairs: median +0.21% (95% bootstrap -0.49% to +0.44%). No difference.
+- ART bootstrap cycles, 55 pairs: median +0.20% (-0.03% to +0.79%), mean +0.56%. No gain; a cost of about half a percent
+  is neither shown nor ruled out.
+
+Evictions made because every register was taken, counted as they ran (a throwaway counter in temporary copies):
+
+| Workload | Reloaded later, 10 registers | 12 registers |
+|---|---|---|
+| CoreMark (20,000 iterations) | 8 | 0 |
+| `bench_*` | 0 to 56 | 0 to 27 |
+| ART bootstrap | 879,304 | 257,578 |
+
+So twelve registers remove most of the shortage in ART's code, but there was little of it: the saving is about 1.2 million
+loads and stores in a run of 6.7 billion instructions. CoreMark fills the pool often (5.7 million times) with values that are never
+read again.
+
+A game is different. The maintainer played Solar Smash once on each counting build the same day (one counter file shared by
+every process of the session, `perf stat` instructions over the whole session). A counted event is six host instructions, which
+are taken out of the shares below; the counters were 14.9% of all instructions with ten registers and 1.8% with twelve.
+
+| Solar Smash | 10 registers, 86 s | 12 registers, 76 s |
+|---|---|---|
+| Pool full | 7.12 billion | 1.23 billion |
+| Pushed out and reloaded later | 2.92 billion | 0.28 billion |
+| Those reloads, share of instructions | 0.69% | 0.049% |
+| With the stores | 1.24% | 0.089% |
+
+So the game runs short far more often than ART or CoreMark do, and two more registers remove more than nine tenths of it,
+about 0.6 to 1.2% of its instructions (some of the stores are write-backs the block exit would make anyway). One run each with
+different play, and the counters slowed the ten-register build more, so rates per second are not comparable. Neither session
+logged a fatal error. The game's cycles and frame times were not measured.
+
+The 2026-11-28 Solar Smash row "in code with spills or reloads 15.2%" is not a measure of this shortage. The flag marks a
+whole operation whose code has any register load, store or eviction, vector registers included (`compile_ir_inst`). That row
+did not show on its own that the game's integer allocator runs short; the counts above do.
+
+Not measured: a game's cycles or frame times, an Intel or Zen 5 host, `test_fork_lock_contention`.
+
 ## Register shifts on bytes and halfwords are native (2026-12-05)
 
 `SQSHL`, `SRSHL`, `SQRSHL` and their unsigned forms on `.8b`, `.16b`, `.4h` and `.8h` called the C++ helper

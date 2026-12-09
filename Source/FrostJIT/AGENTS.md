@@ -451,7 +451,13 @@ A new history section can make an older "not measured" or "next section" line wr
 - `emit_call_aligned` with `preserve_flags` pads an odd push count with `lea rsp, [rsp-8]`, never `sub`/`add`: those
   write RFLAGS before `pushfq` saves them. The slow paths of `emit_load_mem`/`emit_store_mem` take any source register
   but R8/R9 (the store reloads its value from its own stack copy, since RDX and RCX are argument registers) and
-  sign-extend exactly as the fast path does (4 bytes to 64 bits, 1 and 2 bytes to 32). `jit_emitter_slow_paths` runs them.
+  sign-extend exactly as the fast path does (4 bytes to 64 bits, 1 and 2 bytes to 32). They take any address register:
+  it moves to RDX before the argument moves write RDI and RSI. `jit_emitter_slow_paths` runs them.
+- RSI and RDI are allocatable (`ALLOC_REGS`, last in the order). Anything that calls C++ or runs a memory slow path first
+  flushes and invalidates `ALLOC_CALLER_SAVED_MASK` (never a hand-written list), or saves and restores both, or ends the
+  frame. Code that stays inside the block may not use either as an unannounced scratch. The default order reaches them
+  only when the other ten are taken, so after a change here also build once with them first in `ALLOC_REGS` and run
+  `make verify`, the `jit` tests and `sequence_fuzz.py`.
 - A bare `0x40` REX selects SIL/DIL over DH/BH: `emit_rex_if_needed` is only for operations
   with no byte register.
 - Restore the complete ST chain-skip slot through `write_unpatched_slot`;

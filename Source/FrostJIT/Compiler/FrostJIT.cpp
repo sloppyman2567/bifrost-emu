@@ -333,9 +333,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 else if (!is_64) { emit_byte(0x89); emit_byte(0xC0); }                 // mov eax, eax
             };
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             // Load base address → RAX.
             load_vreg_to_reg(RAX, inst.src1);
@@ -545,9 +543,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // Fast LDXR via C helper — bypasses interpreter decode.
             // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=width
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
@@ -567,9 +563,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // Fast STXR via C helper — bypasses interpreter decode.
             // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=val, R8=width
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
@@ -590,9 +584,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // Fast STLR via C helper — bypasses interpreter decode.
             // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=val, R8=width
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
@@ -818,7 +810,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             } else {
                 // emit_load_flags_from_pstate only clobbers
                 // RAX/RCX/RDX. Use targeted flush+invalidate to preserve
-                // vregs cached in R8/R9/R11/R12/R13/R15.
+                // vregs cached in every other register.
                 // No pushfq/popfq: the goal is to LOAD flags, and
                 // popfq would restore the pre-load (garbage) flags.
                 constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);

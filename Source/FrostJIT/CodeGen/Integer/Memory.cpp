@@ -629,9 +629,9 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                 // intact: the term's flag-prep + mov-imm clobber RAX/RCX/RDX/
                 // R8 (FLAGS3) EVERY iteration, and a kept dest in one of
                 // those would be read back garbage by the next iteration's
-                // LOAD_REG (compiled as a direct reg→reg mov). Pins (R12-R15)
-                // and R9/R11 are untouched by the term, so only those are
-                // safe. A register that is another vreg's pin is also unsafe
+                // LOAD_REG (compiled as a direct reg→reg mov). Pins (R12-R15),
+                // R9, R11, RSI and RDI are untouched by the term, so only those
+                // are safe. A register that is another vreg's pin is also unsafe
                 // to steal (it holds that vreg's loop-carried value).
                 if (!inst.is_fp_store() && inst.dest <= 30 && keep_store_dest_) {
                     int pin = arch_pin_[inst.dest];
@@ -727,9 +727,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             // invalidate loop with two O(popcount) bitmask walks.
             resolve_nzcv_lazy();  // the slow path's helper can raise a guest fault
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             // Fast path: if src1 is a dead scratch vreg already cached in
             // RAX, keep it there (skip the flush→reload sandwich). The
             // address is consumed by emit_load_mem, which then OVERWRITES
@@ -777,9 +775,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             // Same as LOAD_MEM: only flush caller-saved dirty vregs.
             resolve_nzcv_lazy();
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             // Fast path for both operands: if src1/src2 are dead scratch
             // vregs already cached in RAX/RCX, keep them there. emit_store_mem
             // (indexed-address variant, 2026-08-21) PRESERVES both RAX (the

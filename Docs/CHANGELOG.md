@@ -16,6 +16,8 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Translated code can now use twelve processor registers instead of ten. In one run of Solar Smash this saved
+  about 1% of the processor's instructions. No change in frame rate has been measured.
 - A Linux program that calls a library function Bifrost can't find now names the function and stops, instead of
   crashing without saying why. Programs that never call it run as before. `--guest-ld` already did this.
 - Some work on groups of whole numbers, as in audio mixing and collision code, now takes fewer steps. Two test programs

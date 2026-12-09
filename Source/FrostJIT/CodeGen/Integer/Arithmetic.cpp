@@ -650,7 +650,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             //
             // Strategy (register-resident, no full flush):
             //   1. Ensure flags in host RFLAGS (targeted FLAGS3 flush when
-            //      loading from pstate — preserves vregs in R8/R9/R11/R12+,
+            //      loading from pstate — preserves vregs in every other reg,
             //      BRCOND/CCMP precedent; the old flush_all_vregs+
             //      invalidate_all_vregs evicted everything and made every
             //      CSEL in a loop body nuke the register cache).

@@ -1,6 +1,7 @@
 // The emitters' out-of-line call sequences, run on their own: emit_call_aligned keeps RFLAGS and aligns the
-// call for every push count, emit_store_mem's slow path passes the value for any source register, and
-// emit_load_mem's slow path sign-extends like its fast path. Each sequence is emitted into a FrostJIT code
+// call for every push count, emit_store_mem's slow path passes the value for any source register,
+// emit_load_mem's slow path sign-extends like its fast path, and both pass the address from any register,
+// the argument registers included. Each sequence is emitted into a FrostJIT code
 // buffer, the call is retargeted at a recording helper, and the result is compared with what the fast path
 // (or the plain x86 semantics) gives. Built with -fno-access-control: the emitters are private.
 #include "System/Core/Emulator.hpp"
@@ -22,8 +23,8 @@ void *g_emu, *g_cpu;
 void fake_store(Emulator* e, CPU* c, uint64_t addr, uint64_t val, int w) {
     g_calls++; g_emu = e; g_cpu = c; g_addr = addr; g_val = val; g_w = w;
 }
-uint64_t fake_load(Emulator*, CPU*, uint64_t, int w) {   // zero-extended, like the real helper
-    g_calls++;
+uint64_t fake_load(Emulator*, CPU*, uint64_t addr, int w) {   // zero-extended, like the real helper
+    g_calls++; g_addr = addr;
     return w == 8 ? g_load_val : (g_load_val & ((1ULL << (8 * w)) - 1));
 }
 }
@@ -92,9 +93,9 @@ static void test_call_aligned(Harness& h) {
 }
 
 static void test_store_slow(Harness& h) {
-    // Any source register but R8/R9 (the scratch pair), including RDX and RCX, the argument registers.
-    const int srcs[] = {RAX, RCX, RDX, R11, R12, R13};
-    const int addrs[] = {RAX, RCX, RDX, R11, R12};
+    // Any source register but R8/R9 (the scratch pair), including the argument registers RCX, RDX, RSI and RDI.
+    const int srcs[] = {RAX, RCX, RDX, RSI, RDI, R11, R12, R13};
+    const int addrs[] = {RAX, RCX, RDX, RSI, RDI, R11, R12};
     constexpr uint64_t A = 0x5000, V = 0x1122334455667788ULL;
     for (int w : {1, 2, 4, 8}) for (int off : {0, 16}) for (int a : addrs) for (int s : srcs) {
         h.begin();
@@ -119,8 +120,8 @@ static void test_store_slow(Harness& h) {
 }
 
 static void test_load_slow(Harness& h) {
-    const int dsts[] = {RAX, RCX, RDX, R8, R11, R13};
-    const int addrs[] = {RAX, R12};
+    const int dsts[] = {RAX, RCX, RDX, RSI, RDI, R8, R11, R13};
+    const int addrs[] = {RAX, RSI, RDI, R12};
     const uint64_t vals[] = {0xDEADBEEFCAFE8081ULL, 0x0123456789ABCDEFULL, 0xFFFFFFFF7FFF7F7FULL};
     alignas(16) uint8_t window[64];
     for (uint64_t lv : vals) for (int w : {1, 2, 4, 8}) for (bool sx : {false, true}) for (int a : addrs) for (int d : dsts) {
@@ -136,9 +137,10 @@ static void test_load_slow(Harness& h) {
             h.record(d, 0);
             h.retarget(reinterpret_cast<void*>(&arm64emu::jit_load_mem_slow), reinterpret_cast<void*>(&fake_load));
             CPU cpu{}; cpu.jit_emu = reinterpret_cast<Emulator*>(0x1234);
-            g_calls = 0;
+            g_calls = 0; g_addr = 0;
             h.end_and_run(&cpu, window);
             CHECK(g_calls == slow, "load slow=%d: %d helper calls", slow, g_calls);
+            if (slow) CHECK(g_addr == 0x5000, "load addr=%d dst=%d: helper got 0x%llx", a, d, (unsigned long long)g_addr);
             got[slow] = g_out[0];
         }
         CHECK(got[0] == got[1], "load w=%d sext=%d addr=%d dst=%d val=0x%llx: fast 0x%llx, slow 0x%llx", w, sx, a, d,
