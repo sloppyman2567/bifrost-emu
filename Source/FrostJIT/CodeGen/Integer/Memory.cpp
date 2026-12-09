@@ -598,7 +598,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             //
             // Phase 2 (self-loop pins): KEEP dest cached after the
             // store and DEFER the cpu.regs[] write. The value stays in a
-            // register (a pinned loop-carried vreg in R12-R15, or the
+            // register (a pinned loop-carried vreg in its pin, or the
             // transferred reg of a dead src1) marked DIRTY; the block's own
             // later LOAD_REG reads reuse the cached register, and the loop
             // exit (the self-loop fall-through, which runs
@@ -629,7 +629,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                 // intact: the term's flag-prep + mov-imm clobber RAX/RCX/RDX/
                 // R8 (FLAGS3) EVERY iteration, and a kept dest in one of
                 // those would be read back garbage by the next iteration's
-                // LOAD_REG (compiled as a direct reg→reg mov). Pins (R12-R15),
+                // LOAD_REG (compiled as a direct reg→reg mov). Pins,
                 // R9, R11, RSI and RDI are untouched by the term, so only those
                 // are safe. A register that is another vreg's pin is also unsafe
                 // to steal (it holds that vreg's loop-carried value).

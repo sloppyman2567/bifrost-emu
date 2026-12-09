@@ -355,6 +355,8 @@ UNIT_TESTS=(
     "jit_unmap_reuse_race|Tests/Unit/jit_unmap_reuse_race.elf||30|jit_unmap_reuse_race: ALL PASS"
     "jit_selfloop_writeback|Tests/Unit/jit_selfloop_writeback.elf||15|jit_selfloop_writeback: ALL PASS"
     "jit_selfloop_pins|Tests/Unit/jit_selfloop_pins.elf||15|jit_selfloop_pins: ALL PASS"
+    # Self-loops with RSI and RDI pinned beside R12-R15; replay compiles loops without pins, so it checks itself.
+    "jit_extra_pins|Tests/Unit/jit_extra_pins.elf||15|jit_extra_pins: ALL PASS"
     "jit_pin_inplace|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS"
     # A register copied after umov wrote its source keeps that value when the source changes.
     "jit_fwd_direct_write|Tests/Unit/jit_fwd_direct_write.elf||15|jit_fwd_direct_write: 61/61 checks passed"

@@ -25,7 +25,8 @@
 //   RBP = the block's frame (stack slots of spilled vregs).
 //   RAX, RCX, RDX, R8, R9, R11, R12-R15, RSI and RDI are allocatable (ALLOC_REGS; RSI and RDI
 //   carry the arguments only until the prologue has stored them);
-//   a self-loop pins up to four guest registers in R12-R15 (PIN_REGS).
+//   a self-loop pins up to four guest registers in R12-R15, and two more in RSI and RDI when
+//   nothing in it can call out (PIN_REGS).
 //   The Emulator* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
 // ── Guest state in CPU ──────────────────────────────────────────────────
@@ -1762,18 +1763,20 @@ private:
     static constexpr int ALLOC_REGS[12] = {RAX, RCX, RDX, R8, R9, R11, R12, R13, R15, R14, RSI, RDI};
     // Phase 2 (self-loop pinning): loop-carried, loop-invariant and (for
     // their stores) written-first arch GPR vregs are
-    // PINNED to fixed callee-saved host regs for the whole loop. The pin pool
-    // is a subset of ALLOC_REGS (R12/R13/R14/R15): callee-saved (survives
-    // memory-op C calls), OUTSIDE the flag-prep clobber set (RAX/RCX/RDX/R8)
-    // and the MEM_CLOBBER set (ALLOC_CALLER_SAVED_MASK), and never written
-    // directly by any codegen path (only ever touched via the alloc pool —
-    // so excluding them from the pool guarantees they hold only pinned
-    // values). The prologue preloads each pinned vreg from cpu.regs[] before
+    // PINNED to fixed host regs for the whole loop. The pin pool is a subset
+    // of ALLOC_REGS, outside the flag-prep clobber set (RAX/RCX/RDX/R8). The
+    // first NUM_SAVED_PIN_REGS (R12-R15) are callee-saved and survive C calls.
+    // RSI and RDI do not: a loop gets them only when nothing in it can call out
+    // and come back (loop_allows_extra_pins). Otherwise codegen writes them
+    // only as call arguments on paths that have stored every mapped register,
+    // so excluding them from the pool leaves them to the pinned values.
+    // The prologue preloads each pinned vreg from cpu.regs[] before
     // the body, STORE_REG refreshes the pin, and the back-edge jmp to
     // body_start preserves it — eliminating the store→load round trip that
     // every loop iteration otherwise pays for its loop-carried arch values.
-    static constexpr int PIN_REGS[4] = {R12, R13, R14, R15};
-    static constexpr int NUM_PIN_REGS = 4;
+    static constexpr int PIN_REGS[6] = {R12, R13, R14, R15, RSI, RDI};
+    static constexpr int NUM_PIN_REGS = 6;
+    static constexpr int NUM_SAVED_PIN_REGS = 4;
     // ── Register passing (BIFROST_CARRY; RegisterPassing.cpp) ────────────────────────────────
     // A chain edge may pass guest registers in host registers: the predecessor leaves clean copies at its slot, and a successor
     // whose entry loads are all covered by them is entered past those loads. A guest register has one canonical host register
@@ -1877,6 +1880,8 @@ private:
     }
     mutable std::atomic<uint64_t> rp_edges_passed_{0}, rp_edges_partial_{0}, rp_edges_plain_{0};  // chain edges patched to the register entry, and to the plain one while the target had one
     void select_arch_pins(const std::vector<IRInst>& instructions);
+    // Whether a self-loop of these ops may pin registers that a C call clobbers.
+    bool loop_allows_extra_pins(const std::vector<IRInst>& instructions) const;
     bool rematerialize_vreg(int v, int reg);
     regalloc_stats_t regalloc_stats_;
     void regalloc_stats_reset() { regalloc_stats_ = {}; }

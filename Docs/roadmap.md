@@ -34,14 +34,15 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
 
 - **Flags:** straight-line code no longer saves them before memory accesses. Loops that are one block still save them every pass, and a fault early in
   such a loop can show the previous pass's flags to a signal handler. Fixing both was tried and made CoreMark slower, so it waits for a cheaper design.
-- **Loops:** stop reloading values that don't change and storing ones that get overwritten. Keep two more registers across loops, and align loop bodies.
+- **Loops:** stop reloading values that don't change and storing ones that get overwritten, and align loop bodies. Loops with floating point, vectors
+  or calls still keep only four registers.
 - **Between blocks:** merge blocks that only have one way in, and make jumps and returns cheaper.
 - **Vectors:** extracts, bit selects, widening math and multiply-add now work on cached registers in place. Narrowing, saturating,
   rounding and pairwise integer forms, float compares and integer-to-float conversions still copy through scratch registers.
 - **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
   protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, `smov`, some narrowing shifts, and whatever else shows up while Android starts.
-- **Carry regions:** keep registers loaded across loops made of several blocks ([design](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- **Carry regions:** translate a hot path through several blocks as one, so registers stay loaded along it ([plan](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
 
 It's done when CoreMark, the game-style tests and a real game all run fewer host instructions, with no new bugs and no slower Android start.
 

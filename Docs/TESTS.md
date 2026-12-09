@@ -89,6 +89,15 @@ count rule, the x0 rule or `finish_pin_dest` removed. `run_tests.sh` also runs i
 (`jit_pin_inplace_software_guard`), where the guarded load declines; its `sext_pins` checks fail there if a load path ignores `sext_load_`.
 It does not run threads or a game.
 
+### Six pinned registers in loops (2026-12-08)
+
+`Tests/Unit/jit_extra_pins.c` (`run_tests.sh` entry `jit_extra_pins`) runs self-loops that keep RSI and RDI pinned beside R12 to R15:
+`b.hi`, `cbnz` and `tbnz` back edges with seven or more live registers (CoreMark's matrix loop shape), more temporaries than the
+registers left beside the pins, six registers rewritten every pass, and a fault in the middle of a loop that must report every
+register as it is. Each case runs once with one thread and again after a second thread starts. Differential replay compiles loops
+without pins, so `verify_jit.sh` runs it under the threaded oracle and the test checks its own results against plain C. It fails
+(2 checks) on a build that skips storing RSI and RDI at a memory fault exit. It runs no game.
+
 ### Stall lines (2026-11-19)
 
 `Tests/Unit/test_wait_stall.c` and `Scripts/Testing/test_wait_stall.sh` (`run_tests.sh` entry `wait_stall`) check, with the JIT and with

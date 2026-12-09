@@ -469,7 +469,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // flag materialization is needed before it. Flags are materialized
             // to pstate on each path separately (the next block may read pstate).
             // Stores don't clobber RFLAGS, so the flush needs no
-            // pushfq/popfq wrapper here. Loop-carried pins stay in R12-R15,
+            // pushfq/popfq wrapper here. Loop-carried pins stay in their registers,
             // as across a CBZ back-edge: flushing them here stored every pin
             // on every iteration of a `cmp; b.cond` loop. The exits write them
             // back, and the body reads them only through their mapping (the

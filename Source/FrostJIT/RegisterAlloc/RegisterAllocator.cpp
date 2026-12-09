@@ -116,6 +116,37 @@ bool FrostJIT::rematerialize_vreg(int v, int reg) {
     return true;
 }
 
+// The two pins past R12-R15 live in registers a C call clobbers, so every op of the loop must stay in generated code:
+// plain integer work, and loads and stores that compile_guarded_mem takes, whose cold paths either call a page-check
+// stub that preserves every register or end the block. Add an op only if its emitter never calls out and returns.
+bool FrostJIT::loop_allows_extra_pins(const std::vector<IRInst>& instructions) const {
+    if (dbg().no_extra_pins || !fault_sites_ || !guest_memory_ || !window_base_) return false;
+    for (const IRInst& inst : instructions) {
+        switch (inst.op) {
+            case IROp::LOAD_MEM:
+            case IROp::STORE_MEM: {
+                const MemParams mp = inst.op == IROp::LOAD_MEM ? inst.load_mem_params() : inst.store_mem_params();
+                const int64_t offset = static_cast<int64_t>(mp.offset);
+                if (!inst.arm_pc || (mp.width != 1 && mp.width != 2 && mp.width != 4 && mp.width != 8) ||
+                    offset < INT32_MIN || offset > INT32_MAX) return false;
+                break;
+            }
+            case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::SMULH: case IROp::UMULH:
+            case IROp::UDIV: case IROp::SDIV: case IROp::AND: case IROp::OR: case IROp::XOR:
+            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR: case IROp::NOT: case IROp::NEG:
+            case IROp::SEXT: case IROp::ZEXT: case IROp::CLZ: case IROp::BFM: case IROp::UBFM: case IROp::SBFM:
+            case IROp::EXTR: case IROp::ADDS: case IROp::SUBS: case IROp::TST: case IROp::TST_ZERO:
+            case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG: case IROp::CCMP:
+            case IROp::BRCOND: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     std::array<int, 32> first_read, first_write, benefit{}, stores{};
     std::array<bool, 32> direct{};
@@ -155,7 +186,7 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     // copies; a constant takes none (it folds or is rematerialized); a result
     // may take the register of an operand that dies in the op; a guarded access
     // needs a scratch register besides its address and result, and one for the
-    // address when it has an offset. At most four candidate prefixes are scored;
+    // address when it has an offset. At most six candidate prefixes are scored;
     // no search through register permutations on Lean's compilation path.
     std::array<bool, 32> chosen{};
     const auto peak_temporaries = [&]() {
@@ -185,11 +216,14 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     };
     const int peak_unpinned = peak_temporaries();
     int best = 0, score = 0, best_score = 0;
-    for (int k = 1; k <= NUM_PIN_REGS && k <= int(candidates.size()); ++k) {
+    const int pin_limit = loop_allows_extra_pins(instructions) ? NUM_PIN_REGS : NUM_SAVED_PIN_REGS;
+    for (int k = 1; k <= pin_limit && k <= int(candidates.size()); ++k) {
         score += benefit[candidates[k - 1]];
         chosen[candidates[k - 1]] = true;
         const int extra_pressure = std::max(0, peak_temporaries() - (NUM_ALLOC_REGS - k)) -
                                    std::max(0, peak_unpinned - NUM_ALLOC_REGS);
+        // The extra two come out of the scratch pool, so they are taken only while every temporary still fits.
+        if (k > NUM_SAVED_PIN_REGS && extra_pressure > 0) break;
         const int value = score - 2 * extra_pressure;
         if (value > best_score) { best = k; best_score = value; }
     }
@@ -640,7 +674,7 @@ void FrostJIT::flush_all_vregs() {
 }
 // Before a conditional branch whose two paths are emitted one after the
 // other: everything is spilled except the loop-carried pins. Those stay
-// mapped and dirty in R12-R15, which neither path's flag commit touches, so
+// mapped and dirty in their PIN_REGS, which neither path's flag commit touches, so
 // a self-loop iteration stores none of them and each exit writes them back.
 void FrostJIT::flush_all_vregs_but_pins() {
     uint16_t m = dirty_host_regs_;
@@ -971,12 +1005,13 @@ void FrostJIT::invalidate_all_vregs() {
     }
     dirty_host_regs_ = 0;
     // Phase 2 (loop-carried arch-GPR pinning): RESTORE the pin mappings.
-    // The pins (R12-R15) hold the CURRENT arch-vreg values at runtime —
+    // The pins (PIN_REGS) hold the CURRENT arch-vreg values at runtime —
     // they survive whatever invalidate_all_vregs' callers do: the CSEL
     // flag-materialize path clobbers only FLAGS3 (RAX/RCX/RDX/R8), and
     // call-like ops (CALL_INTERP / SVC / vDSO) are EXCLUDED from pinned
     // blocks by the eligibility scan (has_call), so a call can never
-    // modify cpu.regs[a] under a live pin. Dropping the mapping here
+    // modify cpu.regs[a] under a live pin, and a loop with pins in RSI or RDI
+    // has no op that calls out at all (loop_allows_extra_pins). Dropping the mapping here
     // (as the original invalidate did) strands a pinned vreg: a later
     // LOAD_REG reads cpu.regs[a], which is STALE for a deferred store —
     // the CoreMark region corruption (LOAD_REG x0 after a CSEL read the

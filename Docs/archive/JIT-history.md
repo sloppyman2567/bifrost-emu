@@ -2,6 +2,93 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Loops pin six registers when nothing in them calls out (2026-12-08)
+
+`PIN_REGS` is R12-R15 and then RSI and RDI. The extra two are taken only when `loop_allows_extra_pins` admits every op of the
+loop (plain integer ops, and loads and stores that `compile_guarded_mem` takes) and the picker's estimate still fits every
+temporary. `BIFROST_NO_EXTRA_PINS=1` gives the old four, so every comparison below is one binary against itself.
+
+CoreMark `0 0 0 200000` (crc 0x4983), Ryzen 7 5800X3D, core 3:
+
+- Instructions -1.66% (14 of 14 pairs). Both matrix loops (`0x401de0`, `0x401f84`) take six.
+- Cycles at the build's own code placement: mean +0.00% +/- 0.84. Over 12 placements (int3 padding before each block, a
+  throwaway build): median -1.40%, mean -1.50% +/- 1.28, fewer in 10 of 12.
+
+ART bootstrap, 20 pairs: instructions -0.19%, cycles -0.46% (mean -0.38% +/- 0.41). Of 900 loop translations there, 365 had more
+than four candidate registers, 358 of them qualified and 329 took five or six. The six `bench_*` programs: instructions within
+0.02%, cycles within noise.
+
+Checked: `jit_extra_pins` (62 checks, also under `BIFROST_NO_EXTRA_PINS`, `CARRY=0`, `CARRY_AFTER=0`, `NO_CHAIN_SKIP`,
+`NO_PIN_INPLACE`, `IR_VALIDATE`, software guards, `--no-jit` and QEMU); it fails 2 checks on a build that skips storing RSI/RDI
+at a memory fault exit. A throwaway fuzzer of random single-block loops against QEMU (30,000 loop runs, half with a second
+thread; in one seed 121 of 250 loops took five or six pins). `make verify`, 141 unit, 19 window-free integration and dynamic and
+65 toybox and real-world tests, ART bootstrap 25 times. Not run: a game, an Intel or Zen 5 host. FP, SIMD, atomics and calls
+keep a loop at four.
+
+## Region planning: what Solar Smash's block edges cost (2026-12-08)
+
+Analysis for the region plan in the guide; nothing was built. Data: the 2026-12-02 trace and IBS samples of one Solar Smash run
+(a build from before twelve registers), re-read with a copy of that day's script that splits samples by what the instruction
+touches. "Integer registers" means loads and stores of `cpu.regs`/`sp`. Share of the game process's samples:
+
+| Cycle samples | Entry | Exit | Cold | Body |
+|---|---|---|---|---|
+| All | 12.3% | 5.9% | 3.3% | 64.8% |
+| Integer registers | 7.8% | under 0.3% | under 0.3% | 5.7% |
+| Vector registers | 0.5% | 0.5% | under 0.3% | 0.7% |
+| Jumps, calls, returns | under 0.3% | 1.7% | 2.1% | 9.2% |
+| Other CPU struct, pc, flags | 0.4% | 1.4% | under 0.3% | 6.2% |
+
+In sampled instructions (not cycles) entry is 3.4% and its integer register loads 0.7%, so most of the 7.8% is likely the stall of
+arriving at a block, charged to its first loads. That is an inference, not a measurement. Vector state is small in this run.
+
+The same day's model, cycles saved with 99% of block entries covered (114,084 blocks; 90% is 19,659):
+
+| Edges joined | Keeping 10 registers | At 90% of entries |
+|---|---|---|
+| Direct branches | 4.4% | 2.7% |
+| and returns paired with their call | 6.4% | 4.2% |
+| and an indirect branch's usual target | 10.7% | 6.9% |
+
+Keeping 6 registers gave 10.2% and keeping all 31 gave 12.1% on the last row. The model removes all of a joined edge's entry and
+exit samples whatever the register count, and those include register loads, so the small spread does not show that the gain needs
+no registers. 39.7% of entries end in an indirect branch; for 47.1% of those one target takes 90% or more.
+
+What shapes the plan:
+
+- Paths first: among each profile's 200 hottest blocks, multi-block loops held 1.4% (SpongeBob loading, 2026-11-24) and
+  3.8% to 5.2% (Solar Smash, 2026-11-28) of all JIT samples; those 200 blocks were under 40% of the samples.
+- No new profiling on entries: Tier-2 was removed partly for its cost. Next-executing-tail selection counts only likely path
+  starts and then takes the path that runs next, which an emulator can record by interpreting
+  ([Duesterwald and Bala, ASPLOS 2000](https://prolangs.cs.vt.edu/refs/docs/Duesterwald-asplos00.pdf)).
+- Calls and returns: leaf inlining was measured as a loss on 2026-08-15 (the callee's FP registers contended with the caller's
+  in the ten-register pool), so step 2 has to watch for that.
+- Longer blocks already measured on kernels (2026-12-05, `BIFROST_JIT_BLOCK_LIMIT=128` against 32 over 12 code placements:
+  collide -18.6% time, skinning -17.7%, audio mix -12.4%, CoreMark flat). Not measured in a game.
+- Not adding pins or deferred stores: both were tried for non-loop blocks and lost (2026-11-24). (Soft pins, removed on
+  2026-11-29 over a Solar Smash crash, were never shown to cause it: the crash came back without them.)
+
+Registers, from the same trace (8.0 million block entries sampled, integer registers a run of consecutive executed blocks
+reads or writes; touching is an upper bound on what must be held at once):
+
+| Blocks in a row | Guest instructions (median) | Registers touched (median) | 7 or fewer | 9 or fewer | More than 12 |
+|---|---|---|---|---|---|
+| 1 | 8 | 6 | 63.2% | 77.3% | 12.2% |
+| 2 | 19 | 10 | 34.4% | 48.3% | 29.1% |
+| 4 | 39 | 14 | 12.9% | 22.5% | 59.4% |
+| 8 | 79 | 17 | 5.5% | 9.5% | 79.3% |
+
+A guarded Android access takes up to three scratch registers (`compile_guarded_mem`: `effective`, `temp`, `page`), which leaves
+roughly seven of ten, or nine of twelve, for guest values. Only 5.6% of entries are into blocks of 32 or more instructions
+(median block 8), so raising the block limit can remove few edges in this game.
+
+Judgment, not measurement: for this game's CPU cycles, expect under 1% from longer blocks, about 2% to 4% with calls and
+returns, and about 4% to 7% with indirect targets too, against the model's 10.7%. Frame rate may not move at all (on 2026-11-28
+a change that removed 14% of the instructions in one scene gave 2% more frames).
+
+Not known: how much a path compiler captures of the model's edges (paths copy join points and stop at limits), the code-cache
+growth from copied paths (the cache was 92% full after two minutes of this game on 2026-11-28), and translation time.
+
 ## Twelve allocatable registers: RSI and RDI (2026-12-08)
 
 `ALLOC_REGS` grew from ten registers to twelve. RSI and RDI come last, so the allocator reaches them only when the other

@@ -86,7 +86,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `chain_target_for`, which requires the slot's layout to cover the entry layout exactly (guest register and host register), at every patch
   site (`try_chain_block`, `chain_back_references`, `refresh_mt_edges`). A copy must stay equal to memory: anything that writes a guest register's
   memory without going through `STORE_REG`, `store_reg_to_vreg`, `set_vreg_reg` or `alloc_reg_for` on that register, or that may change one behind
-  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`; a block that is a loop (pins own R12-R15), compiles
+  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`; a block that is a loop (pins own their registers), compiles
   for the persistent cache, runs under `BIFROST_JIT_VERIFY` or starts a native libc routine has no copies and no register entry, and the block
   trace stays in front of an entry that would skip it. Everything after the entry loads (the pc store of a block that calls out, the statistics
   count, the vector loads) runs on both entries. A partial-entry stub (`rp_emit_stubs`, compile time only: patch sites do not emit code) loads
@@ -532,8 +532,13 @@ A new history section can make an older "not measured" or "next section" line wr
   between the `LOAD_REG` and the last reader. An op compiled with a pinned destination (`scan_pin_dests`, `pin_dest_active_`) may not fault after writing
   it: a load's software-check tail keeps `page` as its scratch, never the pin. `dest == 0` means x0 there, so an emitter that takes `dest == 0` as "no
   result" must check `pin_dest_active_`. A written-first register is pinned for its fault-visible old value: do not drop its preload.
+- A loop's pins past R12-R15 (RSI, RDI: `PIN_REGS`, `NUM_SAVED_PIN_REGS`) are lost to any C call, so `loop_allows_extra_pins`
+  admits only plain integer ops and loads and stores that `compile_guarded_mem` takes (its cold paths preserve every register
+  or end the block), and the picker takes them only while every temporary still fits. Add an op to that list only if its
+  emitter never calls out and returns, never flushes `ALLOC_CALLER_SAVED_MASK` and never uses RSI or RDI as scratch.
+  `jit_extra_pins` covers it; `BIFROST_NO_EXTRA_PINS=1` turns the two off.
 - No self-loop back-edge (`BRCOND` through `flush_all_vregs_but_pins`, `BRCOND_ZERO`, `BRCOND_BIT`) stores the loop pins
-  (R12-R15), so inside the body a pin can be ahead of `cpu.regs[]` although it is mapped clean. The body must read a pin
+  (`PIN_REGS`), so inside the body a pin can be ahead of `cpu.regs[]` although it is mapped clean. The body must read a pin
   through its mapping: the preload raises `max_vreg_`, because `load_vreg_to_reg` and `store_reg_to_vreg` trust
   `vreg_home_[v]` only for `v <= max_vreg_`. Exits taken before a pin's rewrite store every mapped architectural
   register, not only dirty ones (`emit_memory_fault_exit`, `emit_fp_interp_step`); keep that for any new mid-block exit.

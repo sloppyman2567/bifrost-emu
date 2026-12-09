@@ -96,9 +96,10 @@ before the loop often runs into it and stops at the limit, and the loop is then 
 
 #### Loop pins
 
-A loop keeps up to four guest registers in R12 to R15 for its whole run (`select_arch_pins`). Instructions read and write them there directly.
-`BIFROST_NO_PIN_INPLACE=1` turns the direct use off. Memory can be behind these registers, so every exit and every fault writes them back. Tests:
-`jit_selfloop_pins`, `jit_pin_inplace`.
+A loop keeps up to four guest registers in R12 to R15 for its whole run (`select_arch_pins`), and two more in RSI and RDI when it holds only
+plain integer work and ordinary loads and stores, since a C call would lose those two. `BIFROST_NO_EXTRA_PINS=1` keeps it to four. Instructions
+read and write the registers there directly. `BIFROST_NO_PIN_INPLACE=1` turns the direct use off. Memory can be behind these registers, so every
+exit and every fault writes them back. Tests: `jit_selfloop_pins`, `jit_pin_inplace`, `jit_extra_pins`.
 
 An address that scales a pinned register, such as `[x1, x2, lsl #3]`, names the pin as the `lea`'s index. The shift is fused into that
 `lea` and no longer copies the register into a scratch one first.
@@ -292,15 +293,34 @@ interpreter until it calls `execve`. Test: `test_fork_jit`.
 
 ## Planned codegen: retaining guest state across regions
 
-Not built yet. Lean first, Carry when hot is in (above), so code is already translated again once it's hot. Next come regions: loops of several blocks
-that keep their registers the whole time. Decided so far:
+Not built yet. Lean first, Carry when hot is in (above), so code is already translated again once it's hot. Next come regions. A region here is one hot
+path through several blocks, translated as one, so guest registers can stay in host registers along it with no entry or exit work between the blocks.
 
-- Find hot code by sampling or by counting backward jumps. No counters at block entries and no timed trials.
-- Write registers back only at exits, calls and faults. Each of those needs to know which register is where.
+Paths come before loops because games spread their time over many blocks, loops of several blocks are a small part of it, and many blocks end in a
+return or another indirect branch ([numbers](archive/JIT-history.md#region-planning-what-solar-smashs-block-edges-cost-2026-12-08)).
+
+- **Start:** a block that gets hot, using the count it already has, and that isn't inside a region. No new counters.
+- **Record:** the interpreter runs on from there once and notes the path: which way each branch went and where calls and indirect branches went.
+- **Translate:** a branch becomes a side exit. A call goes on into the function it calls, and the return is checked against the recorded address. An
+  indirect branch is checked against where it went. The register allocator stays as it is.
+- **Repair:** a check that fails too often gets the region rebuilt, a limited number of times.
+- **Stop:** at a system call, back at its own start (a loop), at another region's start, at a length limit, and before it touches far more guest
+  registers than the host can hold at once. A longer path isn't better if it only spills.
+
+Steps, each one measured in a game before the next:
+
+1. Longer hot blocks: let a hot retranslation go past the 32-instruction limit. Expect it to help big straight-line code, not most games.
+2. Recorded paths that follow calls and returns.
+3. The usual target of an indirect branch.
+4. Later: loops of several blocks, which need registers agreed where paths meet.
+
+Rules for all of them:
+
+- Registers, flags and vectors are exact at every fault and exit.
 - With several threads, switch to a region by changing one address. Regions aren't saved to disk at first.
-- Tests force a region to be built and check its results, and never depend on timing.
+- Tests force a region to be built, compare with the interpreter and never depend on timing. `BIFROST_JIT_VERIFY` turns side exits off, so it can't check them.
 
-[What it could gain at most](archive/JIT-history.md#carry-ceiling-guest-register-moves-in-coremark-2026-11-24), and the [roadmap](roadmap.md).
+[What carrying registers could gain at most](archive/JIT-history.md#carry-ceiling-guest-register-moves-in-coremark-2026-11-24), and the [roadmap](roadmap.md).
 
 ## Checking a change
 

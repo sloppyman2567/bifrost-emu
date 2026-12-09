@@ -857,7 +857,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // the contract: a block that calls out without the inline store gets the
     // same store in a stub after its code (see block_calls_out_ below).
     chain_entry_pc_off_ = SIZE_MAX;
-    // Register passing (BIFROST_CARRY, RegisterPassing.cpp): a block that is not a loop (its pins own R12-R15) and whose entry runs
+    // Register passing (BIFROST_CARRY, RegisterPassing.cpp): a block that is not a loop (a loop's pins own their registers) and whose entry runs
     // nothing a register entry would skip (the block trace, a native libc diversion) loads the guest registers it
     // reads first at its entry, and a chain edge whose predecessor already holds them enters past those loads (statistics count past them).
     bool rp_possible = false;
@@ -965,9 +965,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     vec_emit_prologue_loads();
     // ── Phase 2 loop-carried arch GPR pinning (self-loop blocks) ──────
     // For a self-loop block (last op BRCOND/BRCOND_ZERO/BRCOND_BIT taken to
-    // our own start_pc), up to four arch GPRs — first of all the loop-carried
+    // our own start_pc), up to six arch GPRs — first of all the loop-carried
     // ones, READ before they are WRITTEN in each iteration — are PINNED to fixed
-    // callee-saved regs (R12-R15) for the whole loop (select_arch_pins). The prologue preloads them from
+    // host regs (PIN_REGS) for the whole loop (select_arch_pins). The prologue preloads them from
     // cpu.regs[] once (cold/chain entry); STORE_REG refreshes the pin each
     // iteration; the self-loop back-edge jumps to block_body_start_off_ PAST
     // these preloads, so the pinned values survive in the registers —

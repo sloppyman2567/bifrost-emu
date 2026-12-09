@@ -16,6 +16,8 @@ images cannot. Video is decoded by the image's own `c2.android.*` decoders, on t
 vendor partition for the Goldfish host bridge. `media.player` needs `/system/bin/mediaserver`, which this runtime does not
 have.
 
+- Loops of plain integer work can now keep six values in processor registers instead of four. CoreMark runs a
+  little under 2% fewer instructions and about 1% fewer cycles. No game has been timed.
 - Translated code can now use twelve processor registers instead of ten. In one run of Solar Smash this saved
   about 1% of the processor's instructions. No change in frame rate has been measured.
 - A Linux program that calls a library function Bifrost can't find now names the function and stops, instead of
