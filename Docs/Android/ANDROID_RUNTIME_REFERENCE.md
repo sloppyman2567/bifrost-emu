@@ -2720,8 +2720,10 @@ offscreen, PyQt6 and PySide6, and a render of the page); the supervisor operatio
 change of a decided setting (`test_the_process_host_reads_and_saves_the_notifications_answer_for_its_app_only`); and
 `MANAGED_NOTIFICATION_CONSENT_OK` in `ManagedServiceBatch` (JIT and interpreter): ask denies, allow grants only an app that
 declares the permission, a post is kept or dropped, and no question is asked for another permission or an app that
-already allowed it. Not checked: the dialog in a real window (neither a request from an app that targets Android 13 or
-above, nor the older-target path) and `getPackageInfo` flags.
+already allowed it. Checked by hand (2026-12-09, a throwaway app that targets 35 and asks at start): the question shows in
+the app's window, Allow saves `allow` to the app's settings and the app's request comes back granted. Not checked: Don't
+allow and Back, a launch that starts with `allow` saved, the older-target path (no installed game targets below 33) and
+`getPackageInfo` flags.
 
 ### Desktop notifications (2026-12-09)
 
@@ -2757,7 +2759,10 @@ cancels, the setting and failures; the two operations over their real socket; an
 read back with `busctl monitor`); `HOST_NOTIFICATIONS_RELAYED` in `test_android_framework.py` (`ManagedServiceBatch`, JIT and
 interpreter): the supervisor received exactly the posts and cancels of an allowed app, in order, with the ongoing one left out and
 the long one cut; and by hand, the real notifier and `busctl` against a fake notification service on a private bus (reply
-parsing, an update by `replaces_id`, close). Not checked: a real desktop notification service (KDE, GNOME, dunst), an app that
+parsing, an update by `replaces_id`, close). Also by hand (2026-12-09, KDE Plasma 6.8.3, the same throwaway app, allowed in
+the question): the notifier and the relay logged no failure; KDE kept one id for the post and its update (the update replaced
+the popup in place) and reported it closed by the app's cancel (`NotificationClosed`, reason 3); the ongoing notification
+never reached the desktop. What the popup looked like was not seen by the tester. Not checked: GNOME or dunst, a game that
 posts a notification, and a notification over a fullscreen game.
 
 ### Window visibility (2026-11-07)
