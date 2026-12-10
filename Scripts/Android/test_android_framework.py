@@ -146,7 +146,7 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
             markers += ("INPUT_METHOD_PROTOCOL_OK", "INPUT_METHOD_HOST_TEXT_OK")
         if main_class == "ManagedServiceBatch":
             markers += ("MANAGED_MEDIA_STORE_OK", "MANAGED_KEYSTORE_OK", "MANAGED_ACCOUNT_STORE_OK", "MANAGED_GAMEPADS_OK",
-                        "MANAGED_SERVICE_BATCH_OK")
+                        "MANAGED_NOTIFICATION_CONSENT_OK", "MANAGED_SERVICE_BATCH_OK")
         if main_class == "ActivityProbe$NativeLooperProbe":
             markers += ("ANDROID_JAVA_NATIVE_LOOPER_OK",)
         if main_class == "ActivityProbe$NativeChoreographerProbe":

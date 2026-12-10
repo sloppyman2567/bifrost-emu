@@ -2013,6 +2013,7 @@ public final class ManagedLauncher {
         // lays it out and FrameworkWindows draws it and its SurfaceViews.
         FrameworkActivities.show(activity);
         System.out.println("APP_WINDOW_ADDED");
+        FrameworkNotificationConsent.activityResumed();   // the question of an app that targets below Android 13
         Handler handler = new Handler(Looper.getMainLooper());
         long[] event = new long[55];
         int[] size = {width, height};

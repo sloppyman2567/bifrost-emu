@@ -10,6 +10,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
+- Apps now ask before they may post notifications. There is a new Notifications setting for each app (Ask, Allow or
+  Block). When an app asks for the permission, Android's own question appears in its window and your answer is saved with
+  the app's settings. Notifications don't show on the desktop yet, so for now the answer only changes what the app is told.
 - A video bigger than 4096 pixels wide or tall, as full screen on a 5K display, no longer closes the app. It isn't shown
   at that size yet, and it comes back when the window gets smaller.
 - Moving or hiding a video layer at a moment when the compositor is busy no longer closes the app. The change is tried

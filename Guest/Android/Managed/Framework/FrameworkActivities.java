@@ -15,6 +15,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Binder;
@@ -199,6 +200,7 @@ final class FrameworkActivities {
         this.instrumentation = instrumentation;
         this.application = application;
         main = new Handler(Looper.getMainLooper());
+        FrameworkNotificationConsent.resumedActivity = this::resumedTop;
         remote.attach(application, main);
         Record record = new Record(root, info, intent, token, null, null, -1);
         record.reported = new Configuration(root.getResources().getConfiguration());
@@ -302,10 +304,11 @@ final class FrameworkActivities {
     }
 
     // GrantPermissionsActivity: RESULT_OK with each requested name and its
-    // grant. This profile has no permission UI, so a permission not granted
-    // at install time stays denied, as when the user declines. Like the
-    // controller's translucent Activity, the caller pauses, receives the
-    // result, then resumes.
+    // grant. The only permission with a question is POST_NOTIFICATIONS
+    // (FrameworkNotificationConsent); any other not granted at install time
+    // stays denied, as when the user declines. Like the controller's
+    // translucent Activity, the caller pauses, receives the result, then
+    // resumes.
     // Activity.requestPermissions records its request (mHasCurrentPermissionsRequest)
     // only after startActivityForResult returns; on Android the result
     // arrives later from another process. A request made off the main thread
@@ -335,6 +338,20 @@ final class FrameworkActivities {
     private void grantResult(String[] names, Record caller, String resultWho, int requestCode)
             throws Exception {
         if (caller == null) return;
+        // The question for POST_NOTIFICATIONS is an ordinary dialog over the caller, which stays resumed while it is
+        // up; the result follows the answer. A dismissed question denies once. An Activity that finished meanwhile
+        // gets no result.
+        PackageInfo installed = packages.installedPackage();
+        if (installed != null && FrameworkNotificationConsent.request(caller.activity, installed, names, () -> {
+            if (caller.activity.isFinishing()) return;
+            try { deliverGrants(names, caller, resultWho, requestCode); }
+            catch (Exception error) { throw new RuntimeException("Unable to deliver permission result", error); }
+        })) return;
+        deliverGrants(names, caller, resultWho, requestCode);
+    }
+
+    private void deliverGrants(String[] names, Record caller, String resultWho, int requestCode)
+            throws Exception {
         int[] grants = new int[names.length];
         for (int i = 0; i < names.length; i++)
             grants[i] = packages.checkPermission(names[i], application.getApplicationInfo().uid,
@@ -388,6 +405,7 @@ final class FrameworkActivities {
                 resume(activity);
                 show(activity);
                 System.out.println("APP_ACTIVITY_RESUMED " + info.name);
+                FrameworkNotificationConsent.activityResumed();
             }
             // Once the new Activity is visible, the ones it covers stop.
             for (Record revealed : ensureVisibility()) setVisible(revealed.activity, true);
@@ -917,6 +935,16 @@ final class FrameworkActivities {
 
     private synchronized Record top() {
         return stack.isEmpty() ? null : stack.get(stack.size() - 1);
+    }
+
+    // The Activity on top while it is resumed (FrameworkNotificationConsent puts its question over it), or null.
+    private Activity resumedTop() {
+        try {
+            Record record = top();
+            return record != null && resumedState(record.activity) ? record.activity : null;
+        } catch (Exception error) {
+            return null;
+        }
     }
 
     synchronized boolean contains(IBinder token) { return find(token) != null; }

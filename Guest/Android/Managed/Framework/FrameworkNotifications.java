@@ -338,7 +338,10 @@ final class FrameworkNotifications implements FrameworkServices.Call {
                         return Objects.equals(delegate, a[0]) && delegateUid == Process.myUid();
                     case createNotificationChannels:
                         for (Object value : list(a[1])) create((NotificationChannel) value);
-                        write(file); return null;
+                        write(file);
+                        // An app that targets below Android 13 is asked once it has channels and an Activity on screen.
+                        if (owner.applicationInfo.uid == Process.myUid()) FrameworkNotificationConsent.channelsCreated(owner);
+                        return null;
                     case createNotificationChannelGroups:
                         for (Object value : list(a[1])) create((NotificationChannelGroup) value);
                         write(file); return null;

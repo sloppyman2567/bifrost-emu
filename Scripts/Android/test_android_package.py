@@ -946,6 +946,82 @@ class LauncherProfileTests(unittest.TestCase):
         dialog.reset_profile()
         self.assertTrue(dialog.clipboard.isChecked())
 
+    def test_the_notifications_setting_asks_by_default_and_allow_or_block_reach_the_guest(self):
+        import android_managed
+        from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
+        self.assertIn("notifications", KEYS)
+        self.assertEqual([parse("notifications", value) for value in ("ask", "allow", "block")], ["ask", "allow", "block"])
+        with self.assertRaises(ValueError):
+            parse("notifications", "on")
+        # ask is what the guest does without a variable, so only an answer for the app is passed on.
+        self.assertEqual(launch_changes({}), ([], {}))
+        self.assertEqual(launch_changes({"notifications": "ask"}), ([], {}))
+        self.assertEqual(launch_changes({"notifications": "allow"}), ([], {"BIFROST_ANDROID_NOTIFICATIONS": "allow"}))
+        self.assertEqual(launch_changes({"notifications": "block"}), ([], {"BIFROST_ANDROID_NOTIFICATIONS": "block"}))
+        self.assertIn("BIFROST_ANDROID_NOTIFICATIONS", WINDOW_ENVIRONMENT)   # a sign-in window follows its own setting
+        for value in (None, "", "ask"):
+            self.assertEqual(android_managed.notifications_environment({} if value is None
+                                                                       else {"BIFROST_ANDROID_NOTIFICATIONS": value}), {})
+        for value in ("allow", "block"):
+            self.assertEqual(android_managed.notifications_environment({"BIFROST_ANDROID_NOTIFICATIONS": value}),
+                             {"BIFROST_ANDROID_NOTIFICATIONS": value})
+        with self.assertRaises(ValueError):
+            android_managed.notifications_environment({"BIFROST_ANDROID_NOTIFICATIONS": "Allow"})
+        self.assertIn("Framework/FrameworkNotificationConsent.java", android_managed.LAUNCHER_SOURCES)
+        dialog = self.edit({})
+        self.assertEqual(dialog.notifications.currentData(), "ask")
+        self.assertNotIn("notifications", dialog.result_settings())
+        dialog.notifications.setCurrentIndex(dialog.notifications.findData("block"))
+        self.assertEqual(dialog.result_settings()["notifications"], "block")
+        dialog.reset_profile()
+        self.assertEqual(dialog.notifications.currentData(), "ask")
+        self.assertEqual(self.edit({"notifications": "allow"}).notifications.currentData(), "allow")
+
+    def test_the_process_host_reads_and_saves_the_notifications_answer_for_its_app_only(self):
+        import android_processes
+        def ask(host, token=None, **fields):
+            data = json.dumps(dict(fields, token=host.token if token is None else token)).encode()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(5)
+                client.connect(str(host.path))
+                client.sendall(struct.pack("!I", len(data)) + data)
+                length = struct.unpack("!I", android_processes.ProcessHost.receive(client, 4))[0]
+                return json.loads(android_processes.ProcessHost.receive(client, length))
+        with tempfile.TemporaryDirectory(prefix="asgard-consent-") as directory:
+            root = Path(directory)
+            app = root / "state" / "com.example.game"
+            app.mkdir(parents=True)
+            (app / android_settings.SETTINGS).write_text(json.dumps({"clipboard": False}))
+            stub = root / "emulator"
+            stub.write_text("#!/bin/sh\nexec sleep 30\n")
+            stub.chmod(0o755)
+            hosts = []
+            for name, settings in (("app", app), ("system", None)):
+                hosts.append(android_processes.ProcessHost(
+                    root / name / "rootfs", stub, ["--android-binder-broker", str(root / (name + "-binder"))],
+                    dict(os.environ), "/data/local/tmp/x.dex", root / name / "logs", settings=settings))
+                self.addCleanup(hosts[-1].close)
+            host, system = hosts
+            self.assertEqual(ask(host, operation="notification_consent"), {"value": "ask"})
+            self.assertEqual(ask(host, operation="notification_consent", value="allow"), {"value": "allow"})
+            saved = json.loads((app / android_settings.SETTINGS).read_text())
+            self.assertEqual(saved, {"clipboard": False, "notifications": "allow"})   # the other settings stay
+            self.assertEqual(ask(host, operation="notification_consent"), {"value": "allow"})
+            # Once it is decided, the app can neither change it nor put it back to ask.
+            self.assertIn("error", ask(host, operation="notification_consent", value="block"))
+            self.assertEqual(android_settings.load(app)["notifications"], "allow")
+            (app / android_settings.SETTINGS).write_text(json.dumps({"notifications": "block"}))   # the user's own choice
+            self.assertIn("error", ask(host, operation="notification_consent", value="allow"))
+            self.assertEqual(ask(host, operation="notification_consent"), {"value": "block"})
+            (app / android_settings.SETTINGS).write_text("{}")
+            for bad in ("ask", "Allow", "", 1, True, ["allow"]):
+                self.assertIn("error", ask(host, operation="notification_consent", value=bad), repr(bad))
+            self.assertEqual(android_settings.load(app), {})
+            self.assertIn("error", ask(host, token="0" * 64, operation="notification_consent", value="allow"))
+            # A system app's session has no setting to read or save.
+            self.assertIn("error", ask(system, operation="notification_consent"))
+            self.assertIn("error", ask(system, operation="notification_consent", value="allow"))
+
     def test_the_controller_setting_reaches_the_emulator_and_defaults_to_auto(self):
         from android_settings import KEYS, launch_changes, parse
         self.assertIn("controller", KEYS)

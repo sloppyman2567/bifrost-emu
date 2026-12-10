@@ -114,7 +114,7 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
   code is what waits (an Android app's `exit_group` ends the process at once), and what it waits for isn't known yet.
 
 - Settings screens, notifications on the desktop, and network discovery.
-- Alarms and jobs that survive a restart, and a proper permission model.
+- Alarms and jobs that survive a restart, and a question for each permission other than notifications.
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.
 - Lower memory use.

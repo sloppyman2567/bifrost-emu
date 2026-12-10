@@ -879,6 +879,7 @@ public final class ManagedServiceBatch {
             missing.setGroup("absent"); manager.createNotificationChannel(missing);
         });
         check(!manager.areNotificationsEnabled(), "runtime notification permission was invented");
+        notificationConsent(context, manager, packages);
         manager.setNotificationDelegate(NAME);
         check(NAME.equals(manager.getNotificationDelegate()), "notification delegate not recorded");
         manager.setNotificationDelegate("com.google.android.gms");
@@ -904,6 +905,50 @@ public final class ManagedServiceBatch {
         manager.deleteNotificationChannelGroup("games");
         check(manager.getNotificationChannelGroup("games") == null && manager.getNotificationChannel("rewards") == null,
                 "group deletion did not delete its channels");
+    }
+
+    // The Notifications setting (FrameworkNotificationConsent): ask keeps POST_NOTIFICATIONS denied, an answer of allow
+    // grants it only to an app that declares it (this one targets 35), and block denies it again, so a post is dropped.
+    // The question itself needs a window; this checks what it leaves behind and when it is not asked.
+    private static void notificationConsent(Context context, NotificationManager manager, FrameworkPackages packages)
+            throws Exception {
+        final String post = "android.permission.POST_NOTIFICATIONS";
+        // installedPackage() hands out a copy; the permission checks read the real one.
+        java.lang.reflect.Field field = FrameworkPackages.class.getDeclaredField("installed");
+        field.setAccessible(true);
+        PackageInfo installed = (PackageInfo) field.get(packages);
+        String[] before = installed.requestedPermissions;
+        check(context.checkSelfPermission(post) == android.content.pm.PackageManager.PERMISSION_DENIED,
+                "ask left POST_NOTIFICATIONS granted");
+        FrameworkNotificationConsent.answer("allow");
+        check(!manager.areNotificationsEnabled() && context.checkSelfPermission(post)
+                == android.content.pm.PackageManager.PERMISSION_DENIED, "allow granted a permission the app does not declare");
+        boolean[] ran = {false};
+        check(!FrameworkNotificationConsent.request(null, installed, new String[] {post}, () -> ran[0] = true) && !ran[0],
+                "a question for an app that does not declare the permission");
+        installed.requestedPermissions = Arrays.copyOf(before, before.length + 1);
+        installed.requestedPermissions[before.length] = post;
+        check(manager.areNotificationsEnabled() && context.checkSelfPermission(post)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED, "allow did not grant a declared permission");
+        manager.createNotificationChannel(new NotificationChannel("consent", "Consent", NotificationManager.IMPORTANCE_DEFAULT));
+        android.app.Notification hello = new android.app.Notification.Builder(context, "consent")
+                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Hello").build();
+        manager.notify(7, hello);
+        check(manager.getActiveNotifications().length == 1, "an allowed app's notification was dropped");
+        check(!FrameworkNotificationConsent.request(null, installed, new String[] {post}, () -> ran[0] = true) && !ran[0],
+                "a question for an app that already allowed it");
+        FrameworkNotificationConsent.answer("block");
+        check(!manager.areNotificationsEnabled(), "block left notifications enabled");
+        manager.notify(8, hello);
+        check(manager.getActiveNotifications().length == 1, "a blocked app's notification was kept");
+        check(!FrameworkNotificationConsent.request(null, installed, new String[] {"android.permission.CAMERA"},
+                () -> ran[0] = true) && !ran[0], "a question for another permission");
+        manager.cancelAll();
+        manager.deleteNotificationChannel("consent");
+        installed.requestedPermissions = before;
+        FrameworkNotificationConsent.answer("ask");   // the default, for the checks after this one
+        check(!manager.areNotificationsEnabled(), "ask did not deny again");
+        System.out.println("MANAGED_NOTIFICATION_CONSENT_OK");
     }
 
     // android.media.audiofx loads, reports no effects, and refuses one the way a device without the engine does.

@@ -335,7 +335,7 @@ python3 Scripts/Android/asgard.py config org.example.package clipboard off
 ([details](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04))
 
 An app's settings in the launcher are its compatibility profile. General
-contains window stats, Back key, network mode, clipboard sharing, the current bundled Android API,
+contains window stats, Back key, network mode, clipboard sharing, notifications, the current bundled Android API,
 a button to open the app environment folder, and "Clear data…" and "Uninstall…".
 Compatibility contains an
 Android emulator flag selector (Runtime default / Off / On) and an editable
@@ -377,6 +377,7 @@ mean the game process has already launched.
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
 | `google_account` | `on`, `off` | whether the app may use the Google account you added to Asgard (see [Google account](#google-account)). Unset, only an app that already had the account has it; an app that has it can likely read the saved sign-in |
 | `clipboard` | `on`, `off` | `on` (the default) shares copied plain text with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |
+| `notifications` | `ask`, `allow`, `block` | whether the app may post notifications. `ask` (the default) keeps them off until the app asks for the permission, then shows Android's own question in the app's window and saves your answer here; `allow` and `block` answer for the app (`BIFROST_ANDROID_NOTIFICATIONS`). An answer you or the question saved can't be changed by the app. Notifications don't reach the desktop yet ([details](ANDROID_RUNTIME_REFERENCE.md#notification-permission-question-2026-12-09)) |
 
 ### Frames on a fast monitor (2026-12-01)
 

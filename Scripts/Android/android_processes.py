@@ -237,8 +237,11 @@ class ZygoteChild:
 class ProcessHost:
     def __init__(self, root, emu, emu_args, environment, dex, logs, art_options=(), media_mask=None,
                  activities=None, task_session=None, state=None, activity_finished=None, zygote=False,
-                 media_destination=None):
+                 media_destination=None, settings=None):
         self.root, self.emu = Path(root), str(emu)
+        # The app's settings directory (android_settings): notification_consent reads and saves its Notifications choice.
+        # None, for a system app's session, refuses it.
+        self.settings = None if settings is None else Path(settings)
         # Where finished MediaStore images go on the host (~/Pictures/Bifrost/<app>); None refuses publish_media.
         self.media_destination = media_destination
         # Runs Activities of other apps' packages that the guest asks for (android_google.ActivityRelay).
@@ -488,6 +491,23 @@ class ProcessHost:
                     fcntl.lockf(self.leases, fcntl.LOCK_UN, 1, child['uid'] - 99000)
                 del self.children[key]
 
+    def notification_consent(self, answer=None):
+        """The app's Notifications setting (ask, allow or block); an answer saves what the user chose in Android's question."""
+        if self.settings is None:
+            raise ValueError('Notification settings are unavailable')
+        import android_settings
+        current = android_settings.effective(self.settings).get('notifications', 'ask')
+        if answer is None:
+            return dict(value=current)
+        # Only an answer to the question is saved, and only while nobody has chosen: the app can never put the setting
+        # back to ask or change what the user set (in the library, `asgard config` or an earlier answer).
+        if answer not in ('allow', 'block'):
+            raise ValueError('Invalid notification answer')
+        if current != 'ask':
+            raise ValueError('The notification setting is already decided')
+        android_settings.save(self.settings, {**android_settings.load(self.settings), 'notifications': answer})
+        return dict(value=answer)
+
     def serve(self, client):
         client.settimeout(5)
         try:
@@ -516,6 +536,8 @@ class ProcessHost:
                 if self.media_destination is None:
                     raise ValueError('Saving pictures to the host is unavailable')
                 response = publish_media(self.root, request['path'], self.media_destination)
+            elif request['operation'] == 'notification_consent':
+                response = self.notification_consent(request.get('value'))
             elif request['operation'] == 'home':
                 response = self.home()
             elif request['operation'] == 'am':

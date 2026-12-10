@@ -1151,7 +1151,7 @@ server classes, for one app, user 0 and the default device:
 | Service | Model |
 |---|---|
 | `uimode` | Normal UI mode, night mode locked and following the desktop's colour scheme ([colour scheme](#colour-scheme-2026-11-08)), contrast 0 (`config_lockDayNightMode`). Process, Activity and bind configurations carry `uiMode` 0x11 (light) or 0x21 (dark). Per-app configuration of the opposite mode throws: it needs a configuration change. |
-| `permissionmgr`, `permission_checker` | Delegate to the install-time grants (normal permissions granted, runtime permissions denied), retained framework-res/app permission definitions, no user rationale, no policy revocation, Android 15's 24 `platform.xml` split permissions, attribution registration. Proxy chains through other uids are hard-denied. |
+| `permissionmgr`, `permission_checker` | Delegate to the install-time grants (normal permissions granted, runtime permissions denied except `POST_NOTIFICATIONS`, which follows the Notifications setting), retained framework-res/app permission definitions, no user rationale, no policy revocation, Android 15's 24 `platform.xml` split permissions, attribution registration. Proxy chains through other uids are hard-denied. |
 | `batteryproperties`, `batterystats` | The host's own battery, read from `/sys/class/power_supply` through the VFS (see Battery below). A host without a battery is a full one on AC mains: present, 100%, `FULL`, `GOOD`, plugged AC, 4200 mV, 25.0 C, Li-ion. `registerReceiver` returns the sticky `ACTION_BATTERY_CHANGED` intent. `takeUidSnapshot(s)` gives the uid's health stat layout with no measurements. |
 | `media_metrics` | `MediaMetricsManagerService`: playback, recording, transcoding, editing and bundle session ids are random 96-bit URL-safe Base64 strings; reports and `releaseSessionId` are accepted and dropped (statsd does not run here). The native `media.metrics` Binder is separate (`FrameworkNativeServices`). |
 | `locale` | `LocaleManagerService` for one app: an app reads its own app-specific locales (empty), `getSystemLocales` is the system configuration's, another package needs `READ_APP_SPECIFIC_LOCALES`/`CHANGE_CONFIGURATION`, an unknown package is `IllegalArgumentException`, an override `LocaleConfig` is kept per package. Setting a different app locale would change the app's configuration and is `UnsupportedOperationException`, not a silent success. |
@@ -2688,6 +2688,41 @@ both ways through the plugin fixture. `SDL_ClipboardEvent.owner` is in SDL's hea
 clipboard working in Azur Lane on their desktop (2026-12-05); which directions they used was not recorded. Not checked:
 other compositors, X11 by itself, and `ManagedServiceBatch` in the interpreter with these checks.
 
+### Notification permission question (2026-12-09)
+
+`POST_NOTIFICATIONS` is the one runtime permission a user answers. The per-app `notifications` setting (`ask`, the default,
+`allow` or `block`) decides it: `FrameworkPackages.checkPermission` gives the session app the grant when the state is
+`allow` and the app declares the permission or targets below Android 13, which Android grants it implicitly. `ask` and
+`block` leave it denied, so `areNotificationsEnabled()` is false and a post is dropped, as before. Every permission
+service (`permissionmgr`, `permission_checker`, `Context.checkSelfPermission`) goes through `checkPermission`;
+`PackageInfo.requestedPermissionsFlags` still shows only the install-time grants.
+
+- **State.** `FrameworkNotificationConsent` starts from `BIFROST_ANDROID_NOTIFICATIONS` (`allow` or `block`; unset is
+  `ask`), which `android_managed.notifications_environment` adds to the guest environment. A process still at `ask` looks
+  at the supervisor's saved answer (`ProcessHost` operation `notification_consent`, no value) at most every five seconds,
+  from a thread of its own, never inside the permission check.
+- **The question.** When an app calls `requestPermissions` with `POST_NOTIFICATIONS` while the state is `ask`,
+  `FrameworkActivities.grantResult` puts an `AlertDialog` ("Allow <app> to send you notifications?") over the caller, which
+  stays resumed, and delivers the result once it is gone. An app that targets below Android 13 is asked once per process, at
+  the first Activity on screen after it creates a channel, as the system does
+  ([Android's rules](https://developer.android.com/develop/ui/compose/notifications/notification-permission)). Allow and
+  Don't allow save `allow` and `block`; Back or a touch outside denies once and saves nothing. One question shows at a time,
+  and a second request waits for its answer.
+- **The host decides.** The supervisor saves only `allow` or `block`, and only while the saved setting is still `ask`: an
+  app cannot put it back to `ask` or change what the user chose in the library, with `asgard config`, or in the question. It
+  can still answer for itself while the setting is `ask`, because its code runs in the process that holds the supervisor's
+  token (as with `open_url`); a host-drawn question would close that. A system app's session has no setting and stays at
+  `ask`. Processes that are already running keep their value until their next look (at most five seconds at `ask`) or until
+  they restart (after `allow` or `block`).
+- Nothing is shown on the desktop yet: an allowed app's notifications stay in `FrameworkNotifications`' store.
+Checked: the setting, its guest variable and the library page (`test_the_notifications_setting_asks_by_default_and_allow_or_block_reach_the_guest`,
+offscreen, PyQt6 and PySide6, and a render of the page); the supervisor operation over its real socket, including a refused
+change of a decided setting (`test_the_process_host_reads_and_saves_the_notifications_answer_for_its_app_only`); and
+`MANAGED_NOTIFICATION_CONSENT_OK` in `ManagedServiceBatch` (JIT and interpreter): ask denies, allow grants only an app that
+declares the permission, a post is kept or dropped, and no question is asked for another permission or an app that
+already allowed it. Not checked: the dialog in a real window (neither a request from an app that targets Android 13 or
+above, nor the older-target path), another process picking up an answer, and `getPackageInfo` flags.
+
 ### Window visibility (2026-11-07)
 
 When the host window stops being visible ([plugin `BIFROST_WINDOW_VISIBILITY`](ANDROID_WINDOW_PLUGINS.md#visibility-2026-11-07))
@@ -2943,8 +2978,8 @@ implements only `areNotificationsEnabled(pkg)`, following Android 15's
 [NotificationManagerService](https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/services/core/java/com/android/server/notification/NotificationManagerService.java)
 and [PermissionHelper](https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/services/core/java/com/android/server/notification/PermissionHelper.java):
 a foreign package gets `SecurityException`, and the answer is the package's
-`POST_NOTIFICATIONS` grant. This profile grants no runtime permissions, so it
-reports false, as on a device where the user has not allowed notifications.
+`POST_NOTIFICATIONS` grant, which follows the app's Notifications setting
+([the question](#notification-permission-question-2026-12-09)): false until the user allows it.
 Posting is described under Foreground services and notifications below; listeners still throw.
 
 Without the service, `NotificationManager.areNotificationsEnabled()` threw
@@ -2984,8 +3019,8 @@ in-memory store of this process's `StatusBarNotification`s, following
 a post to a channel the app never created (an app targeting Android 8+ has no implicit one), to a channel with
 `IMPORTANCE_NONE`, or by an app without `POST_NOTIFICATIONS` that is not a foreground service, is dropped without an
 error; only a foreground service's own notification keeps `FLAG_FOREGROUND_SERVICE` (and loses `FLAG_AUTO_CANCEL`); an
-app cannot cancel a notification that carries the flag. This profile grants no runtime permissions, so an app's own
-`notify()` is blocked, as on a device where the user has not allowed notifications.
+app cannot cancel a notification that carries the flag. Until the user allows notifications (the app's Notifications
+setting), an app's own `notify()` is blocked, as on a device where they are off.
 
 Not modelled (checked against the source only): the 10 s deadline after which an app that did not call `startForeground`
 after `startForegroundService` is crashed, background-start restrictions, the `OP_START_FOREGROUND` app op, the short
@@ -3123,8 +3158,10 @@ permission controller, built by `Activity.requestPermissions`
 It is answered as `GrantPermissionsActivity` would: the caller pauses, receives
 `RESULT_OK` with `EXTRA_REQUEST_PERMISSIONS_NAMES`/`_RESULTS` through
 `dispatchActivityResult` (so `onRequestPermissionsResult` runs), then resumes.
-With no permission UI, each grant is the install-time `checkPermission`
-result, so runtime permissions come back denied, as if the user declined.
+Each grant is the `checkPermission` result: the install-time grants, and
+`POST_NOTIFICATIONS` from the app's Notifications setting
+([the question](#notification-permission-question-2026-12-09)). Any other runtime
+permission comes back denied, as if the user declined.
 `requestPermissions` marks its request pending only after
 `startActivityForResult` returns, and Unity calls it off the main thread; an
 Activity's own result is therefore delivered once that mark is set (bounded

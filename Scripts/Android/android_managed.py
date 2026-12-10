@@ -53,6 +53,7 @@ LAUNCHER_SOURCES = ("ManagedLauncher.java", "ManagedZygote.java", "ActivityProbe
                     "Framework/FrameworkPermissions.java", "Framework/FrameworkUiMode.java",
                     "Framework/FrameworkBattery.java", "Framework/FrameworkVibrator.java",
                     "Framework/FrameworkKeyguard.java", "Framework/FrameworkClipboard.java",
+                    "Framework/FrameworkNotificationConsent.java",
                     "Framework/FrameworkAlarms.java", "Framework/FrameworkAccounts.java",
                     "Framework/FrameworkAccountStore.java", "Framework/FrameworkMediaSessions.java",
                     "Framework/FrameworkLocation.java", "Framework/FrameworkSettingsDefaults.java",
@@ -385,6 +386,16 @@ def theme_environment(environ):
     if theme not in ("light", "dark"):
         raise ValueError("BIFROST_ANDROID_THEME must be light or dark")
     return {"BIFROST_ANDROID_THEME": theme}
+
+
+def notifications_environment(environ):
+    """The guest variable for the app's Notifications setting; unset or ask leaves the permission to the app's request."""
+    value = environ.get("BIFROST_ANDROID_NOTIFICATIONS")
+    if value in (None, "", "ask"):
+        return {}
+    if value not in ("allow", "block"):
+        raise ValueError("BIFROST_ANDROID_NOTIFICATIONS must be ask, allow or block")
+    return {"BIFROST_ANDROID_NOTIFICATIONS": value}
 
 
 def set_soname(path, soname):
@@ -1425,7 +1436,8 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                                       ROOT / "build/android-art/rootfs",
                                       ROOT / "build/android-adapters", dex, media_mask)
         guest_env = dict(guest_env, **network.result(), **window_mode_environment(os.environ),
-                         **resolution_environment(os.environ), **theme_environment(os.environ))
+                         **resolution_environment(os.environ), **theme_environment(os.environ),
+                         **notifications_environment(os.environ))
         guest_env["PATH"] = "/system/bin:/apex/com.android.runtime/bin"
         session_preload = {"LD_PRELOAD": "/system/lib64/" + BINDER_ATTACH}
     process_session.update(phase="Optimizing Android app code")
@@ -1489,7 +1501,8 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 media_mask=media_mask, activities=relay, task_session=process_session, state=app.parent,
                 activity_finished=completion, zygote=True,
                 media_destination=pictures_directory() / "Bifrost"
-                    / media_folder(metadata.get("label"), metadata["package"]))))
+                    / media_folder(metadata.get("label"), metadata["package"]),
+                settings=None if metadata.get("system") else app)))
             process_session.task_control = process_host.task
             environment = process_host.environment
             command[1:1] = ["--android-binder-broker", process_host.socket]

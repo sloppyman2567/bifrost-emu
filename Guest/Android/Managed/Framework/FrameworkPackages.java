@@ -1014,8 +1014,11 @@ final class FrameworkPackages {
                 || peers.values().stream().anyMatch(peer -> peer.applicationInfo.uid == uid)))
             return PackageManager.PERMISSION_GRANTED;
         if (pkg != null && uid == pkg.applicationInfo.uid)
-            return grantedPermissions.contains(permission) ? PackageManager.PERMISSION_GRANTED
-                    : PackageManager.PERMISSION_DENIED;
+            // The one runtime permission the user answers (FrameworkNotificationConsent): the Notifications setting.
+            return grantedPermissions.contains(permission)
+                    || FrameworkNotificationConsent.POST_NOTIFICATIONS.equals(permission)
+                            && FrameworkNotificationConsent.granted(pkg)
+                    ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
         String pending = pendingUids.get(uid);
         if (pending != null) materialize(pending);
         for (PackageInfo system : systemPackages.values())
