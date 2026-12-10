@@ -113,7 +113,9 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - An Android app can hang while it quits: after `System.exit`, its process and window stay until it is killed. The app's own exit
   code is what waits (an Android app's `exit_group` ends the process at once), and what it waits for isn't known yet.
 
-- Settings screens, notifications on the desktop, and network discovery.
+- Settings screens and network discovery.
+- Clicking a notification on the desktop, its buttons, and dismissing it there don't reach the app yet, a notification's own icon isn't shown,
+  and a notification posted by a service in another process isn't shown at all.
 - Alarms and jobs that survive a restart, and a question for each permission other than notifications.
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.

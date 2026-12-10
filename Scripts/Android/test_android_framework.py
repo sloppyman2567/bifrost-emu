@@ -26,6 +26,34 @@ from android_managed import (LogdReceiver, install_managed_graphics, installed_a
                              host_network_environment, install_settings_key, add_trace_arguments,
                              trace_options, collect_trace)
 
+BATCH_PACKAGE = "org.bifrost.servicebatch"
+# What ManagedServiceBatch's notification check must send the supervisor, in order: an ongoing notification is not sent,
+# a long one is cut to 128 and 1024 characters, an update goes again, and each cancel follows.
+BATCH_NOTIFICATIONS = [("post", (BATCH_PACKAGE, 7, None), "Hello", "world", 3, 0),
+                       ("post", (BATCH_PACKAGE, 10, None), "T" * 128, "x" * 1024, 3, 0),
+                       ("post", (BATCH_PACKAGE, 7, None), "Hello", "again", 3, 0),
+                       ("cancel", (BATCH_PACKAGE, 7, None)),
+                       ("cancel_all", BATCH_PACKAGE)]
+
+
+class RecordingNotifier:
+    """Stands in for android_notify.Notifier: keeps what the supervisor was sent, in order."""
+
+    def __init__(self):
+        self.events = []
+
+    def post(self, key, title, text, importance, timeout):
+        self.events.append(("post", key, title, text, importance, timeout))
+
+    def cancel(self, key):
+        self.events.append(("cancel", key))
+
+    def cancel_all(self, package):
+        self.events.append(("cancel_all", package))
+
+    def close(self):
+        pass
+
 
 def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), properties=(), services=False,
         libraries=(), main_class="FrameworkProbe", app=None, probe_args=(), managed_graphics=None,
@@ -107,6 +135,7 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
             if app_id is not None:
                 arguments += ["--android-app-id", str(app_id)]
             arguments += ["--android-runtime", "--rootfs", str(root), "/system/bin/app_process64"] + program
+        notifications = RecordingNotifier() if main_class == "ManagedServiceBatch" else None
         log_path = output / (mode + ".log")
         started = time.monotonic()
         timed_out = False
@@ -117,7 +146,7 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
                     (["--no-jit"] if mode == "interp" else []) +
                     (["--android-binder-broker", str(binder_broker)] if binder_broker else []), environment,
                     "/data/local/tmp/probe.dex", output / "processes", trace_args,
-                    media_destination=output / (mode + "-pictures"))))
+                    media_destination=output / (mode + "-pictures"), notifier=notifications)))
                 environment = process_host.environment
                 arguments[1:1] = ["--android-binder-broker", process_host.socket]
             logd = LogdReceiver(root, logd_sink)
@@ -195,6 +224,12 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
             if pictures.is_dir() and sorted(path.name for path in pictures.iterdir()) == ["bifrost-probe (1).png", "bifrost-probe.png"] \
                     and all(path.read_bytes() == picture for path in pictures.iterdir()):
                 text += "\nHOST_MEDIA_PUBLISHED"
+            # The notification relay sent the supervisor exactly what the batch's allowed app posted and cancelled.
+            markers += ("HOST_NOTIFICATIONS_RELAYED",)
+            if notifications.events == BATCH_NOTIFICATIONS:
+                text += "\nHOST_NOTIFICATIONS_RELAYED"
+            else:
+                print("notifications sent to the supervisor:", notifications.events, file=sys.stderr)
         finished = child.returncode == 0 or (play and timed_out)
         passed = finished and not guest_failure and (play or not timed_out) \
             and all(marker in text for marker in markers) and (not play or frames >= 5)

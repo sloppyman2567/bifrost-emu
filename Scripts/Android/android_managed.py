@@ -28,6 +28,7 @@ import file_digests
 import android_framework
 import android_google
 import android_microg
+import android_notify
 import android_paths
 from android_processes import ProcessHost, media_folder, pictures_directory
 
@@ -54,6 +55,7 @@ LAUNCHER_SOURCES = ("ManagedLauncher.java", "ManagedZygote.java", "ActivityProbe
                     "Framework/FrameworkBattery.java", "Framework/FrameworkVibrator.java",
                     "Framework/FrameworkKeyguard.java", "Framework/FrameworkClipboard.java",
                     "Framework/FrameworkNotificationConsent.java",
+                    "Framework/FrameworkNotificationRelay.java",
                     "Framework/FrameworkAlarms.java", "Framework/FrameworkAccounts.java",
                     "Framework/FrameworkAccountStore.java", "Framework/FrameworkMediaSessions.java",
                     "Framework/FrameworkLocation.java", "Framework/FrameworkSettingsDefaults.java",
@@ -1494,6 +1496,13 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
             relay = None if metadata.get("system") else android_google.ActivityRelay(
                 app.parent, root, android_google.session_options(emu, emu_args, no_jit, window_plugin),
                 None if shares_google else refuse_google)
+            notifier = None
+            if not metadata.get("system"):   # a system app's session has no setting to show notifications under
+                import android_desktop, android_settings
+                notifier = android_notify.Notifier(
+                    metadata.get("label"), metadata["package"], icon=app / "desktop-icon.png",
+                    entry=android_desktop.desktop_id(metadata["package"]),
+                    allowed=lambda: android_settings.effective(app).get("notifications", "ask") == "allow")
             process_host = services.enter_context(closing(ProcessHost(guest_root, emu,
                     list(emu_args) + (["--no-jit"] if no_jit else [])
                     + (["--android-window-plugin", str(window_plugin)] if window_plugin else []),
@@ -1502,7 +1511,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 activity_finished=completion, zygote=True,
                 media_destination=pictures_directory() / "Bifrost"
                     / media_folder(metadata.get("label"), metadata["package"]),
-                settings=None if metadata.get("system") else app)))
+                settings=None if metadata.get("system") else app, notifier=notifier)))
             process_session.task_control = process_host.task
             environment = process_host.environment
             command[1:1] = ["--android-binder-broker", process_host.socket]

@@ -22,6 +22,7 @@ URL = re.compile(r'https?://[^\s\x00-\x1f\x7f]{1,2000}\Z')
 OPEN_INTERVAL = 1.0
 SAME_LINK_WINDOW = 30.0
 PROCESS_NAME = re.compile(r'[A-Za-z0-9_.:-]{1,63}\Z')
+NOTIFICATION_PACKAGE = re.compile(r'[A-Za-z0-9_.]{1,255}\Z')
 TRACE_OPTION = '-Dbifrost.apk.trace.dir='
 # Shared storage inside an app's root, and the folders MediaStore keeps images in (FrameworkMediaStore).
 MEDIA_STORAGE = ('storage', 'emulated', '0')
@@ -237,8 +238,10 @@ class ZygoteChild:
 class ProcessHost:
     def __init__(self, root, emu, emu_args, environment, dex, logs, art_options=(), media_mask=None,
                  activities=None, task_session=None, state=None, activity_finished=None, zygote=False,
-                 media_destination=None, settings=None):
+                 media_destination=None, settings=None, notifier=None):
         self.root, self.emu = Path(root), str(emu)
+        # Shows the app's notifications on the desktop (android_notify.Notifier); None, for a system app's session, refuses them.
+        self.notifier = notifier
         # The app's settings directory (android_settings): notification_consent reads and saves its Notifications choice.
         # None, for a system app's session, refuses it.
         self.settings = None if settings is None else Path(settings)
@@ -508,6 +511,39 @@ class ProcessHost:
         android_settings.save(self.settings, {**android_settings.load(self.settings), 'notifications': answer})
         return dict(value=answer)
 
+    @staticmethod
+    def notification_key(request):
+        package, number, tag = request.get('package'), request.get('id'), request.get('tag')
+        if (not isinstance(package, str) or not NOTIFICATION_PACKAGE.match(package) or type(number) is not int
+                or not -2 ** 31 <= number < 2 ** 31 or tag is not None and (not isinstance(tag, str) or len(tag) > 128)):
+            raise ValueError('Invalid notification key')
+        return package, number, tag
+
+    def notify(self, request):
+        """An app's notification for the desktop. The notifier cleans the text and checks the setting; this only queues it."""
+        if self.notifier is None:
+            raise ValueError('Desktop notifications are unavailable')
+        key = self.notification_key(request)
+        title, text = request.get('title', ''), request.get('text', '')
+        importance, timeout = request.get('importance', 3), request.get('timeout', 0)
+        if (not isinstance(title, str) or not isinstance(text, str) or type(importance) is not int
+                or type(timeout) is not int or not 0 <= importance <= 5 or timeout < 0):
+            raise ValueError('Invalid notification')
+        self.notifier.post(key, title, text, importance, timeout)
+        return {}
+
+    def notify_cancel(self, request):
+        if self.notifier is None:
+            raise ValueError('Desktop notifications are unavailable')
+        if request.get('all') is True:
+            package = request.get('package')
+            if not isinstance(package, str) or not NOTIFICATION_PACKAGE.match(package):
+                raise ValueError('Invalid notification key')
+            self.notifier.cancel_all(package)
+        else:
+            self.notifier.cancel(self.notification_key(request))
+        return {}
+
     def serve(self, client):
         client.settimeout(5)
         try:
@@ -538,6 +574,10 @@ class ProcessHost:
                 response = publish_media(self.root, request['path'], self.media_destination)
             elif request['operation'] == 'notification_consent':
                 response = self.notification_consent(request.get('value'))
+            elif request['operation'] == 'notify':
+                response = self.notify(request)
+            elif request['operation'] == 'notify_cancel':
+                response = self.notify_cancel(request)
             elif request['operation'] == 'home':
                 response = self.home()
             elif request['operation'] == 'am':
@@ -582,6 +622,8 @@ class ProcessHost:
 
     def close(self):
         self.stopped.set()
+        if self.notifier is not None:
+            self.notifier.close()
         if self.activities is not None:
             self.activities.close()
         if hasattr(self, 'listener'):

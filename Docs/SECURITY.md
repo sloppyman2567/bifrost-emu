@@ -37,7 +37,9 @@ last, passwords included. For an app you don't trust, turn that off before start
 An Android app asks before it may post notifications, and your answer is saved with its settings. While the setting is still
 Ask, the app's own code can save "Allow" for itself without a click, because it talks to the same supervisor. Once you
 have chosen Allow or Block, in the question or with `asgard config APP notifications block`, the app can't change it.
-Notifications don't reach the desktop yet.
+An allowed app's notifications show on your desktop under the app's name, so the app decides what they say: a game can post a
+fake alert. The text is cleaned (no markup or links, no control or direction-changing characters) and limited, but not
+checked for meaning. Set Block to stop them: `asgard config APP notifications block`.
 
 Texture data is guest-controlled input to host code. On a host without ASTC the Vulkan thunk decodes the guest's ASTC
 blocks and re-encodes them as BC7, by default in compute shaders on the host GPU and otherwise in the emulator process

@@ -3,8 +3,9 @@
 // denied; FrameworkPackages now answers it from this state. While the state is ask, an app's request for the permission
 // puts Android's question in the app's own window (an app targeting below Android 13 never asks, so the question comes
 // once it has created a notification channel and has an Activity on screen, as the system does), and the answer is saved
-// on the host (ProcessHost `notification_consent`): for the next launch, and for the session's other processes, which
-// look at it now and then while they are still at ask. The host keeps the choice and takes an answer only while it is
+// on the host (ProcessHost `notification_consent`) for the next launch. Only the session's own process holds the
+// supervisor's token, so only it asks and saves, and it looks at the saved answer now and then while it is still at ask; a
+// child process (a service in another process) keeps the value it was started with. The host keeps the choice and takes an answer only while it is
 // still ask, so an app cannot change what the user chose; a launch that sets allow or block
 // (BIFROST_ANDROID_NOTIFICATIONS) never asks. Back or a touch outside the question denies once and saves nothing.
 import android.app.Activity;

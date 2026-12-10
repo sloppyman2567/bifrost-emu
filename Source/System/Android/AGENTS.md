@@ -170,13 +170,22 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   default) and `block` keep it denied, `allow` grants it to an app that declares it or targets below Android 13. The app is
   untrusted: the supervisor saves only `allow` or `block`, and only while the saved setting is still `ask`, so an app can
   never change a choice the user made. Keep that rule in `ProcessHost.notification_consent`, not in Java.
-  `FrameworkPackages.checkPermission` never waits for the supervisor: a process still at `ask` looks at the saved answer
-  from a thread of its own, at most every five seconds. The question is an ordinary `AlertDialog` over the caller, which
+  `FrameworkPackages.checkPermission` never waits for the supervisor: the session's process, still at `ask`, looks at the
+  saved answer from a thread of its own, at most every five seconds (a child process has no supervisor token and keeps its launch value). The question is an ordinary `AlertDialog` over the caller, which
   stays resumed; one shows at a time, its result follows the answer, and Back denies once and saves nothing. A new
   launch variable the Java side reads goes through `android_managed.notifications_environment`.
   `test_the_notifications_setting_asks_by_default_and_allow_or_block_reach_the_guest`,
   `test_the_process_host_reads_and_saves_the_notifications_answer_for_its_app_only` and `MANAGED_NOTIFICATION_CONSENT_OK`
   (`ManagedServiceBatch`) cover it; no test shows the dialog in a window.
+- Desktop notifications (`FrameworkNotificationRelay`, `ProcessHost` operations `notify` and `notify_cancel`,
+  `Scripts/Android/android_notify.py`): the guest only queues, from a daemon thread (never under `FrameworkNotifications`'
+  store lock or on a binder thread), and `ProcessHost.serve` handles one client at a time, so `notify` validates and queues and
+  never waits for the desktop. The app is untrusted: `Notifier` is the only code that runs `busctl`, and it owns the cleaning
+  (control, format and surrogate characters, markup, lengths), the flood limits and the check that the saved Notifications
+  setting is `allow`; keep those in the host, never in Java. `busctl` gets each value as one argument after `--`, never through
+  a shell. A request stays under the supervisor's 8192 bytes (the relay's caps). Ongoing, no-clear, foreground-service and
+  group-summary notifications stay off the desktop, and a child process (no supervisor token) sends none. `test_android_notify.py` and `HOST_NOTIFICATIONS_RELAYED`
+  (`test_android_framework.py`, `ManagedServiceBatch`) cover it; no test reaches a real desktop notification service.
 - The emulator passes no `BIFROST_*` variable on to a guest: a switch the Java launcher reads is added to the guest
   environment in `android_managed.launch_managed`.
 - F11 in a game window is the host's fullscreen key: the SDL3 backend takes the press, repeat and release, so it never

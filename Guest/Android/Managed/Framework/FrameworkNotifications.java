@@ -69,9 +69,12 @@ final class FrameworkNotifications implements FrameworkServices.Call {
     private final Map<String, NotificationChannelGroup> groups = new LinkedHashMap<>();
     private static final int MAGIC = 0x41534e32, MAX_BYTES = 8 * 1024 * 1024;
     private final FrameworkToasts toasts = new FrameworkToasts();
-    // Posted notifications of this process, by pkg|id|tag. Delivery to the desktop is unsupported, so they are only
-    // listed (getAppActiveNotifications) and cancelled. `foreground` holds the keys a foreground service owns.
+    // Posted notifications of this process, by pkg|id|tag: listed (getAppActiveNotifications) and cancelled here.
+    // FrameworkNotificationRelay also sends the ones that belong on the desktop to the supervisor; `relayed` holds their
+    // keys, so a cancel or an update that makes one ongoing takes it off the desktop. `foreground` holds the keys a
+    // foreground service owns.
     private final Map<String, StatusBarNotification> posted = new LinkedHashMap<>();
+    private final Set<String> relayed = new HashSet<>();
     private final Set<String> foreground = new HashSet<>();
     private String delegate;
     private int delegateUid = -1;
@@ -431,6 +434,12 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         if (!enabled || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
         posted.put(key, new StatusBarNotification(pkg.packageName, pkg.packageName, id, tag, pkg.applicationInfo.uid,
                 Process.myPid(), 0, notification, (UserHandle) UserHandle.class.getMethod("of", int.class).invoke(null, Process.myUid() / 100000), System.currentTimeMillis()));
+        if (FrameworkNotificationRelay.skipped(notification)) {
+            if (relayed.remove(key)) FrameworkNotificationRelay.cancel(pkg.packageName, id, tag);
+        } else {
+            relayed.add(key);
+            FrameworkNotificationRelay.post(pkg.packageName, id, tag, notification, channel.getImportance());
+        }
         return true;
     }
 
@@ -438,12 +447,16 @@ final class FrameworkNotifications implements FrameworkServices.Call {
     private void cancel(String packageName, String tag, int id) {
         String key = key(packageName, tag, id);
         StatusBarNotification value = posted.get(key);
-        if (value != null && (value.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0) posted.remove(key);
+        if (value != null && (value.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0) {
+            posted.remove(key);
+            if (relayed.remove(key)) FrameworkNotificationRelay.cancel(packageName, id, tag);
+        }
     }
 
     private void cancelAll(String packageName) {
         posted.values().removeIf(value -> value.getPackageName().equals(packageName)
                 && (value.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0);
+        if (relayed.removeIf(key -> key.startsWith(packageName + "|"))) FrameworkNotificationRelay.cancelAll(packageName);
     }
 
     // ActiveServices -> NMS for a foreground service's notification (id != 0, no tag). Returns whether it is
@@ -459,6 +472,7 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         String key = key(packageName, null, id);
         foreground.remove(key);
         posted.remove(key);
+        relayed.remove(key);
     }
 
     // stopForeground() without REMOVE: the notification stays, but is no longer a foreground service's, so the

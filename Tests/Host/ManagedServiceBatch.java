@@ -931,16 +931,25 @@ public final class ManagedServiceBatch {
         check(manager.areNotificationsEnabled() && context.checkSelfPermission(post)
                 == android.content.pm.PackageManager.PERMISSION_GRANTED, "allow did not grant a declared permission");
         manager.createNotificationChannel(new NotificationChannel("consent", "Consent", NotificationManager.IMPORTANCE_DEFAULT));
-        android.app.Notification hello = new android.app.Notification.Builder(context, "consent")
-                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Hello").build();
-        manager.notify(7, hello);
+        manager.notify(7, consentNotification(context, "Hello", "world", false));
         check(manager.getActiveNotifications().length == 1, "an allowed app's notification was dropped");
         check(!FrameworkNotificationConsent.request(null, installed, new String[] {post}, () -> ran[0] = true) && !ran[0],
                 "a question for an app that already allowed it");
+        // What belongs on the desktop goes to the supervisor, which the harness records (HOST_NOTIFICATIONS_RELAYED): an
+        // ongoing notification stays off it, a long one is cut, an update goes again, and each cancel follows.
+        manager.notify("standing", 9, consentNotification(context, "Playing", "now", true));
+        manager.notify(10, consentNotification(context, fill('T', 300), fill('x', 3000), false));
+        manager.notify(7, consentNotification(context, "Hello", "again", false));
+        check(manager.getActiveNotifications().length == 3, "an ongoing or a long notification was dropped");
+        manager.cancel(7);
+        manager.cancelAll();
+        check(manager.getActiveNotifications().length == 0, "cancelled notifications are still listed");
+        for (int wait = 0; wait < 100 && !FrameworkNotificationRelay.idle(); wait++) Thread.sleep(50);
+        check(FrameworkNotificationRelay.idle(), "the notification relay did not finish");
         FrameworkNotificationConsent.answer("block");
         check(!manager.areNotificationsEnabled(), "block left notifications enabled");
-        manager.notify(8, hello);
-        check(manager.getActiveNotifications().length == 1, "a blocked app's notification was kept");
+        manager.notify(8, consentNotification(context, "Hello", "world", false));
+        check(manager.getActiveNotifications().length == 0, "a blocked app's notification was kept");
         check(!FrameworkNotificationConsent.request(null, installed, new String[] {"android.permission.CAMERA"},
                 () -> ran[0] = true) && !ran[0], "a question for another permission");
         manager.cancelAll();
@@ -949,6 +958,17 @@ public final class ManagedServiceBatch {
         FrameworkNotificationConsent.answer("ask");   // the default, for the checks after this one
         check(!manager.areNotificationsEnabled(), "ask did not deny again");
         System.out.println("MANAGED_NOTIFICATION_CONSENT_OK");
+    }
+
+    private static android.app.Notification consentNotification(Context context, String title, String text, boolean ongoing) {
+        return new android.app.Notification.Builder(context, "consent").setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title).setContentText(text).setOngoing(ongoing).build();
+    }
+
+    private static String fill(char value, int length) {
+        char[] characters = new char[length];
+        Arrays.fill(characters, value);
+        return new String(characters);
     }
 
     // android.media.audiofx loads, reports no effects, and refuses one the way a device without the engine does.

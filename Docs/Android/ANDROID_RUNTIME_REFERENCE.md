@@ -2698,9 +2698,10 @@ service (`permissionmgr`, `permission_checker`, `Context.checkSelfPermission`) g
 `PackageInfo.requestedPermissionsFlags` still shows only the install-time grants.
 
 - **State.** `FrameworkNotificationConsent` starts from `BIFROST_ANDROID_NOTIFICATIONS` (`allow` or `block`; unset is
-  `ask`), which `android_managed.notifications_environment` adds to the guest environment. A process still at `ask` looks
-  at the supervisor's saved answer (`ProcessHost` operation `notification_consent`, no value) at most every five seconds,
-  from a thread of its own, never inside the permission check.
+  `ask`), which `android_managed.notifications_environment` adds to the guest environment. The session's process, still at
+  `ask`, looks at the supervisor's saved answer (`ProcessHost` operation `notification_consent`, no value) at most every five
+  seconds, from a thread of its own, never inside the permission check. Only that process holds the supervisor's token
+  (`ProcessHost.child_environment` strips it), so a child process keeps the value it was started with.
 - **The question.** When an app calls `requestPermissions` with `POST_NOTIFICATIONS` while the state is `ask`,
   `FrameworkActivities.grantResult` puts an `AlertDialog` ("Allow <app> to send you notifications?") over the caller, which
   stays resumed, and delivers the result once it is gone. An app that targets below Android 13 is asked once per process, at
@@ -2712,16 +2713,52 @@ service (`permissionmgr`, `permission_checker`, `Context.checkSelfPermission`) g
   app cannot put it back to `ask` or change what the user chose in the library, with `asgard config`, or in the question. It
   can still answer for itself while the setting is `ask`, because its code runs in the process that holds the supervisor's
   token (as with `open_url`); a host-drawn question would close that. A system app's session has no setting and stays at
-  `ask`. Processes that are already running keep their value until their next look (at most five seconds at `ask`) or until
-  they restart (after `allow` or `block`).
-- Nothing is shown on the desktop yet: an allowed app's notifications stay in `FrameworkNotifications`' store.
+  `ask`. A child process never sees an answer given in this session: it keeps its launch value until it restarts.
+- An allowed app's notifications show on the desktop: see [Desktop notifications](#desktop-notifications-2026-12-09).
 Checked: the setting, its guest variable and the library page (`test_the_notifications_setting_asks_by_default_and_allow_or_block_reach_the_guest`,
 offscreen, PyQt6 and PySide6, and a render of the page); the supervisor operation over its real socket, including a refused
 change of a decided setting (`test_the_process_host_reads_and_saves_the_notifications_answer_for_its_app_only`); and
 `MANAGED_NOTIFICATION_CONSENT_OK` in `ManagedServiceBatch` (JIT and interpreter): ask denies, allow grants only an app that
 declares the permission, a post is kept or dropped, and no question is asked for another permission or an app that
 already allowed it. Not checked: the dialog in a real window (neither a request from an app that targets Android 13 or
-above, nor the older-target path), another process picking up an answer, and `getPackageInfo` flags.
+above, nor the older-target path) and `getPackageInfo` flags.
+
+### Desktop notifications (2026-12-09)
+
+An allowed app's notifications show on the desktop. `FrameworkNotifications.post` (after Android's channel and permission rules)
+hands each one to `FrameworkNotificationRelay`, which sends it to the supervisor (`ProcessHost` operations `notify` and
+`notify_cancel`) from a daemon thread, never under the store lock. `android_notify.Notifier` shows it through
+`org.freedesktop.Notifications` with `busctl --user call`.
+
+- **What is sent.** The title, the text (the big text when there is one), the channel's importance and the `setTimeoutAfter`
+  time. Ongoing, no-clear, foreground-service and group-summary notifications are not sent: they are a service's standing state.
+  An update that makes a notification ongoing, and every cancel, takes it off the desktop. Titles are cut to 128 characters and
+  text to 1024, so a request stays under the supervisor's 8192 bytes.
+- **What the desktop gets.** `Notify` with the app's name, its `desktop-icon.png` as the icon when that exists, `desktop-entry`
+  set to the app's menu entry id (`asgard-<package>`, so a desktop that has the entry shows its icon), urgency low for
+  importance MIN and LOW and normal otherwise (never critical, which a server may never expire), and the app's timeout.
+  An update replaces the earlier notification (`replaces_id`).
+- **The host decides.** The app is untrusted. The supervisor validates every field, and `Notifier` removes control, format and
+  surrogate characters (a right-to-left override can spoof), escapes `&`, `<` and `>` in the body (the specification's markup),
+  and gives `busctl` each value as one argument after `--`, never through a shell. It shows a notification only while the
+  app's saved Notifications setting is `allow`, read each time, so blocking in the library stops new ones at once. It sends at
+  most one update a second per notification (the latest wins, and an unchanged one is not sent again), shows ten at a time (the
+  oldest is closed) and sends thirty a minute. A session's notifications are closed when it ends.
+- **Failure.** No `busctl`, no notification service or no session bus logs `ASGARD_NOTIFY_UNAVAILABLE <reason>` once in the
+  session log, and three failures in a row turn the notifier off for the session (`ASGARD_NOTIFY_OFF`). The guest relay stops
+  after three failed requests too (`APP_NOTIFICATION_RELAY_FAILED`). A system app's session has no notifier.
+- **Not done.** A click on the notification, its action buttons and dismissing it on the desktop do not reach the app; the
+  notification's own icons are not carried; the store and `getActiveNotifications` stay per process. A notification posted
+  from a child process (a service in another process, a push service for one) is not shown: only the session's own process
+  holds the supervisor's token.
+
+Checked: `Scripts/Android/test_android_notify.py` (the notifier with a stand-in for `busctl`: the call, cleaning, limits, updates,
+cancels, the setting and failures; the two operations over their real socket; and a real `busctl` against a private bus daemon,
+read back with `busctl monitor`); `HOST_NOTIFICATIONS_RELAYED` in `test_android_framework.py` (`ManagedServiceBatch`, JIT and
+interpreter): the supervisor received exactly the posts and cancels of an allowed app, in order, with the ongoing one left out and
+the long one cut; and by hand, the real notifier and `busctl` against a fake notification service on a private bus (reply
+parsing, an update by `replaces_id`, close). Not checked: a real desktop notification service (KDE, GNOME, dunst), an app that
+posts a notification, and a notification over a fullscreen game.
 
 ### Window visibility (2026-11-07)
 
@@ -3025,8 +3062,8 @@ setting), an app's own `notify()` is blocked, as on a device where they are off.
 Not modelled (checked against the source only): the 10 s deadline after which an app that did not call `startForeground`
 after `startForegroundService` is crashed, background-start restrictions, the `OP_START_FOREGROUND` app op, the short
 service's 3 minute timeout and `onTimeout`, foreground service time limits, the deferred display of a foreground
-service's notification, delivery to the host (nothing is shown, so no taps), and `getRunningServices` from a child
-process. The notification store is per process: a notification an app posts from a child process is listed only there,
+service's notification, a tap on a notification (a foreground service's is not shown on the desktop at all), and
+`getRunningServices` from a child process. The notification store is per process: a notification an app posts from a child process is listed only there,
 while a foreground service's notification is always the session's. `ManagedServices` (`foreground`: a service in the app
 process and one in `:remote`, with the stray `stopForeground`, a type missing from the manifest, detach and remove) and
 `ManagedServiceBatch` (a `getForegroundService` `PendingIntent`) check it; both observed, not verified on a device.
