@@ -1383,7 +1383,8 @@ app-op policies, sticky app broadcasts, receivers in other processes and
 cross-app delivery are unsupported. There is no broadcast timeout/ANR policy.
 Sender records and alarms live in the current process; they do not survive
 process exit or implement system-server background/wakeup policies.
-Notifications are posted and listed in memory but never shown, so supporting
+Notifications are posted and listed in memory, and an allowed app's are shown on the desktop
+([Desktop notifications](#desktop-notifications-2026-12-09)), but a tap on one does not reach the app, so supporting
 PendingIntent tokens does not make notification taps available.
 
 ### Software Gralloc5 (2026-10-13)
@@ -2749,6 +2750,10 @@ hands each one to `FrameworkNotificationRelay`, which sends it to the supervisor
 - **Failure.** No `busctl`, no notification service or no session bus logs `ASGARD_NOTIFY_UNAVAILABLE <reason>` once in the
   session log, and three failures in a row turn the notifier off for the session (`ASGARD_NOTIFY_OFF`). The guest relay stops
   after three failed requests too (`APP_NOTIFICATION_RELAY_FAILED`). A system app's session has no notifier.
+- **Scheduled.** An alarm or job that posts a notification goes through the same path while the app runs, minimised or not
+  (by the code; no alarm-to-notification run has been made). Alarms live in the app's process and never start a stopped one,
+  and `FrameworkJobs` saves its jobs but runs them only at the next launch (`FrameworkAlarms`, `FrameworkJobs`), so a reminder
+  an app set for after it was closed does not fire. Alarms and jobs that outlive the process are on the roadmap.
 - **Not done.** A click on the notification, its action buttons and dismissing it on the desktop do not reach the app; the
   notification's own icons are not carried; the store and `getActiveNotifications` stay per process. A notification posted
   from a child process (a service in another process, a push service for one) is not shown: only the session's own process
