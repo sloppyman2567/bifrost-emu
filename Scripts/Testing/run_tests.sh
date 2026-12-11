@@ -335,7 +335,8 @@ UNIT_TESTS=(
     "jit_carry_follow|Scripts/Testing/test_jit_carry_follow.sh||240|jit_carry_follow: ALL PASS|HOST_JIT"
     # BIFROST_PROF prints a [stall] line for a second-long call on a busy thread (futex address, caller, time of day), not for idle ones.
     "wait_stall|Scripts/Testing/test_wait_stall.sh||90|wait_stall: ALL PASS|HOST_JIT"
-    # The AArch64 syscall name table matches the kernel's header, and BIFROST_SYSCALL_TRACE names the socket calls by their real numbers.
+    # The AArch64 syscall name table matches the kernel's header, and BIFROST_SYSCALL_TRACE names the socket calls by their real numbers
+    # and shows the paths execve and openat read.
     "syscall_names|Scripts/Testing/test_syscall_names.sh||60|syscall_names: ALL PASS|HOST_JIT"
     # BIFROST_PROF=tracy[:TARGET] is accepted by every build; with a Tracy build present it also starts only for the target.
     "tracy_profile|Scripts/Testing/test_tracy_profile.sh||180|tracy_profile: ALL PASS|HOST_JIT"

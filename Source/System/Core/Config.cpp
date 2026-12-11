@@ -164,7 +164,6 @@ bool Config::load_from_string(const std::string& text, std::string& err) {
         // [signal]
         if (section == "signal") {
             if (key == "forward_host")  { bool v; if (!parse_bool(raw_val, v)) return false; forward_host_signals = v; return true; }
-            if (key == "trace_syscalls"){ bool v; if (!parse_bool(raw_val, v)) return false; trace_syscalls = v; return true; }
         }
         // [perf]
         if (section == "perf") {
@@ -286,8 +285,6 @@ void Config::apply_env() {
     // [paths]
     env_str ("BIFROST_ROOT",           rootfs_path);
     env_str ("BIFROST_ROOTFS_PROFILE", rootfs_profile);
-    // [signal]
-    env_bool("BIFROST_SYSCALL_TRACE",  trace_syscalls);
     // [log]
     env_bool("BIFROST_VERBOSE",        log_verbose);
     env_bool("BIFROST_TRACE",          log_trace);
@@ -333,7 +330,6 @@ void Config::dump(std::string& out) const {
     ss << "\n";
     ss << "[signal]\n";
     ss << "forward_host    = " << (forward_host_signals ? "true" : "false") << "\n";
-    ss << "trace_syscalls  = " << (trace_syscalls       ? "true" : "false") << "\n";
     ss << "\n";
     ss << "[perf]\n";
     ss << "stats_interval = " << perf_stats_interval << "\n";

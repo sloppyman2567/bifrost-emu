@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The AArch64 syscall names the emulator prints (statistics, crash lines, the Tracy timeline, BIFROST_SYSCALL_TRACE) must be the
 # kernel's: every entry of the name table is compared with <asm-generic/unistd.h> on this machine, and a guest that calls
-# sendto, recvfrom, sendmsg and recvmsg is traced to see them under their real numbers. Without the header the table check is
-# skipped.
+# sendto, recvfrom, sendmsg and recvmsg is traced to see them under their real numbers. The same guest's execve and openat
+# must show the path each call reads. Without the header the table check is skipped.
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -64,6 +64,12 @@ done
 if grep -q -E '\[syscall t[0-9]+\] (23 select|40 sendto|41 sendmsg|43 recvmsg|45 recvfrom) ' <<<"$trace"; then
     echo "FAIL the trace still uses an old wrong number"; fail=1
 else echo "PASS no old wrong number appears in the trace"; fi
+# execve takes its path in x0 and openat in x1 (after the directory descriptor); x1 of execve is argv.
+for pair in "221 execve|/bifrost-trace-missing/execve" "56 openat|/bifrost-trace-missing/openat"; do
+    call=${pair%|*} path=${pair#*|}
+    if grep -q -E "\[syscall t[0-9]+\] $call .* path=\"$path\"" <<<"$trace"; then echo "PASS the trace shows the path of ${call#* }"
+    else echo "FAIL the trace has no ${call#* } line with path=\"$path\""; fail=1; fi
+done
 
 [[ $fail -eq 0 ]] && echo "syscall_names: ALL PASS"
 exit $fail

@@ -1,9 +1,12 @@
 // test_syscall_trace_names.c — makes the socket syscalls whose names BIFROST_SYSCALL_TRACE once had under the wrong numbers
-// (sendto, recvfrom, sendmsg, recvmsg were 40, 45, 41, 43: mount, truncate, pivot_root, statfs on AArch64).
+// (sendto, recvfrom, sendmsg, recvmsg were 40, 45, 41, 43: mount, truncate, pivot_root, statfs on AArch64), and an execve and
+// an openat of missing files, whose paths the trace prints (execve's is x0; the trace once printed x1, its argv).
 // Scripts/Testing/test_syscall_names.sh runs it under the trace and checks the lines.
 //
 // Plain C: build it natively as well to compare with the host kernel.
 #define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -29,6 +32,10 @@ int main(void) {
     received.msg_iov = &in;
     received.msg_iovlen = 1;
     CHECK(recvmsg(fds[1], &received, 0) == 1 && buffer[0] == 'b', "recvmsg");
+    char* argv[] = {"bifrost-trace-argv0", NULL};
+    char* envp[] = {NULL};
+    CHECK(execve("/bifrost-trace-missing/execve", argv, envp) == -1 && errno == ENOENT, "execve of a missing file");
+    CHECK(openat(AT_FDCWD, "/bifrost-trace-missing/openat", O_RDONLY) == -1 && errno == ENOENT, "openat of a missing file");
     printf(failures ? "test_syscall_trace_names: %d FAILED\n" : "test_syscall_trace_names: ALL PASS\n", failures);
     return failures != 0;
 }

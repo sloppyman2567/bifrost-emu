@@ -94,7 +94,7 @@ The user-facing switches are listed above and in [Build, configure and contribut
 | Switch | What it does |
 |---|---|
 | `BIFROST_EXEC_TRACE` | Thread exec tracing. |
-| `BIFROST_SYSCALL_TRACE / BIFROST_SYSCALL_TRACE_ALL` | Log syscalls; the second also logs the ones the tracer has no name for, with their first three arguments. |
+| `BIFROST_SYSCALL_TRACE / BIFROST_SYSCALL_TRACE_ALL` | Log a fixed list of syscalls with their six arguments and, for calls that take one, the path; the second also logs every other syscall, with its first three arguments. |
 | `BIFROST_STEP_TRACE` | Log each interpreter fallback (`CALL_INTERP`) the JIT takes. |
 | `BIFROST_FUTEX_TRACE / BIFROST_FUTEX_BT` | Futex wait and wake lines; backtraces on futex waits. |
 | `BIFROST_PPOLL_TRACE / BIFROST_PPOLL_PEEK` | `ppoll` entry and revents; message peeks before and after. |

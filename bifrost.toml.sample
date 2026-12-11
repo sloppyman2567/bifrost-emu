@@ -64,7 +64,6 @@ cwd    = "/"              # guest-side current working directory
 # ── Signal handling ───────────────────────────────────────────────────
 [signal]
 forward_host    = true    # forward SIGINT/SIGTERM/SIGCHLD to guest
-trace_syscalls  = false   # BIFROST_SYSCALL_TRACE — log every syscall
 
 # ── Performance counters ──────────────────────────────────────────────
 [perf]

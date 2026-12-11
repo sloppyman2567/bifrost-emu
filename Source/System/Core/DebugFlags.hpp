@@ -173,6 +173,8 @@ struct DebugFlags {
     bool simd_collect = false;  // BIFROST_SIMD_COLLECT — enumerate-and-nop mode
     bool trace_mmap = false;  // BIFROST_TRACE_MMAP — mmap/munmap/mremap lines
     bool trace_unimplemented = false;  // BIFROST_TRACE_UNIMPLEMENTED — each syscall ending in ENOSYS, each ioctl ending in ENOTTY, once
+    bool syscall_trace = false;  // BIFROST_SYSCALL_TRACE — a line per call from the traced list, with its arguments and path
+    bool syscall_trace_all = false;  // BIFROST_SYSCALL_TRACE_ALL — with BIFROST_SYSCALL_TRACE, every other call too
     bool binder_trace = false; // BIFROST_BINDER_TRACE — transaction failures and registry calls
     bool trace_madvise = false;  // BIFROST_TRACE_MADVISE — madvise lines
     // BIFROST_FORK_STUCK_SECONDS — a fork child that has not finished an execve after this many seconds
@@ -431,6 +433,8 @@ struct DebugFlags {
         f.simd_collect = all || env("BIFROST_SIMD_COLLECT");
         f.trace_mmap = all || env("BIFROST_TRACE_MMAP");
         f.trace_unimplemented = all || env("BIFROST_TRACE_UNIMPLEMENTED");
+        f.syscall_trace = env("BIFROST_SYSCALL_TRACE");
+        f.syscall_trace_all = env("BIFROST_SYSCALL_TRACE_ALL");
         f.binder_trace = all || env("BIFROST_BINDER_TRACE");
         f.media_trace = env("BIFROST_MEDIA_TRACE");
         f.trace_madvise = all || env("BIFROST_TRACE_MADVISE");

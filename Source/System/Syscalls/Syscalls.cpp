@@ -36,7 +36,9 @@
 #include "System/Graphics/Thunks/GraphicThunk.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Syscalls/SyscallNames.hpp"
+#include <algorithm>
 #include <cerrno>
+#include <iterator>
 #include <mutex>
 #include <set>
 #include <cstdio>
@@ -52,6 +54,95 @@ namespace {
 constexpr size_t SYSCALL_HIST_MAX = 4096 + 1;  // includes GraphicThunk::SYSCALL_NUMBER (0x1000)
 std::atomic<uint64_t> g_syscall_hist[SYSCALL_HIST_MAX]{};
 const char* syscall_name(uint64_t num) { return aarch64_syscall_name(num); }
+
+// ── Syscall trace (BIFROST_SYSCALL_TRACE) ──────────────────────────────
+// The calls the trace prints with all six arguments, and the argument that holds each one's path (-1: none). The *at calls
+// take a directory descriptor first, so their path is x1; chdir and execve take it in x0. Names come from the AArch64 table
+// (SyscallNames.hpp). BIFROST_SYSCALL_TRACE_ALL adds every other call, with three arguments.
+struct TracedSyscall {
+    uint16_t number;
+    int8_t path_arg;
+};
+constexpr TracedSyscall TRACED_SYSCALLS[] = {
+    {48, 1},    // faccessat(dirfd, path, mode)
+    {49, 0},    // chdir(path)
+    {50, -1},   // fchdir
+    {56, 1},    // openat(dirfd, path, flags, mode)
+    {57, -1},   // close
+    {61, -1},   // getdents64
+    {62, -1},   // lseek
+    {63, -1},   // read
+    {64, -1},   // write
+    {72, -1},   // pselect6
+    {73, -1},   // ppoll
+    {78, 1},    // readlinkat(dirfd, path, buf, size)
+    {79, 1},    // fstatat(dirfd, path, statbuf, flags)
+    {80, -1},   // fstat
+    {93, -1},   // exit
+    {94, -1},   // exit_group
+    {96, -1},   // set_tid_address
+    {98, -1},   // futex
+    {99, -1},   // set_robust_list
+    {100, -1},  // get_robust_list
+    {129, -1},  // kill
+    {130, -1},  // tkill
+    {131, -1},  // tgkill
+    {179, -1},  // sysinfo
+    {198, -1},  // socket
+    {203, -1},  // connect
+    {206, -1},  // sendto
+    {207, -1},  // recvfrom
+    {211, -1},  // sendmsg
+    {212, -1},  // recvmsg
+    {215, -1},  // munmap
+    {220, -1},  // clone
+    {221, 0},   // execve(path, argv, envp)
+    {222, -1},  // mmap
+    {291, 1},   // statx(dirfd, path, flags, mask, statxbuf)
+    {435, -1},  // clone3
+};
+
+// Print the trace line for syscall `num` as it enters.
+void trace_syscall_entry(Memory& mem, const CPU& cpu, uint64_t num, bool trace_all) {
+    const auto* end = std::end(TRACED_SYSCALLS);
+    const auto* traced = std::find_if(std::begin(TRACED_SYSCALLS), end,
+                                      [num](const TracedSyscall& entry) { return entry.number == num; });
+    const char* name = syscall_name(num);
+    if (traced == end) {
+        if (trace_all)
+            fprintf(stderr, "[syscall t%d] %llu %s a0=0x%llx a1=0x%llx a2=0x%llx pc=0x%llx\n",
+                    cpu.tid,
+                    static_cast<unsigned long long>(num), name ? name : "(unknown)",
+                    static_cast<unsigned long long>(cpu.regs[0]),
+                    static_cast<unsigned long long>(cpu.regs[1]),
+                    static_cast<unsigned long long>(cpu.regs[2]),
+                    static_cast<unsigned long long>(cpu.pc));
+        return;
+    }
+    fprintf(stderr, "[syscall t%d] %llu %s a0=0x%llx a1=0x%llx a2=0x%llx a3=0x%llx a4=0x%llx a5=0x%llx pc=0x%llx",
+            cpu.tid,
+            static_cast<unsigned long long>(num), name ? name : "(unknown)",
+            static_cast<unsigned long long>(cpu.regs[0]),
+            static_cast<unsigned long long>(cpu.regs[1]),
+            static_cast<unsigned long long>(cpu.regs[2]),
+            static_cast<unsigned long long>(cpu.regs[3]),
+            static_cast<unsigned long long>(cpu.regs[4]),
+            static_cast<unsigned long long>(cpu.regs[5]),
+            static_cast<unsigned long long>(cpu.pc));
+    if (traced->path_arg >= 0) {
+        const uint64_t p = cpu.regs[traced->path_arg];
+        char path[256];
+        size_t n = 0;
+        while (p != 0 && n < sizeof(path) - 1) {
+            mem.read(p + n, &path[n], 1);
+            if (path[n] == 0) break;
+            n++;
+        }
+        path[n] = 0;
+        fprintf(stderr, " path=\"%s\"", path);
+    }
+    fprintf(stderr, "\n");
+}
 }  // namespace
 // Increment the syscall histogram (used by Emulator::syscall AND the JIT
 // thunk fast path in InterpreterBridge.cpp so BIFROST_STATS_PERIOD keeps
@@ -202,90 +293,9 @@ void Emulator::syscall(CPU& cpu) try {
     // would execute the syscall (e.g., close(fd)) and then return to the
     // JIT, which would run the `ret` block on a corrupted call chain.
     if (!cpu.running) return;
-    // Optional syscall trace via BIFROST_SYSCALL_TRACE env var.
-    // Cache both flags in thread-local statics so we only call getenv
-    // once per thread (getenv is not cheap — it scans environ).
-    thread_local bool trace_syscalls = (getenv("BIFROST_SYSCALL_TRACE") != nullptr);
-    thread_local bool trace_all = (getenv("BIFROST_SYSCALL_TRACE_ALL") != nullptr);
-    if (trace_syscalls) {
-        // Read path string for path-based syscalls (56=openat, 79=fstatat, etc.)
-        const char* name = nullptr;
-        switch (num) {
-            case 56: name = "openat"; break;
-            case 57: name = "close"; break;
-            case 63: name = "read"; break;
-            case 64: name = "write"; break;
-            case 79: name = "fstatat"; break;
-            case 61: name = "getdents64"; break;
-            case 291: name = "statx"; break;
-            case 78: name = "readlinkat"; break;
-            case 48: name = "faccessat"; break;
-            case 49: name = "chdir"; break;
-            case 50: name = "fchdir"; break;
-            case 80: name = "fstat"; break;
-            case 62: name = "lseek"; break;
-            case 222: name = "mmap"; break;
-            case 215: name = "munmap"; break;
-            case 198: name = "socket"; break;
-            case 203: name = "connect"; break;
-            case 206: name = "sendto"; break;
-            case 207: name = "recvfrom"; break;
-            case 221: name = "execve"; break;
-            case 220: name = "clone"; break;
-            case 435: name = "clone3"; break;
-            case 93: name = "exit"; break;
-            case 94: name = "exit_group"; break;
-            case 96: name = "set_tid_address"; break;
-            case 179: name = "sysinfo"; break;
-            case 98: name = "futex"; break;
-            case 72: name = "pselect6"; break;
-            case 73: name = "ppoll"; break;
-            case 211: name = "sendmsg"; break;
-            case 212: name = "recvmsg"; break;
-            case 99: name = "set_robust_list"; break;
-            case 100: name = "get_robust_list"; break;
-            case 129: name = "kill"; break;
-            case 130: name = "tkill"; break;
-            case 131: name = "tgkill"; break;
-            default: break;
-        }
-        if (name) {
-            fprintf(stderr, "[syscall t%d] %llu %s a0=0x%llx a1=0x%llx a2=0x%llx a3=0x%llx a4=0x%llx a5=0x%llx pc=0x%llx",
-                    cpu.tid,
-                    static_cast<unsigned long long>(num), name,
-                    static_cast<unsigned long long>(cpu.regs[0]),
-                    static_cast<unsigned long long>(cpu.regs[1]),
-                    static_cast<unsigned long long>(cpu.regs[2]),
-                    static_cast<unsigned long long>(cpu.regs[3]),
-                    static_cast<unsigned long long>(cpu.regs[4]),
-                    static_cast<unsigned long long>(cpu.regs[5]),
-                    static_cast<unsigned long long>(cpu.pc));
-            if (num == 56 || num == 79 || num == 291 || num == 48 || num == 78 || num == 221) {
-                uint64_t p = cpu.regs[1];
-                char buf[256];
-                size_t n = 0;
-                while (n < sizeof(buf) - 1) {
-                    char c;
-                    if (p + n == 0) break;
-                    mem().read(p + n, &c, 1);
-                    buf[n] = c;
-                    n++;
-                    if (c == 0) break;
-                }
-                buf[n] = 0;
-                fprintf(stderr, " path=\"%s\"", buf);
-            }
-            fprintf(stderr, "\n");
-        } else if (trace_all) {
-            fprintf(stderr, "[syscall t%d] %llu (unknown) a0=0x%llx a1=0x%llx a2=0x%llx pc=0x%llx\n",
-                    cpu.tid,
-                    static_cast<unsigned long long>(num),
-                    static_cast<unsigned long long>(cpu.regs[0]),
-                    static_cast<unsigned long long>(cpu.regs[1]),
-                    static_cast<unsigned long long>(cpu.regs[2]),
-                    static_cast<unsigned long long>(cpu.pc));
-        }
-    }
+    // BIFROST_SYSCALL_TRACE: a line as each call enters, and the result of the calls syscall_fs handles.
+    const bool trace_syscalls = dbg().syscall_trace;
+    if (trace_syscalls) trace_syscall_entry(mem(), cpu, num, dbg().syscall_trace_all);
     // Try each subsystem handler in order. The first one that handles
     // the call returns 0 (with the result already in cpu.regs[0]).
     if (trace_syscalls) {

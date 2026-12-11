@@ -120,6 +120,9 @@ the build before the fix (the hostname file said `bifrost`, `/proc/version` lack
 `<asm-generic/unistd.h>` on the machine (skipped without it; an entry newer than that header cannot be judged), and runs a guest that calls
 `sendto`, `recvfrom`, `sendmsg` and `recvmsg` under `BIFROST_SYSCALL_TRACE` to see them under 206, 207, 211 and 212. It fails on the
 build before the fix (the trace part) and on a table with `getuid` or `getrandom` under their old wrong numbers (the table part).
+The same guest calls `execve` and `openat` on missing files, and the trace must show each path: `execve` reads it from x0 and
+`openat` from x1. Before the 2026-12-11 fix the trace printed `execve`'s x1, the bytes of the `argv[0]` pointer, and that check
+failed.
 
 ### Tracy option (2026-11-19)
 
