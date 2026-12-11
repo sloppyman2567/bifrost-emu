@@ -229,7 +229,12 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
 ### Publication
 
 Other threads may be running a block while it's replaced, so only data changes, never code. Removing a block clears the addresses that lead to it. Its code stays until its chunk is recycled
-or the whole cache is released ([A full cache](#a-full-cache)). Tests: `jit_mt_loops`, `jit_mt_publication`.
+or the whole cache is released ([A full cache](#a-full-cache)).
+
+Each target lists the edges that jump to it. On publication, an edge reuses the space for its target pointer to hold the next edge.
+It also remembers which pointer leads to it, so retiring a source can unlink each edge in constant time. Replacing a target still visits all its callers.
+
+Tests: `jit_mt_loops`, `jit_mt_publication`.
 
 ### Preemption
 

@@ -109,11 +109,9 @@ void FrostJIT::note_chunk_retirement(const BlockEntry& entry) {
     if (c == SIZE_MAX) return;
     CodeChunk& chunk = code_chunks_[c];
     for (MtEdge* edge = entry.edges; edge; edge = edge->next_out) {
-        if (edge->to) {
+        if (edge->prev_link) {
             std::lock_guard<std::mutex> lock(mt_targets_.mutex_of(edge->target_pc));
-            MtEdge** link = &edge->to->in;
-            while (*link && *link != edge) link = &(*link)->next_in;
-            if (*link) *link = edge->next_in;
+            edge->unlink_in();
         }
         chunk.edges.push_back(edge);
     }

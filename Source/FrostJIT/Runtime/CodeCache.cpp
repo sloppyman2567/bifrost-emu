@@ -381,7 +381,7 @@ void FrostJIT::collect_edges(BlockEntry& entry) {
                 for (const SideExitSlot& exit : compiled_side_exits_)
                     if (exit.slot == edge.slot) edge.layout = exit.layout;
         }
-        if (mt_active()) edge.to = &core_->edge_target(edge.target_pc);
+        if (mt_active()) edge.pending_target = &core_->edge_target(edge.target_pc);
         edge.next_out = entry.edges;
         entry.edges = &edge;
     }
@@ -515,9 +515,8 @@ void FrostJIT::link_mt_edge(MtEdge& edge, const BlockEntry* target) {
 void FrostJIT::link_mt_block(uint64_t pc, EdgeTarget& self, const BlockEntry& entry) {
     for (MtEdge* edge = entry.edges; edge; edge = edge->next_out) {
         std::lock_guard<std::mutex> lock(mt_targets_.mutex_of(edge->target_pc));
-        EdgeTarget& target = *edge->to;
-        edge->next_in = target.in;
-        target.in = edge;
+        EdgeTarget& target = *edge->pending_target;
+        edge->link_in(target.in);
         link_mt_edge(*edge, target.block);
     }
     std::lock_guard<std::mutex> lock(mt_targets_.mutex_of(pc));
@@ -525,10 +524,11 @@ void FrostJIT::link_mt_block(uint64_t pc, EdgeTarget& self, const BlockEntry& en
     if (!dbg().no_chain) refresh_mt_edges(self);
 }
 void FrostJIT::refresh_mt_edges(EdgeTarget& target) {
-    for (MtEdge** link = &target.in; MtEdge* edge = *link;) {
-        if (!edge->live) { *link = edge->next_in; continue; }  // its source is retired
-        link_mt_edge(*edge, target.block);
-        link = &edge->next_in;
+    for (MtEdge* edge = target.in; edge;) {
+        MtEdge* next = edge->next_in;
+        if (edge->live) link_mt_edge(*edge, target.block);
+        else edge->unlink_in();  // its source retired without recycling
+        edge = next;
     }
 }
 void FrostJIT::retire_mt_source(const BlockEntry& entry) {

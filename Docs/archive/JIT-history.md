@@ -2,6 +2,29 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Removing an incoming edge in constant time (2026-12-11)
+
+The shared JIT prepends edges to each target's list. Retiring the oldest sources first used to search from the head once per
+edge, under the exclusive table lock. Each published edge now points back to the pointer that leads to it. The next link shares
+space with the target pointer used before publication. `MtEdge` stayed at 72 bytes on x86-64. The chunk still owns a retired
+edge until all threads have left its code. `jit_mt_publication` checks the links after removing sources out of order.
+
+On a Ryzen 5 9600X, a static AArch64 guest created and joined a thread to switch on MT publication, then called 16,384
+consecutive single-instruction branches in address order. Branch i went to return instruction i modulo the target count in a
+second 64 KiB range. Only the first range was unmapped. Median guest elapsed time for that `munmap` in milliseconds across nine
+runs per build, alternating which build ran first, with the SDL and GL release build of 4974473a as the baseline.
+
+| Targets | Before | After |
+|---:|---:|---:|
+| 1 | 235.665 | 1.334 |
+| 16 | 53.390 | 1.381 |
+| 256 | 4.812 | 1.413 |
+| 4,096 | 1.490 | 1.371 |
+| 16,384 | 1.804 | 1.728 |
+
+The sparse runs overlap. This measures source retirement on a synthetic workload. Game frame times and the separate
+side-table rebuild were not measured here.
+
 ## Bit-field extracts with rorx; a seventh loop pin did not pay (2026-12-09)
 
 Question: CoreMark's matrix kernel runs at IPC 4.7, so each host instruction in its loops costs cycles. The two hot scalar loops (guest `0x401f84`,

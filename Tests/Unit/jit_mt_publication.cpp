@@ -387,6 +387,55 @@ static bool check_forward_chains() {
     std::puts("jit_mt_publication: forward edges chain without a poll PASS");
     return true;
 }
+// Five sources on separate pages jump to one target. Retire the middle, head and tail,
+// then remove their neighbours, which must now point back through the repaired links.
+static bool check_incoming_edges() {
+    auto e = std::make_unique<Emulator>();
+    constexpr uint64_t base = 0x50000, target = base + 5 * 4096;
+    if (!e->mem().map_range(base, 6 * 4096)) return false;
+    for (uint64_t pc = base; pc < target; pc += 4096) {
+        const uint32_t branch = 0x14000000 | uint32_t((target - pc) / 4);
+        e->mem().write(pc, &branch, 4);
+    }
+    // Keep the target longer than Carry's jump-follow limit even with BIFROST_CARRY_AFTER=0.
+    std::vector<uint32_t> body(24, 0x91000400);  // add x0,x0,#1
+    body.push_back(0xd65f03c0);                 // ret
+    e->mem().write(target, body.data(), body.size() * 4);
+    if (!e->mem().mprotect_guest(base, 6 * 4096, 5)) return false;
+    e->enable_jit();
+    auto* j = e->jit();
+    j->enter_multithreaded();
+    for (uint64_t pc = base; pc <= target; pc += 4096)
+        if (!j->lookup_or_translate(*e, pc)) return false;
+
+    auto check = [&](unsigned remaining) {
+        bool valid = false;
+        j->mt_targets_.with(target, [&](FrostJIT::EdgeTarget& record) {
+            auto** link = &record.in;
+            for (int i = 4; i >= 0; --i) {
+                if (!(remaining & (1u << i))) continue;
+                auto* edge = *link;
+                if (!edge || edge->prev_link != link || edge->source_pc != base + i * 4096 ||
+                    !edge->live || !edge->target.load(std::memory_order_relaxed)) return;
+                link = &edge->next_in;
+            }
+            valid = !*link;
+        });
+        return valid;
+    };
+    unsigned remaining = 0x1f;
+    if (!check(remaining)) return false;
+    for (unsigned i : {2, 4, 0, 1, 3}) {
+        j->invalidate_range(base + i * 4096, 4096, CodeInvalidation::Unmap);
+        remaining &= ~(1u << i);
+        if (!check(remaining)) return false;
+        // Replacing the target must still reach every surviving caller.
+        j->invalidate_range(target, 4096, CodeInvalidation::Unmap);
+        if (!j->lookup_or_translate(*e, target) || !check(remaining)) return false;
+    }
+    std::puts("jit_mt_publication: incoming edge removal PASS");
+    return true;
+}
 int main() {
     auto e = std::make_unique<Emulator>();
     e->mem().map_range(0x10000, 8192);
@@ -444,7 +493,7 @@ int main() {
     unchanged("after invalidate_all");
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
     if (!check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
-        !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains()) {
+        !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() || !check_incoming_edges()) {
         std::fputs("jit_mt_publication: FAILED after the checks that passed above\n", stderr);
         return 1;
     }

@@ -642,9 +642,26 @@ public:
         MtCell target;
         uint64_t source_pc = 0, target_pc = 0;
         uint64_t layout = 0;         // RegLayout its slot leaves (register passing)
-        EdgeTarget* to = nullptr;    // the record of target_pc
         MtEdge* next_out = nullptr;  // the source's next edge (BlockEntry::edges)
-        MtEdge* next_in = nullptr;   // the next edge to the same target (EdgeTarget::in)
+        // Publication consumes the compiler's target pointer and starts the incoming list link in its place.
+        union {
+            EdgeTarget* pending_target = nullptr;
+            MtEdge* next_in;
+        };
+        MtEdge** prev_link = nullptr;  // points to EdgeTarget::in or the preceding edge's next_in
+        // Both list operations require the table lock and the target's shard lock.
+        void link_in(MtEdge*& head) {
+            next_in = head;
+            if (head) head->prev_link = &next_in;
+            prev_link = &head;
+            head = this;
+        }
+        void unlink_in() {
+            *prev_link = next_in;
+            if (next_in) next_in->prev_link = prev_link;
+            prev_link = nullptr;
+            next_in = nullptr;
+        }
         uint32_t slot = 0;  // code offset the edge was emitted for
         std::atomic<bool> live{true};  // written under the table lock
         bool cold_entry = false;
