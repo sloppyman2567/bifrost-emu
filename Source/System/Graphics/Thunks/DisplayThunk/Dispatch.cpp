@@ -675,6 +675,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // table. VkInstanceCreateInfo.pApplicationInfo is at offset 24 and
     // VkApplicationInfo.apiVersion at offset 44 (LP64, sizeof(app) = 48).
     void* host_fn = entry.host_fn;
+    uint32_t created_instance_version = 0;  // what vkCreateInstance asked for, kept with its handle below
     if (entry.spec && entry.spec->lib == thunk::LibFamily::VK) {
         if (entry.name == "vkCreateInstance" && args[0] && impl_->mem) {
             uint64_t app_info = 0;
@@ -685,7 +686,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 const uint32_t major = (api >> 22) & 0x7Fu;
                 const uint32_t minor = (api >> 12) & 0x3FFu;
                 if (major == 1 && minor <= 4) {
-                    impl_->vk_instance_api_version_ = (major << 8) | minor;
+                    impl_->vk_instance_api_version_ = created_instance_version = (major << 8) | minor;
                     if (trace)
                         fprintf(stderr, "[display-thunk] vkCreateInstance: "
                                 "guest asked Vulkan %u.%u\n", major, minor);
@@ -1290,6 +1291,8 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     if (entry.host_fn && impl_->mem && entry.name == "vkDestroyDevice")
         impl_->vk_placed_release_device(args[0]);
     if (entry.name == "vkDestroyDevice") impl_->vk_routes_release(args[0]);
+    // Its physical devices and its version go before the driver frees the handles.
+    if (entry.name == "vkDestroyInstance") impl_->vk_instance_released(args[0]);
 
     // Submits execute GPU work that reads the host mappings (vkMapMemory
     // / persistent-coherent bounces) — push them before any submit
@@ -1602,7 +1605,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // The extensions the device was created with decide its routes for
     // core commands newer than the instance (VulkanExtensionRoutes.cpp).
     if (create_device && static_cast<int32_t>(ret) == 0 && args[3])
-        impl_->vk_routes_register(*reinterpret_cast<const uint64_t*>(args[3]),
+        impl_->vk_routes_register(*reinterpret_cast<const uint64_t*>(args[3]), args[0],
                                   reinterpret_cast<const uint8_t*>(device_info_used));
     // A queue command's route is its device's. args[3] / args[2] (pQueue)
     // is a host pointer here: the bounce or the staged OUT handle.
@@ -1751,6 +1754,20 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                     impl_->vk_routes_note_owned(
                         args[0], reinterpret_cast<const uint64_t*>(rec.staged),
                         rec.staged_elems);
+                // An instance keeps the version it asked for (the bound of its devices).
+                if (entry.name == "vkCreateInstance" && created_instance_version && rec.staged_elems == 1)
+                    impl_->vk_instance_created(*reinterpret_cast<const uint64_t*>(rec.staged),
+                                               created_instance_version);
+            }
+            // Each physical device belongs to the instance that enumerated it.
+            if (entry.name == "vkEnumeratePhysicalDevices" && rec.elem_size == 8) {
+                uint32_t n = rec.staged_elems;
+                if (rec.staged_count) {
+                    uint32_t actual = 0;
+                    std::memcpy(&actual, rec.staged_count, 4);
+                    if (actual < n) n = actual;
+                }
+                impl_->vk_physical_devices_noted(args[0], reinterpret_cast<const uint64_t*>(rec.staged), n);
             }
         }
     }}

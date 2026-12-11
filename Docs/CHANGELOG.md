@@ -10,6 +10,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
+- The Japanese Umamusume client no longer crashes in the Vulkan layer a few seconds after it starts. The game makes a
+  second Vulkan instance that asks for a newer version, and that changed which commands the first instance's device
+  could call, so its next `vkCreateRenderPass2` went to a null entry. Each device now keeps the version of its own
+  instance. The client is still blocked later by the game's device check.
 - `BIFROST_SYSCALL_TRACE` showed the wrong path for `execve`: it printed the bytes of the argument list's first pointer
   instead of the program's path. It now shows the path. With `BIFROST_SYSCALL_TRACE_ALL`, the extra calls now show their
   names instead of `(unknown)`. The `trace_syscalls` key in the config file's `[signal]` section never turned the trace on

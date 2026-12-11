@@ -17,7 +17,10 @@
 //   * with it, vkCreateRenderPass2 (device command), vkCmdBeginRenderPass2 /
 //     vkCmdEndRenderPass2 (command-buffer commands) and, when the device has
 //     VK_KHR_synchronization2, vkQueueSubmit2 (queue command) run, and the
-//     pass's clear colour reads back from the image.
+//     pass's clear colour reads back from the image;
+//   * a probe instance that asks for Vulkan 1.3 and is destroyed (Umamusume JP) does not change what a device of the
+//     1.1 instance may call: its vkCreateRenderPass2 still goes through the extension, while the probe lives and after;
+//     nor does a 1.3 instance created before the device is, which is the latest create at that point.
 //
 // Headless: no WSI, no display. Exit 77 = no Vulkan, or the device lacks
 // VK_KHR_create_renderpass2.
@@ -186,6 +189,26 @@ int main(void) {
         vkDestroyDevice(plain, NULL);
     }
 
+    // A Vulkan 1.3 instance is the latest create while this 1.1 instance's device is made: the device is bound by its own
+    // instance, found through the physical device it was created on.
+    VkInstance late = VK_NULL_HANDLE;
+    {
+        VkApplicationInfo late_app = app;
+        late_app.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo late_info = ici;
+        late_info.pApplicationInfo = &late_app;
+        if (vkCreateInstance(&late_info, NULL, &late) != VK_SUCCESS) {
+            late = VK_NULL_HANDLE;
+            printf("  SKIP later 1.3 instance: the host refuses a Vulkan 1.3 instance\n");
+        } else {
+            PFN_vkEnumeratePhysicalDevices late_enumerate =
+                (PFN_vkEnumeratePhysicalDevices)gipa(late, "vkEnumeratePhysicalDevices");
+            uint32_t seen = 1;
+            VkPhysicalDevice late_phys = VK_NULL_HANDLE;
+            if (late_enumerate) late_enumerate(late, &seen, &late_phys);
+        }
+    }
+
     // With it, through the extension's entry.
     const int sync2 = has_extension(phys, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
     const char* exts[2] = {VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME,
@@ -202,6 +225,41 @@ int main(void) {
     CHECK(r == VK_SUCCESS && pass != VK_NULL_HANDLE,
           "vkCreateRenderPass2 through VK_KHR_create_renderpass2");
     if (r != VK_SUCCESS || !pass) return 1;
+    if (late) ((PFN_vkDestroyInstance)gipa(late, "vkDestroyInstance"))(late, NULL);
+
+    // An engine's probe instance asks for Vulkan 1.3 and is destroyed while this device, made under the 1.1 instance, lives
+    // on (Umamusume JP). The bound is the device's own instance's: calling vkCreateRenderPass2 by its core name now went to
+    // a null slot of the loader's table for this device, and the host died at pc=0.
+    {
+        VkApplicationInfo probe_app = app;
+        probe_app.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo probe_info = ici;
+        probe_info.pApplicationInfo = &probe_app;
+        VkInstance probe = VK_NULL_HANDLE;
+        if (vkCreateInstance(&probe_info, NULL, &probe) != VK_SUCCESS || !probe) {
+            printf("  SKIP probe instance: the host refuses a Vulkan 1.3 instance\n");
+        } else {
+            PFN_vkEnumeratePhysicalDevices probe_enumerate =
+                (PFN_vkEnumeratePhysicalDevices)gipa(probe, "vkEnumeratePhysicalDevices");
+            PFN_vkDestroyInstance probe_destroy = (PFN_vkDestroyInstance)gipa(probe, "vkDestroyInstance");
+            DPROC(device, vkDestroyRenderPass);
+            uint32_t probed = 1;
+            VkPhysicalDevice probe_phys = VK_NULL_HANDLE;
+            if (probe_enumerate) probe_enumerate(probe, &probed, &probe_phys);
+            VkRenderPass during = VK_NULL_HANDLE, after = VK_NULL_HANDLE;
+            r = create_pass2(device, &during);
+            CHECK(r == VK_SUCCESS && during != VK_NULL_HANDLE,
+                  "vkCreateRenderPass2 on the 1.1 device while a 1.3 probe instance exists");
+            if (probe_destroy) probe_destroy(probe, NULL);
+            r = create_pass2(device, &after);
+            CHECK(r == VK_SUCCESS && after != VK_NULL_HANDLE,
+                  "vkCreateRenderPass2 on the 1.1 device after the 1.3 probe instance is destroyed");
+            if (vkDestroyRenderPass) {
+                if (during) vkDestroyRenderPass(device, during, NULL);
+                if (after) vkDestroyRenderPass(device, after, NULL);
+            }
+        }
+    }
 
     DPROC(device, vkGetDeviceQueue);
     DPROC(device, vkCreateImage);
