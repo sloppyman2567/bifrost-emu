@@ -20,7 +20,10 @@
 //     pass's clear colour reads back from the image;
 //   * a probe instance that asks for Vulkan 1.3 and is destroyed (Umamusume JP) does not change what a device of the
 //     1.1 instance may call: its vkCreateRenderPass2 still goes through the extension, while the probe lives and after;
-//     nor does a 1.3 instance created before the device is, which is the latest create at that point.
+//     nor does a 1.3 instance created before the device is, which is the latest create at that point;
+//   * a device on a physical device the emulator knows only from vkEnumeratePhysicalDeviceGroups, bound by the latest
+//     create (1.3) though it was made under a 1.1 instance, still reaches vkCreateRenderPass2 through the extension: the
+//     driver gave it no core entry, and the emulator asks the driver.
 //
 // Headless: no WSI, no display. Exit 77 = no Vulkan, or the device lacks
 // VK_KHR_create_renderpass2.
@@ -258,6 +261,46 @@ int main(void) {
                 if (during) vkDestroyRenderPass(device, during, NULL);
                 if (after) vkDestroyRenderPass(device, after, NULL);
             }
+        }
+    }
+
+    // A physical device the emulator meets only through vkEnumeratePhysicalDeviceGroups has no instance it can trace, so its
+    // device is bound by the latest create: Vulkan 1.3 here, while the driver gave a device of the 1.1 instance no core
+    // vkCreateRenderPass2. The version bound is wrong for it; the driver's own answer decides, and the call goes through the
+    // extension.
+    {
+        VkInstance grouped = VK_NULL_HANDLE, newest = VK_NULL_HANDLE;
+        VkApplicationInfo newest_app = app;
+        newest_app.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo newest_info = ici;
+        newest_info.pApplicationInfo = &newest_app;
+        if (vkCreateInstance(&ici, NULL, &grouped) != VK_SUCCESS || !grouped) {
+            printf("  SKIP device groups: no second Vulkan 1.1 instance\n");
+        } else {
+            PFN_vkEnumeratePhysicalDeviceGroups groups =
+                (PFN_vkEnumeratePhysicalDeviceGroups)gipa(grouped, "vkEnumeratePhysicalDeviceGroups");
+            PFN_vkDestroyInstance destroy_instance = (PFN_vkDestroyInstance)gipa(grouped, "vkDestroyInstance");
+            VkPhysicalDeviceGroupProperties group = {0};
+            group.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES;
+            uint32_t group_count = 1;
+            if (!groups || groups(grouped, &group_count, &group) < 0 || !group.physicalDeviceCount ||
+                vkCreateInstance(&newest_info, NULL, &newest) != VK_SUCCESS || !newest) {
+                printf("  SKIP device groups: no device group, or the host refuses a Vulkan 1.3 instance\n");
+            } else {
+                const char* group_exts[1] = {VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME};
+                VkDevice grouped_device = make_device(group.physicalDevices[0], group_exts, 1, NULL);
+                CHECK(grouped_device != VK_NULL_HANDLE, "vkCreateDevice on a physical device from a device group");
+                if (grouped_device) {
+                    VkRenderPass grouped_pass = VK_NULL_HANDLE;
+                    r = create_pass2(grouped_device, &grouped_pass);
+                    CHECK(r == VK_SUCCESS && grouped_pass != VK_NULL_HANDLE,
+                          "vkCreateRenderPass2 on a device whose instance the emulator did not see");
+                    DPROC(grouped_device, vkDestroyDevice);
+                    vkDestroyDevice(grouped_device, NULL);
+                }
+                ((PFN_vkDestroyInstance)gipa(newest, "vkDestroyInstance"))(newest, NULL);
+            }
+            if (destroy_instance) destroy_instance(grouped, NULL);
         }
     }
 

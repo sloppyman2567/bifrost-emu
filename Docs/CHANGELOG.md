@@ -10,6 +10,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
+- A Vulkan command that the host driver has no entry for now gives the game an error instead of closing it. Bifrost asks
+  the driver before it calls a newer command, rather than trusting version numbers alone.
 - The Japanese Umamusume client no longer crashes in the Vulkan layer a few seconds after it starts. The game makes a
   second Vulkan instance that asks for a newer version, and that changed which commands the first instance's device
   could call, so its next `vkCreateRenderPass2` went to a null entry. Each device now keeps the version of its own

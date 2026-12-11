@@ -162,6 +162,10 @@ struct DisplayThunkImpl {
     std::unordered_map<uint64_t, uint32_t> vk_instance_versions_;  // instance → encoded apiVersion
     std::unordered_map<uint64_t, uint64_t> vk_physical_owner_;     // physical device → the instance that enumerated it
     std::unordered_map<uint64_t, uint32_t> vk_device_versions_;    // device → its instance's version
+    // What the driver itself says: vkGetDeviceProcAddr(device, core name) is NULL when the loader's slot for the command
+    // is null, and calling the core entry then dies at pc=0. The version bound above predicts that; this is the check that
+    // cannot be wrong. Asked once per device and command, under vk_routes_mu, and dropped with the device.
+    std::unordered_map<uint64_t, std::unordered_map<std::string, bool>> vk_driver_has_;  // device → command → has a core entry
     // Extension routes (VulkanExtensionRoutes.cpp). A core command newer than
     // the instance reaches the host through an extension the device enabled,
     // by that extension's name (vkCreateRenderPass2 on a 1.1 instance with
@@ -179,6 +183,10 @@ struct DisplayThunkImpl {
     void vk_instance_created(uint64_t instance, uint32_t version);
     void vk_physical_devices_noted(uint64_t instance, const uint64_t* devices, uint32_t count);
     void vk_instance_released(uint64_t instance);
+    // Whether the driver gave `device` a core entry for `command` (true when it cannot be asked), and the entry of the
+    // extension that adds the command, found by asking when the core entry is missing (nullptr: none).
+    bool vk_driver_has(uint64_t device, const std::string& command);
+    void* vk_driver_alias(uint64_t device, const std::string& command);
     void vk_routes_release(uint64_t device);
     void vk_routes_note_owned(uint64_t device, const uint64_t* objects, uint32_t count);
     void vk_routes_forget_owned(const uint64_t* objects, uint32_t count);

@@ -83,10 +83,18 @@
   device is created, and dropped at `vkDestroyDevice` / `vkDestroyInstance`. A probe instance that
   asks for 1.3 and is destroyed (Umamusume JP) once made a 1.1 device's `vkCreateRenderPass2` go by
   its core name, to a null loader slot (`pc=0`). A device whose instance is not known (a physical
-  device from `vkEnumeratePhysicalDeviceGroups`) takes the latest create's version. `test_vulkan`
+  device from `vkEnumeratePhysicalDeviceGroups`) takes the latest create's version. The version
+  bound is a prediction, so the driver's own answer decides last: for a device the thunk made, a core
+  command is called by its core name only when `vkGetDeviceProcAddr(device, name)` is non-NULL (asked
+  once per device and command, `vk_driver_has_`). If it is NULL the call goes to the extension's
+  entry (`vk_driver_alias`) or is refused with `VK_ERROR_FEATURE_NOT_PRESENT`, which includes a
+  command-buffer or queue command that used to keep its core entry; a miss of the bound is an error
+  code, not a game dead at `pc=0`. `test_vulkan`
   covers the 1.4 path and the rejection on a 1.0 instance; `vulkan_extension_alias` covers routed
   device, command-buffer and queue commands on a 1.1 instance, the rejection without the
-  extension, and a 1.3 probe instance made and destroyed while the 1.1 device lives.
+  extension, a 1.3 probe instance made and destroyed while the 1.1 device lives, and a device from a
+  device group (bound by the latest create, 1.3, with no core entry from the driver) that still
+  reaches the command through the extension.
 - GL binding state is per context. `GraphicThunkImpl::tracker()` returns the
   calling thread's current EGL context's `GLStateTracker` (switched after a
   successful `eglMakeCurrent`), else the default tracker for SDL/GLFW GL.
