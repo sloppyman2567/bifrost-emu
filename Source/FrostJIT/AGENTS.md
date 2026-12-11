@@ -501,7 +501,9 @@ A new history section can make an older "not measured" or "next section" line wr
   - A compile that rewinds to a saved offset must not take a new lease in between (the disk-cache proof compile never does).
   - Code shared by every block (the cold stubs) is pinned through `pin_code_range`.
   - A round holds the compile lock throughout (which keeps the reaper and other rounds out) but the table lock only per slice of
-    `kRetireSlice` victims in MT code. Anything decided before a slice is checked again under its lock (a victim must still lie in the
+    `kRetireSlice` candidates in MT code. Leave the request pending if the compile lock is busy. Give writers waiting in
+    `lock_table` a turn between slices with neither the table nor the lease lock held. Only a completed drain sets
+    `has_reclaimed_edges_`, under the lease lock. Anything decided before a slice is checked again under its lock (a victim must still lie in the
     batch), and `recycling_now_` makes a lease that fails meanwhile wait instead of renewing. A batch retired under one hold stalled
     every publishing thread for 88-90 ms at a 128 MiB cache.
   `jit_generations` covers it (1 MiB budget, threads in syscalls, nested calls, code changes, signals, a fork); for more pressure run the

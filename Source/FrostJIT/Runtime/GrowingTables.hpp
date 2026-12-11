@@ -59,6 +59,26 @@ public:
     using value_type = typename Table::value_type;
     using iterator = Iterator<Sharded, typename Table::iterator>;
     using const_iterator = Iterator<const Sharded, typename Table::const_iterator>;
+    // Walk four independent node chains together so a cache miss in one needn't stall the others.
+    // The visitor may change values but must not insert or erase entries.
+    template <class Visit> void visit_interleaved(Visit&& visit) {
+        constexpr size_t width = 4;
+        static_assert(kShards % width == 0);
+        for (size_t base = 0; base < kShards; base += width) {
+            typename Table::iterator at[width];
+            for (size_t i = 0; i < width; ++i) at[i] = shards_[base + i].begin();
+            bool more;
+            do {
+                more = false;
+                for (size_t i = 0; i < width; ++i) {
+                    if (at[i] == shards_[base + i].end()) continue;
+                    more = true;
+                    auto& entry = *at[i]++;
+                    visit(entry);
+                }
+            } while (more);
+        }
+    }
     iterator begin() { return first<Sharded, typename Table::iterator>(this); }
     const_iterator begin() const { return first<const Sharded, typename Table::const_iterator>(this); }
     iterator end() { return {}; }

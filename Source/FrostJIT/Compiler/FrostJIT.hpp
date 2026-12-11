@@ -1125,10 +1125,13 @@ private:
     std::atomic<bool> recycle_pending_{false};
     bool recycle_waited_ = false;  // under lease_mutex_, as the start below: such a compile happened since the last drain
     bool recycling_now_ = false;   // under lease_mutex_: a round is retiring its batch (neither sealed nor draining)
-    // Blocks a round retires per hold of the table lock in multithreaded code (about 0.6 ms).
+    // Block candidates a round checks per hold of the table lock in multithreaded code (about 0.6 ms).
     static constexpr size_t kRetireSlice = 1024;
     std::chrono::steady_clock::time_point drain_started_{};
     size_t side_tables_after_compaction_ = 0;
+    bool has_reclaimed_edges_ = false;  // under lease_mutex_, set only once a chunk has drained
+    std::atomic<unsigned> waiting_writers_{0};  // contended table writers, for the gaps between slices
+    void yield_to_table_writers();
     std::pair<size_t, size_t> cold_stubs_range_{0, 0};  // {offset, bytes}
     void start_code_recycling();
     // The chunk generated code at `code` lies in, or SIZE_MAX outside the buffer.

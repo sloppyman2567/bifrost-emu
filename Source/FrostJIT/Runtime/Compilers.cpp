@@ -92,7 +92,7 @@ bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end) {
         const size_t total = code_chunks_.size();
         const size_t next = code_next_lease_.load(std::memory_order_relaxed);
         const size_t left = free_chunks_.size() + (next < code_buf_limit_ ? (code_buf_limit_ - next) / kCodeChunk : 0);
-        if (left <= std::max<size_t>(1, total / 16) && draining_chunks_.empty())
+        if (left <= std::max<size_t>(1, total / 16) && !recycling_now_ && draining_chunks_.empty())
             recycle_wanted_.store(true, std::memory_order_relaxed);
     }
     return true;

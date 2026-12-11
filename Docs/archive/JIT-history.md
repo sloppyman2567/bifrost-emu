@@ -17,6 +17,32 @@ The writer stores the address before it advances the counter. A second test stop
 point the counter is exactly 4,096 ahead and the first address is already gone. Changing the check to allow that gap
 made this test fail. Both frame layouts passed with the fix. No game failure has been traced to this race.
 
+## Letting other threads publish during recycling (2026-12-11)
+
+Arknights on a Ryzen 5 9600X, one traced cache fill per build. The baseline was 1ec5cfbb. Both runs used the SDL and GL
+release build with temporary timers around recycling, guest futex calls and blocking host locks, plus frame tracing and
+perf scheduler events. The frame interval is between swaps on Unity's surface. These runs measured loading, not battle FPS.
+
+| At the first rebuild | Before | After |
+|---|---:|---:|
+| Live blocks | 983,505 | 981,215 |
+| Time walking blocks | 92.58 ms | 44.22 ms |
+| Time scanning edges | 16.13 ms | skipped |
+| Rebuild under the table lock | 112.91 ms | 47.02 ms |
+| Longest blocking write wait that began during retirement | 174.83 ms | 0.94 ms |
+| Frame interval containing the rebuild | 203.52 ms | 132.70 ms |
+
+The recycler took the lock back before sleeping writers woke. All six observed writers that blocked during retirement
+were still waiting when the rebuild started. With a short break for queued writers, all 51 recorded waits ended before
+the rebuild. The table still stays locked during the rebuild itself. Unity's main thread waited 47 ms there.
+
+Walking four shards together lets the CPU fetch independent map nodes. The first rebuild used to scan about 1.6 million
+edges and keep them all because the batch had yet to drain. Later rebuilds still remove edges from completed drains.
+
+In an intermediate run an audio thread waited 211 ms to start a second round. A successful lease during retirement
+no longer requests another round. If the compile lock is busy, the request stays pending for a later translation.
+Only one round ran in the final trace. The code index cleanup and edge sweep continued after the rebuild.
+
 ## Removing an incoming edge in constant time (2026-12-11)
 
 The shared JIT prepends edges to each target's list. Retiring the oldest sources first used to search from the head once per

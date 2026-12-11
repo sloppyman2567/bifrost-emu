@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 using namespace arm64emu;
 // The bytes of every block published so far.
@@ -387,6 +388,28 @@ static bool check_forward_chains() {
     std::puts("jit_mt_publication: forward edges chain without a poll PASS");
     return true;
 }
+// Compaction rewrites offsets in place. A skipped entry would keep an old offset,
+// and a second visit would treat a new offset as an index into the old table.
+static bool check_compaction_walk() {
+    Sharded<std::unordered_map<uint64_t, unsigned>> entries;
+    auto check = [&] {
+        entries.visit_interleaved([](auto& kv) { ++kv.second; });
+        for (auto& kv : entries) {
+            if (kv.second != 1) return false;
+            kv.second = 0;
+        }
+        return true;
+    };
+    if (!check()) return false;
+    // First one long shard with empty neighbours, then uneven lengths across the table.
+    for (unsigned i = 0; i < 512; ++i) entries[i * 4] = 0;
+    if (!check()) return false;
+    for (unsigned page = 1; page < 256; ++page)
+        for (unsigned i = 0; i < page % 13; ++i) entries[page * 4096 + i * 4] = 0;
+    if (!check()) return false;
+    std::puts("jit_mt_publication: compaction visits every block once PASS");
+    return true;
+}
 // Pause a reader after it samples the head. The writer can then reuse the oldest
 // unread slot before the reader gets to it. No scheduling or sleeps are needed.
 static bool check_retirement_ring() {
@@ -548,7 +571,7 @@ int main() {
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
     if (!check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
         !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||
-        !check_incoming_edges() || !check_retirement_ring()) {
+        !check_incoming_edges() || !check_retirement_ring() || !check_compaction_walk()) {
         std::fputs("jit_mt_publication: FAILED after the checks that passed above\n", stderr);
         return 1;
     }

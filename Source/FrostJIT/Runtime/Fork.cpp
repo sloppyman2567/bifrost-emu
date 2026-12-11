@@ -59,6 +59,7 @@ void FrostJIT::reset_after_fork_child() {
     new (&compile_invalidations_mu_) std::mutex();
     new (&compile_mutex_) std::mutex();
     new (&blocks_mutex_) std::shared_mutex();
+    waiting_writers_.store(0, std::memory_order_relaxed);
     shared_compile_active_.store(false, std::memory_order_relaxed);
     compile_invalidations_.clear();
     compile_invalidations_overflow_ = false;

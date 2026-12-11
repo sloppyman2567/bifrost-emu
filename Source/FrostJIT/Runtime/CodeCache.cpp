@@ -81,7 +81,11 @@ void FrostJIT::lock_table() {
     if (blocks_mutex_.try_lock()) return;
     BIFROST_ZONE("table lock wait");
     const auto start = std::chrono::steady_clock::now();
-    if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock(); })) blocks_mutex_.lock();
+    if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock(); })) {
+        waiting_writers_.fetch_add(1, std::memory_order_relaxed);
+        blocks_mutex_.lock();
+        waiting_writers_.fetch_sub(1, std::memory_order_relaxed);
+    }
     table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
 }
 // Caller holds blocks_mutex_ exclusively after a shared-lock compile.
@@ -929,7 +933,8 @@ void FrostJIT::invalidate_range(uint64_t addr, uint64_t size, CodeInvalidation r
         std::shared_lock<std::shared_mutex> g(blocks_mutex_);
         if (!code_index_.any(glo, ghi)) return;
     }
-    std::unique_lock<std::shared_mutex> g(blocks_mutex_);
+    lock_table();
+    std::unique_lock<std::shared_mutex> g(blocks_mutex_, std::adopt_lock);
     // 1. Collect victims: blocks whose [pc, pc+instr_count*4) or an inlined
     // BL-leaf dependency range overlaps [first, last). Granules only
     // locate candidates: a 64-byte cache-line publish must neither drop nor
@@ -1070,7 +1075,8 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
 }
 void FrostJIT::invalidate_all() {
     log_invalidation_for_compiles(0, UINT64_MAX);
-    std::unique_lock<std::shared_mutex> g(blocks_mutex_);
+    lock_table();
+    std::unique_lock<std::shared_mutex> g(blocks_mutex_, std::adopt_lock);
     invalidate_dispatch_cache(1);
     code_index_.clear();
     side_stubs_.clear();

@@ -15,10 +15,12 @@
 // retired pcs, edge records) forget the pcs whose code is gone.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
+#include "FrostJIT/Runtime/SpinWait.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include <algorithm>
 #include <cstring>
 #include <new>
+#include <thread>
 
 namespace arm64emu {
 
@@ -67,6 +69,7 @@ void FrostJIT::finish_drain_locked() {
         CodeChunk& chunk = code_chunks_[c];
         free_carry_profiles_.insert(free_carry_profiles_.end(), chunk.profiles.begin(), chunk.profiles.end());
         free_lean_budgets_.insert(free_lean_budgets_.end(), chunk.budgets.begin(), chunk.budgets.end());
+        if (!chunk.edges.empty()) has_reclaimed_edges_ = true;
         for (MtEdge* edge : chunk.edges) edge->reclaimed = true;
         chunk.pcs.clear();
         chunk.profiles.clear();
@@ -146,11 +149,26 @@ int32_t* FrostJIT::new_lean_budget() {
     return &lean_budgets_.back();
 }
 
+// Unlocking alone can leave a sleeping writer behind every slice: the recycler is
+// already running and takes the lock again before the writer wakes. Give those
+// writers a turn, but keep recycling moving even under continuous publication.
+void FrostJIT::yield_to_table_writers() {
+    if (!waiting_writers_.load(std::memory_order_relaxed)) return;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+    do {
+        // Allow a woken compiler to finish publishing and look up its successor.
+        std::this_thread::sleep_for(kSpinLimit);
+    } while (waiting_writers_.load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < until);
+}
+
 void FrostJIT::recycle_code_chunks() {
-    if (!recycles_code_ || !recycle_wanted_.exchange(false, std::memory_order_relaxed)) return;
+    // A compiler can request another round while one is in progress. Don't queue
+    // behind the entire round. Leave the request set for the next translation.
+    if (!recycle_wanted()) return;
+    std::unique_lock<std::mutex> compiling(compile_mutex_, std::try_to_lock);
+    if (!compiling || !recycle_wanted_.exchange(false, std::memory_order_relaxed)) return;
     // Held for the whole round: no compile runs on the core, rounds do not overlap, and the reaper cannot release the
     // instance between slices (release_resources takes this lock first). Parallel compilers need only the table lock.
-    std::lock_guard<std::mutex> compiling(compile_mutex_);
     // After the rebuild's exclusive hold is over (declared after `compiling`, before the table and lease locks, so it runs
     // between them): the steps of a compaction that need no lock held for the whole cache.
     struct AfterCompaction {
@@ -189,11 +207,12 @@ void FrostJIT::recycle_code_chunks() {
             in_batch[c] = true;
             victims.insert(victims.end(), code_chunks_[c].pcs.begin(), code_chunks_[c].pcs.end());
         }
-        std::sort(victims.begin(), victims.end());
-        victims.erase(std::unique(victims.begin(), victims.end()), victims.end());
         // The batch has left the sealed list and is not draining yet: a compile that finds no chunk meanwhile must wait, not renew.
         recycling_now_ = true;
     }
+    // Only the local copy is sorted. Each slice rechecks that its candidates still belong to this batch.
+    std::sort(victims.begin(), victims.end());
+    victims.erase(std::unique(victims.begin(), victims.end()), victims.end());
     BIFROST_INSTANT("code cache recycling: oldest chunks retired");
     BIFROST_ZONE("code cache recycling");
     // Retired under the table lock a slice at a time: a batch is an eighth of the cache (about 250,000 blocks of a 512 MiB
@@ -204,10 +223,12 @@ void FrostJIT::recycle_code_chunks() {
     std::vector<uint64_t> part;
     std::vector<std::pair<uint64_t, std::vector<uint64_t>>> predecessors;
     for (size_t i = 0; i < victims.size();) {
+        yield_to_table_writers();
         std::unique_lock<std::shared_mutex> table(blocks_mutex_);
         BIFROST_ZONE("retire slice");
         part.clear();
-        for (; i < victims.size() && part.size() < slice; ++i) {
+        const size_t end = std::min(i + slice, victims.size());
+        for (; i < end; ++i) {
             const auto it = blocks_.find(victims[i]);
             if (it == blocks_.end()) continue;
             // Checked under this slice's lock: another thread may have retired the block since, and a new translation at its
@@ -226,6 +247,7 @@ void FrostJIT::recycle_code_chunks() {
         for (auto& kept : predecessors) restore_back_refs(kept.first, std::move(kept.second));
         retired_blocks += part.size();
     }
+    yield_to_table_writers();
     std::unique_lock<std::shared_mutex> table(blocks_mutex_);
     std::lock_guard<std::mutex> lease(lease_mutex_);
     // A direct call recorded in a retired chunk would later be patched into reused bytes. Nothing is emitted into a sealed
@@ -276,6 +298,7 @@ void FrostJIT::finish_compaction() {
     // kPruneSlicePages pages at a time. A block published meanwhile is in blocks_ when the lock is next held, so it is kept.
     BIFROST_ZONE("compact: prune code index");
     for (uint64_t at = 0; at != UINT64_MAX;) {
+        yield_to_table_writers();
         std::unique_lock<std::shared_mutex> table(blocks_mutex_);
         BIFROST_ZONE("prune code index slice");
         at = code_index_.visit_pages(at, kPruneSlicePages, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
@@ -290,7 +313,7 @@ void FrostJIT::compact_side_tables_locked() {
     decltype(flag_dep_table_) deps;
     decltype(reg_pass_) passes;
     decltype(reg_stubs_) stubs;
-    for (auto& kv : blocks_) {
+    blocks_.visit_interleaved([&](auto& kv) {
         BlockEntry& entry = kv.second;
         if (entry.code_words_count)
             entry.code_words_off = static_cast<uint32_t>(words.append_run(&code_words_[entry.code_words_off], entry.code_words_count));
@@ -312,15 +335,20 @@ void FrostJIT::compact_side_tables_locked() {
             passes.push_back(pass);
             entry.reg_pass = static_cast<decltype(entry.reg_pass)>(passes.size());
         }
-    }
+    });
+    // Edges in the batch we just retired are still in use until its epoch passes.
+    // Only a previous drain can have left anything to remove.
     decltype(mt_edges_) edges;
-    for (auto& edge : mt_edges_)
-        if (edge && !edge->reclaimed) edges.push_back(std::move(edge));
+    if (has_reclaimed_edges_) {
+        for (auto& edge : mt_edges_)
+            if (edge && !edge->reclaimed) edges.push_back(std::move(edge));
+        mt_edges_.swap(edges);  // the old array frees the reclaimed edges
+        has_reclaimed_edges_ = false;
+    }
     code_words_.swap(words);
     flag_dep_table_.swap(deps);
     reg_pass_.swap(passes);
     reg_stubs_.swap(stubs);
-    mt_edges_.swap(edges);  // the old array frees the reclaimed edges
     // Per-pc tables that would otherwise keep every pc ever translated: the recompile count remembers each retired pc (emptied
     // here), the code index lists a retired pc until its granules are visited, and an edge record stays after its last edge
     // goes (both pruned by finish_compaction, which does not run under this hold).

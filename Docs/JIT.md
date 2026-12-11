@@ -276,16 +276,17 @@ The cache uses 512 MiB by default (`BIFROST_JIT_CACHE_MB`), split into 256 KiB c
 so a block never spans two. When only a sixteenth of the cache is left, the oldest eighth of the full chunks is recycled (`Runtime/CodeRecycling.cpp`):
 
 - Their blocks are retired the way changed code is: chain slots, edges, direct calls and dispatch caches stop pointing at them. A hot block among them
-  is translated again on its next run, as Carry straight away if it had been promoted. With several threads this happens 1,024 blocks at a time, so
-  other threads can publish in between instead of waiting for the whole batch.
+  is translated again on its next run, as Carry straight away if it had been promoted. With several threads the JIT checks up to 1,024
+  candidates at a time. Between batches it gives waiting writers a turn. A thread that finds another round in progress can go on running.
 - The bytes are reused once every thread has passed a dispatch boundary since then, or is parked in a syscall (`jit_generations::fence` and `passed`,
   `Runtime/Generations.hpp`). The Carry profiles, Lean budgets and edges their code used are reused or freed then too.
 - A compile that finds no free chunk meanwhile runs its block in the interpreter and tries again next time. After 100 ms of waiting, or with nothing left
   to recycle, the old path takes over: a new cache replaces the full one, the old one is released when no thread can still be using it, and only one old
   cache can wait for that. Until then, a full new one falls back to the interpreter.
-- The tables beside the code (instruction words, flag dependencies, register passing, edges) are rebuilt from the live blocks whenever they've doubled.
-  Right after the rebuild, with the table lock free between short slices, the cache forgets addresses whose code is gone: the code index, the list of retired
-  blocks, and jump-target records that nothing links to and no compile can still be holding.
+- When the tables beside the code have doubled, the JIT rebuilds them from the live blocks. It walks four parts of the block table
+  at once so the CPU can fetch several blocks at a time. It only scans the edges if a chunk has finished draining and left edges to free.
+  The rebuild also clears the list of retired addresses. After releasing the table lock, the JIT removes unused jump targets and
+  prunes the code index a few pages at a time.
 
 Only the emulator's shared JIT recycles; per-thread JITs keep the old path. `[JIT] recycling:` in the `-v` stats counts rounds, retired blocks, reused
 chunks, waits, rebuilds and forgotten jump-target records. Tests: `jit_cache`, `jit_generations`.
