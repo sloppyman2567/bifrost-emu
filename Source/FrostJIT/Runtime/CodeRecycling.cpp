@@ -200,6 +200,7 @@ void FrostJIT::recycle_code_chunks() {
     std::vector<std::pair<uint64_t, std::vector<uint64_t>>> predecessors;
     for (size_t i = 0; i < victims.size();) {
         std::unique_lock<std::shared_mutex> table(blocks_mutex_);
+        BIFROST_ZONE("retire slice");
         part.clear();
         for (; i < victims.size() && part.size() < slice; ++i) {
             const auto it = blocks_.find(victims[i]);
@@ -231,8 +232,11 @@ void FrostJIT::recycle_code_chunks() {
             it = v.empty() ? sites.erase(it) : std::next(it);
         }
     };
-    purge(pending_call_sites_, [](size_t s) { return s; });
-    purge(direct_call_sites_, [](const std::pair<size_t, size_t>& s) { return s.first; });
+    {
+        BIFROST_ZONE("purge call sites");
+        purge(pending_call_sites_, [](size_t s) { return s; });
+        purge(direct_call_sites_, [](const std::pair<size_t, size_t>& s) { return s.first; });
+    }
     const uint64_t epoch = jit_generations::fence();
     for (uint32_t c : batch) {
         code_chunks_[c].state = CodeChunk::Draining;
@@ -254,6 +258,7 @@ void FrostJIT::compact_side_tables_if_grown_locked() {
 // Rebuilds the indexed side tables from the live blocks, drops the edges of reused chunks and prunes the per-pc tables. Under
 // the compile lock, the exclusive table lock and lease_mutex_: nothing else holds an index into the core's tables then.
 void FrostJIT::compact_side_tables_locked() {
+    BIFROST_ZONE("compact side tables");
     decltype(code_words_) words;
     decltype(flag_dep_table_) deps;
     decltype(reg_pass_) passes;
@@ -291,12 +296,18 @@ void FrostJIT::compact_side_tables_locked() {
     mt_edges_.swap(edges);  // the old array frees the reclaimed edges
     // Per-pc tables that would otherwise keep every pc ever translated: the code index lists a retired pc until an invalidation
     // visits its granules, the recompile count remembers each retired pc, and an edge record stays after its last edge goes.
-    code_index_.visit(0, UINT64_MAX, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
+    {
+        BIFROST_ZONE("compact: prune code index");
+        code_index_.visit(0, UINT64_MAX, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
+    }
     {
         decltype(retired_pcs_) empty;
         retired_pcs_.swap(empty);
     }
-    recycle_records_swept.fetch_add(sweep_edge_targets_locked(), std::memory_order_relaxed);
+    {
+        BIFROST_ZONE("compact: sweep edge targets");
+        recycle_records_swept.fetch_add(sweep_edge_targets_locked(), std::memory_order_relaxed);
+    }
     side_tables_after_compaction_ = code_words_.size() + flag_dep_table_.size() + reg_pass_.size() + reg_stubs_.size() + mt_edges_.size();
     recycle_compactions.fetch_add(1, std::memory_order_relaxed);
 }
