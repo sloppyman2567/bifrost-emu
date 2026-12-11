@@ -203,8 +203,9 @@ public:
     int32_t set_buffers_geometry(int32_t w, int32_t h, int32_t fmt, uint64_t handle = 0);
     // The app's ANativeWindow_setBuffersGeometry on a host window (libnativewindow: buffer format and user dimensions,
     // scaled to the window): any format, and only the buffers EGL draws into change size, stretched to the surface's
-    // frame. Nothing resizes the window and width()/height() keep the default size. Zero restores it. On the window
-    // itself only the format is kept: its EGL buffer stays the window's size.
+    // frame. Nothing resizes the window and width()/height() keep the default size. A zero size restores it, and
+    // format 0 the default format (RGBA_8888). On the window itself only the format is kept: its EGL buffer stays the
+    // window's size.
     int32_t native_window_geometry(uint64_t handle, int32_t w, int32_t h, int32_t fmt);
     // A perform call that succeeded on the framework Surface behind a host surface (window_perform.c, op 29), with
     // Surface::perform's meaning: SET_BUFFERS_USER_DIMENSIONS (15) and SET_BUFFERS_DIMENSIONS (8) take a width and a

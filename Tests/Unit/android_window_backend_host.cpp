@@ -216,8 +216,8 @@ int main() {
   CHECK(state->children[0]->frame_w == 320 && state->children[0]->frame_h == 240);
   CHECK(manager.surface_geometry(primary, 0, 0, 640, 480, 640, 480) == 0);
   CHECK(manager.width(primary) == 640 && state->children[0]->width == 200 && state->children[0]->frame_w == 640);
-  CHECK(manager.native_window_geometry(primary, 0, 0, 0) == 0);
-  CHECK(manager.width(primary) == 640 && state->children[0]->width == 640);
+  CHECK(manager.native_window_geometry(primary, 0, 0, 0) == 0);  // format 0: the default format again
+  CHECK(manager.width(primary) == 640 && state->children[0]->width == 640 && manager.format(primary) == 1);
   CHECK(manager.native_window_geometry(primary, 16385, 64, 0) == -EINVAL);
   CHECK(manager.native_window_geometry(primary, 64, 0, 0) == -EINVAL);
   // The window itself: its desktop window keeps its size and so does ANativeWindow_getWidth.

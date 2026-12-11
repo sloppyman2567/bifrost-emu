@@ -2991,7 +2991,8 @@ change, which is not implemented. Loadable window plugins keep 160 dpi.
 `BIFROST_ANDROID_LOGICAL_PIXELS=1` is an A/B control that opens the window at
 its desktop size and 160 dpi (compositor-upscaled), as before this change.
 An app's `ANativeWindow_setBuffersGeometry` never resizes the window: on a SurfaceView it sizes the buffer stretched to
-the view, on the window itself it is only recorded, and zero restores the default size.
+the view, on the window itself it is only recorded, and zero restores the default size. `ANativeWindow_getWidth` keeps
+reporting the default size, and `ANativeWindow_getFormat` the app's format, or RGBA_8888 again after a format of 0.
 
 Max bounds (2026-10-13): `windowConfiguration` max bounds are the pixel size
 of the host display holding the window (private op 12, `displaySize`: SDL3

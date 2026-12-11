@@ -447,7 +447,9 @@ int32_t AndroidSurfaceManager::native_window_geometry(uint64_t handle, int32_t w
     if (!handle || handle == surface_handle_) {
         // The window itself: Android never resizes a window for its buffers. The host EGL buffer stays the window's
         // size (stretching it would need a viewport on SDL's own surface); only the bootstrap launcher draws here.
-        if (fmt) format_ = fmt;
+        // Format 0 unsets the app's format, so ANativeWindow_getFormat is the queue's default again (Surface::query
+        // answers NATIVE_WINDOW_FORMAT with mReqFormat only when it is set).
+        format_ = fmt ? fmt : kFormatRGBA8888;
         return 0;
     }
     auto it = surfaces_.find(handle);
@@ -458,7 +460,7 @@ int32_t AndroidSurfaceManager::native_window_geometry(uint64_t handle, int32_t w
     it->second.user_w = w; it->second.user_h = h;
     int error = apply_frame_locked(it->second);
     if (error) { it->second.user_w = old_w; it->second.user_h = old_h; return error; }
-    if (fmt) it->second.format = fmt;
+    it->second.format = fmt ? fmt : kFormatRGBA8888;
     return 0;
 }
 
