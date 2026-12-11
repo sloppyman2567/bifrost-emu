@@ -10,8 +10,6 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
-- An Android app that sets a pixel format with `ANativeWindow_setBuffersGeometry` and later passes format 0 gets the
-  default format back from `ANativeWindow_getFormat`, as on Android. Before, the old format stuck.
 - `BIFROST_SYSCALL_TRACE` showed the wrong path for `execve`: it printed the bytes of the argument list's first pointer
   instead of the program's path. It now shows the path. With `BIFROST_SYSCALL_TRACE_ALL`, the extra calls now show their
   names instead of `(unknown)`. The `trace_syscalls` key in the config file's `[signal]` section never turned the trace on

@@ -202,7 +202,9 @@ uint64_t AndroidSurfaceManager::from_surface(uint64_t identity) {
     if (next_surface_ >= 0xFFFF) return 0;
     Surface surface;
     surface.identity = identity;
-    surface.width = width_; surface.height = height_; surface.format = format_;
+    // A new surface has no requested format (Surface's mReqFormat is 0), so it is the queue's default, whatever
+    // another window was given.
+    surface.width = width_; surface.height = height_; surface.format = kFormatRGBA8888;
     if (identity || surface_handle_) {
         surface.backend = window_backend_->create_surface(width_, height_);
         if (!surface.backend) return 0;

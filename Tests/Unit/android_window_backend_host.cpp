@@ -331,6 +331,17 @@ int main() {
   // would change the meaning of existing EGL surfaces.
   CHECK(!manager.install_window_backend(
       frost::make_sdl_android_window_backend()));
+  // A new surface has no requested format (Surface's mReqFormat is 0): it starts at the default whatever the window
+  // itself was given, and format 0 gives the window the default again.
+  {
+    frost::AndroidSurfaceManager formats(std::make_unique<TestBackend>(std::make_shared<State>()));
+    CHECK(formats.open_host_window());
+    CHECK(formats.from_surface() != 0);
+    CHECK(formats.native_window_geometry(0, 0, 0, 2) == 0 && formats.format() == 2);
+    const auto fresh = formats.from_surface(10);
+    CHECK(fresh != 0 && formats.format(fresh) == 1);
+    CHECK(formats.native_window_geometry(0, 0, 0, 0) == 0 && formats.format() == 1);
+  }
   // An independent adapter context owns its plugin and closes on teardown.
   auto independent = std::make_shared<State>();
   {
