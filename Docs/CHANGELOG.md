@@ -10,6 +10,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
+- When a game fills the JIT's code cache, the pause while old code is cleared out is about half as long. In a test with 262,000 blocks
+  the longest wait any thread saw went from 141 ms to 76 ms. It's still a pause, and removing the rest is planned.
 - A Vulkan command that the host driver has no entry for now gives the game an error instead of closing it. Bifrost asks
   the driver before it calls a newer command, rather than trusting version numbers alone.
 - The Japanese Umamusume client no longer crashes in the Vulkan layer a few seconds after it starts. The game makes a

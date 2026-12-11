@@ -153,6 +153,13 @@ void FrostJIT::recycle_code_chunks() {
     // Held for the whole round: no compile runs on the core, rounds do not overlap, and the reaper cannot release the
     // instance between slices (release_resources takes this lock first). Parallel compilers need only the table lock.
     std::lock_guard<std::mutex> compiling(compile_mutex_);
+    // After the rebuild's exclusive hold is over (declared after `compiling`, before the table and lease locks, so it runs
+    // between them): the steps of a compaction that need no lock held for the whole cache.
+    struct AfterCompaction {
+        FrostJIT& jit;
+        bool rebuilt = false;
+        ~AfterCompaction() { if (rebuilt) jit.finish_compaction(); }
+    } after_compaction{*this};
     const size_t total = code_chunks_.size();
     std::vector<uint32_t> batch;
     std::vector<bool> in_batch;
@@ -176,7 +183,7 @@ void FrostJIT::recycle_code_chunks() {
             }
         }
         if (batch.empty()) {
-            compact_side_tables_if_grown_locked();
+            after_compaction.rebuilt = compact_side_tables_if_grown_locked();
             return;
         }
         in_batch.assign(total, false);
@@ -247,12 +254,34 @@ void FrostJIT::recycle_code_chunks() {
     recycling_now_ = false;
     recycle_rounds.fetch_add(1, std::memory_order_relaxed);
     recycle_blocks.fetch_add(retired_blocks, std::memory_order_relaxed);
-    compact_side_tables_if_grown_locked();
+    after_compaction.rebuilt = compact_side_tables_if_grown_locked();
 }
 
-void FrostJIT::compact_side_tables_if_grown_locked() {
+bool FrostJIT::compact_side_tables_if_grown_locked() {
     const size_t tables = code_words_.size() + flag_dep_table_.size() + reg_pass_.size() + reg_stubs_.size() + mt_edges_.size();
-    if (tables >= 2 * std::max<size_t>(side_tables_after_compaction_, size_t{1} << 16)) compact_side_tables_locked();
+    if (tables < 2 * std::max<size_t>(side_tables_after_compaction_, size_t{1} << 16)) return false;
+    compact_side_tables_locked();
+    return true;
+}
+
+// The rest of a compaction, after its exclusive hold. Neither step uses the tables the rebuild rebased, and each is proportional
+// to the whole cache: at 262,000 live blocks the rebuild took 126 ms under the exclusive table lock, 23 ms of that pruning the
+// code index and 44 ms sweeping edge records, which stalled every thread that publishes or looks a block up.
+void FrostJIT::finish_compaction() {
+    // A record the sweep erases has no edge, no block and a `touched` older than the epoch every thread has passed, so no compile
+    // holds it; the sweep takes each record's own mutex and needs no more (Source/FrostJIT/AGENTS.md).
+    {
+        BIFROST_ZONE("compact: sweep edge targets");
+        recycle_records_swept.fetch_add(sweep_edge_targets(), std::memory_order_relaxed);
+    }
+    // The code index lists a retired pc until its granules are visited; the index belongs to the table lock, taken for
+    // kPruneSlicePages pages at a time. A block published meanwhile is in blocks_ when the lock is next held, so it is kept.
+    BIFROST_ZONE("compact: prune code index");
+    for (uint64_t at = 0; at != UINT64_MAX;) {
+        std::unique_lock<std::shared_mutex> table(blocks_mutex_);
+        BIFROST_ZONE("prune code index slice");
+        at = code_index_.visit_pages(at, kPruneSlicePages, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
+    }
 }
 
 // Rebuilds the indexed side tables from the live blocks, drops the edges of reused chunks and prunes the per-pc tables. Under
@@ -294,19 +323,12 @@ void FrostJIT::compact_side_tables_locked() {
     reg_pass_.swap(passes);
     reg_stubs_.swap(stubs);
     mt_edges_.swap(edges);  // the old array frees the reclaimed edges
-    // Per-pc tables that would otherwise keep every pc ever translated: the code index lists a retired pc until an invalidation
-    // visits its granules, the recompile count remembers each retired pc, and an edge record stays after its last edge goes.
-    {
-        BIFROST_ZONE("compact: prune code index");
-        code_index_.visit(0, UINT64_MAX, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
-    }
+    // Per-pc tables that would otherwise keep every pc ever translated: the recompile count remembers each retired pc (emptied
+    // here), the code index lists a retired pc until its granules are visited, and an edge record stays after its last edge
+    // goes (both pruned by finish_compaction, which does not run under this hold).
     {
         decltype(retired_pcs_) empty;
         retired_pcs_.swap(empty);
-    }
-    {
-        BIFROST_ZONE("compact: sweep edge targets");
-        recycle_records_swept.fetch_add(sweep_edge_targets_locked(), std::memory_order_relaxed);
     }
     side_tables_after_compaction_ = code_words_.size() + flag_dep_table_.size() + reg_pass_.size() + reg_stubs_.size() + mt_edges_.size();
     recycle_compactions.fetch_add(1, std::memory_order_relaxed);
@@ -316,7 +338,7 @@ void FrostJIT::compact_side_tables_locked() {
 // compile finds its records after its thread's last dispatch boundary and publishes or gives up before the next one, and a
 // thread parked in a syscall is not compiling (Generations.hpp), so once every thread has passed an epoch after `touched`,
 // the compiles that found the record have ended. A compile that asks for the pc later makes a new record.
-size_t FrostJIT::sweep_edge_targets_locked() {
+size_t FrostJIT::sweep_edge_targets() {
     const uint64_t passed = jit_generations::passed_epoch();
     return mt_targets_.erase_if([&](uint64_t, const EdgeTarget& target) {
         return !target.in && !target.block && target.touched < passed;

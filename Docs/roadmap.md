@@ -55,8 +55,10 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
   either.
 - **Keeping translations.** Turn the disk cache on by default once a game shows a gain. A full code cache now recycles its oldest chunks;
   hot blocks in them are still translated again, so keep those when it's cheap to tell them apart.
-- **Recycling costs.** With many threads compiling new code into a full cache, retiring old blocks queues on the table lock. Make retiring
-  cheaper. The tables kept per address are only trimmed when the side tables have doubled, so a big cache still holds a lot between trims.
+- **Recycling costs.** Retiring old blocks is sliced and holds the table lock about 0.4 ms at a time. The one long stop is the rebuild of
+  the side tables, which runs when they have doubled and holds the exclusive table lock about 0.23 us per live block (60 ms at 262,000),
+  with every thread that publishes or looks a block up waiting. In an Arknights run a whole round stopped every thread, audio included, for
+  312 ms. Making the rebuild unnecessary (tables that need no rebasing, perhaps per code chunk) is the next step.
 - **Textures.** A faster ASTC to BC7 encoder, and a cache that survives a restart.
 - **Vulkan frames.** Every frame is copied through the CPU. Share buffers with the GPU instead (dma-buf).
 - **Shaders.** Not measured yet.

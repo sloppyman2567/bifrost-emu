@@ -275,8 +275,8 @@ so a block never spans two. When only a sixteenth of the cache is left, the olde
   to recycle, the old path takes over: a new cache replaces the full one, the old one is released when no thread can still be using it, and only one old
   cache can wait for that. Until then, a full new one falls back to the interpreter.
 - The tables beside the code (instruction words, flag dependencies, register passing, edges) are rebuilt from the live blocks whenever they've doubled.
-  The same rebuild forgets addresses whose code is gone: the code index, the list of retired blocks, and jump-target records that nothing links to
-  and no compile can still be holding.
+  Right after the rebuild, with the table lock free between short slices, the cache forgets addresses whose code is gone: the code index, the list of retired
+  blocks, and jump-target records that nothing links to and no compile can still be holding.
 
 Only the emulator's shared JIT recycles; per-thread JITs keep the old path. `[JIT] recycling:` in the `-v` stats counts rounds, retired blocks, reused
 chunks, waits, rebuilds and forgotten jump-target records. Tests: `jit_cache`, `jit_generations`.
