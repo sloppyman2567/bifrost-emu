@@ -2,6 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A reader could miss a retired block (2026-12-11)
+
+A thread checked how far behind it was before reading the ring of retired addresses. While it was reading, another thread
+could write enough entries to replace the oldest address. The reader then erased the wrong entry and marked the old address
+as handled. A later check couldn't tell anything had gone wrong.
+
+The test in `jit_mt_publication` saves the reader's position with 4,095 entries waiting, then writes two more before the
+reader continues. The old code left the first block in the last-block cache, inline cache and indirect branch table. The
+reader now checks again after reading and clears all three caches if it fell a full ring behind. It still keeps unrelated
+entries when the writer stays within the ring.
+
+The writer stores the address before it advances the counter. A second test stops it between those two steps. At that
+point the counter is exactly 4,096 ahead and the first address is already gone. Changing the check to allow that gap
+made this test fail. Both frame layouts passed with the fix. No game failure has been traced to this race.
+
 ## Removing an incoming edge in constant time (2026-12-11)
 
 The shared JIT prepends edges to each target's list. Retiring the oldest sources first used to search from the head once per

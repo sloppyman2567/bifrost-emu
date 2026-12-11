@@ -234,6 +234,10 @@ or the whole cache is released ([A full cache](#a-full-cache)).
 Each target lists the edges that jump to it. On publication, an edge reuses the space for its target pointer to hold the next edge.
 It also remembers which pointer leads to it, so retiring a source can unlink each edge in constant time. Replacing a target still visits all its callers.
 
+When the JIT retires a block, it puts the block's address in a ring. Each thread reads the ring before it looks up code and
+removes those addresses from its own caches. A busy writer can wrap around and overwrite an address while another thread
+is reading. The reader checks again after it finishes. If it fell a full ring behind, it clears its local caches.
+
 Tests: `jit_mt_loops`, `jit_mt_publication`.
 
 ### Preemption

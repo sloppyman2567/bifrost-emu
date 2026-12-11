@@ -295,8 +295,7 @@ public:
     // 89% of the resulting misses found an empty set. Retirements now publish their pcs here and each
     // thread erases exactly those entries when it next syncs. The preemption epoch still advances on
     // every retirement, so running MT code leaves the retired translation at its next back-edge or
-    // probe, and a thread that falls more than RETIRE_RING entries behind (it did not dispatch for
-    // seconds) takes the old full wipe.
+    // probe. A thread that falls a full ring behind, even while draining it, drops its local caches.
     static constexpr size_t RETIRE_RING = 4096;  // power of two
     std::atomic<uint64_t> retire_ring_[RETIRE_RING]{};
     std::atomic<uint64_t> retire_head_{0};
@@ -316,7 +315,8 @@ public:
     // Every retired pc, with the table lock held, so one producer at a time.
     void note_retired_pc(uint64_t pc) {
         const uint64_t head = retire_head_.load(std::memory_order_relaxed);
-        retire_ring_[head & (RETIRE_RING - 1)].store(pc, std::memory_order_relaxed);
+        // A reader that sees this PC must also see at least the preceding head update.
+        retire_ring_[head & (RETIRE_RING - 1)].store(pc, std::memory_order_release);
         retire_head_.store(head + 1, std::memory_order_release);
     }
     void ibl_erase(uint64_t pc) {
@@ -325,28 +325,32 @@ public:
         IblEntry* e = &table->entries[(pc >> 2) & table->mask];
         if (e->pc == pc) e->pc = ~0ULL;
     }
-    void drain_retired_pcs() {
-        const uint64_t head = retire_head_.load(std::memory_order_acquire);
-        uint64_t seen = tls_retire_seen_;
-        if (__builtin_expect(seen == head, 1)) return;
+    void drain_retired_pcs(uint64_t head) {
+        const uint64_t first = tls_retire_seen_;
+        if (__builtin_expect(first == head, 1)) return;
         if (__builtin_expect(!tls_inline_cache_, 0)) { tls_retire_seen_ = head; return; }
-        if (__builtin_expect(head - seen > RETIRE_RING, 0)) {  // fell behind: drop everything
-            clear_inline_cache();
-            tls_last_block_ = LastBlockCache{};
-            if (tls_ibl_) reset_ibl(tls_ibl_->generation);
-            tls_retire_seen_ = head;
-            return;
+        if (head - first < RETIRE_RING) {
+            for (uint64_t i = first; i != head; ++i) {
+                const uint64_t pc = retire_ring_[i & (RETIRE_RING - 1)].load(std::memory_order_acquire);
+                if (tls_last_block_.pc == pc) tls_last_block_ = LastBlockCache{};
+                inline_cache_erase(pc);
+                ibl_erase(pc);
+            }
+            // A writer can overwrite our first slot before it publishes the new head. If any
+            // load saw a replacement, its acquire pairs with the slot's release, so the head
+            // is already at least first + RETIRE_RING. Equality is enough to lose a PC.
+            const uint64_t latest = retire_head_.load(std::memory_order_relaxed);
+            if (latest - first < RETIRE_RING) {
+                tls_retire_seen_ = head;
+                return;
+            }
+            head = latest;
         }
-        for (; seen != head; ++seen) {
-            const uint64_t pc = retire_ring_[seen & (RETIRE_RING - 1)].load(std::memory_order_relaxed);
-            if (tls_last_block_.pc == pc) tls_last_block_ = LastBlockCache{};
-            inline_cache_erase(pc);
-            ibl_erase(pc);
-        }
+        wipe_local_dispatch_caches(tls_cache_generation_);
         tls_retire_seen_ = head;
     }
     void sync_dispatch_cache() {
-        drain_retired_pcs();
+        drain_retired_pcs(retire_head_.load(std::memory_order_acquire));
         const uint64_t generation = cache_generation_.load(std::memory_order_acquire);
         if (tls_cache_owner_ == this && tls_cache_generation_ == generation) return;
         // Never attribute another JIT owner's pending diagnostic counts here.

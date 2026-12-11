@@ -1,5 +1,5 @@
 // Host-side invariants that a guest result oracle cannot observe:
-// published instruction bytes remain immutable, and native loops leave on a preemption epoch.
+// published bytes, edge lists, dispatch cache invalidation and preemption.
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/Signals.hpp"
@@ -387,6 +387,60 @@ static bool check_forward_chains() {
     std::puts("jit_mt_publication: forward edges chain without a poll PASS");
     return true;
 }
+// Pause a reader after it samples the head. The writer can then reuse the oldest
+// unread slot before the reader gets to it. No scheduling or sleeps are needed.
+static bool check_retirement_ring() {
+    auto j = std::make_unique<FrostJIT>();
+    CPU cpu;
+    j->bind_ibl(cpu);
+    constexpr uint64_t victim = 0x4000, other = victim + 4;
+    auto marker = +[](CPU*, Emulator*) -> uint64_t { return 0; };
+    auto cached = [&](uint64_t pc) {
+        auto fn = marker;
+        int count = 0;
+        return j->inline_cache_lookup(pc, &fn, count);
+    };
+    auto in_ibl = [&](uint64_t pc) {
+        const auto& table = *j->tls_ibl_;
+        return table.entries[(pc >> 2) & table.mask].pc == pc;
+    };
+    constexpr size_t n = FrostJIT::RETIRE_RING;
+    auto run = [&](size_t pending, size_t extra, bool keep_other, bool pause_writer = false) {
+        j->tls_last_block_ = {victim, marker, 1};
+        for (uint64_t pc : {victim, other}) {
+            j->inline_cache_insert(pc, marker, 1);
+            j->ibl_note(pc, marker);
+        }
+        auto publish = [&](size_t first, size_t end) {
+            std::unique_lock<std::shared_mutex> lock(j->blocks_mutex_);
+            for (size_t i = first; i < end; ++i)
+                j->note_retired_pc(i == 0 ? victim : 0x8000 + 4 * i);
+            j->invalidate_dispatch_cache(0);
+        };
+        publish(0, pending);
+        const uint64_t head = j->retire_head_.load(std::memory_order_acquire);
+        if (extra) publish(pending, pending + extra);
+        if (pause_writer) {
+            // The writer has filled the ring and stored the next PC, but hasn't advanced the head yet.
+            std::unique_lock<std::shared_mutex> lock(j->blocks_mutex_);
+            j->retire_ring_[(head + extra) % n].store(0x8000 + 4 * n, std::memory_order_release);
+        }
+        j->drain_retired_pcs(head);
+        if (pause_writer) publish(n, n + 1);
+        j->sync_dispatch_cache();
+        if (j->tls_last_block_.pc == victim || cached(victim) || in_ibl(victim) ||
+            cached(other) != keep_other || in_ibl(other) != keep_other) {
+            std::fprintf(stderr, "retirement ring failed with %zu pending and %zu more during the read\n", pending, extra);
+            return false;
+        }
+        return true;
+    };
+    if (!run(1, 0, true) || !run(1, 1, true) || !run(n - 1, 0, true) ||
+        !run(n - 1, 2, false) || !run(n - 1, 1, false, true) ||
+        !run(n, 0, false) || !run(n, 1, false) || !run(n + 1, 0, false)) return false;
+    std::puts("jit_mt_publication: retirement ring wraparound PASS");
+    return true;
+}
 // Five sources on separate pages jump to one target. Retire the middle, head and tail,
 // then remove their neighbours, which must now point back through the repaired links.
 static bool check_incoming_edges() {
@@ -493,7 +547,8 @@ int main() {
     unchanged("after invalidate_all");
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
     if (!check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
-        !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() || !check_incoming_edges()) {
+        !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||
+        !check_incoming_edges() || !check_retirement_ring()) {
         std::fputs("jit_mt_publication: FAILED after the checks that passed above\n", stderr);
         return 1;
     }
