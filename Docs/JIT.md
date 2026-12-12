@@ -97,7 +97,9 @@ before the loop often runs into it and stops at the limit, and the loop is then 
 #### Loop pins
 
 A loop keeps up to four guest registers in R12 to R15 for its whole run (`select_arch_pins`), and two more in RSI and RDI when it holds only
-plain integer work and ordinary loads and stores, since a C call would lose those two. `BIFROST_NO_EXTRA_PINS=1` keeps it to four. Instructions
+plain integer work and ordinary loads and stores, since a C call would lose those two.
+Simple integer loops without memory stores or mid-block exits can keep up to three more values in R9, R11 and R8.
+Those values must stay constant throughout the loop. `BIFROST_NO_EXTRA_PINS=1` keeps the limit at four. Instructions
 read and write the registers there directly. `BIFROST_NO_PIN_INPLACE=1` turns the direct use off. Memory can be behind these registers, so every
 exit and every fault writes them back. Tests: `jit_selfloop_pins`, `jit_pin_inplace`, `jit_extra_pins`.
 

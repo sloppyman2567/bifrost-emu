@@ -625,14 +625,9 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             //
             // instead of cpu.regs[]. This is used for FP LDR/STR.
             {
-                // A kept dest must live in a register the BRCOND term leaves
-                // intact: the term's flag-prep + mov-imm clobber RAX/RCX/RDX/
-                // R8 (FLAGS3) EVERY iteration, and a kept dest in one of
-                // those would be read back garbage by the next iteration's
-                // LOAD_REG (compiled as a direct reg→reg mov). Pins,
-                // R9, R11, RSI and RDI are untouched by the term, so only those
-                // are safe. A register that is another vreg's pin is also unsafe
-                // to steal (it holds that vreg's loop-carried value).
+                // Keep a written value only where flag preparation and the back edge leave it
+                // intact. Reserve R8 for read-only pins in the narrower loops selected by
+                // select_arch_pins. Never steal another guest register's pin.
                 if (!inst.is_fp_store() && inst.dest <= 30 && keep_store_dest_) {
                     int pin = arch_pin_[inst.dest];
                     if (pin >= 0) {

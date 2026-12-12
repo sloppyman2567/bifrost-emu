@@ -1,4 +1,4 @@
-/* Self-loops that keep more than four registers pinned: RSI and RDI join R12-R15 in loops where nothing can call out.
+/* Self-loops can use RSI and RDI beside R12-R15, then R9, R11 and R8 for read-only values.
  * Differential replay compiles loops without pins, so this test checks its own results:
  *  A. `b.hi`, `cbnz` and `tbnz` back edges with seven or more registers live across iterations (CoreMark's matrix
  *     loop shape), against plain C references.
@@ -218,7 +218,8 @@ static void check_carried(uint32_t n, uint32_t stop, const char* what, const cha
     check(!memcmp(got, want, sizeof got), what, mode);
 }
 
-/* D: a loop that walks off the end of a mapping. The handler records the registers and leaves through siglongjmp. */
+/* D: the load faults before x3 changes. With nine pins, x21-x23 live in R9, R11 and R8.
+ * The handler records the registers and leaves through siglongjmp. */
 static sigjmp_buf fault_jump;
 static uint64_t fault_regs[31];
 static void on_segv(int sig, siginfo_t* info, void* ctx) {
@@ -248,6 +249,7 @@ static void fault_in_loop(const char* mode) {
         register uint64_t k2 __asm__("x20") = 0x5555666677778888ull;
         register uint64_t k3 __asm__("x21") = 0x0123456789abcdefull;
         register uint64_t k4 __asm__("x22") = 0x0fedcba987654321ull;
+        register uint64_t k5 __asm__("x23") = 0xdeadbeef01234567ull;
         __asm__ volatile(
             "1: ldr w3, [%[p], w2, uxtw #2]\n"
             "   add %[acc], %[acc], x3\n"
@@ -255,11 +257,12 @@ static void fault_in_loop(const char* mode) {
             "   add %[acc], %[acc], %[k2]\n"
             "   eor %[acc], %[acc], %[k3]\n"
             "   add %[acc], %[acc], %[k4]\n"
+            "   eor %[acc], %[acc], %[k5]\n"
             "   add %w[i], %w[i], #1\n"
             "   cmp %w[i], #4095\n"   /* never false before the fault at 64 */
             "   b.lo 1b\n"
             : [acc] "+r"(acc), [i] "+r"(i)
-            : [p] "r"(p), [k1] "r"(k1), [k2] "r"(k2), [k3] "r"(k3), [k4] "r"(k4)
+            : [p] "r"(p), [k1] "r"(k1), [k2] "r"(k2), [k3] "r"(k3), [k4] "r"(k4), [k5] "r"(k5)
             : "x3", "cc", "memory");
         check(0, "the fault loop faults", mode);
     } else {
@@ -268,13 +271,16 @@ static void fault_in_loop(const char* mode) {
             total += k;
             total ^= 0x1111222233334444ull; total += 0x5555666677778888ull;
             total ^= 0x0123456789abcdefull; total += 0x0fedcba987654321ull;
+            total ^= 0xdeadbeef01234567ull;
         }
         check(fault_regs[1] == total, "the running total at the fault", mode);
         check(fault_regs[2] == 64, "the counter at the fault is the first index past the mapping", mode);
         check(fault_regs[9] == (uint64_t)(uintptr_t)start, "the base at the fault", mode);
         check(fault_regs[19] == 0x1111222233334444ull && fault_regs[20] == 0x5555666677778888ull &&
-              fault_regs[21] == 0x0123456789abcdefull && fault_regs[22] == 0x0fedcba987654321ull,
+              fault_regs[21] == 0x0123456789abcdefull && fault_regs[22] == 0x0fedcba987654321ull &&
+              fault_regs[23] == 0xdeadbeef01234567ull,
               "the invariant registers at the fault", mode);
+        check(fault_regs[3] == 63, "the faulting load preserves its previous result", mode);
     }
     sigaction(SIGSEGV, &old, NULL);
     munmap(map, 2 * page);

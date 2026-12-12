@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Read-only loop pins (2026-12-11)
+
+The December 9 trial still counted temporaries after their results reached a pin. For pins past six the picker now
+discounts a result when its pin can hold it through the last read. Only read-only registers qualify. Flag preparation
+uses RAX, RCX and RDX. The multithreaded self-loop poll uses RAX, so the R11 scratch used to chain separate blocks
+doesn't interfere. The fault loop in `jit_extra_pins` keeps x23 in R8 in the multithreaded code dump.
+
+Compared with the allocator from `4b8010f3` in the same build, CoreMark's matrix loops at `0x401de0` and `0x401f84`
+load x19, x20 and x21 once on entry. The bodies went from 16 and 21 host instructions to 13 and 18 without stack spills.
+On `coremark.elf 0 0 0 350000` both runs validated with crcfinal 0x382f. Whole-process user instructions fell from
+221.311 to 216.460 billion (2.19%). User cycles went from 65.923 to 65.671 billion in one pair, too little evidence
+to claim a speedup.
+
+`jit_extra_pins` passed 64 checks in the JIT, interpreter and QEMU, also with the JIT's extra pins, in-place updates,
+RORX, Carry or chain skip disabled separately, immediate Carry, IR validation and software guards. A temporary probe
+matched QEMU for 300 randomized integer loops before and after starting a second thread. `make verify` passed.
+Differential replay disables pins, so the loop checks and code dumps matter here. The SDL/GL build passed 125 selected
+tests covering the JIT, BusyBox and Toybox. Six focused headless checks passed after building the library separately
+(`jit_mt_publication` timed out compiling it on the first run). No game or second host was measured.
+
 ## A reader could miss a retired block (2026-12-11)
 
 A thread checked how far behind it was before reading the ring of retired addresses. While it was reading, another thread
@@ -82,7 +102,7 @@ window base + guest base + scaled index (no x86 address holds all three), and on
 is three-operand). The two loops are 57% of the kernel's instructions (63.8k and 58.9k of 216.3k per iteration); entry and exit work is 7% and 10% of
 their blocks, so the bodies dominate. They are single-block self-loops, so cross-block register work does not reach them.
 
-Seventh pin, tried and reverted: R9 added to `PIN_REGS` (R8 is clobbered by flag preparation every pass and R11 is the MT chain-slot scratch). Host
+Seventh pin, tried and reverted: R9 added to `PIN_REGS` (the December 11 entry revisits R8 and R11). Host
 instructions per iteration 638,725 to 638,076 (-0.10%). `BIFROST_CODE_DUMP` shows both hot loops still at six pins with the three reloads: the
 picker declines a seventh pin where it would leave too few temporaries, so only a few other loops took it.
 

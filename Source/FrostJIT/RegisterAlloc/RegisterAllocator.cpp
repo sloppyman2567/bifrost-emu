@@ -116,7 +116,7 @@ bool FrostJIT::rematerialize_vreg(int v, int reg) {
     return true;
 }
 
-// The two pins past R12-R15 live in registers a C call clobbers, so every op of the loop must stay in generated code:
+// All pins past R12-R15 live in registers a C call clobbers, so every op of the loop must stay in generated code:
 // plain integer work, and loads and stores that compile_guarded_mem takes, whose cold paths either call a page-check
 // stub that preserves every register or end the block. Add an op only if its emitter never calls out and returns.
 bool FrostJIT::loop_allows_extra_pins(const std::vector<IRInst>& instructions) const {
@@ -186,10 +186,10 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     // copies; a constant takes none (it folds or is rematerialized); a result
     // may take the register of an operand that dies in the op; a guarded access
     // needs a scratch register besides its address and result, and one for the
-    // address when it has an offset. At most six candidate prefixes are scored;
+    // address when it has an offset. Score prefixes in benefit order;
     // no search through register permutations on Lean's compilation path.
     std::array<bool, 32> chosen{};
-    const auto peak_temporaries = [&]() {
+    const auto peak_temporaries = [&](bool discount_pin_results = false) {
         std::array<bool, 4096> live{};
         int live_count = 0, peak = 0;
         for (size_t i = 0; i < instructions.size(); ++i) {
@@ -207,6 +207,26 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
                 if (v > 32 && v < 4096 && last_use[v] == int(i) && live[v]) {
                     live[v] = false; --live_count;
                 }
+            // scan_pin_dests and scan_pin_reads can use the destination pin for
+            // subsequent reads. Stop charging the temporary after the store if
+            // the pin lasts through its final use. This affects the estimate
+            // only. The emitter still checks each reader before using the pin.
+            if (discount_pin_results && inst.op == IROp::STORE_REG && !inst.is_fp_store() &&
+                inst.dest < 31 && chosen[inst.dest] &&
+                inst.src1 < live.size() && live[inst.src1] && i && instructions[i - 1].dest == inst.src1) {
+                bool survives = true;
+                for (int j = int(i) + 1; j < last_use[inst.src1]; ++j) {
+                    const auto& next = instructions[j];
+                    if (next.op == IROp::STORE_REG && !next.is_fp_store() && next.dest == inst.dest) {
+                        survives = false;
+                        break;
+                    }
+                }
+                if (survives) {
+                    live[inst.src1] = false;
+                    --live_count;
+                }
+            }
             if (defines) {
                 live[inst.dest] = true; ++live_count;
             }
@@ -230,6 +250,47 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     for (int k = 0; k < best; ++k) {
         arch_pin_[candidates[k]] = PIN_REGS[k];
         pinned_host_regs_ |= 1u << PIN_REGS[k];
+    }
+
+    if (best != NUM_PIN_REGS || candidates.size() <= NUM_PIN_REGS || dbg().no_pin_inplace) return;
+    // R9/R11/R8 are safe only on paths that use allocator-selected registers
+    // and the ordinary self-loop back edge. No calls, stores, side exits or
+    // fixed uses of these pins. Leave RAX/RCX/RDX for operands and results.
+    int scratch = 3;
+    for (const IRInst& inst : instructions) {
+        switch (inst.op) {
+            case IROp::LOAD_MEM:
+                // Even a dead address must coexist with the compare and page
+                // registers in compile_guarded_mem, plus any effective address.
+                if (inst.load_mem_params().offset || data_tbi()) scratch = 4;
+                break;
+            case IROp::NOP: case IROp::IMM: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR:
+            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+            case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:
+            case IROp::ADDS: case IROp::SUBS: case IROp::TST:
+                break;
+            case IROp::BRCOND: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
+                if (inst.aux == 1) return;  // mid-block exit (Branch.cpp)
+                break;
+            default:
+                return;
+        }
+    }
+    // A longer prefix can fit even when the shorter one didn't: pinning
+    // another input can remove a temporary at the peak.
+    int extra = 0, fit = 0;
+    int invariant[std::size(INVARIANT_PIN_REGS)];
+    for (int a : candidates) {
+        if (chosen[a] || stores[a]) continue;
+        if (extra == int(std::size(INVARIANT_PIN_REGS)) || NUM_ALLOC_REGS - best - extra <= scratch) break;
+        invariant[extra++] = a;
+        chosen[a] = true;
+        if (peak_temporaries(true) <= NUM_ALLOC_REGS - best - extra) fit = extra;
+    }
+    for (int k = 0; k < fit; ++k) {
+        arch_pin_[invariant[k]] = INVARIANT_PIN_REGS[k];
+        pinned_host_regs_ |= 1u << INVARIANT_PIN_REGS[k];
     }
 }
 // Bounds-check helper: ensures vreg index is within the fixed-size arrays.
@@ -1005,9 +1066,9 @@ void FrostJIT::invalidate_all_vregs() {
     }
     dirty_host_regs_ = 0;
     // Phase 2 (loop-carried arch-GPR pinning): RESTORE the pin mappings.
-    // The pins (PIN_REGS) hold the CURRENT arch-vreg values at runtime —
+    // The pins hold the CURRENT arch-vreg values at runtime —
     // they survive whatever invalidate_all_vregs' callers do: the CSEL
-    // flag-materialize path clobbers only FLAGS3 (RAX/RCX/RDX/R8), and
+    // flag-materialize path clobbers only FLAGS3 (RAX/RCX/RDX), and
     // call-like ops (CALL_INTERP / SVC / vDSO) are EXCLUDED from pinned
     // blocks by the eligibility scan (has_call), so a call can never
     // modify cpu.regs[a] under a live pin, and a loop with pins in RSI or RDI

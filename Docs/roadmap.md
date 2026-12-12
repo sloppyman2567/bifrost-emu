@@ -35,7 +35,7 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
 - **Flags:** straight-line code no longer saves them before memory accesses. Loops that are one block still save them every pass, and a fault early in
   such a loop can show the previous pass's flags to a signal handler. Fixing both was tried and made CoreMark slower, so it waits for a cheaper design.
 - **Loops:** stop reloading values that don't change and storing ones that get overwritten, and align loop bodies. Loops with floating point, vectors
-  or calls still keep only four registers. A seventh pin was tried and isn't worth the register: the loops that want it have no room left.
+  or calls still keep only four registers. Simple integer loops can now keep up to nine, including three read-only values.
 - **Between blocks:** merge blocks that only have one way in, and make jumps and returns cheaper.
 - **Vectors:** extracts, bit selects, widening math and multiply-add now work on cached registers in place. Narrowing, saturating,
   rounding and pairwise integer forms, float compares and integer-to-float conversions still copy through scratch registers.

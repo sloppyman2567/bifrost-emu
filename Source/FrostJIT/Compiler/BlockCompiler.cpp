@@ -965,9 +965,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     vec_emit_prologue_loads();
     // ── Phase 2 loop-carried arch GPR pinning (self-loop blocks) ──────
     // For a self-loop block (last op BRCOND/BRCOND_ZERO/BRCOND_BIT taken to
-    // our own start_pc), up to six arch GPRs — first of all the loop-carried
+    // our own start_pc), up to nine arch GPRs — first of all the loop-carried
     // ones, READ before they are WRITTEN in each iteration — are PINNED to fixed
-    // host regs (PIN_REGS) for the whole loop (select_arch_pins). The prologue preloads them from
+    // host regs for the whole loop (select_arch_pins). The prologue preloads them from
     // cpu.regs[] once (cold/chain entry); STORE_REG refreshes the pin each
     // iteration; the self-loop back-edge jumps to block_body_start_off_ PAST
     // these preloads, so the pinned values survive in the registers —

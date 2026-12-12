@@ -551,9 +551,11 @@ A new history section can make an older "not measured" or "next section" line wr
   admits only plain integer ops and loads and stores that `compile_guarded_mem` takes (its cold paths preserve every register
   or end the block), and the picker takes them only while every temporary still fits. Add an op to that list only if its
   emitter never calls out and returns, never flushes `ALLOC_CALLER_SAVED_MASK` and never uses RSI or RDI as scratch.
-  `jit_extra_pins` covers it; `BIFROST_NO_EXTRA_PINS=1` turns the two off.
+  `jit_extra_pins` covers it; `BIFROST_NO_EXTRA_PINS=1` turns off all pins past four.
+  After six pins, `select_arch_pins` admits only read-only values in R9/R11/R8. Keep its narrower op list free of calls,
+  memory stores, mid-block exits and fixed uses of those registers. Leave three scratch registers, four for an offset or tagged load.
 - No self-loop back-edge (`BRCOND` through `flush_all_vregs_but_pins`, `BRCOND_ZERO`, `BRCOND_BIT`) stores the loop pins
-  (`PIN_REGS`), so inside the body a pin can be ahead of `cpu.regs[]` although it is mapped clean. The body must read a pin
+  back to memory, so inside the body a pin can be ahead of `cpu.regs[]` although it is mapped clean. The body must read a pin
   through its mapping: the preload raises `max_vreg_`, because `load_vreg_to_reg` and `store_reg_to_vreg` trust
   `vreg_home_[v]` only for `v <= max_vreg_`. Exits taken before a pin's rewrite store every mapped architectural
   register, not only dirty ones (`emit_memory_fault_exit`, `emit_fp_interp_step`); keep that for any new mid-block exit.

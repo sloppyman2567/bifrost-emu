@@ -10,6 +10,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
+- Some integer loops now load values that stay constant just once on entry.
 - Fixed a race that could leave a thread using an old translation when another thread cleared a lot of code at once.
 - The JIT clears old code faster when many blocks jump to the same place.
 - When the JIT clears old code, it gives waiting threads time to publish new code between batches. Rebuilding the cache tables

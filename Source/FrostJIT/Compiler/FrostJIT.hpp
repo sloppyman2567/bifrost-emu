@@ -26,7 +26,8 @@
 //   RAX, RCX, RDX, R8, R9, R11, R12-R15, RSI and RDI are allocatable (ALLOC_REGS; RSI and RDI
 //   carry the arguments only until the prologue has stored them);
 //   a self-loop pins up to four guest registers in R12-R15, and two more in RSI and RDI when
-//   nothing in it can call out (PIN_REGS).
+//   nothing in it can call out (PIN_REGS). Simple loops can also keep three
+//   read-only values in R9, R11 and R8 (INVARIANT_PIN_REGS).
 //   The Emulator* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
 // ── Guest state in CPU ──────────────────────────────────────────────────
@@ -1795,7 +1796,7 @@ private:
     // Phase 2 (self-loop pinning): loop-carried, loop-invariant and (for
     // their stores) written-first arch GPR vregs are
     // PINNED to fixed host regs for the whole loop. The pin pool is a subset
-    // of ALLOC_REGS, outside the flag-prep clobber set (RAX/RCX/RDX/R8). The
+    // of ALLOC_REGS, outside the flag-prep clobber set (RAX/RCX/RDX). The
     // first NUM_SAVED_PIN_REGS (R12-R15) are callee-saved and survive C calls.
     // RSI and RDI do not: a loop gets them only when nothing in it can call out
     // and come back (loop_allows_extra_pins). Otherwise codegen writes them
@@ -1808,6 +1809,8 @@ private:
     static constexpr int PIN_REGS[6] = {R12, R13, R14, R15, RSI, RDI};
     static constexpr int NUM_PIN_REGS = 6;
     static constexpr int NUM_SAVED_PIN_REGS = 4;
+    // Only for read-only values in loops whose emitters leave these registers alone.
+    static constexpr int INVARIANT_PIN_REGS[] = {R9, R11, R8};
     // ── Register passing (BIFROST_CARRY; RegisterPassing.cpp) ────────────────────────────────
     // A chain edge may pass guest registers in host registers: the predecessor leaves clean copies at its slot, and a successor
     // whose entry loads are all covered by them is entered past those loads. A guest register has one canonical host register
@@ -1976,11 +1979,11 @@ private:
     // Number of stack slots used.
     int num_stack_slots_ = 0;
     // Phase 2 loop-carried pinning (per-compile, reset at block start):
-    //   arch_pin_[a]   — host reg pinned to arch GPR vreg a (1-31), -1 if not
+    //   arch_pin_[a]   — host reg pinned to arch GPR vreg a (0-30), -1 if not
     //                    pinned. The pinned vreg's value lives in that reg for
     //                    the WHOLE loop; STORE_REG refreshes it, the back-edge
     //                    preserves it, and body_start reuses it (no reload).
-    //   pinned_host_regs_ — bitmask of PIN_REGS actually reserved this
+    //   pinned_host_regs_ — bitmask of host registers reserved this
     //                    compile; the allocator skips them, so they can never
     //                    be claimed by scratch vregs.
     //   keep_store_dest_  — when true, STORE_REG keeps `dest` cached after the
