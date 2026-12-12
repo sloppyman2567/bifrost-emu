@@ -4,9 +4,11 @@
 Each app is downloaded (pinned by SHA-256), installed into a state folder that holds nothing else of the user's,
 started for a fixed time with frame tracing on, judged from its session logs and removed again. Every run opens real
 windows on the desktop. A verdict says what the logs show: "presents" means frames reached the window, not that the
-app works.
+app works. Exit 0 requires every selected app to present without a detected helper crash (or every requested
+download to verify with --fetch-only). Failure or incomplete coverage returns 1; invalid arguments return 2.
 """
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -54,6 +56,8 @@ def judge(directory):
         session = json.loads((directory / "session.json").read_text())
     except (OSError, ValueError):
         session = {}
+    if not isinstance(session, dict):
+        session = {}
     found = {"resumed": False, "presents": 0, "colours": set(), "crash": None, "native": None, "stall": None,
              "unsupported": set(), "unresolved": set(), "trace": None, "helper": None}
     for name in ("stdout.log", "logd.log"):
@@ -91,6 +95,8 @@ def judge(directory):
         verdict, detail = "java-crash", found["crash"]
     elif found["native"]:
         verdict, detail = "native-crash", found["native"]
+    elif not state:
+        verdict, detail = "missing-session", "missing or invalid session record"
     elif state != "timed_out":
         why = session.get("error") or (found["trace"] and "last stack trace: " + found["trace"])
         verdict, detail = "ended-early", f"session {state or 'missing'}, exit {code}" + (f"; {why}" if why else "")
@@ -166,13 +172,12 @@ def run_app(options, entry, apk, directory):
     status, output = asgard(options, "install", str(apk))
     (directory / "install.log").write_text(output)
     if status:
-        last = (output.strip().splitlines() or [f"exit {status}"])[-1]
-        return {"verdict": "install-failed", "detail": last[:300], "unsupported": []}
+        return {"verdict": "install-failed", "detail": f"exit {status}; see install.log"}
     try:
         # An app reads the desktop's clipboard while its window has focus: not for apps picked off a list.
         status, output = asgard(options, "config", package, "clipboard", "off")
         if status:
-            raise ValueError(f"could not turn the clipboard off for {package}: {output.strip()}")
+            return {"verdict": "run-failed", "detail": f"could not disable clipboard (exit {status})"}
         session = uuid.uuid4().hex
         status, output = asgard(options, "run", "--timeout", str(options.seconds), "--session-id", session, package,
                                 prefix=capped_scope(options), timeout=options.seconds + PREPARE_SECONDS,
@@ -189,8 +194,10 @@ def run_app(options, entry, apk, directory):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, target)
         result = judge(directory)
-        if not (directory / "session.json").is_file():
-            result["detail"] = (output.strip().splitlines() or [f"exit {status}"])[-1][:300]
+        if result["verdict"] == "missing-session":
+            result["detail"] += f" (exit {status}; see run.log)"
+        elif result["verdict"] == "presents" and status not in (0, 124):
+            return {"verdict": "run-failed", "detail": f"launcher exited {status}; see run.log"}
         return result
     finally:
         asgard(options, "realm", "stop", "--force", timeout=60)
@@ -201,24 +208,51 @@ def run_app(options, entry, apk, directory):
 def report(results):
     width = max(len(entry["package"]) for entry in results)
     for entry in results:
-        print(f"{entry['package']:<{width}}  {entry['verdict']:<14} {entry['detail']}")
+        print(f"{entry['package']:<{width}}  {entry['verdict']:<14} {entry.get('detail', '')}")
     for entry in results:
         if entry.get("helper"):
             print(f"{entry['package']}: a helper process failed: {entry['helper']}")
     for key, title in (("unsupported", "Unsupported service calls"), ("unresolved", "Intents nothing answered")):
         apps = {}
         for entry in results:
-            for name in entry.get(key, ()):
+            for name in entry.get(key) or ():
                 apps.setdefault(name, []).append(entry["package"])
         if apps:
             print(f"\n{title}, by number of apps:")
             for name, packages in sorted(apps.items(), key=lambda item: (-len(item[1]), item[0])):
                 print(f"{len(packages):3}  {name}")
+    return int(any(entry["verdict"] != "presents" or entry.get("helper") for entry in results))
+
+
+def save(run, results):
+    # Record the entire selection before the first download. An interrupted run
+    # must not look like a shorter, successful one, even on the next --judge.
+    temporary = run / "results.json.tmp"
+    temporary.write_text(json.dumps(results, indent=1) + "\n")
+    temporary.replace(run / "results.json")
+
+
+def rejudge(directory, previous):
+    # A failure before launch cannot be reconstructed from a session. Do not
+    # promote a saved success when its logs are gone, or use stale logs for an
+    # app that was never run. Older runs may not have results.json at all.
+    if previous.get("verdict") in ("fetch-failed", "install-failed", "run-failed", "not-run"):
+        return previous
+    if not (directory / "session.json").is_file() and previous.get("verdict") not in (None, "presents"):
+        return previous
+    result = judge(directory)
+    # Missing helper logs must not turn a recorded helper crash into a pass.
+    result["helper"] = result.get("helper") or previous.get("helper")
+    return result
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--corpus", type=Path, default=CORPUS)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     epilog="Exit 0: all selected apps presented without a detected helper crash "
+                                            "(--fetch-only: all verified). Not a playability test. "
+                                            "Exit 1: failure or missing coverage. Exit 2: invalid arguments.")
+    parser.add_argument("--corpus", type=Path, default=CORPUS,
+                        help="app list (for --judge, only used if results.json is absent)")
     parser.add_argument("--work", type=Path, default=ROOT / "build/android-smoke", help="downloads, state and results")
     parser.add_argument("--emu", type=Path, default=ROOT / "bifrost-emu")
     parser.add_argument("--seconds", type=int, default=60, help="how long each app runs")
@@ -231,37 +265,75 @@ def main():
     options = parser.parse_args()
     if options.seconds < 1:
         parser.error("--seconds must be at least 1")
-    corpus = json.loads(options.corpus.read_text())
-    apps = [entry for entry in corpus["apps"] if not options.only or re.search(options.only, entry["package"])]
-    if not apps:
-        parser.error("no app matches")
-    if options.judge:
-        results = [dict(judge(options.judge / entry["package"]), package=entry["package"], kind=entry["kind"])
-                   for entry in apps if (options.judge / entry["package"] / "session.json").is_file()]
-        if not results:
-            parser.error("that run holds no session of these apps")
-        report(results)
-        return 0
+    if options.judge and options.fetch_only:
+        parser.error("--judge and --fetch-only are mutually exclusive")
+    try:
+        selected = re.compile(options.only or "")
+    except re.error as error:
+        parser.error(str(error))
     options.work = options.work.resolve()
     options.emu = options.emu.resolve()
     options.state = options.work / "state"
-    downloaded = [(entry, fetch(corpus, entry, options.work)) for entry in apps]
-    if options.fetch_only:
-        return 0
-    run = options.work / "results" / time.strftime("%Y%m%d-%H%M%S")
-    run.mkdir(parents=True)
-    results = []
-    for entry, apk in downloaded:
-        print(f"== {entry['package']} ({entry['kind']})", flush=True)
-        result = dict(run_app(options, entry, apk, run / entry["package"]), package=entry["package"],
-                      kind=entry["kind"], version=entry["version"])
+    saved = options.judge and options.judge / "results.json"
+    try:
+        if saved and saved.is_file():
+            # Historical package identities and versions belong to the run,
+            # not today's corpus. Ignore leftover, unselected directories.
+            entries = json.loads(saved.read_text())
+        else:
+            corpus = json.loads(options.corpus.read_text())
+            entries = corpus["apps"]
+        apps = [e for e in entries if selected.search(e["package"])]
+        if any(not re.fullmatch(r"[a-zA-Z0-9_]+(?:[.][a-zA-Z0-9_]+)*", e["package"]) for e in apps):
+            raise ValueError("invalid package")
+        if options.judge and not saved.is_file():
+            apps = [e for e in apps if (options.judge / e["package"]).is_dir()]
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print(f"Cannot read smoke selection ({type(error).__name__})", file=sys.stderr)
+        return 1
+    if not apps:
+        if options.judge:
+            print("No matching smoke results", file=sys.stderr)
+            return 1
+        parser.error("no app matches")
+    if options.judge:
+        results = []
+        for entry in apps:
+            package = entry["package"]
+            try:
+                result = rejudge(options.judge / package, entry)
+            except OSError as error:
+                result = {"verdict": "read-failed", "detail": type(error).__name__}
+            results.append(dict(result, package=package))
+        return report(results)
+
+    results = [dict(package=e["package"], kind=e.get("kind", "app"), version=e.get("version"),
+                    verdict="not-run", detail="incomplete run") for e in apps]
+    if not options.fetch_only:
+        run = options.work / "results" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
+        run.mkdir(parents=True)
+        save(run, results)
+    for entry, row in zip(apps, results):
+        print(f"== {row['package']} ({row['kind']})", flush=True)
+        stage = "fetch"
+        try:
+            apk = fetch(corpus, entry, options.work)
+            if options.fetch_only:
+                result = {"verdict": "verified", "detail": "SHA-256 matched"}
+            else:
+                stage = "run"
+                result = run_app(options, entry, apk, run / entry["package"])
+        except (OSError, ValueError, RuntimeError, KeyError, http.client.HTTPException, subprocess.SubprocessError) as error:
+            # Never include raw launcher output, URLs or session data here.
+            result = {"verdict": stage + "-failed", "detail": type(error).__name__}
+        row.update(result)
         print(f"   {result['verdict']}: {result['detail']}", flush=True)
-        results.append(result)
-        (run / "results.json").write_text(json.dumps(results, indent=1) + "\n")
-    print()
-    report(results)
+        if not options.fetch_only:
+            save(run, results)
+    if options.fetch_only:
+        return int(any(row["verdict"] != "verified" for row in results))
     print(f"\nLogs: {run}")
-    return 0
+    return report(results)
 
 
 if __name__ == "__main__":
