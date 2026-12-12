@@ -117,7 +117,8 @@ Large host adapters are divided by the APIs or protocols they implement:
 ## Syscall families
 
 `Syscalls/Syscalls.cpp` tries each family handler in turn; families own
-disjoint syscall numbers, so order affects only lookup cost.
+disjoint syscall numbers, so order affects only lookup cost. Frequent calls, including raw clock reads and process
+and thread identity queries, go straight to their family after the common signal, hook and tracing checks.
 
 - `Files/`: `FileSystem.cpp` dispatches `Descriptors.cpp` (fd I/O, dup,
   fcntl, sync), `Paths.cpp` (open/mkdir/rename/link/chdir/mount), `Metadata.cpp`

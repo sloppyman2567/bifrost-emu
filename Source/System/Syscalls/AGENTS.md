@@ -105,6 +105,8 @@
   SI_USER. A queued signal is delivered as soon as `rt_sigreturn`, `rt_sigprocmask` or `rt_sigsuspend` unblocks it
   (`deliver_unblocked_pending`): Crashpad and Bionic's `abort()` re-raise to their own thread from inside a handler, and
   the signal must reach the restored handler before the faulting instruction runs again. `test_sigqueueinfo` covers it.
+- The target CPU can skip a pending queue lock only if its acquire reads show the queue is empty. Producers must
+  publish the tail with release ordering, and the process-wide pending check must still run.
 - A pending signal counts as delivered only when `deliver_signal` pushed a handler frame (`deliver_pending_signals`,
   `drain_*`, `handle_eintr`); an ignored one is consumed and `rt_sigsuspend` / `rt_sigtimedwait` keep waiting, as Linux
   does. Returning early left the temporary mask in place and `sigsuspend_active` set, so the next frame saved that stale
@@ -125,6 +127,9 @@
   returns EINTR if `handle_eintr` delivered a handler, else 0, a spurious wake.
   `futex_shared_memfd` covers it. `BIFROST_NO_SHARED_FUTEX=1` (DebugFlags) switches the
   shared path off, to A/B a suspected futex problem on the same build.
+- A private wake need not allocate a slot when the key is absent under the shard lock and there are no private
+  host waiters. Never skip locking an existing slot or erase one when its waiter count drops to zero: a waiter
+  may be between lookup and its under-lock word recheck. Trace mode retains the full path.
 - With no other guest thread alive, a timed wait on a private word is a private host futex wait too: the in-process
   condition variable sleeps through forwarded host signals. A host thread running guest code (audio callback, SDL event
   filter) is not counted in `alive_threads_`, so `FUTEX_WAKE`, `WAKE_BITSET` and requeue forward the wake to the host

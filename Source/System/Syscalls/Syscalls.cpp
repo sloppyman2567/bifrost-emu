@@ -46,7 +46,7 @@
 #include <cstring>
 namespace arm64emu {
 // ── Syscall histogram (BIFROST_STATS_PERIOD printout) ──────────────────
-// Every syscall increments an atomic counter. The counts are summed and
+// With periodic reporting on, every syscall increments an atomic counter. The counts are summed and
 // printed (top-N with per-second rate) from Emulator::dump_periodic_stats
 // so a "where does the time go" run can attribute the SIGPROF "other"
 // bucket to specific syscalls without a clean guest exit.
@@ -148,7 +148,8 @@ void trace_syscall_entry(Memory& mem, const CPU& cpu, uint64_t num, bool trace_a
 // thunk fast path in InterpreterBridge.cpp so BIFROST_STATS_PERIOD keeps
 // attributing thunk calls even when they bypass the main dispatcher).
 void note_syscall(uint64_t num) {
-    if (num < SYSCALL_HIST_MAX)
+    // The periodic reporter is the sole consumer. Keep ordinary guest threads off this shared cache line.
+    if (num < SYSCALL_HIST_MAX && dbg().stats_period > 0.0)
         g_syscall_hist[num].fetch_add(1, std::memory_order_relaxed);
 }
 const char* syscall_name_for_crash(uint64_t num) {
@@ -321,6 +322,22 @@ void Emulator::syscall(CPU& cpu) try {
         case 226:   // mprotect
         case 233:   // madvise
             if (syscall_mem(*this, cpu, num) != SYSCALL_NOT_HANDLED) return;
+            break;
+        // Raw (not vDSO) clocks and process/thread identity still need the
+        // common signal, hook and tracing logic above. Skip only unrelated families.
+        case 113:   // clock_gettime
+        case 114:   // clock_getres
+        case 169:   // gettimeofday
+            if (syscall_time(*this, cpu, num) != SYSCALL_NOT_HANDLED) return;
+            break;
+        case 172:   // getpid
+        case 173:   // getppid
+        case 174:   // getuid
+        case 175:   // geteuid
+        case 176:   // getgid
+        case 177:   // getegid
+        case 178:   // gettid
+            if (syscall_identity(*this, cpu, num) != SYSCALL_NOT_HANDLED) return;
             break;
         case 98:    // futex
         case 220:   // clone

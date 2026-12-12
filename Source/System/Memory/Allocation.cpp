@@ -319,14 +319,21 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
             struct stat original;
             if (::fstat(backing->fd, &original) < 0) return 0;
             file_size = static_cast<uint64_t>(original.st_size);
-            for (uint64_t at = old_addr; at < old_end; at += PAGE_SIZE) {
-                const FilePage* page = file_page_locked(at);
-                uint8_t prot;
-                if (!page ||
-                    page->backing->shared != backing->shared ||
+            // The source cannot change under mu_. Walk both ordered indexes
+            // once; still reject holes and validate every backing and offset.
+            file_prots.reserve(old_aligned / PAGE_SIZE);
+            auto file = file_pages_.lower_bound(old_addr / PAGE_SIZE);
+            auto vma = vmas_.upper_bound(old_addr);
+            if (vma != vmas_.begin()) --vma;
+            for (uint64_t at = old_addr; at < old_end; at += PAGE_SIZE, ++file) {
+                while (vma != vmas_.end() && vma->second.end <= at) ++vma;
+                if (vma == vmas_.end() || vma->first > at ||
+                    file == file_pages_.end() || file->first != at / PAGE_SIZE) return 0;
+                const FilePage* page = &file->second;
+                const uint8_t prot = vma->second.prot & 7;
+                if (page->backing->shared != backing->shared ||
                     page->backing->file_offset + page->offset !=
-                        backing->file_offset + file_offset + at - old_addr ||
-                    !mapping_prot_at_locked(at, prot)) return 0;
+                        backing->file_offset + file_offset + at - old_addr) return 0;
                 if (page->backing != backing) {
                     struct stat current;
                     if (::fstat(page->backing->fd, &current) < 0 ||
@@ -365,28 +372,58 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
             untrack_allocation(target, new_aligned);
             return 0;
         }
+        // Reapply the original protection runs, not one host mprotect
+        // per page. Retain the per-page fallback if a range is refused.
+        const auto apply_run = [](uint64_t at, uint64_t bytes, uint8_t prot, auto apply) {
+            if (apply(at, bytes, prot)) return true;
+            if (bytes == PAGE_SIZE) return false;
+            bool ok = true;
+            for (uint64_t off = 0; off < bytes; off += PAGE_SIZE)
+                if (!apply(at + off, PAGE_SIZE, prot)) ok = false;
+            return ok;
+        };
+        const auto runs = [&](uint64_t length, auto visit) {
+            const size_t pages = length / PAGE_SIZE;
+            for (size_t i = 0; i < pages;) {
+                size_t j = i + 1;
+                while (j < pages && file_prots[j] == file_prots[i]) ++j;
+                if (!visit(i * PAGE_SIZE, (j - i) * PAGE_SIZE, file_prots[i])) return false;
+                i = j;
+            }
+            return true;
+        };
+        bool ok = true;
         if (!backing->shared) {
-            // Copy dirty private data into a new MAP_PRIVATE view, rather
-            // than anonymous storage: MADV_DONTNEED must still refault the
-            // original file. No writes reach the file, including with an
-            // O_RDONLY descriptor. Restore each source protection below.
+            // Preserve dirty private bytes and the file backing for MADV_DONTNEED.
             // Whole pages beyond EOF have no readable contents (SIGBUS).
-            // Moving such a mapping is legal; do not touch those pages.
             const uint64_t file_end = (file_size + PAGE_MASK) & ~PAGE_MASK;
             const uint64_t readable = file_end > offset ? file_end - offset : 0;
             const uint64_t copy_size = std::min({old_aligned, new_aligned, readable});
             std::unique_lock<std::shared_mutex> lock(mu_);
-            (void)set_direct_prot(old_addr, old_addr + copy_size, PROT_READ | PROT_WRITE);
-            std::memcpy(direct_window_ + target, direct_window_ + old_addr, copy_size);
-            for (size_t i = 0; i * PAGE_SIZE < copy_size; ++i)
-                (void)set_direct_prot(old_addr + i * PAGE_SIZE,
-                    old_addr + (i + 1) * PAGE_SIZE, file_prots[i]);
+            // Write- and execute-only guest mappings are already readable on
+            // this host. Temporarily open only PROT_NONE runs, never for write.
+            const auto source = [&](uint64_t at, uint64_t bytes, uint8_t prot) {
+                return set_direct_prot(old_addr + at, old_addr + at + bytes, prot);
+            };
+            ok = runs(copy_size, [&](uint64_t at, uint64_t bytes, uint8_t prot) {
+                bool opened = prot || apply_run(at, bytes, PROT_READ, source);
+                if (opened)
+                    std::memcpy(direct_window_ + target + at, direct_window_ + old_addr + at, bytes);
+                // A refused multi-page call may already have changed some pages.
+                return (prot || apply_run(at, bytes, PROT_NONE, source)) && opened;
+            });
         }
-        for (size_t i = 0; i < file_prots.size() && i * PAGE_SIZE < new_aligned; ++i)
-            (void)mprotect_guest(target + i * PAGE_SIZE, PAGE_SIZE, file_prots[i]);
-        if (!backing->shared && new_aligned > old_aligned)
-            (void)mprotect_guest(target + old_aligned, new_aligned - old_aligned,
-                                  file_prots.back());
+        const auto restore = [&](uint64_t at, uint64_t bytes, uint8_t prot) {
+            return apply_run(at, bytes, prot, [&](uint64_t off, uint64_t len, uint8_t p) {
+                return protect_range(target + off, target + off + len, p, nullptr, /*file_move=*/true);
+            });
+        };
+        if (!ok || !runs(std::min(old_aligned, new_aligned), restore) ||
+            (!backing->shared && new_aligned > old_aligned &&
+             !restore(old_aligned, new_aligned - old_aligned, file_prots.back()))) {
+            untrack_allocation(target, new_aligned);
+            return 0;
+        }
         untrack_allocation(old_addr, old_aligned);
         return target;
     }

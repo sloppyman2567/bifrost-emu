@@ -10,6 +10,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## Unreleased
 
+- Private futex wakes do less work and no longer allocate a slot for an address that has never had a waiter.
+- Moving a file-backed mapping batches adjacent pages with the same permissions. If the host rejects
+  a batch, Bifrost retries page by page and keeps the source mapping if the move cannot finish.
 - FrostJIT can keep running through a frequent direct call and its return without leaving the compiled path.
 - FrostJIT keeps register values across longer stretches of frequently run code.
   It can skip a write when the next block replaces the value, even if a fault or branch may need it.

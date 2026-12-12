@@ -505,7 +505,8 @@ private:
     // when `combine`), update the page flags and the host protection.
     // Page flags carry PAGE_MAPPED only for pages with some access, so a
     // huge PROT_NONE reservation costs no flag writes; vmas_ still records
-    // it. keep_uffd preserves the userfaultfd bits (mprotect).
+    // it. keep_uffd preserves the userfaultfd bits (protect_range has already
+    // applied the host protection in this case).
     void set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
                             bool combine, bool keep_uffd = false);
     // Unmap [lo, hi): flags cleared, host PROT_NONE, memory released above
@@ -513,6 +514,9 @@ private:
     void clear_mapping_locked(uint64_t lo, uint64_t hi);
     // Fresh-zero anonymous contents for [lo, hi), which must be private.
     void zero_range_locked(uint64_t lo, uint64_t hi, bool noreserve);
+    // Validated, aligned range. File moves must catch host protection failures
+    // before publishing a run, so they can retry by page or discard the target.
+    bool protect_range(uint64_t lo, uint64_t hi, uint8_t prot, int* error, bool file_move);
     bool set_direct_prot(uint64_t lo, uint64_t hi, int prot) const;
     void read_access(uint64_t addr, void* dst, size_t n, uint8_t access) const;
     // Use shared_mutex for reader-writer locking.

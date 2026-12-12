@@ -419,10 +419,9 @@ public:
     // 8+ vCPU guests). Two futex ops only contend if their addresses map
     // to the same shard — unlikely for unrelated mutexes.
     //
-    // Also: when a FutexSlot's waiters transitions to 0, the slot is
-    // erased from its shard (reclaim memory for freed mutexes). The
-    // caller (FUTEX_WAIT/WAKE) is responsible for calling
-    // release_futex_if_empty(addr) when waiters hits 0.
+    // A waiter can hold a slot pointer after releasing the shard lock,
+    // so live slots are not reclaimed at zero waiters. Do not create
+    // one just to wake an address that has never had a waiter.
     struct FutexSlot {
         std::mutex mu;
         std::condition_variable cv;
@@ -441,31 +440,16 @@ public:
     // owned by the shard. The caller MUST NOT hold the shard mutex when
     // calling wait/wake on the slot.
     FutexSlot* get_futex(uint64_t addr) {
-        size_t idx = futex_shard_idx(addr);
-        std::lock_guard<std::mutex> g(futex_shards_[idx].mu);
-        auto& shard = futex_shards_[idx].slots;
-        auto it = shard.find(addr);
-        if (it == shard.end()) {
-            auto slot = std::make_unique<FutexSlot>();
-            FutexSlot* raw = slot.get();
-            shard.emplace(addr, std::move(slot));
-            return raw;
-        }
-        return it->second.get();
+        return lookup_futex(addr, false);
     }
-    // Erase a FutexSlot when its waiter count hits 0 (called by FUTEX_WAKE
-    // after notifying). Reclaims memory for freed mutexes — without this,
-    // a long-running game that allocates/frees millions of mutexes would
-    // leak indefinitely.
+    // Quiescent addresses only: the caller must exclude every active slot
+    // user, not just parked waiters. Do not use this for live WAIT/WAKE.
     void release_futex_if_empty(uint64_t addr) {
         size_t idx = futex_shard_idx(addr);
         std::lock_guard<std::mutex> g(futex_shards_[idx].mu);
         auto& shard = futex_shards_[idx].slots;
         auto it = shard.find(addr);
         if (it == shard.end()) return;
-        // Double-check waiters under the shard lock (the slot's own mu
-        // is NOT held here, but the shard lock prevents new waiters from
-        // finding this slot between the check and the erase).
         if (it->second->waiters == 0) {
             shard.erase(it);
         }
@@ -533,6 +517,26 @@ public:
     int reap_fork_child(int pid, int options, bool& found);
 private:
     friend class GuestDebugger;
+    // A wake-only request can return null, meaning nobody could be woken.
+    FutexSlot* lookup_futex(uint64_t addr, bool wake_only) {
+        size_t idx = futex_shard_idx(addr);
+        std::lock_guard<std::mutex> g(futex_shards_[idx].mu);
+        auto& shard = futex_shards_[idx].slots;
+        auto it = shard.find(addr);
+        if (it == shard.end()) {
+            // The shard lock serializes this miss with slot publication. A
+            // later WAIT still has to check the guest word under its slot
+            // lock. Keep the ordinary locked path if a lone timed waiter
+            // could be parked on the host futex without a slot.
+            if (wake_only && !private_host_waiters_.load()) return nullptr;
+            auto slot = std::make_unique<FutexSlot>();
+            FutexSlot* raw = slot.get();
+            shard.emplace(addr, std::move(slot));
+            return raw;
+        }
+        return it->second.get();
+    }
+
     // ── Owned state ───────────────────────────────────────────────────
     Memory mem_;
     CPU    main_cpu_;          // main thread's CPU state

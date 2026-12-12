@@ -29,6 +29,10 @@
 #include <thread>
 #include <unistd.h>
 namespace arm64emu {
+// A positive hint for shared_futex_word only. Low bits are permissions, 0x10/20
+// are userfaultfd, 0x80 is PAGE_MAPPED. Mapping changes normally discard it.
+static constexpr uint8_t PAGE_PRIVATE_FUTEX = 0x40;
+static_assert(!(PAGE_PRIVATE_FUTEX & (Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PAGE_UFFD_BITS | 7)));
 static_assert(sizeof(std::atomic<uint8_t>) == sizeof(uint8_t),
               "JIT byte-loads the atomic guest page flags directly");
 
@@ -353,7 +357,7 @@ void Memory::set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
         return static_cast<uint8_t>(page_prot ? (PAGE_MAPPED | uffd | page_prot) : uffd);
     };
     if (!combine) {
-        (void)set_direct_prot(lo, hi, prot);
+        if (!keep_uffd) (void)set_direct_prot(lo, hi, prot);
         if (prot) {
             for (uint64_t p = lo / PAGE_SIZE; p < hi / PAGE_SIZE; ++p)
                 set_page_flags_locked(
@@ -586,9 +590,18 @@ volatile uint32_t* Memory::shared_futex_word(uint64_t addr) const {
     addr = data_address(addr);
     if (addr % sizeof(uint32_t) || addr >= window_size_ || window_size_ - addr < sizeof(uint32_t))
         return nullptr;
+    // Cache only a negative backing lookup, never a pointer or a positive
+    // decision. Shared words still use the locked permission and alias checks.
+    auto& flags = direct_page_flags_[addr / PAGE_SIZE];
+    if (flags.load(std::memory_order_acquire) & PAGE_PRIVATE_FUTEX) return nullptr;
     std::shared_lock<std::shared_mutex> lock(mu_);
     const FilePage* page = file_page_locked(addr);
-    if (!page || !page->backing || !page->backing->shared) return nullptr;
+    if (!page || !page->backing || !page->backing->shared) {
+        // A concurrent access can clear UFFD_MISSING without taking mu_.
+        if (flags.load(std::memory_order_relaxed) & PAGE_MAPPED)
+            flags.fetch_or(PAGE_PRIVATE_FUTEX, std::memory_order_release);
+        return nullptr;
+    }
     uint8_t prot = 0;
     if (!mapping_prot_at_locked(addr, prot) || !(prot & GUEST_PROT_READ)) return nullptr;
     return reinterpret_cast<volatile uint32_t*>(direct_window_ + addr);
@@ -793,13 +806,28 @@ int Memory::map_file(uint64_t addr, uint64_t size, int fd,
     if (prot & (GUEST_PROT_READ | GUEST_PROT_EXEC)) host_prot |= PROT_READ;
     if (prot & GUEST_PROT_WRITE) host_prot |= PROT_WRITE;
     disarm_host_userfault_locked(addr, addr + length);
+    // This is the sole place a shared file can replace private storage.
+    // Invalidate before the host alias is visible. The writer owns mu_, so
+    // a reader missing the hint cannot repopulate it until publication ends.
+    if (shared) {
+        for (uint64_t p = addr / PAGE_SIZE; p < (addr + length) / PAGE_SIZE; ++p) {
+            auto& flags = direct_page_flags_[p];
+            if (flags.load(std::memory_order_relaxed) & PAGE_PRIVATE_FUTEX)
+                flags.fetch_and(static_cast<uint8_t>(~PAGE_PRIVATE_FUTEX), std::memory_order_release);
+        }
+    }
     void* alias = ::mmap(direct_window_ + addr, length, host_prot,
                          (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED,
                          fd, static_cast<off_t>(offset));
     if (alias == MAP_FAILED) return errno;
     mappings_changed_locked();
-    for (uint64_t a = addr; a < addr + length; a += PAGE_SIZE)
-        file_pages_.insert_or_assign(a / PAGE_SIZE, FilePage{owner, a - addr});
+    // Adjacent pages arrive in order. Keep the successor as the hint for
+    // both fresh ranges and direct replacements of an existing file alias.
+    auto next = file_pages_.lower_bound(addr / PAGE_SIZE);
+    for (uint64_t a = addr; a < addr + length; a += PAGE_SIZE) {
+        next = file_pages_.insert_or_assign(next, a / PAGE_SIZE, FilePage{owner, a - addr});
+        ++next;
+    }
     set_mapping_locked(addr, addr + length, prot, false);
     lock.unlock();
     if ((prot & GUEST_PROT_EXEC) && exec_map_hook_) exec_map_hook_(addr, length, fd, offset);
@@ -841,6 +869,9 @@ bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* err
         __builtin_add_overflow(end, PAGE_MASK, &end)) return false;
     end &= ~PAGE_MASK;
     if (end <= addr || end > window_size_) return false;
+    return protect_range(addr, end, prot, error, /*file_move=*/false);
+}
+bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error, bool file_move) {
     std::unique_lock<std::shared_mutex> g(mu_);
     if (!range_mapped_locked(addr, end)) return false;
     if (prot & GUEST_PROT_WRITE) {
@@ -852,6 +883,9 @@ bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* err
             }
         }
     }
+    // Preserve ordinary mprotect semantics. A moving file's temporary target
+    // may still be writable: never publish a failed run as protected.
+    if (!set_direct_prot(addr, end, prot) && file_move) return false;
     set_mapping_locked(addr, end, prot, false, /*keep_uffd=*/true);
     return true;
 }

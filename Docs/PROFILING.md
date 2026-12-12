@@ -63,6 +63,9 @@ paid, so `BIFROST_PROF`'s sampler keeps its profile free of the counters. The co
 CoreMark it costs about 15 %, so the rate it gives is a floor. The figure is exact for Lean code; blocks served from
 the persistent cache (recorded before the counters existed) are not counted.
 
+**Syscall histogram.** A positive `BIFROST_STATS_PERIOD` enables the periodic syscall counts. Other runs do not
+increment the shared histogram, including the graphics thunk fast path. This is independent of the per-thread wait report.
+
 **Where threads wait.** The sampler counts CPU time, so a thread that waits shows nothing. With `BIFROST_PROF` set, the report
 also prints, for each guest thread, how long it spent inside guest syscalls by kind, next to its lifetime and CPU time
 (`System/Core/WaitProfile.*`):

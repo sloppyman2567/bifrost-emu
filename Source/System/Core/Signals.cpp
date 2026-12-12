@@ -1233,7 +1233,11 @@ bool Emulator::handle_eintr(CPU& cpu) {
 bool Emulator::drain_pending_signals(CPU& cpu) {
     bool any_delivered = false;
     CPU::PendingSig sig;
-    while (cpu.pop_pending(sig)) {
+    // Only the target CPU consumes its queue. An acquire read of the
+    // producer's published tail can prove it empty without taking pending_mu.
+    // An enqueue after that read belongs to the next check, as after a locked
+    // empty pop. Dequeues and the process-wide pending test below are unchanged.
+    while (cpu.has_pending_signals() && cpu.pop_pending(sig)) {
         // If the signal is blocked, re-queue it (push back) and stop
         // draining — kernel preserves order within pending signals,
         // and we shouldn't deliver a later signal before an earlier

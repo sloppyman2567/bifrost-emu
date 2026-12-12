@@ -41,6 +41,8 @@ State shared between them goes in `MemoryInternal.hpp`.
   through fork/remap and refault file contents after MADV_DONTNEED. `mu_` is held across a host fork
   (`mutex_for_fork`) and re-initialized in the child (`reset_mutex_in_fork_child`): a read/write lock copies its
   queue of waiting writers, which the child cannot serve.
+- File-backed `mremap_grow` walks the file and VMA indexes in order, checks each page's identity and offset, and
+  restores adjacent pages of equal permissions together. Do not extend private copying past the file's last page.
 - `mappings_snapshot` builds `/proc/self/maps` from `vmas_`, splitting runs at
   protection, file identity and offset discontinuities. Loader-copied ELF
   pages are named with `name_image`; `detach_file_locked` drops those names
@@ -53,9 +55,10 @@ State shared between them goes in `MemoryInternal.hpp`.
   one identity within a build, so the path is read once.
 - `page_kinds` classifies a run of pages (unmapped, anonymous, file-backed or loader-named) under one lock for
   `/proc/self/pagemap`; keep it in step with what `mappings_snapshot` calls file-backed, and never build a snapshot per entry.
-- `shared_futex_word` answers whether a 32-bit word lies in a writable MAP_SHARED
-  file mapping and gives its host address; the futex syscall depends on it.
-  It strips a data tag first, as the kernel keys a shared futex by its page.
+- `shared_futex_word` returns the host address for a word whose MAP_SHARED
+  file mapping has the read bit. It strips a data tag first, as the kernel keys a shared futex by its page.
+  The page flag `PAGE_PRIVATE_FUTEX` (0x40) caches only the absence of shared file backing, never a host pointer.
+  A new shared alias must clear it under exclusive `mu_` before the host mapping changes, as `map_file` does.
   Anonymous MAP_SHARED mappings are not covered: they are private memory today, so a fork child does not share them.
 - `data_address` strips a tag only under data TBI (accesses); `untagged_address`
   always does, for the memory-management syscalls (see the syscall guide).

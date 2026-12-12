@@ -660,9 +660,10 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         if (r < 0) ret_err(errno); else ret_host(static_cast<uint64_t>(r));
                         return 0;
                     }
-                    Emulator::FutexSlot* slot = get_futex(uaddr);
                     int to_wake = static_cast<int>(val);
                     if (to_wake <= 0) { ret_host(0); return 0; }
+                    Emulator::FutexSlot* slot = emu.lookup_futex(uaddr, /*wake_only=*/!dbg().futex_trace);
+                    if (!slot) { ret_host(0); return 0; }
                     // Take the slot mutex before reading waiters (trace
                     // included): all waiters mutations happen under it.
                     std::unique_lock<std::mutex> lk(slot->mu);
