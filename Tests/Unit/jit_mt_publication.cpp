@@ -33,6 +33,59 @@ struct PublishedCode {
         return true;
     }
 };
+// The BL, continuation and callee are on three separate pages. Promoting
+// just the caller must record both new ranges and leave real stop PCs
+// reachable even if a chain could otherwise skip the dispatcher.
+static bool check_carry_call(bool mt) {
+    if (!FrostJIT::chain_skip_enabled() || !dbg().carry || !dbg().carry_after ||
+        dbg().no_chain || dbg().no_bl_call || dbg().no_side_exit || dbg().no_selfloop || dbg().jit_verify) return true;
+    constexpr uint64_t base = 0x90000, call = base + 4092, resume = call + 4, callee = base + 8192, stop = base + 16384;
+    auto e = std::make_unique<Emulator>();
+    if (!e->mem().map_range(base, 12288)) return false;
+    const uint32_t caller[] = {0x94000401, 0x91000801, 0xd61f0260}; // bl callee; add x1,x0,#2; br x19
+    const uint32_t leaf[] = {0xb1000400, 0xd65f03c0}; // adds x0,x0,#1; ret
+    e->mem().write(call, caller, sizeof(caller));
+    e->mem().write(callee, leaf, sizeof(leaf));
+    if (!e->mem().mprotect_guest(base, 12288, 5)) return false;
+    e->enable_jit();
+    auto* j = e->jit();
+    if (mt) j->enter_multithreaded();
+    int32_t budget = 0;
+    j->carry_promote(&budget, call);
+    auto run = [&](uint64_t boundary, bool nested, uint64_t want, uint64_t x0, uint64_t x1) {
+        CPU cpu;
+        cpu.pc = call; cpu.regs[0] = UINT64_MAX; cpu.regs[19] = stop;
+        cpu.jit_stop_pc = boundary; cpu.jit_call_depth = nested;
+        const uint64_t next = j->run_block(cpu, *e);
+        return next == want && cpu.regs[0] == x0 && cpu.regs[1] == x1 && cpu.regs[30] == resume &&
+               (want == callee || (cpu.nzcv() & 0xf0000000) == 0x60000000);
+    };
+    int count = 0;
+    if (!j->lookup_call_target(*e, call, count) || count != 5 || !run(stop, false, stop, 0, 2) ||
+        !run(callee, false, callee, UINT64_MAX, 0) || !run(resume, false, resume, 0, 0) ||
+        !run(0, true, resume, 0, 0)) return false;
+    j->invalidate_range(resume, 4, CodeInvalidation::CacheMaintenance);
+    if (j->lookup_only(call) || !run(stop, false, stop, 0, 2)) return false;
+    // A different return register must go through the real BR path.
+    const uint32_t ret19 = 0xd65f0260;
+    if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;
+    e->mem().write(callee + 4, &ret19, 4);
+    if (!e->mem().mprotect_guest(callee, 4096, 5)) return false;
+    j->invalidate_range(callee + 4, 4, CodeInvalidation::CacheMaintenance);
+    if (j->lookup_only(call) || !run(stop, false, stop, 0, 0)) return false;
+    // A plain RET must also honor a replacement LR.
+    const uint32_t redirect[] = {0xaa1303fe, 0xd65f03c0}; // mov x30,x19; ret
+    if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;
+    e->mem().write(callee, redirect, sizeof(redirect));
+    if (!e->mem().mprotect_guest(callee, 4096, 5)) return false;
+    j->invalidate_range(callee, sizeof(redirect), CodeInvalidation::CacheMaintenance);
+    CPU cpu;
+    cpu.pc = call; cpu.regs[19] = stop; cpu.jit_stop_pc = stop;
+    if (j->run_block(cpu, *e) != stop || cpu.regs[30] != stop || cpu.regs[1]) return false;
+    std::printf("jit_mt_publication: %s Carry call, stop and invalidation PASS\n", mt ? "MT" : "ST");
+    return true;
+}
+
 static bool check_entry_order_loops(bool mt) {
     constexpr uint64_t head = 0x90000, stop = 0xa0000;
     // Warm the interior entry first, as CoreMark's list walk does. Every
@@ -569,7 +622,8 @@ int main() {
     j->invalidate_all();
     unchanged("after invalidate_all");
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
-    if (!check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
+    if (!check_carry_call(false) || !check_carry_call(true) ||
+        !check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
         !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||
         !check_incoming_edges() || !check_retirement_ring() || !check_compaction_walk()) {
         std::fputs("jit_mt_publication: FAILED after the checks that passed above\n", stderr);

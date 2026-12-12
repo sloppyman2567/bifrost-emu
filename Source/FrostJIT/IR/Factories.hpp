@@ -722,10 +722,12 @@ inline BrCondBitParams IRInst::brcond_bit_params() const {
 // imm=target.
 struct BrCondFallthruParams {
     uint64_t target = 0;  // branch target pc (imm)
+    FollowedEdge edge = FollowedEdge::None;
 };
-inline IRInst IRInst::make_brcond_fallthru(uint64_t target, uint64_t arm_pc) {
+inline IRInst IRInst::make_brcond_fallthru(uint64_t target, uint64_t arm_pc, FollowedEdge edge) {
     IRInst inst{};
     inst.op = IROp::BRCOND_FALLTHRU;
+    inst.aux = static_cast<uint16_t>(edge);
     inst.dest = 0;
     inst.src1 = 0;
     inst.src2 = 0;
@@ -737,7 +739,7 @@ inline IRInst IRInst::make_brcond_fallthru(uint64_t target, uint64_t arm_pc) {
     return inst;
 }
 inline BrCondFallthruParams IRInst::fallthru_params() const {
-    return BrCondFallthruParams{imm};
+    return BrCondFallthruParams{imm, static_cast<FollowedEdge>(aux)};
 }
 // Mid-block conditional skip (leaf inlining): cond=ARM condition,
 // imm=region op count (patched after translation via set_skip_count).

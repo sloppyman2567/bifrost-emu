@@ -156,6 +156,8 @@ void FrostJIT::flush_deferred_side_exits() {
     const uint64_t saved_layout = rp_taken_layout_;
     for (const DeferredSideExit& exit : deferred_side_exits_) {
         patch_jcc_rel32(exit.branch, static_cast<int32_t>(code_buf_used_ - (exit.branch + 6)));
+        if (exit.depth_branch != SIZE_MAX)
+            patch_jcc_rel32(exit.depth_branch, static_cast<int32_t>(code_buf_used_ - (exit.depth_branch + 6)));
         GuardState state = exit.state;
         swap_guard_state(state);
         emit_carry_writes(exit.state.op_index);
@@ -164,6 +166,15 @@ void FrostJIT::flush_deferred_side_exits() {
         for (int v = 0; v < 32; ++v)
             if (vreg_home_[v] >= 0 && (vreg_dirty_[v] || arch_pin_[v] >= 0)) emit_store_arm(v, vreg_home_[v]);
         vec_cache_writeback_all_pinned(false);
+        if (exit.dispatch_only) {
+            // The stop comparison already committed NZCV. Never chain
+            // past the host boundary, even if the target is translated.
+            emit_mov_imm_to_rax(exit.target);
+            emit_store(CPU_REG, PC_OFF, RAX);
+            emit_frame_return(true);
+            swap_guard_state(state);
+            continue;
+        }
         // NZCV: the stores above leave RFLAGS alone. When the host flags are the only copy, pack them (this clobbers RAX).
         const bool saved_in_host = flags_in_host_, saved_from_sub = flags_from_sub_, saved_match = flags_match_pstate_;
         flags_in_host_ = exit.flags_in_host;

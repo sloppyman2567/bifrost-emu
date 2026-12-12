@@ -42,7 +42,7 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
 - **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
   protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, `smov`, some narrowing shifts, and whatever else shows up while Android starts.
-- **Carry regions:** hot paths now keep intermediate values across direct branches. Measure that in games before following calls and returns ([plan](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- **Carry regions:** hot paths now follow direct branches, a direct call and a proven return. Measure that in games before extending it to nested calls ([plan](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
 
 It's done when CoreMark, the game-style tests and a real game all run fewer host instructions, with no new bugs and no slower Android start.
 

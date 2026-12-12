@@ -14,8 +14,7 @@
 //   -1 = op not handled here (caller falls through to next dispatcher)
 //    0 = op handled, does NOT end the block
 //    1 = op handled AND ends the block
-// All branch/call ops in this file return 1 except CALL_INTERP, which
-// returns 0 (it doesn't end the block).
+// Mid-block exits and followed direct edges continue in the same frame.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/Emulator.hpp"
 #include "FrostJIT/IR/IR.hpp"
@@ -289,7 +288,7 @@ void FrostJIT::emit_taken_path_epilogue() {
 // ── FrostJIT::compile_ir_branch ────────────────────────────────────────
 // Handles conditional/unconditional branch ops and supervisor calls.
 // All of these set rax_holds_next_pc_=true and return 1 (ends block)
-// except CALL_INTERP, which returns 0.
+// except CALL_INTERP, mid-block exits and followed direct edges.
 int FrostJIT::compile_ir_branch(const IRInst& inst) {
     switch (inst.op) {
         case IROp::BRCOND_ZERO: {
@@ -608,6 +607,20 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
         }
         case IROp::BRCOND_FALLTHRU: {
             const BrCondFallthruParams bp = inst.fallthru_params();
+            if (bp.edge != FollowedEdge::None) {
+                // The target is known, but a host callback can stop at
+                // either edge. A nested caller must also see its return.
+                clobber_flags(false, true);
+                DeferredSideExit exit{emit_selfloop_stop_compare(bp.target, 4), bp.target, capture_guard_state()};
+                exit.dispatch_only = true;
+                if (bp.edge == FollowedEdge::Return) {
+                    emit_byte(0x48); emit_byte(0x83); emit_byte(0xBB);
+                    emit_u32(offsetof(CPU, jit_call_depth)); emit_byte(0);
+                    exit.depth_branch = emit_jcc_rel32_placeholder(5);  // jne
+                }
+                deferred_side_exits_.push_back(std::move(exit));
+                return 0;
+            }
             // Ends the block: scratch values are dead at the exit.
             flush_all_vregs_exit();
             emit_mov_imm_to_rax(bp.target);

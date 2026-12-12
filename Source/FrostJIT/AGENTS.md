@@ -61,6 +61,12 @@ A new history section can make an older "not measured" or "next section" line wr
   cycle still crosses a backward chain edge, where `jit_stop_pc` and the preemption poll sit. No follow into a registered native libc routine: its
   native entry exists only at a block start. `jit_carry_follow` covers it: `jump` and `jump-mt` (with `BIFROST_NO_CHAIN_SKIP=1` the flipped branch
   lies below the block's start).
+- A promoted chain-skip path follows at most one BL. `translate_block` keeps the LR write, marks its
+  `BRCOND_FALLTHRU` as `FollowedEdge::Call` and follows RET X30 only if `carry_preserves_lr` admitted every
+  intervening IR op before optimization. Keep both branches as store barriers. Both targets start new
+  `inlined_ranges_` entries. A stop at either edge, or a nested call depth at the return, leaves through
+  a dispatch-only side exit. It must never be patched to the next block. `jit_mt_publication` covers
+  stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
 - Lean first, Carry when hot (`BIFROST_CARRY_AFTER`, `carry_promote` in `Carry/HotSide.cpp`): a Lean block that Carry would translate differently gets a
   budget (one `int32_t` in `lean_budgets_`, never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
   an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without

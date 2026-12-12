@@ -140,7 +140,9 @@ static void run_all(int rounds) {
 
 // A fault inside walk_sum: the registers of the signal frame are those of the finished iterations.
 static sigjmp_buf resume;
-static uint64_t fault_addr, fault_x0, fault_x1, fault_x2, fault_x3;
+extern uint64_t call_load(const uint64_t *);
+extern const char call_resume[], load_pc[];
+static uint64_t fault_addr, fault_x0, fault_x1, fault_x2, fault_x3, fault_lr, fault_pc;
 static void on_segv(int sig, siginfo_t *info, void *ctx) {
     (void)sig;
     const ucontext_t *uc = ctx;
@@ -149,6 +151,8 @@ static void on_segv(int sig, siginfo_t *info, void *ctx) {
     fault_x1 = uc->uc_mcontext.regs[1];
     fault_x2 = uc->uc_mcontext.regs[2];
     fault_x3 = uc->uc_mcontext.regs[3];
+    fault_lr = uc->uc_mcontext.regs[30];
+    fault_pc = uc->uc_mcontext.pc;
     siglongjmp(resume, 1);
 }
 static void fault_case(void) {
@@ -180,6 +184,16 @@ static void fault_case(void) {
     } else {
         CHECK(fault_addr == (uint64_t)(base + per_page) && fault_x3 == 15,
               "deferred w3 at fault: %llx", (unsigned long long)fault_x3);
+    }
+    // Warm the caller before making the same load fault inside its callee.
+    for (unsigned i = 0; i < 4096; ++i)
+        CHECK(call_load(base) == base[0] + 1, "wrong value after return");
+    if (!sigsetjmp(resume, 1)) {
+        call_load(base + per_page);
+        CHECK(0, "call_load did not fault");
+    } else {
+        CHECK(fault_pc == (uintptr_t)load_pc && fault_lr == (uintptr_t)call_resume &&
+              fault_addr == (uintptr_t)(base + per_page), "wrong callee PC, LR or address");
     }
     signal(SIGSEGV, SIG_DFL);
     munmap(region, 2 * page);
@@ -342,3 +356,11 @@ __asm__(".text\n.align 4\n.global replace_after_branch\n.type replace_after_bran
         " ldr x3, [x0]\n"
         "1: mov x0, x3\n"
         " ret\n.size replace_after_branch,.-replace_after_branch\n");
+
+__asm__(".text\n.align 4\n.global call_load\n.type call_load,%function\n"
+        "call_load: mov x9, x30\n"
+        " bl 1f\n"
+        ".global call_resume\ncall_resume: add x0, x0, #1\n"
+        " ret x9\n"
+        "1: .global load_pc\nload_pc: ldr x0, [x0]\n"
+        " ret\n.size call_load,.-call_load\n");

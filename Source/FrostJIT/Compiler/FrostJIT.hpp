@@ -1031,6 +1031,8 @@ private:
         size_t branch; uint64_t target; GuardState state;
         bool flags_in_host = false, flags_from_sub = false, flags_match_pstate = false, need_cmc = false;
         uint64_t branch_pc = 0;  // the guest branch (CarryExit lookup)
+        bool dispatch_only = false;  // callback stop at a followed call or return
+        size_t depth_branch = SIZE_MAX;
     };
     struct SideExitSlot { uint64_t target; size_t slot; uint64_t layout; };  // layout: RegLayout the exit passes (register passing)
     std::vector<DeferredSideExit> deferred_side_exits_;
@@ -1168,6 +1170,8 @@ private:
     // Retires the block at pc so the next dispatch translates it again, keeping the predecessors it is chained from (under the table lock).
     void retire_for_retranslation_locked(uint64_t pc);
     std::atomic<uint64_t> side_exit_blocks{0};  // blocks translated with a mid-block exit (-v)
+    std::atomic<uint64_t> carry_calls_followed{0}, carry_returns_followed{0};
+    static bool carry_preserves_lr(const IRInst& op);
     std::atomic<uint64_t> carry_jumps_followed{0};  // unconditional jumps a Carry translation went on through (-v)
     static constexpr uint64_t kSideExitKeyBit = 1ull << 63;
     static uint64_t side_exit_key(uint64_t pc, size_t index) { return kSideExitKeyBit | (pc << 8) | index; }

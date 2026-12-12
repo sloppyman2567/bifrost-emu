@@ -88,7 +88,7 @@ before the loop often runs into it and stops at the limit, and the loop is then 
 
 - A direct exit is a slot. With one thread it's patched into a jump to the next block, past its prologue. With several threads it jumps through an `MtEdge`, which
   holds the target's address.
-- Returns and other indirect branches look up a table that each thread has (1,024 to 65,536 entries).
+- Returns outside a proven call path and other indirect branches look up a table that each thread has (1,024 to 65,536 entries).
 - Rarely used code, such as page checks and fault exits, exists once per JIT and is shared (`emit_cold_stubs`).
 - System calls are run from C++ after leaving the block, so a thread that blocks in one isn't inside translated code. Graphics and audio calls stay inside.
 
@@ -138,6 +138,20 @@ the entry once they get Carry themselves. Loops that stay one block don't count,
 A promoted path can span 64 guest instructions when Carry can form side exits. The first translation still uses
 the Lean limit. Dense IR, calls and the six profiled exits can end the path earlier. `BIFROST_JIT_BLOCK_LIMIT`
 sets the same instruction limit for both translations. The loop probe keeps its separate limit of twice the Lean limit.
+
+### Direct calls and returns
+
+With chain-skip on, a promoted Carry path can follow one direct `BL`. It writes the return address to X30
+and keeps translating at the callee. When it reaches `RET X30`, it can continue in the caller if every
+instruction on the path is known to preserve X30. The proof uses the actual IR before optimization.
+A write to X30, an unknown operation or a different return register leaves the return indirect.
+The callee and the resumed caller are separate code ranges for invalidation.
+
+Both followed edges check the host callback stop address. A return also checks for a waiting native
+caller. Either stop commits the guest state and leaves without chaining. The normal path keeps the same
+JIT frame and can reuse values across both edges. Indirect calls still end the block under chain-skip.
+`BIFROST_NO_BL_CALL=1` disables direct call following. The `-v` counts are translations, including
+retranslations. Tests: `jit_mt_publication`, `jit_reg_pass`, `jit_call_helpers` and `test_long_call_loop`.
 
 ### Following the hot side of an exit
 
@@ -319,7 +333,7 @@ interpreter until it calls `execve`. Test: `test_fork_jit`.
 
 ## Planned codegen: retaining guest state across regions
 
-Carry already merges hot paths through direct branches. Recording paths through calls and indirect branches is still planned. A region here is one hot
+Carry already follows direct branches and one direct call with a proven return. Recording longer paths through nested calls and indirect branches is still planned. A region here is one hot
 path through several blocks, translated as one, so guest registers can stay in host registers along it with no entry or exit work between the blocks.
 
 Paths come before loops because games spread their time over many blocks, loops of several blocks are a small part of it, and many blocks end in a
@@ -336,7 +350,7 @@ return or another indirect branch ([numbers](archive/JIT-history.md#region-plann
 Steps, each one measured in a game before the next:
 
 1. Measure longer hot blocks and deferred register writes in a game.
-2. Record paths that follow calls and returns.
+2. Record nested calls and guard returns whose target can change.
 3. Follow the usual target of an indirect branch.
 4. Later: loops of several blocks, which need registers agreed where paths meet.
 

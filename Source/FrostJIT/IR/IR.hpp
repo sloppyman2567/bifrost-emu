@@ -91,7 +91,7 @@ enum class IROp : uint8_t {
     // Branch
     BR,             // pc = src1 (unconditional, register)
     BRCOND,         // if cond(imm): pc = target(imm)  (also arm_pc for fallthrough bookkeeping)
-    BRCOND_FALLTHRU,// like BRCOND but fall-through branch — used for B (taken always) / BL
+    BRCOND_FALLTHRU,// direct B/BL. aux 1/2: followed BL/proven RET, stop check instead of a block end
     BRCOND_SKIP,    // mid-block conditional skip (leaf inlining). if cond(imm):
                     // jump over the next `imm` IR ops (to the op right after
                     // the skip region). Does NOT end the block — both paths
@@ -438,6 +438,10 @@ static inline const char* cond_name(uint8_t c) {
     };
     return names[c & 15];
 }
+// A direct branch normally ends the block. Carry may keep going
+// through a call or a return with a proven target.
+enum class FollowedEdge : uint16_t { None, Call, Return };
+
 // A single IR instruction.
 struct IRInst {
     // ── Public dataflow fields ────────────────────────────────────
@@ -619,7 +623,7 @@ struct IRInst {
                                   const struct BrCondBitParams& p,
                                   uint64_t arm_pc);
     struct BrCondBitParams brcond_bit_params() const;
-    static IRInst make_brcond_fallthru(uint64_t target, uint64_t arm_pc);
+    static IRInst make_brcond_fallthru(uint64_t target, uint64_t arm_pc, FollowedEdge edge = FollowedEdge::None);
     struct BrCondFallthruParams fallthru_params() const;
     static IRInst make_brcond_skip(uint8_t cond, uint64_t arm_pc);
     struct BrCondSkipParams brcond_skip_params() const;

@@ -316,8 +316,12 @@ void FrostJIT::dump_code_cache_stats() {
     if (dbg().carry && !dbg().no_carry_follow)
         fprintf(stderr, "[JIT] carry follow: blocks profiled=%zu, trips=%llu, branches flipped=%llu\n", static_cast<size_t>(carry_profiled.load(std::memory_order_relaxed)),
                 (unsigned long long)carry_trips.load(), (unsigned long long)carry_flips.load());
-    if (dbg().carry)
+    if (dbg().carry) {
+        fprintf(stderr, "[JIT] carry calls followed: %llu, returns followed: %llu\n",
+                (unsigned long long)carry_calls_followed.load(std::memory_order_relaxed),
+                (unsigned long long)carry_returns_followed.load(std::memory_order_relaxed));
         fprintf(stderr, "[JIT] carry jumps followed: %llu\n", (unsigned long long)carry_jumps_followed.load(std::memory_order_relaxed));
+    }
     if (dbg().carry && !dbg().no_reg_pass)
         fprintf(stderr, "[JIT] register passing: edges into the register entry=%llu, into a partial-entry stub=%llu, into a plain entry of a block that has one=%llu\n",
                 (unsigned long long)rp_edges_passed_.load(), (unsigned long long)rp_edges_partial_.load(), (unsigned long long)rp_edges_plain_.load());

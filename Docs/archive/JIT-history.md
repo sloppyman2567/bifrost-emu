@@ -2,6 +2,42 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Carry through a direct call and a proven return (2026-12-12)
+
+In the baseline CoreMark profile the blocks at 0x402b6c and 0x402bdc after the calls to
+`core_state_transition` accounted for 6.93% of cycle samples, including the caller's work.
+Carry now follows one direct call in a promoted path. It can keep the callee prefix even when the
+return is too far away. It follows a return only when the intervening IR proves X30 unchanged.
+The existing chain-skip frame stays in place. A stop at either edge exits to the dispatcher.
+The translation counts in separate verbose runs were two calls and two returns for the long call loop,
+five and two for the nested benchmark, and no followed returns for either single-file zstd operation.
+
+Compared with `ecdec88f` on the Ryzen 7 5800X3D, CPU 3. Medians from separate processes with
+`perf stat` user counters, five runs per build for the call fixtures in ABBAABBAAB order and three
+in ABBAAB order for the other workloads. The long loop ran the fixture's 60 million iterations on
+each of two guest threads. The nested test used `jit_call_helpers.elf 10000000 single`.
+zstd used the inputs and repetitions below. Wall times include startup. CoreMark ran 350,000
+iterations per run and reports its own rate. The desktop was active and separate tests overlapped
+some CoreMark runs. Code placement was not varied.
+
+| Workload | User cycles, billions, before / after | Median before / after |
+|---|---|---|
+| Long call loop | 1.832 / 0.972 | 445.5 / 244.8 ms |
+| Nested calls | 0.893 / 0.788 | 225.7 / 202.4 ms |
+| zstd compress | 18.14 / 18.05 | 4.276 / 4.351 s |
+| zstd decompress | 9.58 / 9.71 | 2.249 / 2.276 s |
+| CoreMark | 66.27 / 65.72 | 21,937 / 22,732 iterations/s |
+
+CoreMark's median branch misses fell from 161.5 to 67.0 million, but median cycles fell only 0.84%.
+All six scores validated with CRC `0x382f`. Neither zstd timing improved. No Android game was measured.
+
+The host publication test checks single- and multithreaded code with a caller, continuation and callee
+on different pages, callback stops, nested depth, a replaced LR, RET X19 and invalidation. The guest
+register-passing fixture checks the fault PC, address and LR inside a warmed callee. It passed under
+QEMU, the interpreter and the JIT. The selected suite passed 85 tests after rebuilding an outdated
+syscall trace fixture. The zstd regression and `make verify` (117 differential fixtures and 19 threaded
+oracle runs) passed. Verification mode alone does not enable call following.
+
 ## Carry keeps intermediate writes across direct branches (2026-12-12)
 
 A promoted path can now cross the old 32-instruction cut up to 64 guest instructions. The loop probe still stops

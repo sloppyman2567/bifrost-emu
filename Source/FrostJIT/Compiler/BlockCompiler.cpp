@@ -80,8 +80,8 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // jit_call_helper return address on the stack — corrupting the host
     // call chain (busybox id hung in do_wait after printing its output).
     // Chain-skip is on by default, so BL_CALL runs only under
-    // BIFROST_NO_CHAIN_SKIP=1; otherwise BL ends the block and the call edge
-    // dispatches via chain slots.
+    // BIFROST_NO_CHAIN_SKIP=1; otherwise BL uses a chain slot unless Carry
+    // follows it inside this frame.
     bl_call_disabled_ = chain_skip_enabled();
     // Bisection gates: BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL disable the
     // native call-within-block for that form only (BL/BLR falls back to a
@@ -302,6 +302,20 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
         }
         return false;
     };
+    // Follow at most one direct call. The callee and continuation each
+    // start a dependency range, including the RET in the callee's range.
+    bool followed_call = false;
+    uint64_t return_pc = 0;
+    auto can_follow = [&](uint64_t pc) {
+        if (!pc || block_holds(pc) || !window_base_ || !guest_memory_ ||
+            (!dbg().no_native_libc && emu.native_libc().find(pc) != NativeLibcKind::None) ||
+            bifrost::DebugFlags::in_ranges(dbg().block_trace, pc)) return false;
+        const uint64_t at = fetch_address(pc);
+        if ((at & 3) || at > guest_memory_->window_size() - 4) return false;
+        const auto flags = guest_memory_->direct_page_flags()[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
+        constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+        return (flags & (need | Memory::GUEST_PAGE_UFFD_MISSING)) == need;
+    };
     // A loop body up to twice the Lean cap stays one block (selfloop_extent).
     int block_cap = max_block_insts;
     bool loop_probed = false;
@@ -498,7 +512,32 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                 ++carry_exits;
             }
         }
-        bool ends = translate_to_ir(ir_block, d, cur_pc);
+        const size_t before = ir_block.insts.size();
+        const bool room = instr_count + 1 < block_cap;
+        const bool take_call = d.cls == InstClass::BL && !followed_call && carry_hot && carry_formation &&
+            chain_skip_enabled() && !no_bl_call_ && !dbg().no_chain && !dbg().need_store_pc() && room &&
+            can_follow(cur_pc + static_cast<uint64_t>(d.imm));
+        const bool take_return = return_pc && d.cls == InstClass::RET && d.rn == 30 && room && can_follow(return_pc);
+        bool ends = false;
+        if (take_return) {
+            follow_to = return_pc;
+            return_pc = 0;
+            ir_block.insts.push_back(IRInst::make_brcond_fallthru(follow_to, cur_pc, FollowedEdge::Return));
+            core_->carry_returns_followed.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            ends = translate_to_ir(ir_block, d, cur_pc);
+            if (take_call && ends && ir_block.insts.back().op == IROp::BRCOND_FALLTHRU) {
+                // Chain-skip BL emits the architectural LR write followed by
+                // a direct branch. Keep both, but continue at the target.
+                follow_to = ir_block.insts.back().fallthru_params().target;
+                ir_block.insts.back() = IRInst::make_brcond_fallthru(follow_to, cur_pc, FollowedEdge::Call);
+                ends = ir_block.ends_with_branch = false;
+                followed_call = true;
+                return_pc = cur_pc + 4;
+                core_->carry_calls_followed.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        if (follow_to) block_has_side_exit_ = true;
         // A B.cond right after an FP_CMP is one only as an exit of a loop that then stays one block: the compare leaves
         // SUB-convention host flags for it instead of the raw ucomis flags it fuses with a block-ending branch (FP_CMP in
         // FloatArithmetic.cpp checks the branch's aux), which costs a few instructions per compare. Outside a loop that cost
@@ -536,6 +575,10 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
             carry_exits_.push_back(exit);
             ends = false;
             block_has_side_exit_ = true;
+        }
+        if (return_pc && !take_call) {
+            for (size_t i = before; i < ir_block.insts.size(); ++i)
+                if (!carry_preserves_lr(ir_block.insts[i])) { return_pc = 0; break; }
         }
         if (will_call_interp) call_interp_count++;
         // Track BL_CALL count for block splitting (BLR_CALL too — both
@@ -1305,6 +1348,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 case IROp::ADCS: case IROp::SBCS: case IROp::CCMP:
                 case IROp::FP_CSEL: case IROp::BRCOND: case IROp::BRCOND_SKIP:
                     consumer = true;
+                    break;
+                case IROp::BRCOND_FALLTHRU:
+                    consumer = inst.fallthru_params().edge != FollowedEdge::None;  // a callback stop sees the flags
                     break;
                 case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
                     // A mid-block exit leaves with NZCV visible to its target; the branch that ends the block is the loop's own edge.

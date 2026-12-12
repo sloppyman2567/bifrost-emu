@@ -10,6 +10,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-
 
 ## Unreleased
 
+- FrostJIT can keep running through a frequent direct call and its return without leaving the compiled path.
 - FrostJIT keeps register values across longer stretches of frequently run code.
   It can skip a write when the next block replaces the value, even if a fault or branch may need it.
 - FrostJIT uses fewer instructions for loads and stores with constant offsets in Linux programs.

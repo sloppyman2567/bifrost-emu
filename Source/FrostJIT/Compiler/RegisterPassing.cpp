@@ -37,6 +37,16 @@ static bool rp_straight_line(IROp op) {
     }
 }
 
+// Prove a return's target from the actual, pre-optimization IR along
+// the continuing path. A side exit cannot rejoin. Unknown ops, helpers
+// and either form of architectural LR write give up the proof.
+bool FrostJIT::carry_preserves_lr(const IRInst& op) {
+    if (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO || op.op == IROp::BRCOND_BIT)
+        return op.aux == 1;
+    if (!rp_straight_line(op.op)) return false;
+    return op.dest != 30 || (op.op == IROp::STORE_REG && op.is_fp_store());
+}
+
 // Only look through straight-line integer code and branches with a
 // captured exit. Calls, direct architectural writes and unmodelled ops
 // end the region. A forwarded use of a temporary is fine, but a read
