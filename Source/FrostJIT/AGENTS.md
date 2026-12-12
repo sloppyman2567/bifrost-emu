@@ -95,6 +95,12 @@ A new history section can make an older "not measured" or "next section" line wr
   and a block that calls out gets none, because the call drops every copy. Verifying a change: a temporary compare of each layout entry with `cpu.regs[]` before every
   slot (a `cmp reg, [rbx+disp]; je; ud2` per entry, not kept) over the JIT tests and CoreMark found a layout recorded for the wrong slot.
   `jit_reg_pass` covers it.
+- Inside a Carry block, `plan_carry_writes` runs after the use scan and before the kill lists. A skipped STORE_REG
+  must clear the old guest mapping without binding a clean copy. Its source is live through the last observer,
+  including a use added solely for recovery. Side exits and deferred faults use the captured op index and allocator
+  layout, before NZCV recovery or any clobber. A scalar access declined by `compile_guarded_mem` commits inline.
+  Keep immediate stores eager because rematerialized values may have no stack contents. The dirty value never
+  crosses a published chain slot. `jit_reg_pass` checks the branch, overwrite and fault.
 - Exit fix-ups (`rp_fixup_exit`, plan in `Compiler/RegisterPassingPlan.hpp`): a slot to a static successor already translated with a register
   entry (the targets `rp_prepare_hints` looked up) first moves the entry registers it holds in other hosts and loads the ones it lacks, so its
   layout covers the entry. The steps go in front of the slot offset and touch only `RP_HOSTS`; the allocator's state is not changed (the taken path

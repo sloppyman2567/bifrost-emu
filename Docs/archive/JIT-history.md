@@ -2,6 +2,48 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Carry keeps intermediate writes across direct branches (2026-12-12)
+
+A promoted path can now cross the old 32-instruction cut up to 64 guest instructions. The loop probe still stops
+at 64. Explicit `BIFROST_JIT_BLOCK_LIMIT` values set the base limit for both tiers. The existing exit budget,
+direct branch profile and IR density limits stay in force. No new entry type or patching rules.
+
+The earlier non-loop experiments deferred all writes or preloaded pins. This one only defers a write when a later
+one overwrites it and the intervening observers are exits or memory accesses. The use scan keeps the temporary
+through the last observer, extending its life by at most four IR ops. The allocator may spill it. At a fault or
+taken exit the saved op index selects the live writes and the saved layout gives each source's register or frame
+slot. A clean register entry still agrees with memory. Self-loops retain their existing pin logic.
+
+Compared with `c43486f1` on CPU 3 of the Ryzen 7 5800X3D. Five runs per build (ABBAABBAAB), medians,
+`perf stat` user cycles and instructions. CoreMark ran 350,000 iterations each time. The zstd 1.6.0 CLI ran
+level 3 with one thread and asynchronous I/O off. The input and repetition counts match the constant-offset
+comparison below. Elapsed time includes starting the process for zstd. CoreMark reports its timed loop.
+
+| Workload | Instructions, billions, before / after | Cycles, billions, before / after | Median before / after |
+|---|---|---|---|
+| zstd decompress | 35.43 / 33.81 | 11.00 / 9.52 | 2.571 / 2.235 s |
+| zstd compress | 46.19 / 44.80 | 19.37 / 18.15 | 4.529 / 4.251 s |
+| CoreMark | 208.60 / 205.45 | 68.15 / 65.61 | 22,509 / 23,034 iterations/s |
+
+All ten CoreMark runs validated with CRC `0x382f`. The decode times separated (2.448–3.774 s before,
+2.213–2.269 s after). Compression and CoreMark times overlapped.
+
+The desktop was in use. One baseline decode took 3.774 s. The comparison includes it. The two builds
+have different code placement, so the size of the gain may change with layout. The sum of emitted block
+sizes in separate perf maps grew by 0.7% for one decode, 0.8% for one compression and 0.9% for a short
+4,000-iteration CoreMark run. That includes replaced blocks and is not a resident memory measurement.
+
+The new `jit_reg_pass` case overwrites w3 with a load after a conditional exit. Its code dump moves the
+first write off the continuing path and into both the fault and branch exits. A throwaway build that omitted
+recovery for just that function failed both checks. The real build, interpreter and QEMU passed. A temporary
+set of 128 generated arithmetic, load and branch paths matched QEMU before and after a second thread started,
+with Carry thresholds 0, 2 and 8. The focused suite passed 75 tests. `make verify` passed 117 differential
+fixtures and 19 threaded oracle runs. Differential replay alone disables the new paths.
+
+The zstd regression passed. With promotion after two entries, zstd compressed the archive byte-for-byte like a
+native build of the same revision at levels 1, 3, 9 and 15 and decoded the native archives exactly. Host zstd
+also decoded a four-worker guest compression. No Android game, other host CPU or persistent-cache speed test.
+
 ## Constant offsets in direct memory operands (2026-12-12)
 
 The warmed zstd decode block at `0x470da8` used a separate `lea` for each of three stack loads and a stack store.

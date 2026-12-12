@@ -3,8 +3,8 @@
 // A chain edge used to hand over nothing: the predecessor stored its guest registers, and the successor loaded the ones it reads
 // first from cpu.regs[]. With register passing the predecessor also leaves clean copies of guest registers in host registers at
 // its chain slots (a layout), and a successor with a register entry, which is its normal entry minus the loads of the registers in
-// its entry layout, is entered there when the layout covers every one of them. Memory stays authoritative: a copy is never ahead of
-// cpu.regs[], so fault recovery, signals and the dispatcher entries see the state they always did.
+// its entry layout, is entered there when the layout covers every one of them. Every copy at a chain slot agrees with
+// cpu.regs[]. Inside a merged path, plan_carry_writes can leave an intermediate value only in its temporary until an exit needs it.
 //
 // Copies are made where they cost nothing: a temporary that dies while it still holds a guest register's value (loaded from it, or
 // stored to it) stays in its host register as that register's mapping, instead of being killed (rp_release), and a LOAD_REG of a
@@ -14,6 +14,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "FrostJIT/Compiler/RegisterPassingPlan.hpp"
+#include <algorithm>
 
 namespace arm64emu {
 
@@ -33,6 +34,78 @@ static bool rp_straight_line(IROp op) {
             return true;
         default:
             return false;
+    }
+}
+
+// Only look through straight-line integer code and branches with a
+// captured exit. Calls, direct architectural writes and unmodelled ops
+// end the region. A forwarded use of a temporary is fine, but a read
+// from the register file needs the eager write.
+void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
+    constexpr int max_extra_ops = 4;
+    int previous[31] = {};  // one plus the index of a candidate store
+    int observer = -1;
+    for (int i = 0; i < static_cast<int>(ops.size()); ++i) {
+        const IRInst& op = ops[i];
+        const bool side = (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO ||
+                           op.op == IROp::BRCOND_BIT) && op.aux == 1;
+        if ((!side && !rp_straight_line(op.op)) || writes_arch_gpr_directly(op)) {
+            std::fill_n(previous, 31, 0);
+            continue;
+        }
+        if (side || op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM) observer = i;
+        // Forwarding may turn a load into a use of an architectural
+        // vreg. Zero is also the default for an unused operand.
+        if (op.src1 < 31 && op.op != IROp::NOP && op.op != IROp::IMM && op.op != IROp::BRCOND)
+            previous[op.src1] = 0;
+        if (op.src2 < 31) {
+            switch (op.op) {
+                case IROp::STORE_MEM: case IROp::ADD: case IROp::SUB: case IROp::MUL:
+                case IROp::AND: case IROp::OR: case IROp::XOR:
+                case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+                case IROp::ADDS: case IROp::SUBS: case IROp::TST:
+                    previous[op.src2] = 0;
+                    break;
+                default: break;
+            }
+        }
+        if (op.op != IROp::STORE_REG || op.is_fp_store()) continue;
+        if (op.dest >= 31) continue;
+        const int store = previous[op.dest] - 1;
+        previous[op.dest] = op.src1 > 32 && op.src1 < 4096 ? i + 1 : 0;
+        if (store < 0 || observer <= store) continue;
+        const uint16_t source = ops[store].src1;
+        int& last = vreg_last_use_op_[source];
+        // Don't carry a dead value far enough to displace a working set.
+        if (observer - last > max_extra_ops) continue;
+        // A redefinition would make the exit read a newer value.
+        bool replaced = false;
+        for (int j = store + 1; j <= observer; ++j)
+            if (ops[j].dest == source) { replaced = true; break; }
+        if (replaced) continue;
+        if (last < observer) {
+            last = observer;
+            note_vreg_use(source, static_cast<uint16_t>(observer));
+        }
+        carry_writes_.push_back({store, observer, op.dest, source});
+    }
+}
+
+// Called with the captured allocator layout installed. A spill already
+// has a fixed frame slot. Preserve RAX and RFLAGS for the remaining
+// writes, the branch's NZCV commit and any chained register entry.
+void FrostJIT::emit_carry_writes(size_t at) {
+    for (const CarryWrite& w : carry_writes_) {
+        if (static_cast<int>(at) <= w.store || static_cast<int>(at) > w.through) continue;
+        const int host = vreg_home_[w.source];
+        if (host >= 0) {
+            emit_store_arm(w.guest, host);
+        } else {
+            emit_push(RAX);
+            emit_load(RAX, RBP, vreg_slot_[w.source]);
+            emit_store_arm(w.guest, RAX);
+            emit_pop(RAX);
+        }
     }
 }
 

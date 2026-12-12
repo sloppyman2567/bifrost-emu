@@ -150,6 +150,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     chain_entry_pc_off_ = 0;
     block_calls_out_ = false;
     rp_mirrors_ = false;
+    carry_writes_.clear();
     rp_entry_ = false;
     rp_entry_layout_ = 0;
     rp_entry_n_ = 0;
@@ -197,7 +198,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // Grow simple blocks beyond the old fixed cap, but stop dense IR
     // before scratch/frame growth becomes excessive. Calls retain their
     // independent limits. The diagnostic cap permits matched A/B runs.
-    const int max_block_insts = dbg().jit_block_limit;
+    const int lean_limit = dbg().jit_block_limit ? dbg().jit_block_limit : 32;
     // limit the number of CALL_INTERP fallbacks per
     // block. Each CALL_INTERP invalidates all cached vregs, and each
     // subsequent clobber_flags() drops non-dirty vregs from RAX/RCX/RDX.
@@ -260,6 +261,9 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // Carry formation (on unless BIFROST_CARRY=0): past any forward conditional branch the block goes on along its fall-through, the taken side
     // becomes a mid-block exit, and the guest registers stay in host registers across what used to be a block edge.
     const bool carry_formation = carry_now && side_exits_allowed;
+    // Only a promoted path can grow through more block boundaries. Keep
+    // the original loop probe, IR density, call and side-exit limits.
+    const int max_block_insts = carry_hot && carry_formation && !dbg().jit_block_limit ? 64 : lean_limit;
     int carry_exits = 0;
     // A block translated again after its profile (Carry/HotSide.cpp), or given Carry once it is hot, goes on through code that has a block of
     // its own by now, as a first translation does: otherwise the later translation, made when more of the code exists, comes out shorter.
@@ -298,14 +302,14 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
         }
         return false;
     };
-    // A loop body up to twice the cap stays one block (selfloop_extent).
+    // A loop body up to twice the Lean cap stays one block (selfloop_extent).
     int block_cap = max_block_insts;
     bool loop_probed = false;
     auto within_cap = [&] {
         if (instr_count < block_cap) return true;
         if (loop_probed) return false;
         loop_probed = true;
-        const int n = selfloop_extent(start_pc, cur_pc, instr_count, 2 * max_block_insts);
+        const int n = selfloop_extent(start_pc, cur_pc, instr_count, 2 * lean_limit);
         if (n > instr_count) block_cap = n;
         return instr_count < block_cap;
     };
@@ -315,19 +319,19 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
         if (instr_count > 0 && cur_pc >= loop_tail_end && cur_pc != split_skip_pc && !merge_known) {
             // A previously compiled tail can make a short loop depend on entry order: splitting here hides its back-edge from the loop
             // optimizer. When that tail branches directly back to this block, recompile the bounded loop as one block (it may then
-            // reach twice the cap, as selfloop_extent allows). The table's facts are only a growth hint: the actual words are
+            // reach twice the Lean cap, as selfloop_extent allows). The table's facts are only a growth hint: the actual words are
             // translated as usual, with contiguous code_words_, instruction counts and all complexity caps.
             // The same holds when the loop is cut into more than two pieces, for instance by a block before the loop that ran into it
             // and stopped at the cap: then the words themselves must show the branch back to this block (selfloop_extent).
             const int32_t tail_len = block_at(cur_pc);
             if (tail_len != kNoBlock) {
-                int loop_len = tail_len > 0 ? 0 : selfloop_extent(start_pc, cur_pc, instr_count, 2 * max_block_insts);
+                int loop_len = tail_len > 0 ? 0 : selfloop_extent(start_pc, cur_pc, instr_count, 2 * lean_limit);
                 // A loop whose inner branches all leave it (they become mid-block exits) counts too.
                 if (tail_len <= 0 && loop_len <= instr_count && side_exits_allowed && !side_exit_scanned) {
                     side_exit_scanned = true;
-                    loop_len = side_exit_loop_extent(start_pc, 2 * max_block_insts, side_exit_pcs);
+                    loop_len = side_exit_loop_extent(start_pc, 2 * lean_limit, side_exit_pcs);
                 }
-                if (tail_len > 0 && tail_len <= 2 * max_block_insts - instr_count) {
+                if (tail_len > 0 && tail_len <= 2 * lean_limit - instr_count) {
                     loop_tail_end = cur_pc + static_cast<uint64_t>(tail_len) * 4;
                     block_cap = std::max(block_cap, instr_count + tail_len);
                     loop_probed = true;
@@ -481,7 +485,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                                    d.cls == InstClass::TBNZ || d.cls == InstClass::Bcond)) {
             if (!side_exit_scanned) {
                 side_exit_scanned = true;
-                const int n = side_exit_loop_extent(start_pc, 2 * max_block_insts, side_exit_pcs);
+                const int n = side_exit_loop_extent(start_pc, 2 * lean_limit, side_exit_pcs);
                 if (n > 0) {
                     block_cap = std::max(block_cap, n);
                     loop_probed = true;
@@ -1113,6 +1117,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 if (inst.aux > highest_used) highest_used = inst.aux;
             }
         }
+        if (rp_mirrors_ && block_has_side_exit_ && !has_brcond_skip && !no_opt_ && fault_sites_)
+            plan_carry_writes(ir_block.insts);
         vreg_last_use_high_ = highest_used;
         // Build kills_per_op_: for each op i, the list of scratch vregs
         // whose last use is i (dest is excluded at kill time in the loop).
@@ -1480,7 +1486,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // point). Blocks without inlined leaves keep the cheap formula.
         uint64_t next_pc = has_inlined_leaf ? cur_pc : start_pc + ir_block.count * 4;
         late_fall_pc_ = next_pc;  // loaded below, on the right side of the slot
-        // Fall-through (the block limit, dbg().jit_block_limit, hit before any block-ender): the next
+        // Fall-through (the block limit hit before any block-ender): the next
         // PC is statically known, so this block is chainable to it.
         if (!unchainable_end_ && chain_target_pc_ == 0) {
             chain_target_pc_ = next_pc;

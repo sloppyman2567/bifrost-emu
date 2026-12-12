@@ -13,6 +13,9 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+// A mid-block exit and a fault both need the previous x3. Only a
+// successful load on the continuing path overwrites it.
+extern uint64_t replace_after_branch(const uint64_t *p, uint64_t seed, uint64_t take);
 // x0 = a, x1 = b, x2 = n.
 extern uint64_t chain(uint64_t a, uint64_t b, uint64_t n);
 // x0 = n, x1 = seed.
@@ -113,6 +116,12 @@ static uint64_t partial_c(uint64_t n, uint64_t a, uint64_t b, uint64_t c) {
 static const uint64_t values[] = {0, 1, 2, 0x7fffffffffffffffull, 0x8000000000000000ull, 0xffffffffffffffffull, 0x123456789abcdefull, 77};
 
 static void run_all(int rounds) {
+    for (unsigned i = 0; i < 4096; ++i) {
+        const uint64_t seed = UINT64_C(0xfedcba9876543210) + i;
+        const unsigned take = i % 8 == 0;
+        const uint64_t want = take ? (uint32_t)(seed + 17) : values[2];
+        CHECK(replace_after_branch(values + 2, seed, take) == want, "replace_after_branch(%u)", i);
+    }
     for (int round = 0; round < rounds; ++round) {
         for (unsigned i = 0; i < sizeof values / sizeof *values; ++i) {
             const uint64_t a = values[i], b = values[(i * 3 + round) % (sizeof values / sizeof *values)];
@@ -165,6 +174,13 @@ static void fault_case(void) {
         CHECK(fault_x2 == 40, "x2 at the fault: %llu", (unsigned long long)fault_x2);
         CHECK(fault_x3 == base[per_page - 1], "x3 at the fault: %llx", (unsigned long long)fault_x3);
     }
+    if (!sigsetjmp(resume, 1)) {
+        replace_after_branch(base + per_page, UINT64_C(0xfffffffffffffffe), 0);
+        CHECK(0, "replace_after_branch did not fault");
+    } else {
+        CHECK(fault_addr == (uint64_t)(base + per_page) && fault_x3 == 15,
+              "deferred w3 at fault: %llx", (unsigned long long)fault_x3);
+    }
     signal(SIGSEGV, SIG_DFL);
     munmap(region, 2 * page);
 }
@@ -178,6 +194,7 @@ int main(void) {
     for (int i = 0; i < 4; ++i) pthread_create(&threads[i], NULL, worker, NULL);
     run_all(3);
     for (int i = 0; i < 4; ++i) pthread_join(threads[i], NULL);
+    fault_case();  // repeat with the multithreaded JIT
     if (failures) { printf("jit_reg_pass: %d FAILURES\n", failures); return 1; }
     puts("jit_reg_pass: ALL PASS");
     return 0;
@@ -317,3 +334,11 @@ __asm__(".text\n.align 4\n.global chain\n.type chain,%function\nchain:\n"
         " b.ne 1b\n"
         "9: eor x0, x4, x5\n eor x0, x0, x6\n ret\n"
         ".size partial,.-partial\n");
+
+__asm__(".text\n.align 4\n.global replace_after_branch\n.type replace_after_branch,%function\n"
+        "replace_after_branch:\n"
+        " add w3, w1, #17\n"
+        " cbnz x2, 1f\n"
+        " ldr x3, [x0]\n"
+        "1: mov x0, x3\n"
+        " ret\n.size replace_after_branch,.-replace_after_branch\n");

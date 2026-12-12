@@ -940,6 +940,7 @@ private:
     void emit_nzcv_recompute(bool from_memory);  // flags from the recipe into RFLAGS, then the pack; RAX, RCX, RDX clobbered
     void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
     struct GuardState {
+        size_t op_index;  // which Carry writes are visible on this exit
         int reg_vreg[16];
         uint16_t dirty_mask;
         NzcvRecompute nzcv;
@@ -1869,6 +1870,15 @@ private:
     uint8_t rp_pref_[4096] = {};
     std::vector<uint16_t> rp_pref_set_;
     int rp_dest_hint_ = -1;
+    // An overwritten GPR write can be needed only at an intervening
+    // side exit or fault. Its source stays live through the last such site.
+    struct CarryWrite {
+        int store, through;
+        uint16_t guest, source;
+    };
+    std::vector<CarryWrite> carry_writes_;
+    void plan_carry_writes(const std::vector<IRInst>& ops);
+    void emit_carry_writes(size_t at);
     void rp_prepare_hints(const IRBlock& block, uint64_t start_pc);
     int rp_take_hint(int excl1, int excl2);
     int rp_pred_hosts(uint64_t pc, int8_t host_of[31]);

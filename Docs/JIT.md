@@ -135,6 +135,10 @@ there made the blocks short and lost most of Carry's gain. When it picks its reg
 the entry once they get Carry themselves. Loops that stay one block don't count, and neither do recording or verification. Tests: the last run of
 `jit_carry_follow` and of `jit_reg_pass`.
 
+A promoted path can span 64 guest instructions when Carry can form side exits. The first translation still uses
+the Lean limit. Dense IR, calls and the six profiled exits can end the path earlier. `BIFROST_JIT_BLOCK_LIMIT`
+sets the same instruction limit for both translations. The loop probe keeps its separate limit of twice the Lean limit.
+
 ### Following the hot side of an exit
 
 A block like that counts how often each exit is taken. After 1,024 runs, `carry_trip` picks the first exit that's taken more than half the time and throws the block away, and the new
@@ -148,8 +152,13 @@ flipped at most twice and a block is redone at most three times. Test: `jit_carr
 When a block ends, some guest registers are still in host registers. The exit records which ones (its layout, up to seven). If the next block needs exactly those, it's entered past
 its loads. If some are missing, a small stub loads them first. A block that reads a register first takes the host register most of the blocks that jump to it leave it in,
 so fewer of those edges need the stub. A block translated after such a successor knows its entry, so the exit to it first moves the registers it
-holds elsewhere and loads the few it lacks, and the edge takes the register entry too. Memory is always up to date as well, so faults and signals work as before. It isn't used for loops,
+holds elsewhere and loads the few it lacks, and the edge takes the register entry too. Memory agrees with the layout at every chain slot. It isn't used for loops,
 `BIFROST_JIT_VERIFY`, recording or indirect exits. `BIFROST_NO_REG_PASS=1` turns it off. Test: `jit_reg_pass`.
+
+Inside a Carry path with side exits, a later write can replace a general-purpose register before anything reads
+it back. The earlier value stays in its temporary through the last branch or access that can observe it.
+A taken exit or a fault writes that value back from the captured host register or spill slot. The continuing
+path avoids the write. Calls and instructions the scan doesn't understand end the search. Test: `jit_reg_pass`.
 
 ### Register allocation and peepholes
 
@@ -310,7 +319,7 @@ interpreter until it calls `execve`. Test: `test_fork_jit`.
 
 ## Planned codegen: retaining guest state across regions
 
-Not built yet. Lean first, Carry when hot is in (above), so code is already translated again once it's hot. Next come regions. A region here is one hot
+Carry already merges hot paths through direct branches. Recording paths through calls and indirect branches is still planned. A region here is one hot
 path through several blocks, translated as one, so guest registers can stay in host registers along it with no entry or exit work between the blocks.
 
 Paths come before loops because games spread their time over many blocks, loops of several blocks are a small part of it, and many blocks end in a
@@ -326,9 +335,9 @@ return or another indirect branch ([numbers](archive/JIT-history.md#region-plann
 
 Steps, each one measured in a game before the next:
 
-1. Longer hot blocks: let a hot retranslation go past the 32-instruction limit. Expect it to help big straight-line code, not most games.
-2. Recorded paths that follow calls and returns.
-3. The usual target of an indirect branch.
+1. Measure longer hot blocks and deferred register writes in a game.
+2. Record paths that follow calls and returns.
+3. Follow the usual target of an indirect branch.
 4. Later: loops of several blocks, which need registers agreed where paths meet.
 
 Rules for all of them:

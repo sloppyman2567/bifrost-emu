@@ -253,6 +253,9 @@ bool FrostJIT::compile_ir_inst(const IRInst& inst) {
 
 bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
     if (compile_guarded_mem(inst)) return false;
+    // An access without a deferred guard can reach the interpreter inline.
+    if (inst.op == IROp::LOAD_MEM || inst.op == IROp::STORE_MEM)
+        emit_carry_writes(cur_op_index_);
     emit_memory_guard(inst);
     // FP/SIMD ops are dispatched to
     // compile_ir_inst_fp_() (defined in Dispatch.cpp) before the

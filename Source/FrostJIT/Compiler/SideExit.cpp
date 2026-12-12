@@ -158,6 +158,7 @@ void FrostJIT::flush_deferred_side_exits() {
         patch_jcc_rel32(exit.branch, static_cast<int32_t>(code_buf_used_ - (exit.branch + 6)));
         GuardState state = exit.state;
         swap_guard_state(state);
+        emit_carry_writes(exit.state.op_index);
         if (exit.need_cmc) emit_byte(0xF5);  // CF back to ARM's meaning, as the host flags still hold the inverted one
         // A mapped register that is clean already matches cpu.regs[]; only a loop pin is clean in the allocator's books and ahead of memory.
         for (int v = 0; v < 32; ++v)

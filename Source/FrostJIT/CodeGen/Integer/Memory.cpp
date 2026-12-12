@@ -345,6 +345,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
 FrostJIT::GuardState FrostJIT::capture_guard_state() const {
     GuardState state;
     for (int r = 0; r < 16; ++r) state.reg_vreg[r] = reg_vreg_[r];
+    state.op_index = cur_op_index_;
     state.dirty_mask = dirty_host_regs_;
     state.nzcv = nzcv_lazy_;
     std::memcpy(state.vec_dirty, vec_dirty_, sizeof(state.vec_dirty));
@@ -513,7 +514,9 @@ void FrostJIT::flush_deferred_guards() {
         const size_t stub = code_buf_used_;
         for (size_t p : g.cold)
             patch_jcc_rel32(p, static_cast<int32_t>(stub - (p + 6)));
+        const size_t at = g.state.op_index;
         swap_guard_state(g.state);
+        emit_carry_writes(at);
         emit_memory_fault_exit(g.inst, true);
         swap_guard_state(g.state);
         if (g.has_site) {
@@ -613,8 +616,8 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             // cpu.regs[dest] ONCE. Per loop iteration this replaces a store→
             // cpu.regs→load round trip with pure register traffic.
             //
-            // Deferral is safe ONLY because keep_store_dest_ is enabled
-            // exclusively for self-loop blocks, whose
+            // This kind of deferral uses keep_store_dest_ exclusively
+            // for self-loop blocks (Carry writes below use exit snapshots), whose
             // exits always flush: a self-loop's taken edge is the loop-back
             // (taken target == start_pc, so the exit is the fall-through →
             // shared epilogue with flush_all_vregs). Call-like ops (interpreter, BL/BLR, SVC)
@@ -688,6 +691,16 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                     return 0;
                 }
                 rp_unbind(inst.dest);
+                for (CarryWrite& w : carry_writes_) {
+                    if (w.store != static_cast<int>(cur_op_index_)) continue;
+                    // A rematerializable constant has no spill slot contents.
+                    if (jit_consts_.count(inst.src1)) {
+                        w.through = w.store;
+                        break;
+                    }
+                    kill_vreg(inst.dest);
+                    return 0;
+                }
                 if (cur_op_index_ > 0 && cur_op_index_ - 1 < fold_ahead_kind_.size() && fold_ahead_kind_[cur_op_index_ - 1] == 4) {
                     // The constant was never put in a register (fold_ahead_kind_ 4): store it as an immediate.
                     emit_store_arm_imm32(inst.dest, static_cast<int32_t>(jit_consts_.at(inst.src1)));
