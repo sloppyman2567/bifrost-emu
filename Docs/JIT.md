@@ -170,6 +170,11 @@ wraps to just below guest memory, where a 1 GiB empty gap makes it fault; the JI
 JIT with one that checks again, because a page registered as missing can read zero on the host. Android always checks. Tests: `jit_wild_pointer`,
 `jit_window_bounds`, `test_userfaultfd`.
 
+When an access needs neither a check nor tag removal, the scalar and single-Q emitters put the constant offset
+directly in the x86 memory operand. The fault site still points at the load or store. A checked access forms the
+full address first, as does a tagged access before it clears the top byte. A scalar store or a load into a pin or
+XMM only reserves a page-check register when it can reach the page checks.
+
 ### Registered native memory faults
 
 The signal handler only accepts a fault from a known instruction, inside a `FaultScope`, with the right memory base and an address in guest memory; a SIGSEGV

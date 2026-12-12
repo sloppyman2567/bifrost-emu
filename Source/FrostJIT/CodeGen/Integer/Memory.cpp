@@ -86,7 +86,11 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     // A tagged address (guest data TBI) is untagged in a copy: the access
     // and its checks use `effective`, the guest register keeps its tag.
     int effective = address;
-    if (mp.offset || data_tbi()) {
+    // With no gate or page checks, only the access needs the sum. A tagged
+    // pointer still needs the addition before removing the top byte.
+    const bool fold_offset = covered && !data_tbi();
+    const int32_t disp = fold_offset ? static_cast<int32_t>(offset) : 0;
+    if (!fold_offset && (mp.offset || data_tbi())) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         // WIN_REG holds the window base here: the bound compare below reads its header page too.
@@ -102,8 +106,12 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     // A covered access needs no scratch register for the compare.
     const int temp = covered ? -1 : alloc_reg();
     if (!covered) pinned_host_regs_ |= (1u << temp);
-    const int page = alloc_reg();
-    pinned_host_regs_ |= (1u << page);
+    // The page-check scratch doubles as the integer load result. A covered
+    // store or a load directly into a pin or XMM needs neither use.
+    const int pin = load && fp_xmm < 0 && defer_guards_ ? pin_for_dest(inst.dest) : -1;
+    const bool need_result = load && fp_xmm < 0 && pin < 0;
+    const int page = (!covered || need_result) ? alloc_reg() : -1;
+    if (page >= 0) pinned_host_regs_ |= (1u << page);
 
     std::vector<size_t> cold;
     if (decoded.cls == InstClass::LDAR && mp.width > 1) {
@@ -149,25 +157,24 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
         memory_fault_stub_ = 1;
         const uint64_t sites_before = fault_sites_added_;
         if (load && fp_xmm >= 0) {
-            // movss/movsd xmm, [WIN_REG + effective]: zeroes the bits above, as
+            // movss/movsd xmm, [WIN_REG + effective + disp]: zeroes the bits above, as
             // the MOVQ of the FMOV_G2F did. A fault leaves the XMM untouched.
             register_memory_fault_site();
             emit_byte(mp.width == 8 ? 0xF2 : 0xF3);
             emit_byte(rex(false, fp_xmm >= 8, effective >= 8, true));
             emit_byte(0x0F); emit_byte(0x10);
-            emit_modrm_sib_win(fp_xmm, effective, 0);
+            emit_modrm_sib_win(fp_xmm, effective, disp);
             fp_load_done_ = cur_op_index_;
         } else if (load) {
             // LDRSB/LDRSH/LDRSW: one sign-extending load (see sext_load_).
             const bool sext = sext_load_requested(inst);
             // `page` stays the tail's scratch: a pin the load writes must keep its value until the load succeeds.
-            const int pin = pin_for_dest(inst.dest);
             const int into = pin >= 0 ? pin : page;
-            emit_load_mem(into, effective, 0, mp.width, sext, true);
+            emit_load_mem(into, effective, disp, mp.width, sext, true);
             if (sext) sext_load_done_ = cur_op_index_;
             set_vreg_reg(inst.dest, into);
         } else {
-            emit_store_mem(effective, 0, value, mp.width, true);
+            emit_store_mem(effective, disp, value, mp.width, true);
         }
         guard.has_site = fault_sites_added_ == sites_before + 1;
         guard.site_index = fault_last_site_;
@@ -245,7 +252,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     const uint16_t saved_pins = pinned_host_regs_;
     pinned_host_regs_ |= (1u << address);
     int effective = address;
-    if (disp || data_tbi()) {
+    if (!unguarded && (disp || data_tbi())) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         if (disp) {
@@ -295,7 +302,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         register_memory_fault_site();
         emit_byte(0x66);
         if (lane < 0) {
-            // movupd xmm, [WIN_REG + effective]: 66 REX(R=xmm, X=index, B=1) 0F 10/11.
+            // movupd xmm, [WIN_REG + effective + disp]: 66 REX(R=xmm, X=index, B=1) 0F 10/11.
             emit_byte(rex(false, xmm >= 8, effective >= 8, true));
             emit_byte(0x0F); emit_byte(load ? 0x10 : 0x11);
         } else {
@@ -308,7 +315,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
                 emit_byte(load ? (width == 1 ? 0x20 : 0x22) : (width == 1 ? 0x14 : width == 2 ? 0x15 : 0x16));
             }
         }
-        emit_modrm_sib_win(xmm, effective, 0);
+        emit_modrm_sib_win(xmm, effective, unguarded ? static_cast<int32_t>(disp) : 0);
         if (lane >= 0) emit_byte(static_cast<uint8_t>(lane));
     };
     if (load) {

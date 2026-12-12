@@ -8,6 +8,11 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
 
+## Unreleased
+
+- FrostJIT uses fewer instructions for loads and stores with constant offsets in Linux programs.
+  It also frees up a scratch register when a memory access can skip the page checks.
+
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
 - Some integer loops now load values that stay constant just once on entry.

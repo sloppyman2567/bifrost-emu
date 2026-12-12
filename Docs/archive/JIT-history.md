@@ -2,6 +2,37 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Constant offsets in direct memory operands (2026-12-12)
+
+The warmed zstd decode block at `0x470da8` used a separate `lea` for each of three stack loads and a stack store.
+It now uses displacements on the accesses themselves. The generated block shrank from 737 to 719 bytes.
+The page-check scratch is also unnecessary for covered stores and for covered loads into a pin or an XMM.
+The loop pin picker still budgets for checked accesses. The guest state and fault recovery contracts are unchanged.
+
+Compared with `0b8a8837` on a Ryzen 7 5800X3D, CPU 3, performance governor. Three runs per build in ABBAAB order,
+medians of user instructions and cycles from perf stat. The guest zstd 1.6.0 ran single-threaded with asynchronous
+I/O off. Input was `git archive 0b8a8837 Source Include Scripts Guest` (11,397,120 bytes), repeated as 48 files for
+level 3 compression or 128 copies of a host level 3 archive for decompression. Each run used one process and
+discarded output. CoreMark used 350,000 iterations.
+
+| Workload | Instructions, billions, before / after | Cycles, billions, before / after |
+|---|---|---|
+| zstd compress | 47.53 / 46.19 | 18.31 / 18.55 |
+| zstd decompress | 37.06 / 35.43 | 10.87 / 10.67 |
+| CoreMark | 216.46 / 208.60 | 66.72 / 66.82 |
+
+A second compression input included Docs (66,027,520 bytes, ten copies, BAABBA).
+Instructions fell from 31.09 to 30.02 billion and cycles from 11.86 to 11.76 billion.
+The instruction reduction repeated, but the cycle ranges overlapped on every workload.
+CoreMark's median score fell from 22,616 to 21,956 iterations/s. All six runs validated with CRC `0x382f`.
+The machine was in use and code placement wasn't varied. There is no established throughput gain.
+
+Separate checks compared zstd output with the same revision compiled for x86-64 and decoded both inputs
+with the host CLI. The zstd regression passed. The new displaced faults in `jit_host_fault` passed on the JIT,
+the interpreter and QEMU. A temporary probe compared negative and positive offsets, width changes, a load
+overwriting its base and tagged addresses across those engines and software guards. All 71 selected tests
+passed, as did 117 differential fixtures and 19 threaded oracle runs. No game was measured.
+
 ## Read-only loop pins (2026-12-11)
 
 The December 9 trial still counted temporaries after their results reached a pin. For pins past six the picker now

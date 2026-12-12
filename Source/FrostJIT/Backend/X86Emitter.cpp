@@ -872,17 +872,11 @@ int FrostJIT::emit_window_bound_cmp(int idx, uint64_t width, int scratch, bool g
     return kJccA;
 }
 void FrostJIT::emit_load_mem(int dst, int addr_reg, int32_t off, int w,
-                             bool sign_ext, bool untagged) {
-    // Indexed window addressing (2026-08-21): the guest address is used
-    // DIRECTLY as the SIB index into [WIN_REG + idx + disp] — the offset
-    // folds into the displacement, and the old base copy + `add WIN_REG`
-    // are gone from the fast path. The window limit check must cover the
-    // SUM addr+off (the old sequence added the offset before checking),
-    // so for off != 0 the sum is materialized once into a scratch (LEA)
-    // and THAT register is both the cmp operand and the SIB index;
-    // off == 0 uses addr_reg itself as the index (never copied, never
-    // destroyed on the fast path — dst may even equal it, the load reads the
-    // index first). The slow path is a C call: it clobbers RAX, RCX, RDX, RSI,
+                             bool sign_ext, bool prepared) {
+    // A prepared address goes straight into [WIN_REG + addr_reg + off].
+    // Otherwise the check and slow helper need the sum in a register.
+    // The load reads its index before writing dst, so dst may equal addr_reg.
+    // The slow path is a C call: it clobbers RAX, RCX, RDX, RSI,
     // RDI, R8, R9, R11 and every XMM register (R10 is restored). dst gets the
     // result, zero-extended and then sign-extended like the fast path when
     // sign_ext. A caller that keeps another value in one of those registers
@@ -891,17 +885,18 @@ void FrostJIT::emit_load_mem(int dst, int addr_reg, int32_t off, int w,
     // not either (SIMD_LD16/ST16 do, around their own slow calls).
     // Slow path: jit_load_mem_slow(emu, cpu, addr, width) with the
     // materialized sum in RDX.
-    // idx = off ? lea-scratch : addr_reg; must differ from dst (the load
+    // idx = checked sum or addr_reg; the scratch must differ from dst (the load
     // writes dst). lim = the limit constant register; must differ from idx.
     // Data TBI untags the sum in the scratch index too, never addr_reg.
     int idx = addr_reg;
-    if (off != 0 || (data_tbi() && !untagged)) {
+    if (!prepared && (off != 0 || data_tbi())) {
         idx = (dst != RDX && addr_reg != RDX) ? RDX
             : ((dst != RCX && addr_reg != RCX) ? RCX : R8);
         emit_byte(rex(true,idx>=8,false,addr_reg>=8)); // lea off(%addr),%idx
         emit_byte(0x8D);
         emit_modrm_disp(idx, addr_reg, off);
-        if (!untagged) emit_untag_data_address(idx);
+        off = 0;
+        emit_untag_data_address(idx);
     }
     size_t jmp_past = 0;
     if (!memory_fault_stub_) {
@@ -936,8 +931,7 @@ void FrostJIT::emit_load_mem(int dst, int addr_reg, int32_t off, int w,
             emit_mov_reg(dst, RAX);
         }
         jmp_past = emit_jmp_rel32_placeholder();
-        // Fast path: load [WIN_REG + idx + off?0] through the SIB index.
-        // For off != 0 the sum already includes it — index with NO disp.
+        // The checked index already includes the offset.
         // REX: W for 64-bit forms, R=dst, X=idx, B=WIN_REG (R10, always).
         int32_t fast_rel = static_cast<int32_t>(code_buf_used_ - (jbe_patch + 6));
         patch_jcc_rel32(jbe_patch, fast_rel);
@@ -957,17 +951,15 @@ void FrostJIT::emit_load_mem(int dst, int addr_reg, int32_t off, int w,
         if (sign_ext) { emit_byte(0x0F); emit_byte(0xBE); }
         else          { emit_byte(0x0F); emit_byte(0xB6); }
     }
-    emit_modrm_sib_win(dst, idx, 0);
+    emit_modrm_sib_win(dst, idx, off);
     if (jmp_past) {
         int32_t end_rel = static_cast<int32_t>(code_buf_used_ - (jmp_past + 5));
         patch_jmp_rel32(jmp_past, end_rel);
     }
 }
-void FrostJIT::emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, bool untagged) {
-    // Indexed window addressing (2026-08-21): the address (or its LEA sum
-    // when off != 0) is used DIRECTLY as the SIB index into
-    // [WIN_REG + idx] — no R8 copy, no `add WIN_REG`. src_reg and R10 are
-    // preserved on every path (pushed/popped around the slow call). addr_reg is
+void FrostJIT::emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, bool prepared) {
+    // As for loads, only a prepared address can keep its displacement.
+    // src_reg and R10 are preserved around the slow call. addr_reg is
     // only read on the fast path; the slow path is a C call that clobbers RAX,
     // RCX, RDX, RSI, RDI, R8, R9, R11 and every XMM register, so an addr_reg in
     // one of them holds garbage afterwards. A caller that keeps a live value in
@@ -979,14 +971,14 @@ void FrostJIT::emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, boo
     // semantics. Contract: src_reg must not be R8/R9 (the scratch pair that the
     // LEA for off != 0 or a tagged address, and the bound compare, may write);
     // any other src_reg is fine, RCX and RDX included.
-    // idx = off ? lea-scratch : addr_reg.
     int idx = addr_reg;
-    if (off != 0 || (data_tbi() && !untagged)) {
+    if (!prepared && (off != 0 || data_tbi())) {
         idx = (addr_reg != R8) ? R8 : R9;
         emit_byte(rex(true,idx>=8,false,addr_reg>=8)); // lea off(%addr),%idx
         emit_byte(0x8D);
         emit_modrm_disp(idx, addr_reg, off);
-        if (!untagged) emit_untag_data_address(idx);
+        off = 0;
+        emit_untag_data_address(idx);
     }
     // BIFROST_JIT_SLOW_STORES=1: route EVERY store through the C slow path
     // (jit_store_mem_slow → Memory::write) so BIFROST_WATCH can observe JIT
@@ -1034,7 +1026,7 @@ void FrostJIT::emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, boo
     } else if (w == 1) {
         emit_byte(rex(false,src_reg>=8,idx>=8,true)); emit_byte(0x88);
     }
-    emit_modrm_sib_win(src_reg, idx, 0);
+    emit_modrm_sib_win(src_reg, idx, off);
     if (jmp_past) {
         int32_t end_rel = static_cast<int32_t>(code_buf_used_ - (jmp_past + 5));
         patch_jmp_rel32(jmp_past, end_rel);

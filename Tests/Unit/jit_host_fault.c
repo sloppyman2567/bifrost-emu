@@ -78,6 +78,12 @@ static void *worker(void *unused) {
     int lse = (getauxval(AT_HWCAP) & (1UL << 8)) != 0;
     for (int i = 0; i < 128; ++i) {
         PROBE("ldr x11, [%0]", p + page_size);
+        // The base is readable. Only the displaced access should fault.
+        PROBE("ldrsw x11, [%0, #128]", p + page_size - 128);
+        PROBE("str x11, [%0, #120]", p + page_size - 120);
+        PROBE("ldr d8, [%0, #256]", p + page_size - 256);
+        PROBE("ldr q0, [%0, #128]", p + page_size - 128);
+        PROBE("str q0, [%0, #128]", p + page_size - 128);
         PROBE("ldarb w11, [%0]", p + page_size);
         PROBE("ldarh w11, [%0]", p + page_size);
         PROBE("ldar w11, [%0]", p + page_size);

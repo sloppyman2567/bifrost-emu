@@ -1739,12 +1739,12 @@ private:
     // the default arm_cond_to_x86() mapping (which assumes SUB convention)
     // is correct for all conditions.
     // Uses RAX and RCX as scratch (caller must ensure they're free).
-    // Memory access (direct-window path). `untagged`: addr_reg already holds
-    // the final untagged address (off must be 0); otherwise data TBI untags
-    // addr_reg + off in a scratch index register.
+    // Direct-window access. With a prepared address the caller has handled
+    // checks and tags. Any remaining offset is an x86 displacement.
+    // Otherwise form addr_reg + off before untagging and checking it.
     void emit_load_mem(int dst, int addr_reg, int32_t off, int w, bool sign_ext,
-                       bool untagged = false);
-    void emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, bool untagged = false);
+                       bool prepared = false);
+    void emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, bool prepared = false);
     // Move a 64-bit immediate into RAX, using the 32-bit zero-extend form
     // when the value fits in 32 bits (smaller code).
     void emit_mov_imm_to_rax(uint64_t val);
