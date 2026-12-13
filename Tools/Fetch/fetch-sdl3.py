@@ -9,12 +9,17 @@ compiles against it when pkg-config finds no system SDL3 and makes the emulator 
 or from <prefix>/lib/bifrost once installed. The build needs CMake and SDL's X11, Wayland, EGL and
 input development packages (Scripts/Setup/install-deps.sh installs them on apt systems).
 
-A copy built from another release (the pin moved since) is built again, over the old one, which comes back if the
+On Linux the bundled build applies sdl3-evdev.patch. When udev rules out both a joystick and
+an accelerometer, SDL no longer opens the input node just to close it. It still probes devices
+when udev is unavailable. This does not replace or patch the system SDL3.
+
+A copy built from another release or patch (the pin moved since) is built again, over the old one, which comes back if the
 build fails. A system SDL3 makes the built copy unused, so it is then left alone.
 
 Usage: fetch-sdl3.py [--force]   (--force builds even when the system has SDL3, for tests)
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -30,6 +35,8 @@ import download_progress  # noqa: E402
 VERSION = "3.4.18"
 URL = f"https://github.com/libsdl-org/SDL/releases/download/release-{VERSION}/SDL3-{VERSION}.tar.gz"
 SHA256 = "9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
+PATCH = Path(__file__).with_name("sdl3-evdev.patch")
+PATCH_STAMP = ".bifrost-evdev"
 LIMIT = 64 * 1024 * 1024
 DESTINATION = ROOT / "Tools/sdl3"
 
@@ -74,6 +81,16 @@ def built_version():
     return ""
 
 
+def patched():
+    stamp = DESTINATION / PATCH_STAMP
+    return stamp.is_file() and stamp.read_bytes() == hashlib.sha256(PATCH.read_bytes()).digest()
+
+
+def install_patched(build):
+    subprocess.run(["cmake", "--install", str(build)], check=True)
+    (DESTINATION / PATCH_STAMP).write_bytes(hashlib.sha256(PATCH.read_bytes()).digest())
+
+
 def decide(built, destination_exists, system, force):
     """What to do: "current" (the built copy is the pinned release), "system" (a system SDL3 makes building needless),
     "replace" (a built copy of another release), "incomplete" (a directory with no build in it) or "build"."""
@@ -109,6 +126,8 @@ def main():
     parser.add_argument("--force", action="store_true", help="build even when the system has SDL 3.2 or newer")
     args = parser.parse_args()
     built = built_version()
+    if built == VERSION and not patched():
+        built += " (old or missing evdev patch)"
     action = decide(built, DESTINATION.exists(), system_sdl3() if built != VERSION else False, args.force)
     if action == "current":
         print(f"SDL3 {VERSION} is already built in Tools/sdl3")
@@ -132,6 +151,7 @@ def main():
             raise SystemExit(str(error))
         extract(archive, work)
         source, build = work / f"SDL3-{VERSION}", work / "build"
+        subprocess.run(["git", "apply", "--no-index", str(PATCH.resolve())], cwd=source, check=True)
         generator = ["-G", "Ninja"] if shutil.which("ninja") else []
         print(f"Building SDL3 {VERSION} into Tools/sdl3 ...")
         try:
@@ -146,8 +166,7 @@ def main():
                              "missing (libx11-dev libxext-dev libxkbcommon-dev libwayland-dev wayland-protocols "
                              "libwayland-bin on Debian; Scripts/Setup/install-deps.sh installs them)")
         subprocess.run(["cmake", "--build", str(build), "--parallel", str(os.cpu_count() or 2)], check=True)
-        replace_destination(lambda: subprocess.run(["cmake", "--install", str(build)], check=True),
-                            replacing=action == "replace")
+        replace_destination(lambda: install_patched(build), replacing=action == "replace")
     archive.unlink(missing_ok=True)
     print(f"SDL3 {VERSION} is built in Tools/sdl3; rebuild bifrost-emu to use it (make)")
 

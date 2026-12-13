@@ -1,0 +1,76 @@
+--- a/src/joystick/linux/SDL_sysjoystick.c
++++ b/src/joystick/linux/SDL_sysjoystick.c
+@@ -467,18 +467,18 @@
+         return;
+     }
+
+-    fd = open(path, O_RDONLY | O_CLOEXEC, 0);
+-    if (fd < 0) {
+-        return;
+-    }
++    SDL_LockJoysticks();
+
++    // Let the existing udev filters run before opening evdev. Even close()
++    // on an unused input device can wait for an RCU grace period.
++    const bool joystick = IsJoystick(path, &fd, &name, &vendor, &product, &guid, &driver);
++    if (!joystick && !IsSensor(path, &fd)) {
++        goto done;
++    }
+     if (fstat(fd, &sb) == -1) {
+-        close(fd);
+-        return;
++        goto done;
+     }
+
+-    SDL_LockJoysticks();
+-
+     // Check to make sure it's not already in list.
+     for (item = SDL_joylist; item; item = item->next) {
+         if (sb.st_rdev == item->devnum) {
+@@ -495,13 +495,12 @@
+     SDL_Log("Checking %s", path);
+ #endif
+
+-    if (IsJoystick(path, &fd, &name, &vendor, &product, &guid, &driver)) {
++    if (joystick) {
+ #ifdef DEBUG_INPUT_EVENTS
+         SDL_Log("found joystick: %s", path);
+ #endif
+         item = (SDL_joylist_item *)SDL_calloc(1, sizeof(SDL_joylist_item));
+         if (!item) {
+-            SDL_free(name);
+             goto done;
+         }
+
+@@ -513,6 +512,7 @@
+         item->name = name;
+         item->guid = guid;
+         item->driver = driver;
++        name = driver = NULL; // owned by item
+
+         if (vendor == USB_VENDOR_VALVE &&
+             product == USB_PRODUCT_STEAM_VIRTUAL_GAMEPAD) {
+@@ -536,10 +536,7 @@
+         ++numjoysticks;
+
+         SDL_PrivateJoystickAdded(item->device_instance);
+-        goto done;
+-    }
+-
+-    if (IsSensor(path, &fd)) {
++    } else {
+ #ifdef DEBUG_INPUT_EVENTS
+         SDL_Log("found sensor: %s", path);
+ #endif
+@@ -561,6 +558,10 @@
+     }
+
+ done:
+-    close(fd);
++    SDL_free(name);
++    SDL_free(driver);
++    if (fd >= 0) {
++        close(fd);
++    }
+     SDL_UnlockJoysticks();
+ }
