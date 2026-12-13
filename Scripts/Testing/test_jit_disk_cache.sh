@@ -27,6 +27,12 @@ run() {  # run LOG [ENV...]: the fixture with the cache in $work/cache
     env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$work/cache" \
         BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=0 "$@" timeout -s KILL 60 "$emu" --verbose "$fixture" > "$work/$log.log" 2>&1
 }
+# A normal launch emits no per-block counters; --verbose does. A
+# verification pass with counters must select a different fingerprint.
+unset BIFROST_STATS_PERIOD
+env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE=1 \
+    BIFROST_JIT_DISK_CACHE_DIR="$work/counters" timeout -s KILL 60 "$emu" "$fixture" > "$work/plain.log" 2>&1
+run counters BIFROST_JIT_DISK_CACHE_DIR="$work/counters" BIFROST_JIT_DISK_CACHE=verify
 run record
 run reuse
 run verify BIFROST_JIT_DISK_CACHE=verify
@@ -126,6 +132,11 @@ def stats(name,passed='jit_dispatch_cache_growth: ALL PASS'):
     line=re.findall(r'\[JIT\] disk cache: (.*)',log)
     assert line,(name,'no disk cache statistics',log[-2000:])
     return {k:int(v) for k,v in re.findall(r'(\w+)=(\d+)',line[-1])}
+assert "jit_dispatch_cache_growth: ALL PASS" in (work/'plain.log').read_text()
+assert len([p for p in (work/'counters').glob('*/*') if p.is_dir()]) == 2
+counter=stats('counters')
+assert counter['hits']==counter['verify_mismatches']==0 and counter['recorded']>1000,counter
+print("guest instruction counters: plain and verbose records stay separate")
 record,reuse,verify=stats('record'),stats('reuse'),stats('verify')
 assert record['recorded']>1000 and record['hits']==0,record
 assert reuse['hits']>0.9*(reuse['hits']+reuse['misses']),reuse
