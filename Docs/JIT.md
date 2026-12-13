@@ -84,6 +84,9 @@ when it's entered.
 that jumps back to its own start stays in one block, up to twice the size limit. That holds when another block already starts inside the loop too: a block
 before the loop often runs into it and stops at the limit, and the loop is then translated through that start instead of being cut there.
 
+Each compiler sets scratch stack offsets once. Virtual register 33 lives at RBP−8 when spilled, 34 at RBP−16, and
+so on. Each block still scans its operands to size the frame. Carry exits read spilled values at the same offsets.
+
 ### Exits and chaining
 
 - A direct exit is a slot. With one thread it's patched into a jump to the next block, past its prologue. With several threads it jumps through an `MtEdge`, which

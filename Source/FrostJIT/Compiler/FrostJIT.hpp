@@ -1990,7 +1990,7 @@ private:
     // Global LRU counter — incremented on each vreg access. Wraps at 2^32
     // (takes ~4 billion accesses per block — effectively never wraps).
     uint32_t regalloc_lru_counter_ = 0;
-    // vreg → stack slot offset (or 0 if not yet spilled).
+    // Fixed RBP offsets for scratch v33+; XZR (v32) keeps the per-block lazy sentinel.
     int32_t vreg_slot_[4096];
     // Number of stack slots used.
     int num_stack_slots_ = 0;

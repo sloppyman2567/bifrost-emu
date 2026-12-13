@@ -29,7 +29,9 @@ void FrostJIT::init_compiler_state() {
     for (int i = 0; i < 4096; i++) {
         vreg_home_[i] = -1;
         vreg_dirty_[i] = false;
-        vreg_slot_[i] = 0;
+        // Scratch offsets depend only on the virtual register, never on
+        // the block or frame size. Carry exits use the same table.
+        vreg_slot_[i] = i > 32 ? -8 * (i - 32) : 0;
         vreg_last_use_[i] = 0;
     }
     for (int i = 0; i < NUM_HOST_REGS; i++) reg_vreg_[i] = -1;

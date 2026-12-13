@@ -191,6 +191,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     late_fall_pc_ = 0;
     frame_return_off_ = SIZE_MAX;
     num_stack_slots_ = 0;
+    vreg_slot_[32] = 0;  // XZR is not a scratch register; preserve its lazy sentinel
     vec_cache_reset();
     regalloc_stats_reset();
     allocation_events_.clear();
@@ -199,14 +200,12 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     profile_body_begin_ = SIZE_MAX;
     profile_ranges_.clear();
     // Only clear the vreg arrays up to the previous block's max_vreg_+1,
-    // not all 4096 entries. This saves ~12KB of writes per block
-    // translation when blocks are small (typical: max_vreg_ ≈ 33-100).
+    // not all 4096 entries. Most blocks use only a few dozen vregs.
     int clear_limit = prev_max_vreg_ + 1;
     if (clear_limit > 4096) clear_limit = 4096;
     for (int i = 0; i < clear_limit; i++) {
         vreg_home_[i] = -1;
         vreg_dirty_[i] = false;
-        vreg_slot_[i] = 0;
         vreg_last_use_[i] = 0;  // reset LRU timestamps
     }
     for (int i = 0; i < NUM_HOST_REGS; i++) reg_vreg_[i] = -1;
@@ -815,10 +814,9 @@ if (demote_interp) {
                 static_cast<unsigned long long>(start_pc), instr_count);
         dump_ir(ir_block);
     }
-    // ── Compute stack size and pre-allocate vreg slots ────────────
-    // Pre-scan IR to find all scratch vregs (33+) and assign each a
-    // fixed stack slot. This avoids the lazy allocation mismatch between
-    // the pre-computed stack size and the runtime slot counter.
+    // ── Compute stack size for fixed scratch slots    ────────────
+    // Size the frame to include every scratch slot the block may need.
+    // init_compiler_state assigns fixed offsets once, not once per block.
     //
     // max_vreg is not capped: blocks with many ARM instructions (e.g., __multf3's 82-instr block) have vregs up to 317+,
     // and a vreg whose slot is allocated lazily beyond the pre-allocated stack frame would corrupt the stack.
@@ -829,10 +827,7 @@ if (demote_interp) {
         if (inst.dest > max_vreg) max_vreg = inst.dest;
         if (inst.src1 > max_vreg) max_vreg = inst.src1;
         if (inst.src2 > max_vreg) max_vreg = inst.src2;
-        // No op keeps a vreg in aux today (SIMD ops store element and lane numbers there), but a vreg the
-        // pre-scan misses gets a LAZY slot (-8 * num_stack_slots_++) past the pre-allocated frame
-        // (vreg_stack_slot in RegisterAllocator.cpp), and under chain-skip's fixed 32 KB frame that writes past
-        // the frame. Defensive: cover it, so an op that does put a vreg in aux needs no new scan.
+        // Count aux too, so a future scratch operand there cannot land outside the frame.
         if (inst.aux > max_vreg) max_vreg = inst.aux;
     }
     // Bounds-check: vreg arrays are fixed-size (4096). A pathological block
@@ -852,10 +847,6 @@ if (demote_interp) {
         max_vreg = 4095;
     }
     prev_max_vreg_ = 4095;  // until this compile ends well: one that stops early leaves mappings the next must clear
-    // Pre-assign stack slots: vreg 33 → slot -8, vreg 34 → slot -16, etc.
-    for (int v = 33; v <= max_vreg; v++) {
-        vreg_slot_[v] = -8 * (v - 32);
-    }
     num_stack_slots_ = max_vreg - 32;
     if (num_stack_slots_ < 1) num_stack_slots_ = 1;
     uint32_t stack_bytes = static_cast<uint32_t>(num_stack_slots_ * 8 + 64) & ~15U;
@@ -894,7 +885,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // block's frame — and this block may itself have been chained into
     // from a predecessor whose frame is identical. The 32 KB ceiling
     // (max_vreg 4095 × 8 B) is never exceeded: vreg_slot_ offsets for a
-    // block are always ≤ its own max_vreg, and the pre-scan below caps at
+    // block are always ≤ its own max_vreg, and the pre-scan above caps at
     // 4095. Disabled mode keeps the old per-block frame.
     emit_u32(chain_skip_enabled() ? kChainSkipFrameBytes : stack_bytes);
     emit_byte(0x48); emit_byte(0x89); emit_byte(0xFB); // mov rbx, rdi

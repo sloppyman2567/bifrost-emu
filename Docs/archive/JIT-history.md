@@ -2,6 +2,25 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Initialize scratch stack offsets once per compiler (2026-12-13)
+
+In a cold replay of 72,727 distinct tagged IL2CPP addresses on a093d556, the compiler cleared 3,392,624 slot
+entries and reassigned 640,578. There were only 3,266 stack-slot lookups. Offsets depend on the register number,
+not the block. The frame scan stays, as does the lazy sentinel for v32. Forced Carry also exercised 727 direct
+reads from exit code. All 26,433,435 emitted bytes matched in the default trace at common host addresses.
+
+On a Ryzen 7 5800X3D, 72 paired cold replays across three link layouts took 1.01% less wall time
+(median paired change; 48 wins; bootstrap interval −1.75% to −0.41%). Per-lookup p99 was inconclusive.
+The Unity executable-section control took 0.84% less time across 72 pairs. In 18 GNU pairs each, Neverball
+took 0.54% less time and SuperTux2 was inconclusive. These are translation times, not execution or FPS.
+A separate version also removed write-only LRU timestamps. It shrank each compiler by 16 KiB on this host,
+but gave up the IL2CPP gain and increased lookup p99 by 1.41% against fixed slots alone. Left out.
+
+Tests: common-address output checks on four corpora and seven Melon control modes, including no chain-skip
+and software guards; 118 differential, 19 threaded and 26 focused tests; disk-cache suite; 20 QEMU compares
+under each of two configurations. A host check covered v33 through v4095 on the core and a new worker, plus v32 reset,
+invalidation and the switch to multithreading on the core.
+
 ## Share the guard for tagged integer pairs (2026-12-13)
 
 Same-instruction tagged GPR LDP, STP and LDPSW reuse the checked effective address and one full-span bounds and page check.
