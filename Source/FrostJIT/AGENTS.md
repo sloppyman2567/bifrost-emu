@@ -369,6 +369,8 @@ A new history section can make an older "not measured" or "next section" line wr
   (`ADDS`/`SUBS`/`ANDS`/`FCMP`) after nothing but flag-neutral, fault-free, non-branching
   integer or scalar FP data-processing instructions (`fcsel` and `fccmp` read the flags and end the scan as live;
   FP loads and stores are other classes and also end it). A successor that merely does not read the flags proves nothing.
+  `FP_SCALAR` with bit 30 set is not an allocation check: execution can still raise SIGILL.
+  Stop there so the handler sees the incoming flags (`jit_nzcv_fault`).
   Extend `scan_nzcv_prefix`'s neutral list only with instructions that cannot fault, trap,
   branch or read NZCV. The words become a block dependency (`flag_dep_table_`, checked
   by `invalidate_range`, `remember_code_granules`, `staged_entry_invalidated` and

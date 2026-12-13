@@ -2,6 +2,18 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep incoming flags when a scalar SIMD word can still trap (2026-12-13)
+
+The successor scan used to look past any `FP_SCALAR` other than compares and flag readers. With bit 30 set the
+decoder can assign that class before execution rejects the encoding. After `cmp x9, #1` with x9 zero, a branch
+to `.inst 0xffffffff` followed by another compare delivered SIGILL with NZCV = 0 instead of 8. The scan now stops
+at this class when bit 30 is set. Some valid scalar SIMD instructions also stop it; the scalar FP allocation path
+and execution of the instructions themselves are unchanged.
+
+The added `jit_nzcv_fault` probe failed without the guard. With it QEMU, the interpreter and the JIT agreed over
+84,701 faults. In a cold compilation replay the guard left the Melon and Neverball samples unchanged; Unity and
+SuperTux 2 together lost six proofs and grew by 226 bytes including alignment. No game timing claim.
+
 ## Separate block frame planning from emission (2026-12-13)
 
 `Compiler/BlockFrame.cpp` takes over the final operand scan and cache selection from `translate_block`.

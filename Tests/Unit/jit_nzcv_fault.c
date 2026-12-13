@@ -23,6 +23,13 @@ static char *page;
 
 static void handler(int signo, siginfo_t *info, void *context) {
     ucontext_t *uc = context;
+    if (signo == SIGILL) {
+        if (uc->uc_mcontext.pc != expected_pc) _exit(91);
+        if ((uc->uc_mcontext.pstate & 0xf0000000u) != 0x80000000u) ++bad;
+        ++faults;
+        uc->uc_mcontext.pc += 4;
+        return;
+    }
     if (signo != SIGSEGV || !expected_pc) _exit(90);
     const uint32_t nzcv = uc->uc_mcontext.pstate & 0xf0000000u;
     if ((char *)info->si_addr < page || (char *)info->si_addr >= page + 4096 || uc->uc_mcontext.pc != expected_pc ||
@@ -130,6 +137,19 @@ static void header_fault(uint64_t key) {
                  flags_of(SUB, 1, key, rhs));
 }
 
+// The successor decodes as FP_SCALAR but faults before its CMP. The
+// handler must see N from the predecessor, not the earlier cleared NZCV.
+static void illegal_successor(void) {
+    const int before = faults;
+    __asm__ volatile(
+        "adr x9, 2f\n\tstr x9, [%[epc]]\n\t"
+        "mov x9, #0\n\tmsr nzcv, x9\n\tb 1f\n\tnop\n\t"
+        "1: cmp x9, #1\n\tb 2f\n\tnop\n\t"
+        "2: .inst 0xffffffff\n\tcmp x9, #0"
+        : : [epc] "r"(&expected_pc) : "x9", "cc", "memory");
+    if (faults != before + 1) ++bad;
+}
+
 static void round_of_probes(void) {
     const uint64_t big = 0x8000000000000000ull, max = 0x7fffffffffffffffull;
     PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 0x1357, 0x2468, 0x1357);
@@ -172,6 +192,8 @@ int main(void) {
     sa.sa_sigaction = handler;
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    illegal_successor();
     // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
     for (int i = 0; i < 3000 && !bad; ++i) { round_of_probes(); scan_fault(); }
     const uint64_t keys[] = {1, 7, 8, 4, 6};

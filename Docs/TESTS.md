@@ -181,7 +181,8 @@ first: `-v` must report blocks given Carry and chain edges into a register entry
 `Tests/Unit/jit_nzcv_fault.c` (`run_tests.sh` entry `jit_nzcv_fault`, also a threaded oracle in `make verify`) sets the flags with `cmp`, `cmn` or `tst`
 (64 and 32 bits, register and immediate operands, all four flags), faults on a load or store, and sets them again; the handler checks the NZCV, pc and
 x19 of the signal frame. It also covers a load that overwrites a compare input, a fault on the second access, and a control whose input is rewritten
-before the access. It runs 3,000 rounds, so the probes are translated with Carry too. `-v` prints how many fault exits recompute the flags; QEMU passes it.
+before the access. A separate SIGILL probe branches to a reserved word followed by a compare. Its signal frame must show the preceding
+block's flags, not the cleared flags from before that block. The memory probes run 3,000 rounds, so the probes are translated with Carry too. `-v` prints how many fault exits recompute the flags; QEMU passes it.
 
 ### Wild pointers without a bound check (2026-11-29)
 

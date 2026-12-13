@@ -209,8 +209,10 @@ static int scan_nzcv_prefix(const Words& words) {
                 // FCCMP/FCCMPE and FCSEL read the flags (bits 11:10 = 01 and 11).
                 const uint32_t sel = w & 0xFF200C00u;
                 if (sel == 0x1E200400u || sel == 0x1E200C00u) return 0;
-                // Every other scalar FP and Advanced SIMD scalar data-processing encoding leaves NZCV alone and cannot
-                // fault (loads and stores are other classes, below).
+                // Only bit-30-clear scalar FP passed the decoder's allocation
+                // check. The other encodings share FP_SCALAR but may still
+                // raise SIGILL in the interpreter, exposing incoming NZCV.
+                if (w & (1u << 30)) return 0;
                 break;
             }
             // Pure integer data processing: no flag access, no fault.
