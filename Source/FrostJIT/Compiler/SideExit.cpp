@@ -19,8 +19,9 @@
 
 namespace arm64emu {
 
-// The extent in instructions of a loop that starts at start_pc and ends in a branch back to it, when every other branch inside is
-// a conditional one (CBZ, CBNZ, TBZ, TBNZ, B.cond) whose target lies outside the loop; the exits are listed in `exits`. 0 for anything else, including a loop with no
+// The extent of a loop returning to start_pc. Its inner branches are conditional exits
+// (CBZ, CBNZ, TBZ, TBNZ, B.cond), or B.cond continues back to the head. Both are
+// listed in `exits`. 0 for anything else, including a loop with no
 // exit (selfloop_extent covers that one). Like selfloop_extent it reads plainly mapped executable pages directly and is only a
 // hint: the words are translated (and recorded) by translate_block itself.
 int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<uint64_t>& exits) {
@@ -50,7 +51,35 @@ int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<ui
                     for (const auto& [exit_pc, exit_target] : candidates)
                         if (exit_target >= start_pc && exit_target <= last) return 0;
                     for (const auto& c : candidates) exits.push_back(c.first);
-                    return exits.empty() ? 0 : n + 1;
+                    // A short filter can have several conditional continues to
+                    // the same loop head. Keep looking, but only on this
+                    // executable page and only through scalar scan steps.
+                    int extent = n + 1;
+                    if (exits.empty()) return 0;
+                    if (d.cls != InstClass::Bcond || d.cond >= 14 || !mt_active() || !data_tbi() ||
+                        dbg().no_pin || block_stats_ || candidates.size() > 4) return extent;
+                    const int cap = std::min(limit, extent + 12);
+                    for (int i = extent; i < cap; ++i) {
+                        const uint64_t next = start_pc + 4ull * i;
+                        const uint64_t off = fetch_address(next);
+                        if (off / Memory::PAGE_SIZE != at / Memory::PAGE_SIZE || off > window - 4) break;
+                        std::memcpy(&word, window_base_ + off, sizeof word);
+                        if (!decode(d, word) || jit_analysis::instr_will_call_interp(d)) break;
+                        if (d.cls == InstClass::Bcond) {
+                            if (i == extent || next + static_cast<uint64_t>(d.imm) != start_pc || d.cond >= 14) break;
+                            for (const auto& c : candidates)
+                                if (c.second >= start_pc && c.second <= next) return extent;
+                            exits.push_back(start_pc + (extent - 1) * 4ull);
+                            extent = i + 1;
+                            if (exits.size() == candidates.size() + 2) break;
+                            continue;
+                        }
+                        if (d.cls != InstClass::LDR_UNS && d.cls != InstClass::LDR_IMM &&
+                            d.cls != InstClass::ADD_REG && d.cls != InstClass::SUB_REG &&
+                            d.cls != InstClass::SUBS_REG && d.cls != InstClass::ADDS_REG &&
+                            d.cls != InstClass::SUBS_IMM && d.cls != InstClass::ADDS_IMM) break;
+                    }
+                    return extent;
                 }
                 if (d.cls == InstClass::B) return 0;  // an unconditional jump to somewhere else: not a loop with exits
                 candidates.push_back({pc, target});
@@ -133,6 +162,65 @@ int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     } else if (need_cmc) {
         emit_byte(0xF5);  // cmc
     }
+    // A new inner back edge also makes the final back edge a repeat
+    // of this whole region. A fault before the first flag overwrite is
+    // an observation even when the IR has no explicit flag reader.
+    if (bp.target == current_start_pc_ && !flags_loop_carried_) {
+        int used = 0;
+        flags_loop_carried_ = !jit_analysis::nzcv_dead_in(block_words_.data(), static_cast<int>(block_words_.size()), used);
+    }
+    // Fast MT conditional continue. The usual not-taken continuation
+    // jumps over the poll with its original host flags and GPR layout.
+    // The taken path never rejoins this linear translation. The entry
+    // sentinel poisons the lease when it names the header. Commit all
+    // non-pins before clobbering RAX, and all pins on expiration.
+    bool repeat = bp.target == current_start_pc_ && selfloop_stop_hoisted_ &&
+        keep_store_dest_ && !carry_profile_ && !lean_budget_ && !block_stats_ &&
+        !vec_allocator_active_ && !vec_cache_active_ && !fp_cache_active_ &&
+        !rp_mirrors_ && carry_writes_.empty() && data_tbi();
+    if (repeat) {
+        for (int v = 0; v < 31; ++v)
+            if (arch_pin_[v] >= 0 && vreg_home_[v] != arch_pin_[v]) repeat = false;
+    }
+    if (repeat) {
+        const size_t skip = emit_jcc_rel32_placeholder(cc ^ 1);
+        store_dirty_unpinned_arch_regs();
+        // The dispatcher can deliver a signal before the first operation
+        // at the header. Recreate dead-on-repeat flags on expiration only,
+        // from operands that still exist after committing the registers.
+        // Without a recipe (or with a live-in consumer) pack before the poll.
+        const bool dirty_flags = flags_in_host_ && !host_flags_match_pstate();
+        NzcvRecompute recipe{};
+        const bool reconstruct = dirty_flags && !flags_loop_carried_ && nzcv_scan_ok_ &&
+            cur_insts_ && !nzcv_lazy_.active && nzcv_recipe(*cur_insts_, cur_op_index_, recipe);
+        if (dirty_flags && !reconstruct) {
+            if (need_cmc) emit_byte(0xf5);
+            emit_materialize_flags(flags_from_sub_, false);
+        }
+        emit_preempt_compare(CPU_REG, RAX);
+        const size_t distance = code_buf_used_ + 2 - block_body_start_off_;
+        if (distance <= 128) {
+            const size_t again = emit_jcc_rel8_placeholder(4);
+            patch_jcc_rel8(again, static_cast<int8_t>(-static_cast<int>(distance)));
+        } else {
+            const size_t again = emit_jcc_rel32_placeholder(4);
+            patch_jcc_rel32(again, -static_cast<int32_t>(again + 6 - block_body_start_off_));
+        }
+        for (int v = 0; v < 31; ++v)
+            if (arch_pin_[v] >= 0) emit_store_arm(v, arch_pin_[v]);
+        if (reconstruct) {
+            const auto saved = nzcv_lazy_;
+            nzcv_lazy_ = recipe;
+            emit_nzcv_recompute(true);
+            nzcv_lazy_ = saved;
+        }
+        emit_mov_imm_to_rax(bp.target);
+        emit_store(CPU_REG, PC_OFF, RAX);
+        emit_frame_return(true);
+        patch_jcc_rel32(skip, static_cast<int32_t>(code_buf_used_ - (skip + 6)));
+        if (need_cmc) emit_byte(0xF5);
+        return 0;
+    }
     const size_t jcc = emit_jcc_rel32_placeholder(cc);
     DeferredSideExit exit{jcc, bp.target, capture_guard_state()};
     exit.branch_pc = inst.arm_pc;
@@ -180,7 +268,9 @@ void FrostJIT::flush_deferred_side_exits() {
         flags_in_host_ = exit.flags_in_host;
         flags_from_sub_ = exit.flags_from_sub;
         flags_match_pstate_ = exit.flags_match_pstate;
-        if (exit.flags_in_host && !host_flags_match_pstate()) materialize_flags_to_pstate(false, exit_flags_dead(exit.target));
+        // A deferred inner repeat can also expire before the header executes.
+        if (exit.flags_in_host && !host_flags_match_pstate())
+            materialize_flags_to_pstate(false, exit.target != current_start_pc_ && exit_flags_dead(exit.target));
         flags_in_host_ = saved_in_host;
         flags_from_sub_ = saved_from_sub;
         flags_match_pstate_ = saved_match;

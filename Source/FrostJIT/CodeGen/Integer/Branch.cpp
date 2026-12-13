@@ -518,7 +518,19 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // condition skips the entire edge and its cold return, keeping
             // the original flags for the normal exit. No loop-carried NZCV
             // or floating-point parity handling on this path.
-            const bool invert = bp.target == current_start_pc_ && mt_active() && data_tbi() &&
+            // A multi-latch loop can return to the runtime on any poll.
+            // Even flags dead at the next iteration are visible to a pending
+            // signal before that iteration starts. Keep the terminal edge
+            // exact just like the inner repeats in SideExit.cpp.
+            bool multi_latch = false;
+            if (bp.target == current_start_pc_ && !carry_exits_.empty() && cur_insts_) {
+                for (const IRInst& op : *cur_insts_)
+                    if (op.op == IROp::BRCOND && op.aux == 1 && op.branch_target() == bp.target) {
+                        multi_latch = true;
+                        break;
+                    }
+            }
+            const bool invert = !multi_latch && bp.target == current_start_pc_ && mt_active() && data_tbi() &&
                 !dbg().no_chain && !dbg().no_selfloop && !flags_loop_carried_ && !fp_raw &&
                 !vec_allocator_active_ && selfloop_stop_hoisted_ &&
                 !recording_ && !record_oracle_;
@@ -569,9 +581,9 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // code shares this: its epoch/sentinel exits resume at the same
             // head, which rewrites the flags before reading them.
             bool skip_taken_materialize =
-                is_selfloop && !no_selfloop_ && !flags_loop_carried_;
+                is_selfloop && !no_selfloop_ && !flags_loop_carried_ && !multi_latch;
             // Otherwise the taken target may itself overwrite the flags first.
-            if (!skip_taken_materialize && (clean || exit_flags_dead(bp.target)))
+            if (!skip_taken_materialize && (clean || (!multi_latch && exit_flags_dead(bp.target))))
                 skip_taken_materialize = true;
             // If CMC was emitted, re-invert CF before materializing flags.
             // Skipped along with the materialize: the loop body re-sets CF

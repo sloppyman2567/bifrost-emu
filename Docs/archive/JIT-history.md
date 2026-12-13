@@ -2,6 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep short tagged scans with multiple backedges together (2026-12-13)
+
+A three-backedge Melon header scan previously split into 6, 4 and 4 guest instructions. The bounded same-page region
+keeps the eligible repeats local without skipping the lease checks. If the next iteration would overwrite the flags before
+any consumer or fault, a proven recipe reconstructs them only on expiration; without a recipe, the poll keeps the packed
+flags. Deferred repeats and the terminal edge commit flags before the dispatcher can deliver a pending signal.
+
+Against the standalone NZCV fix on a Ryzen 7 5800X3D, the unchanged header-scan replay took 17.23% less time across
+16 matched pairs, and the nonzero-tag version took 14.19% less. Both won every pair. Lookup, field-copy, plain metadata
+and short CoreMark controls showed no clear time change. These are headless replay results, not frame times.
+
+The suite passed 118 differential and 19 threaded checks and the cache suites. The dedicated host test verifies the
+state at the direct return from a taken backedge, including live flags, dead-on-repeat flags and the FP fallback, in
+both frame layouts. Expanded synchronous-fault and mixed-search checks matched QEMU.
+
 ## Preserve NZCV when a loop faults before setting new flags (2026-12-13)
 
 An access at the head of a loop can fault before the next flag-setting instruction. The signal handler must see the

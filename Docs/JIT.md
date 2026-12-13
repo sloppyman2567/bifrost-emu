@@ -89,6 +89,13 @@ so on. Each block still scans its operands to size the frame. Carry exits read s
 
 ### Exits and chaining
 
+In tagged multithreaded code, a short scalar scan can keep multiple conditional returns to the same header in one region.
+The scan stays on the same executable page and looks at most 12 instructions past the first backedge. A qualifying repeat keeps
+pinned registers in the loop and checks the execution lease. Expiration still commits the guest registers and NZCV before
+returning to the runtime; the final branch and deferred repeats also preserve flags. Other exits keep their existing paths.
+
+Regression: `bash Scripts/Testing/test_jit_multi_latch.sh`.
+
 - A direct exit is a slot. With one thread it's patched into a jump to the next block, past its prologue. With several threads it jumps through an `MtEdge`, which
   holds the target's address.
 - After the last `cbz`, `cbnz`, `tbz` or `tbnz` tests a scratch value in RAX, the JIT can discard that value instead of
