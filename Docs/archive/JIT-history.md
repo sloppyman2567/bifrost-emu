@@ -2,6 +2,24 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Cumulative Melon cold compile and code replays (2026-12-13)
+
+Clean release builds at `07223b2e` and `1a4e8e6a` were compared directly on a Ryzen 7 5800X3D.
+The baseline already includes the fresh-register invalidation optimization. The replay of 72,727 tagged Melon
+addresses took 6.79% less wall time (40 alternating pairs, 38 wins; 95% interval 5.73–7.72% less).
+Median times were 335.70 and 311.70 ms. User cycles fell 7.09%, per-lookup p99 fell 4.22%, and emitted code
+fell from 27,424,511 to 26,433,435 bytes. The 40,000-address Unity control took 7.20% less wall time (16/16).
+No guest code ran in those cold compilation measurements.
+
+Separate headless execution replays used the unchanged Melon functions on controlled inputs, with 16 matched
+pairs across two cores. Median elapsed time fell 14.96% for the module scan, 11.18% for the field copy, and
+7.51% and 6.75% for the two record lookups. Results matched QEMU and the independent lookup oracle. Tagged
+metadata timing was weaker (2.01% less, 10/16); a separate placement sweep measured 2.07% less. The plain
+metadata control was 2.17% slower in its original layout and 0.34% slower in the placement sweep, with no
+consistent increase in process cycles across layouts. These per-path results cannot be added or treated as
+FPS, startup or frame-time gains. A controlled whole-game comparison of these endpoints did not run because
+the RX 7600 was already busy before launch.
+
 ## Initialize scratch stack offsets once per compiler (2026-12-13)
 
 In a cold replay of 72,727 distinct tagged IL2CPP addresses on a093d556, the compiler cleared 3,392,624 slot
