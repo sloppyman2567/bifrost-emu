@@ -17,7 +17,7 @@ One place per kind of fact, so a later change has one place to correct:
 A new history section can make an older "not measured" or "next section" line wrong: recheck them.
 
 - `Compiler/BlockAnalysis.*` owns fallback prediction, leaf eligibility and the
-  dead-NZCV successor scan (`nzcv_dead_in`);
+  dead-NZCV scan (`nzcv_dead_prefix` for a successor snapshot, `nzcv_dead_in` for a loop);
   `BlockCompiler.cpp` orchestrates Lean compilation. `BlockFrame.cpp` must see the final IR
   after cache reset and before the prologue. Size the frame even with chain-skip and
   try scalar FP caching only if the vector cache stays inactive. `VerificationStores.cpp`
@@ -369,7 +369,7 @@ A new history section can make an older "not measured" or "next section" line wr
   (`ADDS`/`SUBS`/`ANDS`/`FCMP`) after nothing but flag-neutral, fault-free, non-branching
   integer or scalar FP data-processing instructions (`fcsel` and `fccmp` read the flags and end the scan as live;
   FP loads and stores are other classes and also end it). A successor that merely does not read the flags proves nothing.
-  Extend `nzcv_dead_in`'s neutral list only with instructions that cannot fault, trap,
+  Extend `scan_nzcv_prefix`'s neutral list only with instructions that cannot fault, trap,
   branch or read NZCV. The words become a block dependency (`flag_dep_table_`, checked
   by `invalidate_range`, `remember_code_granules`, `staged_entry_invalidated` and
   `block_code_unchanged`); keep all four in step. `BlockEntry` is read on every dispatch

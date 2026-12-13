@@ -76,6 +76,9 @@ before anything can fault, because a signal handler must see them. Inside a bloc
 comes before anything else that could read them: the access's fault exit works them out again from that compare's registers (`nzcv_lazy_`, `Flags.cpp`). Test:
 `jit_nzcv_fault`. In C++, use `nzcv()` and `set_nzcv()`.
 
+The exit scan records only the prefix through that flag overwrite as a code dependency. A loop uses the same scan on its own words
+and needs only the verdict.
+
 **PC.** `cpu.pc` is right at the dispatcher, at exits and wherever C++ might read it. Inside chained code it's out of date. A block that calls C++ stores its own address
 when it's entered.
 

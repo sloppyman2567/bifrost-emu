@@ -5,6 +5,7 @@
 #include "System/Core/DebugFlags.hpp"
 #include "Generated/SIMDTable.hpp"
 #include "Generated/FixedPointTable.hpp"
+#include <iterator>
 namespace arm64emu {
 namespace jit_analysis {
 // ── instr_will_call_interp — heuristic for block splitting ─────────────
@@ -190,25 +191,24 @@ bool instr_will_call_interp(const DecodedInst& d) {
 // instruction before the overwrite must neither read NZCV, fault (a guest
 // signal frame would show stale flags), branch, nor leave the straight line;
 // anything unrecognized ends the scan as "live".
-bool nzcv_dead_in(const uint32_t* words, int count, int& used) {
-    used = 0;
-    for (int n = 0; n < count && n < kNzcvScanWords; ++n) {
+template <typename Words>
+static int scan_nzcv_prefix(const Words& words) {
+    for (int n = 0; n < kNzcvScanWords && static_cast<size_t>(n) < std::size(words); ++n) {
         DecodedInst d;
-        if (!decode(d, words[n])) return false;
-        used = n + 1;
+        if (!decode(d, words[n])) return 0;
         switch (d.cls) {
             // Rewrite N, Z, C and V completely.
             case InstClass::ADDS_IMM: case InstClass::SUBS_IMM:
             case InstClass::ADDS_REG: case InstClass::SUBS_REG:
             case InstClass::ANDS_IMM: case InstClass::ANDS_REG:
-                return true;
+                return n + 1;
             case InstClass::FP_SCALAR: {
                 const uint32_t w = words[n];
                 // FCMP/FCMPE (register and zero forms) rewrite all four.
-                if ((w & 0xFF20FC07u) == 0x1E202000u) return true;
+                if ((w & 0xFF20FC07u) == 0x1E202000u) return n + 1;
                 // FCCMP/FCCMPE and FCSEL read the flags (bits 11:10 = 01 and 11).
                 const uint32_t sel = w & 0xFF200C00u;
-                if (sel == 0x1E200400u || sel == 0x1E200C00u) return false;
+                if (sel == 0x1E200400u || sel == 0x1E200C00u) return 0;
                 // Every other scalar FP and Advanced SIMD scalar data-processing encoding leaves NZCV alone and cannot
                 // fault (loads and stores are other classes, below).
                 break;
@@ -229,13 +229,20 @@ bool nzcv_dead_in(const uint32_t* words, int count, int& used) {
             case InstClass::LSL: case InstClass::LSR: case InstClass::ASR: case InstClass::ROR:
             case InstClass::RBIT: case InstClass::REV16: case InstClass::REV32: case InstClass::REV:
             case InstClass::CLZ: case InstClass::CLS: case InstClass::CRC32:
-                if (d.set_flags) return false;
+                if (d.set_flags) return 0;
                 break;
             default:
-                return false;
+                return 0;
         }
     }
-    return false;
+    return 0;
+}
+
+int nzcv_dead_prefix(const uint32_t (&words)[kNzcvScanWords]) {
+    return scan_nzcv_prefix(words);
+}
+bool nzcv_dead_in(const std::vector<uint32_t>& words) {
+    return scan_nzcv_prefix(words) != 0;
 }
 // ── Leaf inlining scan ────────────────────────────────────
 // A small leaf function (no calls, no memory, no stack usage, straight-line

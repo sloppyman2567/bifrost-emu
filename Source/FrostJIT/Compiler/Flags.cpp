@@ -304,8 +304,8 @@ bool FrostJIT::exit_flags_dead(uint64_t pc) {
     }
     uint32_t words[kWords];
     std::memcpy(words, window_base_ + at, sizeof words);
-    int used = 0;
-    if (!jit_analysis::nzcv_dead_in(words, kWords, used) || used <= 0) return false;
+    const int used = jit_analysis::nzcv_dead_prefix(words);
+    if (!used) return false;
     flag_deps_scratch_.push_back({pc, std::vector<uint32_t>(words, words + used)});
     flag_store_skipped_ = true;
     return true;

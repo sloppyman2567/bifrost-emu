@@ -165,10 +165,8 @@ int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     // A new inner back edge also makes the final back edge a repeat
     // of this whole region. A fault before the first flag overwrite is
     // an observation even when the IR has no explicit flag reader.
-    if (bp.target == current_start_pc_ && !flags_loop_carried_) {
-        int used = 0;
-        flags_loop_carried_ = !jit_analysis::nzcv_dead_in(block_words_.data(), static_cast<int>(block_words_.size()), used);
-    }
+    if (bp.target == current_start_pc_ && !flags_loop_carried_)
+        flags_loop_carried_ = !jit_analysis::nzcv_dead_in(block_words_);
     // Fast MT conditional continue. The usual not-taken continuation
     // jumps over the poll with its original host flags and GPR layout.
     // The taken path never rejoins this linear translation. The entry
