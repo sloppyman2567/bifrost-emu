@@ -32,6 +32,48 @@ run reuse
 run verify BIFROST_JIT_DISK_CACHE=verify
 # Records are read, not mapped: a process using main.bin keeps only (part of) its index resident.
 run resident
+# A stable set near the budget should lose only a small tail on merge,
+# not an entire quarter. Size the budget from this build's actual index.
+main_bytes=$(stat -c %s "$work"/cache/*/*/main.bin)
+fit_kb=$(( (main_bytes + 1023) / 1024 ))
+run fit_record BIFROST_JIT_DISK_CACHE_DIR="$work/fit" BIFROST_JIT_DISK_CACHE_KB=$fit_kb
+run fit_merge BIFROST_JIT_DISK_CACHE_DIR="$work/fit" BIFROST_JIT_DISK_CACHE_KB=$fit_kb
+fit_bytes=$(stat -c %s "$work"/fit/*/*/main.bin)
+(( fit_bytes > main_bytes * 85 / 100 && fit_bytes <= fit_kb * 1024 ))
+# The v5 index saves a pread but its lengths are only hints. Check an
+# independent CRC32C and reject a stale format or inconsistent lengths.
+python3 - "$work" <<'PY_CACHE'
+import pathlib, struct, sys
+root=pathlib.Path(sys.argv[1])
+main=next((root/'cache').glob('*/*/main.bin'))
+data=bytearray(main.read_bytes())
+assert struct.unpack_from('<I',data,4)[0]==5
+offset,count=struct.unpack_from('<QQ',data,32)
+assert count>1000 and offset+count*24==len(data)
+_,start,size,_=struct.unpack_from('<QQII',data,offset)
+assert size==struct.unpack_from('<I',data,start+4)[0]
+record=data[start:start+size]
+expected=struct.unpack_from('<I',record,32)[0]
+record[32:36]=bytes(4)
+crc=0xffffffff
+for b in record:
+    crc ^= b
+    for _ in range(8):
+        crc=(crc>>1)^(0x82f63b78 if crc&1 else 0)
+assert expected==crc^0xffffffff
+for name in ('stale','length'):
+    path=root/name/main.relative_to(root/'cache')
+    path.parent.mkdir(parents=True,mode=0o700)
+    changed=data.copy()
+    if name=='stale': struct.pack_into('<I',changed,4,4)
+    else:
+        for at in range(offset,len(data),24):
+            size=struct.unpack_from('<I',data,at+16)[0]
+            struct.pack_into('<I',changed,at+16,size-8)
+    path.write_bytes(changed)
+PY_CACHE
+run stale BIFROST_JIT_DISK_CACHE_DIR="$work/stale"
+run length BIFROST_JIT_DISK_CACHE_DIR="$work/length"
 # Damage: flip bytes inside main.bin's records and cut a segment short.
 python3 - "$work/cache" <<'PY'
 import pathlib,sys
@@ -98,6 +140,10 @@ mapped,resident=files('resident')
 assert used['indexed']>1000 and used['hits']>0.9*(used['hits']+used['misses']),used  # indexed: main.bin's records
 assert mapped>0.5 and resident<0.25*mapped,(mapped,resident)
 print(f"records read, not mapped: {used['hits']} hits from main.bin, {resident:.2f} of its {mapped:.1f} MiB resident")
+for name in ('stale','length'):
+    lost=stats(name)
+    assert not lost['hits'] and lost['misses']>1000 and lost['recorded']>1000,lost
+print('CRC32C matches independent reference; stale format and bad length hints fell back to compilation')
 damaged=stats('damaged')
 assert damaged['rejected']+damaged['misses']>0,damaged
 print(f"damaged files: {damaged['rejected']} rejected, {damaged['hits']} reused, results correct")

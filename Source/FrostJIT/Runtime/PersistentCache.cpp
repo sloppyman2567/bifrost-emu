@@ -19,6 +19,8 @@
 // writable by nobody else and support flock.
 #include "FrostJIT/Runtime/PersistentCache.hpp"
 #include <algorithm>
+#include <array>
+#include <nmmintrin.h>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -37,7 +39,7 @@ namespace arm64emu {
 namespace {
 struct CacheFileHeader {
     static constexpr uint32_t kMagic = 0x31434a42;  // "BJC1"
-    static constexpr uint32_t kVersion = 4;
+    static constexpr uint32_t kVersion = 5;  // CRC32C records; main index includes record lengths
     uint32_t magic, version;
     uint64_t fingerprint_hi, fingerprint_lo;
     uint32_t generation, reserved;
@@ -205,14 +207,45 @@ PersistentCache::Mode PersistentCache::configured_mode() {
     return mode;
 }
 
-uint32_t PersistentCache::checksum(const uint8_t* record, size_t size) {
-    uint32_t h = 2166136261u;
-    for (size_t i = 0; i < size; ++i) {
-        uint8_t b = record[i];
-        if (i >= offsetof(CacheRecordHeader, checksum) && i < offsetof(CacheRecordHeader, checksum) + 4) b = 0;
-        h = (h ^ b) * 16777619u;
+// CRC32C covers every byte, including zero in place of the checksum itself.
+// This catches disk corruption, not tampering: the private directory is still required.
+namespace {
+uint32_t crc_portable(uint32_t crc, const uint8_t* data, size_t n) {
+    static constexpr auto table = [] {
+        std::array<uint32_t, 256> t{};
+        for (uint32_t i = 0; i < t.size(); ++i) {
+            uint32_t v = i;
+            for (int bit = 0; bit < 8; ++bit) v = (v >> 1) ^ (v & 1 ? 0x82f63b78u : 0);
+            t[i] = v;
+        }
+        return t;
+    }();
+    for (size_t i = 0; i < n; ++i) crc = table[(crc ^ data[i]) & 255] ^ (crc >> 8);
+    return crc;
+}
+
+__attribute__((target("sse4.2")))
+uint32_t crc_native(uint32_t crc, const uint8_t* data, size_t n) {
+    while (n >= 8) {
+        uint64_t word;
+        memcpy(&word, data, sizeof word);
+        crc = _mm_crc32_u64(crc, word);
+        data += 8;
+        n -= 8;
     }
-    return h;
+    while (n--) crc = _mm_crc32_u8(crc, *data++);
+    return crc;
+}
+}  // namespace
+
+uint32_t PersistentCache::checksum(const uint8_t* record, size_t size) {
+    static const auto update = __builtin_cpu_supports("sse4.2") ? crc_native : crc_portable;
+    constexpr size_t at = offsetof(CacheRecordHeader, checksum);
+    constexpr uint8_t zeros[4]{};
+    if (size < at + sizeof zeros) return 0;
+    uint32_t crc = update(~0u, record, at);
+    crc = update(crc, zeros, sizeof zeros);
+    return ~update(crc, record + at + sizeof zeros, size - at - sizeof zeros);
 }
 bool PersistentCache::valid(const CacheRecordHeader* r) {
     return checksum(reinterpret_cast<const uint8_t*>(r), r->size) == r->checksum;
@@ -299,7 +332,7 @@ bool PersistentCache::init(uint64_t fp_hi, uint64_t fp_lo, const std::string& pr
     pid_ = getpid();
     // Other builds' directories go before this process records anything:
     // left until the background merge, they would count against the budget
-    // and drop what this run records. Like a merge, leave a quarter free.
+    // and drop what this run records. Leave a quarter free for a new build.
     prune_other_fingerprints(app_dir_, dir_, budget_ - budget_ / 4);
     usage_base_ = tree_bytes(app_dir_);
     load_index();
@@ -319,6 +352,7 @@ void PersistentCache::load_index() {
     if (main.data && header_matches(main.data, main.size, fp_hi_, fp_lo_)) {
         const auto* h = reinterpret_cast<const CacheFileHeader*>(main.data);
         if (h->index_offset >= sizeof(CacheFileHeader) && h->index_offset <= main.size &&
+            h->index_offset % alignof(IndexEntry) == 0 &&
             h->index_count <= (main.size - h->index_offset) / sizeof(IndexEntry)) {
             main_ = main.data;
             main_size_ = main.size;
@@ -339,7 +373,7 @@ void PersistentCache::load_index() {
             segment_bytes_ += m.size;
             for_each_record(m.data, sizeof(CacheFileHeader), m.size, false, [&](const CacheRecordHeader* r) {
                 if (r->kind == kRecordNative)
-                    entries.push_back({{index_key(r->file_key, r->file_offset, r->mt != 0), file,
+                    entries.push_back({{index_key(r->file_key, r->file_offset, r->mt != 0), file, r->size,
                                         static_cast<uint64_t>(reinterpret_cast<const uint8_t*>(r) - m.data)},
                                        entries.size()});
             });
@@ -358,20 +392,22 @@ void PersistentCache::load_index() {
 
 // Reads the record at `offset` of a cache file of `size` bytes into the calling thread's buffer, or nullptr when no
 // whole record is there.
-static const CacheRecordHeader* read_record(int fd, uint64_t offset, uint64_t size) {
+// The index length saves one syscall per hit. Treat it only as a hint: bound
+// the allocation, then check the actual header before exposing any bytes.
+static const CacheRecordHeader* read_record(int fd, uint64_t offset, uint64_t size, uint32_t bytes) {
     thread_local std::vector<uint8_t> buffer;
-    CacheRecordHeader h;
-    if (fd < 0 || offset > size || size - offset < sizeof h) return nullptr;
-    if (pread(fd, &h, sizeof h, static_cast<off_t>(offset)) != static_cast<ssize_t>(sizeof h)) return nullptr;
-    if (h.magic != CacheRecordHeader::kMagic || h.size < sizeof h || h.size % 8 || h.size > size - offset) return nullptr;
-    buffer.resize(h.size);
-    for (size_t done = 0; done < h.size;) {
-        const ssize_t n = pread(fd, buffer.data() + done, h.size - done, static_cast<off_t>(offset + done));
+    if (fd < 0 || offset < sizeof(CacheFileHeader) || offset % 8 || offset > size ||
+        bytes < sizeof(CacheRecordHeader) || bytes % 8 || bytes > size - offset || bytes > (16u << 20))
+        return nullptr;
+    buffer.resize(bytes);
+    for (size_t done = 0; done < bytes;) {
+        const ssize_t n = pread(fd, buffer.data() + done, bytes - done, static_cast<off_t>(offset + done));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return nullptr;
         done += static_cast<size_t>(n);
     }
-    return reinterpret_cast<const CacheRecordHeader*>(buffer.data());
+    const auto* r = reinterpret_cast<const CacheRecordHeader*>(buffer.data());
+    return r->magic == CacheRecordHeader::kMagic && r->size == bytes ? r : nullptr;
 }
 
 const CacheRecordHeader* PersistentCache::find(uint64_t file_key, uint64_t file_offset, bool mt) const {
@@ -380,12 +416,12 @@ const CacheRecordHeader* PersistentCache::find(uint64_t file_key, uint64_t file_
     auto seg = std::lower_bound(segment_index_.begin(), segment_index_.end(), key,
                                 [](const SegmentEntry& e, uint64_t k) { return e.key < k; });
     if (seg != segment_index_.end() && seg->key == key) {
-        r = read_record(segment_fds_[seg->file].first, seg->offset, segment_fds_[seg->file].second);
+        r = read_record(segment_fds_[seg->file].first, seg->offset, segment_fds_[seg->file].second, seg->size);
     } else if (main_count_) {
         const IndexEntry* e = std::lower_bound(main_index_, main_index_ + main_count_, key,
                                                [](const IndexEntry& x, uint64_t k) { return x.key < k; });
         if (e != main_index_ + main_count_ && e->key == key && e->offset >= sizeof(CacheFileHeader))
-            r = read_record(main_fd_, e->offset, main_size_);
+            r = read_record(main_fd_, e->offset, reinterpret_cast<const uint8_t*>(main_index_) - main_, e->size);
     }
     if (!r || r->file_key != file_key || r->file_offset != file_offset || (r->mt != 0) != mt) return nullptr;
     return r;
@@ -575,8 +611,14 @@ void PersistentCache::compact() {
             return a.second.generation != b.second.generation ? a.second.generation > b.second.generation
                                                               : a.first < b.first;
         });
-        // Leave a quarter of the budget for what the next processes record.
-        const uint64_t keep_bytes = budget_ - budget_ / 4;
+        // Don't evict a quarter of a stable working set just to recompile
+        // it after each merge. Reserve a sixteenth for new writes. Grow that
+        // reserve by the excess when over budget, up to a quarter, so one
+        // extra record never causes a sudden mass eviction.
+        uint64_t total = sizeof(CacheFileHeader);
+        for (const auto& item : order) total += item.second.record->size + sizeof(IndexEntry);
+        const uint64_t excess = total > budget_ ? total - budget_ : 0;
+        const uint64_t keep_bytes = budget_ - std::min(budget_ / 4, budget_ / 16 + excess);
         const std::string tmp = dir_ + "/main.bin.tmp";
         const int out = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         bool ok = out >= 0;
@@ -595,7 +637,7 @@ void PersistentCache::compact() {
                 w->checksum = 0;
                 w->checksum = checksum(copy.data(), copy.size());
                 ok = write_all(out, copy.data(), copy.size());
-                index.push_back({item.first, at});
+                index.push_back({item.first, at, r->size, 0});
                 at += r->size;
             }
             std::sort(index.begin(), index.end(), [](const IndexEntry& a, const IndexEntry& b) { return a.key < b.key; });

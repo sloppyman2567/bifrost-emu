@@ -29,7 +29,7 @@ struct CacheRecordHeader {
     uint64_t file_key;      // Memory::CodeOrigin
     uint64_t file_offset;
     uint64_t start_pc;      // guest address when recorded
-    uint32_t checksum;      // FNV-1a over the record with this field zero
+    uint32_t checksum;      // CRC32C over the record with this field zero
     uint32_t generation;    // compaction generation of its last use
     uint8_t  mt;            // multithreaded-mode translation
     uint8_t  kind;          // CacheRecordKind
@@ -80,8 +80,8 @@ private:
     void append_touches_locked();
     bool would_exceed_budget_locked(size_t bytes) const;
     static void after_fork_child();
-    struct IndexEntry { uint64_t key; uint64_t offset; };            // main.bin's table
-    struct SegmentEntry { uint64_t key; uint32_t file; uint64_t offset; };  // file: an index into segment_fds_
+    struct IndexEntry { uint64_t key, offset; uint32_t size, reserved; };            // main.bin's table
+    struct SegmentEntry { uint64_t key; uint32_t file, size; uint64_t offset; };  // file: an index into segment_fds_
     static uint64_t index_key(uint64_t file_key, uint64_t file_offset, bool mt);
     Mode mode_ = Mode::Off;
     uint64_t fp_hi_ = 0, fp_lo_ = 0;

@@ -374,7 +374,13 @@ chunks, waits, rebuilds and forgotten jump-target records. Tests: `jit_cache`, `
 ### Persistent translation cache
 
 Experimental and off by default (`--jit-disk-cache`). It saves Lean translations of code that comes from files. Each block is compiled twice, at two addresses, and is only saved if every
-difference can be explained. Blocks with mid-block exits aren't saved. Test: `jit_disk_cache`.
+difference can be explained. Blocks with mid-block exits aren't saved. Recording costs extra time on the first run. A hit still
+checks the guest instructions and dependencies before installing the translation. The cache is private to your user: a CRC32C
+detects damaged records, not malicious changes. Older formats are ignored.
+
+Set `BIFROST_JIT_DISK_CACHE_MB=256` to budget 256 MiB per app (default 512). A merge reserves a sixteenth of the budget for new
+records, increasing to a quarter as the set grows over budget. This isn't a hard limit across concurrent writers or
+temporary merge files. Test: `jit_disk_cache`.
 
 ### Fork children keep the JIT
 
