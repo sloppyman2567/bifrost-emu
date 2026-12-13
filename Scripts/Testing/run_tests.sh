@@ -278,6 +278,7 @@ UNIT_TESTS=(
     "ldp_stp|Tests/Unit/jit_ldp_stp.elf||5|PASS"
     "madd|Tests/Unit/jit_madd.elf||5|PASS"
     "maddl|Tests/Unit/jit_maddl.elf||10|maddl: PASS"
+    "jit_mulh_shift|Tests/Unit/jit_mulh_shift.elf||10|jit_mulh_shift: PASS"
     "fcmp_branch|Tests/Unit/jit_fcmp_branch.elf||20|fcmp_branch: PASS"
     "fcmp_loop_exit|Tests/Unit/jit_fcmp_loop_exit.elf||20|fcmp_loop_exit: 1092 runs, PASS"
     "neon|Tests/Unit/jit_neon.elf||5|PASS"

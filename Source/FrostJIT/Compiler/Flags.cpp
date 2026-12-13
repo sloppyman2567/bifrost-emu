@@ -110,8 +110,19 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
         return false;
     };
     if (!source(setter.src1, r.a, r.a_imm) || !source(setter.src2, r.b, r.b_imm)) return false;
+    // An in-place ADDS/SUBS by a constant can be undone on the fault
+    // path from its committed result, modulo the guest width. For a
+    // register source a_imm is otherwise zero. Accept only the direct
+    // writeback of this setter; any later write still invalidates it.
+    size_t begin = s + 1;
+    if (r.a >= 0 && r.b < 0 && r.kind != 2 && r.b_imm > 0 && r.b_imm <= INT32_MAX && data_tbi() &&
+        begin < at && insts[begin].op == IROp::STORE_REG && !insts[begin].is_fp_store() &&
+        insts[begin].dest == r.a && insts[begin].src1 == setter.dest && setter.dest > 32) {
+        r.a_imm = r.kind == 0 ? r.b_imm : -r.b_imm;
+        ++begin;
+    }
     // Nothing between the setter and here writes them either.
-    for (size_t m = s + 1; m < at; ++m)
+    for (size_t m = begin; m < at; ++m)
         if ((r.a >= 0 && writes(insts[m], r.a)) || (r.b >= 0 && writes(insts[m], r.b))) return false;
     return true;
 }
@@ -160,6 +171,11 @@ void FrostJIT::emit_nzcv_recompute(bool from_memory) {
     if (r.a < 0) emit_mov_imm64(RAX, static_cast<uint64_t>(r.a_imm));
     else if (const int h = home(r.a); h >= 0) emit_mov_reg(RAX, h);
     else emit_load(RAX, CPU_REG, REGS_OFF + 8 * r.a);
+    if (r.a >= 0 && r.a_imm) {
+        // lea rax,[rax + disp32]; the following 32-bit operation ignores
+        // the high half when the original setter wrote Wn.
+        emit_byte(0x48); emit_byte(0x8D); emit_byte(0x80); emit_u32(static_cast<uint32_t>(r.a_imm));
+    }
     static constexpr uint8_t kRegOp[3] = {0x3B, 0x03, 0x85};  // cmp r, r/m; add r, r/m; test r/m, r
     static constexpr uint8_t kImmExt[3] = {7, 0, 0};          // 81 /7 cmp, 81 /0 add, F7 /0 test
     const bool imm_fits = r.b < 0 && (!r.w64 || r.b_imm == static_cast<int64_t>(static_cast<int32_t>(r.b_imm)));

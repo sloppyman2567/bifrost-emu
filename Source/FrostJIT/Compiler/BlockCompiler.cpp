@@ -907,6 +907,29 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // Register passing (BIFROST_CARRY, RegisterPassing.cpp): a block that is not a loop (a loop's pins own their registers) and whose entry runs
     // nothing a register entry would skip (the block trace, a native libc diversion) loads the guest registers it
     // reads first at its entry, and a chain edge whose predecessor already holds them enters past those loads (statistics count past them).
+    // Straight-line scalar copies often overwrite the same temporary for
+    // each field. Let the existing pin path keep it across accesses: each
+    // deferred guard snapshots its current value for a precise fault exit.
+    // Decide BEFORE selecting register entry: it owns the same host regs.
+    int copy_pin = -1;
+    if (ir_block.insts.size() >= 24 && fault_sites_ && guest_memory_ && window_base_ &&
+        !dbg().no_pin && !dbg().no_pin_inplace && !dbg().jit_verify && !dbg().jit_slow_stores &&
+        !dbg().need_store_pc() && !recording_ && !record_oracle_) {
+        unsigned writes[31]{};
+        for (size_t i = 0; i < ir_block.insts.size(); ++i) {
+            const IRInst& op = ir_block.insts[i];
+            if (op.op == IROp::BR && i + 1 == ir_block.insts.size()) break;
+            if (op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM ||
+                (op.op == IROp::LOAD_REG && !op.is_fp_load())) continue;
+            if (op.op != IROp::STORE_REG || op.is_fp_store() || op.dest >= 31 ||
+                i == 0 || ir_block.insts[i - 1].op != IROp::LOAD_MEM ||
+                op.src1 <= 32 || op.src1 >= 4096 || op.src1 != ir_block.insts[i - 1].dest) {
+                copy_pin = -1;
+                break;
+            }
+            if (++writes[op.dest] >= 6) copy_pin = op.dest;
+        }
+    }
     bool rp_possible = false;
     {
         bool loop_block = false;
@@ -919,7 +942,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                                  !dbg().jit_verify && !dbg().jit_slow_stores &&
                                  !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
                                  !(!dbg().no_native_libc && fault_sites_ && emu.native_libc().find(start_pc) != NativeLibcKind::None);
-        rp_possible = carry_now && rp_eligible;
+        rp_possible = carry_now && rp_eligible && copy_pin < 0;
         if (rp_possible) {
             rp_prepare_hints(ir_block, start_pc);
             rp_select_entry(ir_block, start_pc);
@@ -1074,6 +1097,11 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 select_arch_pins(ir_block.insts);
                 keep_store_dest_ = true;
             }
+        }
+        if (copy_pin >= 0) {
+            arch_pin_[copy_pin] = PIN_REGS[0];
+            pinned_host_regs_ = 1u << PIN_REGS[0];
+            keep_store_dest_ = true;
         }
     }
     rp_mirrors_ = rp_possible && !keep_store_dest_;
@@ -1272,6 +1300,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     scan_pin_inplace(ir_block.insts);
     scan_pin_dests(ir_block.insts);
     scan_pin_reads(ir_block.insts);
+    // Every write to a copy pin is an adjacent LOAD_MEM + STORE_REG
+    // folded by scan_pin_dests. Keep all unpinned writes eager.
+    if (copy_pin >= 0) keep_store_dest_ = false;
     // A clean copy of a guest register is read at the LOAD_REGs of it: the allocator must see those uses, or it evicts the copy first.
     // A register loaded only to be handed on is wanted until the exit, which keeps a result's hint from taking its host register.
     if (rp_mirrors_) {

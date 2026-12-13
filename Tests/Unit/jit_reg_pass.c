@@ -155,6 +155,14 @@ static void on_segv(int sig, siginfo_t *info, void *ctx) {
     fault_pc = uc->uc_mcontext.pc;
     siglongjmp(resume, 1);
 }
+// Keep the field scratch (w3) live across the whole copy. A failed load
+// must show the preceding field, but a failed store must show the new one.
+extern void copy_fields(const uint32_t *src, uint32_t *dst);
+__asm__(".text\n.align 4\n.global copy_fields\n.type copy_fields,%function\n"
+        "copy_fields:\n.set field_off,0\n.rept 20\n"
+        " ldr w3,[x0,#field_off]\n str w3,[x1,#field_off]\n"
+        ".set field_off,field_off+4\n.endr\n ret\n.size copy_fields,.-copy_fields\n");
+
 static void fault_case(void) {
     const long page = sysconf(_SC_PAGESIZE);
     uint8_t *region = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -194,6 +202,26 @@ static void fault_case(void) {
     } else {
         CHECK(fault_pc == (uintptr_t)load_pc && fault_lr == (uintptr_t)call_resume &&
               fault_addr == (uintptr_t)(base + per_page), "wrong callee PC, LR or address");
+    }
+    uint32_t src[20], dst[20];
+    for (unsigned i = 0; i < 20; ++i) src[i] = 0xf1230000u + i;
+    for (unsigned i = 0; i < 8192; ++i) copy_fields(src, dst);
+    CHECK(!memcmp(src, dst, sizeof src), "wrong copy after promotion");
+    uint32_t *edge = (uint32_t *)(region + page) - 12;
+    memcpy(edge, src, 12 * sizeof *edge);
+    if (!sigsetjmp(resume, 1)) {
+        copy_fields(edge, dst);
+        CHECK(0, "copy load did not fault");
+    } else {
+        CHECK(fault_pc == (uintptr_t)copy_fields + 12 * 8 && fault_addr == (uintptr_t)(region + page) &&
+              fault_x3 == src[11], "bad copy load state: %llx", (unsigned long long)fault_x3);
+    }
+    if (!sigsetjmp(resume, 1)) {
+        copy_fields(src, edge);
+        CHECK(0, "copy store did not fault");
+    } else {
+        CHECK(fault_pc == (uintptr_t)copy_fields + 12 * 8 + 4 && fault_addr == (uintptr_t)(region + page) &&
+              fault_x3 == src[12], "bad copy store state: %llx", (unsigned long long)fault_x3);
     }
     signal(SIGSEGV, SIG_DFL);
     munmap(region, 2 * page);

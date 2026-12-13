@@ -95,7 +95,9 @@ struct DebugFlags {
     bool jit_dump = false;  // BIFROST_JIT_DUMP: dump the IR of every compiled block
     bool no_pin = false;  // BIFROST_NO_PIN: no pinned host registers in loops
     bool no_extra_pins = false;  // BIFROST_NO_EXTRA_PINS: a loop pins at most the four registers that survive C calls
+    bool no_bzhi = false;  // BIFROST_NO_BZHI: use the header mask for tagged scalar addresses
     bool no_rorx = false;  // BIFROST_NO_RORX: a bitfield extract copies, shifts and masks even with BMI2
+    bool no_bmi2_shift = false;  // BIFROST_NO_BMI2_SHIFT: force the legacy CL variable-shift path
     bool no_pin_inplace = false;  // BIFROST_NO_PIN_INPLACE: pinned registers are read and updated through scratch copies
     bool no_chain_skip = false;  // BIFROST_NO_CHAIN_SKIP: chain edges do not skip the frame teardown and prologue
     bool no_direct_call = false;  // BIFROST_NO_DIRECT_CALL: BL sites call through the helper, not a patched direct call
@@ -340,7 +342,9 @@ struct DebugFlags {
         f.jit_dump = env("BIFROST_JIT_DUMP");
         f.no_pin = env("BIFROST_NO_PIN");
         f.no_extra_pins = env("BIFROST_NO_EXTRA_PINS");
+        f.no_bzhi = env("BIFROST_NO_BZHI");
         f.no_rorx = env("BIFROST_NO_RORX");
+        f.no_bmi2_shift = env("BIFROST_NO_BMI2_SHIFT");
         f.no_pin_inplace = env("BIFROST_NO_PIN_INPLACE");
         f.no_chain_skip = env("BIFROST_NO_CHAIN_SKIP");
         f.no_direct_call = env("BIFROST_NO_DIRECT_CALL");

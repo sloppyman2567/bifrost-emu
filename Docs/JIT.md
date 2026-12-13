@@ -94,6 +94,8 @@ before the loop often runs into it and stops at the limit, and the loop is then 
 
 ### Loops
 
+In a tagged-address multithreaded integer loop with no loop-carried flags or vector reconciliation, the branch can test for exit and fall through to the epoch poll. Where the body is close and the stop sentinel has already been checked on entry, an unchanged epoch can branch straight back with one short jump. Expiration still commits the iteration and returns to the dispatcher.
+
 #### Loop pins
 
 A loop keeps up to four guest registers in R12 to R15 for its whole run (`select_arch_pins`), and two more in RSI and RDI when it holds only
@@ -102,6 +104,10 @@ Simple integer loops without memory stores or mid-block exits can keep up to thr
 Those values must stay constant throughout the loop. `BIFROST_NO_EXTRA_PINS=1` keeps the limit at four. Instructions
 read and write the registers there directly. `BIFROST_NO_PIN_INPLACE=1` turns the direct use off. Memory can be behind these registers, so every
 exit and every fault writes them back. Tests: `jit_selfloop_pins`, `jit_pin_inplace`, `jit_extra_pins`.
+
+A straight-line run of scalar loads and stores can also keep one repeatedly overwritten register in R12.
+Each load replaces it only on success. A fault writes back the last completed value. This block does not
+take a Carry register entry, which could need R12 for another input. Test: `jit_reg_pass`.
 
 An address that scales a pinned register, such as `[x1, x2, lsl #3]`, names the pin as the `lea`'s index. The shift is fused into that
 `lea` and no longer copies the register into a scratch one first.
@@ -183,12 +189,17 @@ Constants, live registers and pending stores are looked up by key alone.
 A value's register is free after its last use, and when registers run out, the value needed furthest in the future is evicted. `BlockCompiler.cpp` decides in advance which
 instructions to fold together, and the code generator checks the same conditions again. If the two disagree, a value can end up nowhere.
 
+High-half multiply keeps one operand in its allocated register. Only RAX and RDX need evacuation.
+On BMI2 hosts, variable left, right and arithmetic right shifts take the count from its current register.
+Rotates, older hosts and `BIFROST_NO_BMI2_SHIFT=1` use CL. Test: `jit_mulh_shift`.
+
 ## Guest memory
 
 ### Guards
 
 A normal load or store, a single Q register or a single element of a vector (`ld1 {v0.s}[1]`) included, checks the address against the end of guest memory and then accesses it directly. Guest page protection is the host's own, so a forbidden access faults and is
 handled. Pointer tags (Android, or a Linux program that turned tagged addresses on) are removed from a copy of the address. A second access to an address that was just checked skips the check (`scan_covered_guards`).
+On BMI2 hosts, guarded scalar accesses can keep the low 56 bits with `bzhi` instead of loading a mask. With no offset the destination supplies the count. For a displaced stack access that needs a gate check, the gate scratch supplies it after the address addition. `BIFROST_NO_BZHI=1` forces the old header mask. Nonzero offsets still add before masking. The original tagged pointer, page checks and fault recovery are unchanged.
 Pairs check everything first.
 
 A Linux program skips the check altogether until it turns tagged addresses on or opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
@@ -208,7 +219,9 @@ The signal handler only accepts a fault from a known instruction, inside a `Faul
 from such an instruction is taken even outside guest memory, since an unchecked access can fault there. It then jumps to that
 instruction's recovery code, which puts the guest state back and runs the instruction in the interpreter. Each 256 KiB chunk of code has its own sorted list of
 these instructions. The lists are a sparse reservation and opt out of transparent huge pages (`HostPagePolicy.hpp`), so one fault site does not commit 2 MiB.
-Test: `jit_host_fault`.
+For tagged addresses, a self-loop keeps its ordinary exits together. The compiler places eligible fault handlers and shared page-check calls at the far end of the same chunk. The loop and its handlers retire together. The usual multithreaded entry jumps straight to the aligned loop body.
+An in-place `adds` or `subs` by a positive constant can restore its input from the result on a fault. It then repeats the flag calculation at the original width. A later write to the input prevents that shortcut.
+Tests: `jit_host_fault`, `jit_nzcv_fault`.
 
 ### Software page checks
 

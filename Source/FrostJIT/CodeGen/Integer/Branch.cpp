@@ -73,7 +73,18 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     // on the callback sentinel or when the preemption epoch moves (a tick or
     // any invalidation); both checks only read. The epoch exit rebuilds RAX
     // for the caller's cold exit out of line.
-    size_t expired = emit_preempt_poll(CPU_REG, RAX);
+    emit_preempt_compare(CPU_REG, RAX);
+    // In a short tagged loop the epoch comparison can be the back edge.
+    // Keep the full sequence if any other action must precede a repeat.
+    const size_t distance = code_buf_used_ + 2 - block_body_start_off_;
+    if (distance <= 128 && data_tbi() && selfloop_stop_hoisted_ && !vec_allocator_active_ &&
+        !recording_ && !record_oracle_) {
+        const size_t repeat = emit_jcc_rel8_placeholder(4);  // je body
+        patch_jcc_rel8(repeat, static_cast<int8_t>(-static_cast<int>(distance)));
+        if (spent != SIZE_MAX) patch_jcc_rel32(spent, static_cast<int32_t>(code_buf_used_ - (spent + 6)));
+        return true;  // expired: caller reloads the PC and commits this iteration
+    }
+    const size_t expired = emit_jcc_rel32_placeholder(5);  // jne exit
     size_t stop = 0;
     if (!selfloop_stop_hoisted_) {
         // No entry check was emitted for this block (its prologue ran before the MT decision): compare here.
@@ -120,6 +131,13 @@ void FrostJIT::emit_selfloop_stop_entry_check(uint64_t start_pc) {
     emit_byte(0x8B); emit_byte(0x00);                                  // mov eax,[rax]
     emit_byte(0x05); emit_u32(0x40000000u);                            // add eax,0x40000000
     emit_byte(0x89); emit_byte(0x83); emit_u32(offsetof(CPU, jit_epoch_seen));  // mov [rbx+seen],eax
+    // The tag mask and guard make the loop body longer. Align its two hot
+    // jump targets (entry and back edge) together. The common entry jumps
+    // over the gap; the rare sentinel path can safely fall through it.
+    if (data_tbi() && !recording_ && !record_oracle_) {
+        const size_t gap = (-code_buf_used_) & 15;
+        for (size_t i = 0; i < gap; ++i) emit_nop();
+    }
     patch_jcc_rel32(differs, static_cast<int32_t>(code_buf_used_ - (differs + 6)));
 }
 // The conditional jump of a single-thread self-loop back-edge normally lands on the patchable slot, which then
@@ -485,7 +503,15 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             const bool fp_zf_cond = fp_raw && (bp.cond & 0xE) == 0;
             size_t parity_patch = 0;
             if (fp_zf_cond) parity_patch = emit_jcc_rel32_placeholder(0xA);  // JP
-            size_t jcc_patch = emit_jcc_rel32_placeholder(cc);
+            // Fall through into the epoch poll on a repeat. The inverse
+            // condition skips the entire edge and its cold return, keeping
+            // the original flags for the normal exit. No loop-carried NZCV
+            // or floating-point parity handling on this path.
+            const bool invert = bp.target == current_start_pc_ && mt_active() && data_tbi() &&
+                !dbg().no_chain && !dbg().no_selfloop && !flags_loop_carried_ && !fp_raw &&
+                !vec_allocator_active_ && selfloop_stop_hoisted_ &&
+                !recording_ && !record_oracle_;
+            size_t jcc_patch = emit_jcc_rel32_placeholder(invert ? (cc ^ 1) : cc);
             if (fp_zf_cond && (bp.cond & 0xF) == 0)
                 patch_jcc_rel32(parity_patch, 6);  // EQ, unordered: past the 6-byte jcc, into the fall-through path
             // ── Fall-through (not-taken) path: materialize flags, set RAX = fall-through PC ──
@@ -500,19 +526,24 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // (exit_flags_dead): the store is then dead.
             const bool clean = host_flags_match_pstate();  // loaded above, unchanged
             const bool fall_dead = clean || exit_flags_dead(inst.arm_pc + 4);
-            if (need_cmc_for_hi_ls && !fall_dead) emit_byte(0xF5);
-            // JCC has consumed the host flags. Only architectural NZCV must
-            // survive the exit; restoring RFLAGS here is dead work.
-            if (fp_raw) materialize_fp_raw_flags_to_pstate(fall_dead);
-            else        materialize_flags_to_pstate(false, fall_dead);
-            if (defer_pc_store()) late_fall_pc_ = inst.arm_pc + 4;
-            else emit_mov_imm_to_rax(inst.arm_pc + 4);
-            size_t jmp_to_epilogue = emit_jmp_rel32_placeholder();
-            branch_target_patches_.push_back({jmp_to_epilogue, 0});
+            auto emit_fall = [&]() {
+                if (need_cmc_for_hi_ls && !fall_dead) emit_byte(0xF5);
+                // JCC has consumed the host flags. Only architectural NZCV must
+                // survive the exit; restoring RFLAGS here is dead work.
+                if (fp_raw) materialize_fp_raw_flags_to_pstate(fall_dead);
+                else        materialize_flags_to_pstate(false, fall_dead);
+                if (defer_pc_store()) late_fall_pc_ = inst.arm_pc + 4;
+                else emit_mov_imm_to_rax(inst.arm_pc + 4);
+            };
+            if (!invert) {
+                emit_fall();
+                size_t jmp_to_epilogue = emit_jmp_rel32_placeholder();
+                branch_target_patches_.push_back({jmp_to_epilogue, 0});
+            }
             // ── Taken path ──
             const size_t taken_label = code_buf_used_;
             int32_t taken_rel = static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6));
-            patch_jcc_rel32(jcc_patch, taken_rel);
+            if (!invert) patch_jcc_rel32(jcc_patch, taken_rel);
             if (fp_zf_cond && (bp.cond & 0xF) == 1)
                 patch_jcc_rel32(parity_patch, static_cast<int32_t>(code_buf_used_ - (parity_patch + 6)));  // NE, unordered
             static bool no_selfloop_ = dbg().no_selfloop;
@@ -559,9 +590,13 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             note_selfloop_jcc(jcc_patch, taken_label);
             if (has_selfloop_slot_) emit_mov_imm_to_rax(bp.target);  // else emit_taken_path_epilogue
             rax_holds_next_pc_ = true;
-            flags_in_host_ = false;
-            fp_raw_flags_op_ = kNoFpRawFlags;
             //
+            // Both the inverted path and normal path have consumed the
+            // branch flags, but the inverted exit still needs their polarity.
+            if (!invert) {
+                flags_in_host_ = false;
+                fp_raw_flags_op_ = kNoFpRawFlags;
+            }
             // OLD: unchainable_end_ = true (both paths return to dispatcher)
             // NEW: The fall-through (not-taken) path chains to the block at
             //      pc+4 via the shared epilogue's chain slot. The taken path
@@ -602,6 +637,12 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
                 emit_ret();
                 emit_selfloop_reconcile_stub();
+            }
+            if (invert) {
+                patch_jcc_rel32(jcc_patch, static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6)));
+                emit_fall();
+                flags_in_host_ = false;
+                fp_raw_flags_op_ = kNoFpRawFlags;
             }
             return 1;
         }

@@ -85,6 +85,29 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     if (!load) pinned_host_regs_ |= (1u << value);
     // A tagged address (guest data TBI) is untagged in a copy: the access
     // and its checks use `effective`, the guest register keeps its tag.
+    // For a zero displacement the destination can also supply the count.
+    // For a displaced stack access, LEA must run first: borrow the gate's
+    // existing scratch for the count, never the tagged guest register.
+    const bool bzhi = data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_ && !record_oracle_;
+    const bool stack_bzhi = bzhi && mp.offset && decoded.rn == 31 && !covered;
+    const auto clear_tag = [&](int dst, int src, int count) {
+        // BZHI reads both operands before writing. VEX.W1.0F38 F5 /r,
+        // inverted R, B and vvvv. Keep the index independent of src.
+        if (dst == src) {
+            // Only the low byte of the index is consumed. REX selects
+            // SPL..DIL instead of the legacy high bytes, or R8B..R15B.
+            if (count >= 4) emit_byte(count < 8 ? 0x40 : 0x41);
+            emit_byte(0xb0 | (count & 7));
+            emit_byte(56);
+        } else {
+            emit_mov_imm32_zext(count, 56);
+        }
+        emit_byte(0xc4);
+        emit_byte(0x42 | (dst < 8 ? 0x80 : 0) | (src < 8 ? 0x20 : 0));
+        emit_byte(0x80 | ((count ^ 15) << 3));
+        emit_byte(0xf5);
+        emit_byte(0xc0 | ((dst & 7) << 3) | (src & 7));
+    };
     int effective = address;
     // With no gate or page checks, only the access needs the sum. A tagged
     // pointer still needs the addition before removing the top byte.
@@ -94,18 +117,22 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         // WIN_REG holds the window base here: the bound compare below reads its header page too.
-        if (mp.offset) {
+        if (!mp.offset && bzhi) {
+            clear_tag(effective, address, effective);
+        } else if (mp.offset) {
             emit_byte(rex(true, effective >= 8, false, address >= 8));
             emit_byte(0x8D);
             emit_modrm_disp(effective, address, static_cast<int32_t>(mp.offset));
+            if (!stack_bzhi) emit_untag_data_address(effective, true);
         } else {
             emit_mov_reg(effective, address);
+            emit_untag_data_address(effective, true);
         }
-        emit_untag_data_address(effective, true);
     }
     // A covered access needs no scratch register for the compare.
     const int temp = covered ? -1 : alloc_reg();
     if (!covered) pinned_host_regs_ |= (1u << temp);
+    if (stack_bzhi) clear_tag(effective, effective, temp);
     // The page-check scratch doubles as the integer load result. A covered
     // store or a load directly into a pin or XMM needs neither use.
     const int pin = load && fp_xmm < 0 && defer_guards_ ? pin_for_dest(inst.dest) : -1;
@@ -497,28 +524,50 @@ void FrostJIT::emit_cold_stubs() {
 void FrostJIT::flush_deferred_guards() {
     for (DeferredGuard& g : deferred_guards_) {
         // A covered access has no gate jump and no page checks to reach: only its fault exit follows.
-        if (!g.covered) patch_jcc_rel32(g.sw_jump, static_cast<int32_t>(code_buf_used_ - (g.sw_jump + 6)));
+        size_t tail = code_buf_used_;
+        size_t checked = SIZE_MAX;
+        uint32_t target = 0;
         if (g.covered) {
             // nothing: the tail starts at the fault exit
         } else if (g.gated && g.width <= 8 && use_cold_stubs() && cold_stub_register(g.effective)) {
             const int width = g.width == 1 ? 0 : g.width == 2 ? 1 : g.width == 4 ? 2 : 3;
-            const uint32_t target = guard_stub_[g.effective][width][(g.required & Memory::GUEST_PROT_WRITE) ? 1 : 0];
+            target = guard_stub_[g.effective][width][(g.required & Memory::GUEST_PROT_WRITE) ? 1 : 0];
             emit_byte(0xE8);  // call rel32
-            emit_u32(static_cast<uint32_t>(target - (code_buf_used_ + 4)));
-            const size_t passed = emit_jcc_rel32_placeholder(4);  // JE
-            patch_jcc_rel32(passed, static_cast<int32_t>(g.access - (passed + 6)));
+            emit_u32(0);
+            checked = emit_jcc_rel32_placeholder(4);  // JE
         } else {
             patch_guard_jumps(emit_guard_page_checks(g.effective, g.temp, g.page, g.width,
                                                      g.required, g.mask, g.gated), g.access);
         }
-        const size_t stub = code_buf_used_;
-        for (size_t p : g.cold)
-            patch_jcc_rel32(p, static_cast<int32_t>(stub - (p + 6)));
+        size_t stub = code_buf_used_;
         const size_t at = g.state.op_index;
         swap_guard_state(g.state);
         emit_carry_writes(at);
         emit_memory_fault_exit(g.inst, true);
         swap_guard_state(g.state);
+        // Keep the hot self-loop and its normal exits together. Pack recovery
+        // backwards in the same leased chunk, so it retires with its block.
+        // Only the shared guard call, its conditional return and the terminal
+        // jump to fault_exit_stub_ are relative. Never move inline page checks.
+        if (has_selfloop_slot_ && data_tbi() && (g.covered || checked != SIZE_MAX) && g.has_site &&
+            use_cold_stubs() && core_->recycles_code_ && !record_oracle_ && !code_buf_overflow_) {
+            const size_t bytes = code_buf_used_ - tail;
+            const size_t dest = code_lease_end_ - bytes;
+            std::memmove(code_buf_ + dest, code_buf_ + tail, bytes);
+            patch_jmp_rel32(code_lease_end_ - 5, static_cast<int32_t>(fault_exit_stub_ - code_lease_end_));
+            code_buf_used_ = tail;
+            stub += dest - tail;
+            if (checked != SIZE_MAX) checked += dest - tail;
+            tail = dest;
+            code_lease_end_ = dest;
+        }
+        if (!g.covered) patch_jcc_rel32(g.sw_jump, static_cast<int32_t>(tail - (g.sw_jump + 6)));
+        if (checked != SIZE_MAX) {
+            patch_call_rel32(tail, code_buf_ + target);
+            patch_jcc_rel32(checked, static_cast<int32_t>(g.access - (checked + 6)));
+        }
+        for (size_t p : g.cold)
+            patch_jcc_rel32(p, static_cast<int32_t>(stub - (p + 6)));
         if (g.has_site) {
             const uint64_t entry = fault_sites_[g.site_index].load(std::memory_order_relaxed);
             fault_sites_[g.site_index].store((entry & ~uint64_t(0xFFFFFFFF)) | stub,

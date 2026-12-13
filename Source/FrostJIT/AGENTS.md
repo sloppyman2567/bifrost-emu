@@ -482,6 +482,8 @@ A new history section can make an older "not measured" or "next section" line wr
   persistent cache key hashes the feature bits and the switch values. A zero-extending `UBFM` field above bit 0 (`ubfx`) whose source
   is still needed is `rorx d, s, lsb` then a mask when BMI2 is there (`BIFROST_NO_RORX=1` turns it off); the VEX prefix carries R and B
   inverted. `jit_bfm_extract` covers it exhaustively and `test_host_cpu_models.sh` runs it on an emulated Haswell.
+  Variable scalar SHL/SHR/SAR use SHLX/SHRX/SARX on BMI2 hosts (`BIFROST_NO_BMI2_SHIFT=1` forces CL).
+  High-half multiplies use an allocated source, not fixed RCX. `jit_mulh_shift` checks aliases and live flags.
 - Restore the complete ST chain-skip slot through `write_unpatched_slot`;
   its unpatched form is `kSlotNop5`. MT revokes data cells, never instructions.
 - Per-block bookkeeping is the JIT's largest heap cost (~700k blocks per Android app;

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -33,6 +34,7 @@ static void handler(int signo, siginfo_t *info, void *context) {
         ++bad;
     }
     ++faults;
+    uc->uc_mcontext.regs[12] = 1;  // let a faulting scan exit after the skipped load
     uc->uc_mcontext.pc += 4;
 }
 
@@ -76,6 +78,30 @@ static uint32_t flags_of(int kind, int w64, uint64_t a, uint64_t b) {
 
 static uint64_t scratch;
 
+// The first load reads a zero just below the protected page. The second
+// faults with the updated counter in a loop pin. The handler must see the
+// committed counter and the flags that the following CMP would overwrite.
+#define SCAN_FAULT(SETTER, kind, w64, initial, operand, result) do { \
+    const int before = faults; \
+    expected_nzcv = flags_of(kind, w64, operand, 1); \
+    expected_x19 = (result); \
+    __asm__ volatile( \
+        "adr x9, 1f\n\tstr x9, [%[epc]]\n\t" \
+        "mov x19, %[start]\n\tsub x10, %[addr], #4\n\t" \
+        "2: " SETTER "\n\tmov x11, x10\n\tb.eq 3f\n\t" \
+        "1: ldr w12, [x10], #4\n\tcmp w12, #1\n\tb.ne 2b\n\t3:" \
+        : : [epc] "r"(&expected_pc), [start] "r"((uint64_t)(initial)), [addr] "r"(page) \
+        : "x9", "x10", "x11", "x12", "x19", "cc", "memory"); \
+    if (faults != before + 1) ++bad; \
+} while (0)
+
+static void scan_fault(void) {
+    SCAN_FAULT("subs x19, x19, #1", SUB, 1, 0x8000000000000001ull, 0x8000000000000000ull, 0x7fffffffffffffffull);
+    SCAN_FAULT("adds x19, x19, #1", ADD, 1, 0x7ffffffffffffffeull, 0x7fffffffffffffffull, 0x8000000000000000ull);
+    SCAN_FAULT("subs w19, w19, #1", SUB, 0, 0xffffffff80000001ull, 0x80000000u, 0x7fffffffu);
+    SCAN_FAULT("adds w19, w19, #1", ADD, 0, 0xffffffff7ffffffeull, 0x7fffffffu, 0x80000000u);
+}
+
 static void round_of_probes(void) {
     const uint64_t big = 0x8000000000000000ull, max = 0x7fffffffffffffffull;
     PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 0x1357, 0x2468, 0x1357);
@@ -94,20 +120,36 @@ static void round_of_probes(void) {
     PROBE("cmp x19, x20", "", "str x21, [%[addr], #16]", SUB, 1, 9, 7, 9);
     // Plain ALU work and a good access before the faulting one.
     PROBE("cmp x19, x20", "add x11, x19, #1\n\tldr x10, [%[ok]]\n\teor x11, x11, x10", "ldr x10, [%[addr]]", SUB, 1, 3, 3, 3);
+    // The setter writes its own source. Fault recovery must undo the update
+    // modulo the guest width, including wraparound, then recreate all flags.
+    PROBE("subs x19, x19, #1", "", "ldr w10, [%[addr]]", SUB, 1, 0, 1, ~0ull);
+    PROBE("subs x19, x19, #1", "", "ldr w19, [%[addr]]", SUB, 1, big, 1, max);
+    PROBE("adds x19, x19, #1", "", "str x10, [%[addr]]", ADD, 1, max, 1, big);
+    PROBE("adds w19, w19, #1", "", "ldr x10, [%[addr]]", ADD, 0, ~0ull, 1, 0);
+    PROBE("subs w19, w19, #1", "", "ldr w10, [%[addr]]", SUB, 0, 0, 1, 0xffffffffu);
+    PROBE("subs x19, x19, #1", "mov x11, x19\n\tb.eq 1f", "ldr w10, [%[addr]]", SUB, 1, 8, 1, 7);
+    PROBE("adds x19, x19, #1", "ldr x10, [%[ok]]", "ldr x11, [%[addr]]", ADD, 1, ~0ull, 1, 0);
+    PROBE("subs x19, x19, #3", "mov x19, #29", "ldr x10, [%[addr]]", SUB, 1, 3, 3, 29);
     // Control: x19 is rewritten before the access, so the flags must be stored first.
     PROBE("cmp x19, x20", "mov x19, #77", "ldr x10, [%[addr]]", SUB, 1, 4, 8, 77);
 }
 
 int main(void) {
-    page = mmap(NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    page = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (page == MAP_FAILED) return 2;
+    page += 4096;
+    if (mprotect(page, 4096, PROT_NONE)) return 2;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = handler;
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL);
     // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
-    for (int i = 0; i < 3000 && !bad; ++i) round_of_probes();
+    for (int i = 0; i < 3000 && !bad; ++i) { round_of_probes(); scan_fault(); }
+    // Exercise the separate tagged-address guard layout as well as plain
+    // loads. Enabling TBI retires prior translations of these four loops.
+    if (prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0L, 0L, 0L)) return 3;
+    for (int i = 0; i < 100 && !bad; ++i) scan_fault();
     printf("jit_nzcv_fault: %d faults\n", (int)faults);
     if (bad) { printf("jit_nzcv_fault: %d FAIL\n", bad); return 1; }
     printf("jit_nzcv_fault: ALL PASS\n");

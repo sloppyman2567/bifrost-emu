@@ -1016,18 +1016,24 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // x86 mul: RDX:RAX = RAX * r/m64 (unsigned)
             // x86 imul: RDX:RAX = RAX * r/m64 (signed, one-operand form)
             // Result high 64 bits in RDX.
-            clobber_flags();
-            // use bitmask helpers instead of open-coded loop.
-            flush_invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
-            load_vreg_to_reg(RAX, inst.src1);
-            load_vreg_to_reg(RCX, inst.src2);
-            if (inst.op == IROp::UMULH) {
-                // mul rcx (unsigned): RDX:RAX = RAX * RCX
-                emit_byte(0x48); emit_byte(0xF7); emit_byte(0xE1);
-            } else {
-                // imul rcx (signed, one-operand): RDX:RAX = RAX * RCX
-                emit_byte(0x48); emit_byte(0xF7); emit_byte(0xE9);
+            clobber_flags(false, true);
+            // Either operand can supply RAX. Keep the other in its current
+            // register, including RDX: MUL reads it before writing the high half.
+            int lhs, rhs;
+            ensure_two_vregs(inst.src1, inst.src2, &lhs, &rhs);
+            if (rhs == RAX) std::swap(lhs, rhs);
+            // Spills leave the physical inputs intact. A last-use scratch
+            // needs no spill, but a forwarded value may have later readers.
+            for (int reg : {RAX, RDX}) {
+                const int v = reg_vreg_[reg];
+                if (v > 32 && !(pinned_host_regs_ & (1u << reg)) && vreg_last_use_this_op(v))
+                    kill_vreg(v);
             }
+            flush_invalidate_host_regs((1u << RAX) | (1u << RDX));
+            if (lhs != RAX) emit_mov_reg(RAX, lhs);
+            emit_byte(rex(true, false, false, rhs >= 8));
+            emit_byte(0xF7);
+            emit_byte(modrm(3, inst.op == IROp::UMULH ? 4 : 5, rhs & 7));
             // Result is in RDX (high 64 bits)
             int d = alloc_reg_for(inst.dest, RDX);
             if (d != RDX) emit_mov_reg(d, RDX);

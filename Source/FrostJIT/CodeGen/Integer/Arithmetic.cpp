@@ -431,6 +431,22 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     return 0;
                 }
             }
+            // BMI2 takes the count directly from a register and masks it to
+            // five or six bits according to width. ROR still needs CL.
+            if (inst.op != IROp::ROR && has_bmi2() && !dbg().no_bmi2_shift) {
+                int value, count;
+                ensure_two_vregs(inst.src1, inst.src2, &value, &count);
+                const int d = result_reg(inst.src1, value, value == count ? -1 : count);
+                const int pp = inst.op == IROp::SHL ? 1 : inst.op == IROp::SAR ? 2 : 3;
+                // VEX.0F38 F7 /r, inverted R/B and vvvv (the count).
+                emit_byte(0xC4);
+                emit_byte(0x42 | (d < 8 ? 0x80 : 0) | (value < 8 ? 0x20 : 0));
+                emit_byte((inst.gpr_shift_params().width == 32 ? 0 : 0x80) | ((count ^ 15) << 3) | pp);
+                emit_byte(0xF7);
+                emit_byte(modrm(3, d, value));
+                set_vreg_reg(inst.dest, d);
+                return 0;
+            }
             // x86 variable shifts use CL for the count. We force src2 into
             // RCX (clobbering its previous occupant), but leave src1 in
             // whatever reg it's cached in. dest is computed in src1's reg

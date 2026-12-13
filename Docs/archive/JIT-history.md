@@ -2,6 +2,65 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## High multiply and variable shifts (2026-12-13)
+
+In a sampled IL2CPP bit-count loop's tail, SHLX avoids spilling and reloading a byte to
+free CL. That function ran 7.66% faster (18/18 pairs) in a headless replay. The change
+also keeps one operand of UMULH/SMULH in its assigned register instead of forcing RCX.
+This preserves live flags and spills only live values displaced by RAX and RDX.
+
+On a Ryzen 7 5800X3D, replaying the original lookup with synthetic tables at 40/70/85%
+occupancy in threaded, tagged-address mode cut median paired time 3.58/4.94/5.06%
+(48 of 54 pairs faster). Batch p99 changed by −2.52/−2.56/−5.41%. These are 2,000-lookup
+batch averages, not individual calls or game frames. Actual table occupancy is unknown.
+
+## Keeping the field temporary in a register (2026-12-13)
+
+A sampled IL2CPP copy wrote its temporary to guest CPU state 17 times on the hot path. One pin
+reduces that to one store on exit. The promoted block fell from 2,671 to 2,238 emitted bytes.
+On a Ryzen 7 5800X3D, the unchanged 39-instruction block replay with TBI and threaded execution
+ran faster in 20/20 paired trials: median time −7.66% on CPU 5 and −8.93% on CPU 3, process
+instructions −5.01%. The separate module-scan control changed +0.06% (16 pairs). No loading
+or gameplay gain measured. Dropping R12 at fault exit failed the four new register checks.
+Allowing Carry register entry and the pin simultaneously corrupted a live base register.
+
+## Tagged stack offsets without a mask load (2026-12-13)
+
+The displaced stack accesses in the header walk's prologue and epilogue fetched a mask for
+each access. Reuse the gate scratch for the low-byte count after LEA. The pointer, gate,
+software checks, recovery and non-BMI2 path are unchanged. The byte write avoids the size
+of a full immediate but can introduce partial-register dependencies on other hosts.
+
+Against the preceding tagged-loop change, on a Ryzen 7 5800X3D the 20,000-scan replay
+took 2.42% less time (median paired, 24/32 faster, four guest addresses) and 2.00% fewer
+process cycles despite 3.17% more instructions. Nonzero heap tags saved 1.60% (13/16).
+A synthetic STP/LDP loop with TBI enabled saved 20.44% with an ordinary SP and 20.30%
+with a nonzero top byte (8/8 each). Plain mode changed by −0.23%. No frame-time claim.
+
+Moving tag removal to the slow path saved more on the scan but cost 203% on the tagged-SP
+loop. A full-width count slowed a length-10 filter by 2.63%; the byte count instead measured
+−1.66% and −0.97% on lengths 10 and 11 (24 pairs each). QEMU, default and header-mask runs
+matched across all 256 SP tags and 8,192 second-page LDP faults. Intentionally truncating
+that LDP to 28 bits selected a mapped alias and the probe correctly failed with zero faults.
+
+## Tagged scalar accesses and short loop exits (2026-12-13)
+
+A headless replay called an unchanged ARM64 ELF program-header callback with 307 synthetic modules,
+2,991 headers and a hit in the last module. It exercises a stripped-down scan, not an exception, a whole
+unwind or a frame. Forty pinned, counterbalanced triples across four guest addresses on a Ryzen 7 5800X3D
+timed 20,000 scans each. Median times were 182.92 ms before, 177.71 ms with tagged-loop alignment, moved
+fault tails and in-place NZCV reconstruction, and 166.08 ms with zero-offset BZHI, inverted integer-loop exit
+and short epoch back edge too. Median paired savings were 8.36% over the original (39/40) and 5.45% over
+layout alone (40/40). Whole-process retired branches fell 6.4%; branch misses did not improve. Setting
+nonzero top bytes on the header pointers retained an 8.41% gain over the original in a separate 16 triples.
+
+An epoch jump on its own slowed several array checks. With the combined changes the tagged early-exit
+array checks at lengths 10–13 were 3–12% faster than layout alone. A plain length-11 result of +3.62%
+split 4/8 each way and did not repeat (−0.13%, 16 pairs); the other plain medians stayed within 0.5%.
+Results depend on layout, host, tag mode and workload; no gameplay or other-host speedup is implied.
+Checked against QEMU for all data tags, scalar widths, loop exits and fault NZCV, with the mask fallback
+also forced. Differential, threaded, recycling and persistent-cache checks passed.
+
 ## Carry through a direct call and a proven return (2026-12-12)
 
 In the baseline CoreMark profile the blocks at 0x402b6c and 0x402bdc after the calls to
