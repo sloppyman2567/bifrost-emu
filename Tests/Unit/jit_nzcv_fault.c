@@ -102,6 +102,34 @@ static void scan_fault(void) {
     SCAN_FAULT("adds w19, w19, #1", ADD, 0, 0xffffffff7ffffffeull, 0x7fffffffu, 0x80000000u);
 }
 
+// Enter with Z=1. The first access succeeds; the second faults before
+// the counter changes again. The handler must see the last taken edge's
+// flags and x19=1, not the block-entry state. Keep the first word zero
+// for scan_fault(), which also reads just below the protected page.
+#define HEADER_FAULT(ACCESS, LATCHES, flags) do { \
+    const int before = faults; \
+    expected_nzcv = (flags); \
+    expected_x19 = 1; \
+    __asm__ volatile( \
+        "adr x9, 1f\n\tstr x9, [%[epc]]\n\t" \
+        "mov x19, #2\n\tsub x10, %[addr], #8\n\tcmp xzr, xzr\n\tb 1f\n\t" \
+        "1: " ACCESS "\n\tsubs x19, x19, #1\n\t" LATCHES "\n\t3:" \
+        : : [epc] "r"(&expected_pc), [addr] "r"(page), [k] "r"(key) \
+        : "x9", "x10", "x12", "x19", "cc", "memory"); \
+    if (faults != before + 1) ++bad; \
+} while (0)
+
+static void header_fault(uint64_t key) {
+    HEADER_FAULT("ldr x12, [x10], #8", "b.ne 1b", flags_of(SUB, 1, 2, 1));
+    HEADER_FAULT("str xzr, [x10], #8", "b.ne 1b", flags_of(SUB, 1, 2, 1));
+    // Three conditional continues to the same header. Stop on the
+    // second iteration, immediately after the handler skips the load.
+    const uint64_t rhs = key < 3 ? 3 : key >= 7 ? 7 : 5;
+    HEADER_FAULT("ldr x12, [x10], #8",
+                 "b.eq 3f\n\tcmp %[k], #3\n\tb.lo 1b\n\tcmp %[k], #7\n\tb.hs 1b\n\tcmp %[k], #5\n\tb.ne 1b",
+                 flags_of(SUB, 1, key, rhs));
+}
+
 static void round_of_probes(void) {
     const uint64_t big = 0x8000000000000000ull, max = 0x7fffffffffffffffull;
     PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 0x1357, 0x2468, 0x1357);
@@ -146,10 +174,12 @@ int main(void) {
     sigaction(SIGSEGV, &sa, NULL);
     // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
     for (int i = 0; i < 3000 && !bad; ++i) { round_of_probes(); scan_fault(); }
+    const uint64_t keys[] = {1, 7, 8, 4, 6};
+    for (int i = 0; i < 1000 && !bad; ++i) header_fault(keys[i % 5]);
     // Exercise the separate tagged-address guard layout as well as plain
     // loads. Enabling TBI retires prior translations of these four loops.
     if (prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0L, 0L, 0L)) return 3;
-    for (int i = 0; i < 100 && !bad; ++i) scan_fault();
+    for (int i = 0; i < 100 && !bad; ++i) { scan_fault(); header_fault(keys[i % 5]); }
     printf("jit_nzcv_fault: %d faults\n", (int)faults);
     if (bad) { printf("jit_nzcv_fault: %d FAIL\n", bad); return 1; }
     printf("jit_nzcv_fault: ALL PASS\n");

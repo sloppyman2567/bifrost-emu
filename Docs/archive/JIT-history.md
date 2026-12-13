@@ -2,6 +2,16 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Preserve NZCV when a loop faults before setting new flags (2026-12-13)
+
+An access at the head of a loop can fault before the next flag-setting instruction. The signal handler must see the
+flags from the last executed backedge. Treat faultable memory operations as uses of incoming NZCV during loop
+liveness analysis, even when the successful path would overwrite those flags before explicitly reading them.
+
+A targeted regression faults the second iteration of load, store and multi-backedge loops, checking the handler's
+guest PC, address, flags and counter. The old release fails all three new cases immediately; the fix matches QEMU
+across the expanded 84,700-fault suite. This is a correctness fix, independent of region formation.
+
 ## Cumulative Melon cold compile and code replays (2026-12-13)
 
 Clean release builds at `07223b2e` and `1a4e8e6a` were compared directly on a Ryzen 7 5800X3D.

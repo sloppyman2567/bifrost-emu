@@ -1375,6 +1375,16 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         for (const IRInst& inst : ir_block.insts) {
             bool consumer = false;
             switch (inst.op) {
+                // A synchronous fault exposes the incoming NZCV to the
+                // signal handler even when the successful path overwrites
+                // it before any explicit reader. Match emit_memory_guard.
+                case IROp::LOAD_MEM: case IROp::STORE_MEM:
+                case IROp::SIMD_LD16: case IROp::SIMD_ST16:
+                case IROp::SIMD_STRUCT_MEM: case IROp::SIMD_STRUCT_LANE:
+                case IROp::ATOMIC: case IROp::LDXR_FAST:
+                case IROp::STXR_FAST: case IROp::STLR_FAST:
+                    consumer = true;
+                    break;
                 case IROp::FP_CMP:
                     consumer = inst.fp_cmp_params().conditional;
                     break;
