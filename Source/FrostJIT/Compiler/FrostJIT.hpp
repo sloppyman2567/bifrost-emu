@@ -1503,11 +1503,11 @@ private:
     // A recording compile logs every 64-bit immediate it emits; the sites
     // that embed host addresses name what they point at (note_host_reloc),
     // and constants a 32-bit form could hold take imm64 (wide_guest_pc), so the
-    // bytes can be relocated in a later process. A second compile of the
+    // bytes can be relocated in a later process. Outside typed_shape, a second compile of the
     // block at guest PCs shifted by compile_pc_bias_ proves which fields
     // depend on the guest address. Normal compiles emit the same bytes as
     // without the cache.
-    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge };
+    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc };
     struct Imm64Field {
         uint32_t offset;   // code-buffer offset of the 8 immediate bytes
         uint64_t value;
@@ -1543,6 +1543,7 @@ private:
     bool disk_cache_tbi_ = false;  // data_tbi() in the opened cache's fingerprint
     struct { uint64_t file_key = 0, file_offset = 0; } record_origin_;
     size_t record_flagdep_mark_ = 0, record_call_end_ = 0;
+    bool record_needs_proof_ = false;  // a PC whose emitter is not eligible for typed recording
     bool record_unrecordable_ = false;
     CompileCapture* oracle_out_ = nullptr;
     bool disk_cache_ready(Emulator& emu);
@@ -1551,7 +1552,8 @@ private:
     void capture_compile(CompileCapture& c, uint64_t start_pc, size_t block_start,
                          const BlockEntry& entry, bool inlined_leaf);
     void discard_oracle_effects(size_t edge_mark, size_t flagdep_mark);
-    int build_record(const CompileCapture& a, const CompileCapture& b, std::vector<uint8_t>& out);
+    bool typed_shape(const CompileCapture& a) const;
+    int build_record(const CompileCapture& a, const CompileCapture* proof, std::vector<uint8_t>& out);
     void finish_recording(Emulator& emu, uint64_t start_pc, size_t block_start,
                           const BlockEntry& entry, bool inlined_leaf);
     bool verify_against_store(uint64_t start_pc, const std::vector<uint8_t>& fresh);

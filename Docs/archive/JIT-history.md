@@ -2,6 +2,18 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Record eligible Lean blocks from one emission (2026-12-13)
+
+On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,
+unmodified system SDL and a virtual display on the RX 7600. From app_process64 spawn to APP_WINDOW_GPU, cold recorder
+medians went from 4,163 to 3,839 ms. Each pair saved 294–455 ms. The immediate warm launches measured 2,337 vs
+2,346 ms; a cache-off control was about 2,695 ms in both builds. This reduces, but does not remove, the cost of
+recording. It does not establish a warm speedup, first input time or gameplay benefit.
+
+A separate cold run took the single-emission path for 140,498 of 249,524 records. A fresh verify process checked
+140,562 candidates against shifted recompilation with zero disagreements. In a scratch mutation test, moving a
+candidate guest PC by four bytes produced 240 disagreements in 515 candidates. Record format v5 is unchanged.
+
 ## Keep incoming flags when a scalar SIMD word can still trap (2026-12-13)
 
 The successor scan used to look past any `FP_SCALAR` other than compares and flag readers. With bit 30 set the

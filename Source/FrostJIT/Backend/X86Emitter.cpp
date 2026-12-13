@@ -834,10 +834,13 @@ extern "C" {
 // Move a 64-bit immediate into RAX. Uses the shorter mov imm32 + zext
 // form when the value fits in 32 bits, otherwise the 10-byte mov imm64.
 void FrostJIT::emit_mov_imm_to_rax(uint64_t val) {
+    // This helper materializes a guest PC, never an arbitrary scalar.
     if (val <= 0xFFFFFFFFULL && !wide_guest_pc(val)) {
+        if (recording_) record_needs_proof_ = true;
         emit_mov_imm32_zext(RAX, static_cast<uint32_t>(val));
     } else {
         emit_mov_imm64(RAX, val);
+        if (recording_) note_host_reloc(HostReloc::GuestPc);
     }
 }
 void FrostJIT::emit_window_limit(int dst, uint64_t width) {

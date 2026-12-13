@@ -107,6 +107,7 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
 // costs a 10-byte movabs, so the sentinel's low 32 bits are compared: an equal sentinel always matches, and a
 // different one that shares them only leaves early, where the dispatcher compares the whole pc.
 size_t FrostJIT::emit_selfloop_stop_compare(uint64_t target_pc, uint8_t condition) {
+    record_needs_proof_ = true;  // embeds only the low 32 bits of the PC
     if (target_pc <= INT32_MAX && !wide_guest_pc(target_pc)) {
         // cmp qword [rbx+jit_stop_pc],imm32
         emit_byte(0x48); emit_byte(0x81); emit_byte(0xBB);

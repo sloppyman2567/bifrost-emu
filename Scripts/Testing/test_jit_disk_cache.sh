@@ -16,6 +16,7 @@ if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
 relocated="$repo/Tests/Unit/jit_disk_cache_relocated.elf"
 for f in "$fixture" "$relocated"; do
     if [[ ! -f "$f" ]]; then echo "Missing $(basename "$f"); build with make setup-tests" >&2; exit 1; fi
+    if [[ "${f%.elf}.c" -nt "$f" ]]; then echo "Stale $(basename "$f"); rebuild with make setup-tests" >&2; exit 1; fi
 done
 work=$(mktemp -d /tmp/bifrost-disk-cache-test.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -138,6 +139,8 @@ counter=stats('counters')
 assert counter['hits']==counter['verify_mismatches']==0 and counter['recorded']>1000,counter
 print("guest instruction counters: plain and verbose records stay separate")
 record,reuse,verify=stats('record'),stats('reuse'),stats('verify')
+assert record['typed']>0 and verify['typed']>0 and verify['typed_mismatches']==0,(record,verify)
+print(f"one emission: {record['typed']} records; {verify['typed']} checked against independent shifted compiles")
 assert record['recorded']>1000 and record['hits']==0,record
 assert reuse['hits']>0.9*(reuse['hits']+reuse['misses']),reuse
 assert verify['verify_mismatches']==0 and verify['hits']>1000,verify
@@ -173,6 +176,7 @@ assert int(sys.argv[3])<4 and int(sys.argv[4])<=int(sys.argv[5])<<20,sys.argv[3:
 print(f"new build: older fingerprints pruned to {sys.argv[3]} directories, {pruned['recorded']} recorded, none dropped")
 moved=lambda name: stats(name,'jit_disk_cache_relocated: ALL PASS')
 low,high,again=moved('relocated_low'),moved('relocated_high'),moved('relocated_reuse')
+assert low['typed']>0 and high['typed']>0 and low['typed_mismatches']==high['typed_mismatches']==0,(low,high)
 assert low['recorded']>100 and high['verify_mismatches']==0 and high['hits']>100,(low,high)
 assert 'differs from a fresh compile' not in (work/'relocated_high.log').read_text()
 assert again['hits']>100 and again['misses']<=10,again

@@ -61,6 +61,7 @@ public:
     void flush();
     static void flush_all();  // exit paths
     std::atomic<uint64_t> hits{0}, misses{0}, rejected{0}, recorded{0}, unrecordable{0};
+    std::atomic<uint64_t> typed{0}, typed_mismatches{0};
     std::atomic<uint64_t> verify_mismatches{0}, verify_other_shape{0};
     std::atomic<uint64_t> recorded_bytes{0}, dropped_over_budget{0};
     // Why blocks were not recorded (CacheRecording.cpp's RecordFailure).

@@ -199,6 +199,7 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
         return;
     }
     emit_mov_imm64(RAX, inst.arm_pc);
+    if (recording_) note_host_reloc(HostReloc::GuestPc);
     emit_store(CPU_REG, PC_OFF, RAX);
     emit_load_emu(RDI);
     emit_mov_reg(RSI, CPU_REG);
@@ -485,6 +486,7 @@ void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
 // exit that CALL_INTERP uses for a changed pc: it returns to the dispatcher, which runs the caller. When the helper
 // declines, execution falls into the block's own code, which runs the guest routine as usual.
 void FrostJIT::emit_native_libc_entry(uint64_t start_pc, uint32_t kind) {
+    record_needs_proof_ = true;  // the shifted PC is not the registered entry
     // The inline pc store below is explicit, so this call does not also need the chain entry's.
     const bool calls_out_before = block_calls_out_;
     emit_load_arm(RAX, 2);                                  // x2: the size

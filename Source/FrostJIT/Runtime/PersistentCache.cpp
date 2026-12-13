@@ -693,11 +693,12 @@ void PersistentCache::dump_stats() const {
             double(mapped) / (1024.0 * 1024.0), double(resident) / (1024.0 * 1024.0));
     fprintf(stderr, "[JIT] disk cache: hits=%llu misses=%llu rejected=%llu recorded=%llu (%.1f MiB) "
                     "unrecordable=%llu verify_mismatches=%llu verify_other_shape=%llu over_budget=%llu "
-                    "indexed=%zu+%zu dir=%s\n",
+                    "typed=%llu typed_mismatches=%llu indexed=%zu+%zu dir=%s\n",
             (unsigned long long)hits.load(), (unsigned long long)misses.load(),
             (unsigned long long)rejected.load(), (unsigned long long)recorded.load(),
             double(recorded_bytes.load()) / (1024.0 * 1024.0), (unsigned long long)unrecordable.load(),
             (unsigned long long)verify_mismatches.load(), (unsigned long long)verify_other_shape.load(),
-            (unsigned long long)dropped_over_budget.load(), main_count_, segment_index_.size(), dir_.c_str());
+            (unsigned long long)dropped_over_budget.load(), (unsigned long long)typed.load(),
+            (unsigned long long)typed_mismatches.load(), main_count_, segment_index_.size(), dir_.c_str());
 }
 } // namespace arm64emu

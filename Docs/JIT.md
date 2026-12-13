@@ -373,8 +373,10 @@ chunks, waits, rebuilds and forgotten jump-target records. Tests: `jit_cache`, `
 
 ### Persistent translation cache
 
-Experimental and off by default (`--jit-disk-cache`). It saves Lean translations of code that comes from files. Each block is compiled twice, at two addresses, and is only saved if every
-difference can be explained. Blocks with mid-block exits aren't saved. Recording costs extra time on the first run. A hit still
+Experimental and off by default (`--jit-disk-cache`). It saves Lean translations of code that comes from files. For a restricted set of
+straight-line integer and memory operations ending in a branch, the recorder can identify all address fields from one
+emission. Otherwise it compiles again at a shifted guest address and accepts only explained differences.
+Blocks with mid-block exits aren't saved. Recording costs extra time on the first run. A hit still
 checks the guest instructions and dependencies before installing the translation. The cache is private to your user: a CRC32C
 detects damaged records, not malicious changes. Older formats are ignored.
 
@@ -388,9 +390,11 @@ The promoted code is never saved. A later process starts again with Lean. Record
 `BIFROST_CARRY=0` and the immediate compiler setting (`BIFROST_CARRY_AFTER=0`) leave cache hits as Lean without a budget.
 Test: `jit_carry_follow`.
 
-Both compiles still finish before publication. To reduce recording time, the recorder reads only the fault entries appended by
-the current block in each code chunk. It compares both code streams in spans between proven relocations, including constant
-immediates in the comparison.
+Recording finishes before publication and copies only the fault entries added by this block. Calls, literal loads, ADR/ADRP,
+self-loop slots and unclassified immediates still need the second compile. The comparison checks even the bytes between
+relocations. `BIFROST_JIT_DISK_CACHE=verify` runs that independent compile on single-emission candidates too, compares the
+complete canonical records and uses only the checked result. In verbose stats, `typed` counts those candidates (not disk
+hits) and `typed_mismatches` counts disagreements with the independent compile. Expect zero disagreements.
 
 Set `BIFROST_JIT_DISK_CACHE_MB=256` to budget 256 MiB per app (default 512). A merge reserves a sixteenth of the budget for new
 records, increasing to a quarter as the set grows over budget. This isn't a hard limit across concurrent writers or

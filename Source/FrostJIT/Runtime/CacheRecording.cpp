@@ -4,8 +4,9 @@
 // A recording compile (recording_) is an ordinary public Lean compile of
 // code mapped from a file. Its 64-bit immediates are logged, the sites that
 // embed host addresses name them (note_host_reloc) and every constant a
-// 32-bit form could hold takes its imm64 form (wide_guest_pc). Before publication the block is compiled a second
-// time with every guest PC shifted by a page-aligned bias (record_oracle_:
+// 32-bit form could hold takes its imm64 form (wide_guest_pc). A closed
+// set of blocks can label every relocation directly. For all others and
+// in verify mode compile again with a page-aligned PC bias (record_oracle_:
 // fetches subtract the bias, nothing is published, everything it appended
 // is removed again). Outside the logged fields both compiles must emit the
 // same bytes, and every field must be a constant, a declared host address,
@@ -21,6 +22,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/PersistentCache.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include <algorithm>
@@ -202,6 +204,7 @@ void FrostJIT::start_record_compile() {
     record_edge_mark_ = mt_edges_.size();
     record_flagdep_mark_ = flag_dep_table_.size();
     record_call_end_ = call_site_end_;
+    record_needs_proof_ = false;
     record_unrecordable_ = false;
 }
 
@@ -284,13 +287,70 @@ void FrostJIT::discard_oracle_effects(size_t edge_mark, size_t flagdep_mark) {
 }
 
 // Compares the two compiles and, if every difference is explained, builds the record.
-int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std::vector<uint8_t>& out) {
-    if (!a.ok || !b.ok) return kFailCapture;
-    if (a.code.size() != b.code.size() || a.fields.size() != b.fields.size() || a.edges.size() != b.edges.size() ||
-        a.faults.size() != b.faults.size() || a.words != b.words || a.deps.size() != b.deps.size())
-        return kFailShape;
-    const uint64_t bias = b.start_pc - a.start_pc;
-    const uint64_t code_delta = b.block_start - a.block_start;
+// Contiguous, terminal blocks only. No guest PC enters the dataflow;
+// the only PC literals are the entry, fault PCs and terminal targets.
+// In-block rel32 displacements cancel the block base. Counter slots use
+// page-offset bits only. Self-loop sentinels and native libc entries
+// explicitly require proof even if the other tests would accept them.
+// Reject even a numerically plausible PC unless its emitter named it.
+bool FrostJIT::typed_shape(const CompileCapture& a) const {
+    const auto& e = a.entry;
+    if (record_needs_proof_ || !e.ends_with_branch || e.has_call || e.has_svc || e.has_selfloop_slot || e.call_interp_count ||
+        e.reg_pass || a.words.empty() || a.words.size() != size_t(e.instr_count) ||
+        a.code.size() > code_lease_end_ - code_buf_used_ || !chain_skip_enabled() ||
+        dbg().need_store_pc() || dbg().no_chain || dbg().fault_trace) return false;
+    using I = InstClass;
+    static_assert(CPU::JIT_STAT_SLOTS * 4 <= Memory::PAGE_SIZE);
+    const uint64_t end = a.start_pc + a.words.size() * 4;
+    uint64_t branch = 0;
+    for (size_t i = 0; i < a.words.size(); ++i) {
+        DecodedInst d;
+        if (!decode(d, a.words[i]) || d.pc_relative || d.is_vec) return false;
+        if (i + 1 == a.words.size()) {
+            switch (d.cls) {
+                case I::B: case I::Bcond: case I::CBZ: case I::CBNZ: case I::TBZ: case I::TBNZ:
+                    branch = end - 4 + uint64_t(d.imm);
+                    if (branch == a.start_pc || branch < 65536 || branch >= guest_memory_->window_size() ||
+                        branch + record_bias_ < 65536 || branch + record_bias_ >= guest_memory_->window_size())
+                        return false;
+                    break;
+                case I::RET: case I::BR: break;
+                default: return false;
+            }
+            break;
+        }
+        switch (d.cls) {
+            case I::ADD_IMM: case I::SUB_IMM: case I::ADDS_IMM: case I::SUBS_IMM:
+            case I::ADD_REG: case I::SUB_REG: case I::ADDS_REG: case I::SUBS_REG:
+            case I::AND_IMM: case I::ORR_IMM: case I::EOR_IMM: case I::ANDS_IMM:
+            case I::AND_REG: case I::ORR_REG: case I::EOR_REG: case I::ANDS_REG:
+            case I::MOVZ: case I::MOVK: case I::MOVN: case I::UBFM: case I::SBFM: case I::BFM:
+            case I::LDR_IMM: case I::STR_IMM: case I::LDR_UNS: case I::STR_UNS:
+            case I::LDR_REG: case I::STR_REG: case I::LDP: case I::STP:
+            case I::LDRSW: case I::LDRSB: case I::LDRSH: case I::CSEL: case I::CSINC:
+            case I::CSINV: case I::CSNEG: case I::CCMP: case I::CCMN: break;
+            default: return false;
+        }
+    }
+    auto target = [&](uint64_t pc) { return pc == end || (branch && pc == branch); };
+    if ((e.chain_target_pc && !target(e.chain_target_pc)) ||
+        (e.taken_chain_target_pc && !target(e.taken_chain_target_pc))) return false;
+    for (const auto& edge : a.edges) if (!target(edge.target_pc)) return false;
+    for (const auto& dep : a.deps) if (!target(dep.first)) return false;
+    for (const auto& f : a.fields) {
+        if (f.kind == HostReloc::None) return false;
+        if (f.kind == HostReloc::GuestPc && !target(f.value) &&
+            (f.value < a.start_pc || f.value >= end || (f.value & 3))) return false;
+    }
+    return true;
+}
+
+int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof, std::vector<uint8_t>& out) {
+    if (!a.ok || (proof && !proof->ok)) return kFailCapture;
+    if (proof && (a.code.size() != proof->code.size() || a.fields.size() != proof->fields.size() ||
+        a.edges.size() != proof->edges.size() || a.faults.size() != proof->faults.size() ||
+        a.words != proof->words || a.deps.size() != proof->deps.size())) return kFailShape;
+    const uint64_t bias = proof ? proof->start_pc - a.start_pc : 0;
     const Image& image = own_image();
     const uint64_t self = reinterpret_cast<uint64_t>(this);
     const uint64_t window = reinterpret_cast<uint64_t>(window_base_);
@@ -309,12 +369,28 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std
     relocs.reserve(a.fields.size());
     for (size_t i = 0; i < a.fields.size(); ++i) {
         const auto& fa = a.fields[i];
-        const auto& fb = b.fields[i];
-        if (fa.offset != fb.offset || fa.kind != fb.kind) return kFailField;
+        const auto* other = proof ? &proof->fields[i] : nullptr;
+        if (other && (fa.offset != other->offset || fa.kind != other->kind)) return kFailField;
+        if (!other) {
+            uint64_t encoded;
+            if (size_t(fa.offset) + sizeof encoded > a.code.size()) return kFailField;
+            memcpy(&encoded, a.code.data() + fa.offset, sizeof encoded);
+            if (encoded != fa.value) return kFailField;
+        }
         RelocRecord r{};
         r.offset = fa.offset;
         switch (fa.kind) {
-            case HostReloc::None:
+            case HostReloc::GuestPc:
+                if (!other) {
+                    r.kind = uint8_t(Reloc::GuestPc);
+                    r.value = int64_t(fa.value - a.start_pc);
+                    break;
+                }
+                [[fallthrough]];  // the oracle infers this kind independently
+            case HostReloc::None: {
+                if (!other) return kFailField;
+                const auto& fb = *other;
+                const uint64_t code_delta = proof->block_start - a.block_start;
                 if (fa.value == fb.value) {
                     // The guest window's reservation is skipped: the JIT embeds no
                     // address inside it but its base (host_address), and window limits
@@ -330,12 +406,13 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std
                     r.value = int64_t(fa.value - (code + a.block_start));
                 } else return kFailField;
                 break;
+            }
             case HostReloc::Edge:
-                if (fa.edge != fb.edge || fa.edge >= a.edges.size()) return kFailEdges;
+                if ((other && fa.edge != other->edge) || fa.edge >= a.edges.size()) return kFailEdges;
                 r.kind = uint8_t(Reloc::Edge); r.edge = fa.edge;
                 break;
             default: {
-                if (fa.value != fb.value) return kFailField;
+                if (other && fa.value != other->value) return kFailField;
                 // A declared address must lie in what it names: an image
                 // relocation to another library would move with the wrong base.
                 const uint64_t v = fa.value;
@@ -365,43 +442,49 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std
     for (const auto& r : relocs) {
         const size_t at = r.offset;
         if (at < cursor || at + 8 > a.code.size()) return kFailField;
-        if (at > cursor && memcmp(a.code.data() + cursor, b.code.data() + cursor, at - cursor)) return kFailBytes;
+        if (proof && at > cursor && memcmp(a.code.data() + cursor, proof->code.data() + cursor, at - cursor)) return kFailBytes;
         cursor = at + 8;
     }
-    if (cursor < a.code.size() && memcmp(a.code.data() + cursor, b.code.data() + cursor, a.code.size() - cursor))
+    if (proof && cursor < a.code.size() && memcmp(a.code.data() + cursor, proof->code.data() + cursor, a.code.size() - cursor))
         return kFailBytes;
     std::vector<EdgeRecord> edges;
     edges.reserve(a.edges.size());
     for (size_t i = 0; i < a.edges.size(); ++i) {
         const auto& ea = a.edges[i];
-        const auto& eb = b.edges[i];
-        if (ea.slot_off != eb.slot_off || ea.cold_off != eb.cold_off || ea.cold_entry != eb.cold_entry ||
-            eb.target_pc - ea.target_pc != bias) return kFailEdges;
+        if (proof) {
+            const auto& eb = proof->edges[i];
+            if (ea.slot_off != eb.slot_off || ea.cold_off != eb.cold_off || ea.cold_entry != eb.cold_entry ||
+                eb.target_pc - ea.target_pc != bias) return kFailEdges;
+        }
         edges.push_back({ea.slot_off, ea.cold_off, int64_t(ea.target_pc - a.start_pc), uint8_t(ea.cold_entry), {}});
     }
-    for (size_t i = 0; i < a.faults.size(); ++i)
-        if (a.faults[i].first != b.faults[i].first || a.faults[i].second != b.faults[i].second) return kFailFaults;
-    for (size_t i = 0; i < a.deps.size(); ++i)
-        if (b.deps[i].first - a.deps[i].first != bias || a.deps[i].second != b.deps[i].second) return kFailDeps;
     const BlockEntry& ea = a.entry;
-    const BlockEntry& eb = b.entry;
-    const uint64_t ba = code + a.block_start, bb = code + b.block_start;
+    const uint64_t ba = code + a.block_start;
     auto rel = [](const void* p, uint64_t base) { return p ? uint32_t(reinterpret_cast<uint64_t>(p) - base) : UINT32_MAX; };
-    if (rel(reinterpret_cast<const void*>(ea.chain_entry), ba) != rel(reinterpret_cast<const void*>(eb.chain_entry), bb) ||
-        ea.chain_patch_off - a.block_start != eb.chain_patch_off - b.block_start ||
-        ea.has_taken_chain_slot != eb.has_taken_chain_slot || ea.has_selfloop_slot != eb.has_selfloop_slot ||
-        (ea.has_taken_chain_slot && ea.taken_chain_patch_off - a.block_start != eb.taken_chain_patch_off - b.block_start) ||
-        (ea.has_selfloop_slot && ea.selfloop_patch_off - a.block_start != eb.selfloop_patch_off - b.block_start) ||
-        ea.selfloop_jcc_back != eb.selfloop_jcc_back ||
-        ea.instr_count != eb.instr_count || ea.call_interp_count != eb.call_interp_count ||
-        ea.emitted_bytes != eb.emitted_bytes || ea.ends_with_branch != eb.ends_with_branch ||
-        ea.has_svc != eb.has_svc || ea.has_call != eb.has_call || ea.verified_once != eb.verified_once ||
-        ea.reads_pstate_before_set != eb.reads_pstate_before_set || ea.skips_dead_flag_store != eb.skips_dead_flag_store ||
-        (ea.chain_target_pc == 0) != (eb.chain_target_pc == 0) ||
-        (ea.chain_target_pc && eb.chain_target_pc - ea.chain_target_pc != bias) ||
-        (ea.taken_chain_target_pc == 0) != (eb.taken_chain_target_pc == 0) ||
-        (ea.taken_chain_target_pc && eb.taken_chain_target_pc - ea.taken_chain_target_pc != bias))
-        return kFailEntry;
+    if (proof) {
+        const auto& b = *proof;
+        for (size_t i = 0; i < a.faults.size(); ++i)
+            if (a.faults[i].first != b.faults[i].first || a.faults[i].second != b.faults[i].second) return kFailFaults;
+        for (size_t i = 0; i < a.deps.size(); ++i)
+            if (b.deps[i].first - a.deps[i].first != bias || a.deps[i].second != b.deps[i].second) return kFailDeps;
+        const BlockEntry& eb = b.entry;
+        const uint64_t bb = code + b.block_start;
+        if (rel(reinterpret_cast<const void*>(ea.chain_entry), ba) != rel(reinterpret_cast<const void*>(eb.chain_entry), bb) ||
+            ea.chain_patch_off - a.block_start != eb.chain_patch_off - b.block_start ||
+            ea.has_taken_chain_slot != eb.has_taken_chain_slot || ea.has_selfloop_slot != eb.has_selfloop_slot ||
+            (ea.has_taken_chain_slot && ea.taken_chain_patch_off - a.block_start != eb.taken_chain_patch_off - b.block_start) ||
+            (ea.has_selfloop_slot && ea.selfloop_patch_off - a.block_start != eb.selfloop_patch_off - b.block_start) ||
+            ea.selfloop_jcc_back != eb.selfloop_jcc_back ||
+            ea.instr_count != eb.instr_count || ea.call_interp_count != eb.call_interp_count ||
+            ea.emitted_bytes != eb.emitted_bytes || ea.ends_with_branch != eb.ends_with_branch ||
+            ea.has_svc != eb.has_svc || ea.has_call != eb.has_call || ea.verified_once != eb.verified_once ||
+            ea.reads_pstate_before_set != eb.reads_pstate_before_set || ea.skips_dead_flag_store != eb.skips_dead_flag_store ||
+            (ea.chain_target_pc == 0) != (eb.chain_target_pc == 0) ||
+            (ea.chain_target_pc && eb.chain_target_pc - ea.chain_target_pc != bias) ||
+            (ea.taken_chain_target_pc == 0) != (eb.taken_chain_target_pc == 0) ||
+            (ea.taken_chain_target_pc && eb.taken_chain_target_pc - ea.taken_chain_target_pc != bias))
+            return kFailEntry;
+    }
     NativeBody body{};
     body.code_bytes = uint32_t(a.code.size());
     body.reloc_count = uint32_t(relocs.size());
@@ -472,27 +555,39 @@ void FrostJIT::finish_recording(Emulator& emu, uint64_t start_pc, size_t block_s
     // The proof compile at shifted guest PCs, which must stay inside the window.
     const uint64_t bias = record_bias_;
     if (bias == 0) return fail(kFailBias);
-    CompileCapture b;
-    const auto saved_profile = block_profile_snapshot();
-    const bool saved_exhausted = code_budget_exhausted_;
-    const size_t edge_mark = mt_edges_.size(), flagdep_mark = flag_dep_table_.size(), code_mark = code_buf_used_;
-    const uint64_t saved_start = current_start_pc_;
-    oracle_out_ = &b;
-    record_oracle_ = true;
-    compile_pc_bias_ = bias;
-    start_record_compile();
-    translate_block(emu, start_pc + bias);
-    record_oracle_ = false;
-    compile_pc_bias_ = 0;
-    oracle_out_ = nullptr;
-    rewind_codegen(code_mark);
-    code_buf_overflow_ = false;
-    code_budget_exhausted_ = saved_exhausted;
-    discard_oracle_effects(edge_mark, flagdep_mark);
-    block_profile_restore(saved_profile);
-    current_start_pc_ = saved_start;
     std::vector<uint8_t> record;
-    if (const int why = build_record(a, b, record); why != kRecordOk) return fail(why);
+    const bool candidate = typed_shape(a) && build_record(a, nullptr, record) == kRecordOk;
+    if (candidate) disk_cache_->typed.fetch_add(1, std::memory_order_relaxed);
+    if (!candidate || disk_cache_->mode() == PersistentCache::Mode::Verify) {
+        CompileCapture b;
+        const auto saved_profile = block_profile_snapshot();
+        const bool saved_exhausted = code_budget_exhausted_;
+        const size_t edge_mark = mt_edges_.size(), flagdep_mark = flag_dep_table_.size(), code_mark = code_buf_used_;
+        const uint64_t saved_start = current_start_pc_;
+        oracle_out_ = &b;
+        record_oracle_ = true;
+        compile_pc_bias_ = bias;
+        start_record_compile();
+        translate_block(emu, start_pc + bias);
+        record_oracle_ = false;
+        compile_pc_bias_ = 0;
+        oracle_out_ = nullptr;
+        rewind_codegen(code_mark);
+        code_buf_overflow_ = false;
+        code_budget_exhausted_ = saved_exhausted;
+        discard_oracle_effects(edge_mark, flagdep_mark);
+        block_profile_restore(saved_profile);
+        current_start_pc_ = saved_start;
+        // The oracle infers GuestPc from the independently compiled bytes,
+        // not from the field's annotation. Never submit an unchecked
+        // candidate in verify mode, including on a new cache.
+        std::vector<uint8_t> checked;
+        const int why = build_record(a, &b, checked);
+        if (candidate && (why != kRecordOk || record != checked))
+            disk_cache_->typed_mismatches.fetch_add(1, std::memory_order_relaxed);
+        if (why != kRecordOk) return fail(why);
+        record = std::move(checked);
+    }
     // verify keeps a record that matches; it replaces one that does not.
     if (disk_cache_->mode() == PersistentCache::Mode::Verify && verify_against_store(start_pc, record)) return;
     disk_cache_->submit(std::move(record));
