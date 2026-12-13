@@ -185,8 +185,18 @@ path avoids the write. Calls and instructions the scan doesn't understand end th
 The IR optimizer tracks which virtual registers supply copies and cached guest register loads. When an instruction
 writes a virtual register above the highest source seen since a table was cleared, that table needs no scan.
 Constants, live registers and pending stores are looked up by key alone.
+The initial atomic check also notes repeated store destinations and zero extensions. Neither forwarding nor folding adds
+register stores, so a block with no repeated destination skips both dead-store scans. A destination-mask collision only
+runs the full checks, including register bank and memory barriers. A block without ZEXT skips width analysis.
 
-A value's register is free after its last use, and when registers run out, the value needed furthest in the future is evicted. `BlockCompiler.cpp` decides in advance which
+A value's register is free after its last use. Without register mirrors, the compiler checks the original operands against
+the last-use table instead of building release lists. With mirrors, a side exit can extend a value to an implicit reader,
+and release can rebind a host register, so these blocks keep ordered lists. An in-place destination is never released as a
+source. When registers run out, the value needed furthest in the future is evicted. The compiler builds ordered read
+lists on the first eviction query, once per block, using the original IR. Pin and register-mirror planning need them
+earlier and keep the eager scan. A temporary pin during code generation does not suppress a deferred scan.
+
+`BlockCompiler.cpp` decides in advance which
 instructions to fold together, and the code generator checks the same conditions again. If the two disagree, a value can end up nowhere.
 
 High-half multiply keeps one operand in its allocated register. Only RAX and RDX need evacuation.
@@ -252,6 +262,9 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   FPSR flags and floating-point traps don't apply to native arithmetic.
 - Fused operations use one FMA3 instruction.
 - `fcmp` followed by `b.cond` is one compare and one or two jumps.
+- The stack-slot scan also checks whether a block might use a vector or scalar FP register. Integer-only blocks skip both
+  register-cache planners after the usual reset. Register loads and stores check the bank; unfamiliar operations keep both
+  planning paths available.
 - Vectors stay in XMM registers within a block when every operation allows it. Blocks with only scalar float code use the same cache: a
   result zeroes the rest of its register in the XMM, and each changed register is written back once, 16 bytes, when the block leaves. A smaller
   cache that holds only the low half is kept for blocks the main one turns down.

@@ -477,9 +477,8 @@ int FrostJIT::alloc_reg(int preferred) {
     // read) are evicted first: a dead eviction costs at most a spill store
     // and never a reload, while LRU can evict a hot vreg that is needed
     // again on the very next op. Provably minimizes reloads for
-    // straight-line basic blocks; the exact future is free because
-    // vreg_uses_ comes from the same block use-scan that already produces
-    // kills_per_op_ and vreg_last_use_op_.
+    // straight-line basic blocks. next_use_after builds the use lists
+    // here if the planner did not need them.
     int best_r = -1;
     int best_score = -1;  // furthest next use wins; dead (no next use) = INT_MAX
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
@@ -873,28 +872,12 @@ void FrostJIT::flush_scratch_host_regs(uint16_t mask) {
     }
 }
 // ── vreg_last_use_this_op ──────────────────────────────────────────────
-// True if scratch vreg `v` has its LAST use at the current op (i.e. it is
-// dead once the current op has been emitted) and is NOT the dest of the
-// current op. The current op index is cur_op_index_, set in
-// translate_block's compile loop. Used by the flush-skip fast paths in
-// UBFM/SBFM/LOAD_MEM/STORE_MEM: a dead scratch vreg already cached in
-// the destination host reg needs neither a spill (no later reader) nor a
-// reload (the value is already there).
+// Equivalent to membership in the final-use list, including an in-place
+// source. Only release excludes the destination, not this query.
 bool FrostJIT::vreg_last_use_this_op(int v) const {
-    if (cur_op_index_ >= kill_ops_) return false;
-    const auto& kills = kills_per_op_[cur_op_index_];
-    for (uint16_t k : kills) {
-        if (k == v) return true;
-    }
-    return false;
+    return cur_op_index_ < kill_ops_ && v >= 32 && v <= vreg_last_use_high_ &&
+           vreg_last_use_op_[v] == static_cast<int>(cur_op_index_);
 }
-// ── next_use_after (Belady's eviction) ──────────────────────────────────
-// First IR op index (>= cur) that reads vreg `v`, or -1 if `v` is dead
-// (no remaining reader). Dead vregs are the best eviction candidates — a
-// dead eviction costs at most a spill store and never a reload. The
-// per-vreg use lists come from the same block use-scan that builds
-// kills_per_op_, so within a basic block the future is fully known and
-// evicting the furthest-next-use vreg is provably reload-optimal.
 void FrostJIT::reset_vreg_uses() {
     if (vreg_uses_.size() != 4096) {
         vreg_uses_.assign(4096, {});
@@ -903,7 +886,17 @@ void FrostJIT::reset_vreg_uses() {
     }
     vreg_uses_touched_.clear();
 }
-int FrostJIT::next_use_after(int v, size_t cur) const {
+// First read strictly after cur. The original instructions are in scope
+// only during emission. With at least one scratch read the first build
+// makes the touched list nonempty, so later queries never scan again.
+// Do not test the pin mask here: emitters temporarily pin operands too.
+int FrostJIT::next_use_after(int v, size_t cur) {
+    if (vreg_uses_touched_.empty() && vreg_last_use_high_ >= 32 &&
+        kill_ops_ && cur_insts_) {
+        visit_scratch_reads(*cur_insts_, [&](uint16_t src, size_t i) {
+            note_vreg_use(src, static_cast<uint16_t>(i));
+        });
+    }
     if (v < 0 || static_cast<size_t>(v) >= vreg_uses_.size()) return -1;
     const std::vector<uint16_t>& u = vreg_uses_[v];
     for (uint16_t idx : u) {

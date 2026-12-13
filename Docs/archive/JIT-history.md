@@ -2,6 +2,50 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Build next-use lists on first demand (2026-12-13)
+
+Of 72,831 compile attempts for 72,727 tagged IL2CPP PCs, 72,379 had neither pins nor register mirrors. Those recorded
+576,318 scratch reads but only one block consulted the lists. A prototype rechecked the pin mask during eviction and
+missed this very block: temporary operand pins are not planning pins. Use the list state instead. Across 22 paired
+replays, all 264,047 next-use queries and emitted bytes then matched. On a Ryzen 7 5800X3D, the 64 default Melon
+cold replay pairs saved 1.14% median time through publication (43 faster; 95% bootstrap interval 0.60 to 1.76%).
+Unity, Neverball and SuperTux 2 control samples also favored the change. Immediate Carry used the eager path and
+showed no clear difference. These are translation replays, not gameplay timings.
+
+## Reuse last-use information without register mirrors (2026-12-13)
+
+The 72,727-PC tagged IL2CPP cold replay needed no register mirrors. The 72,831 compile attempts, including retries,
+avoided clearing 820,310 lists and inserting 433,473 values. With the empty vector-plan skip in both builds, median paired
+time through publication fell 1.08% (35/48 faster, 95% bootstrap interval 0.49–1.82%) on a Ryzen 7 5800X3D. Neither
+batch alone established an improvement to p99. Branches with implicit readers keep the existing release order.
+These results cover compilation, not playing the game.
+
+## Skip empty FP and vector cache plans (2026-12-13)
+
+The stack-slot scan ruled out both planners in 71,633 of 72,831 compile attempts in a replay of 72,727 previously unseen
+Melon Sandbox IL2CPP PCs. A separate check ran the original planners and found no cache admitted in those cases.
+On a Ryzen 7 5800X3D with Android tagged addressing, 24 alternating pairs went from 312.70 to 302.37 ms median through
+publication (3.63% median paired saving); separate links saved 2.98% in 16 pairs. The latter p99 result was inconclusive.
+Emitted bytes and selected block metadata matched with host addresses held constant. These are cold JIT costs, not frame times.
+
+## Skip IR scans without candidates (2026-12-13)
+
+The atomic check also records whether a register destination repeats and whether the block has a ZEXT.
+Skip both dead-store scans without a repeated destination, and skip width analysis without a ZEXT.
+Clear stale inputs of folded immediates during backward liveness. Don't compact an unchanged instruction list.
+BIFROST_NO_DSE still disables only the second dead-store pass.
+
+On top of 07223b2e plus local changes, a headless Android-tagged replay compiled 72,727 distinct IL2CPP addresses
+from a Melon Sandbox load in their first-seen order. The compiler retried 104 blocks at code chunk boundaries.
+Of 72,831 optimizer calls, 41,400 needed no dead-store scan and 52,979 needed no width analysis. On a Ryzen 7
+5800X3D, optimizer time fell from 37.64 to 29.96 ms in 12 alternating pairs with stage clocks. Without stage clocks,
+median lookup through publication fell from 321.43 to 309.48 ms (33/36 pairs faster); per-lookup p99 fell from
+14.09 to 13.89 us (25/36). These are compilation measurements, not frame times or the duration of an in-game freeze.
+
+All emitted sizes matched per address. IR bytes and counters matched on the replay and 158,321 decoded blocks
+from IL2CPP, libunity, Neverball and SuperTux 2 under six forwarding/DSE configurations. The isolated optimizer
+saved 13–18% on those samples. Verification passed 118 differential and 19 threaded checks plus 12 focused tests.
+
 ## High multiply and variable shifts (2026-12-13)
 
 In a sampled IL2CPP bit-count loop's tail, SHLX avoids spilling and reloading a byte to

@@ -2333,17 +2333,17 @@ private:
     // re-establishes host flags. (Branch.cpp BRCOND case.)
     bool flags_loop_carried_ = false;
     // ── Liveness-based register freeing ─────────────────────────────
-    // kills_per_op_[i] = list of scratch vregs whose last use is IR op i
-    // (and that are not the dest of op i). After compiling op i, each
-    // vreg in this list is killed via kill_vreg, freeing its host reg for
-    // reuse without eviction. Only scratch vregs (33+) are tracked — ARM
-    // reg vregs (0-31) represent architectural state that must be flushed
-    // at the epilogue, so they must not be killed early.
-    // Holds kill_ops_ lists (0 outside the compile loop); the rest keep their memory for the next block.
+    // Register mirrors need an ordered list of values to release at each
+    // op. A side-exit observer can extend liveness beyond the last named
+    // input, and release can rebind a value to an architectural register.
+    // Without mirrors, use the original explicit inputs and last-use table.
+    // Both paths exclude the destination at release, not during lookup.
+    // kill_ops_ counts active IR ops in either case (zero outside emission).
+    // Only the mirror path builds and reads these lists.
     std::vector<std::vector<uint16_t>> kills_per_op_;
     size_t kill_ops_ = 0;
     // Index of the IR op currently being compiled (set in translate_block's
-    // compile loop). Lets codegen query kills_per_op_[cur_op_index_] to
+    // compile loop). Lets codegen query the last-use table to
     // decide whether a source vreg is dead AFTER this op (no later reader),
     // which permits skipping the flush→reload sandwich for scratch vregs
     // already cached in the target host reg.
@@ -2353,8 +2353,8 @@ private:
     std::vector<IRInst> ir_insts_scratch_;
     // vreg_last_use_op_[v] = index of the IR op that LAST reads scratch
     // vreg `v` as a source (src1/src2/aux), or -1 if `v` is never read as
-    // a source in this block. Populated by the same use-scan that builds
-    // kills_per_op_. The compile loop uses it for the dead-scratch-dest
+    // a source in this block. Carry can extend it to a side-exit observer.
+    // The compile loop also uses it for the dead-scratch-dest
     // drop: a dest whose last use is at-or-before its own defining op is
     // dead immediately, so its host mapping can be dropped without a spill.
     // Exact because IR scratch vregs are block-local with unique-per-
@@ -2362,9 +2362,22 @@ private:
     // in addition to src1/src2.
     std::vector<int> vreg_last_use_op_ = std::vector<int>(4096, -1);
     int vreg_last_use_high_ = -1;  // the highest entry a block wrote
-    // vreg_uses_[v] = sorted (ascending) list of IR op indices that READ
-    // vreg `v` as a source (src1/src2/aux), built by the same use-scan as
-    // kills_per_op_/vreg_last_use_op_. Powers Belady's-optimal register
+    // Read scratch operands from the original IR, before emitter rewrites.
+    // LOAD_REG names an architectural register; aux uses the same bounds
+    // as the liveness scan even for values that are not vregs.
+    template<class Visit>
+    static void visit_scratch_reads(const std::vector<IRInst>& insts, Visit visit) {
+        for (size_t i = 0; i < insts.size(); ++i) {
+            const IRInst& inst = insts[i];
+            if (inst.op != IROp::LOAD_REG) {
+                if (inst.src1 > 31 && inst.src1 < 4096) visit(inst.src1, i);
+                if (inst.src2 > 31 && inst.src2 < 4096) visit(inst.src2, i);
+            }
+            if (inst.aux > 31 && inst.aux < 4096) visit(inst.aux, i);
+        }
+    }
+    // Pins and mirrors need their use lists during planning. Other blocks
+    // build them only at the first eviction query. Powers Belady's-optimal
     // eviction (alloc_reg/alloc_reg_excluding): when a host reg is needed,
     // evict the cached vreg whose NEXT use is furthest in the future — dead
     // vregs (no remaining read) are evicted first since a dead eviction
@@ -2439,19 +2452,19 @@ private:
         return true;
     }
     // Returns true if scratch vreg `v` has its LAST use at the current op
-    // (i.e. it is dead once the current op is emitted) and is NOT the dest
-    // of the current op. Used by the flush-skip fast paths in UBFM/SBFM/
+    // (including in-place sources; only release excludes the destination).
+    // Used by the flush-skip fast paths in UBFM/SBFM/
     // LOAD_MEM/STORE_MEM: a dead scratch vreg already in the destination
     // host reg needs neither a spill (no later reader) nor a reload.
     bool vreg_last_use_this_op(int v) const;
-    // Index of the first IR op that reads vreg `v` at-or-after op `cur`
+    // Index of the first IR op that reads vreg `v` strictly after op `cur`
     // (the current compile position, cur_op_index_), or -1 if `v` has no
     // remaining read (dead). Used by Belady's-optimal eviction in
     // alloc_reg/alloc_reg_excluding: the candidate with the furthest next
     // use (or none at all) is evicted first. Exact for straight-line basic
     // blocks — vreg_uses_ is built by the same block use-scan as
-    // kills_per_op_, so the "future" is fully known at codegen time.
-    int next_use_after(int v, size_t cur) const;
+    // vreg_last_use_op_, so the "future" is fully known at codegen time.
+    int next_use_after(int v, size_t cur);
     // Optimized variant of load_vreg_to_reg for ops that clobber a set of
     // host regs. Avoids the flush→reload sandwich (`mov dst,slot; mov
     // slot,dst`) when the previous op left `v` cached in `dst`:

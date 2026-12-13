@@ -43,6 +43,33 @@ struct ProfTranslateGuard {
 // (end block) instead of BL_CALL (call within block).
 extern thread_local bool bl_call_disabled_;
 extern thread_local bool blr_call_disabled_;
+// The cache planners can only allocate registers for vector or scalar FP
+// operands. Unknown operations take the full path. Register transfers
+// share an opcode between the two register banks.
+static bool may_use_vector_registers(const IRInst& inst) {
+    switch (inst.op) {
+        case IROp::LOAD_REG: return inst.is_fp_load();
+        case IROp::STORE_REG: return inst.is_fp_store();
+        case IROp::NOP: case IROp::MEMORY_BARRIER: case IROp::CLEAR_EXCLUSIVE:
+        case IROp::IMM: case IROp::MOV: case IROp::LOAD_MEM: case IROp::STORE_MEM:
+        case IROp::ADD: case IROp::SUB: case IROp::MUL:
+        case IROp::AND: case IROp::OR: case IROp::XOR:
+        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
+        case IROp::CLZ: case IROp::CLS: case IROp::RBIT:
+        case IROp::REV16: case IROp::REV32: case IROp::REV64: case IROp::CRC32:
+        case IROp::ADDS: case IROp::SUBS: case IROp::ADCS: case IROp::SBCS:
+        case IROp::TST: case IROp::TST_ZERO:
+        case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
+        case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
+        case IROp::CCMP: case IROp::BFM: case IROp::UBFM: case IROp::SBFM: case IROp::EXTR:
+        case IROp::BR: case IROp::BRCOND: case IROp::BRCOND_FALLTHRU: case IROp::BRCOND_SKIP:
+        case IROp::BL_CALL: case IROp::BLR_CALL: case IROp::CALL_INTERP: case IROp::SVC:
+            return false;
+        default: return true;
+    }
+}
+
 // ── translate_block ───────────────────────────────────────────────
 uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*) {
     ProfTranslateGuard prof_g;
@@ -795,8 +822,10 @@ if (demote_interp) {
     //
     // max_vreg is not capped: blocks with many ARM instructions (e.g., __multf3's 82-instr block) have vregs up to 317+,
     // and a vreg whose slot is allocated lazily beyond the pre-allocated stack frame would corrupt the stack.
+    bool may_use_vectors = false;
     int max_vreg = 33;
     for (auto& inst : ir_block.insts) {
+        may_use_vectors |= may_use_vector_registers(inst);
         if (inst.dest > max_vreg) max_vreg = inst.dest;
         if (inst.src1 > max_vreg) max_vreg = inst.src1;
         if (inst.src2 > max_vreg) max_vreg = inst.src2;
@@ -830,14 +859,12 @@ if (demote_interp) {
     num_stack_slots_ = max_vreg - 32;
     if (num_stack_slots_ < 1) num_stack_slots_ = 1;
     uint32_t stack_bytes = static_cast<uint32_t>(num_stack_slots_ * 8 + 64) & ~15U;
-    // ── Vector register cache pre-scan ─────────────────────────────
-    // Lean allocates vectors on demand under pressure, with a stable hot
-    // loop core. Incompatible operations synchronize the vector file locally.
-    vec_cache_may_enable(ir_block);
-    // Scalar-FP cache (lo-only): only when the vec cache is NOT active for
-    // this block — the two are exclusive (both pin into XMM3-15 and share
-    // cpu.v_lo, so a block is either vector-cached or scalar-FP-cached).
-    if (!vec_cache_active_) fp_cache_may_enable(ir_block);
+    // vec_cache_reset left both caches inactive. Without an operand
+    // neither planner can select any register, even across calls.
+    if (may_use_vectors) {
+        vec_cache_may_enable(ir_block);
+        if (!vec_cache_active_) fp_cache_may_enable(ir_block);
+    }
     // The profile of a block with exits Carry formed (Carry/HotSide.cpp), unless it had its rounds.
     if (carry_formation && !dbg().no_carry_follow && block_has_side_exit_ && !profile_done) {
         int n = 0;
@@ -1163,44 +1190,29 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         size_t n = ir_block.insts.size();
         std::fill_n(vreg_last_use_op_.begin(), vreg_last_use_high_ + 1, -1);
         reset_vreg_uses();
-        int highest_used = 31;  // highest vreg the scan below recorded
-        for (size_t i = 0; i < n; i++) {
-            const IRInst& inst = ir_block.insts[i];
-            if (inst.op != IROp::LOAD_REG) {
-                // src1/src2 are vregs (for LOAD_REG, src1 is ARM reg index).
-                // Bounds-check: vreg space is 0-4095. A block with vregs
-                // >=4096 indicates a translator bug; cap to avoid OOB.
-                if (inst.src1 > 31 && inst.src1 < 4096) {
-                    vreg_last_use_op_[inst.src1] = static_cast<int>(i);
-                    note_vreg_use(inst.src1, static_cast<uint16_t>(i));
-                    if (inst.src1 > highest_used) highest_used = inst.src1;
-                }
-                if (inst.src2 > 31 && inst.src2 < 4096) {
-                    vreg_last_use_op_[inst.src2] = static_cast<int>(i);
-                    note_vreg_use(inst.src2, static_cast<uint16_t>(i));
-                    if (inst.src2 > highest_used) highest_used = inst.src2;
-                }
-            }
-            // No op keeps a vreg in aux today; SIMD ops store a small element index (< 33, filtered out).
-            if (inst.aux > 31 && inst.aux < 4096) {
-                vreg_last_use_op_[inst.aux] = static_cast<int>(i);
-                note_vreg_use(inst.aux, static_cast<uint16_t>(i));
-                if (inst.aux > highest_used) highest_used = inst.aux;
-            }
-        }
+        // Only pins and register mirrors need the full use lists before
+        // emission. The last-use table itself is needed for every block.
+        const bool eager_uses = rp_mirrors_ || pinned_host_regs_ != 0;
+        int highest_used = 31;
+        visit_scratch_reads(ir_block.insts, [&](uint16_t v, size_t i) {
+            vreg_last_use_op_[v] = static_cast<int>(i);
+            if (eager_uses) note_vreg_use(v, static_cast<uint16_t>(i));
+            if (v > highest_used) highest_used = v;
+        });
         if (rp_mirrors_ && block_has_side_exit_ && !has_brcond_skip && !no_opt_ && fault_sites_)
             plan_carry_writes(ir_block.insts);
         vreg_last_use_high_ = highest_used;
-        // Build kills_per_op_: for each op i, the list of scratch vregs
-        // whose last use is i (dest is excluded at kill time in the loop).
-        // Only slots up to highest_used were written: scanning all 4096 per
-        // block was about half of this function's own time.
-        if (kills_per_op_.size() < n) kills_per_op_.resize(n);
-        for (size_t i = 0; i < n; i++) kills_per_op_[i].clear();
+        // Carry can extend a value to an implicit observer, and releasing
+        // a mirror can rebind a register. Preserve ordered lists in that case.
+        // Otherwise only an explicit input can die at this op.
         kill_ops_ = n;
-        for (int v = 32; v <= highest_used; v++) {
-            if (vreg_last_use_op_[v] >= 0) {
-                kills_per_op_[vreg_last_use_op_[v]].push_back(static_cast<uint16_t>(v));
+        if (rp_mirrors_) {
+            if (kills_per_op_.size() < n) kills_per_op_.resize(n);
+            for (size_t i = 0; i < n; i++) kills_per_op_[i].clear();
+            for (int v = 32; v <= highest_used; v++) {
+                if (vreg_last_use_op_[v] >= 0) {
+                    kills_per_op_[vreg_last_use_op_[v]].push_back(static_cast<uint16_t>(v));
+                }
             }
         }
         // ── Fold-lookahead pre-scan ─────────────────────────────────
@@ -1487,14 +1499,25 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         if (inst.op != IROp::IMM) jit_consts_.erase(inst.dest);
         // Free host regs of vregs whose last use was this op. Dead vregs
         // are freed immediately, making room for new vregs without eviction.
-        if (i < kill_ops_) {
-            for (uint16_t v : kills_per_op_[i]) {
-                // Don't kill the dest of this op — it's a new definition
-                // and still live (handles dest == src1 in-place modify).
-                if (v != inst.dest) {
-                    rp_release(v);
-                }
+        if (rp_mirrors_) {
+            for (uint16_t v : kills_per_op_[i])
+                if (v != inst.dest) rp_release(v);
+        } else {
+            // Use the original inputs, not a rewritten pin or fold. Match
+            // the liveness scan: LOAD_REG has an architectural register
+            // number, not a scratch input. Keep in-place results alive.
+            auto release = [&](uint16_t v) {
+                if (v > 31 && v <= vreg_last_use_high_ && v != inst.dest &&
+                    vreg_last_use_op_[v] == static_cast<int>(i))
+                    kill_vreg(v);
+            };
+            if (inst.op != IROp::LOAD_REG) {
+                release(inst.src1);
+                if (inst.src2 != inst.src1) release(inst.src2);
             }
+            if (inst.aux > 31 && (inst.op == IROp::LOAD_REG ||
+                    (inst.aux != inst.src1 && inst.aux != inst.src2)))
+                release(inst.aux);
         }
         // Dead-scratch-dest drop: if THIS op's dest is a scratch vreg
         // (33+) whose last use is at-or-before this op — never read as a

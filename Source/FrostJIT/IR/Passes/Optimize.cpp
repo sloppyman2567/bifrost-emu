@@ -293,12 +293,17 @@ void optimize_ir(IRBlock& block) {
     if (!fwd_ranges.empty() && !bifrost::DebugFlags::in_ranges(fwd_ranges, block.start_pc))
         fwd_requested = false;
     bool block_has_atomics = false;
-    if (fwd_requested) {
-        for (const auto& inst : block.insts) {
-            if (inst.op == IROp::ATOMIC) {
-                block_has_atomics = true;
-                break;
-            }
+    // Neither forwarding nor folding creates a STORE_REG. Both dead-store
+    // passes need a repeated destination. Collisions only cost an extra scan.
+    uint64_t stores = 0;
+    bool repeated_store = false, has_zext = false;
+    for (const auto& inst : block.insts) {
+        block_has_atomics |= inst.op == IROp::ATOMIC;
+        has_zext |= inst.op == IROp::ZEXT;
+        if (inst.op == IROp::STORE_REG) {
+            const uint64_t bit = uint64_t{1} << (inst.dest & 63);
+            repeated_store |= (stores & bit) != 0;
+            stores |= bit;
         }
     }
     bool fwd_enabled = fwd_requested && !block_has_atomics;
@@ -391,13 +396,13 @@ void optimize_ir(IRBlock& block) {
         }
     };
     // ── Pass 0: dead-store elimination for STORE_REG ───────────────
-    dse_pass();
+    if (repeated_store) dse_pass();
     // ── Pass 0b: redundant zero-extension ──────────────────────────
     // A value that provably fits in N bits (a load of N/8 bytes, a smaller
     // ZEXT, a small constant, an AND with such a value, an OR/XOR of two) needs
     // no ZEXT to N or more bits: it becomes a copy, which Pass 1 propagates
     // away. Only scratch vregs (>= 33) are tracked; they are defined once.
-    {
+    if (has_zext) {
         auto& fits = tables.fits;
         fits.assign(block.insts.size() * 4 + 64, 0);
         auto known = [&](uint16_t v) -> unsigned { return v >= 33 && v < fits.size() ? fits[v] : 0; };
@@ -892,12 +897,6 @@ void optimize_ir(IRBlock& block) {
                 break;
         }
     }
-    // Folding rewrites ops into IMM in place. An IMM's only payload is imm:
-    // stale operand fields would keep folded-away producers live through DCE
-    // and register-allocator use scans (a MOVZ/MOVK chain emitted every
-    // intermediate constant). Clear them before liveness is computed.
-    for (IRInst& inst : block.insts)
-        if (inst.op == IROp::IMM) inst.src1 = inst.src2 = inst.aux = 0;
     // ── Pass 1.5: post-substitution dead-store elimination ───────
     // After Pass 1, LOAD_REGs may have been substituted to MOVs (which
     // are then turned into copy relations or DCE'd). This reveals dead
@@ -913,7 +912,7 @@ void optimize_ir(IRBlock& block) {
     // still present and this pass is mostly a no-op. It's still correct
     // to run, just less impactful. Disable with BIFROST_NO_DSE=1.
     static bool no_dse_ = dbg().no_dse;
-    if (!no_dse_) {
+    if (repeated_store && !no_dse_) {
         dse_pass();
     }
     // Pass 2: dead code elimination.
@@ -924,7 +923,7 @@ void optimize_ir(IRBlock& block) {
     // We compute liveness backward, then drop pure ops whose dest is
     // never used.
     auto& used = tables.used;
-    used.assign(block.insts.size(), false);
+    used.resize(block.insts.size());
     size_t kept = 0;
     // We mark an instruction as "used" if it has a side effect, OR if
     // its dest is read by a later used instruction. Walk backward.
@@ -934,6 +933,9 @@ void optimize_ir(IRBlock& block) {
     // Branches / mem ops / syscalls are always used.
     for (size_t i = block.insts.size(); i > 0; i--) {
         IRInst& inst = block.insts[i - 1];
+        // Folding only changes the opcode and immediate. Clear stale inputs
+        // before liveness sees them, without another walk over the block.
+        if (inst.op == IROp::IMM) inst.src1 = inst.src2 = inst.aux = 0;
         bool keep = false;
         if (!is_pure(inst.op)) {
             keep = true;
@@ -983,6 +985,7 @@ void optimize_ir(IRBlock& block) {
     // DSE marks NOPs before this pass; its statistics are not a capacity.
     // Count actual retained instructions, including on repeated optimization.
     block.dce_removed += static_cast<int>(block.insts.size() - kept);
+    if (kept == block.insts.size()) return;
     size_t out = 0;
     for (size_t i = 0; i < block.insts.size(); i++) {
         if (!used[i]) continue;
