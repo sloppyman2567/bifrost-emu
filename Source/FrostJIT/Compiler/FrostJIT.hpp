@@ -959,7 +959,8 @@ private:
         bool gated;  // sw_jump is the gate: the tail first checks the real bound
         std::vector<size_t> cold;  // jcc placeholders targeting the fault exit
         GuardState state;
-        bool covered = false;  // no gate compare of its own (guard_cover_): the tail is the fault exit alone
+        bool covered = false;  // no gate compare of its own: the tail is the fault exit alone
+        size_t pair_end = 0;   // first half checked the pair; effective is live here and nowhere else
     };
     bool defer_guards_ = false;
     std::vector<DeferredGuard> deferred_guards_;
@@ -968,7 +969,8 @@ private:
     // the recoverable fault exit. A persistent-cache recording keeps the full
     // tails, since a call out of the block has no meaning in another process.
     bool cold_stubs_ready_ = false;
-    uint32_t guard_stub_[16][4][2] = {};
+    bool pair_stubs_ready_ = false;  // width-16 scalar pair gates on tagged cores
+    uint32_t guard_stub_[16][5][2] = {};
     uint32_t fault_exit_stub_ = 0;
     uint32_t frame_exit_stub_ = 0;
     void emit_cold_stubs();

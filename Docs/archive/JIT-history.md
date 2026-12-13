@@ -2,6 +2,17 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Share the guard for tagged integer pairs (2026-12-13)
+
+Same-instruction tagged GPR LDP, STP and LDPSW reuse the checked effective address and one full-span bounds and page check.
+The two native accesses and their fault sites stay separate. The 16-byte shared guard is emitted only on tagged cores.
+
+On the Ryzen 7 5800X3D, the unchanged Melon metadata comparison replay took 5.74% less time across eight placement variants
+(12 of 16 paired wins) and 6.35% less on a second core (eight of eight). Retired instructions fell about 8%. The tagged
+header scan, lookup and field-copy replays also improved; the plain comparison showed no repeatable change. These are
+replay results, not measurements of menu frame times or startup time. The clean release passed 118 differential fixtures,
+19 threaded oracles, 13,491 targeted guard checks, userfaultfd, tagged fault, recycling and disk-cache checks.
+
 ## Drop the consumed branch scratch before reusing RAX (2026-12-13)
 
 In a cold replay of 72,727 distinct tagged IL2CPP addresses from a loading trace, 6,801 stack stores saved only the

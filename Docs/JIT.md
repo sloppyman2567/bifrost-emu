@@ -213,7 +213,9 @@ Rotates, older hosts and `BIFROST_NO_BMI2_SHIFT=1` use CL. Test: `jit_mulh_shift
 A normal load or store, a single Q register or a single element of a vector (`ld1 {v0.s}[1]`) included, checks the address against the end of guest memory and then accesses it directly. Guest page protection is the host's own, so a forbidden access faults and is
 handled. Pointer tags (Android, or a Linux program that turned tagged addresses on) are removed from a copy of the address. A second access to an address that was just checked skips the check (`scan_covered_guards`).
 On BMI2 hosts, guarded scalar accesses can keep the low 56 bits with `bzhi` instead of loading a mask. With no offset the destination supplies the count. For a displaced stack access that needs a gate check, the gate scratch supplies it after the address addition. `BIFROST_NO_BZHI=1` forces the old header mask. Nonzero offsets still add before masking. The original tagged pointer, page checks and fault recovery are unchanged.
-Pairs check everything first.
+Tagged integer pairs can share one bounds and page check for their full 8- or 16-byte span. They still emit two accesses and
+two precise fault sites. Vector pairs keep their existing checks. Tagged cores have a width-16 scalar guard stub; recording
+and cores without that stub keep the existing path.
 
 A Linux program skips the check altogether until it turns tagged addresses on or opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
 reaches whatever the host has mapped there, and faults only if nothing is. An address up to 1 GiB below zero (a small negative offset from a null pointer)

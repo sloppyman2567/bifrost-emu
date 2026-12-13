@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <mutex>
 #include <shared_mutex>
@@ -55,7 +56,8 @@ FrostJIT::FrostJIT(FrostJIT& core) {
     no_fma3_ = core.no_fma3_;
     no_avx2_ = core.no_avx2_;
     cold_stubs_ready_ = core.cold_stubs_ready_;
-    std::copy(&core.guard_stub_[0][0][0], &core.guard_stub_[0][0][0] + 16 * 4 * 2, &guard_stub_[0][0][0]);
+    pair_stubs_ready_ = core.pair_stubs_ready_;
+    std::memcpy(guard_stub_, core.guard_stub_, sizeof guard_stub_);
     fault_exit_stub_ = core.fault_exit_stub_;
     frame_exit_stub_ = core.frame_exit_stub_;
     disk_cache_checked_ = true;  // no persistent cache here

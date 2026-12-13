@@ -7,7 +7,7 @@
 // different host registers (the live values before an access move it), and
 // checks results, fault kinds and the state a guest handler sees. The 16-byte
 // Q-register accesses keep their page checks in their own tail (the shared
-// stubs serve widths up to 8); their crossing case faults in bytes 8-15.
+// 16-byte stubs serve only integer pairs); their crossing case faults in bytes 8-15.
 //
 // Two accesses to one address in one block (`ldr x8,[x9]; str x8,[x9]`) check the
 // bound once: the second needs no compare when it has the first's base and offset
@@ -26,6 +26,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -226,6 +227,10 @@ __attribute__((noinline)) static uint64_t pair_at(int kind, uint64_t address, ui
     case 4: PAIR("ldrb w8,[x9]\n ldr x10,[x9]\n add x8,x8,x10"); break;
     case 5: PAIR("ldr x8,[x9]\n ldr x10,[x9,#8]\n add x8,x8,x10"); break;
     case 6: PAIR("ldr x8,[x9]\n str x8,[x9]"); break;
+    case 7: PAIR("ldp x8,x10,[x9],#16\n add x8,x8,x10"); break;
+    case 8: PAIR("ldpsw x8,x10,[x9]\n add x8,x8,x10"); break;
+    case 9: PAIR("stp x8,x8,[x9,#-16]!"); break;
+    case 10: PAIR("stp w8,w8,[x9]"); break;
     }
     return value;
 }
@@ -375,6 +380,31 @@ int main(void) {
                 expect_fault(level, ld, into, SIGBUS, BUS_ADRERR, (uint64_t)missing);
                 expect_fault(level, st, into, SIGBUS, BUS_ADRERR, (uint64_t)missing);
             }
+        }
+    }
+
+    // Check one gate for both halves of a tagged GPR pair. The second
+    // half alone faults; neither writeback nor a loaded register may commit.
+    if (prctl(55 /* PR_SET_TAGGED_ADDR_CTRL */, 1UL, 0UL, 0UL, 0UL) == 0) {
+        const uint64_t tag = 0x4300000000000000ull;
+        const uint64_t at = tag | (uint64_t)(base + PAGE);
+        for (int i = 0; i < 3000; ++i) {
+            pair_at(9, at + 8, PATTERN);
+            CHECK(pair_at(7, at - 8, 0) == PATTERN + PATTERN);
+            pair_at(10, at - 4, 0xfffffff1);
+            CHECK(pair_at(8, at - 4, 0) == (uint64_t)-30);
+            *(uint32_t *)(base + PAGE) = 19;
+            CHECK(pair_at(8, at - 4, 0) == 4);
+        }
+        const uint64_t end = (uint64_t)(base + 2 * PAGE);
+        expect_pair_fault(7, (tag | end) - 8, SIGSEGV, SEGV_ACCERR, end, 0);
+        expect_pair_fault(9, (tag | end) + 8, SIGSEGV, SEGV_ACCERR, end, 0);
+        if (closed) {
+            const uint64_t m = (uint64_t)missing;
+            expect_pair_fault(7, (tag | m) - 8, SIGBUS, BUS_ADRERR, m, 0);
+            expect_pair_fault(8, (tag | m) - 4, SIGBUS, BUS_ADRERR, m, 0);
+            expect_pair_fault(9, (tag | m) + 8, SIGBUS, BUS_ADRERR, m, 0);
+            expect_pair_fault(10, (tag | m) - 4, SIGBUS, BUS_ADRERR, m, 0);
         }
     }
 
