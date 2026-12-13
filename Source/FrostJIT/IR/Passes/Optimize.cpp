@@ -33,10 +33,10 @@ namespace arm64emu {
 // ── Per-block tables ────────────────────────────────────────────────────
 // A map from a small integer to T whose clear() is O(1): a slot is live only when it carries the current epoch. The storage is
 // calloc'ed (zero pages cost nothing until touched) and reused by every block a thread optimizes, so no block allocates a hash
-// node (these were `unordered_map`s of vregs, about 3% of an ART startup's samples in hash-table code and `malloc`). keys_ lists
-// what was written this epoch, for the scans that look at every entry; an erased key listed again after a re-set is visited twice,
-// which the scans (erase if the value matches) tolerate.
-template <class T, size_t N>
+// node (these were `unordered_map`s of vregs, about 3% of an ART startup's samples in hash-table code and `malloc`).
+// Only the two tables that invalidate by value list keys written this epoch. Erasing and reinserting a key
+// can list it twice, which is harmless because erase_value checks that each slot is still live.
+template <class T, size_t N, bool TrackValues = false>
 class EpochTable {
     struct Slot { uint32_t epoch; T value; };
 public:
@@ -47,28 +47,36 @@ public:
     EpochTable(const EpochTable&) = delete;
     EpochTable& operator=(const EpochTable&) = delete;
     void clear() {
-        keys_.clear();
+        if constexpr (TrackValues) { keys_.clear(); max_value_ = 0; }
         if (++epoch_ == 0) { std::memset(slots_, 0, N * sizeof(Slot)); epoch_ = 1; }
     }
     bool has(uint32_t k) const { return slots_[k].epoch == epoch_; }
     T get(uint32_t k) const { return slots_[k].value; }
-    T* find(uint32_t k) { return slots_[k].epoch == epoch_ ? &slots_[k].value : nullptr; }
+    const T* find(uint32_t k) const { return slots_[k].epoch == epoch_ ? &slots_[k].value : nullptr; }
     void set(uint32_t k, T v) {
         Slot& slot = slots_[k];
-        if (slot.epoch != epoch_) { slot.epoch = epoch_; keys_.push_back(k); }
+        if constexpr (TrackValues) {
+            if (slot.epoch != epoch_) keys_.push_back(k);
+            if (v > max_value_) max_value_ = v;
+        }
+        slot.epoch = epoch_;
         slot.value = v;
     }
     void erase(uint32_t k) { slots_[k].epoch = 0; }
-    template <class F> void for_each(F&& f) {
-        for (size_t i = 0; i < keys_.size(); ++i) {
-            const uint32_t k = keys_[i];
-            if (has(k)) f(k, slots_[k].value);
-        }
+    void erase_value(T v) {
+        static_assert(TrackValues);
+        // Most destinations are fresh, increasing temporaries. Even after copy
+        // path compression, every source was set in this epoch. Erasing a key
+        // can leave the bound high, which only costs an extra scan.
+        if (v > max_value_) return;
+        for (uint32_t k : keys_)
+            if (has(k) && get(k) == v) erase(k);
     }
 private:
     Slot* slots_;
     uint32_t epoch_ = 1;
     std::vector<uint32_t> keys_;
+    T max_value_{};
 };
 constexpr size_t kVregKeys = 65536;       // every uint16_t vreg or ARM register number
 constexpr size_t kStoreKeys = 2 * 65536;  // (register << 1) | file, for the dead-store pass
@@ -88,14 +96,14 @@ struct ConstMap {
 // Keys are full uint16_t vregs: the monotonic allocator exceeds 255 in any
 // non-trivial block, and 8-bit keys would alias v with v+256k.
 struct CopyMap {
-    EpochTable<uint16_t, kVregKeys> parent;
+    EpochTable<uint16_t, kVregKeys, true> parent;
     bool has(uint16_t v) const { return parent.has(v); }
     uint16_t find(uint16_t v) {
         // Path-compressing find.
-        uint16_t* link = parent.find(v);
+        const uint16_t* link = parent.find(v);
         if (!link) return v;
         uint16_t root = find(*link);
-        if (*link != root) *link = root;
+        if (*link != root) parent.set(v, root);
         return root;
     }
     void set(uint16_t v, uint16_t src) { parent.set(v, src); }
@@ -104,14 +112,14 @@ struct CopyMap {
     // Invalidate all copies where `src` is the source vreg.
     // Called when `src` is modified — any copy of `src` becomes stale.
     void clear_source(uint16_t src) {
-        parent.for_each([&](uint32_t k, uint16_t& source) { if (source == src) parent.erase(k); });
+        parent.erase_value(src);
     }
 };
 // The tables one optimize_ir call needs, kept per thread and cleared per block.
 struct OptimizerTables {
     ConstMap consts;
     CopyMap copies;
-    EpochTable<uint16_t, kVregKeys> arm_reg_cache;  // ARM register → vreg holding its value
+    EpochTable<uint16_t, kVregKeys, true> arm_reg_cache;  // ARM register → vreg holding its value
     EpochTable<uint8_t, kVregKeys> live;            // dead-code pass: vregs read by a kept op
     EpochTable<size_t, kStoreKeys> last_store_to;   // dead-store pass: key → index of the pending STORE_REG
     std::vector<uint8_t> fits;                      // zero-extension pass: bits a vreg's value fits in (0: unknown)
@@ -308,7 +316,7 @@ void optimize_ir(IRBlock& block) {
     // This must be called whenever vreg `v` is redefined, because a
     // cached LOAD_REG that reused `v` would now read the wrong value.
     auto invalidate_vreg_in_cache = [&](uint16_t v) {
-        arm_reg_cache.for_each([&](uint32_t k, uint16_t& cached) { if (cached == v) arm_reg_cache.erase(k); });
+        arm_reg_cache.erase_value(v);
     };
     // ── Helper: dead-store elimination for STORE_REG ───────────────
     // If a STORE_REG to arch reg R is followed by another STORE_REG to
@@ -333,7 +341,7 @@ void optimize_ir(IRBlock& block) {
             IRInst& inst = block.insts[i];
             if (inst.op == IROp::STORE_REG) {
                 uint32_t key = store_key(inst);
-                if (size_t* pending = last_store_to.find(key)) {
+                if (const size_t* pending = last_store_to.find(key)) {
                     block.insts[*pending].op = IROp::NOP;
                 }
                 last_store_to.set(key, i);

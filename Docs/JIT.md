@@ -176,6 +176,10 @@ path avoids the write. Calls and instructions the scan doesn't understand end th
 
 ### Register allocation and peepholes
 
+The IR optimizer tracks which virtual registers supply copies and cached guest register loads. When an instruction
+writes a virtual register above the highest source seen since a table was cleared, that table needs no scan.
+Constants, live registers and pending stores are looked up by key alone.
+
 A value's register is free after its last use, and when registers run out, the value needed furthest in the future is evicted. `BlockCompiler.cpp` decides in advance which
 instructions to fold together, and the code generator checks the same conditions again. If the two disagree, a value can end up nowhere.
 
