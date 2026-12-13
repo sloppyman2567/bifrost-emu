@@ -18,7 +18,9 @@ A new history section can make an older "not measured" or "next section" line wr
 
 - `Compiler/BlockAnalysis.*` owns fallback prediction, leaf eligibility and the
   dead-NZCV successor scan (`nzcv_dead_in`);
-  `BlockCompiler.cpp` orchestrates Lean compilation; `VerificationStores.cpp`
+  `BlockCompiler.cpp` orchestrates Lean compilation. `BlockFrame.cpp` must see the final IR
+  after cache reset and before the prologue. Size the frame even with chain-skip and
+  try scalar FP caching only if the vector cache stays inactive. `VerificationStores.cpp`
   records differential replay footprints. Prediction must track actual fallback
   support, but final fallback counts come from optimized IR.
 - `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses

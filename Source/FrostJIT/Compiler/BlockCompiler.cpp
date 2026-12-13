@@ -5,7 +5,8 @@
 //   1. Decodes ARM64 instructions via the shared decoder.
 //   2. Translates each to IR ops (IR/Translate/).
 //   3. Optimizes the IR (IR/Passes/Optimize.cpp).
-//   4. Runs Lean's pre-scans (LeanPrescan.cpp; the fold-ahead, FP-load,
+//   4. Plans the frame and vector caches (BlockFrame.cpp), emits the
+//      prologue and runs Lean's pre-scans (LeanPrescan.cpp; fold-ahead, FP-load,
 //      lazy-load and scaled-add scans are inline here).
 //   5. Compiles each IR op to x86 via compile_ir_inst() (FrostJIT.cpp,
 //      CodeGen/).
@@ -43,33 +44,6 @@ struct ProfTranslateGuard {
 // (end block) instead of BL_CALL (call within block).
 extern thread_local bool bl_call_disabled_;
 extern thread_local bool blr_call_disabled_;
-// The cache planners can only allocate registers for vector or scalar FP
-// operands. Unknown operations take the full path. Register transfers
-// share an opcode between the two register banks.
-static bool may_use_vector_registers(const IRInst& inst) {
-    switch (inst.op) {
-        case IROp::LOAD_REG: return inst.is_fp_load();
-        case IROp::STORE_REG: return inst.is_fp_store();
-        case IROp::NOP: case IROp::MEMORY_BARRIER: case IROp::CLEAR_EXCLUSIVE:
-        case IROp::IMM: case IROp::MOV: case IROp::LOAD_MEM: case IROp::STORE_MEM:
-        case IROp::ADD: case IROp::SUB: case IROp::MUL:
-        case IROp::AND: case IROp::OR: case IROp::XOR:
-        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
-        case IROp::CLZ: case IROp::CLS: case IROp::RBIT:
-        case IROp::REV16: case IROp::REV32: case IROp::REV64: case IROp::CRC32:
-        case IROp::ADDS: case IROp::SUBS: case IROp::ADCS: case IROp::SBCS:
-        case IROp::TST: case IROp::TST_ZERO:
-        case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
-        case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
-        case IROp::CCMP: case IROp::BFM: case IROp::UBFM: case IROp::SBFM: case IROp::EXTR:
-        case IROp::BR: case IROp::BRCOND: case IROp::BRCOND_FALLTHRU: case IROp::BRCOND_SKIP:
-        case IROp::BL_CALL: case IROp::BLR_CALL: case IROp::CALL_INTERP: case IROp::SVC:
-            return false;
-        default: return true;
-    }
-}
-
 // ── translate_block ───────────────────────────────────────────────
 uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*) {
     ProfTranslateGuard prof_g;
@@ -814,48 +788,9 @@ if (demote_interp) {
                 static_cast<unsigned long long>(start_pc), instr_count);
         dump_ir(ir_block);
     }
-    // ── Compute stack size for fixed scratch slots    ────────────
-    // Size the frame to include every scratch slot the block may need.
-    // init_compiler_state assigns fixed offsets once, not once per block.
-    //
-    // max_vreg is not capped: blocks with many ARM instructions (e.g., __multf3's 82-instr block) have vregs up to 317+,
-    // and a vreg whose slot is allocated lazily beyond the pre-allocated stack frame would corrupt the stack.
-    bool may_use_vectors = false;
-    int max_vreg = 33;
-    for (auto& inst : ir_block.insts) {
-        may_use_vectors |= may_use_vector_registers(inst);
-        if (inst.dest > max_vreg) max_vreg = inst.dest;
-        if (inst.src1 > max_vreg) max_vreg = inst.src1;
-        if (inst.src2 > max_vreg) max_vreg = inst.src2;
-        // Count aux too, so a future scratch operand there cannot land outside the frame.
-        if (inst.aux > max_vreg) max_vreg = inst.aux;
-    }
-    // Bounds-check: vreg arrays are fixed-size (4096). A pathological block
-    // could exceed this, silently overflowing vreg_slot_[] / vreg_home_[] /
-    // vreg_dirty_[]. Cap max_vreg and emit a warning to stderr the first
-    // time this happens (the block will still run via CALL_INTERP fallback
-    // for the overflowed vregs, which is correct but slow).
-    static bool vreg_overflow_warned_ = false;
-    if (max_vreg >= 4096) {
-        if (!vreg_overflow_warned_) {
-            fprintf(stderr, "[%s] frostJIT: vreg overflow (max=%d >= 4096) — "
-                    "block will use interpreter fallback for overflowed vregs. "
-                    "This is a bug; please report the guest binary.\n",
-                    CODENAME, max_vreg);
-            vreg_overflow_warned_ = true;
-        }
-        max_vreg = 4095;
-    }
-    prev_max_vreg_ = 4095;  // until this compile ends well: one that stops early leaves mappings the next must clear
-    num_stack_slots_ = max_vreg - 32;
-    if (num_stack_slots_ < 1) num_stack_slots_ = 1;
-    uint32_t stack_bytes = static_cast<uint32_t>(num_stack_slots_ * 8 + 64) & ~15U;
-    // vec_cache_reset left both caches inactive. Without an operand
-    // neither planner can select any register, even across calls.
-    if (may_use_vectors) {
-        vec_cache_may_enable(ir_block);
-        if (!vec_cache_active_) fp_cache_may_enable(ir_block);
-    }
+    // Plan from the final IR, before Carry sets up its profile and the
+    // prologue chooses between the block's frame and the shared chain frame.
+    const uint32_t stack_bytes = prepare_block_frame(ir_block);
     // The profile of a block with exits Carry formed (Carry/HotSide.cpp), unless it had its rounds.
     if (carry_formation && !dbg().no_carry_follow && block_has_side_exit_ && !profile_done) {
         int n = 0;
@@ -885,7 +820,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // block's frame — and this block may itself have been chained into
     // from a predecessor whose frame is identical. The 32 KB ceiling
     // (max_vreg 4095 × 8 B) is never exceeded: vreg_slot_ offsets for a
-    // block are always ≤ its own max_vreg, and the pre-scan above caps at
+    // block are always ≤ its own max_vreg, and prepare_block_frame caps at
     // 4095. Disabled mode keeps the old per-block frame.
     emit_u32(chain_skip_enabled() ? kChainSkipFrameBytes : stack_bytes);
     emit_byte(0x48); emit_byte(0x89); emit_byte(0xFB); // mov rbx, rdi

@@ -2,6 +2,22 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Separate block frame planning from emission (2026-12-13)
+
+`Compiler/BlockFrame.cpp` takes over the final operand scan and cache selection from `translate_block`.
+The call stays after IR validation and dumps, before Carry profile setup and the prologue. Frame sizing,
+the retry reset bound, vector-before-FP order, register planning, emission and publication are unchanged.
+
+Against 9044e0d6, a same-address replay matched all 26,439,712 emitted bytes for 72,727 Melon loading PCs.
+Unity, Neverball and SuperTux2 matched too, including the same missing Unity body. The checks included chain
+and loop offsets, flag dependencies, verification stores and inline ranges. Tests covered both frame layouts,
+tagged and plain addressing, Carry, pins and cache switches, 118 differential and 19 threaded cases, 26 focused
+tests, disk cache reuse, the multi-latch host test and 21 QEMU comparisons in each of two modes.
+
+Across three release link layouts on a Ryzen 7 5800X3D, median paired cold lookup time changed by −0.35% in
+48 Melon pairs (bootstrap interval −1.55% to +0.04%) and +0.01% in 30 Unity pairs (−0.36% to +0.74%).
+Neither showed a clear wall-time or p99 regression. This was a source split, not a gameplay optimization.
+
 ## Keep short tagged scans with multiple backedges together (2026-12-13)
 
 A three-backedge Melon header scan previously split into 6, 4 and 4 guest instructions. The bounded same-page region

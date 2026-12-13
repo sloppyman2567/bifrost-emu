@@ -16,6 +16,7 @@ AArch64 word
   → decode() / DecodedInst
   → translate_to_ir() / typed IR
   → optimize_ir() and validate_ir_block()
+  → prepare_block_frame() / scratch space and vector caches
   → compile_ir_inst() / x86_64 code
   → publish and chain
 ```
@@ -25,7 +26,7 @@ AArch64 word
 | Decoder and interpreter, shared by both engines | `Source/Interpreter/` |
 | IR operations, parameters, factories, validation | `IR/IR.hpp`, `Parameters.hpp`, `Factories.hpp`, `Passes/Validate.cpp` |
 | Translating to IR and optimizing it | `IR/Translate/`, `IR/Passes/Optimize.cpp` |
-| Building a block | `Compiler/BlockCompiler.cpp`, `BlockAnalysis.cpp`, `SideExit.cpp`, `RegisterPassing.cpp` |
+| Building a block | `Compiler/BlockCompiler.cpp`, `BlockFrame.cpp`, `BlockAnalysis.cpp`, `SideExit.cpp`, `RegisterPassing.cpp` |
 | Writing x86_64 code | `CodeGen/Integer/`, `CodeGen/FloatSIMD/`, `CodeGen/Native/`, `Backend/X86Emitter.cpp` |
 | Register allocation | `RegisterAlloc/RegisterAllocator.cpp`; vectors in `CodeGen/FloatSIMD/VectorCache.cpp` |
 | Carry's profile | `Carry/HotSide.cpp` |
@@ -85,7 +86,8 @@ that jumps back to its own start stays in one block, up to twice the size limit.
 before the loop often runs into it and stops at the limit, and the loop is then translated through that start instead of being cut there.
 
 Each compiler sets scratch stack offsets once. Virtual register 33 lives at RBP−8 when spilled, 34 at RBP−16, and
-so on. Each block still scans its operands to size the frame. Carry exits read spilled values at the same offsets.
+so on. Before the prologue, `prepare_block_frame` scans the final IR to size the frame and check whether to plan
+a vector or scalar FP cache. Carry exits read spilled values at the same offsets.
 
 ### Exits and chaining
 

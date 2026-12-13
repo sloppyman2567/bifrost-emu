@@ -2726,6 +2726,8 @@ private:
     // Translation entry point.
     uint64_t (*translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*);
 private:
+    // BlockFrame.cpp: size the unchained frame and choose vector/FP caches before emission.
+    uint32_t prepare_block_frame(const IRBlock& ir_block);
     void record_verification_stores(const IRBlock& ir_block, uint64_t start_pc, BlockEntry& entry);
 };
 } // namespace arm64emu
