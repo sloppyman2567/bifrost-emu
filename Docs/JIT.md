@@ -88,6 +88,9 @@ before the loop often runs into it and stops at the limit, and the loop is then 
 
 - A direct exit is a slot. With one thread it's patched into a jump to the next block, past its prologue. With several threads it jumps through an `MtEdge`, which
   holds the target's address.
+- After the last `cbz`, `cbnz`, `tbz` or `tbnz` tests a scratch value in RAX, the JIT can discard that value instead of
+  writing a stack slot that neither successor reads. This needs the final use at the end of the block, with no
+  self-loop, pins, register mirrors, Carry profile or side exits. Other RAX occupants still use normal writeback.
 - Returns outside a proven call path and other indirect branches look up a table that each thread has (1,024 to 65,536 entries).
 - Rarely used code, such as page checks and fault exits, exists once per JIT and is shared (`emit_cold_stubs`).
 - System calls are run from C++ after leaving the block, so a thread that blocks in one isn't inside translated code. Graphics and audio calls stay inside.

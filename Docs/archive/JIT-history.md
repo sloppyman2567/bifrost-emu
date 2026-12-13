@@ -2,6 +2,14 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Drop the consumed branch scratch before reusing RAX (2026-12-13)
+
+In a cold replay of 72,727 distinct tagged IL2CPP addresses from a loading trace, 6,801 stack stores saved only the
+value just tested by a terminal zero or bit branch. Neither exit read it. Releasing that scratch after TEST or BT
+removed 6,738 four-byte stores and 63 seven-byte stores. Loop alignment added 144 bytes, so emitted code fell
+from 27,430,117 to 27,402,868 bytes. These are static sites, not dynamic executions. Cold replay and a branch loop
+showed no clear time change. Test: `jit_branch_flags` checks the taken and fall-through results, NZCV and source.
+
 ## Build next-use lists on first demand (2026-12-13)
 
 Of 72,831 compile attempts for 72,727 tagged IL2CPP PCs, 72,379 had neither pins nor register mirrors. Those recorded

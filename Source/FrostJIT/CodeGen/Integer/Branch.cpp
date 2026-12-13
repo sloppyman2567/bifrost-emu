@@ -308,6 +308,18 @@ void FrostJIT::emit_taken_path_epilogue() {
 // All of these set rax_holds_next_pc_=true and return 1 (ends block)
 // except CALL_INTERP, mid-block exits and followed direct edges.
 int FrostJIT::compile_ir_branch(const IRInst& inst) {
+    // TEST/BT has consumed its input. On a plain terminal edge, a dying
+    // scratch in RAX has no reader for a stack copy on either successor.
+    // Keep the normal writeback for other occupants and loop/Carry layouts.
+    auto release_test_rax = [&](uint64_t target) {
+        const int v = inst.src1;
+        if (v > 32 && reg_vreg_[RAX] == v && target != current_start_pc_ &&
+            !rp_mirrors_ && !pinned_host_regs_ && !carry_profile_ && !block_has_side_exit_ &&
+            cur_op_index_ + 1 == kill_ops_ && vreg_last_use_this_op(v))
+            kill_vreg(v);
+        else
+            clobber_host_reg(RAX);
+    };
     switch (inst.op) {
         case IROp::BRCOND_ZERO: {
             if (inst.aux == 1) return compile_cbz_side_exit(inst);  // a mid-block exit (SideExit.cpp)
@@ -322,9 +334,8 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             int s1 = ensure_vreg(inst.src1);
             if (const uint8_t prefix = rex(bp.sf, s1 >= 8, false, s1 >= 8); prefix != 0x40) emit_byte(prefix);
             emit_byte(0x85); emit_byte(modrm(3, s1 & 7, s1 & 7));
-            // RAX will hold the next PC. Spill its occupant before the MOV;
-            // spills are flag-neutral, so they preserve TEST's branch result.
-            clobber_host_reg(RAX);
+            // RAX will hold the next PC. Any necessary stores preserve TEST flags.
+            release_test_rax(bp.target);
             // jcc to taken target
             uint8_t cc = (bp.cond == 0) ? 4 /*JE*/ : 5 /*JNE*/;
             size_t jcc_patch = emit_jcc_rel32_placeholder(cc);
@@ -387,7 +398,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             emit_byte(0x0F); emit_byte(0xBA);
             emit_byte(modrm(3, 4, s1 & 7)); // BT /4 (not BTS /5)
             emit_byte(bp.bit);
-            clobber_host_reg(RAX);
+            release_test_rax(bp.target);
             // jcc: TBZ (cond=0, EQ) → JNC (bit==0, CF=0) → JAE (cc=3)
             //      TBNZ (cond=1, NE) → JC (bit==1, CF=1) → JB (cc=2)
             uint8_t cc = (bp.cond == 0) ? 3 /*JNC/JAE*/ : 2 /*JC/JB*/;
