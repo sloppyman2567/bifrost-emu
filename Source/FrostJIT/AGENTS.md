@@ -74,7 +74,9 @@ A new history section can make an older "not measured" or "next section" line wr
   an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without
   queueing on the lock, then adds the pc to `carry_hot_` and retires the block like `carry_trip` (`retire_for_retranslation_locked` keeps
   `back_refs_[pc]`). A hot block compiles with `merge_known`: splitting at known starts there stops at the Lean blocks around it and gave CoreMark +3.5%
-  cycles. Recording, verification and disk-cache installs never count. `rp_pred_layouts` leaves out a predecessor slot whose block has not been given
+  cycles. Recording and verification never count. For qualifying disk hits, `install_cached` places
+  the ordinary check between the window load and the body: both entries count (16,384 by default on disk hits). Preserve the straight-line cold prefix or change
+  its admission check; in particular do not splice into a deferred PC-store stub. Hot PCs bypass both disk lookup and recording. `rp_pred_layouts` leaves out a predecessor slot whose block has not been given
   Carry (`carry_hot_starts_` says no; a side-exit stub key maps to its block): counted as a slot that holds nothing, it left a block promoted before
   its predecessors with no register entry. `jit_carry_follow` and `jit_reg_pass` (last run of each) cover it.
 - `fold_ahead_kind_` 4 (a constant stored by the next eager `STORE_REG`) is decided by the pre-scan under the same guards the `STORE_REG` case re-checks

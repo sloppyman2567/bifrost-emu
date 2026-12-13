@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <link.h>
 #include <string>
@@ -589,15 +590,66 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         disk_cache_->rejected.fetch_add(1, std::memory_order_relaxed);
         return nullptr;
     }
+    // Target a forward conditional that Carry can form a path through.
+    // The first relocation must end the straight-line cold prologue
+    // (the window load in BlockCompiler). A deferred PC stub at the end
+    // of the block is not a common entry and must never be split.
+    RelocRecord first{};
+    if (body.reloc_count) memcpy(&first, relocs, sizeof first);
+    constexpr uint32_t forward = kEndsWithBranch | kHasChainTarget | kHasTakenTarget | kHasTakenSlot;
+    const bool count = dbg().carry && dbg().carry_after && !dbg().no_side_exit && !dbg().no_selfloop &&
+        !dbg().no_chain && chain_skip_enabled() &&
+        (body.flags & forward) == forward && body.chain_target_rel == int64_t(body.word_count) * 4 &&
+        !(body.flags & (kHasSelfloop | kHasSvc | kHasCall)) &&
+        body.taken_target_rel > int64_t(body.word_count) * 4 &&
+        body.chain_entry_off < body.code_bytes && Reloc(first.kind) == Reloc::Window &&
+        size_t(first.offset) + 8 == body.chain_entry_off;
+    // Reserve the entry check and the out-of-line trip together. Still
+    // check the actual writes below if either emitter grows.
+    const size_t required = size_t(body.code_bytes) + (count ? 128 : 0);
     // A recycling core continues in a fresh chunk, as a compile does.
-    if (!ensure_code_space(body.code_bytes) &&
-        !(recycles_code_ && code_lease_end_ - code_buf_used_ < kCodeChunk && take_code_lease() && ensure_code_space(body.code_bytes)))
+    if (!ensure_code_space(required) &&
+        !(recycles_code_ && code_lease_end_ - code_buf_used_ < kCodeChunk && take_code_lease() && ensure_code_space(required)))
         return nullptr;
     make_writable();
-    const size_t block_start = code_buf_used_;
+    const size_t entry_start = code_buf_used_;
+    lean_budget_ = nullptr;
+    carry_profile_ = nullptr;
+    code_buf_overflow_ = false;
+    // [cold setup][entry check][body]. Never splice inside the translated
+    // body. Its branches, faults, edges and code addresses stay relative to
+    // the same virtual block start; only the first window relocation is in
+    // the cold prefix. A patched direct edge enters at the check too.
+    const uint32_t prefix = count ? body.chain_entry_off : 0;
+    if (count) {
+        memcpy(code_buf_ + entry_start, code, prefix);
+        code_buf_used_ += prefix;
+        frame_return_off_ = SIZE_MAX;
+        lean_budget_ = new_lean_budget();
+        // Reused code is cheap to install. A burst of translations while
+        // loading an app can cost more than it saves before the first frame.
+        // Wait for sustained use; an explicit threshold still wins.
+        static const uint32_t after = std::getenv("BIFROST_CARRY_AFTER") ? dbg().carry_after : 16u * 1024;
+        *lean_budget_ = static_cast<int32_t>(after);
+        emit_carry_budget_check();
+        if (code_buf_overflow_ || !ensure_code_space(body.code_bytes - prefix)) {
+            rewind_codegen(entry_start);
+            make_executable();
+            return nullptr;
+        }
+    }
+    const size_t block_start = code_buf_used_ - prefix;
     uint8_t* dst = code_buf_ + block_start;
-    memcpy(dst, code, body.code_bytes);
-    code_buf_used_ += body.code_bytes;
+    memcpy(dst + prefix, code + prefix, body.code_bytes - prefix);
+    code_buf_used_ += body.code_bytes - prefix;
+    if (count) {
+        emit_carry_trip_stub(start_pc);
+        if (code_buf_overflow_) {
+            rewind_codegen(entry_start);
+            make_executable();
+            return nullptr;
+        }
+    }
     // Chain edges first: their cells are relocation targets.
     current_start_pc_ = start_pc;
     compile_edge_mark_ = mt_edges_.size();
@@ -616,7 +668,10 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         uint64_t v = 0;
         switch (Reloc(r.kind)) {
             case Reloc::GuestPc: v = start_pc + uint64_t(r.value); break;
-            case Reloc::CodeAbs: v = reinterpret_cast<uint64_t>(dst) + uint64_t(r.value); break;
+            case Reloc::CodeAbs:
+                if (count && r.value < prefix) { ok = false; break; }
+                v = reinterpret_cast<uint64_t>(dst) + uint64_t(r.value);
+                break;
             case Reloc::Image: v = image.base + uint64_t(r.value); break;
             case Reloc::JitObject: v = reinterpret_cast<uint64_t>(this) + uint64_t(r.value); break;
             case Reloc::Window: v = reinterpret_cast<uint64_t>(window_base_) + uint64_t(r.value); break;
@@ -627,8 +682,9 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
                 break;
             default: ok = false;
         }
-        if (!ok || r.offset + 8 > body.code_bytes) { ok = false; break; }
-        memcpy(dst + r.offset, &v, 8);
+        if (!ok || size_t(r.offset) + 8 > body.code_bytes || (i && r.offset < prefix)) { ok = false; break; }
+        uint8_t* const base = i ? dst : code_buf_ + entry_start;
+        memcpy(base + r.offset, &v, 8);
     }
     for (uint32_t i = 0; ok && i < body.fault_count; ++i) {
         FaultRecord f; memcpy(&f, faults + i * sizeof f, sizeof f);
@@ -636,17 +692,17 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         append_fault_site(block_start + f.site_off, block_start + f.stub_off);
     }
     if (!ok) {  // a damaged record that passed its checksum: drop what was appended
-        rewind_codegen(block_start);
+        rewind_codegen(entry_start);
         discard_oracle_effects(mt_edges_.size() - created.size(), flag_dep_table_.size());
         make_executable();
         disk_cache_->rejected.fetch_add(1, std::memory_order_relaxed);
         return nullptr;
     }
     BlockEntry entry;
-    entry.fn = reinterpret_cast<uint64_t (*)(CPU*, Emulator*)>(dst);
+    entry.fn = reinterpret_cast<uint64_t (*)(CPU*, Emulator*)>(code_buf_ + entry_start);
     if (body.chain_entry_off != UINT32_MAX)
-        entry.chain_entry = reinterpret_cast<uint64_t (*)(CPU*, Emulator*)>(dst + body.chain_entry_off);
-    entry.emitted_bytes = body.code_bytes;
+        entry.chain_entry = reinterpret_cast<uint64_t (*)(CPU*, Emulator*)>(code_buf_ + entry_start + body.chain_entry_off);
+    entry.emitted_bytes = code_buf_used_ - entry_start;
     entry.chain_patch_off = uint32_t(block_start + body.chain_patch_off);
     entry.chain_target_pc = (body.flags & kHasChainTarget) ? start_pc + uint64_t(body.chain_target_rel) : 0;
     entry.has_taken_chain_slot = body.flags & kHasTakenSlot;
@@ -680,7 +736,7 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         }
     } else if (body.dep_count) {
         // Without recorded dependencies the dead-flag exits would go unchecked.
-        rewind_codegen(block_start);
+        rewind_codegen(entry_start);
         discard_oracle_effects(mt_edges_.size() - created.size(), flag_dep_table_.size());
         make_executable();
         return nullptr;

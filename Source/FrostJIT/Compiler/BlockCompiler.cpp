@@ -96,7 +96,12 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // caller's recording state, which every exit restores.
     struct RecordingScope { bool& flag; bool saved; ~RecordingScope() { flag = saved; } }
         recording_scope{recording_, recording_};
-    if (!record_oracle_ && disk_cache_ready(emu)) {
+    // A spent Lean budget retires the entry. Reinstalling or recording the
+    // same Lean block at that PC would prevent the requested Carry compile.
+    const bool may_count = dbg().carry && dbg().carry_after > 0 && !recording_ && !record_oracle_ && !dbg().jit_verify;
+    const bool carry_hot = may_count && core_->carry_hot_starts_.may_contain(start_pc) &&
+                           with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
+    if (!record_oracle_ && !carry_hot && disk_cache_ready(emu)) {
         if (auto cached = install_cached(emu, start_pc)) return cached;
         begin_recording(start_pc);
     }
@@ -252,9 +257,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     std::vector<uint64_t> side_exit_pcs;
     // Lean first, Carry when hot (Carry/HotSide.cpp): with BIFROST_CARRY_AFTER above 0 a block gets Carry's translation only after it ran
     // that many entries as a Lean block. Recording and verification compiles never use Carry, so they never count either.
-    const bool lean_first = dbg().carry && dbg().carry_after > 0 && !recording_ && !record_oracle_ && !dbg().jit_verify;
-    const bool carry_hot = lean_first && core_->carry_hot_starts_.may_contain(start_pc) &&
-                           with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
+    const bool lean_first = may_count && !recording_;
     const bool carry_now = dbg().carry && (!lean_first || carry_hot);
     // On the timeline: which translation this is (its text names the guest pc; a pc seen again is a translation made again).
     BIFROST_ZONE_RENAME(carry_now ? "translate carry" : "translate lean");

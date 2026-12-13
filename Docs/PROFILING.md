@@ -61,7 +61,9 @@ two-instruction counter in every block entry (after the chain-skip entry, so cha
 self-loop back edge, and the dispatcher folds it into the JIT's totals; without either nothing is emitted and nothing is
 paid, so `BIFROST_PROF`'s sampler keeps its profile free of the counters. The counting code runs in the measured run: on
 CoreMark it costs about 15 %, so the rate it gives is a floor. The figure is exact for Lean code; blocks served from
-the persistent cache (recorded before the counters existed) are not counted.
+the persistent cache use the same counter setting as the current process. A Carry path that leaves through a
+side exit can charge the unexecuted tail because entry counts cover the whole block. A promotion trip itself runs
+before the counters: only the replacement counts that entry.
 
 **Syscall histogram.** A positive `BIFROST_STATS_PERIOD` enables the periodic syscall counts. Other runs do not
 increment the shared histogram, including the graphics thunk fast path. This is independent of the per-thread wait report.

@@ -378,6 +378,16 @@ difference can be explained. Blocks with mid-block exits aren't saved. Recording
 checks the guest instructions and dependencies before installing the translation. The cache is private to your user: a CRC32C
 detects damaged records, not malicious changes. Older formats are ignored.
 
+A reused Lean block can become Carry **in memory** after 16,384 entries by default. It takes more reuse than a fresh
+translation to justify recompiling an inexpensive hit during startup. A positive `BIFROST_CARRY_AFTER` overrides both
+thresholds. The installer counts entries to
+forward conditional blocks with a fall-through slot and a shared entry just after the cold setup. This requires Carry,
+chaining, chain-skip and side exits. Calls, services and self-loops are excluded. Both direct edges and dispatcher entries
+spend the same budget. At the threshold the ordinary Carry path retires the entry and retranslates it from guest memory.
+The promoted code is never saved. A later process starts again with Lean. Recording and verification do not count;
+`BIFROST_CARRY=0` and the immediate compiler setting (`BIFROST_CARRY_AFTER=0`) leave cache hits as Lean without a budget.
+Test: `jit_carry_follow`.
+
 Both compiles still finish before publication. To reduce recording time, the recorder reads only the fault entries appended by
 the current block in each code chunk. It compares both code streams in spans between proven relocations, including constant
 immediates in the comparison.
