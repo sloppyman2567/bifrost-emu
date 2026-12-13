@@ -20,6 +20,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential python3 libsdl2-dev libgl-dev libegl-dev
+      - name: Reject a stale host dialect before compiling objects
+        run: |
+          if make USE_SDL2=0 USE_THUNK_GL=0 CXXFLAGS=-std=c++17 all > dialect.log 2>&1; then
+            echo "The host build accepted C++17" >&2; exit 1
+          fi
+          grep -F "Bifrost requires C++20" dialect.log
       - name: Check headless SDK independence
         run: bash Scripts/Testing/check_headless_headers.sh
       - name: Build headless configuration

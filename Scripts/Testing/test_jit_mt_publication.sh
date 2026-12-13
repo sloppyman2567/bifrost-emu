@@ -6,7 +6,7 @@ task_tmp=$(mktemp -d /tmp/bifrost-mt-publication.XXXXXX)
 trap 'rm -rf -- "$task_tmp"' EXIT
 source Scripts/Testing/host_library.sh
 build_host_library "$task_tmp/build.log"
-"${CXX:-g++}" -O2 -std=c++17 -pthread -IInclude -ISource Tests/Unit/jit_mt_publication.cpp \
+"${CXX:-g++}" -O2 -std=c++20 -pthread -IInclude -ISource Tests/Unit/jit_mt_publication.cpp \
     "$HOST_LIB_DIR"/libbifrost.a $(sed -n "s/^LDFLAGS=//p" "$HOST_LIB_DIR"/.build-config) -o "$task_tmp/test"
 for layout in default ordinary; do
     args=()

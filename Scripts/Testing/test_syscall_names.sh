@@ -14,7 +14,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/bifrost-syscall-names.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 fail=0
 
-"${CXX:-g++}" -O1 -std=c++17 -I"$REPO_ROOT/Source" "$REPO_ROOT/Tests/Unit/syscall_names.cpp" \
+"${CXX:-g++}" -O1 -std=c++20 -I"$REPO_ROOT/Source" "$REPO_ROOT/Tests/Unit/syscall_names.cpp" \
     "$REPO_ROOT/Source/System/Syscalls/SyscallNames.cpp" -o "$work/names"
 "$work/names" > "$work/table.txt" && echo "PASS the lookup finds, and refuses, the right numbers" || { echo "FAIL the lookup"; fail=1; }
 

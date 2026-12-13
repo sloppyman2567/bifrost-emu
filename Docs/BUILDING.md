@@ -7,7 +7,7 @@ programs, [Install and update](INSTALL.md) is enough. To use Bifrost from your o
 
 | Requirement | Needed for |
 |---|---|
-| g++ 9+ (C++17), make, Linux x86_64 | Everything (required) |
+| C++20 (GCC 13+ or Clang 18+ with libstdc++ 13+), make, Linux x86_64 | Everything (required) |
 | x86-64 CPU with SSE4.1 and FMA3 | The JIT (`--no-jit` runs on any x86-64 CPU, much more slowly) |
 | SDL2 development headers (`./Tools/Fetch/fetch-sdl2-headers.sh`) | Framebuffer, guest SDL2 and GL thunks |
 | SDL3 ≥ 3.2 headers and runtime | Android host windows |
@@ -26,6 +26,11 @@ programs, [Install and update](INSTALL.md) is enough. To use Bifrost from your o
 | `make USE_MEDIA=0` | No host media decoders; Codec2 advertises no host codecs |
 | `make debug` | Sanitizer build at `build/debug/bifrost-emu-dbg` |
 | `make lib` | `libbifrost.a` for [embedding](EMBEDDING.md) |
+
+The host executable, static library, plugins and C++ test drivers use C++20. Use the same compiler
+and standard library throughout a build (for example, `export CXX=clang++`). If you supply your own
+`CXXFLAGS`, keep `-std=c++20`; the build checks the selected mode and `<span>` before compiling
+objects. The language requirement does not apply to guest code or to C clients of the public C API.
 
 Each configuration gets its own `build/release-sdl*-gl*` directory; the default
 release binary is also copied to `./bifrost-emu`. `make clean` removes them all.

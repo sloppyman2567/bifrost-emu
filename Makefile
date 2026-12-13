@@ -15,7 +15,7 @@
 #   make USE_SDL2=1    # force SDL2 build (errors if not installed)
 #
 #   CXX            C++ compiler (default: g++)
-#   CXXFLAGS       C++ compiler flags
+#   CXXFLAGS       Host compiler flags (must include -std=c++20 if overriding the defaults)
 #   LDFLAGS        Linker flags
 #
 # Directory layout (see Docs/ARCHITECTURE.md):
@@ -45,10 +45,10 @@ BUILD_PROFILE ?= release
 # `make debug` builds the debug profile with ASan and UBSan. These are defaults set here, not command-line values: a command-line
 # CXXFLAGS would override every `CXXFLAGS +=` below (the ffmpeg flags, and the generated-include path of CacheRecording.cpp).
 ifeq ($(BUILD_PROFILE),debug)
-CXXFLAGS ?= -O0 -g -std=c++17 -pthread -Wall -Wextra -fsanitize=address,undefined -I$(INCDIR) -ISource -MMD -MP
+CXXFLAGS ?= -O0 -g -std=c++20 -pthread -Wall -Wextra -fsanitize=address,undefined -I$(INCDIR) -ISource -MMD -MP
 LDFLAGS  ?= -pthread -fsanitize=address,undefined
 endif
-CXXFLAGS ?= -O3 -std=c++17 -pthread -Wall -Wextra -I$(INCDIR) -ISource -MMD -MP
+CXXFLAGS ?= -O3 -std=c++20 -pthread -Wall -Wextra -I$(INCDIR) -ISource -MMD -MP
 LDFLAGS  ?= -pthread
 
 # Android's host-backed Codec2 transport. Builds without these optional host
@@ -350,13 +350,20 @@ $(TARGET): $(OBJECTS) $(SOURCE_STAMP)
 # If flags change without changing a source timestamp, rebuild objects.
 FORCE:
 
+# Probe the actual flags only when the configuration changes, before building any objects.
 $(CONFIG_STAMP): FORCE
 	@mkdir -p $(OBJDIR)
 	@tmp="$@.tmp"; { \
 	  printf '%s\n' 'CXX=$(CXX)' 'CXXFLAGS=$(CXXFLAGS)' 'LDFLAGS=$(LDFLAGS)' \
 	    'USE_SDL2=$(USE_SDL2)' 'USE_SDL3=$(USE_SDL3)' 'USE_THUNK_GL=$(USE_THUNK_GL)' 'BUILD_PROFILE=$(BUILD_PROFILE)'; \
 	} > "$$tmp"; \
-	if ! cmp -s "$$tmp" "$@"; then mv "$$tmp" "$@"; else rm -f "$$tmp"; fi
+	if cmp -s "$$tmp" "$@"; then rm -f "$$tmp"; else \
+	  printf '%s\n' '#include <span>' 'static_assert(__cplusplus >= 202002L);' 'using Probe = std::span<int>;' | \
+	    $(CXX) $(CXXFLAGS) -MMD -MF /dev/null -x c++ -fsyntax-only - || { \
+	      echo "Bifrost requires C++20 with std::span. Check CXX and CXXFLAGS (including -std=c++20)." >&2; \
+	      rm -f "$$tmp"; exit 1; }; \
+	  mv "$$tmp" "$@"; \
+	fi
 
 $(OBJECTS) $(LIB_OBJECTS): $(CONFIG_STAMP)
 # Tracy's own sources are not ours to clean of warnings.

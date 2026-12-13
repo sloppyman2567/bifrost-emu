@@ -10,7 +10,7 @@ fi
 task_tmp=$(mktemp -d)
 trap 'rm -rf "$task_tmp"' EXIT
 mapfile -d '' objects < <(find "$build_dir/src" -name '*.o' -print0)
-"${CXX:-g++}" -std=c++17 -O2 -pthread -IInclude -ISource -I/usr/include/SDL2 \
+"${CXX:-g++}" -std=c++20 -O2 -pthread -IInclude -ISource -I/usr/include/SDL2 \
     -DBIFROST_USE_SDL2 -DBIFROST_THUNK_HAVE_SDL2 \
     -DBIFROST_THUNK_HAVE_GL -DBIFROST_THUNK_HAVE_EGL \
     Tests/Unit/native_doom_gaps.cpp "${objects[@]}" -lffi -lSDL2 -lGL -lEGL \

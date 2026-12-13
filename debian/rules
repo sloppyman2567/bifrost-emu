@@ -4,10 +4,10 @@
 # No LTO: the project's JIT and its helpers are not built or tested with it.
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all optimize=-lto
 
-# The Makefile only supplies its own flags (-ISource, -std=c++17, -O3, ...) when CXXFLAGS is unset, and
+# The Makefile only supplies its own flags (-ISource, -std=c++20, -O3, ...) when CXXFLAGS is unset, and
 # the package build environment sets it, so pass the hardening flags and then the project's.
 export CXXFLAGS := $(shell dpkg-buildflags --get CPPFLAGS) $(shell dpkg-buildflags --get CXXFLAGS) \
-    -O3 -std=c++17 -pthread -Wall -Wextra -IInclude -ISource -MMD -MP
+    -O3 -std=c++20 -pthread -Wall -Wextra -IInclude -ISource -MMD -MP
 
 SETUP := debian/bifrost-emu/usr/share/bifrost/setup
 
