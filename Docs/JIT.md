@@ -378,6 +378,10 @@ difference can be explained. Blocks with mid-block exits aren't saved. Recording
 checks the guest instructions and dependencies before installing the translation. The cache is private to your user: a CRC32C
 detects damaged records, not malicious changes. Older formats are ignored.
 
+Both compiles still finish before publication. To reduce recording time, the recorder reads only the fault entries appended by
+the current block in each code chunk. It compares both code streams in spans between proven relocations, including constant
+immediates in the comparison.
+
 Set `BIFROST_JIT_DISK_CACHE_MB=256` to budget 256 MiB per app (default 512). A merge reserves a sixteenth of the budget for new
 records, increasing to a quarter as the set grows over budget. This isn't a hard limit across concurrent writers or
 temporary merge files. Test: `jit_disk_cache`.

@@ -229,6 +229,7 @@ void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t bloc
     c.block_start = block_start;
     c.code.assign(code_buf_ + block_start, code_buf_ + code_buf_used_);
     c.fields.clear();
+    c.fields.reserve(imm64_fields_.size());
     for (const Imm64Field& f : imm64_fields_) {
         if (f.offset < block_start || f.offset + 8 > code_buf_used_) continue;
         // An edge field must hold the cell of the edge it names.
@@ -238,6 +239,7 @@ void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t bloc
         c.fields.push_back({static_cast<uint32_t>(f.offset - block_start), f.value, f.kind, f.edge});
     }
     c.edges.clear();
+    c.edges.reserve(mt_edges_.size() - record_edge_mark_);
     for (size_t i = record_edge_mark_; i < mt_edges_.size(); ++i) {
         const MtEdge& e = *mt_edges_[i];
         const uint64_t cold = e.target.cold;
@@ -252,13 +254,17 @@ void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t bloc
                            e.target_pc, e.cold_entry});
     }
     c.faults.clear();
-    for (size_t chunk = block_start / kCodeChunk; fault_sites_ && chunk <= code_buf_used_ / kCodeChunk && chunk < fault_chunk_count(); ++chunk) {
+    for (size_t chunk = block_start / kCodeChunk; fault_sites_ && chunk * kCodeChunk < code_buf_used_ && chunk < fault_chunk_count(); ++chunk) {
         const std::atomic<uint64_t>* sites = fault_sites_ + chunk * kFaultSitesPerChunk;
         const uint32_t count = fault_chunks_[chunk].count.load(std::memory_order_relaxed);
-        for (uint32_t i = 0; i < count; ++i) {
+        // As in rewind_codegen, this block owns a contiguous suffix of
+        // each touched chunk. Don't rescan every earlier block twice.
+        uint32_t first = count;
+        while (first && (sites[first - 1].load(std::memory_order_relaxed) >> 32) >= block_start) --first;
+        c.faults.reserve(c.faults.size() + count - first);
+        for (uint32_t i = first; i < count; ++i) {
             const uint64_t v = sites[i].load(std::memory_order_relaxed);
             const uint64_t site = v >> 32, stub = v & 0xffffffffu;
-            if (site < block_start) continue;
             if (stub < block_start) c.ok = false;
             c.faults.push_back({static_cast<uint32_t>(site - block_start), static_cast<uint32_t>(stub - block_start)});
         }
@@ -299,12 +305,11 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std
                (v >= code && v - code < code_buf_limit_);
     };
     std::vector<RelocRecord> relocs;
-    std::vector<bool> masked(a.code.size(), false);
+    relocs.reserve(a.fields.size());
     for (size_t i = 0; i < a.fields.size(); ++i) {
         const auto& fa = a.fields[i];
         const auto& fb = b.fields[i];
         if (fa.offset != fb.offset || fa.kind != fb.kind) return kFailField;
-        for (unsigned k = 0; k < 8; ++k) masked[fa.offset + k] = true;
         RelocRecord r{};
         r.offset = fa.offset;
         switch (fa.kind) {
@@ -316,7 +321,6 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std
                     const bool in_window = fa.value >= window && fa.value - window < window_size;
                     if (host_address(fa.value) || (!in_window && host_mapped(fa.value)))
                         return kFailHostAddress;  // an undeclared host address
-                    for (unsigned k = 0; k < 8; ++k) masked[fa.offset + k] = false;
                     continue;  // a constant: compared as code bytes
                 }
                 if (fb.value - fa.value == bias) { r.kind = uint8_t(Reloc::GuestPc); r.value = int64_t(fa.value - a.start_pc); }
@@ -354,9 +358,19 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std
         }
         relocs.push_back(r);
     }
-    for (size_t i = 0; i < a.code.size(); ++i)
-        if (!masked[i] && a.code[i] != b.code[i]) return kFailBytes;
+    // Relocations are in emission order. Compare every byte outside the
+    // proven imm64 fields, including constant immediates, in whole spans.
+    size_t cursor = 0;
+    for (const auto& r : relocs) {
+        const size_t at = r.offset;
+        if (at < cursor || at + 8 > a.code.size()) return kFailField;
+        if (at > cursor && memcmp(a.code.data() + cursor, b.code.data() + cursor, at - cursor)) return kFailBytes;
+        cursor = at + 8;
+    }
+    if (cursor < a.code.size() && memcmp(a.code.data() + cursor, b.code.data() + cursor, a.code.size() - cursor))
+        return kFailBytes;
     std::vector<EdgeRecord> edges;
+    edges.reserve(a.edges.size());
     for (size_t i = 0; i < a.edges.size(); ++i) {
         const auto& ea = a.edges[i];
         const auto& eb = b.edges[i];
@@ -410,6 +424,11 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture& b, std
     body.chain_target_rel = ea.chain_target_pc ? int64_t(ea.chain_target_pc - a.start_pc) : 0;
     body.taken_target_rel = ea.taken_chain_target_pc ? int64_t(ea.taken_chain_target_pc - a.start_pc) : 0;
     out.clear();
+    // Allow for both alignment gaps, before dependency records and at the end.
+    out.reserve(sizeof(CacheRecordHeader) + sizeof body + relocs.size() * sizeof(RelocRecord) +
+                edges.size() * sizeof(EdgeRecord) + a.faults.size() * sizeof(FaultRecord) +
+                a.words.size() * 4 + a.deps.size() * sizeof(DepRecord) + size_t(body.dep_words) * 4 +
+                a.code.size() + 14);
     CacheRecordHeader h{};
     h.file_key = record_origin_.file_key;
     h.file_offset = record_origin_.file_offset;
