@@ -326,9 +326,10 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   FPSR flags and floating-point traps don't apply to native arithmetic.
 - Fused operations use one FMA3 instruction. For adjacent full-width NEON FMLA/FMLS with resident operands, Lean can
   keep two to four updates to one accumulator in XMM0 and check the final result once. A NaN cannot disappear through
-  another fused update to the same lane. Two independent non-indexed results can instead share one unordered compare
-  of XMM0 and XMM2. No architectural result is written before the check. A NaN takes the original sequence with
-  per-instruction checks and commits, so replay still applies Arm's NaN priority in order. Half-width, dependent
+  another fused update to the same lane. Two independent results can instead share one unordered compare of XMM0
+  and XMM2. For an indexed input in such a pair, FMA213 writes over the temporary broadcast rather than
+  copying the old destination. No architectural result is written before the check. A NaN takes the original
+  sequence with per-instruction checks and commits, so replay still applies Arm's NaN priority in order. Half-width, dependent
   multiplicands, missing pins, disk recording and verification use the individual guards. Test: `jit_simd_fp_nan`.
 - `fcmp` followed by `b.cond` is one compare and one or two jumps.
 - The stack-slot scan also checks whether a block might use a vector or scalar FP register. Integer-only blocks skip both

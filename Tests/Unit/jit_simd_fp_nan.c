@@ -191,6 +191,19 @@ int main(int argc, char **argv) {
       expect_s("FMA pair exceptional",second,w); }
     ++checks; if (flags != 1) { ++failures; puts("FAIL FMA pair NZCV"); }
 
+    // Indexed FMA213 pair: first reads the second destination before
+    // the second updates itself. A signaling NaN input to the first FMA forces replay.
+    S4(ONE,SN3,ONE,ONE,a); S4(ONE,ONE,ONE,ONE,b);
+    __asm__ volatile("ldr q30,[%0]\n ldr q31,[%1]\n b 1f\n"
+                     "1: fmla v30.4s,v30.4s,v31.s[3]\n fmls v31.4s,v31.4s,v31.s[2]\n"
+                     "str q30,[%2]\n str q31,[%3]\n"
+                     ::"r"(a),"r"(b),"r"(d),"r"(second):"v30","v31","memory");
+    { uint32_t w[4]={0x40000000u,0x7FC00003u,0x40000000u,0x40000000u};
+      expect_s("indexed FMA pair alias",d,w); }
+    { uint32_t w[4]={0,0,0,0};
+      expect_s("indexed FMLS pair alias",second,w); }
+    S4(ONE,ONE,ONE,ONE,a);
+
     // A signalling NaN partway through an indexed chain must see the
     // preceding accumulator and win over a quiet NaN in the last operation.
     S4(ONE,ONE,SN3,ONE,b);

@@ -29,22 +29,30 @@ unsigned FrostJIT::compile_fma_group() {
             !resident(op.dest) || !resident(op.src1) || !resident(op.src2)) break;
         const auto p = op.fp_fma_params();
         if (!p.q || p.esize != width) break;
-        if (pair ? p.lane >= 0 : op.dest != a.dest) break;
+        if (!pair && op.dest != a.dest) break;
         if (n && (op.src1 == a.dest || op.src2 == a.dest)) break;
     }
     if (n < 2) return 0;
     clobber_flags();
     const bool dbl = width == 8;
-    emit_vex3(1, false, 0, 0, 0, vec_xmm(a.dest), true, 0x28);
-    if (pair) emit_vex3(1, false, 0, 0, 2, vec_xmm(b.dest), true, 0x28);
+    if (!pair || a.fp_fma_params().lane < 0) emit_vex3(1, false, 0, 0, 0, vec_xmm(a.dest), true, 0x28);
+    if (pair && b.fp_fma_params().lane < 0) emit_vex3(1, false, 0, 0, 2, vec_xmm(b.dest), true, 0x28);
     for (unsigned j = 0; j < n; ++j) {
         const auto& op = ops[i + j];
         const auto p = op.fp_fma_params();
         int m = vec_xmm(op.src2);
         if (p.lane >= 0) {
-            emit_vex3(1, false, dbl ? m : 0, 1, 2, m, true,
+            const int broadcast = pair && !j ? 0 : 2;
+            emit_vex3(1, false, dbl ? m : 0, 1, broadcast, m, true,
                       dbl ? (p.lane ? 0x15 : 0x14) : 0x70);
             if (!dbl) emit_byte(static_cast<uint8_t>(p.lane * 0x55));
+            if (pair) {
+                // VFMADD213 / VFNMADD213 overwrite the scratch broadcast
+                // with (+/- lane * src1) + old_dest. Every pin survives replay.
+                emit_vex3(2, dbl, vec_xmm(op.src1), 1, broadcast, vec_xmm(op.dest),
+                          true, p.subop == 1 ? 0xAC : 0xA8);
+                continue;
+            }
             m = 2;
         }
         emit_vex_fma(pair && j ? 2 : 0, vec_xmm(op.src1), m, dbl, p.subop == 1);

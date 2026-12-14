@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Use the broadcast register for indexed vector FMA pairs (2026-12-14)
+
+For two independent by-element FMLA/FMLS results, FMA213 writes over the temporary broadcast,
+not a guest pin. The indexed FP32 inner loop of Clang's four-row 128×128 multiply dropped from
+49 to 39 executed x86 instructions per backedge: four instead of eight register copies, two
+NaN checks instead of four. The hot body shrank from 270 to 216 bytes; including cold replay
+the whole block grew from 2,242 to 2,350 bytes.
+
+On a Ryzen 7 5800X3D, eight counterbalanced rounds timed the same C source built for AArch64
+and native x86 with 128-bit vectors. A warm batch of 512 products took a median 95.18 ms native,
+162.73 ms without grouping, 172.61 ms with the original grouping and 131.08 ms with indexed pairs
+(72.6% of native throughput). The new version beat both JIT controls in all eight rounds.
+Relative to the original grouping, paired median thread CPU time also fell by 13.5% at 96×96
+and 15.9% at 160×160. At 64×64 the compiler unrolled heavily and spilled registers; there was
+no clear gain. Outputs matched QEMU and a scalar fused reference for two input seeds.
+
+The sampled Solar Smash translation replay found one qualifying Unity block among 42,382 starts.
+Its promoted form used register mirrors and kept individual checks. The matrix result does not
+establish a gameplay speedup.
+
 ## Share NaN checks across adjacent vector fused operations (2026-12-14)
 
 A full-width FMLA/FMLS chain updating one accumulator can test the last result: another fused update
