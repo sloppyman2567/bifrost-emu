@@ -143,6 +143,12 @@ With Carry, any forward conditional branch can become a mid-block exit, up to si
 (its exit costs more than the edge it saves there). The block continues with the instruction after the branch.
 Backward conditional branches still end it. It's off while the disk cache is recording. For an Android app it's "JIT Carry" on the settings page.
 
+A promoted Carry block can fold a short `tbz` or `tbnz` diamond when both arms just copy a full vector into the same
+destination and jump to the same next instruction. If the three vector registers are distinct, the JIT can broadcast
+the tested bit as a mask and select between the two sources. Both arms and the join must fit on the same page as
+the test. All five source words stay in the invalidation range; either arm can still be entered separately.
+Test: `jit_mt_publication`.
+
 A Carry block also goes on through an unconditional `b`, so a shared ending like `str x3, [x5]; ret` runs in the block instead of one
 of its own. Every block that jumps there translates its own copy, so it only does this when the code there is short and straight: the
 path must end (a return, call, indirect branch or backward branch) within 16 instructions, fit in the block and hold no forward

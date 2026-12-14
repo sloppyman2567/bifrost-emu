@@ -491,6 +491,52 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                 continue;
             }
         }
+        // Carry if-conversion: TBZ/TBNZ; MOV Qd,Qa; B join; MOV Qd,Qb; B join.
+        // Only two whole-register copies, no memory, no flags and a shared destination.
+        if (carry_formation && carry_hot && !has_inlined_leaf && !block_stats_ && !dbg().need_store_pc() &&
+            !bifrost::DebugFlags::in_ranges(dbg().block_trace, cur_pc) && d.rt != 31 &&
+            (d.cls == InstClass::TBZ || d.cls == InstClass::TBNZ) && d.imm == 12 &&
+            instr_count + 5 < block_cap && g_alloc.next < 250 && ir_block.insts.size() < 506 &&
+            (cur_pc & (Memory::PAGE_SIZE - 1)) <= Memory::PAGE_SIZE - 24 &&
+            can_follow(cur_pc + 4) && can_follow(cur_pc + 8) && can_follow(cur_pc + 12) &&
+            can_follow(cur_pc + 16) && can_follow(cur_pc + 20)) {
+            uint32_t w[5] = {inst};
+            bool valid = true;
+            try {
+                for (int j = 1; j < 5; ++j) w[j] = emu.mem().fetch_inst(fetch_address(cur_pc + 4 * j));
+            } catch (...) { valid = false; }
+            auto copy = [](uint32_t op) {
+                return (op & 0xffe0fc00u) == 0x4ea01c00u && ((op >> 5) & 31) == ((op >> 16) & 31);
+            };
+            const uint32_t dest = w[1] & 31, a = (w[1] >> 5) & 31, b = (w[3] >> 5) & 31;
+            if (valid && copy(w[1]) && copy(w[3]) && (w[3] & 31) == dest &&
+                w[2] == 0x14000003u && w[4] == 0x14000001u && dest != a && dest != b && a != b) {
+                // Sign-extend the selected bit, broadcast the mask, and use
+                // BSL (mask ? one : zero). Neither arm reads the destination.
+                const uint16_t value = load_arm_reg(ir_block, d.rt);
+                const uint16_t mask = g_alloc.alloc();
+                BfParams bp{};
+                bp.immr = bp.imms = d.imm_u & 63;
+                bp.sf = true;
+                emit_bf_typed(ir_block, IROp::SBFM, mask, value, bp, cur_pc);
+                SimdDupParams dup{};
+                dup.esize = 8;
+                dup.q = true;
+                emit_dup(ir_block, dest, mask, dup, cur_pc);
+                const unsigned one = d.cls == InstClass::TBNZ ? b : a;
+                const unsigned zero = d.cls == InstClass::TBNZ ? a : b;
+                const uint32_t bsl = 0x6e601c00u | (zero << 16) | (one << 5) | dest;
+                ir_block.insts.push_back(IRInst::make_native_simd(bsl, cur_pc));
+                // Track the contiguous source span, including both arms, for
+                // invalidation. As with other Carry branches, not for replay.
+                for (uint32_t word : w) block_words_.push_back(word);
+                instr_count += 5;
+                ir_block.count = instr_count;
+                cur_pc += 20;
+                block_has_side_exit_ = true;
+                continue;
+            }
+        }
         bool will_call_interp = jit_analysis::instr_will_call_interp(d);
         if (will_call_interp && call_interp_count >= MAX_CALL_INTERP_PER_BLOCK && instr_count > 0) {
             // Split here — the next instruction starts a new block.

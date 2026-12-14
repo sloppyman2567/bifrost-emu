@@ -86,6 +86,48 @@ static bool check_carry_call(bool mt) {
     return true;
 }
 
+// A promoted bit test selects one of two vectors. Warm both arm entries
+// independently; neither may inherit the folded block's selection.
+static bool check_vector_diamond(bool mt) {
+    if (!dbg().carry || !dbg().carry_after || dbg().no_chain || dbg().no_side_exit ||
+        dbg().no_selfloop || dbg().jit_verify || dbg().jit_block_limit || dbg().need_store_pc()) return true;
+    constexpr uint64_t pc = 0x90000, stop = 0xa0000;
+    // tbnz w9,#15,+12; mov v22.16b,v20.16b; b +12; mov v22.16b,v21.16b; b +4; br x19
+    uint32_t words[] = {0x37780069,0x4eb41e96,0x14000003,0x4eb51eb6,0x14000001,0xd61f0260};
+    auto e = std::make_unique<Emulator>();
+    if (!e->mem().map_range(pc, 4096)) return false;
+    e->mem().write(pc, words, sizeof(words));
+    if (!e->mem().mprotect_guest(pc, 4096, 5)) return false;
+    e->enable_jit();
+    auto* j = e->jit();
+    if (mt) j->enter_multithreaded();
+    auto run = [&](unsigned offset, bool taken, uint64_t want) {
+        CPU cpu;
+        cpu.pc = pc + offset; cpu.regs[9] = taken ? 32768 : 0;
+        cpu.regs[19] = cpu.jit_stop_pc = stop;
+        cpu.set_nzcv(0xa0000000);
+        for (int i = 20; i <= 23; ++i) { cpu.v[i].lo = i; cpu.v[i].hi = i + 100; }
+        for (int i = 0; i < 8 && cpu.pc != stop; ++i) cpu.pc = j->run_block(cpu, *e);
+        return cpu.pc == stop && cpu.v[22].lo == want && cpu.v[22].hi == want + 100 &&
+               (cpu.nzcv() & 0xf0000000) == 0xa0000000;
+    };
+    if (!run(4, true, 20) || !run(12, false, 21)) return false;
+    int32_t budget = 0;
+    j->carry_promote(&budget, pc);
+    int count = 0;
+    if (!j->lookup_call_target(*e, pc, count) || count != 6 ||
+        !run(0, false, 20) || !run(0, true, 21) || !run(4, true, 20) || !run(12, false, 21)) return false;
+    // Rewrite only the taken arm. Both the interior and the parent depend on it.
+    if (!e->mem().mprotect_guest(pc, 4096, 7)) return false;
+    words[3] = 0x4eb71ef6;  // mov v22.16b,v23.16b
+    e->mem().write(pc + 12, &words[3], 4);
+    if (!e->mem().mprotect_guest(pc, 4096, 5)) return false;
+    j->invalidate_range(pc + 12, 4, CodeInvalidation::CacheMaintenance);
+    if (j->lookup_only(pc) || j->lookup_only(pc + 12) || !run(0, true, 23) || !run(12, false, 23)) return false;
+    std::printf("jit_mt_publication: %s vector diamond, interior entries and invalidation PASS\n", mt ? "MT" : "ST");
+    return true;
+}
+
 static bool check_entry_order_loops(bool mt) {
     constexpr uint64_t head = 0x90000, stop = 0xa0000;
     // Warm the interior entry first, as CoreMark's list walk does. Every
@@ -623,6 +665,7 @@ int main() {
     unchanged("after invalidate_all");
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
     if (!check_carry_call(false) || !check_carry_call(true) ||
+        !check_vector_diamond(false) || !check_vector_diamond(true) ||
         !check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
         !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||
         !check_incoming_edges() || !check_retirement_ring() || !check_compaction_walk()) {
