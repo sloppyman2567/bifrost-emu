@@ -58,7 +58,10 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   integer and vector pair accesses share checks, and adjacent 128-bit accesses can reuse the address
   with its tag stripped while still checking each access. Some BMI2 shifts and high-half multiplies use
   fewer register moves or spills.
+- Eligible BMI2 left shifts keep ARM condition flags live instead of saving and reloading them around the shift.
 - Mixed scalar and vector arithmetic can now write a scalar FP32 result and clear the upper lanes in one instruction.
+  Together, these changes cut the compiled Android mixed benchmark from 165.13 to 146.71 ms in 16 matched
+  pairs. This is a benchmark result, not a measured improvement in game frame times.
 - Vector exits avoid duplicate writes. Adjacent fused multiply-adds can share NaN checks, including
   independent indexed pairs and eligible Carry blocks. Some FP32 countdown loops can skip register
   copies and repeated checks after a guarded first trip. Cases that fail the guard still use the checked path.
@@ -66,7 +69,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   The reservation, version and memory-ordering checks remain.
 - Fixed cases where compiled code could lose ARM condition flags on a loop-header memory fault or
   a potentially trapping floating-point instruction. Flag lookahead now checks the successor code or
-  loop instructions it relied on.
+  loop instructions it relied on. A fault after a compare now also preserves the original flags when an
+  intervening instruction overwrites one of the compare's inputs.
 - The optional disk cache reads and verifies records with less work and retains more warm translations
   as it fills. Code with guest instruction counting no longer shares records with ordinary runs. Warm launches can read several adjacent
   records at once. Background merges also batch their writes.
