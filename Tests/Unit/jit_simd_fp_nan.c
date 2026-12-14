@@ -234,6 +234,30 @@ int main(int argc, char **argv) {
         expect_s("FMA reduction add", second, w);
     }
 
+    // Only the first or the last group needs replay. In between,
+    // independent clean updates must not clear an earlier failure.
+    // Exercise stable infinities, 0 * infinity, signaling NaN and
+    // opposite infinities (FMLA then FMLS in lane 2 of pass 3).
+    for (int pass = 0; pass < 4; ++pass) {
+        S4(INF, ONE, INF, INF, a);
+        S4(pass == 1 ? 0 : ONE, ONE, pass == 3 ? INF : ONE, ONE, b);
+        S4(ONE, ONE, pass == 2 ? SN3 : ONE, ONE, c);
+        __asm__ volatile(
+                         "ldr q16,[%1]\n ldr q17,[%2]\n ldr q18,[%3]\n"
+                         "movi v0.4s,#0\n movi v1.4s,#0\n movi v2.4s,#0\n movi v3.4s,#0\n"
+                         "mov x9,#5\n b 1f\n"
+                         "1: fmla v0.4s,v16.4s,v17.4s\n fmla v1.4s,v17.4s,v17.4s\n"
+                         "fmla v2.4s,v17.4s,v17.4s\n fmla v3.4s,v17.4s,v17.4s\n"
+                         "fmls v1.4s,v18.4s,v16.s[0]\n"
+                         "subs x9,x9,#1\n b.ne 1b\n str q0,[%0]\n str q1,[%4]\n"
+                         ::"r"(d),"r"(a),"r"(b),"r"(c),"r"(second)
+                         :"v0","v1","v2","v3","v16","v17","v18","x9","cc","memory");
+        uint32_t w[4] = {pass == 1 ? DN : INF, 0x40a00000u, INF, INF};
+        expect_s("guarded first pair", d, w);
+        uint32_t z[4] = {0xff800000u, 0xff800000u, pass == 2 ? 0xffc00003u : pass == 3 ? DN : 0xff800000u, 0xff800000u};
+        expect_s("guarded last single", second, z);
+    }
+
     // Promote a non-loop block with 12 GPR results and NZCV live across
     // a pair and a chain. Enter through both a direct and an indirect
     // edge, and let either half take the out-of-line NaN replay.

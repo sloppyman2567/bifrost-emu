@@ -2,6 +2,59 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Use one guarded trip for FMA countdowns (2026-12-14)
+
+The exponent check in `f146e748` rejected even infinity times one. Instead run the first trip with normal
+grouped or individual guards. If a guard fails, its cold return sets a private frame slot before resuming
+at the original continuation. A later clean pair cannot clear it. Helpers can overwrite scratch, so reload
+the latch into XMM1 only after the guarded trip. The fast arm never uses XMM1 for arithmetic. Both arms
+share the original SUBS, NZCV handling, vector writeback, chaining, stop/epoch checks and backedge.
+A fresh entry resets the slot and proves the current values again, including after an interrupt.
+
+A successful trip means there is no NaN in any accumulator. A NaN cannot disappear within the chain.
+With invariant multiplicands the exact fused product is finite or an infinity of fixed sign for each
+instruction and lane. A finite product cannot make an existing infinity NaN even if it would overflow
+when rounded separately. Once an infinite product occurs the accumulator stays at that infinity: a later
+opposite infinite product would already have triggered replay on the first trip. This also excludes
+zero times infinity. No product is evaluated separately, and there is no speculative extra FP work.
+
+On a Ryzen 7 5800X3D, the eight-FMA XMM diagnostic previously emitted 38 hot instructions with 16
+copies (`e623747a`), then 13 without copies on the finite path (`f146e748`). Repeats without replay now
+take 12 instructions: PTEST/JNE, eight FMAs, SUB/JNE. Whole block sizes including replay: 2909, 3109,
+3013 bytes. The first trip still pays for the copies and guards.
+
+Repeated entries, 12 counterbalanced triples on CPU 3, thread CPU time per entry in ns, output checks
+against QEMU. All three builds include the same unrelated local changes. The last column is the median
+paired change from the exponent check. This hand-written loop is a diagnostic, not game frame timing.
+
+| Inputs | Trips | e623747a | f146e748 | First trip guarded | Change |
+|---|---:|---:|---:|---:|---:|
+| Finite | 1 | 5.90 | 6.13 | 5.90 | −3.7% |
+| Finite | 4 | 10.61 | 7.92 | 7.22 | −8.7% |
+| Finite | 16 | 29.57 | 18.79 | 17.45 | −7.3% |
+| Finite | 64 | 114.89 | 63.46 | 62.33 | −1.8% |
+| Finite | 4096 | 6561 | 3815 | 3718 | −2.5% |
+| +∞ × 1 | 1 | 5.87 | 6.10 | 5.87 | −3.7% |
+| +∞ × 1 | 4 | 10.61 | 12.21 | 7.23 | −40.7% |
+| +∞ × 1 | 16 | 29.57 | 34.02 | 17.47 | −48.6% |
+| +∞ × 1 | 64 | 114.83 | 124.83 | 62.30 | −50.1% |
+| +∞ × 1 | 4096 | 6558 | 7412 | 3715 | −49.9% |
+
+The quiet-NaN and signaling-NaN mixtures still replayed, within 0.3% of `f146e748` at each count.
+A separate post-trip scan cost 9–12% on short finite entries. Testing the frame slot on every backedge
+cost 4% on long finite entries. Keeping the latch in XMM1 between trips avoided both costs.
+
+Six additional counterbalanced triples against both builds used the same guest binaries, with QEMU
+outputs as the oracle. Compared with `f146e748`, compiled C 64², 128² and mixed workloads changed by
++0.26%, −0.80% and +0.38%. Long finite NEON changed by +0.21% (−41.26% vs `e623747a`).
+The separate indexed 4×4 tile changed by −0.04% (+4.9% vs `e623747a` despite identical loop bytes).
+There is no demonstrated speedup on compiled matrices or games.
+
+The ST/MT fixture checks exact bits on stable and opposite infinities, invalid products, signaling NaN
+and a late indexed single after clean pairs. Signal stress interrupted the selected loop and mixed replay.
+Pre-existing guest rounding, flush-mode and FPSR discrepancies with QEMU are not fixed by this change;
+the FPCR/FPSR edge corpus matched the unmodified JIT.
+
 ## Use the broadcast register for indexed vector FMA pairs (2026-12-14)
 
 For two independent by-element FMLA/FMLS results, FMA213 writes over the temporary broadcast,
