@@ -135,12 +135,66 @@ class RootfsLibraryFetchTests(unittest.TestCase):
         setup.mkdir(parents=True)
         for name in ("install-rootfs.sh", "fetch-curl-deps.sh", "fetch-realworld-libs.sh", "debian-arm64-index.sh"):
             shutil.copy2(REPOSITORY / "Scripts/Setup" / name, setup / name)
-        (setup / "setup-rootfs.sh").write_text('#!/bin/bash\nmkdir -p "$1/lib"\ntouch "$1/lib/ld-linux-aarch64.so.1"\n')
+        (setup / "setup-rootfs.sh").write_text(
+            '#!/bin/bash\nmkdir -p "$1/lib"\n'
+            'for lib in ld-linux-aarch64.so.1 libc.so.6 ld-musl-aarch64.so.1; do echo stub > "$1/lib/$lib"; done\n')
         (setup / "setup-rootfs.sh").chmod(0o755)
         (setup / "make-ld-cache.py").write_text('import sys\nopen(sys.argv[1] + "/etc-ld-cache", "w").close()\n')
         (checkout / "Tools/aarch64-linux-gnu-cross").mkdir(parents=True)
         (checkout / "Tools/aarch64-linux-musl-cross").mkdir(parents=True)
         return checkout
+
+    def test_empty_runtime_file_keeps_the_previous_install(self):
+        checkout = self.fake_checkout()
+        setup = checkout / "Scripts/Setup/setup-rootfs.sh"
+        good = setup.read_text()
+        prefix = self.work / "prefix"
+        root = prefix / "share/bifrost/rootfs"
+        root.mkdir(parents=True)
+        (root / "keep").touch()
+        for lib in ("ld-linux-aarch64.so.1", "libc.so.6", "ld-musl-aarch64.so.1"):
+            with self.subTest(lib=lib):
+                setup.write_text(good + f': > "$1/lib/{lib}"\n')
+                result = self.run_script("install-rootfs.sh", "--prefix", str(prefix), "--no-fetch", cwd=checkout)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"/lib/{lib}", result.stderr)
+                self.assertTrue((root / "keep").exists())
+                self.assertFalse(list(root.parent.glob(".rootfs-*")))
+
+    def test_never_replace_unrelated_data(self):
+        checkout = self.fake_checkout()
+        prefix = self.work / "prefix"
+        root = prefix / "share/bifrost/rootfs"
+        root.mkdir(parents=True)
+        (root / "keep").touch()
+        result = self.run_script("install-rootfs.sh", "--prefix", str(prefix), "--no-fetch", cwd=checkout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((root / "keep").exists())
+        self.assertFalse(list(root.parent.glob(".rootfs-*")))
+
+    def test_failed_publish_preserves_old_rootfs_even_if_restore_fails(self):
+        checkout = self.fake_checkout()
+        move = self.bin / "mv"
+        for fail_restore in (False, True):
+            with self.subTest(fail_restore=fail_restore):
+                prefix = self.work / f"prefix-{fail_restore}"
+                root = prefix / "share/bifrost/rootfs"
+                (root / "lib").mkdir(parents=True)
+                (root / "lib/ld-linux-aarch64.so.1").write_bytes(b"previous")
+                # Fail the second rename (publish), optionally the third (restore) too.
+                move.write_text('#!/bin/bash\ncase "$*" in\n'
+                                '  *.rootfs-new.*) exit 1 ;;\n'
+                                + ('  *.rootfs-old.*) [[ ${!#} != */rootfs ]] || exit 1 ;;\n' if fail_restore else '')
+                                + 'esac\nexec /usr/bin/mv "$@"\n')
+                move.chmod(0o755)
+                result = self.run_script("install-rootfs.sh", "--prefix", str(prefix), "--no-fetch", cwd=checkout)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertFalse(list(root.parent.glob(".rootfs-new.*")))
+                backups = list(root.parent.glob(".rootfs-old.*"))
+                self.assertEqual(len(backups), int(fail_restore))
+                saved = backups[0] if fail_restore else root
+                self.assertEqual((saved / "lib/ld-linux-aarch64.so.1").read_bytes(), b"previous")
+                self.assertIn(str(saved), result.stderr)
 
     def test_full_rootfs_survives_a_mirror_failure(self):
         prefix = self.work / "prefix"

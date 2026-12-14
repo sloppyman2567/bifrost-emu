@@ -116,7 +116,15 @@ PARENT="$(dirname "$DEST")"
 mkdir -p "$PARENT"
 STAGE="$(mktemp -d "$PARENT/.rootfs-new.XXXXXX")"
 OLD=""
-cleanup() { rm -rf -- "$STAGE" ${OLD:+"$OLD"}; }
+# Never delete the previous rootfs on a failed publish or failed rollback.
+cleanup() {
+    rm -rf -- "$STAGE"
+    if [ -n "$OLD" ] && [ -d "$OLD" ]; then
+        if [ -e "$DEST" ] || ! mv -T -- "$OLD" "$DEST"; then
+            echo "error: previous rootfs retained at $OLD" >&2
+        fi
+    fi
+}
 trap cleanup EXIT
 
 if [ "$UPDATE" = 1 ]; then
@@ -125,6 +133,15 @@ if [ "$UPDATE" = 1 ]; then
 else
     echo "Building rootfs in $STAGE"
     BIFROST_ROOTFS_INSTALLER=1 ./Scripts/Setup/setup-rootfs.sh "$STAGE"
+    # setup-rootfs.sh also supports single-toolchain development trees. A
+    # standard install, however, promises both runtimes. Never publish a
+    # partial rebuild over an existing installation if a toolchain is damaged.
+    for lib in ld-linux-aarch64.so.1 libc.so.6 ld-musl-aarch64.so.1; do
+        if [ ! -f "$STAGE/lib/$lib" ] || [ ! -s "$STAGE/lib/$lib" ]; then
+            echo "error: incomplete rootfs: missing or empty /lib/$lib; check the toolchains in $PROJECT_ROOT/Tools" >&2
+            exit 1
+        fi
+    done
 fi
 if [ "$FULL" = 1 ]; then
     # Optional extras: a mirror problem must not cost the rootfs that was just built.
@@ -143,15 +160,21 @@ fi
 has_loader "$STAGE" || { echo "error: the built rootfs has no AArch64 loader" >&2; exit 1; }
 chmod 755 "$STAGE"   # mktemp creates 0700; other users must be able to read an installed rootfs
 
-if [ -e "$DEST" ]; then
-    OLD="$PARENT/.rootfs-old.$$"
-    mv -- "$DEST" "$OLD"
+# A plain rename can replace an empty directory, but must not discard other
+# data. Back up only a tree we would also accept for --uninstall.
+if [ -d "$DEST" ] && [ ! -L "$DEST" ] && has_loader "$DEST"; then
+    OLD="$(mktemp -d "$PARENT/.rootfs-old.XXXXXX")"
+    if ! mv -T -- "$DEST" "$OLD"; then
+        rmdir -- "$OLD"
+        OLD=""
+        exit 1
+    fi
 fi
-if ! mv -- "$STAGE" "$DEST"; then
-    [ -z "$OLD" ] || { mv -- "$OLD" "$DEST" && OLD=""; }
+if ! mv -T -- "$STAGE" "$DEST"; then
     echo "error: cannot move the new rootfs to $DEST" >&2
     exit 1
 fi
+[ -z "$OLD" ] || rm -rf -- "$OLD"
 echo "Installed rootfs: $DEST"
 if [ -n "$PROFILE" ]; then
     echo "Use it with: bifrost-emu --rootfs-profile $PROFILE PROGRAM  (see bifrost-emu --rootfs-list)"
