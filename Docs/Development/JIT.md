@@ -467,6 +467,9 @@ Blocks with mid-block exits aren't saved. Recording costs extra time on the firs
 checks the guest instructions and dependencies before installing the translation. The cache is private to your user: a CRC32C
 detects damaged records, not malicious changes. Older formats are ignored.
 
+After consecutive requests for adjacent records, the reader fetches up to 8 KiB at a time into a thread-local buffer.
+It still validates each hit separately. A merge keeps records of the same age in input order and sorts the lookup index by key.
+
 An eligible Lean block reused from disk becomes Carry **in memory** on its 5,120th entry by default. It takes more reuse than a fresh
 translation to justify recompiling an inexpensive hit during startup. A positive `BIFROST_CARRY_AFTER` overrides both
 thresholds. The installer counts entries to

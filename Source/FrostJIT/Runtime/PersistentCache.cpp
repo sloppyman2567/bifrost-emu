@@ -351,6 +351,10 @@ bool PersistentCache::init(uint64_t fp_hi, uint64_t fp_lo, const std::string& pr
 }
 
 void PersistentCache::load_index() {
+    // Opening a cache is serialized by g_open_mu. An fd can be reused
+    // across opens; never let a thread retain a read window from a previous one.
+    static uint64_t next_input_id = 0;
+    input_id_ = ++next_input_id;
     Mapped main = map_readonly(dir_ + "/main.bin", 0);
     if (main.data && header_matches(main.data, main.size, fp_hi_, fp_lo_)) {
         const auto* h = reinterpret_cast<const CacheFileHeader*>(main.data);
@@ -402,21 +406,41 @@ void PersistentCache::load_index() {
 
 // Reads the record at `offset` of a cache file of `size` bytes into the calling thread's buffer, or nullptr when no
 // whole record is there.
-// The index length saves one syscall per hit. Treat it only as a hint: bound
+// The index length avoids a separate header read. Treat it only as a hint: bound
 // the allocation, then check the actual header before exposing any bytes.
-static const CacheRecordHeader* read_record(int fd, uint64_t offset, uint64_t size, uint32_t bytes) {
+static const CacheRecordHeader* read_record(uint64_t input_id, int fd, uint64_t offset, uint64_t size, uint32_t bytes) {
     thread_local std::vector<uint8_t> buffer;
     if (fd < 0 || offset < sizeof(CacheFileHeader) || offset % 8 || offset > size ||
         bytes < sizeof(CacheRecordHeader) || bytes % 8 || bytes > size - offset || bytes > (16u << 20))
         return nullptr;
-    buffer.resize(bytes);
-    for (size_t done = 0; done < bytes;) {
-        const ssize_t n = pread(fd, buffer.data() + done, bytes - done, static_cast<off_t>(offset + done));
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return nullptr;
-        done += static_cast<size_t>(n);
+    // The cache keeps each input descriptor open for its lifetime. Read
+    // ahead only after adjacent requests, never on a scattered first hit.
+    // Cached bytes still undergo every header, checksum and guest check.
+    struct Window {
+        uint64_t input_id = 0;
+        int fd = -1;
+        uint64_t start = 0, next = 0;
+        size_t length = 0;
+    };
+    thread_local Window window;
+    const bool same = window.input_id == input_id && window.fd == fd;
+    const bool adjacent = same && window.next == offset;
+    if (!same || offset < window.start || offset + bytes > window.start + window.length) {
+        constexpr size_t kReadAhead = 8192;
+        const size_t want = adjacent && bytes < kReadAhead ? std::min<uint64_t>(kReadAhead, size - offset) : bytes;
+        window = {};
+        if (buffer.size() < want) buffer.resize(want);
+        size_t done = 0;
+        while (done < bytes) {
+            const ssize_t n = pread(fd, buffer.data() + done, want - done, static_cast<off_t>(offset + done));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return nullptr;
+            done += static_cast<size_t>(n);
+        }
+        window = {input_id, fd, offset, 0, done};
     }
-    const auto* r = reinterpret_cast<const CacheRecordHeader*>(buffer.data());
+    window.next = offset + bytes;
+    const auto* r = reinterpret_cast<const CacheRecordHeader*>(buffer.data() + (offset - window.start));
     return r->magic == CacheRecordHeader::kMagic && r->size == bytes ? r : nullptr;
 }
 
@@ -426,12 +450,14 @@ const CacheRecordHeader* PersistentCache::find(uint64_t file_key, uint64_t file_
     auto seg = std::lower_bound(segment_index_.begin(), segment_index_.end(), key,
                                 [](const SegmentEntry& e, uint64_t k) { return e.key < k; });
     if (seg != segment_index_.end() && seg->key == key) {
-        r = read_record(segment_fds_[seg->file].first, seg->offset, segment_fds_[seg->file].second, seg->size);
+        r = read_record(input_id_, segment_fds_[seg->file].first, seg->offset,
+                        segment_fds_[seg->file].second, seg->size);
     } else if (main_count_) {
         const IndexEntry* e = std::lower_bound(main_index_, main_index_ + main_count_, key,
                                                [](const IndexEntry& x, uint64_t k) { return x.key < k; });
         if (e != main_index_ + main_count_ && e->key == key && e->offset >= sizeof(CacheFileHeader))
-            r = read_record(main_fd_, e->offset, reinterpret_cast<const uint8_t*>(main_index_) - main_, e->size);
+            r = read_record(input_id_, main_fd_, e->offset,
+                            reinterpret_cast<const uint8_t*>(main_index_) - main_, e->size);
     }
     if (!r || r->file_key != file_key || r->file_offset != file_offset || (r->mt != 0) != mt) return nullptr;
     return r;
@@ -620,7 +646,8 @@ void PersistentCache::compact() {
     }
     if (merged_segment || usage > budget_) {
         const uint32_t next = generation + 1;
-        struct Kept { const CacheRecordHeader* record; uint32_t generation; bool carry = false; };
+        struct Kept { const CacheRecordHeader* record; uint32_t generation; bool carry = false; uint64_t sequence; };
+        uint64_t sequence = 0;
         std::unordered_map<uint64_t, Kept> newest;
         std::unordered_map<uint64_t, bool> touched;
         for (const auto& s : sources) {
@@ -639,7 +666,7 @@ void PersistentCache::compact() {
                     return;
                 }
                 if (r->kind != kRecordNative) return;
-                newest[index_key(r->file_key, r->file_offset, r->mt != 0)] = Kept{r, s.main ? r->generation : next};
+                newest[index_key(r->file_key, r->file_offset, r->mt != 0)] = Kept{r, s.main ? r->generation : next, false, sequence++};
             });
         }
         std::vector<std::pair<uint64_t, Kept>> order(newest.begin(), newest.end());
@@ -649,9 +676,11 @@ void PersistentCache::compact() {
             item.second.generation = next;
             item.second.carry = t->second;
         }
+        // Keep equal-age records in recording order for sequential reuse.
+        // Only the lookup index needs to be sorted by hash.
         std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
             return a.second.generation != b.second.generation ? a.second.generation > b.second.generation
-                                                              : a.first < b.first;
+                                                              : a.second.sequence < b.second.sequence;
         });
         // Don't evict a quarter of a stable working set just to recompile
         // it after each merge. Reserve a sixteenth for new writes. Grow that

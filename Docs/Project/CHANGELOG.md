@@ -67,8 +67,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   a potentially trapping floating-point instruction. Flag lookahead now checks the successor code or
   loop instructions it relied on.
 - The optional disk cache reads and verifies records with less work and retains more warm translations
-  as it fills. Code with guest instruction counting no longer shares records with ordinary runs. Background merges batch their writes
-  instead of issuing a separate write for each block.
+  as it fills. Code with guest instruction counting no longer shares records with ordinary runs. Warm launches can read several adjacent
+  records at once. Background merges also batch their writes.
 - The first run with disk caching compiles more blocks just once, including eligible blocks that
   calculate a PC-relative address or end in a call. Other blocks still get a second emission to check relocation. When disk caching and Carry are both enabled, sustained
   hits can become Carry code in memory after 5,120 entries by default. A limited number of blocks that

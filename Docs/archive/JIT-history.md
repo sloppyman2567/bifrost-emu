@@ -2,6 +2,36 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Read adjacent disk translations together (2026-12-14)
+
+A warm run of the static AArch64 zstd CLI spent 2.61 ms of 3.21 ms of lookup time reading
+records. After two adjacent requests, read up to 8 KiB starting with the second record.
+Keep equal-age records in input order during compaction rather than sorting the payload
+by hash. Each thread keys its buffer by the opened index and file descriptor. The index
+format, CRC, instruction and dependency checks are unchanged.
+
+Sixteen alternating pairs on a Ryzen 7 5800X3D, CPU 3, used the same checkout build
+relinked with the baseline or candidate cache code. The change was based on `88f5b279`.
+The checked-in zstd 1.6.0 compressed that revision's 50,313-byte CacheRecording.cpp
+on stdin with `-f -T1 -q -c -1 -`. Every output matched QEMU byte for byte.
+Median process wall times (ms), with a separate JIT cache per build and pair:
+
+| Cache | Before | After | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Off | 59.927 | 59.633 | 12/16 |
+| Empty | 70.166 | 70.030 | 9/16 |
+| Warm segments | 48.699 | 46.178 | 15/16 |
+| Warm after merge | 48.160 | 45.420 | 16/16 |
+
+Merge preparation was not timed as a warm launch. Three candidate preparations
+needed a second process because the first exited before the background merge finished.
+In a separate compacted-cache sample, pread calls fell from 3,965 to 489 for 3,965 and
+3,958 hits respectively, but read volume rose from 3.38 to 3.78 MB. Scattered access
+can waste read-ahead. This measures CLI startup and compression, not Android frame times
+or an empty OS file cache. The disk-cache suite passed, including relocation, damaged
+records and concurrent writers. A scratch test reopened a different file on the same
+descriptor and thread and checked that no buffered record crossed opens.
+
 ## Keep guest-directed signals off the recycler (2026-12-14)
 
 The worker inherited the creating thread's signal mask. A host handler on the worker could queue a signal
