@@ -61,6 +61,7 @@ uint32_t FrostJIT::prepare_block_frame(const IRBlock& ir_block) {
     // A failed emission can leave mappings behind. Only a successful
     // translation may narrow the next reset to the actual high-water mark.
     prev_max_vreg_ = 4095;
+    llsc_bucket_slot_ = 0;
     num_stack_slots_ = max_vreg - 32;
     if (num_stack_slots_ < 1) num_stack_slots_ = 1;
     const uint32_t stack_bytes = static_cast<uint32_t>(num_stack_slots_ * 8 + 64) & ~15U;

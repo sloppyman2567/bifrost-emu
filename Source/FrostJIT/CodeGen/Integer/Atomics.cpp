@@ -30,6 +30,24 @@ constexpr int32_t kTagAddr  = offsetof(CPU, excl_tag_addr);
 constexpr int32_t kTagSize  = offsetof(CPU, excl_tag_size);
 constexpr int32_t kValue    = offsetof(CPU, excl_value);
 constexpr int32_t kVersion  = offsetof(CPU, excl_ver);
+// Only the straight-line tail can consume this spill. Both addresses must
+// already be the same immutable scratch vreg after IR forwarding. An entry
+// at the store itself is a separate translation and has no cached pointer.
+bool paired_retry(const std::vector<IRInst>& ops, size_t i) {
+    if (i + 9 != ops.size()) return false;
+    const auto* p = ops.data() + i;
+    const auto& ld = p[0];
+    const auto& st = p[6];
+    if (st.op != IROp::STXR_FAST || st.arm_pc != ld.arm_pc + 8 ||
+        ld.src1 <= 32 || ld.src1 != st.src1 || st.llsc_width() != ld.llsc_width() ||
+        p[1].op != IROp::STORE_REG || p[2].op != IROp::IMM || p[3].op != IROp::ADD ||
+        p[4].op != IROp::ZEXT || p[5].op != IROp::STORE_REG ||
+        p[7].op != IROp::STORE_REG || p[8].op != IROp::BRCOND_ZERO ||
+        p[8].src1 != st.dest || p[8].branch_target() != ld.arm_pc) return false;
+    for (size_t j = 0; j < 6; ++j)
+        if (p[j].dest == ld.src1) return false;
+    return true;
+}
 } // namespace
 
 bool FrostJIT::compile_llsc_native(const IRInst& inst) {
@@ -95,6 +113,14 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
     if (inst.op == IROp::LDXR_FAST) {
         if (exclusive) {
             bucket_address();
+            // The guarded load dominates the store. No skip can jump past
+            // it, and a fault exits rather than rejoining. Reserve one slot
+            // in the frame's 64-byte allowance, disjoint from vreg spills.
+            if (w == 4 && cur_insts_ && skip_fixups_.empty() && inlined_ranges_.empty() &&
+                paired_retry(*cur_insts_, cur_op_index_)) {
+                llsc_bucket_slot_ = -8 * ++num_stack_slots_;
+                emit_store(RBP, llsc_bucket_slot_, R9);
+            }
             emit_load(RDX, R9, 0);                                   // version first,
             emit_alu_imm(RDX, 4, -2);                                // without the lock bit
             emit_store(CPU_REG, kVersion, RDX);
@@ -125,7 +151,12 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         fail.push_back(emit_jcc_rel32_placeholder(5));                                // jne fail
         emit_byte(0x83); emit_modrm_disp(7, CPU_REG, kTagSize); emit_byte(w);        // cmp dword [tag_size], w
         fail.push_back(emit_jcc_rel32_placeholder(5));
-        bucket_address();
+        // Cache only the address of the process-global bucket, never its
+        // contents or a guest memory mapping. Both guards still run.
+        if (llsc_bucket_slot_ && cur_insts_ && cur_op_index_ + 3 == cur_insts_->size())
+            emit_load(R9, RBP, llsc_bucket_slot_);
+        else
+            bucket_address();
         // A version that already differs fails without taking the bucket. On a
         // contended word most stores fail, and each failure used to pay a full
         // lock cycle (two locked instructions plus the release) for a store that

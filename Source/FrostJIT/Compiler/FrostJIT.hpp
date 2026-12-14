@@ -1997,6 +1997,7 @@ private:
     int32_t vreg_slot_[4096];
     // Number of stack slots used.
     int num_stack_slots_ = 0;
+    int32_t llsc_bucket_slot_ = 0;  // nonzero only for the paired STXR at the retry tail
     // Phase 2 loop-carried pinning (per-compile, reset at block start):
     //   arch_pin_[a]   — host reg pinned to arch GPR vreg a (0-30), -1 if not
     //                    pinned. The pinned vreg's value lives in that reg for

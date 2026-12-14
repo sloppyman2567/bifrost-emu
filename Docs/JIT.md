@@ -310,6 +310,10 @@ exactly once. A store whose reservation is already stale fails before it takes t
 that needs it unlocked and still at the reservation's version, so a bucket another thread holds fails the store at once instead of making it wait (the
 architecture allows a store-exclusive to fail, and guest loops retry). A store-release can't fail and waits for the bucket.
 
+A straight-line 32-bit load-exclusive, add-immediate, store-exclusive and status-branch retry can reuse the bucket address
+when both accesses name the same temporary. The temporary host spill is local to that block and attempt; both memory guards,
+the tag and version checks, and both compare-exchanges remain. `jit_llsc_native` covers restart at either fault.
+
 ### Guest memory barriers
 
 `DMB LD` and `DMB ST` need no instruction on x86. A full `DMB` and any `DSB` is one `lock not`. The barrier stays in the IR either way, so nothing is moved across it.

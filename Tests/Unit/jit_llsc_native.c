@@ -233,6 +233,29 @@ static void faults(void) {
     segv_count = 0;
     stlrw(page + 64, 0x11223344);
     CHECK(*(uint32_t*)(page + 64) == 0x11223344 && segv_count == 1 && segv_addr == (uint64_t)(page + 64), "F3 stlr to read-only page", segv_count, *(uint32_t*)(page + 64));
+    // The 32-bit retry tail can reuse a bucket address, but must still
+    // recover each fault separately. Vary the bucket at the same site.
+    for (int i = 0; i < 4; ++i) {
+        uint32_t* word = (uint32_t*)(page + 128 + 64 * i);
+        const uint32_t initial = i ? (uint32_t)i : UINT32_MAX;
+        *word = initial;
+        mprotect(page, 4096, i & 1 ? PROT_READ : PROT_NONE);
+        segv_count = 0;
+        uint64_t old, next, status, flags;
+        __asm__ volatile(
+            "cmp %4, %4\n"
+            "b 1f\n"
+            "1: ldaxr %w0, [%4]\n"
+            "add %w1, %w0, #1\n"
+            "stlxr %w2, %w1, [%4]\n"
+            "cbnz %w2, 1b\n"
+            "mrs %3, nzcv"
+            : "=&r"(old), "=&r"(next), "=&r"(status), "=&r"(flags)
+            : "r"(word) : "memory", "cc");
+        CHECK(segv_count == 1 && segv_addr == (uint64_t)word, "retry fault", segv_count, segv_addr);
+        CHECK(old == initial && next == initial + 1u && *word == next, "retry result", old, next);
+        CHECK(status == 0 && flags == 0x60000000u, "retry status and flags", status, flags);
+    }
     // F4: a fault between the load-exclusive and the store-exclusive does not leave a stale reservation
     // that lets a later store-exclusive to the first address succeed
     *(uint64_t*)(page + 80) = 5;
