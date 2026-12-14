@@ -251,7 +251,10 @@ void FrostJIT::flush_deferred_side_exits() {
         // A mapped register that is clean already matches cpu.regs[]; only a loop pin is clean in the allocator's books and ahead of memory.
         for (int v = 0; v < 32; ++v)
             if (vreg_home_[v] >= 0 && (vreg_dirty_[v] || arch_pin_[v] >= 0)) emit_store_arm(v, vreg_home_[v]);
-        vec_cache_writeback_all_pinned(false);
+        // Only this exit's snapshot is live. Mark the vectors we publish clean so
+        // emit_taken_path_epilogue won't store them again. swap_guard_state
+        // restores the main path's dirty bits; loop-carried pins still flush here.
+        vec_cache_writeback_all_pinned(true);
         if (exit.dispatch_only) {
             // The stop comparison already committed NZCV. Never chain
             // past the host boundary, even if the target is translated.

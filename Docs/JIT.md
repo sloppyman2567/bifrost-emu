@@ -133,7 +133,8 @@ An address that scales a pinned register, such as `[x1, x2, lsl #3]`, names the 
 #### Mid-block exits
 
 A `cbz`, `cbnz`, `tbz`, `tbnz` or `b.cond` that leaves such a loop becomes an exit in the middle of the block (`SideExit.cpp`), a `b.cond` after an `fcmp` too. Its code is placed after the block and uses the
-registers as they were at the branch. With one thread each exit has a stub entry in `blocks_`; with several it's one more edge. These blocks aren't checked by differential
+registers as they were at the branch. The exit writes pinned vectors back once, including loop-carried values, and clears dirty bits
+only in its own snapshot. With one thread each exit has a stub entry in `blocks_`; with several it's one more edge. These blocks aren't checked by differential
 replay and aren't stored in the disk cache. Test: `jit_side_exit`.
 
 ### Carry formation
