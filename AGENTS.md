@@ -8,7 +8,7 @@ graphics/audio adapters.
 
 - [Docs/Development/ARCHITECTURE.md](Docs/Development/ARCHITECTURE.md): source layout, subsystem ownership and entry points. Start here.
 - [Docs/Development/JIT.md](Docs/Development/JIT.md): **read before any JIT, shared decoder or IR work.** Keep it short (how it works now). [Docs/Development/PROFILING.md](Docs/Development/PROFILING.md): profiler and trace switches.
-- [Docs/Development/TESTS.md](Docs/Development/TESTS.md), [Docs/Development/ROOTFS.md](Docs/Development/ROOTFS.md), `Docs/Android/`: tests, guest rootfs, Android runtime.
+- [Docs/Development/TESTS.md](Docs/Development/TESTS.md), [Docs/Development/ROOTFS.md](Docs/Development/ROOTFS.md), `Docs/Development/Android/`: tests, guest rootfs, Android runtime.
 - [Docs/Players/INSTALL.md](Docs/Players/INSTALL.md): the plain install, update and remove steps for people; keep it in step with the README quick start
   and the site's Install page (`Tools/Site/install.html`).
 - [Docs/Players/COMPATIBILITY.md](Docs/Players/COMPATIBILITY.md): the summary line and the table of every program that has been run.
@@ -20,6 +20,7 @@ graphics/audio adapters.
 
 ## Working rules
 
+- If the local `.codex/memories/memory.md` index exists, consult it before working on a subsystem and give delegated reviewers the relevant entries. Keep local memory files out of Git.
 - Start from the concrete failure, trace the first wrong value and compare with a trusted reference. Prefer primary
   sources. Say which claims were checked against a source and which were only observed in tests.
 - Judge a change by the sites it reaches, not by the size of the file. Before calling something extendable rather than

@@ -124,3 +124,6 @@ local/
 /debian/*.debhelper.log
 /debian/debhelper-build-stamp
 /debian/files
+
+# Local agent notes are not repository content.
+/.codex/memories/
