@@ -472,7 +472,7 @@ def qt_widgets():
     return False
 
 
-def install(prefix, verify, dry_run, build=True):
+def install(prefix, verify, dry_run, build=True, offline=False):
     if build:
         build_missing(dry_run)
     missing = missing_provisioning()
@@ -486,7 +486,16 @@ def install(prefix, verify, dry_run, build=True):
     tree = prefix / "share/bifrost/asgard"
     microg = microg_tool()
     pending = microg_problems(microg)
-    if dry_run:
+    if offline:
+        if pending:
+            sys.exit("error: cannot install offline; missing or unusable microG APKs: "
+                     + ", ".join(f"{name} ({why})" for name, (_, why) in pending.items())
+                     + "\n  Run python3 Tools/Android/android_microg.py, then try again.")
+        for _, name, _, sha256, _ in microg.PACKAGES.values():
+            with (ROOT / MICROG / name).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
+                    sys.exit(f"error: pinned microG SHA-256 mismatch: {name}")
+    elif dry_run:
         for name, (size, why) in pending.items():
             print(f"would download microG {name} ({size / 2**20:.1f} MiB): {why}")
     else:
@@ -562,6 +571,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="list what would change and write nothing")
     parser.add_argument("--no-build", action="store_true",
                         help="do not build what is missing or out of date first; stop at what is missing")
+    parser.add_argument("--offline", action="store_true", help="use existing files only; never build or download")
     parser.add_argument("--verify", action="store_true", help="compare contents as well as size and time")
     parser.add_argument("--check-prefix", action="store_true",
                         help="check that this prefix can be installed to, change nothing and stop")
@@ -574,7 +584,7 @@ def main():
         elif args.uninstall:
             uninstall(prefix)
         else:
-            install(prefix, args.verify, args.dry_run, build=not args.no_build)
+            install(prefix, args.verify, args.dry_run, build=not (args.no_build or args.offline), offline=args.offline)
     except PermissionError as error:
         sys.exit(f"error: {error}\n  Run it as the user (or with sudo) that owns {prefix}.")
 

@@ -496,7 +496,7 @@ cross:
 PREFIX ?= /usr/local
 INSTALL_UID ?= $(shell id -u)
 CHECKOUT_UID ?= $(shell stat -c %u . 2>/dev/null || echo 0)
-install: $(if $(and $(filter 0,$(INSTALL_UID)),$(filter-out 0,$(CHECKOUT_UID)),$(if $(filter 1,$(ALLOW_ROOT_BUILD)),,yes)),install-check,$(TARGET))
+install: $(if $(filter 1,$(INSTALL_EXISTING)),install-check,$(if $(and $(filter 0,$(INSTALL_UID)),$(filter-out 0,$(CHECKOUT_UID)),$(if $(filter 1,$(ALLOW_ROOT_BUILD)),,yes)),install-check,$(TARGET)))
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 755 $(TARGET) $(DESTDIR)$(PREFIX)/bin/
 	@if [ -e Tools/sdl3/lib/libSDL3.so.0 ]; then \
@@ -512,10 +512,10 @@ install-check:
 	@if [ ! -x "$(TARGET)" ]; then \
 		echo "error: $(TARGET) is not built. Run make as your user first (so root owns no build files), then sudo make install." >&2; exit 1; \
 	fi
-	@newer=$$(find Source Include Plugins -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.inc' \) -newer "$(TARGET)" -print -quit 2>/dev/null); \
+	@[ "$(INSTALL_EXISTING)" = 1 ] || { newer=$$(find Source Include Plugins -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.inc' \) -newer "$(TARGET)" -print -quit 2>/dev/null); \
 	if [ -n "$$newer" ]; then \
 		echo "error: $(TARGET) is older than $$newer. Run make as your user first (so root owns no build files), then sudo make install." >&2; exit 1; \
-	fi
+	fi; }
 
 uninstall:
 	@[ -e "$(DESTDIR)$(PREFIX)/bin/bifrost-emu" ] || { echo "no bifrost-emu in $(DESTDIR)$(PREFIX)/bin"; \
@@ -560,7 +560,9 @@ deb:
 # deps asks for sudo itself, and only if a package is missing.
 ASGARD_TOOLS := python3 java javac keytool clang ld.lld debugfs readelf curl
 BOOTSTRAP_PREFIX = $(if $(filter file undefined,$(origin PREFIX)),$(HOME)/.local,$(PREFIX))
-.PHONY: install-asgard uninstall-asgard provision-asgard android-provision deps bootstrap
+.PHONY: install-asgard uninstall-asgard provision-asgard android-provision deps bootstrap install-local
+install-local:
+	sh ./install.sh --reuse-build --prefix "$(BOOTSTRAP_PREFIX)"
 deps:
 	Scripts/Setup/install-deps.sh
 
@@ -593,7 +595,7 @@ android-provision:
 	python3 Tools/Android/android_microg.py
 
 install-asgard:
-	Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)"
+	python3 Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)" $(if $(filter 1,$(ASGARD_OFFLINE)),--offline)
 
 uninstall-asgard:
 	Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)" --uninstall

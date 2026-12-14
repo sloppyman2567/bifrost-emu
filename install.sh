@@ -5,6 +5,7 @@
 #   sh install.sh                         # asks what to install
 #   sh install.sh --emulator              # the emulator only
 #   sh install.sh --asgard                # the emulator and Asgard (Android)
+#   sh install.sh --reuse-build           # install existing emulator + Asgard, no builds or downloads
 #   sh install.sh --rootfs | --no-rootfs  # a Linux rootfs for the emulator (default: asked)
 #   sh install.sh --prefix DIR            # install under DIR instead of ~/.local
 #   sh install.sh --skip-deps             # use the host packages already installed
@@ -57,6 +58,7 @@ MODE=""
 WANT_ROOTFS=""
 PREFIX=${BIFROST_PREFIX:-${HOME:?HOME is not set}/.local}
 SKIP_DEPS=0
+REUSE_BUILD=0
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -68,6 +70,7 @@ while [ $# -gt 0 ]; do
         --prefix)    [ $# -ge 2 ] || die "--prefix needs a directory"
                      PREFIX=$2; shift ;;
         --skip-deps) SKIP_DEPS=1 ;;
+        --reuse-build) REUSE_BUILD=1 ;;
         --dry-run)   DRY_RUN=1 ;;
         --help|-h)   usage; exit 0 ;;
         *)           die "unknown option: $1 (try --help)" ;;
@@ -161,21 +164,29 @@ if is_immutable && ! in_container; then
 fi
 
 # ── What to install ────────────────────────────────────────────────────
-if [ -z "$MODE" ]; then
+if [ -z "$MODE" ] && [ "$REUSE_BUILD" = 0 ]; then
     say ""
     say "${BOLD}What would you like to install?${RESET}"
     say "Everything goes under $PREFIX."
     say "  1) bifrost-emu              run ARM64 Linux programs"
     say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.3 GB of downloads)"
+    say "  3) reuse existing build   install Bifrost + Asgard without building or downloading"
     while :; do
-        printf 'Choice [1/2]: '
+        printf 'Choice [1/2/3]: '
         read -r answer || die "no answer; run again with --emulator or --asgard"
         case "$answer" in
             1) MODE=emulator; break ;;
             2) MODE=asgard; break ;;
-            *) say "Please type 1 or 2." ;;
+            3) MODE=asgard; REUSE_BUILD=1; break ;;
+            *) say "Please type 1, 2 or 3." ;;
         esac
     done
+fi
+
+if [ "$REUSE_BUILD" = 1 ]; then
+    MODE=${MODE:-asgard}
+    [ "$WANT_ROOTFS" != 1 ] || die "--reuse-build cannot build a Linux rootfs; omit --rootfs"
+    WANT_ROOTFS=0
 fi
 
 if [ "$MODE" = emulator ] && [ -z "$WANT_ROOTFS" ]; then
@@ -191,6 +202,15 @@ if [ "$MODE" = emulator ] && [ -z "$WANT_ROOTFS" ]; then
     esac
 fi
 [ -n "$WANT_ROOTFS" ] || WANT_ROOTFS=0
+
+if [ "$REUSE_BUILD" = 1 ]; then
+    step "Installing the existing build to $PREFIX"
+    run make install-check INSTALL_EXISTING=1
+    if [ "$MODE" = asgard ]; then
+        run make install-asgard PREFIX="$PREFIX" ASGARD_OFFLINE=1
+    fi
+    run make install PREFIX="$PREFIX" INSTALL_EXISTING=1
+else
 
 # ── Host packages ──────────────────────────────────────────────────────
 step "Host packages"
@@ -277,6 +297,8 @@ if [ "$WANT_ROOTFS" = 1 ]; then
     note "about 235 MB of guest toolchains, then the libraries; an interrupted run resumes"
     run Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" || die "the rootfs setup failed; run this again to resume"
 fi
+
+fi  # fresh setup
 
 # ── Done ───────────────────────────────────────────────────────────────
 step "Done"

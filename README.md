@@ -47,6 +47,8 @@ make bootstrap       # installs what it needs, builds, downloads the Android run
 
 `sh install.sh` asks instead: the emulator alone (then whether to add a Linux rootfs) or the emulator with Asgard.
 
+Already built and provisioned the checkout? Run `sh install.sh --reuse-build` (or choose **3** in the installer) to copy it to `~/.local` without an AppImage, a rebuild, or a download.
+
 Add `~/.local/bin` to your `PATH`. If a download stops, run the command again: it resumes. Then:
 
 ```bash

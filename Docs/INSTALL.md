@@ -10,6 +10,12 @@ about 1.3 GB to download and about 1.3 GB of disk for the Android part. To check
 
 ## Install
 
+**Already built?** Run `sh install.sh --reuse-build` (or choose **3** in `sh install.sh`) to
+install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads.
+Use `--reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
+missing. If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
+with `type -a bifrost-emu asgard`.
+
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu
 make bootstrap

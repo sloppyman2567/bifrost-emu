@@ -203,6 +203,21 @@ class AsgardInstallTests(unittest.TestCase):
         self.run_installer()
         self.assertIn("0 to copy", self.run_installer())
 
+    def test_offline_reuses_built_files_without_downloading(self):
+        self.forbid_downloads()
+        self.run_installer("--offline")
+        self.assertEqual((self.tree / "build/microg" / GMS).read_bytes(), RELEASE[GMS])
+
+    def test_offline_rejects_missing_or_corrupt_apks_before_writing(self):
+        self.forbid_downloads()
+        apk = self.microg / GMS
+        apk.unlink()
+        self.assertIn("cannot install offline", self.run_installer("--offline", expect=1))
+        self.assertFalse(self.prefix.exists())
+        apk.write_bytes(b"\0" * len(RELEASE[GMS]))
+        self.assertIn("SHA-256 mismatch", self.run_installer("--offline", expect=1))
+        self.assertFalse(self.prefix.exists())
+
     def test_dry_run_writes_nothing(self):
         before = self.snapshot()
         output = self.run_installer("--dry-run")
