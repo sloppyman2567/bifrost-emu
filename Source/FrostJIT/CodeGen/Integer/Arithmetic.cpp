@@ -122,6 +122,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             }
             return 0;
         }
+        case IROp::GUEST_PC_IMM:
+            if (inst.dest) {
+                const int dest = alloc_reg_for(inst.dest, -1);
+                emit_mov_imm64(dest, inst.imm_value());
+                note_host_reloc(HostReloc::GuestPc);
+            }
+            return 0;
         case IROp::IMM:
             if (inst.dest) {
                 // A recording compile keeps constants that could be guest PCs

@@ -13,7 +13,7 @@ static bool may_use_vector_registers(const IRInst& inst) {
         case IROp::LOAD_REG: return inst.is_fp_load();
         case IROp::STORE_REG: return inst.is_fp_store();
         case IROp::NOP: case IROp::MEMORY_BARRIER: case IROp::CLEAR_EXCLUSIVE:
-        case IROp::IMM: case IROp::MOV: case IROp::LOAD_MEM: case IROp::STORE_MEM:
+        case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV: case IROp::LOAD_MEM: case IROp::STORE_MEM:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
         case IROp::AND: case IROp::OR: case IROp::XOR:
         case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:

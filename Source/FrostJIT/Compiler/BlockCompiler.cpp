@@ -194,6 +194,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     size_t block_start = code_buf_used_;
     // ── Translate ARM64 → IR ─────────────────────────────────────
     IRBlock ir_block;
+    ir_block.keep_guest_pc = recording_;
     struct ReuseInsts {  // a block's IR keeps the memory of the one before
         std::vector<IRInst>& kept; std::vector<IRInst>& used;
         ReuseInsts(std::vector<IRInst>& k, std::vector<IRInst>& u) : kept(k), used(u) { used.swap(kept); used.clear(); }
@@ -980,7 +981,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         bool may_call_out = false;
         for (const IRInst& inst : ir_block.insts) {
             switch (inst.op) {
-                case IROp::NOP: case IROp::IMM: case IROp::MOV:
+                case IROp::NOP: case IROp::IMM: case IROp::GUEST_PC_IMM: case IROp::MOV:
                 case IROp::LOAD_REG: case IROp::STORE_REG:
                 case IROp::LOAD_MEM: case IROp::STORE_MEM:
                 case IROp::ADD: case IROp::SUB: case IROp::MUL:

@@ -138,7 +138,7 @@ bool FrostJIT::loop_allows_extra_pins(const std::vector<IRInst>& instructions) c
                 if (&inst != &instructions.back() || inst.fallthru_params().edge != FollowedEdge::None ||
                     inst.branch_target() != current_start_pc_) return false;
                 break;
-            case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
             case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::SMULH: case IROp::UMULH:
             case IROp::UDIV: case IROp::SDIV: case IROp::AND: case IROp::OR: case IROp::XOR:
             case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR: case IROp::NOT: case IROp::NEG:
@@ -288,7 +288,7 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
                 // registers in compile_guarded_mem, plus any effective address.
                 if (inst.load_mem_params().offset || data_tbi()) scratch = 4;
                 break;
-            case IROp::NOP: case IROp::IMM: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::LOAD_REG: case IROp::STORE_REG:
             case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR:
             case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
             case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:

@@ -39,8 +39,8 @@ int main(int argc, char** argv) {
     if (argc != 3) { fprintf(stderr, "usage: %s ADDRESS FILE\n", argv[0]); return 2; }
     const uintptr_t at = strtoull(argv[1], NULL, 0);
     const int fd = open(argv[2], O_RDWR | O_CREAT | O_TRUNC, 0600);
-    const size_t size = 4096;
-    uint8_t page[4096] = {0};
+    const size_t size = 8192;
+    uint8_t page[8192] = {0};
     memcpy(page, kernel_code, sizeof kernel_code);
     // Typed path: a fault PC, both exits of a CBZ and a return.
     static const uint32_t checked_load[] = {
@@ -58,6 +58,27 @@ int main(int argc, char** argv) {
         0x8b010000, 0xd65f03c0,  // add x0,x0,x1; ret
         0x10000000, 0,          // 3: .quad 0x10000000
     };
+    // Separate typed blocks for direct and indirect links. The latter
+    // uses x30 as both the old target register and the new link register.
+    static const uint32_t direct_link[] = {
+        0xaa1e03e9, 0x94000003,  // mov x9,x30; bl at+0x210
+        0xaa0903fe, 0xd65f03c0,  // mov x30,x9; ret
+        0xaa1e03e0, 0xd65f03c0,  // mov x0,x30; ret
+    };
+    static const uint32_t indirect_link[] = {
+        0xaa1e03e9, 0x1000009e, 0xd63f03c0,  // mov x9,x30; adr x30,at+0x234; blr x30
+        0xaa0903fe, 0xd65f03c0,              // mov x30,x9; ret
+        0xaa1e03e0, 0xd65f03c0,              // mov x0,x30; ret
+    };
+    // Cross the 4 KiB boundary: ADRP uses the first instruction's page;
+    // ADR targets an odd address on the preceding page, not a scalar.
+    static const uint32_t page_address[] = {
+        0xb0000000, 0x30ffffe1,  // adrp x0,at+0x1000; adr x1,at+0xffd
+        0x8b010000, 0xd65f03c0,  // add x0,x0,x1; ret
+    };
+    memcpy(page + 0x200, direct_link, sizeof direct_link);
+    memcpy(page + 0x220, indirect_link, sizeof indirect_link);
+    memcpy(page + 0xffc, page_address, sizeof page_address);
     memcpy(page + 0x80, checked_load, sizeof checked_load);
     memcpy(page + 0xa0, address_data, sizeof address_data);
     if (fd < 0 || write(fd, page, size) != (ssize_t)size) { perror("kernel file"); return 1; }
@@ -75,6 +96,14 @@ int main(int argc, char** argv) {
     const uint64_t zero = 0, value = 35;
     if (load(&zero) != 13 || load(&value) != 42 || addresses() != 2 * at + 0xc0 + 0x10000000) {
         fprintf(stderr, "jit_disk_cache_relocated: FAIL at %#lx\n", (unsigned long)at);
+        return 1;
+    }
+    uint64_t (*direct)(void) = (void*)(at + 0x200);
+    uint64_t (*indirect)(void) = (void*)(at + 0x220);
+    uint64_t (*boundary)(void) = (void*)(at + 0xffc);
+    if (direct() != at + 0x208 || indirect() != at + 0x22c || boundary() != 2 * at + 0x1ffd) {
+        fprintf(stderr, "jit_disk_cache_relocated: wrong link or page-relative address at %#lx\n",
+                (unsigned long)at);
         return 1;
     }
     close(fd);

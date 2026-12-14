@@ -40,6 +40,7 @@ namespace {
 // The guest PC bias of the proof compile: page aligned, moves values across
 // the 4 GiB boundary and mixes bits so a non-linear use of a PC shows.
 constexpr uint64_t kOracleBias = 0x1234567000ULL;
+static_assert((kOracleBias & 0xfff) == 0);
 
 // Why a block stays unrecorded (PersistentCache::unrecordable_by).
 enum RecordFailure : int {
@@ -216,7 +217,10 @@ static uint64_t oracle_bias(uint64_t start_pc, uint64_t window) {
 
 bool FrostJIT::begin_recording(uint64_t start_pc) {
     Memory::CodeOrigin origin;
-    if (!guest_memory_->code_origin(start_pc, origin)) return false;
+    // Match architectural ADRP's low 12 PC bits across all placements of
+    // this file offset, independent of the host's page size.
+    if (!guest_memory_->code_origin(start_pc, origin) || ((start_pc ^ origin.file_offset) & 0xfff))
+        return false;
     record_bias_ = oracle_bias(start_pc, guest_memory_->window_size());
     record_origin_.file_key = origin.file_key;
     record_origin_.file_offset = origin.file_offset;
@@ -286,9 +290,9 @@ void FrostJIT::discard_oracle_effects(size_t edge_mark, size_t flagdep_mark) {
     flag_dep_table_.truncate(flagdep_mark);
 }
 
-// Compares the two compiles and, if every difference is explained, builds the record.
-// Contiguous, terminal blocks only. No guest PC enters the dataflow;
-// the only PC literals are the entry, fault PCs and terminal targets.
+// Contiguous, terminal blocks only. PC-derived data is limited to ADR,
+// ADRP and a terminal call's link address, all emitted as named imm64
+// fields. Entry, fault and branch PCs use their existing relocations.
 // In-block rel32 displacements cancel the block base. Counter slots use
 // page-offset bits only. Self-loop sentinels and native libc entries
 // explicitly require proof even if the other tests would accept them.
@@ -303,23 +307,29 @@ bool FrostJIT::typed_shape(const CompileCapture& a) const {
     static_assert(CPU::JIT_STAT_SLOTS * 4 <= Memory::PAGE_SIZE);
     const uint64_t end = a.start_pc + a.words.size() * 4;
     uint64_t branch = 0;
+    std::vector<uint64_t> address_values;
     for (size_t i = 0; i < a.words.size(); ++i) {
         DecodedInst d;
         if (!decode(d, a.words[i]) || d.pc_relative || d.is_vec) return false;
         if (i + 1 == a.words.size()) {
             switch (d.cls) {
-                case I::B: case I::Bcond: case I::CBZ: case I::CBNZ: case I::TBZ: case I::TBNZ:
+                case I::B: case I::BL: case I::Bcond: case I::CBZ: case I::CBNZ: case I::TBZ: case I::TBNZ:
                     branch = end - 4 + uint64_t(d.imm);
                     if (branch == a.start_pc || branch < 65536 || branch >= guest_memory_->window_size() ||
                         branch + record_bias_ < 65536 || branch + record_bias_ >= guest_memory_->window_size())
                         return false;
                     break;
-                case I::RET: case I::BR: break;
+                case I::RET: case I::BR: case I::BLR: break;
                 default: return false;
             }
             break;
         }
         switch (d.cls) {
+            case I::ADR: case I::ADRP: {
+                const uint64_t pc = a.start_pc + i * 4;
+                address_values.push_back((d.cls == I::ADRP ? pc & ~uint64_t{0xfff} : pc) + d.imm);
+                break;
+            }
             case I::ADD_IMM: case I::SUB_IMM: case I::ADDS_IMM: case I::SUBS_IMM:
             case I::ADD_REG: case I::SUB_REG: case I::ADDS_REG: case I::SUBS_REG:
             case I::AND_IMM: case I::ORR_IMM: case I::EOR_IMM: case I::ANDS_IMM:
@@ -340,11 +350,13 @@ bool FrostJIT::typed_shape(const CompileCapture& a) const {
     for (const auto& f : a.fields) {
         if (f.kind == HostReloc::None) return false;
         if (f.kind == HostReloc::GuestPc && !target(f.value) &&
-            (f.value < a.start_pc || f.value >= end || (f.value & 3))) return false;
+            (f.value < a.start_pc || f.value >= end || (f.value & 3)) &&
+            std::find(address_values.begin(), address_values.end(), f.value) == address_values.end()) return false;
     }
     return true;
 }
 
+// Compare against the shifted compile when supplied; otherwise trust only named fields.
 int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof, std::vector<uint8_t>& out) {
     if (!a.ok || (proof && !proof->ok)) return kFailCapture;
     if (proof && (a.code.size() != proof->code.size() || a.fields.size() != proof->fields.size() ||
@@ -629,7 +641,8 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
     (void)emu;
     if (disk_cache_->mode() != PersistentCache::Mode::On) return nullptr;
     Memory::CodeOrigin origin;
-    if (!guest_memory_->code_origin(start_pc, origin)) return nullptr;
+    if (!guest_memory_->code_origin(start_pc, origin) || ((start_pc ^ origin.file_offset) & 0xfff))
+        return nullptr;
     const CacheRecordHeader* h = disk_cache_->find(origin.file_key, origin.file_offset, mt_active());
     if (!h || h->kind != kRecordNative) {
         disk_cache_->misses.fetch_add(1, std::memory_order_relaxed);

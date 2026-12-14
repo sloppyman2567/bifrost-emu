@@ -54,7 +54,7 @@ void FrostJIT::clobber_flags(bool dead, bool rdx_only) {
 // else that gets compiled meanwhile stores them first (resolve_nzcv_lazy).
 bool FrostJIT::nzcv_lazy_safe_op(const IRInst& inst) {
     switch (inst.op) {
-        case IROp::NOP: case IROp::IMM: case IROp::MOV:
+        case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
         case IROp::LOAD_REG: case IROp::STORE_REG:
         case IROp::LOAD_MEM: case IROp::STORE_MEM:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:

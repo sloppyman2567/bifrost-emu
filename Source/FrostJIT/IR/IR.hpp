@@ -427,6 +427,7 @@ enum class IROp : uint8_t {
     // implementation in Crypto.hpp).
     AES_CRYPTO,
     FP_CSEL,  // fcsel Sd/Dd,Sn,Sm,cond → v[d].lo = cond ? v[n].lo : v[m].lo; v[d].hi=0
+    GUEST_PC_IMM, // relocatable guest address; never a foldable scalar constant
 };
 // Condition codes (same encoding as ARM64 cond field).
 // 0=EQ, 1=NE, 2=CS, 3=CC, 4=MI, 5=PL, 6=VS, 7=VC,
@@ -744,6 +745,7 @@ struct IRBlock {
     int dce_removed = 0;
     int fold_subst  = 0;
     bool fwd_enabled = false;  // load-forwarding ran (BIFROST_BLOCK_TRACE reports it)
+    bool keep_guest_pc = false;  // disk recording preserves PC provenance
     IRBlock() = default;
 };
 // Translate a single ARM64 instruction into IR ops.

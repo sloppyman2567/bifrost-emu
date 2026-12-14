@@ -549,7 +549,10 @@ A new history section can make an older "not measured" or "next section" line wr
   not reused), so a missing declaration shows as `host-address` in `[JIT] disk cache unrecordable:`.
   Only extend `typed_shape` when neither instruction selection nor unlabelled bytes depend on the shifted
   PC or code base. Label guest PC fields at their emitters, never by value alone. Unknowns must retain
-  the second compile. Compare the entire candidate with an independent shifted compile in verify mode;
+  the second compile. Recording keeps ADR/ADRP and link addresses as `GUEST_PC_IMM`: never fold or
+  rematerialize that value as an ordinary immediate. The block's guest PC and backing-file offset must
+  agree in their low 12 bits on both record and install, so an ADRP delta is unchanged after remapping.
+  Compare the entire candidate with an independent shifted compile in verify mode;
   rerun `jit_disk_cache` at both guest placements and check `typed_mismatches=0`.
   A new per-block side table needs the install path to fill it too (`install_cached`).
 - `cpu.pc` is not maintained across a patched chain edge (`defer_pc_store`: every chain-skip layout). A static exit

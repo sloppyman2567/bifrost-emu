@@ -139,6 +139,29 @@ that address information through IR and code generation; simply widening the
 allowlist cannot prove those values relocate. Keep the shifted compiler as the
 verification reference, including loads on both sides of the 4 GiB boundary.
 
+### Keep PC-derived values relocatable (2026-12-14)
+
+The recorder keeps ADR/ADRP and BL/BLR link values as relocatable immediates
+instead of folding them into ordinary constants. The recorder and installer
+both require the block's file offset and PC to agree in their low 12 bits.
+Terminal calls keep their existing branch behavior, including reading the
+old X30 before BLR X30 writes its link. Ordinary compilation and the cache's
+default setting stay unchanged. Shape checks and the shifted-compile fallback
+remain in place.
+
+Six alternating pairs on the Ryzen 7 5800X3D and RX 7600 used offline microG
+Settings, a warm Asgard broker, an empty private 256 MiB JIT cache for each
+launch, and the normal compaction delay. Median app-process start to
+`APP_WINDOW_GPU` fell from 3,692 to 3,499 ms (candidate faster in all six;
+median paired change −4.86%). Median time to the window-open marker fell
+from 2,445 to 2,326 ms. Three uncontended warm pairs were effectively flat (+0.4% paired median).
+
+A separate verbose verify run found zero shifted-compile mismatches in
+220,916 single-emission candidates and zero stored-record mismatches;
+48 differently shaped blocks were counted separately. `jit_disk_cache`
+passed with the address arithmetic and direct/indirect return-address
+checks below and above 4 GiB; both placements also passed under QEMU.
+
 ## Record eligible Lean blocks from one emission (2026-12-13)
 
 On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,

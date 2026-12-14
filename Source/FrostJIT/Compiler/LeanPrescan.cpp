@@ -256,7 +256,7 @@ void FrostJIT::scan_covered_guards(const std::vector<IRInst>& insts) {
         if (op.op == IROp::BRCOND_SKIP) return;
     const auto straight_line = [](IROp op) {
         switch (op) {
-            case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
             case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR:
             case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::NOT: case IROp::NEG:
             case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:

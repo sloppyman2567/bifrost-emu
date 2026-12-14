@@ -138,7 +138,7 @@ static uint64_t mask_for_width(uint8_t bits) {
 static bool is_pure(IROp op) {
     switch (op) {
         case IROp::NOP:
-        case IROp::IMM:
+        case IROp::IMM: case IROp::GUEST_PC_IMM:
         case IROp::MOV:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
         case IROp::AND: case IROp::OR:  case IROp::XOR:
@@ -1019,6 +1019,7 @@ void dump_ir(const IRBlock& block, FILE* out) {
                     case IROp::MEMORY_BARRIER: return "MEMORY_BARRIER";
                     case IROp::CLEAR_EXCLUSIVE: return "CLEAR_EXCLUSIVE";
                     case IROp::IMM: return "IMM";
+                    case IROp::GUEST_PC_IMM: return "GUEST_PC_IMM";
                     case IROp::MOV: return "MOV";
                     case IROp::LOAD_REG: return "LOAD_REG";
                     case IROp::STORE_REG: return "STORE_REG";

@@ -466,9 +466,10 @@ The promoted code is never saved. A later process starts again with Lean. Record
 `BIFROST_CARRY=0` and the immediate compiler setting (`BIFROST_CARRY_AFTER=0`) leave cache hits as Lean without a budget.
 Test: `jit_carry_follow`.
 
-Recording finishes before publication and copies only the fault entries added by this block. Calls, literal loads, ADR/ADRP,
-self-loop slots and unclassified immediates still need the second compile. The comparison checks even the bytes between
-relocations. `BIFROST_JIT_DISK_CACHE=verify` runs that independent compile on single-emission candidates too, compares the
+Recording finishes before publication and copies only the fault entries added by this block. Eligible blocks with ADR/ADRP
+or a terminal BL/BLR can use one emission. Their address or return address stays separate from ordinary constants and
+is relocated when the block is loaded. Literal loads, native in-block calls, self-loop slots and unclassified immediates
+still need the second compile. The comparison checks even the bytes between relocations. `BIFROST_JIT_DISK_CACHE=verify` runs that independent compile on single-emission candidates too, compares the
 complete canonical records and uses only the checked result. In verbose stats, `typed` counts those candidates (not disk
 hits) and `typed_mismatches` counts disagreements with the independent compile. Expect zero disagreements.
 

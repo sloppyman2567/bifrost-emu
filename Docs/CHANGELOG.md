@@ -56,8 +56,8 @@ These notes include changes made after the original 2.0.0 build. Update your ins
 - The optional disk cache reads and verifies records with less work and retains more warm translations
   as it fills. Code with guest instruction counting no longer shares records with ordinary runs. Background merges batch their writes
   instead of issuing a separate write for each block.
-- Some blocks can be recorded after one emission rather than two. Blocks that cannot prove relocation
-  still get a second emission to check it. When disk caching and Carry are both enabled, sustained
+- The first run with disk caching compiles more blocks just once, including eligible blocks that
+  calculate a PC-relative address or end in a call. Other blocks still get a second emission to check relocation. When disk caching and Carry are both enabled, sustained
   hits can become Carry code in memory; the disk copy stays in the simpler Lean form.
 - Tracy shows the phases of a code-cache recycling round. [Performance checks](PERFORMANCE.md)
   now compare FrostJIT, Dynarmic, ARMeilleure and, on Android, Waydroid's libndk against native controls.
