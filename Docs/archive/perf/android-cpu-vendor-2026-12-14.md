@@ -35,6 +35,23 @@ wins in twelve pairs. The column medians are affected by run-to-run
 drift and are not the estimate of the vendor effect. All 24 translated
 output payloads matched the reference, excluding timestamps.
 
+## FrostJIT context for the same ARM64 binaries
+
+| Workload | FrostJIT, outside KVM | Houdini AMD reporting, in KVM | Houdini Intel reporting, in KVM |
+|---|---:|---:|---:|
+| Android CoreMark, iter/s (higher is better) | 17,526 | 14,517 | 23,747 |
+| Compiled Android mixed, ms/batch (lower is better) | 146.71 | 966.74 | 939.90 |
+
+The FrostJIT CoreMark result comes from the earlier [Android CoreMark
+comparison](fresh-2026-12-14.md), using the same NDK r30 ARM64 executable
+and 350,000 iterations. The FrostJIT mixed result comes from the
+[rebuilt checkout test](../JIT-history.md#clear-upper-lanes-on-mixed-fp-writes-2026-12-14),
+using the same ARM64 mixed executable and 16 counterbalanced pairs against
+the older FrostJIT build. Both ran on the same physical Ryzen, but FrostJIT
+ran directly on Linux and the vendor comparison ran in a KVM guest.
+Treat the table as context, not a matched head-to-head or a game ranking.
+No FrostJIT result is included for this pointer-chase executable.
+
 ## Random dependent pointer chase
 
 Both architectures used the same compiled C benchmark, with the same
