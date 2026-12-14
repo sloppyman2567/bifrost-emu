@@ -394,6 +394,37 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     return 0;
                 }
             }
+            const auto emit_bmi2_shift = [&](int d, int value, int count) {
+                const int pp = inst.op == IROp::SHL ? 1 : inst.op == IROp::SAR ? 2 : 3;
+                // VEX.0F38 F7 /r, inverted R/B and vvvv (the count).
+                emit_byte(0xC4);
+                emit_byte(0x42 | (d < 8 ? 0x80 : 0) | (value < 8 ? 0x20 : 0));
+                emit_byte((inst.gpr_shift_params().width == 32 ? 0 : 0x80) | ((count ^ 15) << 3) | pp);
+                emit_byte(0xF7);
+                emit_byte(modrm(3, d, value));
+            };
+            // SHL would force live NZCV out of RFLAGS. SHLX leaves it intact for
+            // a following select or branch. Only reuse a consumed scratch value
+            // and an unused count register: allocating here could evict the input.
+            if (inst.op == IROp::SHL && flags_in_host_ && has_bmi2() && !dbg().no_bmi2_shift &&
+                inst.gpr_shift_params().width != 32 && inst.dest > 32 && inst.dest < 4096 &&
+                inst.dest != inst.src1 && inst.dest != inst.src2 && inst.src1 != inst.src2 &&
+                inst.src1 > 32 && inst.src1 < 4096 && inst.src1 <= max_vreg_ &&
+                vreg_last_use_this_op(inst.src1) && vreg_last_use_this_op(inst.src2)) {
+                const auto imm = jit_consts_.find(inst.src2);
+                const int value = vreg_home_[inst.src1];
+                if (imm != jit_consts_.end() && imm->second >= 4 && imm->second < 64 &&
+                    value >= 0 && reg_vreg_[value] == inst.src1 && !(pinned_host_regs_ & (1u << value))) {
+                    for (int count : ALLOC_REGS) {
+                        if (reg_vreg_[count] != -1 || (pinned_host_regs_ & (1u << count))) continue;
+                        kill_vreg(inst.src2);
+                        emit_mov_imm32_zext(count, static_cast<uint32_t>(imm->second));
+                        emit_bmi2_shift(value, value, count);
+                        set_vreg_reg(inst.dest, value);
+                        return 0;
+                    }
+                }
+            }
             clobber_flags();
             // ── Constant-count immediate shift ──
             // If src2 is a block-local IMM constant (dead after this op and
@@ -444,13 +475,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 int value, count;
                 ensure_two_vregs(inst.src1, inst.src2, &value, &count);
                 const int d = result_reg(inst.src1, value, value == count ? -1 : count);
-                const int pp = inst.op == IROp::SHL ? 1 : inst.op == IROp::SAR ? 2 : 3;
-                // VEX.0F38 F7 /r, inverted R/B and vvvv (the count).
-                emit_byte(0xC4);
-                emit_byte(0x42 | (d < 8 ? 0x80 : 0) | (value < 8 ? 0x20 : 0));
-                emit_byte((inst.gpr_shift_params().width == 32 ? 0 : 0x80) | ((count ^ 15) << 3) | pp);
-                emit_byte(0xF7);
-                emit_byte(modrm(3, d, value));
+                emit_bmi2_shift(d, value, count);
                 set_vreg_reg(inst.dest, d);
                 return 0;
             }

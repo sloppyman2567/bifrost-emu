@@ -264,7 +264,10 @@ instructions to fold together, and the code generator checks the same conditions
 
 High-half multiply keeps one operand in its allocated register. Only RAX and RDX need evacuation.
 On BMI2 hosts, variable left, right and arithmetic right shifts take the count from its current register.
-Rotates, older hosts and `BIFROST_NO_BMI2_SHIFT=1` use CL. Test: `jit_mulh_shift`.
+Variable rotates, older hosts and `BIFROST_NO_BMI2_SHIFT=1` use CL for variable counts.
+A 64-bit left shift by 4–63 can also use SHLX to preserve live host flags when its input is a
+consumed temporary and a register is free for the count. Otherwise it keeps the immediate shift.
+Tests: `jit_mulh_shift`, `jit_nzcv_fault`.
 
 ## Guest memory
 
