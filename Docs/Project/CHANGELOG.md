@@ -12,7 +12,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Updates to the 2.0.0 source tree through December 14
 
-These notes include changes made after the original 2.0.0 build. Update your installed copy to pick them up.
+These changes are in the source tree after the original 2.0.0 build. They aren't in the original release downloads.
 
 #### Installing and using Asgard
 
@@ -20,8 +20,9 @@ These notes include changes made after the original 2.0.0 build. Update your ins
   `sh install.sh --reuse-build`, or use `make install-local`. This copies the existing build to `~/.local`
   by default. It does not rebuild or download anything and tells you if a file is missing.
 - Run `sudo make uninstall-global` from the checkout to remove the source-installed Bifrost, Asgard and
-  default Linux rootfs under `/usr/local`. It leaves per-user installs, game saves and the checkout alone.
-  See [Install and update](../Players/INSTALL.md) for details.
+  default Linux rootfs under `/usr/local`. It leaves per-user installs, named rootfs profiles, game saves and
+  unrelated files alone. An incomplete rootfs cannot replace a working one. If an update and its rollback
+  both fail, the installer keeps the previous rootfs backup. See [Install and update](../Players/INSTALL.md).
 - On KDE, running games use their app name and icon in System Monitor without adding a menu shortcut.
   Shortcut creation is still optional, and the raw Processes view may still show the underlying process name.
 - microG settings and sign-in windows are resizable but open at the default size next time. Only the main
@@ -30,7 +31,18 @@ These notes include changes made after the original 2.0.0 build. Update your ins
   slowdowns and fits the progress line to the terminal width.
 - The bundled SDL3 build skips opening devices that its controller and sensor filters can already rule out.
   Hotplug and system SDL builds are unchanged.
-- The project site puts setup, gameplay, and compatibility first. Technical pages are still available.
+- The project site shows the Asgard app library, keeps content centered with the sidebar open or closed,
+  and lets readers search and filter the game list. Solar Smash is listed as playable: the maintainer reports
+  fewer early crashes, but maximizing the window while pressing Play can still freeze the game.
+
+#### Documentation
+
+- [Start at the docs index](../README.md). Player guides, developer references and project notes now have separate
+  folders. The short Asgard guide covers installing and playing an APK; the detailed commands and settings are
+  in the [developer reference](../Development/Android/ANDROID_APK_REFERENCE.md).
+- Added guides for [controller and display settings](../Players/Controls.md) and [keeping saves](../Players/Saves.md).
+  Historical game reports and benchmark evidence are still available. The roadmap separates measured results
+  from planned work, including the still-pending glibc 2.44 guest rootfs.
 
 #### FrostJIT and the disk cache
 
@@ -60,6 +72,14 @@ These notes include changes made after the original 2.0.0 build. Update your ins
   calculate a PC-relative address or end in a call. Other blocks still get a second emission to check relocation. When disk caching and Carry are both enabled, sustained
   hits can become Carry code in memory after 5,120 entries by default. A limited number of blocks that
   already earned Carry can promote earlier on the next launch. The disk copy stays Lean.
+- The multithreaded JIT retires old code and rebuilds its tables in short slices on a worker, so the requesting
+  thread can get back to guest execution. Shared caches of at least 128 MiB remember more retired addresses so
+  a short delay is less likely to flush unrelated thread-local entries. A compiler starting during a table
+  rebuild now uses the right register layouts when linking jumps. Targeted cache stress and differential tests
+  passed; this has not been measured as a gameplay frame-time improvement.
+- Saving guest condition flags no longer evicts allocated registers when the next operation doesn't use fixed scratch registers.
+- One Subway Surfers warm launch reached its first frame sooner than the cold launch. Repeated gameplay traces
+  did not show a consistent improvement in tail frame times. Keep startup and gameplay comparisons separate.
 - Tracy shows the phases of a code-cache recycling round. [Performance checks](../Development/PERFORMANCE.md)
   now compare FrostJIT, Dynarmic, ARMeilleure and, on Android, Waydroid's libndk against native controls.
   The page separates compiler-generated workloads from hand-written diagnostics. A faster replay
@@ -72,6 +92,10 @@ These notes include changes made after the original 2.0.0 build. Update your ins
 - The shared Binder broker now releases its bookkeeping after a successful thread exit. This fixes
   `EFAULT` from accumulating slots for exited workers; it does not explain the separate Subway Surfers
   `BAD_VALUE` crash. The regression runs more than 1,024 sequential workers in both engines.
+- Asgard can use an optional faster time-conversion library for supported managed Android apps.
+  Melon Sandbox, Solar Smash and Subway Surfers request it by default. **Compatibility → Time conversion → Stock**
+  overrides that choice. If the matching component is absent or unusable, the app runs with Stock. Stock
+  and Fast matched in the local time-conversion checks; no game speedup or full AppImage test was established.
 - A private futex wake does less work and does not allocate a slot for an address that has never had a waiter.
 - Moving a file-backed mapping batches adjacent pages with equal permissions. If the host rejects
   a batch, Bifrost retries page by page and keeps the source mapping if the move cannot finish.
