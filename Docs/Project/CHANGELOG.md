@@ -58,6 +58,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   integer and vector pair accesses share checks, and adjacent 128-bit accesses can reuse the address
   with its tag stripped while still checking each access. Some BMI2 shifts and high-half multiplies use
   fewer register moves or spills.
+- Mixed scalar and vector arithmetic can now write a scalar FP32 result and clear the upper lanes in one instruction.
 - Vector exits avoid duplicate writes. Adjacent fused multiply-adds can share NaN checks, including
   independent indexed pairs and eligible Carry blocks. Some FP32 countdown loops can skip register
   copies and repeated checks after a guarded first trip. Cases that fail the guard still use the checked path.

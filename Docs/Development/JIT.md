@@ -371,6 +371,9 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
 - A scalar operation reads its cached operands where they are, with a three-operand AVX instruction, and builds the result in a
   scratch register. Where one is still copied there (the sum a fused multiply-add adds to, `fmov`), it's a full `movaps`: a `movss`
   copy would wait for the previous operation's result and turn the whole block into one chain.
+- In blocks with packed FP arithmetic or fused multiply-add, a pinned scalar FP32 result uses `vinsertps` to copy the low
+  lane and clear the other three. Both inputs are the scratch register, so the old destination cannot stall the write.
+  Scalar-only blocks keep `xorps; movss`. `jit_fp_ldst_cache` checks the upper lanes and signed zero.
 - Vector shifts by a constant work on the whole register with 128-bit instructions.
 - With cached registers, `EXT`, the bit selects (`BSL`, `BIT`, `BIF`), widening shifts, widening add, subtract and multiply, and 16-
   and 32-bit `MLA`, `MLS` and `MUL` work straight on them with three-operand AVX instructions.

@@ -121,6 +121,17 @@ int main(void) {
 
     static const uint64_t want[] = {0x7c0e4962a5131518ull, 0xb226370b286e2e64ull, 0xfe3cd8d1a6bccc21ull};
     int fails = 0;
+    // Packed results leave all four lanes live. A scalar overwrite must
+    // preserve the low result bits (including -0) and clear every other lane.
+    uint32_t lanes[8];
+    __asm__ volatile(
+        "fmov v0.4s, #1.0\n fadd v0.4s, v0.4s, v0.4s\n"
+        "fadd s0, s0, s0\n str q0, [%0]\n"
+        "movi v1.16b, #0xff\n movi v2.4s, #0x80, lsl #24\n"
+        "cmp wzr, wzr\n fcsel s1, s2, s0, eq\n str q1, [%0, #16]\n"
+        : : "r"(lanes) : "v0", "v1", "v2", "cc", "memory");
+    const uint32_t expected[8] = {0x40800000, 0, 0, 0, 0x80000000, 0, 0, 0};
+    if (memcmp(lanes, expected, sizeof lanes)) { ++fails; puts("NG mixed scalar overwrite"); }
     for (int i = 0; i < ng; ++i)
         if (got[i] != want[i]) { ++fails; printf("NG section %d: got %016llx want %016llx\n", i + 1, (unsigned long long)got[i], (unsigned long long)want[i]); }
     printf("jit_fp_ldst_cache: %s\n", fails ? "FAILED" : "ALL PASS");

@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Clear upper lanes on mixed FP writes (2026-12-14)
+
+The compiler-generated Android mixed integer/FP/NEON loop replaced six pairs of `xorps; movss`
+with six 128-bit `vinsertps` instructions. The VEX form reads only the scratch result, not the
+old destination. Applying this to every scalar block slowed two scalar controls, so only blocks
+with packed FP arithmetic or fused multiply-add use it.
+
+Against 309cd807 on a Ryzen 7 5800X3D, CPU 3, 16 alternating pairs reduced median warm batch
+time from 163.040 to 155.848 ms (14 wins; median paired change −6.275 ms). Whole-run user
+instructions fell from 4.559 to 4.446 billion. Eight paired runs each of cull, collide, anim
+and skin with and without vectorization gave median paired changes from −0.36% to +0.59%.
+Outputs matched QEMU. These are kernel measurements, not game frame times.
+
+The rebuilt checkout with the precise-fault fix, flag-preserving shifts and mixed FP write
+change was also tested against 309cd807. On the same compiled Android mixed binary, 16
+counterbalanced CPU 3 pairs reduced median warm batch time from 165.129 to 146.707 ms
+(11.2% less time, 16 wins; median paired change −18.090 ms). Whole-run user instructions
+fell from 4.559 to 4.181 billion. All 32 result buffers matched QEMU; the integrated build
+passed 118 differential fixtures and 19 threaded oracle runs.
+
 ## Read adjacent disk translations together (2026-12-14)
 
 A warm run of the static AArch64 zstd CLI spent 2.61 ms of 3.21 ms of lookup time reading

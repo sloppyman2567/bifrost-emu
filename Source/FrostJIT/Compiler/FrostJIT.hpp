@@ -2622,6 +2622,7 @@ private:
     bool vec_valid_[32];      // reserved destinations need not contain a value yet
     bool vec_written_this_block_[32];  // pinned reg written by ANY op in this block (fp-cache pre-scan)
     bool vec_cache_active_ = false;
+    bool vec_packed_fp_ = false;  // block mixes in packed FP arithmetic
     int  vec_pinned_count_ = 0;
     int  vec_pinned_[32];     // pinned vector regs, in assignment order
     // Lean keeps a stable loop core and uses the remaining XMMs on

@@ -267,6 +267,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     bool boundary = false, skip = false;
     for (size_t i = 0; i < block.insts.size(); ++i) {
         const auto& inst = block.insts[i];
+        vec_packed_fp_ |= inst.op == IROp::SIMD_FP_ARITH || inst.op == IROp::SIMD_FP_FMA;
         VectorEffects effects;
         if (!vec_inst_effects(inst, effects)) {
             boundary = true;
@@ -700,6 +701,7 @@ bool FrostJIT::fp_cache_may_enable(const IRBlock& block) {
 
 void FrostJIT::vec_cache_reset() {
     vec_cache_active_ = false;
+    vec_packed_fp_ = false;
     vec_allocator_active_ = false;
     vec_fixed_count_ = 0;
     vec_evictions_ = vec_reloads_ = vec_spills_ = 0;
@@ -854,7 +856,7 @@ void FrostJIT::fp_load_operand(int xmm, int vreg, bool is_double) {
         // FP scheduler fills (anim kernel +27% cycles once nothing else broke the
         // chain). The full copy waits for nothing and is eliminated at rename.
         // No consumer reads a scratch register above the operand's width: every
-        // result is written with xorps+movss, movq or a narrow store.
+        // result is written with vinsertps, xorps+movss, movq or a narrow store.
         emit_rex_if_needed(xmm >= 8, false, xs >= 8);
         emit_byte(0x0F); emit_byte(0x28);
         emit_byte(modrm(3, xmm & 7, xs & 7));
@@ -931,10 +933,16 @@ void FrostJIT::fp_store_operand(int xmm, int vreg, bool is_double) {
     if (xd >= 0) {
         // The pinned XMM gets the result with every bit above it zero, as an
         // ARM scalar write leaves the register (interp write_fp_s/write_fp_d):
-        // single `xorps xd,xd; movss xd,xmm`, double `movq xd,xmm`. The vector
+        // single `vinsertps` or `xorps; movss`, double `movq`. The vector
         // cache keeps v_hi in the XMM, so fp_zero_hi then has nothing to do.
         // Callers pass scratch XMM0-2 and pins are XMM3-15, so xmm != xd.
-        if (!is_double) {
+        if (!is_double && vec_packed_fp_) {
+            // Use the scratch twice, not the old destination: copy lane 0
+            // and clear the other three in one instruction. Scalar-only
+            // blocks keep the zero idiom to avoid extra shuffle pressure.
+            emit_vex3(3, false, xmm, 1, xd, xmm, true, 0x21);
+            emit_byte(0x0e);                                        // vinsertps xd,xmm,xmm,0x0e
+        } else if (!is_double) {
             emit_rex_if_needed(xd >= 8, false, xd >= 8);
             emit_byte(0x0F); emit_byte(0x57);
             emit_byte(modrm(3, xd & 7, xd & 7));                     // xorps xd,xd
