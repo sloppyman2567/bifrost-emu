@@ -58,10 +58,13 @@ for where the results changed and where ARMeilleure led.
 
 ## Android binaries on Bifrost and Waydroid
 
-In a [separate December 14 check](archive/perf/waydroid-2026-12-14.md), Waydroid's `libndk_translation` ran CoreMark at
-17,130 iterations/s versus FrostJIT's 15,879. It was 1.74× as fast on independent NEON operations.
-FrostJIT was 1.80× as fast on the mixed integer and floating-point loop. Both ran the same dynamically linked
-Android binaries, not the standalone programs above.
+In [four interleaved rounds on December 14](archive/perf/waydroid-2026-12-14.md), native x86-64
+Android CoreMark in Waydroid reached 32,925 iterations/s. FrostJIT reached **17,034 (51.74% of native)**
+and Waydroid's `libndk_translation` reached **18,540 (56.31%)**. Both translators ran the same
+dynamic ARM64 binary. The native build used the same source and compiler settings for x86-64.
+
+In separate Android tests, libndk was 1.74× as fast on independent NEON operations.
+FrostJIT was 1.80× as fast on the mixed integer and floating-point loop.
 
 ## Translating code
 
