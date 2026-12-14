@@ -28,6 +28,9 @@ A [separate check on December 14](archive/perf/coremark-2026-12-14.md) ran one A
 FrostJIT reached 22,330 iterations/s, Dynarmic 9,848 and ARMeilleure 5,433. The last two used custom Linux harnesses.
 Compare those results with each other, not with the older table above.
 
+The [floating-point, matrix and mixed tests](archive/perf/fp-mixed-2026-12-14.md) compare the three JITs with native x86-64.
+They show where handwritten loops and the same C code compiled for each CPU give different results.
+
 ## CoreMark, several threads
 
 Iterations per second for all threads together. These are rc.1's figures from November 25; rc.3 and rc.2 haven't been measured with several threads yet.
