@@ -456,7 +456,7 @@ Blocks with mid-block exits aren't saved. Recording costs extra time on the firs
 checks the guest instructions and dependencies before installing the translation. The cache is private to your user: a CRC32C
 detects damaged records, not malicious changes. Older formats are ignored.
 
-A reused Lean block can become Carry **in memory** after 16,384 entries by default. It takes more reuse than a fresh
+An eligible Lean block reused from disk becomes Carry **in memory** on its 5,120th entry by default. It takes more reuse than a fresh
 translation to justify recompiling an inexpensive hit during startup. A positive `BIFROST_CARRY_AFTER` overrides both
 thresholds. The installer counts entries to
 forward conditional blocks with a fall-through slot and a shared entry just after the cold setup. This requires Carry,

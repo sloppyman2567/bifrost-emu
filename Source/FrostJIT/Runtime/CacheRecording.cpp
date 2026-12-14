@@ -737,7 +737,7 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         // Reused code is cheap to install. A burst of translations while
         // loading an app can cost more than it saves before the first frame.
         // Wait for sustained use; an explicit threshold still wins.
-        static const uint32_t after = std::getenv("BIFROST_CARRY_AFTER") ? dbg().carry_after : 16u * 1024;
+        static const uint32_t after = std::getenv("BIFROST_CARRY_AFTER") ? dbg().carry_after : 5120;
         *lean_budget_ = static_cast<int32_t>(after);
         emit_carry_budget_check();
         if (code_buf_overflow_ || !ensure_code_space(body.code_bytes - prefix)) {

@@ -58,7 +58,7 @@ These notes include changes made after the original 2.0.0 build. Update your ins
   instead of issuing a separate write for each block.
 - The first run with disk caching compiles more blocks just once, including eligible blocks that
   calculate a PC-relative address or end in a call. Other blocks still get a second emission to check relocation. When disk caching and Carry are both enabled, sustained
-  hits can become Carry code in memory; the disk copy stays in the simpler Lean form.
+  hits can become Carry code in memory after 5,120 entries by default. The disk copy stays Lean.
 - Tracy shows the phases of a code-cache recycling round. [Performance checks](PERFORMANCE.md)
   now compare FrostJIT, Dynarmic, ARMeilleure and, on Android, Waydroid's libndk against native controls.
   The page separates compiler-generated workloads from hand-written diagnostics. A faster replay

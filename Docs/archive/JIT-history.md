@@ -162,6 +162,22 @@ A separate verbose verify run found zero shifted-compile mismatches in
 passed with the address arithmetic and direct/indirect return-address
 checks below and above 4 GiB; both placements also passed under QEMU.
 
+### Promote disk-cache hits sooner (2026-12-14)
+
+An eligible reused Lean block now promotes to Carry on entry 5,120 instead of
+16,384. A fresh translation still defaults to 2,048, and the explicit
+`BIFROST_CARRY_AFTER` override is unchanged. A file-backed forward branch
+stayed Lean at entry 5,119 and promoted with zero budget left on entry 5,120.
+An override of 257 moved the same boundary to 256/257. The disk-cache and
+Carry regression suites passed.
+
+Four alternating warm microG Settings pairs on the RX 7600 went from
+2264 to 2253 ms to the first GPU frame, with two wins for each threshold.
+Separate verbose runs promoted 489 / 489 blocks at 16,384 and
+1,196 / 1,195 at 5,120. JIT compile time across those six-second launches was
+668.35 / 640.19 ms and 682.69 / 667.51 ms respectively.
+That confirms earlier promotion, not a repeatable startup or gameplay win.
+
 ## Record eligible Lean blocks from one emission (2026-12-13)
 
 On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,
