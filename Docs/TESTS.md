@@ -4,7 +4,7 @@ How the suite is organized and run. Passing fixtures do not establish untested a
 launch is not game playability. The dated checkpoints that used to live here (what was run, when, and what it found)
 are kept unchanged in [the test history](archive/TESTS-history.md); the changelog records what changed.
 
-## Last full run
+## Historical suite results
 
 On 2026-11-01, with every fixture provisioned, the strict suite passed **377/377** under the JIT and **362/362** under the interpreter
 (15 JIT-only tests are not run there), and `make verify` passed 100 differential fixtures plus ten threaded oracle runs. Missing
@@ -58,6 +58,9 @@ The runner's categories are: unit (focused guest instruction and JIT regressions
 dynamic linking (musl/glibc and XWayland; needs a rootfs) and benchmarks (omitted by `--quick`). The runner prints
 each category's count when it starts, and `--filter REGEX` runs only the tests whose names match. Without a configured rootfs the
 dynamic runs are not selected; missing guest fixtures and unavailable display or SDL support appear as skips, never as passes.
+
+The [zstd regression](Apps/zstd.md) runs under `--filter zstd_compression` in the JIT suite.
+Its host harness checks both engines, so the interpreter-only suite skips it.
 
 A fully provisioned `run_tests.sh --strict` run on 2026-11-14 (an SDL/GL build, offscreen display, no window tests) ran 402 tests with the JIT, all
 passing, and 374 with `--no-jit`, all passing, with 30 skipped there (the JIT-only tests, and `android_surface` and `vulkan_texture`, which need a
@@ -308,6 +311,19 @@ minutes on this build while being played and stayed up (memory numbers in [JIT.m
 
 ## Running tests
 
+### Focused checks
+
+Run these from the checkout with the corresponding fixtures installed:
+
+```sh
+bash Scripts/Testing/run_tests.sh --strict --filter 'jit_disk_cache|jit_carry_follow'
+python3 Scripts/Android/test_asgard.py  # shared Binder broker, including thread-slot reuse
+```
+
+The cache tests check reuse and promotion, not launch speed. The [Binder tests](Android/ANDROID_BINDER.md#verification)
+build their own guest fixtures with Clang, LLD and the musl cross headers. They need a provisioned
+Bionic rootfs and exercise both engines.
+
 ### The whole suite on a fresh machine
 
 On a new Linux machine, two commands run everything, with no display, GPU or sound needed:
@@ -366,7 +382,7 @@ make test-android-window-size                  # the remembered window size file
 python3 Scripts/Testing/sequence_fuzz.py --seed 1 --batches 5  # random A64 sequences (immediate, register, FP/SIMD groups) under qemu-aarch64, the JIT and the interpreter, every register compared; mismatches are classified (jit, shared, split, signal), shrunk and written to build/sequence-fuzz; needs qemu-aarch64 and the musl cross compiler; QEMU is a reference, not the Arm manual
 make test-audio-declick                     # a stream leaving or rejoining the mix never steps the output (no sound device needed)
 make test-audio-frame-counters              # the mixer: fixed 48 kHz stereo output, channel and rate conversion, frame counts, delay and drain (dummy SDL driver)
-./Scripts/Testing/run_tests.sh --filter vulkan_astc  # ASTC textures through the Vulkan thunk, headless: queries, device creation, uploads of four footprints with mips, edge blocks and padded rows, sampled back; transcoded on the GPU (BIFROST_VK_ASTC_GPU=0 runs the CPU path) (needs a Vulkan driver; exit 77 without ASTC and BC7)
+bash Scripts/Testing/run_tests.sh --filter vulkan_astc  # ASTC textures through the Vulkan thunk, headless: queries, device creation, uploads of four footprints with mips, edge blocks and padded rows, sampled back; transcoded on the GPU (BIFROST_VK_ASTC_GPU=0 runs the CPU path) (needs a Vulkan driver; exit 77 without ASTC and BC7)
 make test-astc-bc7-transcode                # ASTC LDR decoder (hand-built blocks, unquantization tables, fuzz), BC7 encoder (every mode packed and decoded by an independent decoder) and the strip transcoder; not compared with ARM's decoder or a GPU
 ./Scripts/Testing/test_asgard_install.py    # install-asgard.py install, update, removal, provisioning checks and microG download (fake checkout, offline)
 ./Scripts/Testing/test_install_deps.py      # install-deps.sh per package manager, with fake managers (offline); tools/libraries found without their package, find-host-tools.sh, fetch-sdl3.py's window-system check
@@ -391,13 +407,13 @@ make check-fwd              # quick suite with BIFROST_ENABLE_FWD=1
 make ci                    # guest-correctness gate including sandbox and glibc dynamic checks
 make verify                # strict JIT/interpreter differential gate
 
-./Scripts/Testing/run_tests.sh --unit                 # focused JIT regressions
-./Scripts/Testing/run_tests.sh --unit --strict        # fail if a selected fixture is missing
-./Scripts/Testing/run_tests.sh --integration          # integration tests
-./Scripts/Testing/run_tests.sh --dynamic              # dynamic-linker tests
-./Scripts/Testing/run_tests.sh --filter 'sig|brk|pipe' # filter test names
-./Scripts/Testing/run_tests.sh --no-jit --quick       # interpreter quick suite
-./Scripts/Testing/run_tests.sh --help                 # all runner options
+bash Scripts/Testing/run_tests.sh --unit                 # focused JIT regressions
+bash Scripts/Testing/run_tests.sh --unit --strict        # fail if a selected fixture is missing
+bash Scripts/Testing/run_tests.sh --integration          # integration tests
+bash Scripts/Testing/run_tests.sh --dynamic              # dynamic-linker tests
+bash Scripts/Testing/run_tests.sh --filter 'sig|brk|pipe' # filter test names
+bash Scripts/Testing/run_tests.sh --no-jit --quick       # interpreter quick suite
+bash Scripts/Testing/run_tests.sh --help                 # all runner options
 ```
 
 `make check-nojit` and `make check-fwd` use quick mode. To include

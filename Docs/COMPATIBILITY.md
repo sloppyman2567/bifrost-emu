@@ -1,14 +1,14 @@
 # What has been run
 
-**19 Android games recorded (2026-12-01): 15 playable** on bifrost-emu. Zenless Zone Zero and Solar Smash are **flaky**
-(they have been played, but a session can crash) and **2 are blocked** (Roblox, TrickCal). Of the Linux games, **4 of 5 are playable**;
+**19 Android games recorded (2026-12-13): 16 playable** on bifrost-emu. Zenless Zone Zero is **flaky**
+(it has been played, but a session can crash) and **2 are blocked** (Roblox, TrickCal). Of the Linux games, **4 of 5 are playable**;
 Teeworlds only reaches its menu. Umamusume counts once, through its Global client; its JP client is blocked. Apps such
 as YouTube and Firefox are not counted.
 
-Each program's notes are below. The app library and `asgard compat` read the Android statuses from
+The app library and `asgard compat` read the Android statuses from
 [`Scripts/Android/compatibility.json`](../Scripts/Android/compatibility.json), and [`Apps/`](Apps/) has longer pages for some games.
 
-"User-confirmed" and "user-reported" mean someone played it on Bifrost. Frame rates are readings from the stats overlay.
+"User-confirmed" and "user-reported" mean someone played it on Bifrost. Frame rates are readings from the stats overlay, not a guarantee for your PC.
 
 | Program | Kind | Status |
 |---|---|---|
@@ -23,11 +23,12 @@ Each program's notes are below. The app library and `asgard compat` read the And
 | Zenless Zone Zero 3.3.0 | Android, Unity/IL2CPP, Vulkan | Flaky: played into the city with Google sign-in, but slowly (about 4 to 30 FPS) and with very low-resolution textures; some sessions crash at login. |
 | Doki Doki Literature Club 1.3.11.1 | Android, Ren'Py (SDL2, GLES) | User-confirmed play into the story, with clean sound. It keeps the shape it opened at, because resizing turns images black (the game's own resize code). |
 | Hungry Shark Evolution 14.5.0, Hungry Shark World 8.2.6 | Android | User-reported stable gameplay in both. Hungry Shark World runs at about 60 FPS and signs in to Google Play Games. |
+| Firefox 159.0 | Android | Setup opens, but web pages don’t load. |
 | YouTube 21.42.247 | Android | Shows the home screen, searches and plays video; not confirmed as fully working. |
 | [Oddmar](Apps/oddmar.md) | Android, Unity/IL2CPP | User-confirmed gameplay, very stable; a level ran at about 160 FPS. |
 | Family Island 2026370.1.94765 | Android, Defold | User-reported stable play at about 27 to 47 FPS. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |
 | Epic Battle Simulator 1.9.40 | Android | User-reported playable at about 30 FPS. |
-| Solar Smash 2.7.5 | Android | Flaky: plays at about 60 FPS, but some sessions crash or close by themselves in the first minutes. |
+| Solar Smash 2.7.5 | Android | User-reported playable at about 60 FPS. The maintainer reports fewer early crashes after recent fixes. Maximizing while pressing Play can still freeze the game. |
 | Goat Simulator Free 2.21.2 | Android, Unreal Engine 4, OpenGL ES | User-confirmed play: the picture fills the window and touch works. It can't be resized, so it plays in a 2.1:1 panel in a wide window. |
 | Uptodown | Android | Shows its home list, then asks for all-files access, which Bifrost can't grant. |
 | Roblox, TrickCal | Android | Blocked: Roblox joins a game, then the server disconnects it after about 3 minutes (error 304). TrickCal's anti-cheat closes it about 17 seconds in, as it does on Waydroid. |

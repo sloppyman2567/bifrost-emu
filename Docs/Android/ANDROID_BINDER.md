@@ -17,8 +17,9 @@ and [driver implementation](https://raw.githubusercontent.com/torvalds/linux/v6.
 - Exclusive context-manager registration, including its pointer/cookie form.
 - Looper entry/exit, `BR_SPAWN_LOOPER` requests, registration accounting and
   maximum spawned-worker limits. User space creates the requested thread.
-  Explicit thread exit is supported when no synchronous call is active. A successful
-  exit also releases the guest thread's slot in the shared broker.
+  The shared broker tracks up to 1,024 guest thread IDs per endpoint. A successful
+  `BINDER_THREAD_EXIT` frees that thread's slot. If the thread still owes a synchronous reply, exit
+  returns `EBUSY` and keeps the slot.
 - Transactions to context handle 0 and service handles, synchronous replies and one-way
   delivery between guest endpoints, including independent emulator processes
   attached to an Asgard realm.
@@ -265,10 +266,10 @@ make cross SRC=Tests/Unit/android_binder_features.c OUT=Tests/Unit/android_binde
 make cross SRC=Tests/Unit/android_binder_exit.c OUT=Tests/Unit/android_binder_exit.elf
 make cross SRC=Tests/Unit/android_syscall_options.c OUT=Tests/Unit/android_syscall_options.elf
 make cross SRC=Tests/Unit/android_service_manager.c OUT=Tests/Unit/android_service_manager.elf
-./Scripts/Testing/run_tests.sh --filter 'android_binder|android_syscall_options'
-./Scripts/Testing/run_tests.sh --no-jit --filter 'android_binder|android_syscall_options'
-./Scripts/Testing/run_tests.sh --filter android_service_manager
-./Scripts/Testing/run_tests.sh --no-jit --filter android_service_manager
+bash Scripts/Testing/run_tests.sh --filter 'android_binder|android_syscall_options'
+bash Scripts/Testing/run_tests.sh --no-jit --filter 'android_binder|android_syscall_options'
+bash Scripts/Testing/run_tests.sh --filter android_service_manager
+bash Scripts/Testing/run_tests.sh --no-jit --filter android_service_manager
 bash Scripts/Android/test_android_bionic.sh
 python3 Scripts/Android/test_asgard.py
 ```
@@ -280,6 +281,11 @@ already-dead objects, released watches, context-manager death, owner teardown
 while an acquire-and-read ioctl waits for death, looper requests,
 unsolicited/duplicate registration, thread exit and a zero worker limit. It runs
 locally under both engines and through the broker with real Bionic.
+
+The `lifetime` case in `android_binder_process.c` keeps one endpoint open while
+1,100 Bionic workers take turns querying the version and issuing `BINDER_THREAD_EXIT`.
+`test_asgard.py` runs it under both engines. This checks slot reuse, not 1,100
+simultaneous workers or threads that disappear without the ioctl.
 
 The objects fixture publishes and releases 1,100 objects one at a time, more than
 either table holds. `test_asgard.py` also exercises 1,000 ioctls on one persistent stream, all four

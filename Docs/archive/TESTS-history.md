@@ -3702,8 +3702,8 @@ the GL debug/EXT-label fixture passes. Generated thunk-table consistency and
 passed in JIT, interpreter and Tier-2 during restoration of the audio path.
 
 Local final game evidence:
-[log](../../build/android-spongebob-stubs-final/jit.log),
-[result](../../build/android-spongebob-stubs-final/jit.json).
+log (`build/android-spongebob-stubs-final/jit.log`),
+result (`build/android-spongebob-stubs-final/jit.json`).
 The remaining stop is unhandled `frecps v3.4s,v16.4s,v18.4s` (0x4e32fe03),
 raising guest SIGILL. SQLite file-locking errors and broader GL mapping
 semantics remain separate gaps. See [runtime details](../Android/ANDROID_RUNTIME.md)
@@ -3757,9 +3757,9 @@ GDB then confirms guest thread 19 sleeping in
 (`getInstanceForPackage`). Both offsets match the actual image's disassembly.
 This is the confirmed service wait blocking that thread. The observed ~3.9 GiB RSS alone does not
 establish a leak.
-Evidence: [log](../../build/android-spongebob-recip-fixed/jit.log),
-[result](../../build/android-spongebob-recip-fixed/jit.json),
-[wait stack](../../build/android-spongebob-sensor-wait-trace/jit.log).
+Evidence: log (`build/android-spongebob-recip-fixed/jit.log`),
+result (`build/android-spongebob-recip-fixed/jit.json`),
+wait stack (`build/android-spongebob-sensor-wait-trace/jit.log`).
 
 An isolated temporary host harness checked decoder/interpreter acceptance of
 **102,783 unique FP/SIMD words** disassembled from all **21 installed native
@@ -3792,8 +3792,8 @@ unmapped reads at zero in workers 6 and 8. Its sensor checks pass; the complete
 interpreter probe is not claimed clean. Four neighboring Binder/registry
 fixtures pass **4/4 in each engine**. Sensor event queues, direct channels,
 operation parameters and real sensor hardware remain unsupported and untested.
-Evidence: [final JIT](../../build/android-sensor-service-final-jit/jit.log),
-[final interpreter](../../build/android-sensor-service-final-interp/interp.log).
+Evidence: final JIT (`build/android-sensor-service-final-jit/jit.log`),
+final interpreter (`build/android-sensor-service-final-interp/interp.log`).
 
 The installed real-audio SpongeBob run passes sensor initialization before
 and after resume, and Unity thread 19 progresses into locale and later SDK
@@ -3806,8 +3806,8 @@ services and SQLite I/O/locking errors are recorded; none is yet confirmed as
 the cause of the remaining rendering stall. The game run started before the
 runner's new mandatory sensor marker was added; both sensor markers are
 present in its log, while the final built-in probes use the updated gate.
-Evidence: [game log](../../build/android-spongebob-sensor-fixed/jit.log),
-[bounded-run result](../../build/android-spongebob-sensor-fixed/jit.json).
+Evidence: game log (`build/android-spongebob-sensor-fixed/jit.log`),
+bounded-run result (`build/android-spongebob-sensor-fixed/jit.json`).
 
 The user reports a white screen, an 8–9 GB memory spike and a newly spawned
 thread disappearing. Two short framework-test emulator processes ran alongside
@@ -3823,9 +3823,9 @@ with unchanged CPU ticks in the final samples. It submits 485 frames under the
 debugger, then stops. This distinguishes normal worker exits from the render
 thread's remaining wait; it does not identify that wait's cause or exclude
 memory growth in a longer/different run. Evidence:
-[thread/cache trace](../../build/android-spongebob-sensor-memory-final/jit.log),
-[memory samples](../../build/android-spongebob-sensor-memory-final/memory.jsonl),
-[result](../../build/android-spongebob-sensor-memory-final/jit.json).
+thread/cache trace (`build/android-spongebob-sensor-memory-final/jit.log`),
+memory samples (`build/android-spongebob-sensor-memory-final/memory.jsonl`),
+result (`build/android-spongebob-sensor-memory-final/jit.json`).
 
 ### Android HOME regression
 

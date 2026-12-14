@@ -1,8 +1,7 @@
 # zstd regression
 
-The focused results below describe the October 1 repair checkpoint. Current
-full-suite results and unresolved concurrent-verifier warnings are maintained
-in [TESTS.md](../TESTS.md).
+Use this fixture to check real compression and decompression in both engines.
+For the current full-suite status, see [TESTS.md](../TESTS.md).
 
 `Scripts/Testing/run_zstd_regression.sh` compresses a deterministic 1.2 MB corpus with
 `Tests/Apps/zstd-aarch64`, checks every archive with host zstd, and compares the
@@ -44,10 +43,10 @@ bits outside the effective count. `Tests/Unit/jit_shifted_operand_width.c` check
 shifted W operands with nonzero upper X bits, including a block-local constant
 fold. Both focused tests fail on the pre-fix build and pass after the repairs.
 
-These repairs address the current O2 fixture. Older notes about a separate O3
+The October 1 checks covered the `-O2` fixture. Older notes about a separate `-O3`
 threading failure are not evidence that every O3 build has been repaired.
 
-Validation: the full JIT suite passed 240/240 with IR validation and register
+At that checkpoint, the full JIT suite passed 240/240 with IR validation and register
 allocation checks enabled. The focused shift tests also passed with
 `BIFROST_JIT_VERIFY=1` and memory verification. Applying those verification
 settings to threaded zstd logged divergences and exceeded the harness's

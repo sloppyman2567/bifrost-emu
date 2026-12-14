@@ -16,6 +16,10 @@ Both were emulator bugs ([changelog](../CHANGELOG.md)). With the fixes, five 15 
 user reached a map and saw no texture corruption. That is LibreQuake data: whether the original corruption is gone on Quake's own data is
 untested, and no link between these bugs and that corruption has been shown.
 
+The successful runs used the default linker. With `--guest-ld`, vkQuake crashed on a texture worker
+before the stack repair and was not retested afterward. The [Linux linker plan](../roadmap.md#3-a-glibc-244-rootfs)
+tracks that rerun.
+
 To reproduce: no arm64 Linux release exists and Debian's 1.37 package needs glibc 2.43 and SDL3, so cross-compile tag 1.33.1 with
 `Tools/aarch64-linux-gnu-cross` and Debian arm64 `-dev` packages in a sysroot. Remove the RPATH meson leaves in the uninstalled binary
 (`patchelf --remove-rpath`): with it, the guest loads the sysroot's real SDL2 instead of the host-backed one and jumps to address 0.

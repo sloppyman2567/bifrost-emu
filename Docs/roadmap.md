@@ -14,13 +14,9 @@ with all their details are in the [archive](archive/roadmap-2026-11-25.md).
 
 ### What's missing
 
-2.0.0 is close, but it isn't production grade:
-
 - Android is still experimental. Some media and system services are missing, and Google services come from microG.
-- It's mostly been tested on one AMD desktop. CI only covers Ubuntu 24.04 without a display, and the Steam Deck only in Desktop mode.
-- Long sessions need more testing.
-- The new JIT work since beta.3 (translating on several threads, Carry and Lean first, fewer flag saves, and Linux programs without the memory check)
-  hasn't been measured in a game yet.
+- Most gameplay testing has been on one AMD desktop. CI covers Ubuntu 24.04 without a display; Steam Deck Game Mode still needs verification.
+- Test more games through longer sessions, including a return to gameplay after ads and a restart with saves intact.
 
 ## Next release priorities
 
@@ -48,37 +44,31 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
 
 ### 2. Smoother games
 
-- **Lag inside ads.** Ads load without much stutter, but games lag once the ad itself is running, such as a playable ad. This hasn't been profiled yet, so the
-  first step is a frame-time log of one.
-- **Frame times.** Nothing records them today, and an average FPS hides hitches. Add a log that can be switched on.
-- **Translating new code.** Several threads can do it at once now, and new code gets Carry only once it's hot. No game's loading time has been measured with
-  either.
-- **Keeping translations.** Turn the disk cache on by default once a game shows a gain. A full code cache now recycles its oldest chunks;
-  hot blocks in them are still translated again, so keep those when it's cheap to tell them apart.
-- **Recycling costs.** Other threads can publish code between batches of old blocks. Rebuilding the tables still makes them wait.
-  Keep the tables with their code chunks so freeing old code doesn't mean updating every live block.
-- **Textures.** A faster ASTC to BC7 encoder, and a cache that survives a restart.
-- **Vulkan frames.** Every frame is copied through the CPU. Share buffers with the GPU instead (dma-buf).
-- **Shaders.** Not measured yet.
-- **30 and 60 FPS games on fast monitors.** The display runs at the monitor's rate. A steady 30 or 60 FPS doesn't divide into
-  165 Hz, so frames alternate between five and six refreshes, or two and three. Phones switch the screen to a rate the game's
-  frame rate divides into; do the same, and let a game ask for a rate. Until then, Frame rate at 60 Hz keeps such a game exact.
+- **Frame times.** [Frame tracing](PROFILING.md) is available. Measure time to first frame, then p50/p95/p99 during comparable gameplay.
+  Keep menu transitions, playable ads and steady play separate. Average FPS can hide a hitch.
+- **Startup and the disk cache.** Compare cache off, cold and warm using the same build and scene. Some eligible cached blocks
+  promote to Carry sooner; the disk copy remains Lean. Warm launches can start faster, but current Subway Surfers traces do not establish
+  smoother gameplay. Keep the cache experimental until repeated game runs show where it helps.
+- **Recycling costs.** The JIT recycles old chunks and lets other threads publish code between batches. Rebuilding the tables still makes them wait.
+  Check whether assigning tables to their code chunks can remove that work.
+- **Ads and shaders.** Measure a gameplay session before, during and after an ad. Track shader work separately from guest CPU stalls.
+- **Textures and Vulkan.** Improve ASTC-to-BC7 conversion and test a texture cache that survives restarts. Where Vulkan presentation
+  goes through a CPU copy, measure buffer sharing with the GPU before changing the path.
+- **Fast monitors.** Without a matching display rate, 30 or 60 FPS can alternate between different numbers of refreshes at 165 Hz.
+  Check the game's supported rates and test at both 60 Hz and the monitor's faster rate.
 
-It's done when load times and frame times (median, p95 and p99) of a few games are measured and better.
+It's done when the same scenes load faster or hitch less over repeated runs, with no new failures or slower startup elsewhere.
 
 ### 3. A glibc 2.44 rootfs
 
-The rootfs has glibc 2.42, from Arm's GNU toolchain 15.2. The next version should have 2.44, which came out in July 2026.
+The default guest rootfs and the `games` profile still use glibc 2.42. A 2.44 host or a passing static guest test
+doesn't update the guest libraries. The built-in Linux linker is deprecated; `--guest-ld` uses the rootfs's own linker,
+but the default hasn't switched. Android already uses its own linker.
 
-- **Where to get it.** Arm had no newer toolchain on November 25, 2026. Ubuntu 26.10 has 2.44 for arm64, and so does Debian experimental; building it ourselves is
-  the other option. Either way the download has to be pinned and checked like the others.
-- **The built-in linker.** It fills in fields of glibc's internal `_rtld_global_ro`, and where they are depends on the glibc version. It has to learn 2.44's layout,
-  unless `--guest-ld` is the default by then.
-- **System calls.** glibc 2.43 added `mseal` and `openat2`. Bifrost's `mseal` reports success without sealing anything, and its `openat2` ignores the `resolve` field.
-- **Configuration.** 2.44 reads `/etc/tunables.conf` through `ldconfig`, so check that Bifrost's own `ld.so.cache` still works.
-- **Existing installs.** Updating must replace the old libraries cleanly. The `games` profile's Debian packages were built for an older glibc and should keep working.
-
-It's done when the dynamic linking, threads and TLS tests and the Linux games pass on 2.44 with both linkers, on a fresh install and on an update.
+- Pin a reproducible AArch64 glibc 2.44 source and verify the download. Try the unmodified release before adding any compatibility patches.
+- Check dynamic loading, threads, TLS, the library cache and the `games` profile. Keep test results for fresh installs and upgrades separate.
+- Retest both Linux linkers while the built-in linker is still available. Switch the default only after the guest-linker tests
+  and representative Linux games pass. Keep the existing linker during the transition.
 
 ### 4. Setup and the app library
 
@@ -139,8 +129,9 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 
 ### Linux games: linker, rootfs and performance
 
-- The built-in Linux linker is deprecated. Make the guest linker the default after the glibc 2.44 tests and representative
-  games pass. Neverball needs `libudev.so.1` in the `games` profile, and vkQuake crashes at start.
+- Repeat the `--guest-ld` game checks on the current `games` profile. A November 1 run of Neverball missed
+  `libudev.so.1`; vkQuake crashed before its stack fix and the guest-linker run wasn't repeated afterward.
+  Those checkpoints do not override [working gameplay reports](COMPATIBILITY.md) under the default linker.
 - Doom 3's frame pacing and save games.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
 - Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
@@ -165,16 +156,10 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 - After a header change, a host test can time out once while it rebuilds the headless library inside its own time limit.
 - Fedora, openSUSE and Alpine have had little or no testing ([support](SUPPORT.md)).
 
-## Games that don't work
+## Game compatibility
 
-24 games have been tried and 19 are playable (15 of 19 on Android, 4 of 5 on Linux); see [What has been run](COMPATIBILITY.md).
-
-- **Roblox** logs in and joins a game, then the server disconnects it after about three minutes with error 304 ("missing or corrupted files"). The cause isn't known. It
-  probably isn't Google attestation: Roblox doesn't use it by default, and the games tried in Sober work fine. Sober runs the Android build of Roblox too, without
-  translating between CPU types, and provides what it asks for itself.
-- **TrickCal** is stopped by its own anti-cheat.
-- **Umamusume (Japan)** stops at a device integrity check. The Global version works.
-- **Angry Birds Space** and other apps with only 32-bit or x86 code can't start.
+[What has been run](COMPATIBILITY.md) holds the current game list and version-specific results. Keep compatibility
+ratings there and in Asgard's data rather than copying them into this plan.
 
 ## Not planned
 

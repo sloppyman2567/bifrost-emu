@@ -9,7 +9,7 @@ synthesized at run time.
 
 1. `--rootfs PATH`, `BIFROST_ROOT` or `[paths] rootfs`: PATH is the library root
    **and** the guest's `/`. Absolute guest paths resolve inside it and escape
-   attempts are blocked (see the VFS guide). It wins over everything below.
+   attempts are blocked (see [filesystem boundaries](SECURITY.md)). It wins over everything below.
 2. Otherwise the first of these that contains `lib/ld-linux-aarch64.so.1`,
    `lib64/ld-linux-aarch64.so.1` or `lib/ld-musl-aarch64.so.1`:
    `<executable dir>/rootfs`, `<executable dir>/../share/bifrost/rootfs`,
@@ -101,9 +101,12 @@ is fetched. When the destination already is a rootfs, `--games` first runs `fetc
 `etc/bifrost-game-libs.txt` with the suite's current index: if nothing is new or changed it stops, otherwise it copies the
 installed rootfs to a staging directory, downloads only the new or changed packages, rebuilds `ld.so.cache` and renames it
 into place (no toolchains needed; packages dropped from the list leave their old files behind until `--rebuild`).
-A program that fails with `libcurl.so.4: cannot open shared object file` was run without the profile: add
-`--rootfs-profile games`. `bifrost-emu --setup-rootfs --games` runs it; then `bifrost-emu --rootfs-profile games ./game`
-(add `--guest-ld` to run under the rootfs's own `ld.so`). dhewm3 ran 120 s under each linker this way.
+If `libcurl.so.4` is missing, check that the games profile is installed and selected:
+
+```sh
+bifrost-emu --setup-rootfs --games
+bifrost-emu --guest-ld --rootfs-profile games ./game
+```
 
 ### Choose the Linux dynamic linker
 
@@ -112,8 +115,13 @@ The built-in Linux linker is deprecated, but stays the default for now so existi
 kernel would. Static Linux programs and Android are unchanged.
 
 The guest linker uses the `ld.so.cache` written by rootfs setup. It works with an automatically found rootfs or
-an explicit `--rootfs`, and Bifrost serves thunked libraries (GL, SDL2, Vulkan, audio) as in-memory stubs.
-The dynamic test suites, dhewm3 (120 s) and Neverball have passed; other games and `make verify` have not been run with it.
+an explicit `--rootfs`. If the guest library is absent, Bifrost can provide an in-memory stub for a
+[host-backed library](#host-backed-libraries).
+
+With the games profile, dhewm3 ran for two minutes under each linker without input. Neverball ran in an earlier test,
+but the later `--rootfs-profile games` run lacked `libudev.so.1` for `libopenhmd`. vkQuake crashed at
+startup under `--guest-ld` before its worker-stack fix; that run wasn't repeated afterward. See
+[remaining linker work](roadmap.md#linux-games-linker-rootfs-and-performance).
 
 ## Contents
 

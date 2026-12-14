@@ -206,11 +206,11 @@
     "com.paradyme.solarsmash": {
       "name": "Solar Smash",
       "tested_version": "2.7.5",
-      "status": "flaky",
+      "status": "playable",
       "checked": "2026-11-29",
-      "evidence": "Plays at about 60 FPS, but some sessions crash or close by themselves in the first minutes.",
+      "evidence": "Played at about 60 FPS. The maintainer reports fewer early crashes after recent fixes.",
       "notes": [
-        "Maximising the window while pressing Play can freeze it."
+        "Maximizing the window while pressing Play can freeze the game."
       ]
     },
     "com.coffeestainstudios.goatsimulator.free": {

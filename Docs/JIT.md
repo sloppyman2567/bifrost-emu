@@ -159,7 +159,7 @@ many it followed. Test: `jit_carry_follow` (`jump` modes).
 
 ### Lean first, Carry when hot
 
-With Carry on, a new block is translated the Lean way. If Carry would translate it differently, it counts its entries, and after 2,048
+With Carry on, a fresh translation starts as Lean. [Disk hits](#persistent-translation-cache) have a separate threshold. If Carry would translate it differently, it counts its entries, and after 2,048
 (`BIFROST_CARRY_AFTER`; 0 gives every block Carry at once) it leaves for the dispatcher before it runs. `carry_promote` marks it hot and throws it away,
 and the next translation uses Carry. That translation goes on through code that has a block of its own by now, as a first translation would; stopping
 there made the blocks short and lost most of Carry's gain. When it picks its register entry, predecessors that are still Lean don't count; they adapt to
@@ -476,6 +476,8 @@ still need the second compile. The comparison checks even the bytes between relo
 complete canonical records and uses only the checked result. In verbose stats, `typed` counts those candidates (not disk
 hits) and `typed_mismatches` counts disagreements with the independent compile. Expect zero disagreements.
 
+[Compare cold and warm runs](PROFILING.md#compare-cold-and-warm-jit-runs) with a separate cache directory.
+
 Set `BIFROST_JIT_DISK_CACHE_MB=256` to budget 256 MiB per app (default 512). A merge reserves a sixteenth of the budget for new
 records, increasing to a quarter as the set grows over budget. This isn't a hard limit across concurrent writers or
 temporary merge files. Test: `jit_disk_cache`.
@@ -520,7 +522,7 @@ Rules for all of them:
 
 ```bash
 make verify                                                       # compares with the interpreter, and runs the threaded tests
-./Scripts/Testing/run_tests.sh --strict --filter 'jit|simd|fp'    # a part of the tests
+bash Scripts/Testing/run_tests.sh --strict --filter 'jit|simd|fp'    # a part of the tests
 BIFROST_IR_VALIDATE=1 ./bifrost-emu program                       # checks the IR
 BIFROST_JIT_VERIFY=1 ./bifrost-emu program                        # compares every block with the interpreter (one thread)
 ./bifrost-emu --no-jit program                                    # interpreter only

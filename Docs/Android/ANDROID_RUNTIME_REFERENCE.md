@@ -1904,7 +1904,7 @@ guess could win.
 ART then computed a negative `madvise` length below the stack. `madvise` now
 returns `EINVAL` for wrapping ranges like Linux `do_madvise`; it previously
 zeroed every page above the start, including libc text. This caused the
-layout-dependent early SIGILL recorded in [test evidence](../TESTS.md).
+layout-dependent early SIGILL recorded in the [October 6 framework tests](../archive/TESTS-history.md#android-framework-regressions-2026-10-06).
 
 With userfaultfd available, ART uses the CMC collector, and its linear-alloc
 arena release (`TrackedArena::ReleasePages` in

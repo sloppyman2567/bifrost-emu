@@ -2,6 +2,26 @@
 
 How to see where a program spends its time, and how to trace a crash. Everything here is off by default.
 
+## Compare cold and warm JIT runs
+
+Use an empty, private cache directory so the first run doesn't reuse your normal cache.
+Replace `./program` with the same guest executable and arguments on both runs.
+
+```sh
+cache=$(mktemp -d)
+BIFROST_JIT_DISK_CACHE_DIR="$cache" ./bifrost-emu -v --jit-disk-cache ./program
+BIFROST_JIT_DISK_CACHE_DIR="$cache" ./bifrost-emu -v --jit-disk-cache ./program
+```
+
+Let each run exit normally. Check `recorded` on the first run and `hits` on the second
+in `[JIT] disk cache:`. A hit skips Lean compilation, not validation or later
+[Carry promotion](JIT.md#persistent-translation-cache). The usual cache is under
+`$XDG_CACHE_HOME/bifrost/jit` or `~/.cache/bifrost/jit`.
+
+For a baseline, repeat with `--no-jit-disk-cache`. Compare the same startup milestone
+and the same stretch of gameplay separately. This isolates the JIT cache directory,
+not the filesystem cache, app data or shader cache.
+
 ## Where host time goes: `BIFROST_PROF`
 
 ```bash

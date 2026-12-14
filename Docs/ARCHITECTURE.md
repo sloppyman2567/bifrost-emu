@@ -30,7 +30,7 @@ flowchart LR
 | Decode and reference execution | `Source/Interpreter/Decoder/`, `Core/`, `FloatSIMD/` |
 | Host-native `memcpy`/`memmove`/`memset` | `Source/System/Core/NativeLibc.*` (registry and host routines), `Source/System/Loader/DynamicLinker/Symbols.cpp` (symbols), `Source/FrostJIT/Compiler/CallHelpers.cpp` (`emit_native_libc_entry`); see the [JIT guide](JIT.md#host-native-memcpy-memmove-and-memset) |
 | LL/SC exclusive monitor | `Source/System/Core/ExclusiveMonitor.hpp` (shared by the interpreter, the JIT helpers and `Source/FrostJIT/CodeGen/Integer/Atomics.cpp`) |
-| JIT pipeline | `Source/FrostJIT/`: `IR/`, `Compiler/`, `CodeGen/`, `RegisterAlloc/`, `Backend/`, `Runtime/`, `Carry/` (the planned second JIT; today the loop report, the profile that makes a block follow the hot side of an exit, and the budget that gives a hot Lean block Carry); `Compiler/SideExit.cpp` is the mid-block CBZ/CBNZ exit, `Compiler/RegisterPassing.cpp` the guest registers handed along chain edges in host registers |
+| JIT pipeline | `Source/FrostJIT/`: `IR/`, `Compiler/`, `CodeGen/`, `RegisterAlloc/`, `Backend/`, `Runtime/`, `Carry/` ([hot-block promotion](JIT.md#lean-first-carry-when-hot), branch profiles and loop reports); `Compiler/SideExit.cpp` is the mid-block CBZ/CBNZ exit, `Compiler/RegisterPassing.cpp` the guest registers handed along chain edges in host registers |
 | Guest address space and mappings | `Source/System/Memory/`: `Memory.cpp` (mapping index, access, file backing), `Allocation.cpp`, `Discard.cpp` (madvise, userfaultfd), `HostUserfault.cpp` (the host kernel's userfaultfd behind it) |
 | ELF and dynamic linking | `Source/System/Loader/ElfLoader.cpp`, `DynamicLinker/` |
 | Linux syscall dispatch | `Source/System/Syscalls/Syscalls.cpp`; families in `Files/`, `Process/`, `Memory.cpp`, `Time.cpp`, `Compatibility.cpp`; Bifrost-private calls in `HostCalls/` |
@@ -105,6 +105,10 @@ Large host adapters are divided by the APIs or protocols they implement:
   marshalling and Wayland event listeners. These files implement one
   `DisplayProxy` class and share its state; splitting does not create separate
   display instances.
+- `Core/Emulator/ElfLoading.cpp` selects the linker. Dynamic Android programs use Bionic's
+  `linker64`. For dynamic Linux programs, [`--guest-ld`](ROOTFS.md#choose-the-linux-dynamic-linker)
+  runs the interpreter named by `PT_INTERP` from the guest rootfs. The deprecated built-in
+  linker is still the Linux default.
 - `Loader/DynamicLinker/`: parsing, library search/loading, symbol lookup,
   relocations, linking, dlopen, stubs that name missing functions, glibc patches,
   ld-linux shims and thread TLS.
