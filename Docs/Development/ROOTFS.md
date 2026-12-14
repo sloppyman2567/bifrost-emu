@@ -80,8 +80,10 @@ with neither exits 127 and says so.
 235 MB) when they are missing, builds the rootfs with `setup-rootfs.sh` in a
 staging directory beside the destination and checks both loaders and glibc before
 replacing an existing rootfs. It won't replace a nonempty directory without an
-AArch64 loader. If the final rename fails, the installer tries to restore the old
-tree. If that also fails, it prints the backup path so you can recover it.
+AArch64 loader. If the rootfs is a symlink to a valid installation, a reinstall
+or game library update replaces the link with a directory and leaves its target
+alone. If the final rename fails, the installer tries to restore the old tree
+or link. If that also fails, it prints the backup path so you can recover it.
 `make uninstall` removes the setup tools, not the rootfs or cached toolchains.
 The `make install-rootfs` target never downloads: run the
 script once as your user before `sudo make install-rootfs`. `DESTDIR` and

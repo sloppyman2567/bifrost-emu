@@ -22,7 +22,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - Run `sudo make uninstall-global` from the checkout to remove the source-installed Bifrost, Asgard and
   default Linux rootfs under `/usr/local`. It leaves per-user installs, named rootfs profiles, game saves and
   unrelated files alone. An incomplete rootfs cannot replace a working one. If an update and its rollback
-  both fail, the installer keeps the previous rootfs backup. See [Install and update](../Players/INSTALL.md).
+  both fail, the installer keeps the previous rootfs backup. Reinstalling or refreshing a rootfs reached through a symlink
+  replaces the link and keeps its target intact. See [Install and update](../Players/INSTALL.md).
 - On KDE, running games use their app name and icon in System Monitor without adding a menu shortcut.
   Shortcut creation is still optional, and the raw Processes view may still show the underlying process name.
 - microG settings and sign-in windows are resizable but open at the default size next time. Only the main

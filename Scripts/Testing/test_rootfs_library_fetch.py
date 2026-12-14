@@ -172,15 +172,43 @@ class RootfsLibraryFetchTests(unittest.TestCase):
         self.assertTrue((root / "keep").exists())
         self.assertFalse(list(root.parent.glob(".rootfs-*")))
 
+    def test_reinstall_and_games_update_replace_only_the_rootfs_link(self):
+        checkout = self.fake_checkout()
+        (checkout / "Scripts/Setup/fetch-game-libs.py").write_text(
+            'import sys, pathlib\nif "--check" in sys.argv: sys.exit(1)\n'
+            'pathlib.Path(sys.argv[1], "updated").touch()\n')
+        for games in (False, True):
+            with self.subTest(games=games):
+                prefix = self.work / f"prefix-{games}"
+                root = prefix / ("share/bifrost/rootfs.d/games" if games else "share/bifrost/rootfs")
+                target = root.with_name("external")
+                (target / "lib").mkdir(parents=True)
+                loader = target / "lib/ld-linux-aarch64.so.1"
+                loader.write_bytes(b"original")
+                root.symlink_to(target.name)
+                options = ["--games"] if games else []
+                result = self.run_script("install-rootfs.sh", "--prefix", str(prefix), "--no-fetch",
+                                         *options, cwd=checkout)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(root.is_symlink())
+                self.assertEqual(loader.read_bytes(), b"original")
+                self.assertFalse((target / "updated").exists())
+                self.assertEqual((root / "updated").exists(), games)
+                self.assertEqual((root / "lib" / loader.name).read_bytes(), b"original" if games else b"stub\n")
+                self.assertFalse(list(root.parent.glob(".rootfs-*")))
+
     def test_failed_publish_preserves_old_rootfs_even_if_restore_fails(self):
         checkout = self.fake_checkout()
         move = self.bin / "mv"
-        for fail_restore in (False, True):
-            with self.subTest(fail_restore=fail_restore):
-                prefix = self.work / f"prefix-{fail_restore}"
+        for linked, fail_restore in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(linked=linked, fail_restore=fail_restore):
+                prefix = self.work / f"prefix-{linked}-{fail_restore}"
                 root = prefix / "share/bifrost/rootfs"
-                (root / "lib").mkdir(parents=True)
-                (root / "lib/ld-linux-aarch64.so.1").write_bytes(b"previous")
+                target = root.with_name("external") if linked else root
+                (target / "lib").mkdir(parents=True)
+                (target / "lib/ld-linux-aarch64.so.1").write_bytes(b"previous")
+                if linked:
+                    root.symlink_to(target.name)
                 # Fail the second rename (publish), optionally the third (restore) too.
                 move.write_text('#!/bin/bash\ncase "$*" in\n'
                                 '  *.rootfs-new.*) exit 1 ;;\n'
@@ -193,6 +221,8 @@ class RootfsLibraryFetchTests(unittest.TestCase):
                 backups = list(root.parent.glob(".rootfs-old.*"))
                 self.assertEqual(len(backups), int(fail_restore))
                 saved = backups[0] if fail_restore else root
+                if linked:
+                    self.assertEqual(os.readlink(saved), target.name)
                 self.assertEqual((saved / "lib/ld-linux-aarch64.so.1").read_bytes(), b"previous")
                 self.assertIn(str(saved), result.stderr)
 

@@ -119,8 +119,8 @@ OLD=""
 # Never delete the previous rootfs on a failed publish or failed rollback.
 cleanup() {
     rm -rf -- "$STAGE"
-    if [ -n "$OLD" ] && [ -d "$OLD" ]; then
-        if [ -e "$DEST" ] || ! mv -T -- "$OLD" "$DEST"; then
+    if [ -n "$OLD" ] && { [ -d "$OLD" ] || [ -L "$OLD" ]; }; then
+        if [ -e "$DEST" ] || [ -L "$DEST" ] || ! mv -T -- "$OLD" "$DEST"; then
             echo "error: previous rootfs retained at $OLD" >&2
         fi
     fi
@@ -162,10 +162,16 @@ chmod 755 "$STAGE"   # mktemp creates 0700; other users must be able to read an 
 
 # A plain rename can replace an empty directory, but must not discard other
 # data. Back up only a tree we would also accept for --uninstall.
-if [ -d "$DEST" ] && [ ! -L "$DEST" ] && has_loader "$DEST"; then
-    OLD="$(mktemp -d "$PARENT/.rootfs-old.XXXXXX")"
+if [ -d "$DEST" ] && has_loader "$DEST"; then
+    # Rename the link itself, never its target. Keep relative links in their
+    # original parent. mv -T needs a non-directory placeholder for a link.
+    if [ -L "$DEST" ]; then
+        OLD="$(mktemp "$PARENT/.rootfs-old.XXXXXX")"
+    else
+        OLD="$(mktemp -d "$PARENT/.rootfs-old.XXXXXX")"
+    fi
     if ! mv -T -- "$DEST" "$OLD"; then
-        rmdir -- "$OLD"
+        if [ -d "$OLD" ]; then rmdir -- "$OLD"; else rm -f -- "$OLD"; fi
         OLD=""
         exit 1
     fi
