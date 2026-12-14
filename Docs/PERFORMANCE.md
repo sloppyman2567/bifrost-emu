@@ -12,6 +12,22 @@ FrostJIT finished the mixed batch in **172 ms** versus Waydroid's **310 ms**.
 The report includes native x86-64 controls, run ranges and CoreMark results. The older
 measurements below are separate sessions.
 
+## Linux CoreMark at `-O2`, one thread
+
+[Four valid runs per engine](archive/perf/fresh-2026-12-14.md#linux-coremark-with-matched--o2-flags)
+on the Ryzen 7 5800X3D. Every JIT ran the same AArch64 ELF; the native x86-64
+reference used the same optimization level and iteration count.
+
+| Runtime | Median iterations/s | Native throughput |
+|---|---:|---:|
+| Native x86-64 | 38,606 | 100% |
+| FrostJIT | 22,673 | 58.73% |
+| Dynarmic (fastmem) | 9,805 | 25.40% |
+| ARMeilleure (HostMapped) | 6,828 | 17.69% |
+
+The release-candidate results below used a different guest build and can't
+show how much faster FrostJIT became at matched flags.
+
 ## CoreMark, one thread
 
 CoreMark (December 9, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
