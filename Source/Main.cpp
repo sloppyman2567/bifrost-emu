@@ -131,7 +131,7 @@ static void print_start_page() {
            "    --rootfs-list           list the installed Linux libraries\n"
            "    --rootfs-profile NAME   use other Linux libraries for this run, e.g. games\n"
            "    --rootfs-default NAME   always use them\n"
-           "    --guest-ld              use the program's own ld.so (experimental)\n"
+           "    --guest-ld              use the guest's own Linux linker (recommended)\n"
            "    --window-stats          show FPS and load in the window\n"
            "    --no-jit                interpreter only, for debugging\n"
            "\n  bifrost-emu --help shows every option.\n\n");
@@ -185,7 +185,8 @@ static void print_help(bool all) {
            "                            (\"default\" goes back to the normal rootfs)\n"
            "    --rootfs-list           list installed rootfs profiles and exit\n"
            "    --rootfs PATH           guest root for libraries and paths (BIFROST_ROOT)\n"
-           "    --guest-ld              run dynamic programs under their own ld.so (experimental)\n"
+           "    --guest-ld              use the guest's own Linux linker (recommended)\n"
+           "                            the built-in Linux linker is deprecated\n"
            "\n  Execution\n"
            "    --no-jit                use the interpreter only (the JIT is on by default)\n"
            "    --jit                   use the JIT (the default)\n"

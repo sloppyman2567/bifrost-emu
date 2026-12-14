@@ -105,12 +105,15 @@ A program that fails with `libcurl.so.4: cannot open shared object file` was run
 `--rootfs-profile games`. `bifrost-emu --setup-rootfs --games` runs it; then `bifrost-emu --rootfs-profile games ./game`
 (add `--guest-ld` to run under the rootfs's own `ld.so`). dhewm3 ran 120 s under each linker this way.
 
-### `--guest-ld` (experimental)
+### Choose the Linux dynamic linker
 
-`--guest-ld` is not the default. It runs dynamic programs under the rootfs's own `ld.so`, as a kernel exec would, instead of the
-built-in linker. It needs the `ld.so.cache` that the rootfs setup writes. Thunked libraries (GL, SDL2, Vulkan, audio) are served to
-it as in-memory stubs, and it works with an automatically found rootfs as well as with `--rootfs`. It passes the same test suites as
-the built-in linker; dhewm3 (120 s) and neverball ran under it, but other games and `make verify` have not been run with it.
+The built-in Linux linker is deprecated, but stays the default for now so existing commands keep working. Use
+`bifrost-emu --guest-ld ./program` for new launches. It runs dynamic programs under the rootfs's own `ld.so`, as the
+kernel would. Static Linux programs and Android are unchanged.
+
+The guest linker uses the `ld.so.cache` written by rootfs setup. It works with an automatically found rootfs or
+an explicit `--rootfs`, and Bifrost serves thunked libraries (GL, SDL2, Vulkan, audio) as in-memory stubs.
+The dynamic test suites, dhewm3 (120 s) and Neverball have passed; other games and `make verify` have not been run with it.
 
 ## Contents
 

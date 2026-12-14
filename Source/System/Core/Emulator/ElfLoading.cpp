@@ -550,15 +550,12 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
         // dyn_linker_ stays null here; the block after this chain gives the
         // process the thunk/dlopen plumbing it gives static programs.
     } else if (!info.interp.empty()) {
-        // First, try the native (in-emulator) dynamic linker. This is
-        // faster and more reliable because we don't depend on the
-        // guest-side ld.so working correctly under emulation.
-        // Default: use the native (in-emulator) dynamic linker. It's faster
-        // and more reliable than depending on the guest-side ld.so under
-        // emulation. Set BIFROST_NO_NATIVE_DYNLINK=1 to fall back to the
-        // guest-side ld.so (for debugging).
+        // Preserve the current default and the older environment override
+        // during the transition. Prefer --guest-ld for new Linux launches.
         bool native_dynlink = (getenv("BIFROST_NO_NATIVE_DYNLINK") == nullptr);
         if (native_dynlink) {
+            fprintf(stderr, "bifrost-emu: the built-in Linux dynamic linker is deprecated; "
+                            "use --guest-ld to run the guest's own linker.\n");
             dyn_linker_ = std::make_unique<DynamicLinker>(mem_);
             dyn_linker_->set_native_libc(&native_libc_);
             // ── Wire GraphicThunk into the dynamic linker ──

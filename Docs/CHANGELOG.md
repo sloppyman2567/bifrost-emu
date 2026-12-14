@@ -67,6 +67,8 @@ These notes include changes made after the original 2.0.0 build. Update your ins
 
 #### Runtime, builds and tests
 
+- The built-in Linux dynamic linker is deprecated. Use `--guest-ld` to run the program with its own linker.
+  The default is unchanged for now, and Android already uses its own linker.
 - A private futex wake does less work and does not allocate a slot for an address that has never had a waiter.
 - Moving a file-backed mapping batches adjacent pages with equal permissions. If the host rejects
   a batch, Bifrost retries page by page and keeps the source mapping if the move cannot finish.

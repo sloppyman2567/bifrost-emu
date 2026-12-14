@@ -139,7 +139,8 @@ It's done when the dynamic linking, threads and TLS tests and the Linux games pa
 
 ### Linux games: linker, rootfs and performance
 
-- Make `--guest-ld` the default. Neverball needs `libudev.so.1` in the `games` profile, and vkQuake crashes at start.
+- The built-in Linux linker is deprecated. Make the guest linker the default after the glibc 2.44 tests and representative
+  games pass. Neverball needs `libudev.so.1` in the `games` profile, and vkQuake crashes at start.
 - Doom 3's frame pacing and save games.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
 - Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
