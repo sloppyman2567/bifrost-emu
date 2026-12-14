@@ -63,6 +63,7 @@ FILES = [
     ("build/android-managed-launcher", ()),
     ("build/microg", ("tmp*",)),  # tmp*: what a killed download leaves behind
 ]
+BIONIC_PROFILE = Path("build/android-bionic-time")  # optional; never fetched automatically
 MICROG = "build/microg"
 # How to create what is missing from an unprovisioned checkout.
 PROVISIONING = {
@@ -115,6 +116,20 @@ def source_plan(pending=None):
     """{relative path: lstat} of every file, link and directory that belongs in the install.
     `pending` ({name: (size, why)}) adds the microG APKs a real run would download first."""
     plan = {}
+    candidate = ROOT / BIONIC_PROFILE
+    if candidate.exists() or candidate.is_symlink():
+        component = checkout_tool("android_bionic_time")
+        try:
+            # A stock-only AppImage stages an empty directory to clear a previous build.
+            empty = not candidate.is_symlink() and candidate.is_dir() and not any(candidate.iterdir())
+            payload = {} if empty else component.read_component(candidate)
+        except (OSError, ValueError) as error:
+            print(f"Android time conversion: stock (fallback: {error})", file=sys.stderr)
+        else:
+            if payload:
+                plan[BIONIC_PROFILE] = candidate.lstat()
+            for name in payload:
+                plan[BIONIC_PROFILE / name] = (candidate / name).lstat()
     for name, patterns in FILES:
         if (ROOT / name).exists():
             for relative, info in scan(ROOT / name, patterns):
@@ -161,7 +176,7 @@ def differs(relative, info, destination, verify, digest_changed=frozenset()):
         return True
     if installed.st_mtime_ns != info.st_mtime_ns:
         return True
-    return verify and sha256(ROOT / relative) != sha256(target)
+    return (verify or relative.parent == BIONIC_PROFILE) and sha256(ROOT / relative) != sha256(target)
 
 
 def writable(path):
@@ -184,6 +199,13 @@ def remove(path):
 def installed_extras(destination, wanted):
     """Installed paths under the synced trees that the checkout no longer provides."""
     stale = []
+    optional = destination / BIONIC_PROFILE
+    if optional.is_symlink():
+        raise ValueError("Refusing redirected Android time component")
+    if BIONIC_PROFILE not in wanted:
+        for name in ("libc.so", "NOTICE"):
+            if (optional / name).is_file() or (optional / name).is_symlink():
+                stale.append(BIONIC_PROFILE / name)
     for name, _ in FILES:
         top = destination / name
         if not top.is_dir() or top.is_symlink():

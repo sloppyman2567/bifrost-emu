@@ -348,7 +348,7 @@ The launcher and the CLI edit the same per-app settings. In the desktop launcher
   notifications, Google account access and the application menu shortcut. It also shows
   the bundled Android API and lets you open the app folder, clear data or uninstall.
   Window stats and remembered size apply to the main app, not helper windows such as microG.
-- **Compatibility** has the Android emulator flag (Runtime default / Off / On)
+- **Compatibility** has Time conversion, the Android emulator flag (Runtime default / Off / On)
   and an editable property list.
 
 For the emulator flag, **Off** stores `property.ro.kernel.qemu=0`; arbitrary saved values
@@ -386,6 +386,7 @@ mean the game process has already launched.
 | `rotation` | `keep`, `reshape` | what happens to the window of an app whose shape is fixed (not resizable, `window_mode=keep` or a `resolution`) when it turns between portrait and landscape: `keep` (the default) leaves your window alone and turns the app inside it; `reshape` gives the window the app's new shape each time (`BIFROST_ANDROID_ROTATION=reshape`), which can reach past the edge of the screen |
 | `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that, and for a game capped at 30 or 60 FPS on a monitor whose rate 60 doesn't divide into (see [Frames on a fast monitor](#frames-on-a-fast-monitor-2026-12-01)) |
 | `menu_entry` | `on`, `off` | whether the app gets a launcher in the desktop's application menu (see [Menu entries](#menu-entries-2026-11-04)); unset follows `asgard desktop --default` (off at first: nothing is added to the menu until you ask) |
+| `bionic_time` | `stock`, `inverse-v1` | [Android time conversion](ANDROID_RUNTIME_REFERENCE.md#managed-time-conversion) for managed apps. Use `asgard status PACKAGE` to see the choice used at launch. |
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
 | `google_account` | `on`, `off` | whether the app may use the Google account you added to Asgard (see [Google account](#google-account)). Unset, only an app that already had the account has it; an app that has it can likely read the saved sign-in |
 | `clipboard` | `on`, `off` | `on` (the default) shares copied plain text with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |

@@ -693,7 +693,16 @@ def settings_dialog(window, app, settings):
             if value is not None and value not in ("0", "1"):
                 self.emulator.addItem("Custom: " + (value or "(empty)"), value)
             self.emulator.setCurrentIndex(max(0, self.emulator.findData(value)))
-            policy.addRow("Android emulator flag", self.emulator); compat.addLayout(policy)
+            policy.addRow("Android emulator flag", self.emulator)
+            self.bionic_time = QComboBox()
+            default = "Fast" if defaults.get("bionic_time") == "inverse-v1" else "Stock"
+            self.bionic_time.addItem(f"App default ({default})", None)
+            self.bionic_time.addItem("Stock", "stock")
+            self.bionic_time.addItem("Fast (experimental)", "inverse-v1")
+            self.bionic_time.setCurrentIndex(max(0, self.bionic_time.findData(saved.get("bionic_time"))))
+            self.bionic_time.setToolTip("Fast uses an optional Android library. When unavailable, the app uses Stock. "
+                                        "Check the session log for the actual choice.")
+            policy.addRow("Time conversion", self.bionic_time); compat.addLayout(policy)
             self.emulator.setToolTip("Android property: ro.kernel.qemu")
             note = dim(QLabel("Choose whether this app sees Android's emulator flag. Runtime default uses the bundled image's value."))
             note.setWordWrap(True); compat.addWidget(note)
@@ -725,7 +734,7 @@ def settings_dialog(window, app, settings):
             tabs.addTab(compatibility, "Compatibility")
             managed = app.get("launcher") == "managed_activity"
             if not managed:
-                self.emulator.setEnabled(False); self.properties.setEnabled(False)
+                self.emulator.setEnabled(False); self.properties.setEnabled(False); self.bionic_time.setEnabled(False)
                 add.setEnabled(False); remove.setEnabled(False)
                 note.setText("Device property overrides apply to managed Android apps. This app uses the native Activity runtime.")
 
@@ -783,7 +792,7 @@ def settings_dialog(window, app, settings):
                     toggle("Share copied text with the desktop", self.clipboard), choice("Notifications", self.notifications),
                     toggle("Show in the desktop's application menu", self.menu)]
             if managed: rows += [toggle("Let this app use your Google account", self.google),
-                                 choice("Android emulator flag", self.emulator)]
+                                 choice("Android emulator flag", self.emulator), choice("Time conversion", self.bionic_time)]
             clear, uninstall = self.removals
             rows += [action("Clear data…", clear.click, clear.isEnabled),
                      action("Uninstall…", uninstall.click, uninstall.isEnabled, "danger"),
@@ -866,6 +875,7 @@ def settings_dialog(window, app, settings):
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked())
+            self.bionic_time.setCurrentIndex(0)
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
 
         def result_settings(self):
@@ -880,6 +890,10 @@ def settings_dialog(window, app, settings):
                      self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked()),
                     self.initial):
                 if value != initial or key in result: result[key] = value
+            # Keep an explicit Stock override even when it currently matches the default.
+            value = self.bionic_time.currentData()
+            if value is None: result.pop("bionic_time", None)
+            else: result["bionic_time"] = value
             value = self.emulator.currentData()
             if value is not None: result["property.ro.kernel.qemu"] = value
             for row in range(self.properties.rowCount()):

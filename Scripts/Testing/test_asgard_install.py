@@ -470,6 +470,41 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("1 to copy", self.run_installer())
         self.assertEqual((self.tree / "Tools/android-tools/apksigner.jar").stat().st_mtime_ns, newer.stat().st_mtime_ns)
 
+    def test_optional_time_component_repairs_same_size_damage_and_drops_stale_copies(self):
+        folder = Path("build/android-bionic-time")
+        source = self.checkout / folder
+        source.mkdir()
+        payload = {"libc.so": b"fast", "NOTICE": b"license"}
+        pins = {}
+        for name, data in payload.items():
+            (source / name).write_bytes(data)
+            pins[name] = (len(data), hashlib.sha256(data).hexdigest())
+        tool = Path("Tools/Android/android_bionic_time.py")
+        (self.checkout / tool).write_text((REPOSITORY / tool).read_text() + f"\nFILES = {pins!r}\n")
+        self.run_installer()
+        target = self.tree / folder / "libc.so"
+        stamp = target.stat()
+        target.write_bytes(b"oops")
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.run_installer()
+        self.assertEqual(target.read_bytes(), b"fast")
+        (source / "NOTICE").write_bytes(b"invalid")
+        self.assertIn("fallback", self.run_installer())
+        self.assertFalse(target.exists())
+        self.assertFalse((target.parent / "NOTICE").exists())
+        (source / "NOTICE").write_bytes(payload["NOTICE"])
+        self.run_installer()
+        self.assertTrue(target.exists())
+        source.rename(source.with_name("without-component"))
+        self.run_installer()
+        self.assertFalse(target.exists())
+        # A stock-only AppImage places an empty directory over any previous staging copy.
+        source.mkdir()
+        self.assertNotIn("fallback", self.run_installer())
+        self.assertFalse(target.exists())
+        (source / "NOTICE").write_bytes(payload["NOTICE"])
+        self.assertIn("fallback", self.run_installer())  # incomplete is not the same as absent
+
     def test_verify_finds_same_size_edits_that_size_and_time_cannot(self):
         self.run_installer()
         target = self.tree / "Tools/android-tools/aapt2"

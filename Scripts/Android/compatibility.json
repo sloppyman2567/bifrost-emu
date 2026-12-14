@@ -130,7 +130,10 @@
       "evidence": "Gameplay was stable at about 60 FPS. Ads worked.",
       "notes": [
         "Steam Deck (Desktop mode): 50 to 60 FPS in landscape, usually close to 60. The image fills the 16:10 screen without black bars but looks slightly stretched."
-      ]
+      ],
+      "settings": {
+        "bionic_time": "inverse-v1"
+      }
     },
     "com.robtopx.geometryjumplite": {
       "name": "Geometry Dash Lite",
@@ -153,7 +156,10 @@
       "evidence": "Gameplay was stable at about 60 FPS.",
       "notes": [
         "The first frame took about 18 seconds to appear."
-      ]
+      ],
+      "settings": {
+        "bionic_time": "inverse-v1"
+      }
     },
     "org.mozilla.firefox": {
       "name": "Firefox",
@@ -211,7 +217,10 @@
       "evidence": "Played at about 60 FPS. The maintainer reports fewer early crashes after recent fixes.",
       "notes": [
         "Maximizing the window while pressing Play can freeze the game."
-      ]
+      ],
+      "settings": {
+        "bionic_time": "inverse-v1"
+      }
     },
     "com.coffeestainstudios.goatsimulator.free": {
       "name": "Goat Simulator Free",

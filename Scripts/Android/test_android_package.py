@@ -922,6 +922,26 @@ class LauncherProfileTests(unittest.TestCase):
         self.dialog = settings_dialog(self.window, self.app, settings)
         return self.dialog
 
+    def test_bionic_choice_preserves_explicit_stock_and_can_restore_the_app_default(self):
+        self.app["package"] = "com.kiloo.subwaysurf"
+        dialog = self.edit({"network": "offline"})
+        self.assertEqual(dialog.bionic_time.currentText(), "App default (Fast)")
+        self.assertEqual(dialog.result_settings(), {"network": "offline"})
+        dialog.bionic_time.setCurrentIndex(dialog.bionic_time.findData("stock"))
+        self.assertEqual(dialog.result_settings(), {"network": "offline", "bionic_time": "stock"})
+        dialog = self.edit(dialog.result_settings())
+        self.assertEqual(dialog.bionic_time.currentData(), "stock")
+        dialog.bionic_time.setCurrentIndex(0)
+        self.assertEqual(dialog.result_settings(), {"network": "offline"})
+        self.app["package"] = "org.bifrost.control"
+        dialog = self.edit({"bionic_time": "stock"})
+        self.assertEqual(dialog.result_settings(), {"bionic_time": "stock"})
+        dialog.reset_profile()
+        self.assertEqual(dialog.bionic_time.currentText(), "App default (Stock)")
+        self.assertNotIn("bionic_time", dialog.result_settings())
+        self.app["launcher"] = "native_activity"
+        self.assertFalse(self.edit({}).bionic_time.isEnabled())
+
     def test_settings_dialog_has_no_theme_icons_and_clips_no_text(self):
         # On a themed desktop Save and Cancel showed clip-art, and the wrapped Runtime line was cut in half.
         from qt_binding.QtWidgets import QLabel, QPushButton
@@ -3523,6 +3543,67 @@ def managed_runtime_patches(stack):
 
 
 class SettingsIdentityTests(unittest.TestCase):
+    def test_bionic_switch_fallback_and_rollback_leave_the_shared_libc_and_app_data_alone(self):
+        import android_bionic_time as kit
+        import android_managed as managed
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            managed_runtime_patches(stack)
+            other = work / "org.bifrost.control"; other.mkdir()
+            app = app.rename(work / "com.studio27.MelonPlayground")
+            supplied = {"NOTICE": b"notices", "libc.so": b"fast"}
+            stock = framework / kit.LIBC
+            stock.parent.mkdir(parents=True)
+            stock.write_bytes(b"base")
+            pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in supplied.items()}
+            stack.enter_context(patch.object(managed, "ROOT", work))
+            stack.enter_context(patch.object(kit, "FILES", pins))
+            stack.enter_context(patch.object(kit, "LIBC_SHA256", pins["libc.so"][1]))
+            stack.enter_context(patch.object(kit, "FRAMEWORK_SHA256", managed.file_hash(framework / "bifrost-framework.json")))
+            stack.enter_context(patch.object(kit, "BASE", {kit.LIBC: managed.file_hash(stock)}))
+            selection = {}
+            def prepare(target):
+                meta = dict(metadata, package=target.name)
+                return managed.prepare_root(target, meta, code, None, framework, work / "art", adapters, dex,
+                                            report=selection)[0] / kit.LIBC
+            shared = prepare(other)
+            self.assertEqual(shared.read_bytes(), b"base")
+            android_settings.save(app, {"network": "offline"})
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertIn("fallback", errors.getvalue())
+            self.assertIn("not installed", selection["bionic_time_fallback"])
+            save = app / "managed/rootfs/data/user/0" / app.name / "save"
+            save.write_text("keep")
+            kit.publish(work / kit.COMPONENT, supplied)
+            selected = prepare(app)
+            self.assertFalse(selected.samefile(shared))
+            self.assertEqual(selected.read_bytes(), b"fast")
+            self.assertEqual(selection, {"bionic_time": "inverse-v1", "bionic_time_fallback": None})
+            self.assertEqual(prepare(app).read_bytes(), b"fast")  # warm launch
+            self.assertEqual(prepare(other).read_bytes(), b"base")
+            (work / kit.COMPONENT / "libc.so").write_bytes(b"oops")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(prepare(app).samefile(shared))  # same-size damage on a warm launch
+            self.assertIn("invalid inverse-v1", selection["bionic_time_fallback"])
+            kit.publish(work / kit.COMPONENT, supplied)
+            (work / kit.COMPONENT / "NOTICE").unlink()
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertIn("NOTICE", selection["bionic_time_fallback"])
+            kit.publish(work / kit.COMPONENT, supplied)
+            with patch.object(kit, "FRAMEWORK_SHA256", "old-image"), contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertIn("unsupported Android image", selection["bionic_time_fallback"])
+            self.assertEqual(prepare(app).read_bytes(), b"fast")
+            android_settings.save(app, {"bionic_time": "stock"})
+            with patch.object(kit, "read_component", side_effect=AssertionError("stock must not probe")):
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertEqual(selection, {"bionic_time": "stock", "bionic_time_fallback": None})
+            self.assertEqual(save.read_text(), "keep")
+            self.assertEqual(stock.read_bytes(), b"base")
+
     def test_saved_properties_survive_reprovisioning_and_reset_to_image_defaults(self):
         import json
         import android_managed as managed
@@ -4722,6 +4803,17 @@ class DebugChannelTests(unittest.TestCase):
 
 
 class CompatibilityTests(unittest.TestCase):
+    def test_only_three_exact_packages_default_to_inverse_time(self):
+        import android_compat
+        data = android_compat.load()
+        selected = {name for name in data["apps"]
+                    if android_settings.app_defaults(name, data).get("bionic_time") == "inverse-v1"}
+        self.assertEqual(selected, {"com.studio27.MelonPlayground", "com.paradyme.solarsmash", "com.kiloo.subwaysurf"})
+        for name in ("com.studio27.melonplayground", "com.kiloo.subwaysurf.beta", "org.bifrost.control"):
+            self.assertNotIn("bionic_time", android_settings.app_defaults(name, data))
+        with self.assertRaises(ValueError):
+            android_settings.parse("bionic_time", "other")
+
     def test_recorded_entries_are_well_formed_and_cite_existing_pages(self):
         import android_compat
         data = android_compat.load()

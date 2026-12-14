@@ -917,6 +917,48 @@ The property area's serial must not be 0: `CachedProperty` starts there and only
 cached property in Bionic read as empty. `make test-host-timezone` covers each layout and the serial. A zone missing from the
 image's tzdata reads as GMT; this is not checked at start.
 
+### Managed time conversion
+
+**Settings → Compatibility → Time conversion** applies on the next launch. In
+[compatibility.json](../../../Scripts/Android/compatibility.json) only `com.studio27.MelonPlayground`,
+`com.paradyme.solarsmash` and `com.kiloo.subwaysurf` request **Fast** (`inverse-v1`).
+Other apps default to **Stock**. A saved choice always wins. Native Activities do not use this library.
+
+~~~sh
+asgard config com.studio27.MelonPlayground bionic_time stock    # opt out
+asgard config com.studio27.MelonPlayground bionic_time --reset  # follow the app default
+asgard status com.studio27.MelonPlayground                     # last session, not next launch
+~~~
+
+Fast changes Android Bionic's `mktime` search, not the host clock, time zone, or FrostJIT. It reuses
+a verified prefix of earlier search decisions and can solve the rest directly inside a constant-offset
+interval. This targets repeated conversions; it does not guarantee faster startup or more frames.
+
+A missing or damaged component or a different supported framework falls back to Stock.
+The session log and `status` show the selection and any fallback; `status PACKAGE --json` exposes
+`bionic_time` and `bionic_time_fallback`. The normal integrity checks still reject a damaged framework
+or private runtime. The component's hash enters only the app's runtime identity. Staging replaces
+the private hard link, never the shared image, and carries over the ordinary saved data and valid ART
+artifacts. Switching back rebuilds just the app runtime.
+
+**Building the optional component.** It is not downloaded or stored in Git. From the checkout, with a
+trusted Android 15 `aosp_arm64` build tree (generated Soong graph, host tools and Clang r536225):
+
+~~~sh
+python3 Tools/Android/android_bionic_time.py --build /absolute/path/to/aosp
+python3 Tools/Android/android_bionic_time.py --check
+~~~
+
+The [builder](../../../Tools/Android/android_bionic_time.py) uses a temporary copy of
+[AOSP Bionic 8d67ca89](https://android.googlesource.com/platform/bionic/+/8d67ca893c1523eb926b9080dbe4e2ffd2a27ba1/)
+and the [localtime.c patch](../../../Tools/Android/BionicTime/Bionic-inverse-prefix.patch).
+It checks the source before and after patching, the unmodified control and patched libc,
+and bundled notices. The control is **not** the stock shipping libc. To reuse a verified build,
+pass `--copy-from /path/to/build/android-bionic-time` instead of `--build`.
+The output is `build/android-bionic-time/{libc.so,NOTICE}`. The source launcher reads it there;
+the Asgard installer and AppImage build carry it when provisioned. An update without the component
+returns apps to Stock without erasing their preference. Do not replace an installed libc by hand.
+
 ### The image's build fingerprint (2026-12-01)
 
 The LineageOS image's `ro.build.fingerprint` is 96 characters (`generic/lineage_gsi_arm64_vN/lineage_gsi_arm64:15/`

@@ -57,6 +57,8 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
 - **Uneven motion on a fast monitor?** Try **Frame rate → 60 Hz**.
 - **Touch-only game?** With **Controller** on **Auto**, press **Start + Select** in the game to toggle a touch
   cursor. Move with the left stick and tap with **A**.
+- **Time or date problems?** Try **Compatibility → Time conversion → Stock**. Melon Sandbox, Solar Smash and
+  Subway Surfers request the [optional faster version](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#managed-time-conversion) by default.
 - **Want a shortcut?** Enable the desktop application menu option.
 - **Want to see FPS?** Turn on **Show FPS, load and temperatures** and choose a **Stats layout**.
 

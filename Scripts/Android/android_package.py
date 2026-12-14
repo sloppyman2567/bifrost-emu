@@ -1038,7 +1038,7 @@ def configure(args):
         raise ValueError("Package is not installed: " + args.package)
     import android_google
     settings = android_settings.load(app)
-    defaults = {"google_account": android_google.holds_sign_in(app / "managed/rootfs"),
+    defaults = {"google_account": android_google.holds_sign_in(app / "managed/rootfs"), "bionic_time": "stock",
                 **android_settings.app_defaults(args.package)}
     if args.key and not android_settings.known(args.key):
         raise ValueError("Unknown setting: " + args.key)
@@ -1175,7 +1175,7 @@ def main():
     configuration = commands.add_parser("config", help="show, set or reset an app's saved settings (applied at each start)")
     configuration.add_argument("package")
     configuration.add_argument("key", nargs="?", type=android_settings.setting_key,
-                               help="window_stats, window_stats_mode, back_key, enter_key, jit_disk_cache, jit_disk_cache_mb, jit_carry, network, window_mode, resolution, rotation, controller, menu_entry or property.NAME")
+                               help="bionic_time (stock or inverse-v1, managed only), window_stats, window_stats_mode, back_key, enter_key, jit_disk_cache, jit_disk_cache_mb, jit_carry, network, window_mode, resolution, rotation, controller, menu_entry or property.NAME")
     configuration.add_argument("value", nargs="?")
     configuration.add_argument("--reset", action="store_true", help="restore the default of KEY, or of every setting")
     configuration.add_argument("--json", action="store_true")
@@ -1271,6 +1271,9 @@ def main():
             else:
                 print(f"{args.package}: {'stop requested' if args.command == 'stop' and value['state'] in ('running', 'preparing', 'stopping') else value['state']}"
                       f" (pid={value.get('pid') or '-'}, exit={value.get('exit_code')})")
+                if args.command == "status" and value.get("bionic_time"):
+                    reason = value.get("bionic_time_fallback")
+                    print("Android time conversion: " + value["bionic_time"] + (f" (fallback: {reason})" if reason else ""))
             return 0
         if args.command == "config":
             return configure(args)

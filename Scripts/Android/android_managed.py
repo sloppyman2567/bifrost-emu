@@ -25,6 +25,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools/Android"))
 import file_digests
+import android_bionic_time
 import android_framework
 import android_google
 import android_microg
@@ -1288,7 +1289,38 @@ def link_or_copy(source, target, *, follow_symlinks=True):
     return target
 
 
-def prepare_root(app, metadata, code, installed_root, framework, art, adapters, dex, media_mask=15):
+def bionic_profile(settings, identity):
+    """Resolve the request before checking for a warm root. A missing kit rolls back just this app."""
+    requested = settings.get("bionic_time", "stock")
+    if requested == "stock":
+        return None, None
+    if requested != "inverse-v1" or identity["framework"] != android_bionic_time.FRAMEWORK_SHA256:
+        return None, "unsupported Android image or profile"
+    try:
+        payload = android_bionic_time.read_component(ROOT / android_bionic_time.COMPONENT)["libc.so"]
+    except (OSError, ValueError) as error:
+        return None, str(error)
+    identity["bionic_time"] = {"profile": requested, "sha256": android_bionic_time.LIBC_SHA256}
+    return payload, None
+
+
+def stage_bionic_profile(root, payload):
+    """Only replace the private staged name: the linked inode is shared by other apps."""
+    for relative, expected in android_bionic_time.BASE.items():
+        path = root / relative
+        if (path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve())
+                or file_hash(path) != expected):
+            raise ValueError("Unsupported base runtime for inverse-v1: " + relative)
+    dest = root / android_bionic_time.LIBC
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
+        temp.write(payload)
+        os.fchmod(temp.fileno(), stat.S_IMODE(dest.stat().st_mode) & ~0o222)
+    os.replace(temp.name, dest)
+    if file_hash(dest) != android_bionic_time.LIBC_SHA256:
+        raise ValueError("Failed staging inverse-v1 libc")
+
+
+def prepare_root(app, metadata, code, installed_root, framework, art, adapters, dex, media_mask=15, *, report=None):
     """Rebuild only the runtime; retain app data across starts and upgrades.
 
     Caller holds the package lock through preparation AND the live session.
@@ -1304,7 +1336,8 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
         if file_hash(adapters / name) != adapter_manifest["files"].get(name):
             raise ValueError("Modified managed runtime adapter: " + name)
     settings_key = settings_user_key(app.parent)
-    property_overrides = android_settings.properties(android_settings.load(app))
+    settings = android_settings.effective(app)
+    property_overrides = android_settings.properties(settings)
     # Both the app-facing detection (Unity logs and gates on this) and the
     # loader's driver name come from this property; the module above is
     # installed as /vendor/lib64/hw/vulkan.bifrost.so.
@@ -1319,6 +1352,11 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
                 "adapters": {n: adapter_manifest["files"][n] for n in adapter_names},
                 "launcher": file_hash(dex), "settings_key": hashlib.sha256(settings_key).hexdigest(),
                 "properties": property_overrides}
+    bionic, fallback = bionic_profile(settings, identity)
+    if report is not None:
+        report.update(bionic_time="inverse-v1" if bionic is not None else "stock", bionic_time_fallback=fallback)
+    if fallback:
+        print(f"{metadata['package']}: Android time conversion: stock (fallback: {fallback})", file=sys.stderr)
     managed = app / "managed"
     root = managed / "rootfs"
     if managed.is_symlink() or root.is_symlink():
@@ -1361,6 +1399,8 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
             "framework": identity["framework"], "microg": identity["microg"],
             "adapters": identity["adapters"], "media_mask": media_mask})
         link_runtime_image(image, fresh)
+        if bionic is not None:
+            stage_bionic_profile(fresh, bionic)
         android_settings.install_properties(fresh, property_overrides)
         local = fresh / "data/local/tmp"
         local.mkdir(parents=True, exist_ok=True)
@@ -1445,16 +1485,17 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
     with ThreadPoolExecutor(1) as pool:
         network = pool.submit(host_network_environment)
         process_session.update(phase="Preparing Android runtime")
+        runtime_report = {}
         root, guest_env = prepare_root(app, metadata, code, installed_root,
                                       ROOT / "build/android-framework/rootfs",
                                       ROOT / "build/android-art/rootfs",
-                                      ROOT / "build/android-adapters", dex, media_mask)
+                                      ROOT / "build/android-adapters", dex, media_mask, report=runtime_report)
         guest_env = dict(guest_env, **network.result(), **window_mode_environment(launch_env),
                          **resolution_environment(launch_env), **theme_environment(os.environ),
                          **notifications_environment(os.environ))
         guest_env["PATH"] = "/system/bin:/apex/com.android.runtime/bin"
         session_preload = {"LD_PRELOAD": "/system/lib64/" + BINDER_ATTACH}
-    process_session.update(phase="Optimizing Android app code")
+    process_session.update(phase="Optimizing Android app code", **runtime_report)
     microg_dexopt(app.parent, root, emu, guest_env, no_jit)
     # A system app (microG) has no installed base.apk to compile; ART's JIT runs it.
     if not metadata.get("system"):
@@ -1501,6 +1542,11 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
         for name in ("logdw", "dnsproxyd"):
             (root / "dev/socket" / name).unlink(missing_ok=True)
         with log_path.open("wb") as log, logd_path.open("wb") as sink, ExitStack() as services:
+            selection = runtime_report["bionic_time"]
+            if reason := runtime_report["bionic_time_fallback"]:
+                selection += f" (fallback: {reason})"
+            log.write(f"Android time conversion: {selection}\n".encode())
+            log.flush()
             def refuse_google():
                 print(f"{metadata['package']} asked for a Google window, but it may not use your Google account. To allow "
                       f"it: asgard config {metadata['package']} google_account on, then start it again.", flush=True)

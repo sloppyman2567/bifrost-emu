@@ -1,0 +1,2 @@
+# A context line in the hash-pinned unified diff begins with a literal space.
+Bionic-inverse-prefix.patch -text whitespace=-blank-at-eol,-space-before-tab

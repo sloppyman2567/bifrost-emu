@@ -100,6 +100,13 @@ mkdir -p "$asgard/Tools"
 cp -a Tools/android-tools Tools/android-runtime "$asgard/Tools/"
 cp -a build/android-adapters build/android-managed-launcher build/android-codec-adapters "$asgard/build/"
 
+# Even a stock-only update replaces the directory left by an interrupted install.
+mkdir -p "$asgard/build/android-bionic-time"
+if [ -e build/android-bionic-time ]; then
+    python3 "$asgard/Tools/Android/android_bionic_time.py" --copy-from build/android-bionic-time
+    cp "$asgard/build/android-bionic-time/NOTICE" "$app/licenses/Bionic-inverse-v1.txt"
+fi
+
 echo "== The installer, its icon and the licenses"
 cp Tools/AppImage/AppRun Tools/AppImage/installer.py Tools/AppImage/bifrost-installer.desktop "$app/"
 chmod 755 "$app/AppRun"

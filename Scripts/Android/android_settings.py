@@ -57,7 +57,8 @@ NOTIFICATIONS = (("ask", "Ask when the app requests them (default)"), ("allow", 
 STATS_MODES = (("minimal", "Minimal: window title only"), ("normal", "Normal: title and overlay"),
                ("overlay", "Overlay only"))
 STATS_MODE_NUMBERS = {"1": "minimal", "2": "normal", "3": "overlay"}
-CHOICES = {"window_stats_mode": tuple(name for name, _ in STATS_MODES),
+CHOICES = {"bionic_time": ("stock", "inverse-v1"),
+           "window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "back_key": tuple(name for name, _ in BACK_KEYS),
            "enter_key": tuple(name for name, _ in ENTER_KEYS),
            "jit_disk_cache": tuple(name for name, _ in JIT_DISK_CACHES),
@@ -71,7 +72,7 @@ CHOICES = {"window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "notifications": tuple(name for name, _ in NOTIFICATIONS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
         "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
-        "menu_entry", "google_account")
+        "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. clipboard is on by default: text copied in the app or on the desktop is shared while the
 # app's window has focus (off sets BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
 # sign-in (android_google); unset, only an app that already holds the account does.
