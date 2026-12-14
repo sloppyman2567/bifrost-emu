@@ -8,8 +8,8 @@ file here (home.html, install.html, games.html, screenshots.html, jit.html) and 
 Each table row's status is checked against Scripts/Android/compatibility.json, and the build fails
 rather than publish a page that disagrees with it. Writes one index.html per page, sitemap.xml
 (submitted in Search Console: a project page's robots.txt is not read, only the domain root's) and
-the screenshots (WebP; needs Pillow) to the output directory (default build/site), with the icon and
-social preview from Assets/Branding and the Search Console verification files kept beside this
+the screenshots (WebP; needs Pillow) to the output directory (default build/site), with the icon from
+Assets/Branding, the Asgard preview and the Search Console verification files kept beside this
 script (google<token>.html, unchanged).
 
 Environment: SITE_URL (default from GITHUB_REPOSITORY, else the project's Pages address).
@@ -28,7 +28,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/sloppyman2567/bifrost-emu"
 DESCRIPTION = ("Free, open-source emulator that runs Android games from an APK and ARM64 Linux apps on x86_64 Linux. "
-               "JIT, Android 15 and your own GPU. Release candidate.")
+               "JIT, Android 15 and your own GPU. Experimental source build v{version}.")
 
 
 def site_url():
@@ -112,17 +112,41 @@ def games(compat):
             return f"]({target.as_posix()}"
         return re.sub(r"\]\((?![a-z][a-z0-9+.-]*:|/|#|Docs/)([^\s)]+)", repo_link, cell)
 
+    def add_row(name, platform, state, metadata, result):
+        rows.append(f'      <tr data-status="{state}" data-platform="{platform}">'
+                    f'<td class="name"><span class="title">{name}</span><small>{metadata}</small></td>'
+                    f'<td><span class="pill {state}">{LABELS[state]}</span></td>'
+                    f'<td class="note">{result}</td></tr>')
+
     for program, kind, status in full:
         program, kind, status = from_root(program), from_root(kind), from_root(status)
         state = status_of(status)
         statuses.append((normalized(plain(program)), state))
         if state == "playable":  # names for the home page, without versions
             playable += [re.sub(r"\s+\d+(\.\d+)+$", "", name.strip()) for name in plain(program).split(", ")]
-        # Easy to scan: the platform alone, and the full notes (engine, frame rates, known issues) on request.
-        platform = kind.split(",")[0].strip()
-        rows.append(f'      <tr><td class="name">{inline(program)}</td><td class="kind">{inline(platform)}</td>'
-                    f'<td><span class="pill {state}">{LABELS[state]}</span></td><td class="note"><details><summary>Details'
-                    f'</summary><p>{inline(kind)}. {inline(status)}</p></details></td></tr>')
+        if not kind.startswith("Android"):
+            result = re.sub(r"^User-(confirmed|reported) ", "", status)
+            add_row(inline(program), "Linux", state, inline(kind), inline(result[:1].upper() + result[1:]))
+
+    # Launcher records distinguish editions and individual games grouped in the guide.
+    # Use their actual observations once, rather than repeating the guide's account.
+    linux_rows = rows
+    rows = []
+    for app in compat["apps"].values():
+        name = html.escape(app["name"])
+        if app.get("page"):
+            name = f'<a href="{REPO}/blob/main/{html.escape(app["page"])}">{name}</a>'
+        version = f' · v{html.escape(app["tested_version"])}' if app.get("tested_version") else ""
+        metadata = f'Android{version} · {html.escape(app["checked"])}'
+        result = html.escape(app["evidence"])
+        notes = app.get("notes", [])
+        for note in notes:
+            result += f'<p class="small">{html.escape(note)}</p>'
+        if app.get("settings", {}).get("window_mode") == "keep" and not any("Window:" in n for n in notes):
+            result += '<p class="small">Window: Keep the app’s shape.</p>'
+        state = app["status"] if app["status"] in LABELS else "starts"
+        add_row(name, "Android", state, metadata, result)
+    rows.extend(linux_rows)
     # Every playable, flaky or blocked app on record has a row, and the row agrees with it.
     for package, app in compat["apps"].items():
         if app["status"] not in ("playable", "flaky", "blocked"):
@@ -205,7 +229,7 @@ def screenshots(output, url):
         figure = '<figure class="wide">' if animated else "<figure>"
         if animated and not hero:  # shown at the top of the home page, so not lazy
             hero = (f'  <figure class="wide hero-shot"><img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
-                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"></figure>')
+                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"><figcaption>{html.escape(caption)}</figcaption></figure>')
         picture = (f'<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
                    f'height="{height}" loading="lazy" decoding="async">')
         if not animated:  # a tile is cropped to 16:9, so it links to the whole picture
@@ -222,16 +246,17 @@ def main():
     args = parser.parse_args()
     compat = json.loads((ROOT / "Scripts/Android/compatibility.json").read_text())
     version = re.search(r'VERSION\s*=\s*"([^"]+)"', (ROOT / "Include/Bifrost/Version.hpp").read_text()).group(1)
+    description = DESCRIPTION.format(version=version)
     url = site_url()
     if args.output.exists():
         shutil.rmtree(args.output)
     args.output.mkdir(parents=True)
     summary, summary_html, rows, playable = games(compat)
     shots, gameplay = screenshots(args.output, url)
-    # The project icon (tab icon and header mark) and the social preview card (link previews).
+    shutil.copyfile(Path(__file__).with_name("asgard-library.png"), args.output / "images/asgard-library.png")
+    preview = url + "images/asgard-library.png"
     branding = ROOT / "Assets/Branding"
     shutil.copyfile(branding / "bifrost-emu-icon.svg", args.output / "icon.svg")
-    shutil.copyfile(branding / "social-preview.png", args.output / "social-preview.png")
     icon = re.sub(r"<title>.*?</title>\s*", "", (branding / "bifrost-emu-icon.svg").read_text().strip())
     icon = icon.replace("<svg ", '<svg aria-hidden="true" ', 1)
     site = {"@type": "WebSite", "@id": url + "#website", "name": "bifrost-emu", "alternateName": "Bifrost", "url": url,
@@ -240,9 +265,9 @@ def main():
         "@type": "SoftwareApplication", "@id": url + "#software", "name": "bifrost-emu",
         "alternateName": "Bifrost", "applicationCategory": "UtilitiesApplication", "applicationSubCategory": "Emulator",
         "operatingSystem": "Linux (x86_64)", "softwareRequirements": "x86_64 Linux with SSE4.1 and FMA3",
-        "softwareVersion": version, "description": DESCRIPTION, "url": url, "downloadUrl": REPO,
+        "softwareVersion": version, "description": description, "url": url, "downloadUrl": REPO,
         "installUrl": url + "install/", "codeRepository": REPO, "license": "https://unlicense.org/",
-        "isAccessibleForFree": True, "image": url + "social-preview.png",
+        "isAccessibleForFree": True, "image": preview,
         "featureList": ["Run Android games and apps from an APK on Linux", "Run ARM64 (AArch64) Linux programs on x86_64",
                         "JIT compiler from ARM64 to x86_64", "OpenGL and Vulkan on the host GPU",
                         "Gamepad, keyboard and mouse input, with a gamepad touch cursor for touch-only apps"],
@@ -269,16 +294,16 @@ def main():
         main = string.Template(Path(__file__).with_name(name).read_text()).substitute(url=url, repo=REPO, **values)
         page = string.Template(Path(__file__).with_name("layout.html").read_text()).substitute(
             title=html.escape(title), description=html.escape(description), canonical=url + path, url=url, repo=REPO,
-            og_image=url + "social-preview.png", icon=icon, nav=links(pages), more=links(technical), panel=panel,
+            og_image=preview, icon=icon, nav=links(pages[:3]), more=links(pages[3:] + technical), panel=panel,
             json_ld=json.dumps(structured, separators=(",", ":")).replace("</", "<\\/"), version=html.escape(version), main=main)
         target = args.output / path / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(page)
     names = "\n".join(f"    <li>{html.escape(name)}</li>" for name in playable)
-    render("home.html", "Run Android Games and ARM64 Apps on Linux | bifrost-emu", "", DESCRIPTION, json_ld,
+    render("home.html", "Run Android Games and ARM64 Apps on Linux | bifrost-emu", "", description, json_ld,
            version=html.escape(version), games=summary.group(1), playable=summary.group(3), summary=summary_html,
            playable_names=names, gameplay=gameplay)
-    install_description = ("Install bifrost-emu on Linux: one command builds the emulator and Android runtime, plus Debian, "
+    install_description = ("Install bifrost-emu on Linux: build the emulator and Android runtime from source, plus Debian, "
                            "Ubuntu and Bazzite steps to run Android APKs and ARM64 apps.")
     render("install.html", "Install bifrost-emu: Android APK Emulator for Linux", "install/", install_description,
            page_ld("WebPage", "Install bifrost-emu", "install/", install_description))
@@ -301,7 +326,7 @@ def main():
     games_description = lead + joined(listed) + "."
     render("games.html", "Android Games That Run on Linux: bifrost-emu List", "games/", games_description,
            page_ld("CollectionPage", "bifrost-emu game compatibility", "games/", games_description),
-           summary=summary_html, checked=summary.group(2), rows=rows)
+           games=summary.group(1), playable=summary.group(3), checked=summary.group(2), rows=rows)
     # Search Console's HTML-file verification: served as downloaded, next to the page.
     for verification in sorted(Path(__file__).parent.glob("google*.html")):
         if not re.fullmatch(r"google[0-9a-f]{16}\.html", verification.name) or \

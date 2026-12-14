@@ -8,8 +8,7 @@
 
 <section id="pipeline" aria-labelledby="pipeline-title">
   <h2 id="pipeline-title">From ARM64 to x86_64</h2>
-  <p class="lead">The first time a piece of code runs, it goes through these steps once. After that, the translated code
-  runs directly.</p>
+  <p class="lead">FrostJIT translates blocks of ARM64 instructions. It reuses a translation while it remains valid.</p>
   <ol class="flow">
     <li><strong>ARM64 code</strong><span>The game's own machine code, read from its files.</span></li>
     <li><strong>Decode</strong><span>Each instruction is read by the decoder the interpreter also uses.</span></li>
@@ -25,7 +24,7 @@
   <h2 id="fast-title">What makes it fast</h2>
   <div class="features">
     <div><h3>Translated once, run many times</h3><p>Code is compiled in blocks of up to 32 instructions (a loop body up
-    to 64) the first time it runs, and kept in a code cache. Several threads of a game can translate at the same time.</p></div>
+    to 64) the first time it runs, and kept in a code cache. Several threads can compile at once unless a mode such as disk caching requires a single compiler.</p></div>
     <div><h3>Blocks jump to each other</h3><p>A translated block jumps straight into the next one. Returns and other
     computed jumps go through a per-thread lookup table, not back through the emulator.</p></div>
     <div><h3>Values stay in registers</h3><p>Loop counters and hot values stay in the PC's registers across loop
@@ -37,13 +36,14 @@
     <div><h3>Warm helper processes</h3><p>Android starts an app's helper processes by forking a prepared process. Each
     child keeps the parent's translations, so it starts out running native code.</p></div>
   </div>
-  <p class="small" style="margin-top: 24px">Experimental and off by default: a disk cache that reuses translations from an
-  earlier launch.</p>
+  <p class="small" style="margin-top: 24px">Experimental and off by default: a disk cache that reuses translations from a
+  previous launch. Hot blocks can be recompiled with Carry in memory. The cache can remember which blocks were hot, but it doesn’t store the Carry code.</p>
 </section>
 
 <section id="performance" aria-labelledby="performance-title">
   <h2 id="performance-title">How fast</h2>
-  <p class="lead">CoreMark, an integer and control-flow benchmark, measured on $host ($measured): the current build runs
+  <p class="lead">For a matched <code>-O2</code> comparison, see the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md">latest benchmark results</a>.
+  In an earlier CoreMark comparison on $host ($measured), the development build ran
   <strong>$vs_qemu times</strong> as many iterations per second as QEMU's user-mode emulator, and <strong>$vs_native%</strong> of what
   the same program does when it is compiled for the PC itself.</p>
   <figure class="chart">
@@ -55,7 +55,7 @@ $coremark_rows
       </tbody>
     </table>
   </figure>
-  <h3 class="table-title">CoreMark with several threads (iterations per second, all threads together)</h3>
+  <h3 class="table-title">CoreMark on 2.0.0-rc.1 (iterations per second, all threads together)</h3>
   <table class="table bench">
     <thead><tr><th>Threads</th><th>Native</th><th>bifrost-emu</th><th>QEMU</th><th>bifrost-emu / native</th></tr></thead>
     <tbody>
@@ -79,10 +79,8 @@ $bench_rows
   <div class="features">
     <div><h3>Checked against a reference</h3><p>A verification mode runs each translated block next to the interpreter
     and compares the results, and many of the tests' expected results were checked under QEMU.</p></div>
-    <div><h3>Exact faults</h3><p>When guest code touches memory it must not, the game's own crash handler sees exactly
-    the state an ARM CPU would show at that instruction. Android's runtime relies on it.</p></div>
-    <div><h3>ARM floating-point rules</h3><p>NaN results, signed zeros and fused multiply-adds follow ARM's rules, not
-    x86's, so math gives the same answers as on a phone.</p></div>
+    <div><h3>Exact faults</h3><p>When a memory access fails, the JIT reconstructs guest state at the faulting instruction for Android’s signal handler.</p></div>
+    <div><h3>ARM floating-point rules</h3><p>The JIT handles differences between ARM and x86 such as NaN results, signed zeros and fused multiply-adds.</p></div>
   </div>
 </section>
 

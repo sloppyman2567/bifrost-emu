@@ -1,53 +1,88 @@
 <div class="page-head">
-  <h1>Install bifrost-emu to play Android games on Linux</h1>
-  <p class="lead">Installing takes one command and about 1.3 GB of downloads. Then you give it a game's APK and play.
-  bifrost-emu is experimental, and the one-command install is new and has not been confirmed on every distribution; the
-  <a href="$repo/blob/main/Docs/Players/SUPPORT.md">support matrix</a> says what has been checked. Look at
-  <a href="#requirements">what your PC needs</a> first.</p>
+  <h1>Install Bifrost from source</h1>
+  <p class="lead">Build on x86-64 Linux, then open your first game in Asgard. Allow about 1.3 GB for the Android download.
+  Check the <a href="$repo/blob/main/Docs/Players/SUPPORT.md">support matrix</a> or see <a href="$repo/releases">published releases</a>.</p>
+  <nav class="actions" aria-label="Installation guide">
+    <a href="#bootstrap">Build</a><a href="#run">First game</a><a href="#asgard">Using Asgard</a>
+    <a href="#trouble">Troubleshooting</a><a href="#update">Update or remove</a>
+  </nav>
 </div>
 
-<section id="bootstrap" aria-labelledby="bootstrap-title">
-  <h2 id="bootstrap-title">Install</h2>
-  <p><strong>Already built?</strong> In your checkout, run <code>sh install.sh --reuse-build</code>
-  or choose <strong>3</strong> in the installer. It installs the existing Bifrost and Asgard files
-  in <code>~/.local</code> without building or downloading anything.</p>
-  <p class="lead">From a fresh clone this installs the host packages (apt, dnf, zypper or pacman; it asks for
-  <code>sudo</code> only if some are missing), builds the emulator, then downloads and installs the Android runtime (Asgard)
-  under <code>~/.local</code>:</p>
-<pre><code>git clone $repo &amp;&amp; cd bifrost-emu
-make bootstrap       # about 1.3 GB of pinned downloads; PREFIX=DIR to install elsewhere</code></pre>
-  <p class="small">Add <code>~/.local/bin</code> to your <code>PATH</code> for the <code>bifrost-emu</code> and
-  <code>asgard</code> commands. On a minimal system without <code>make</code> or Python, run
-  <code>Scripts/Setup/install-deps.sh</code> first. An interrupted download is kept and the next run resumes it.</p>
-  <p class="small">Or run <code>sh install.sh</code> in the clone and answer two questions: the emulator alone (with an optional
-  Linux rootfs) or the emulator with Asgard. Where the distribution has no SDL3 package, it builds SDL3 from source.</p>
-</section>
-
-<section id="run" aria-labelledby="run-title">
-  <h2 id="run-title">Add a game and play</h2>
-<pre><code>bifrost-emu game.apk          # installs and runs an Android app (.apk .apkm .apks .xapk)
-asgard launcher               # desktop library of installed apps
-bifrost-emu ./program-arm64   # runs an ARM64 Linux binary</code></pre>
-  <p class="small">For a dynamically linked Linux program, run <code>bifrost-emu --guest-ld ./program-arm64</code>.
-  It needs a guest root filesystem:
-  <code>bifrost-emu --setup-rootfs</code> installs one (about 235 MB), and <code>--setup-rootfs --games</code> adds the
-  libraries Linux games need. Android apps do not use it. See the
-  <a href="$repo/blob/main/Docs/Development/ROOTFS.md">rootfs guide</a>.</p>
-</section>
-
 <section id="requirements" aria-labelledby="requirements-title">
-  <h2 id="requirements-title">What your PC needs</h2>
-  <p class="lead">A Linux PC with a 64-bit Intel or AMD CPU that has SSE4.1 and FMA3. CPUs from about 2013 on usually do. To
+  <h2 id="requirements-title">1. Check your PC</h2>
+  <p class="lead">A Linux PC with a 64-bit Intel or AMD CPU that has SSE4.1 and FMA3. To
   check yours, run this. It should print both <code>fma</code> and <code>sse4_1</code>:</p>
 <pre><code>grep -ow -E 'sse4_1|fma' /proc/cpuinfo | sort -u</code></pre>
   <p class="small">Without them the JIT refuses to start. <code>--no-jit</code> runs on any 64-bit Intel or AMD CPU, but much more
   slowly.</p>
   <ul class="needs">
     <li>A graphics card with OpenGL or Vulkan drivers.</li>
-    <li>About 1.3 GB to download, and about 1.3 GB of disk space for the Android part.</li>
-    <li>SDL3, for Android windows. Debian 12 and Ubuntu 24.04 don't have it, so the one-command install builds it. The
-    Debian and Ubuntu package route below needs Debian or Ubuntu 25.10 or newer for Android windows.</li>
+    <li>Git, Make, Python 3.12 or newer and several GB of free space, plus room for games.</li>
+    <li>SDL3 3.2 or newer for Android windows. If your distribution lacks it, use the source build below instead of the Debian packages.</li>
   </ul>
+</section>
+
+<section id="bootstrap" aria-labelledby="bootstrap-title">
+  <h2 id="bootstrap-title">2. Build and install</h2>
+  <p><strong>Already built?</strong> In a provisioned checkout, run <code>make install-local</code>
+  (equivalent to <code>sh install.sh --reuse-build</code> or option <strong>3</strong>). It installs the existing Bifrost and Asgard files
+  in <code>~/.local</code> without building or downloading anything.</p>
+  <p class="lead">From a fresh clone this installs the host packages (apt, dnf, zypper or pacman; it asks for
+  <code>sudo</code> only if some are missing), builds the emulator, then downloads and installs the Android runtime (Asgard)
+  under <code>~/.local</code>:</p>
+<pre><code>git clone $repo &amp;&amp; cd bifrost-emu
+make bootstrap
+export PATH="$$HOME/.local/bin:$$PATH"</code></pre>
+  <p class="small">The export applies to this terminal. Add it to your shell startup file to keep it for future sessions. On a minimal system without <code>make</code> or Python, run
+  <code>Scripts/Setup/install-deps.sh</code> first. If a download stops, run <code>make bootstrap</code> again in the same folder to resume.</p>
+  <p class="small">Or run <code>sh install.sh</code> in the clone and choose what to install: the emulator alone (with an optional
+  Linux rootfs) or the emulator with Asgard. Where the distribution has no SDL3 package, it builds SDL3 from source.</p>
+</section>
+
+<section id="run" aria-labelledby="run-title">
+  <h2 id="run-title">3. Add a game and play</h2>
+<pre><code>asgard launcher</code></pre>
+  <p>Drop your game’s APK, APKM, APKS or XAPK into the library, or choose <strong>Install APK</strong>.
+  When the game appears in your library, select it and choose <strong>Play</strong>.</p>
+  <p>Prefer the terminal? Replace the example path below with the actual path to your file, keeping the quotes.</p>
+<pre><code>bifrost-emu "/path/to/game.apk"</code></pre>
+  <p class="small">For a static ARM64 Linux program, run <code>bifrost-emu ./program-arm64</code>.</p>
+  <p class="small">For a dynamically linked Linux program, run <code>bifrost-emu --guest-ld ./program-arm64</code>.
+  It needs a guest root filesystem:
+  <code>bifrost-emu --setup-rootfs</code> installs one (about 235 MB), and <code>bifrost-emu --setup-rootfs --games</code> adds extra libraries.
+  Use that profile with <code>bifrost-emu --guest-ld --rootfs-profile games ./program-arm64</code>. Android apps do not use it. See the
+  <a href="$repo/blob/main/Docs/Development/ROOTFS.md">rootfs guide</a>.</p>
+</section>
+
+<section class="guide" id="asgard">
+  <h2>Using Asgard</h2>
+  <details><summary>Controls and display</summary>
+    <p>Click to tap or use a gamepad. In Auto mode press Start + Select to toggle the cursor, move the left stick and press A to tap.
+    Open the game’s Settings to change the controller or frame rate, save and restart the game. F11 toggles fullscreen.</p></details>
+  <details><summary>Google sign-in</summary>
+    <p>Sign-in is experimental. Choose Google account, then Sign in with Google. Only enable
+    “Let this app use your Google account” in Settings for apps you trust.</p></details>
+  <details><summary>Back up saves before clearing data or uninstalling</summary>
+    <p>Stop your apps and close the launcher. Back up the Android state directory, normally
+    <code>~/.local/share/bifrost/android</code>. Keep it private: it may include sign-in data.
+    Clear data resets the app’s saves. Uninstall removes the app and its data.</p></details>
+</section>
+
+<section class="guide" id="trouble">
+  <h2>Troubleshooting</h2>
+  <details><summary>Command not found</summary>
+    <p>Run the PATH command in <a href="#bootstrap">the build steps</a>, then try <code>asgard launcher</code> again.
+    If that fails, check the last error from <code>make bootstrap</code>.</p></details>
+  <details><summary>Black screen or crash</summary>
+    <p>Check the <a href="${url}games/">compatibility list</a> for your edition and any required settings.
+    Open Last session in the app’s menu and note the last screen you reached.</p></details>
+  <details><summary>Stuttering or delayed sound</summary>
+    <p>Compare the game’s reported frame rate with your results. If you use a high-refresh monitor, try Settings → Frame rate → 60 Hz and restart.
+    Note whether the delay grows over time or starts immediately.</p></details>
+  <details><summary>Report a problem</summary>
+    <p>Include your distribution, GPU, Bifrost and game versions, and steps to reproduce the problem in an
+    <a href="$repo/issues">issue</a>. For launcher problems, include the relevant lines from
+    <code>~/.local/share/bifrost/android/.asgard/launcher.log</code>. Remove private paths, account details and tokens first.</p></details>
 </section>
 
 <section id="packages" aria-labelledby="packages-title">
@@ -69,21 +104,27 @@ bifrost-emu --setup-rootfs    # once, for Linux programs</code></pre>
 distrobox enter bifrost
 sh install.sh</code></pre>
   <p class="small">On the host itself, <code>sh install.sh</code> stops and shows these commands instead of trying to install packages
-  on a read-only system. <code>make bootstrap</code> works inside the container too.</p>
+  on a read-only system. This container setup hasn’t been verified end to end.</p>
 </section>
 
 <section id="update" aria-labelledby="update-title">
   <h2 id="update-title">Updating and removing</h2>
-  <p class="lead">Pull the new code, then repeat the install you used. For <code>make bootstrap</code> that is
-  <code>make bootstrap</code> again. For a system-wide install it is <code>make</code> as yourself, then
-  <code>sudo make install</code> and <code>sudo make install-asgard</code>; the second one rebuilds whatever the update changed.
-  Updating only one of the emulator and Asgard makes Asgard print a warning. The steps, with removing and what to do when
-  something goes wrong, are in <a href="$repo/blob/main/Docs/Players/INSTALL.md">Install and update</a>.</p>
-  <p class="small">Per-app settings and <code>asgard</code> commands are in the
-  <a href="$repo/blob/main/Docs/Players/ANDROID_APK.md">APK guide</a>. If Bifrost is already installed elsewhere, such as
-  <code>/usr/local</code>, bootstrap makes a second copy that takes over when <code>~/.local/bin</code> comes first on your
-  <code>PATH</code>.</p>
+  <p>For a local source install, run <code>git pull</code> in the checkout, then <code>make bootstrap</code>.
+  For Linux only, choose option 1 in <code>sh install.sh</code>. Option 3 copies an existing build and won’t compile updates.</p>
+  <p>For a system-wide source install, run <code>git pull</code> and <code>make</code> as yourself,
+  then <code>sudo make install</code>. If you use Asgard, also run <code>sudo make install-asgard</code>.</p>
+  <p>To see which copy runs, use <code>type -a bifrost-emu asgard</code>.
+  <a href="$repo/blob/main/Docs/Players/INSTALL.md#remove">Removal instructions</a> differ for local and system-wide installs.
+  Removing Asgard leaves your Android library in place.</p>
   <p class="small">Full details, including building only the emulator and every option, are in the
-  <a href="$repo#quick-start">README quick start</a>. Something not working? See the
+  <a href="$repo/blob/main/Docs/Development/BUILDING.md">build guide</a>. Something not working? See the
   <a href="${url}games/">games list</a> for what has run, and open an <a href="$repo/issues">issue</a>.</p>
+</section>
+
+<section id="development">
+  <h2>Developing Bifrost</h2>
+  <p class="small">Start with the <a href="$repo/blob/main/Docs/Development/ARCHITECTURE.md">source guide</a> or
+  <a href="$repo/blob/main/Docs/Development/Android/ANDROID_RUNTIME_REFERENCE.md">Android runtime reference</a>.
+  See <a href="${url}jit/">how the compiler works</a>, <a href="$repo/blob/main/Docs/Development/PROFILING.md">profile a run</a>
+  or <a href="$repo/blob/main/Docs/Development/TESTS.md">run regression tests</a>.</p>
 </section>
