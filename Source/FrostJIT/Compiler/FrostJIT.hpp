@@ -2240,6 +2240,7 @@ private:
     bool compile_ir_simd(const IRInst& inst);
     // SIMD op families (CodeGen/FloatSIMD/SIMD/*.cpp); each returns false for ops it does not own.
     bool compile_simd_arithmetic_(const IRInst& inst);
+    unsigned compile_fma_loop();
     unsigned compile_fma_group();
     bool compile_simd_floating_point_(const IRInst& inst);
     bool compile_simd_moves_(const IRInst& inst);

@@ -351,6 +351,15 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   multiplicands, missing pins, disk recording and verification use the individual guards. Carry can group instructions
   with register passing when no temporary is released and no delayed guest write crosses the group. That keeps the
   captured register layout valid for every instruction on replay. Test: `jit_simd_fp_nan`.
+- A register-only `SUBS Xn, Xn, #1; B.NE` countdown loop with 4–16 full-width FP32 FMLA/FMLS operations can update its accumulator pins directly.
+  Single trips bypass classification. Otherwise the per-lane maximum exponent must be finite. The multiplicands must never
+  change. Even after overflow, adding an exact finite product to infinity in a fused operation cannot produce NaN.
+  Nonfinite entries keep the grouped or individual guards. XMM1 carries the selection through the integer tail and
+  backedge; fresh entries recheck the pins. Memory accesses, aliases between sources and destinations, side exits,
+  register passing, disk recording and verification exclude the loop path. Test: `jit_simd_fp_nan`.
+  On a Ryzen 7 5800X3D, an eight-FMA NEON loop dropped from 38 to 13 hot x86 instructions and from 16 copies to zero.
+  With frequent finite entries, 4/16/64 trips took 22%/35%/41% less time; one trip took 5% more. A synthetic
+  all-infinity input spent 7–21% more in the guarded path. No consistent gain appeared in the compiled matrix or mixed tests.
 - `fcmp` followed by `b.cond` is one compare and one or two jumps.
 - The stack-slot scan also checks whether a block might use a vector or scalar FP register. Integer-only blocks skip both
   register-cache planners after the usual reset. Register loads and stores check the bank; unfamiliar operations keep both

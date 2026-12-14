@@ -215,6 +215,25 @@ int main(int argc, char **argv) {
     { uint32_t w[4]={0x40A00000u,0x40A00000u,0x7FC00003u,0x40A00000u};
       expect_s("indexed FMA chain",d,w); }
 
+    // Enter the same reduction with finite inputs, an invalid product,
+    // a signaling NaN and finite inputs again. Overflow on the first
+    // fused update must not become inf - inf on the second.
+    for (int pass = 0; pass < 4; ++pass) {
+        S4(0x7f7fffffu, ONE, pass == 1 ? INF : ONE, pass == 2 ? SN3 : ONE, a);
+        S4(0x7f7fffffu, ONE, 0, ONE, b);
+        __asm__ volatile("ldr q16,[%0]\n ldr q17,[%1]\n movi v30.4s,#0\n movi v31.4s,#0\n"
+                         "mov x9,#7\n b 1f\n"
+                         "1: fmla v30.4s,v16.4s,v17.4s\n fmla v31.4s,v16.4s,v17.4s\n"
+                         "fmls v30.4s,v16.4s,v17.4s\n fmla v31.4s,v16.4s,v17.4s\n"
+                         "subs x9,x9,#1\n b.ne 1b\n str q30,[%2]\n str q31,[%3]\n"
+                         ::"r"(a),"r"(b),"r"(d),"r"(second):"v16","v17","v30","v31","x9","cc","memory");
+        uint32_t w[4] = {INF, 0, pass == 1 ? DN : 0, pass == 2 ? 0xffc00003u : 0};
+        expect_s("FMA reduction subtract", d, w);
+        w[1] = 0x41600000u; // 14
+        w[3] = pass == 2 ? 0x7fc00003u : w[1];
+        expect_s("FMA reduction add", second, w);
+    }
+
     // Promote a non-loop block with 12 GPR results and NZCV live across
     // a pair and a chain. Enter through both a direct and an indirect
     // edge, and let either half take the out-of-line NaN replay.

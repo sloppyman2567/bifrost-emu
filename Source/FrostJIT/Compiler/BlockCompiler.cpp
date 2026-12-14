@@ -1445,6 +1445,12 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         if (inst.op == IROp::SIMD_FP_FMA && !dbg().need_store_pc() && !dbg().jit_verify &&
             !dbg().jit_slow_stores && !recording_ && !record_oracle_ && !allocation_profile_active_ &&
             !profile_sections_active_ && !nzcv_lazy_.active) {
+            if (!i && loop_block && !dbg().no_selfloop && !dbg().no_chain) {
+                if (unsigned count = compile_fma_loop()) {
+                    i += count - 1;
+                    continue;
+                }
+            }
             if (unsigned count = compile_fma_group()) {
                 i += count - 1;
                 continue;

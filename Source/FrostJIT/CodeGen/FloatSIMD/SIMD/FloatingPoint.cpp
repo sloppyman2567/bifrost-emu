@@ -7,6 +7,108 @@
 #include <cstdint>
 #include <cstring>
 namespace arm64emu {
+// The only admitted tail is SUBS Xn,Xn,#1; B.NE head. LOAD_REG and
+// STORE_REG also represent FP traffic, so check the register bank explicitly.
+static bool fma_countdown(const IRInst* tail, uint64_t pc, uint64_t head) {
+    const auto& load = tail[0];
+    const auto& one = tail[1];
+    const auto& sub = tail[2];
+    const auto& store = tail[3];
+    const auto& branch = tail[4];
+    return load.op == IROp::LOAD_REG && !load.is_fp_load() && load.src1 < 31 &&
+           load.arm_pc == pc && load.dest > 32 &&
+           one.op == IROp::IMM && one.imm_value() == 1 && one.arm_pc == pc &&
+           one.dest > 32 && one.dest != load.dest &&
+           sub.op == IROp::SUBS && sub.addsub_params().is_sub && sub.addsub_params().bits == 64 &&
+           sub.arm_pc == pc && sub.src1 == load.dest && sub.src2 == one.dest && sub.dest > 32 &&
+           store.op == IROp::STORE_REG && !store.is_fp_store() && store.arm_pc == pc &&
+           store.dest == load.src1 && store.src1 == sub.dest &&
+           branch.op == IROp::BRCOND && branch.arm_pc == pc + 4 &&
+           branch.brcond_params().cond == 1 && branch.branch_target() == head;
+}
+
+// A self-loop of full FP32 FMAs followed by a scalar countdown. Only
+// accumulators may change. A finite multiplicand pair has an exact finite
+// product, even when that product would overflow if rounded separately.
+// Fusing it with a non-NaN accumulator yields a number or an infinity,
+// never a NaN. This argument holds again after every iteration.
+unsigned FrostJIT::compile_fma_loop() {
+    const auto& ops = *cur_insts_;
+    if (!vec_allocator_active_ || !defer_guards_ || !has_fma3() || !has_sse41() ||
+        rp_entry_ || rp_mirrors_ || !skip_fixups_.empty() || code_buf_used_ != block_body_start_off_ ||
+        ops.size() < 9 || ops.size() > 21) return 0;
+    const size_t end = ops.size() - 5;
+    if (!fma_countdown(&ops[end], current_start_pc_ + 4 * end, current_start_pc_)) return 0;
+    uint32_t inputs = 0, outputs = 0;
+    const auto resident = [&](unsigned v) { return vec_xmm(v) >= VEC_XMM_START && vec_valid_[v]; };
+    for (size_t k = 0; k < end; ++k) {
+        const auto& op = ops[k];
+        if (op.op != IROp::SIMD_FP_FMA || op.arm_pc != current_start_pc_ + 4 * k ||
+            !op.fp_fma_params().q || op.fp_fma_params().esize != 4 ||
+            !resident(op.dest) || !resident(op.src1) || !resident(op.src2)) return 0;
+        inputs |= (1u << op.src1) | (1u << op.src2);
+        outputs |= 1u << op.dest;
+    }
+    if (inputs & outputs) return 0;
+    const int counter = arch_pin_[ops[end].src1];
+    if (counter < 0) return 0;
+
+    // Integer exponent tests do not quiet a signaling NaN or alter MXCSR.
+    // XMM1 is reserved scratch. The scalar tail, stable vector layout and
+    // self-loop checks must not clobber it on the way back to PTEST.
+    clobber_flags();
+    // One trip cannot amortize classification. Enter the guarded path
+    // directly; its normal epilogue reinitializes XMM1.
+    emit_byte(0x48 | (counter >> 3));
+    emit_byte(0x83); emit_byte(0xf8 | (counter & 7)); emit_byte(1);
+    const auto single = emit_jcc_rel32_placeholder(4);
+
+    emit_vex3(1, false, 0, 1, 0, 0, true, 0x76);  // vpcmpeqd xmm0,xmm0,xmm0
+    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x72); emit_byte(0xF0); emit_byte(24);
+    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x72); emit_byte(0xD0); emit_byte(1); // 0x7f800000
+    // Reduce abs(x) exponents with unsigned max, then test once.
+    bool first = true;
+    for (int v = 0; v < 32; ++v) if ((inputs | outputs) & (1u << v)) {
+        emit_vex_fp_binop(first ? 1 : 2, 0, vec_xmm(v), 0x54, false); // vandps
+        if (!first) emit_vex3(2, false, 1, 1, 1, 2, true, 0x3F); // vpmaxud
+        first = false;
+    }
+    emit_vex3(1, false, 1, 1, 1, 0, true, 0x76); // vpcmpeqd
+    block_body_start_off_ = code_buf_used_;
+    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x38); emit_byte(0x17); emit_byte(0xC9);
+    const auto guarded = emit_jcc_rel32_placeholder(5);
+    for (size_t k = 0; k < end; ++k) {
+        const auto& op = ops[k];
+        const auto p = op.fp_fma_params();
+        int m = vec_xmm(op.src2);
+        if (p.lane >= 0) {
+            emit_vex3(1, false, 0, 1, 2, m, true, 0x70);
+            emit_byte(static_cast<uint8_t>(p.lane * 0x55));
+            m = 2;
+        }
+        emit_vex_fma(vec_xmm(op.dest), vec_xmm(op.src1), m, false, p.subop == 1);
+    }
+    const auto done = emit_jmp_rel32_placeholder();
+
+    // Reuse ordinary guards and replay on every nonfinite iteration.
+    // Same pins and dirty outputs as the fast arm. Rearm XMM1 after all
+    // cold calls, before the shared countdown, epoch check and exits.
+    // Keep the guarded branch target on a fetch boundary; the
+    // unconditional fast-path jump skips this alignment padding.
+    for (size_t pad = (32 - (code_buf_used_ & 31)) & 31; pad; --pad) emit_nop();
+    patch_jcc_rel32(single, static_cast<int32_t>(code_buf_used_ - (single + 6)));
+    patch_jcc_rel32(guarded, static_cast<int32_t>(code_buf_used_ - (guarded + 6)));
+    for (size_t k = 0; k < end;) {
+        cur_op_index_ = k;
+        if (const unsigned n = compile_fma_group()) k += n;
+        else compile_simd_floating_point_(ops[k++]);
+    }
+    cur_op_index_ = 0;
+    emit_vex3(1, false, 1, 1, 1, 1, true, 0x76);
+    patch_jmp_rel32(done, static_cast<int32_t>(code_buf_used_ - (done + 5)));
+    return end;
+}
+
 // Keep all original operands in their pins until the whole group passes.
 // A NaN accumulator stays NaN through later fused adds/subtracts in the
 // same lane. Independent destinations instead need one unordered compare
