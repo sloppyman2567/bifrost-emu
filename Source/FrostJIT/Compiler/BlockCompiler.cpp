@@ -1441,6 +1441,15 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         }
         if (lazy_load_vreg_ >= 0 && inst.op != IROp::SUBS) materialize_lazy_load();
         if (scaled_vreg_ >= 0 && inst.op != IROp::ADD && inst.op != IROp::LOAD_REG) materialize_scaled();
+        // These adjacent vector ops have no GPR inputs, results or side exits.
+        if (inst.op == IROp::SIMD_FP_FMA && !dbg().need_store_pc() && !dbg().jit_verify &&
+            !dbg().jit_slow_stores && !recording_ && !record_oracle_ && !allocation_profile_active_ &&
+            !profile_sections_active_ && !nzcv_lazy_.active && !rp_mirrors_) {
+            if (unsigned count = compile_fma_group()) {
+                i += count - 1;
+                continue;
+            }
+        }
         // Folded into an in-place update of a pinned register (scan_pin_inplace): the producer emits it all.
         if (i < pin_skip_.size() && pin_skip_[i]) continue;
         IRInst in_place;

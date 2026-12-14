@@ -175,6 +175,33 @@ int main(int argc, char **argv) {
     LOOP("b.ne 1b");
     #undef LOOP
 
+    // A NaN in the second result must not roll back or double-apply the
+    // first. V31 aliases its multiplicand, and NZCV stays live past replay.
+    S4(ONE,ONE,ONE,ONE,a); S4(QN2,SN3,INF,ONE,b);
+    uint32_t second[4];
+    __asm__ volatile("ldr q16,[%0]\n ldr q31,[%1]\n mov v30.16b,v16.16b\n"
+                     "b 1f\n 1: cmp xzr,xzr\n fmla v30.4s,v16.4s,v16.4s\n"
+                     "fmla v31.4s,v31.4s,v16.4s\n cset x9,eq\n str x9,[%4]\n"
+                     "str q30,[%2]\n str q31,[%3]\n"
+                     ::"r"(a),"r"(b),"r"(d),"r"(second),"r"(&flags)
+                     :"v16","v30","v31","x9","cc","memory");
+    { uint32_t w[4]={0x40000000u,0x40000000u,0x40000000u,0x40000000u};
+      expect_s("FMA pair finite",d,w); }
+    { uint32_t w[4]={QN2,0x7FC00003u,INF,0x40000000u};
+      expect_s("FMA pair exceptional",second,w); }
+    ++checks; if (flags != 1) { ++failures; puts("FAIL FMA pair NZCV"); }
+
+    // A signalling NaN partway through an indexed chain must see the
+    // preceding accumulator and win over a quiet NaN in the last operation.
+    S4(ONE,ONE,SN3,ONE,b);
+    uint32_t c[4]={ONE,ONE,QN2,ONE};
+    __asm__ volatile("ldr q16,[%0]\n ldr q17,[%1]\n ldr q18,[%2]\n mov v30.16b,v16.16b\n"
+                     "b 1f\n 1: fmla v30.4s,v16.4s,v16.s[0]\n fmla v30.4s,v17.4s,v16.s[1]\n"
+                     "fmla v30.4s,v16.4s,v16.s[2]\n fmla v30.4s,v18.4s,v16.s[3]\n str q30,[%3]\n"
+                     ::"r"(a),"r"(b),"r"(c),"r"(d):"v16","v17","v18","v30","memory");
+    { uint32_t w[4]={0x40A00000u,0x40A00000u,0x7FC00003u,0x40A00000u};
+      expect_s("indexed FMA chain",d,w); }
+
     if (failures) {
         printf("%d/%d checks failed\n", failures, checks);
         return 1;

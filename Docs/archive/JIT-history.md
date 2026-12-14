@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Share NaN checks across adjacent vector fused operations (2026-12-14)
+
+A full-width FMLA/FMLS chain updating one accumulator can test the last result: another fused update
+cannot turn a NaN lane back into a number. Two independent non-indexed results instead share one
+unordered compare. Keeping the original operands pinned until that check lets the cold path replay
+each instruction in order. A trial that saved the old accumulator and updated its pin in place
+didn't consistently help. No wider vectors or relaxed FP rules were needed.
+
+On a Ryzen 7 5800X3D, 12 counterbalanced runs of register-only loops measured by thread CPU time
+put the eight-FMA FP32 loop at 2.713 to 1.631 ns per iteration (34.0% to 56.6% of native throughput)
+and an indexed 4×4 matrix kernel at 5.750 to 3.765 ns (63.4% to 96.9%). The references used
+128-bit vectors. These are specific kernels, not a full matrix multiply or a game frame.
+
+Keeping the original sequence for recovery costs space. Across five sets of 512 short functions each,
+including a half-width control, emitted bytes rose from 2,542,249 to 2,661,033 (+4.7%). First-touch
+wall time was effectively flat (−0.5% median paired, 18 of 32 faster). In the deliberately exceptional
+set, a signaling NaN on every call made 32 warm single-trip sweeps 8.8% slower at the median.
+Mixed-lane and alias tests matched the previous JIT. Its existing signed-zero and FPSR differences
+from QEMU in mixed FP tests are not fixed here.
+
 ## Record eligible Lean blocks from one emission (2026-12-13)
 
 On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,

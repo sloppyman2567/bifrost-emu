@@ -7,6 +7,62 @@
 #include <cstdint>
 #include <cstring>
 namespace arm64emu {
+// Keep all original operands in their pins until the whole group passes.
+// A NaN accumulator stays NaN through later fused adds/subtracts in the
+// same lane. Independent destinations instead need one unordered compare
+// of the two tentative results. No memory, helper or interior entry allowed.
+unsigned FrostJIT::compile_fma_group() {
+    if (!vec_allocator_active_ || !defer_guards_ || !has_fma3() || !skip_fixups_.empty()) return 0;
+    const auto& ops = *cur_insts_;
+    const size_t i = cur_op_index_;
+    if (i + 1 >= ops.size() || ops[i + 1].op != IROp::SIMD_FP_FMA) return 0;
+    const IRInst& a = ops[i];
+    const IRInst& b = ops[i + 1];
+    const bool pair = a.dest != b.dest;
+    const int width = a.fp_fma_params().esize;
+    if (width != 4 && width != 8) return 0;
+    const auto resident = [&](unsigned v) { return vec_xmm(v) >= VEC_XMM_START && vec_valid_[v]; };
+    unsigned n = 0;
+    for (; n < (pair ? 2u : 4u) && i + n < ops.size(); ++n) {
+        const auto& op = ops[i + n];
+        if (op.op != IROp::SIMD_FP_FMA || op.arm_pc != a.arm_pc + n * 4 ||
+            !resident(op.dest) || !resident(op.src1) || !resident(op.src2)) break;
+        const auto p = op.fp_fma_params();
+        if (!p.q || p.esize != width) break;
+        if (pair ? p.lane >= 0 : op.dest != a.dest) break;
+        if (n && (op.src1 == a.dest || op.src2 == a.dest)) break;
+    }
+    if (n < 2) return 0;
+    clobber_flags();
+    const bool dbl = width == 8;
+    emit_vex3(1, false, 0, 0, 0, vec_xmm(a.dest), true, 0x28);
+    if (pair) emit_vex3(1, false, 0, 0, 2, vec_xmm(b.dest), true, 0x28);
+    for (unsigned j = 0; j < n; ++j) {
+        const auto& op = ops[i + j];
+        const auto p = op.fp_fma_params();
+        int m = vec_xmm(op.src2);
+        if (p.lane >= 0) {
+            emit_vex3(1, false, dbl ? m : 0, 1, 2, m, true,
+                      dbl ? (p.lane ? 0x15 : 0x14) : 0x70);
+            if (!dbl) emit_byte(static_cast<uint8_t>(p.lane * 0x55));
+            m = 2;
+        }
+        emit_vex_fma(pair && j ? 2 : 0, vec_xmm(op.src1), m, dbl, p.subop == 1);
+    }
+    emit_vex_fp_binop(1, 0, pair ? 2 : 0, 0xC2, dbl);
+    emit_byte(3); // vcmpunordps/pd
+    const auto guard = emit_simd_fp_nan_guard(a, width, true, true);
+    deferred_fp_steps_[guard.site].fma_count = n;
+    emit_vex3(1, false, 0, 0, vec_xmm(a.dest), 0, true, 0x28);
+    vec_cache_mark_dirty(a.dest);
+    if (pair) {
+        emit_vex3(1, false, 0, 0, vec_xmm(b.dest), 2, true, 0x28);
+        vec_cache_mark_dirty(b.dest);
+    }
+    finish_simd_fp_guard(guard);
+    return n;
+}
+
 bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
     switch (inst.op) {
         case IROp::SIMD_SCALAR_DUP: {
