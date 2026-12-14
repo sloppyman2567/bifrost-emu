@@ -8,18 +8,73 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
 
-## Unreleased
-
-- Private futex wakes do less work and no longer allocate a slot for an address that has never had a waiter.
-- Moving a file-backed mapping batches adjacent pages with the same permissions. If the host rejects
-  a batch, Bifrost retries page by page and keeps the source mapping if the move cannot finish.
-- FrostJIT can keep running through a frequent direct call and its return without leaving the compiled path.
-- FrostJIT keeps register values across longer stretches of frequently run code.
-  It can skip a write when the next block replaces the value, even if a fault or branch may need it.
-- FrostJIT uses fewer instructions for loads and stores with constant offsets in Linux programs.
-  It also frees up a scratch register when a memory access can skip the page checks.
-
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
+
+### Updates to the 2.0.0 source tree through December 14
+
+These notes include changes made after the original 2.0.0 build. Update your installed copy to pick them up.
+
+#### Installing and using Asgard
+
+- Already built Bifrost and set up the Android runtime? Choose **3** in `sh install.sh`, run
+  `sh install.sh --reuse-build`, or use `make install-local`. This copies the existing build to `~/.local`
+  by default. It does not rebuild or download anything and tells you if a file is missing.
+- Run `sudo make uninstall-global` from the checkout to remove the source-installed Bifrost, Asgard and
+  default Linux rootfs under `/usr/local`. It leaves per-user installs, game saves and the checkout alone.
+  See [Install and update](INSTALL.md) for details.
+- On KDE, running games use their app name and icon in System Monitor without adding a menu shortcut.
+  Shortcut creation is still optional, and the raw Processes view may still show the underlying process name.
+- microG settings and sign-in windows are resizable but open at the default size next time. Only the main
+  app gets window stats; the game's own saved size and stats settings are unchanged.
+- The installer reports recent download speed instead of the average since the start. It updates during
+  slowdowns and fits the progress line to the terminal width.
+- The bundled SDL3 build skips opening devices that its controller and sensor filters can already rule out.
+  Hotplug and system SDL builds are unchanged.
+- The project site puts setup, gameplay, and compatibility first. Technical pages are still available.
+
+#### FrostJIT and the disk cache
+
+- Cold translation skips register scans for newly allocated registers, passes with no candidates, and
+  vector planning in integer-only blocks. It also does less register-lifetime and scratch-stack bookkeeping.
+  Frame and cache planning are separate from machine-code emission.
+- Carry keeps registers live through selected hot loops and proven direct calls and returns. It skips
+  intermediate writes when the next block replaces them, while retaining the state needed at faults and
+  other exits. Some loop branches and vector selections no longer leave the compiled path.
+- Loads and stores with constant offsets use fewer host instructions, and unchecked accesses no longer
+  need a scratch register for the offset. Tagged memory loops keep the common path short. Eligible
+  integer and vector pair accesses share checks, and adjacent 128-bit accesses can reuse the address
+  with its tag stripped while still checking each access. Some BMI2 shifts and high-half multiplies use
+  fewer register moves or spills.
+- Vector exits avoid duplicate writes. Adjacent fused multiply-adds can share NaN checks, including
+  independent indexed pairs and eligible Carry blocks. Some FP32 countdown loops can skip register
+  copies and repeated checks after a guarded first trip. Cases that fail the guard still use the checked path.
+- A matching 32-bit load-exclusive/store-exclusive retry can reuse the address of its monitor bucket.
+  The reservation, version and memory-ordering checks remain.
+- Fixed cases where compiled code could lose ARM condition flags on a loop-header memory fault or
+  a potentially trapping floating-point instruction. Flag lookahead now checks the successor code or
+  loop instructions it relied on.
+- The optional disk cache reads and verifies records with less work and retains more warm translations
+  as it fills. Code with guest instruction counting no longer shares records with ordinary runs.
+- Some blocks can be recorded after one emission rather than two. Blocks that cannot prove relocation
+  still get a second emission to check it. When disk caching and Carry are both enabled, sustained
+  hits can become Carry code in memory; the disk copy stays in the simpler Lean form.
+- Tracy shows the phases of a code-cache recycling round. [Performance checks](PERFORMANCE.md)
+  now compare FrostJIT, Dynarmic, ARMeilleure and, on Android, Waydroid's libndk against native controls.
+  The page separates compiler-generated workloads from hand-written diagnostics. A faster replay
+  or compiler pass does not establish smoother gameplay.
+
+#### Runtime, builds and tests
+
+- A private futex wake does less work and does not allocate a slot for an address that has never had a waiter.
+- Moving a file-backed mapping batches adjacent pages with equal permissions. If the host rejects
+  a batch, Bifrost retries page by page and keeps the source mapping if the move cannot finish.
+- Android surfaces start in the default format, including after a caller resets the requested format to zero.
+  The surface test now follows Android's window sizing rules.
+- The emulator and host tools now build as C++20. Debian builds apply their selected hardening and
+  no-LTO settings before compiler flags are expanded.
+- Android smoke tests now report failures rather than hiding them in the test output.
+
+### Original 2.0.0 release and early fixes
 
 - Some integer loops now load values that stay constant just once on entry.
 - Fixed a race that could leave a thread using an old translation when another thread cleared a lot of code at once.
