@@ -56,6 +56,13 @@ Clang compiled the same C for each architecture, with native vectors limited to 
 FrostJIT's grouped fused multiply-adds. See [the separate follow-ups and handwritten loops](archive/perf/fp-mixed-2026-12-14.md)
 for where the results changed and where ARMeilleure led.
 
+## Android binaries on Bifrost and Waydroid
+
+In a [separate December 14 check](archive/perf/waydroid-2026-12-14.md), Waydroid's `libndk_translation` ran CoreMark at
+17,130 iterations/s versus FrostJIT's 15,879. It was 1.74× as fast on independent NEON operations.
+FrostJIT was 1.80× as fast on the mixed integer and floating-point loop. Both ran the same dynamically linked
+Android binaries, not the standalone programs above.
+
 ## Translating code
 
 How long it takes to translate about 500,000 blocks of code, before and after several threads could do it at once (median of seven runs):
