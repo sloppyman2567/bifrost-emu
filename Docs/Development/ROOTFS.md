@@ -9,7 +9,7 @@ synthesized at run time.
 
 1. `--rootfs PATH`, `BIFROST_ROOT` or `[paths] rootfs`: PATH is the library root
    **and** the guest's `/`. Absolute guest paths resolve inside it and escape
-   attempts are blocked (see [filesystem boundaries](SECURITY.md)). It wins over everything below.
+   attempts are blocked (see [filesystem boundaries](../Project/SECURITY.md)). It wins over everything below.
 2. Otherwise the first of these that contains `lib/ld-linux-aarch64.so.1`,
    `lib64/ld-linux-aarch64.so.1` or `lib/ld-musl-aarch64.so.1`:
    `<executable dir>/rootfs`, `<executable dir>/../share/bifrost/rootfs`,
@@ -121,7 +121,7 @@ an explicit `--rootfs`. If the guest library is absent, Bifrost can provide an i
 With the games profile, dhewm3 ran for two minutes under each linker without input. Neverball ran in an earlier test,
 but the later `--rootfs-profile games` run lacked `libudev.so.1` for `libopenhmd`. vkQuake crashed at
 startup under `--guest-ld` before its worker-stack fix; that run wasn't repeated afterward. See
-[remaining linker work](roadmap.md#linux-games-linker-rootfs-and-performance).
+[remaining linker work](../Project/roadmap.md#linux-games-linker-rootfs-and-performance).
 
 ## Contents
 

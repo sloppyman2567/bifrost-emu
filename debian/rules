@@ -58,9 +58,18 @@ override_dh_auto_install:
 	install -D -m 0644 Tests/Unit/android_jni/bridge.c debian/bifrost-emu-asgard/usr/share/bifrost/setup/Tests/Unit/android_jni/bridge.c
 	# (install-asgard.py itself is in bifrost-emu's Scripts/Setup, which this package depends on.)
 
+override_dh_installdocs:
+	dh_installdocs
+	install -D -m 0644 Docs/Players/ANDROID_APK.md \
+	    debian/bifrost-emu-asgard/usr/share/doc/bifrost-emu-asgard/Players/ANDROID_APK.md
+	if test -f Docs/Development/Android/ANDROID_APK_REFERENCE.md; then \
+	    install -D -m 0644 Docs/Development/Android/ANDROID_APK_REFERENCE.md \
+	        debian/bifrost-emu-asgard/usr/share/doc/bifrost-emu-asgard/Development/Android/ANDROID_APK_REFERENCE.md; \
+	fi
+
 override_dh_installexamples:
 	dh_installexamples bifrost.toml.sample
 	chmod 0644 debian/bifrost-emu/usr/share/doc/bifrost-emu/examples/bifrost.toml.sample
 
 override_dh_installchangelogs:
-	dh_installchangelogs Docs/CHANGELOG.md
+	dh_installchangelogs Docs/Project/CHANGELOG.md

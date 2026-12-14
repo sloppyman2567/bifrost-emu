@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # install-rootfs.sh — install a standard AArch64 guest rootfs where bifrost-emu
-# finds it without flags (see Docs/ROOTFS.md).
+# finds it without flags (see Docs/Development/ROOTFS.md).
 #
 # Usage:
 #   ./Scripts/Setup/install-rootfs.sh                # per user: ~/.local/share/bifrost/rootfs
@@ -156,5 +156,5 @@ echo "Installed rootfs: $DEST"
 if [ -n "$PROFILE" ]; then
     echo "Use it with: bifrost-emu --rootfs-profile $PROFILE PROGRAM  (see bifrost-emu --rootfs-list)"
 else
-    echo "bifrost-emu finds it automatically (see Docs/ROOTFS.md for the search order)."
+    echo "bifrost-emu finds it automatically (see Docs/Development/ROOTFS.md for the search order)."
 fi

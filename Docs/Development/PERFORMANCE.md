@@ -4,7 +4,7 @@ How fast the JIT is on one PC. These numbers are for comparing builds on the sam
 
 ## Compiled workloads, December 14
 
-In [the latest tests](archive/perf/fresh-2026-12-14.md), FrostJIT led the three Linux JITs
+In [the latest tests](../archive/perf/fresh-2026-12-14.md), FrostJIT led the three Linux JITs
 on both matrix sizes and the mixed integer and floating-point loop. On Android, Waydroid's
 ARM translator finished the 128×128 matrix batch in **157 ms** versus FrostJIT's **232 ms**.
 FrostJIT finished the mixed batch in **172 ms** versus Waydroid's **310 ms**.
@@ -14,7 +14,7 @@ measurements below are separate sessions.
 
 ## Linux CoreMark at `-O2`, one thread
 
-[Four valid runs per engine](archive/perf/fresh-2026-12-14.md#linux-coremark-with-matched--o2-flags)
+[Four valid runs per engine](../archive/perf/fresh-2026-12-14.md#linux-coremark-with-matched--o2-flags)
 on the Ryzen 7 5800X3D. Every JIT ran the same AArch64 ELF; the native x86-64
 reference used the same optimization level and iteration count.
 
@@ -33,8 +33,8 @@ show how much faster FrostJIT became at matched flags.
 CoreMark (December 9, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
 seconds, pinned to one core. The development build was measured by itself on December 9. It is rc.3 plus 60 commits, among them twelve host registers
 and six-register loop pins. The rc.3, native and QEMU rows were measured on December 3; the rc.2 and rc.1 rows were measured on November 29, taking turns,
-while the desktop was in use, and the beta.3 row is from November 25. How it was measured: [rc.3](archive/JIT-history.md#rc3-measurements-2026-12-03),
-[rc.2](archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
+while the desktop was in use, and the beta.3 row is from November 25. How it was measured: [rc.3](../archive/JIT-history.md#rc3-measurements-2026-12-03),
+[rc.2](../archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](../archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
 
 | Build | Median iterations/s |
 |---|---|
@@ -72,19 +72,19 @@ Dynarmic and ARMeilleure used custom Linux harnesses. Compare medians across a r
 
 | Test | FrostJIT | Dynarmic | ARMeilleure | Native x86-64 |
 |---|---:|---:|---:|---:|
-| [CoreMark](archive/perf/coremark-2026-12-14.md), iterations/s (higher is better) | 22,330 | 9,848 | 5,433 | — |
-| [64×64 matrix](archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 214.67 | 280.48 | 232.11 | 88.87 |
-| [128×128 matrix](archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 171.68 | 303.80 | 357.74 | 95.06 |
-| [Mixed integer and FP](archive/perf/fp-mixed-2026-12-14.md#mixed-integer-memory-and-floating-point-work), ms (lower is better) | 146.09 | 328.00 | 239.95 | 43.68 |
+| [CoreMark](../archive/perf/coremark-2026-12-14.md), iterations/s (higher is better) | 22,330 | 9,848 | 5,433 | — |
+| [64×64 matrix](../archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 214.67 | 280.48 | 232.11 | 88.87 |
+| [128×128 matrix](../archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 171.68 | 303.80 | 357.74 | 95.06 |
+| [Mixed integer and FP](../archive/perf/fp-mixed-2026-12-14.md#mixed-integer-memory-and-floating-point-work), ms (lower is better) | 146.09 | 328.00 | 239.95 | 43.68 |
 
 CoreMark used elapsed time and had no native run in this set. The other rows show warm thread CPU time per batch.
 Clang compiled the same C for each architecture, with native vectors limited to 128 bits. These comparisons predate
-FrostJIT's grouped fused multiply-adds. See [the separate follow-ups and handwritten loops](archive/perf/fp-mixed-2026-12-14.md)
+FrostJIT's grouped fused multiply-adds. See [the separate follow-ups and handwritten loops](../archive/perf/fp-mixed-2026-12-14.md)
 for where the results changed and where ARMeilleure led.
 
 ## Android binaries on Bifrost and Waydroid
 
-In [four interleaved rounds on December 14](archive/perf/waydroid-2026-12-14.md), native x86-64
+In [four interleaved rounds on December 14](../archive/perf/waydroid-2026-12-14.md), native x86-64
 Android CoreMark in Waydroid reached 32,925 iterations/s. FrostJIT reached **17,034 (51.74% of native)**
 and Waydroid's `libndk_translation` reached **18,540 (56.31%)**. Both translators ran the same
 dynamic ARM64 binary. The native build used the same source and compiler settings for x86-64.
@@ -120,11 +120,11 @@ Each benchmark with the interpreter and with the JIT in rc.2, pinned to one core
 | bench_mips (800M instructions) | ~53 MIPS | ~4,545 MIPS | ~86x |
 
 You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2 and PCLMULQDQ when the CPU
-has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](Apps/doom3.md).
+has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](../Apps/doom3.md).
 
 ## Game-style kernels
 
 Nine kernels rebuilt from engine shapes (hash, a VM loop, an audio mixer, collision, particles, culling, animation blending,
 skinning and 4x4 matrix multiplication) take about 3.9 times as long as an x86-64 build of the same source, as a geometric
 mean. The worst is culling at about 13 times. They are a reconstruction that isn't in the tree, so they can't be re-run from a
-checkout. Details: [the 2026-12-04 checkpoint](archive/JIT-history.md#common-neon-forms-out-of-the-interpreter-2026-12-04).
+checkout. Details: [the 2026-12-04 checkpoint](../archive/JIT-history.md#common-neon-forms-out-of-the-interpreter-2026-12-04).

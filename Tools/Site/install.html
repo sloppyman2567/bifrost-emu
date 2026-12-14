@@ -2,7 +2,7 @@
   <h1>Install bifrost-emu to play Android games on Linux</h1>
   <p class="lead">Installing takes one command and about 1.3 GB of downloads. Then you give it a game's APK and play.
   bifrost-emu is experimental, and the one-command install is new and has not been confirmed on every distribution; the
-  <a href="$repo/blob/main/Docs/SUPPORT.md">support matrix</a> says what has been checked. Look at
+  <a href="$repo/blob/main/Docs/Players/SUPPORT.md">support matrix</a> says what has been checked. Look at
   <a href="#requirements">what your PC needs</a> first.</p>
 </div>
 
@@ -32,7 +32,7 @@ bifrost-emu ./program-arm64   # runs an ARM64 Linux binary</code></pre>
   It needs a guest root filesystem:
   <code>bifrost-emu --setup-rootfs</code> installs one (about 235 MB), and <code>--setup-rootfs --games</code> adds the
   libraries Linux games need. Android apps do not use it. See the
-  <a href="$repo/blob/main/Docs/ROOTFS.md">rootfs guide</a>.</p>
+  <a href="$repo/blob/main/Docs/Development/ROOTFS.md">rootfs guide</a>.</p>
 </section>
 
 <section id="requirements" aria-labelledby="requirements-title">
@@ -78,9 +78,9 @@ sh install.sh</code></pre>
   <code>make bootstrap</code> again. For a system-wide install it is <code>make</code> as yourself, then
   <code>sudo make install</code> and <code>sudo make install-asgard</code>; the second one rebuilds whatever the update changed.
   Updating only one of the emulator and Asgard makes Asgard print a warning. The steps, with removing and what to do when
-  something goes wrong, are in <a href="$repo/blob/main/Docs/INSTALL.md">Install and update</a>.</p>
+  something goes wrong, are in <a href="$repo/blob/main/Docs/Players/INSTALL.md">Install and update</a>.</p>
   <p class="small">Per-app settings and <code>asgard</code> commands are in the
-  <a href="$repo/blob/main/Docs/Android/ANDROID_APK.md">APK guide</a>. If Bifrost is already installed elsewhere, such as
+  <a href="$repo/blob/main/Docs/Players/ANDROID_APK.md">APK guide</a>. If Bifrost is already installed elsewhere, such as
   <code>/usr/local</code>, bootstrap makes a second copy that takes over when <code>~/.local/bin</code> comes first on your
   <code>PATH</code>.</p>
   <p class="small">Full details, including building only the emulator and every option, are in the

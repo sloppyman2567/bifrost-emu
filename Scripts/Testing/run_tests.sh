@@ -37,7 +37,7 @@
 #   Benchmarks      omitted with --quick
 #   Interactive     stdin-driven tests
 # Rootfs-dependent tests require a rootfs; --strict rejects missing fixtures. On a new machine, make check-fresh
-# provisions everything and runs all of it (Docs/TESTS.md).
+# provisions everything and runs all of it (Docs/Development/TESTS.md).
 #
 # Exit code: 0 if all tests pass, 1 if any fail.
 

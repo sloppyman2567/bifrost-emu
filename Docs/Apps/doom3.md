@@ -52,7 +52,7 @@ CPU time and is not main-thread frame-time attribution or a controlled
 before/after FPS comparison. See the [capture analysis](../archive/apps/doom3-history.md#concurrent-gameplay-capture-2026-10-05).
 
 Current full-suite counts and their final-build coverage limits are in
-[TESTS.md](../TESTS.md): 273/273 JIT and 266/266 interpreter with seven JIT-only
+[TESTS.md](../Development/TESTS.md): 273/273 JIT and 266/266 interpreter with seven JIT-only
 skips. The selected suite includes 95 unit definitions and the MT publication gates.
 Older counts and timings below describe intermediate checkpoints.
 

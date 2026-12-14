@@ -1,11 +1,11 @@
 # Changelog archive: 2.0.0-alpha.1
 
-Older releases moved out of [the changelog](../CHANGELOG.md), unchanged and in their original order. Version labels in the headings are historical.
+Older releases moved out of [the changelog](../Project/CHANGELOG.md), unchanged and in their original order. Version labels in the headings are historical.
 
 ## [2.0.0-alpha.1] — first v2.0 pre-release (2026-10-12)
 
 **2.0.0-alpha.1** is the first alpha release toward the
-[v2.0 roadmap](../roadmap.md). This section records its changes since 1.5.5
+[v2.0 roadmap](../Project/roadmap.md). This section records its changes since 1.5.5
 (2026-10-04 onward). The stable v2.0 goals remain in progress; older version
 labels below are historical records.
 
@@ -210,7 +210,7 @@ labels below are historical records.
   `Source/System/`, with implementation headers beside their source. Public and
   generated headers now live in `Include/Bifrost/` and `Include/Generated/`.
   Guest adapters, tools, scripts, tests, docs, assets and vendored dependencies
-  have their own purpose-based directories; see [the source map](../ARCHITECTURE.md).
+  have their own purpose-based directories; see [the source map](../Development/ARCHITECTURE.md).
 - Split emulator startup, dynamic linking, Tier-2, SIMD code generation,
   audio/graphics/display thunks and DisplayProxy by responsibility. Tier-1
   fallback/leaf analysis and verification-store metadata are separate from the
@@ -622,7 +622,7 @@ labels below are historical records.
   fixture checks, CI configurations, independent QEMU oracles, reproducible
   benchmark metadata, current support/security docs and third-party notices.
   Current ordinary suites pass 257/257 JIT and 254/254 interpreter; concurrent
-  differential failures remain unresolved. See [TESTS.md](../TESTS.md).
+  differential failures remain unresolved. See [TESTS.md](../Development/TESTS.md).
 
 The full commit list below includes superseded experiments and reverts;
 its subjects are history, not claims that every intermediate feature remains
@@ -644,10 +644,10 @@ active. The sections that follow record focused checkpoints and measurements.
 - Full suites pass 257/257 JIT and 254/254 interpreter, with three JIT-only
   skips. After the last helper cleanup, 80/80 JIT units, SDL nonlocal-return
   checks and the 20,000-case native Doom harness pass. Concurrent differential
-  warnings/timeouts remain documented in [TESTS.md](../TESTS.md).
+  warnings/timeouts remain documented in [TESTS.md](../Development/TESTS.md).
 - Refresh the README's Android and game compatibility scope; record the
   user-reported vkQuake mouse resolution without assigning an unverified cause.
-  Document [fixture licenses and distribution](../THIRD_PARTY.md), preserving
+  Document [fixture licenses and distribution](../Project/THIRD_PARTY.md), preserving
   Toybox's upstream license alongside its committed binary.
 
 ### Native Doom JIT and v2.0 roadmap (2026-10-04)
@@ -661,14 +661,14 @@ active. The sections that follow record focused checkpoints and measurements.
   regressions. Keep structured-memory fault exits out of Tier-2 regions.
 - Add complete per-thread interpreted-opcode inventories and graphics
   presentation statistics: title, optional stats window/desktop overlay,
-  and default first-render logging. See [window stats](../window-stats.md)
+  and default first-render logging. See [window stats](../Development/window-stats.md)
   for platform and presentation-counter limits.
 - Validation: full JIT 255/255; interpreter 252/252 with three JIT-only skips;
   20,000 captured-opcode randomized checks; 2,054 QEMU-checked oracle cases;
   separate SDL lifecycle, fallback-profiler and window-stats checks pass.
   Document approximately 27 minutes of user-reported crash-free gameplay,
   while retaining frame-pacing, save-loading and profiler-attribution limits.
-- Add the planned [v2.0 roadmap](../roadmap.md) for Bionic/Android platform
+- Add the planned [v2.0 roadmap](../Project/roadmap.md) for Bionic/Android platform
   compatibility, ART/JNI, Android games, safer cache reuse, sustained Doom 3
   performance and broader input support. These goals are not shipped features.
 

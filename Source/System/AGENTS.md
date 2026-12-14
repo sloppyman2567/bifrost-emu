@@ -1,6 +1,6 @@
 # Shared runtime and host integration
 
-See [the source map](../../Docs/ARCHITECTURE.md) for subsystem entry points.
+See [the source map](../../Docs/Development/ARCHITECTURE.md) for subsystem entry points.
 `Core/Emulator/` owns startup/lifetime, `Memory/` guest mappings, `Loader/`
 ELF/dynamic linking, `Syscalls/` Linux ABI translation, `VFS/` guest paths and
 devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs.
@@ -43,7 +43,7 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   `USE_TRACY` the macros are empty. Tracy is built without its crash handler (`TRACY_NO_CRASH_HANDLER`), because guest fault
   recovery depends on the host SIGSEGV handler; it starts only through `tracy_consider_process`; and `fork_guest`'s child calls
   `tracy_fork_child`, since the profiler's threads exist only in the parent. The sources are fetched and pinned by
-  `Tools/Fetch/fetch-tracy.sh` (never committed); a new version needs the script, `Docs/PROFILING.md` and a re-check with Tracy's `capture`
+  `Tools/Fetch/fetch-tracy.sh` (never committed); a new version needs the script, `Docs/Development/PROFILING.md` and a re-check with Tracy's `capture`
   and `csvexport`, and the viewer must match it. `test_tracy_profile` covers the option, not the timeline's content.
 - Use a JIT through `FrostJIT/Runtime/EmulatorBridge.hpp`, never `FrostJIT/Compiler/FrostJIT.hpp` (private to the JIT; see the
   FrostJIT guide).

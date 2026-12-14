@@ -127,4 +127,4 @@ State shared between them goes in `MemoryInternal.hpp`.
   `memory_allocation_room` (the room query against a full scan; host test, JIT run only);
   rebuild fixtures before comparing modes.
   Known concurrent C++ copy versus mprotect/unmap limitations are documented in
-  [the JIT guide](../../../Docs/JIT.md); do not claim native JIT recovery covers them.
+  [the JIT guide](../../../Docs/Development/JIT.md); do not claim native JIT recovery covers them.

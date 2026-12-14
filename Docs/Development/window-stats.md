@@ -14,7 +14,7 @@ In Asgard, only the main app gets stats. The microG settings and sign-in windows
 In the environment, `BIFROST_WINDOW_STATS=1` turns the statistics on and `BIFROST_WINDOW_STATS_MODE`
 (`1`, `2`, `3`, `minimal`, `normal`, `overlay`) picks the layout; a mode alone does not turn them on there.
 Android apps keep both choices per app (`window_stats` and `window_stats_mode`, see
-[per-app settings](../Android/ANDROID_APK.md#per-app-settings)). The emulator name and version come from
+[per-app settings](../Players/ANDROID_APK.md#per-app-settings)). The emulator name and version come from
 [`Include/Bifrost/Version.hpp`](../../Include/Bifrost/Version.hpp).
 
 The display includes the presentation backend, FPS, window size in physical

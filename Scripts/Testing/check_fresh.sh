@@ -11,7 +11,7 @@
 # an earlier one failed; the full logs are in build/check-fresh/. The exit status is 1 when a stage failed or a test was
 # skipped for a reason other than the known ones below, so a fresh machine that lacks something says so.
 #
-# Skipped on a machine with no display, GPU or input device (Docs/TESTS.md):
+# Skipped on a machine with no display, GPU or input device (Docs/Development/TESTS.md):
 #   gles_native_fence  needs the EGL native-fence extension, which software rendering lacks
 #   android_surface    needs SDL3 and a window system
 #   vulkan_texture     needs a window system that can present Vulkan
@@ -113,7 +113,7 @@ for log in "$LOGS"/runner-*.log; do
         if [[ "$test" =~ $KNOWN_SKIPS ]]; then known+=("$name:$test"); else unexpected+=("$name:$test"); fi
     done < <(sed 's/\x1b\[[0-9;]*m//g' "$log" | sed -n -E 's/^[[:space:]]+SKIP[[:space:]]+([^[:space:]]+).*/\1/p')
 done
-[ "${#known[@]}" -eq 0 ] || echo "  Skipped as expected on a fresh machine without a window system or GPU extensions (see Docs/TESTS.md): ${known[*]}"
+[ "${#known[@]}" -eq 0 ] || echo "  Skipped as expected on a fresh machine without a window system or GPU extensions (see Docs/Development/TESTS.md): ${known[*]}"
 if [ "${#unexpected[@]}" -gt 0 ]; then
     echo "  Skipped unexpectedly (a fixture or tool is missing here): ${unexpected[*]}"
 fi

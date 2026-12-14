@@ -4,7 +4,7 @@ How to see where a program spends its time, and how to trace a crash. Everything
 
 ## Inspect a live frame rate
 
-Use [window stats](Development/window-stats.md) for the live readout and what its fields sample.
+Use [window stats](window-stats.md) for the live readout and what its fields sample.
 For individual frame times, use `BIFROST_FRAME_TRACE=1` on a supported presentation path.
 
 ## Compare cold and warm JIT runs

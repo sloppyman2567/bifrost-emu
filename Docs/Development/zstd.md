@@ -1,7 +1,7 @@
 # zstd regression
 
 Use this fixture to check real compression and decompression in both engines.
-For the current full-suite status, see [TESTS.md](../TESTS.md).
+For the current full-suite status, see [TESTS.md](TESTS.md).
 
 `Scripts/Testing/run_zstd_regression.sh` compresses a deterministic 1.2 MB corpus with
 `Tests/Apps/zstd-aarch64`, checks every archive with host zstd, and compares the

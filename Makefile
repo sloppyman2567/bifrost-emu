@@ -18,7 +18,7 @@
 #   CXXFLAGS       Host compiler flags (must include -std=c++20 if overriding the defaults)
 #   LDFLAGS        Linker flags
 #
-# Directory layout (see Docs/ARCHITECTURE.md):
+# Directory layout (see Docs/Development/ARCHITECTURE.md):
 #
 #   Source/FrostJIT/     — JIT: IR, Compiler, CodeGen, RegisterAlloc,
 #                          Backend, Runtime
@@ -770,7 +770,7 @@ check-all: setup-tests generated-check $(TARGET)
 
 # The whole suite on a machine that only ran Scripts/Setup/install-deps.sh --tests: fetches the toolchains, builds the
 # rootfs and fetches the fixtures first (what check-all leaves to CI's package list), then runs every stage and ends with
-# a summary that names each skipped test. See Docs/TESTS.md.
+# a summary that names each skipped test. See Docs/Development/TESTS.md.
 .PHONY: check-fresh
 check-fresh: $(TARGET)
 	ANDROID_HOST_TESTS="$(ANDROID_HOST_TESTS)" ./Scripts/Testing/check_fresh.sh --emu "$(TARGET)" $(ARGS)

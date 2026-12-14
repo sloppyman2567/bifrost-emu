@@ -7,9 +7,9 @@ on:
   push:
     branches: [main]
     paths:
-      - Docs/COMPATIBILITY.md
-      - Docs/PERFORMANCE.md
-      - Docs/SCREENSHOTS.md
+      - Docs/Players/COMPATIBILITY.md
+      - Docs/Development/PERFORMANCE.md
+      - Docs/Players/SCREENSHOTS.md
       - Scripts/Android/compatibility.json
       - Include/Bifrost/Version.hpp
       - Docs/Images/**

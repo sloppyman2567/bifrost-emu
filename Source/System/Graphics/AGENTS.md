@@ -230,7 +230,7 @@
   steady state, because games map dozens of times a frame and Memory's lock is
   held for long stretches by other threads. `test_sdl_gl_mapbuffer` also runs
   natively as the host reference. Existing coherence behavior is not proof of
-  full graphics API conformance; see [the JIT guide](../../../Docs/JIT.md).
+  full graphics API conformance; see [the JIT guide](../../../Docs/Development/JIT.md).
 - `thunk_dp.txt` ARGS strings carry every parameter, including stack-passed
   ones past the eighth (`glBlitFramebuffer` takes ten): a short string passes
   stack garbage to the host.

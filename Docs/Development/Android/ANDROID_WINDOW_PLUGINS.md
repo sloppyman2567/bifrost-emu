@@ -69,7 +69,7 @@ SurfaceView recreation remains unverified.
 
 ## Loadable host modules
 
-[AndroidWindowPlugin.h](../../Include/Bifrost/AndroidWindowPlugin.h) defines
+[AndroidWindowPlugin.h](../../../Include/Bifrost/AndroidWindowPlugin.h) defines
 **host ABI version 2**. Plugins export
 `bifrost_android_window_plugin_get_api(uint32_t host_abi)` and return an immutable
 version/size/name descriptor with create, destroy, open, close, resize, binding
@@ -142,7 +142,7 @@ C entry point and links neither libbifrost nor SDL2/SDL3. Place the option befor
 Presentation remains in the EGL thunk (`eglSwapBuffers`); input comes from the
 backend's normalized event stream. This is a window interface, not a general
 Binder/media/ART plugin ABI or framework Surface/BufferQueue implementation.
-See [APK launch and limits](ANDROID_APK.md).
+See [APK launch and limits](../../Players/ANDROID_APK.md).
 
 ### Text input (2026-10-20)
 

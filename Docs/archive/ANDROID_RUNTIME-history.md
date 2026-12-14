@@ -1,6 +1,6 @@
 # Android runtime history
 
-Dated checkpoints and investigations moved out of [the Android runtime guide](../Android/ANDROID_RUNTIME.md), unchanged and in their original order. They record what was true at the time; the guide and `Source/System/Android/AGENTS.md` hold the current contracts.
+Dated checkpoints and investigations moved out of [the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md), unchanged and in their original order. They record what was true at the time; the guide and `Source/System/Android/AGENTS.md` hold the current contracts.
 
 ### Ad SDK framework gaps (2026-10-17)
 
@@ -81,7 +81,7 @@ holding a lock; microG's
 [AdRequestService](https://github.com/microg/GmsCore/blob/master/play-services-ads/core/src/main/kotlin/org/microg/gms/ads/AdRequestService.kt)
 answers through a synchronous listener callback. The Binder transport gave
 that callback to an app pool thread, which blocked on the same lock, so
-neither returned (see [Binder boundaries](../Android/ANDROID_BINDER.md#boundaries)).
+neither returned (see [Binder boundaries](../Development/Android/ANDROID_BINDER.md#boundaries)).
 With Linux's caller-thread targeting the answer now arrives in about 100 ms.
 microG implements no ad requests: it answers every one with "Not supported"
 (`CommonStatusCodes.INTERNAL_ERROR`), which GMA reports as error 8. GMA's
@@ -122,7 +122,7 @@ The `Managed` fixture checks the controller with a configured AAC decoder
 and the Spatializer; `ManagedPlayServices` checks that the ad request bind
 fails. When this was written ExoPlayer could not play: it needs Java
 `AudioTrack`, and AudioFlinger had no track creation (it has since, see
-[AudioTrack playback](../Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21); `generateAudioSessionId`
+[AudioTrack playback](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21); `generateAudioSessionId`
 and ExoPlayer itself were not rechecked), so GMA played the rewarded video in
 its WebView, whose audio uses AAudio.
 
@@ -475,7 +475,7 @@ Receive copyback failures close transferred descriptors. `socket_msg_layout`
 passes native Linux, JIT and interpreter checks for deliberately divergent FD
 numbers, duplicate transfers, shared mmap contents, seals and CLOEXEC. The
 `sendmmsg`/`recvmmsg` ancillary paths remain outside this fix. The renderer also
-exposed the halfword atomic encoding/result bug documented in [JIT.md](../JIT.md).
+exposed the halfword atomic encoding/result bug documented in [JIT.md](../Development/JIT.md).
 
 The managed EGL adapter exports the Android 15 public EGL symbol inventory.
 It filters host extensions to supported guest contracts, implements blob-cache
@@ -917,7 +917,7 @@ and priority sorting against
 [ComputerEngine](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/services/core/java/com/android/server/pm/ComputerEngine.java).
 Disabled providers and declarations for another process are skipped. Remote
 provider acquisition and provider startup in child processes were added
-later; see [microG processes](../Android/ANDROID_RUNTIME_REFERENCE.md#microg-processes-remote-providers-and-service-resolution-2026-10-17).
+later; see [microG processes](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#microg-processes-remote-providers-and-service-resolution-2026-10-17).
 
 Starting the previously omitted AndroidX WorkManager provider exposed its
 force-stop check: `PendingIntent.getBroadcast(..., FLAG_NO_CREATE, ...)`.
@@ -1040,7 +1040,7 @@ This supersedes the earlier managed-audio checkpoint's unknown null-object
 failure. Unity's aligned stack frame was broken by ignored AND-to-SP writes;
 logical immediates now honor SP/WSP in both engines. The next crash came from
 GLES returning a host mapped-buffer pointer to guest code; GLES now uses the
-existing guest-buffer map/unmap/flush policies. See [JIT.md](../JIT.md).
+existing guest-buffer map/unmap/flush policies. See [JIT.md](../Development/JIT.md).
 
 ActivityProbe now implements the newly observed calls explicitly:
 

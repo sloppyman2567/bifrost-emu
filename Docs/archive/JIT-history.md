@@ -1,6 +1,6 @@
 # JIT history
 
-Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
+Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
 ## Use one guarded trip for FMA countdowns (2026-12-14)
 
@@ -1229,7 +1229,7 @@ cannot be re-run from a checkout; it has to be written again.
 
 ## rc.3 measurements (2026-12-03)
 
-The figures of [PERFORMANCE.md](../PERFORMANCE.md) for 2.0.0-rc.3. The build is this checkout's (`bifrost-emu 2.0.0-rc.3`, HEAD `2a362770`,
+The figures of [PERFORMANCE.md](../Development/PERFORMANCE.md) for 2.0.0-rc.3. The build is this checkout's (`bifrost-emu 2.0.0-rc.3`, HEAD `2a362770`,
 built 2026-12-03), full SDL/GL configuration; nothing was rebuilt or reverted for the run, and no `BIFROST_` switch was set.
 `Tests/Unit/coremark.elf 0 0 0 250000` (250,000 iterations, so every run lasts over ten seconds; `crclist` 0xe714 and `crcfinal` 0x5275
 in every run, which QEMU 11.1.3 also prints at that count), pinned to core 3 with the governor on `performance`, three rounds. Native is
@@ -1319,7 +1319,7 @@ start is refused.
 
 ## Carry keeps the loops its follow closes (2026-12-02)
 
-The region model (`Docs/JIT.md`, retaining guest state across regions) puts about 45% of CoreMark's modeled saving in loops made of
+The region model (`Docs/Development/JIT.md`, retaining guest state across regions) puts about 45% of CoreMark's modeled saving in loops made of
 several blocks (25.1% of cycles with loops in regions, 13.7% acyclic). Joining the two blocks of `core_state_transition`'s digit loop
 (`0x402900` and `0x40299c`) was modeled at -1.0% ops and -1.2% cycles. Carry follow should already form that loop: following the
 `b.ne` at `0x402918` makes `0x402900` branch back to itself. It formed and then came apart, for two reasons:
@@ -1422,7 +1422,7 @@ multithreaded programs (every Android app) never had the old rebuild either.
 Before, a full cache was replaced as a whole (`renew_jit`) and every hot block was translated again: Solar Smash filled two
 512 MiB caches, and 87% of the second one's blocks re-translated pcs of the first. Now the shared instance leases 256 KiB
 chunks to every compiler, core included, and when a sixteenth of the budget is left it retires the blocks of the oldest eighth
-of the sealed chunks and reuses their bytes once every thread has passed an epoch fence (guide: [A full cache](../JIT.md#a-full-cache)).
+of the sealed chunks and reuses their bytes once every thread has passed an epoch fence (guide: [A full cache](../Development/JIT.md#a-full-cache)).
 Renewal stays as the fallback (a thread in generated frames past 100 ms, nothing sealed, per-thread JITs).
 
 The first version retired a whole batch under one hold of the table lock. Measured with a throwaway timer around the round
@@ -1516,7 +1516,7 @@ R8/R9/R11 more often (not checked), any game, and the translation time the retri
 
 ## rc.2 measurements (2026-11-29)
 
-The figures of [PERFORMANCE.md](../PERFORMANCE.md) for 2.0.0-rc.2. Both builds from `git archive` of their commits (HEAD 9895a413 before the version
+The figures of [PERFORMANCE.md](../Development/PERFORMANCE.md) for 2.0.0-rc.2. Both builds from `git archive` of their commits (HEAD 9895a413 before the version
 bump, and the `v2.0.0-rc.1` tag), full SDL/GL configuration, so no uncommitted work was in either. `Tests/Unit/coremark.elf 0 0 0 250000` (250,000 iterations
 so every run lasts over ten seconds; crc 0x5275 every time), pinned to core 5 with `perf stat -e instructions:u,cycles:u`, three rounds taking turns. The
 desktop was in use (two browsers and the compositor, load average about 5), so iterations per second carry that noise; instructions do not.
@@ -2225,7 +2225,7 @@ Not changed: guest memory and the code buffer keep THP. A host that wants no hug
 
 ## Several threads translate at once (2026-11-25)
 
-MT compiles no longer wait for each other ([guide](../JIT.md#several-compilers-at-once)). Ryzen 5800X3D; a Debian VM and browsers were open.
+MT compiles no longer wait for each other ([guide](../Development/JIT.md#several-compilers-at-once)). Ryzen 5800X3D; a Debian VM and browsers were open.
 
 - **Translate-only guest test** (throwaway: N threads, each calling 200,000/N distinct generated functions once, about 500,000 blocks). Wall time, median of seven alternating
   runs, governor on `performance`, same checksums. *Before* is `62007bdf`, *parallel* the first working version of the same day, *now* the committed one:
@@ -2271,7 +2271,7 @@ each of that mode on the old and on the new build did not repeat it, so its caus
 
 ## CoreMark, native and multithreaded (2026-11-25)
 
-The figures of [PERFORMANCE.md](../PERFORMANCE.md). CoreMark v1.01, `-O2 -DPERFORMANCE_RUN=1 -DUSE_PTHREAD -DMULTITHREAD=N`, seeds `0x0 0x0 0x66`: native with gcc 16.2.1
+The figures of [PERFORMANCE.md](../Development/PERFORMANCE.md). CoreMark v1.01, `-O2 -DPERFORMANCE_RUN=1 -DUSE_PTHREAD -DMULTITHREAD=N`, seeds `0x0 0x0 0x66`: native with gcc 16.2.1
 (no `-march`), the guest with gcc 11.2.1 (musl, static). Correction (2026-11-29): `Tests/Unit/coremark.elf` reports GCC 15.2.0 and `-O2 -static -O3
 -DPERFORMANCE_RUN=1 -lrt` itself. Native built with exactly those flags (gcc 16.2.1, static) ran 37,485 / 38,157 / 38,458 it/s pinned (400,000
 iterations, CRC 0x65c5), the same range, so the comparison stands. The compilers differ by several versions, so part of the gap to native is theirs. 400,000 iterations native, 200,000
@@ -2337,7 +2337,7 @@ Found by joining IBS op samples of CoreMark to the live translations: 57% of the
 loops 47.6k ops per iteration copied a pin to a scratch register to read it, 18.9k moved a result into a pin, 46.8k stored a guest register and 31.4k
 loaded one (of 743k in all). Read-only analysis first, no change to the pass order.
 
-Changes (guide: [Loop pins](../JIT.md#loop-pins)): `scan_pin_reads` (readers name the pinned register), `scan_pin_dests` (results and loads go straight
+Changes (guide: [Loop pins](../Development/JIT.md#loop-pins)): `scan_pin_reads` (readers name the pinned register), `scan_pin_dests` (results and loads go straight
 into the pin, `finish_pin_dest` corrects an emitter that chose another register), written-first registers may be pinned, and the pressure estimate in
 `select_arch_pins` no longer counts pin copies, constants or operands that die in the op, and counts a guarded access's scratch registers instead.
 The fourth pin (R15) had stayed empty in the hot matrix loops. A loop head `ldr x0, [x0]` is now `mov r12, [r10+r12]`.
@@ -2360,7 +2360,7 @@ fewer registers it found 69 of 1,600 on that build. `make verify`, 136 JIT-relat
 
 Not done or not tested: RSI and RDI as more pins (the matrix loop still reloads three invariants and stores one temporary), games, other CPUs, AVX-512
 hosts. Two bugs were found and not fixed: a fault in a `subs; b.cond` loop shows stale NZCV in the signal frame (known, guide), and a guest process hangs in
-`exit_group` while another thread is in `pause()` (interpreter too, not a JIT matter; [roadmap](../roadmap.md#linux-games-linker-rootfs-and-performance)).
+`exit_group` while another thread is in `pause()` (interpreter too, not a JIT matter; [roadmap](../Project/roadmap.md#linux-games-linker-rootfs-and-performance)).
 
 ## NZCV at a cbz/tbz exit that precedes the loop's first flag setter (2026-11-25)
 
@@ -2457,7 +2457,7 @@ one run each. `-v` adds about 15%, so its rate (8,524) is not one.
 
 ## Carry: flag stores at exits, covered guards across exits, the hot side of an exit (2026-11-24)
 
-Three changes to Carry's mid-block exits (design in `Docs/JIT.md`, "Following the hot side of an exit"), asked for after a profile of CoreMark under
+Three changes to Carry's mid-block exits (design in `Docs/Development/JIT.md`, "Following the hot side of an exit"), asked for after a profile of CoreMark under
 `BIFROST_CARRY=1` put guest state moves at 40.6% of body time, memory with guards at 17.2%, flag setting at 10.8% and the entry code at 4.3%.
 
 CoreMark, 20,000 iterations, one pinned core, host instructions (deterministic to four digits), `BIFROST_CARRY=1`:
@@ -2542,7 +2542,7 @@ benchmarks above.
 ## Register passing between chained blocks (2026-11-24)
 
 The piece the Carry formation write-up below left open: a successor that receives the registers its predecessor holds in host registers skips the
-loads of them (design and rules in `Docs/JIT.md`, "Register passing"). Behind `BIFROST_CARRY=1`; `BIFROST_NO_REG_PASS=1` turns it off.
+loads of them (design and rules in `Docs/Development/JIT.md`, "Register passing"). Behind `BIFROST_CARRY=1`; `BIFROST_NO_REG_PASS=1` turns it off.
 
 CoreMark, 20,000 iterations, one pinned core, five alternating pairs of the same binary with `BIFROST_CARRY=1` and with `BIFROST_CARRY=1
 BIFROST_NO_REG_PASS=1`: host instructions 17.777 G to 17.585 G (-1.08%, the same to five digits in every run); cycles 4.716 G to 4.486 G
@@ -2577,7 +2577,7 @@ partial coverage and passing a register across a block that does not touch it. S
 
 ## Carry formation behind BIFROST_CARRY, and what did not help (2026-11-24)
 
-With every conditional kind a mid-block exit, `translate_block` can go on past a forward conditional branch (design in `Docs/JIT.md`, "Carry
+With every conditional kind a mid-block exit, `translate_block` can go on past a forward conditional branch (design in `Docs/Development/JIT.md`, "Carry
 formation"). CoreMark, 40,000 iterations, one pinned core, five alternating runs of the same binary with and without `BIFROST_CARRY=1`, loops with exits
 already on: host instructions 36.555 G to 35.828 G (-2.0%); cycles best-of-five 9.841 G to 9.402 G (-4.5%); iterations per second best-of-five 18,265
 to 19,130 (+4.7%). The validated 200,000-iteration run keeps all CRCs. With `-v` it forms 320 blocks with exits on CoreMark (28 without).
@@ -2615,7 +2615,7 @@ definition (the dead-store pass clears at each branch and memory op), the flag p
 ## Loops with CBZ/CBNZ exits become one block (2026-11-24)
 
 First piece of the Carry plan that changes code: the primitive every merge needs, a conditional exit out of the middle of a block (design in
-`Docs/JIT.md`, "Loops with CBZ/CBNZ exits"). CoreMark's list loop (`0x400f58`: `ldr x2,[x2]; cbz x2,exit; ldr x3,[x2,#8]; ldrsh w5,[x3,#2];
+`Docs/Development/JIT.md`, "Loops with CBZ/CBNZ exits"). CoreMark's list loop (`0x400f58`: `ldr x2,[x2]; cbz x2,exit; ldr x3,[x2,#8]; ldrsh w5,[x3,#2];
 cmp w5,w28; b.ne 400f58`) used to be two blocks, so its pointer and key were stored and reloaded each iteration; it is now one block with `x2` and
 `x28` in R12 and R13. A first version skipped `optimize_ir` for such blocks (it assumes a branch ends the block) and came out 1.8% worse in
 instructions, because every `STORE_REG` was followed by a reload of the same register; the optimizer's dead-store pass already clears its pending
@@ -3033,7 +3033,7 @@ pixel conversion of the CRI Mana video decoder), about 11% with the interpreter'
 state traffic is 24% (GPR loads and stores 13.9, vector 3.4, other cpu fields 3.8, PC 1.9, NZCV 1.0), guards 10.3, flag packing 7.2, chain
 jumps 6.5, register copies 2.1. By block size most ops are in long blocks: 53% in blocks of 8 or more guest instructions (state 15%), 30% in 4 to 7
 (24%), 17% in 1 to 3 (state 31% plus chaining 17%). A rebuilt runtime took 105 s before the game started; see the
-[changelog](../CHANGELOG.md).
+[changelog](../Project/CHANGELOG.md).
 
 **Umamusume Global** (5.25 M samples): generated code 83%, the emulator's C++ 12% (no interpreter function above 0.3%). Uops: integer ALU and
 other 29.7, guards 10.5, guest memory 8.5, GPR state loads and stores 15.2 (all state traffic about 23), address arithmetic 7.9, chain jumps
@@ -3095,7 +3095,7 @@ x86 build of the same C (328,013 instructions per iteration, gcc 16.2.1 `-O2`), 
 the compiler: the AArch64 guest is the shorter program. 31% of CoreMark's executed ops are in eight self-loop blocks. Reading the
 hottest, `matrix_mul_matrix` (guest 0x401de0, 8 ARM instructions, 29 host per iteration against 10 in the native loop):
 8 register copies, 3 loop-invariant state loads (only R12-R15 are pins), 3 dead-looking state stores and 4 guard instructions.
-Mechanism: [the guide](../JIT.md#loop-pins).
+Mechanism: [the guide](../Development/JIT.md#loop-pins).
 
 Microbenchmark (the 29 executed instructions transcribed into an inline-asm harness with hand-optimised variants of the same
 dataflow, results compared, one pinned core, median of 16 loop alignments because placement alone moved a variant by 15 to
@@ -3133,7 +3133,7 @@ points on this loop), the three invariant loads and the stores of `x5`/`x6` (not
 
 Chosen from the game profile of the same day: in Minecraft Weekend the hottest translated block was the guest's `memset`
 (a 64-byte `stp q0,q0` loop, about 19% of the translated-code samples, about 8% of the process). The mechanism and its
-contract are in [the guide](../JIT.md#host-native-memcpy-memmove-and-memset).
+contract are in [the guide](../Development/JIT.md#host-native-memcpy-memmove-and-memset).
 
 Microbenchmark (a static musl guest calling the three routines through function pointers, one pinned core, Ryzen 7
 5800X3D, nanoseconds per call, native path off -> on; `BIFROST_NO_NATIVE_LIBC=1` is the off column):
@@ -3688,7 +3688,7 @@ measurement of a game. Split a kernel's ratio into guest instructions over nativ
 loop is 4.5 times the instructions of the x86 build, which vectorized across planes) and host instructions per guest instruction
 (the JIT: 5 to 15 for these kernels, 52 and 96 before this change). The first part is not the JIT's to fix. Skinning is still
 14.5 host instructions per guest instruction after the change, and the scalar FP loops pay the block-boundary cost of
-[the vector cache](../JIT.md#planned-codegen-retaining-guest-state-across-regions).
+[the vector cache](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions).
 
 Tried and dropped: writing a cached single-precision result with one `insertps xd, xmm, 0x0E` instead of `pxor`/`movss`/`movaps`.
 It was 5% faster on the audio mixer and 14% slower on cull (34.2 to 39.8 times native), with the rest unchanged.
@@ -5344,7 +5344,7 @@ its NaN-heavy inputs: they take the documented NaN cold step. A loop of finite
 FMADD/FNMSUB records no fallback, and one with a NaN addend records it only
 there. By-element SQDMULH/SQRDMULH/SQDML*L and FMULX remain CALL_INTERP.
 `jit_simd_base_forms` covers 139 forms and 30 reserved encodings against QEMU
-(see [TESTS.md](../TESTS.md)). References: QEMU's
+(see [TESTS.md](../Development/TESTS.md)). References: QEMU's
 [estimate and FRECPX helpers](https://github.com/qemu/qemu/blob/master/target/arm/tcg/vfp_helper.c)
 and [helper-a64.c](https://github.com/qemu/qemu/blob/master/target/arm/tcg/helper-a64.c);
 Arm [URECPE](https://www.scs.stanford.edu/~zyedidia/arm64/urecpe_advsimd.html).

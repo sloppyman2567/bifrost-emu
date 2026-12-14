@@ -115,7 +115,7 @@ and `com.android.vending` (Play Store companion) as privileged system apps:
 `/system/priv-app/GmsCore/GmsCore.apk` and `/system/priv-app/Phonesky/Phonesky.apk`,
 with arm64 libraries extracted beside them (`extractNativeLibs="true"`).
 `Tools/Android/android_microg.py` downloads and pins them; see
-[third-party provenance](../THIRD_PARTY.md). They use UIDs 19998 and 19999,
+[third-party provenance](../../Project/THIRD_PARTY.md). They use UIDs 19998 and 19999,
 which `android_sessions.app_id` never assigns to an installed app.
 
 `ManagedLauncher.installMicroG` registers both as lazily loaded system
@@ -585,7 +585,7 @@ closes; the RPC size limit is not a lifetime memory quota.
 
 Checkpoint: October 6, 2026. Bifrost can enter a real guest ARM64 Android
 linker and execute Bionic-linked programs. Signed APK installation and native-only
-NativeActivity launch now work through this runtime; see [ANDROID_APK.md](ANDROID_APK.md).
+NativeActivity launch now work through this runtime; see [ANDROID_APK.md](../../Players/ANDROID_APK.md).
 A separate same-image ART/libcore provisioner and DEX/JNI bootstrap now create
 a real ART VM and pass their JNI fixture; see the bounded checkpoint below.
 The separate installed-app Activity probe now reaches SpongeBob's real
@@ -596,7 +596,7 @@ The APK native-load diagnostic now checks real packaged dependencies separately:
 19/21 SpongeBob libraries complete loading/cleanup in all three execution modes.
 Firebase Messaging's direct probe loads successfully, then double-destroys a
 shared mutex on exit. Explicitly preloading Firebase App fixes that probe's
-cleanup in all three modes and QEMU. See [the APK checkpoint](ANDROID_APK.md)
+cleanup in all three modes and QEMU. See [the APK checkpoint](../../Players/ANDROID_APK.md)
 for the load-order evidence and official-header/zlib build.
 An optional checksum-pinned real Media NDK bundle now supplies the genuine
 library and its isolated native dependencies. Real metadata operations pass
@@ -1210,7 +1210,7 @@ click on the app's dialog).
 for its own package: nothing is posted, so they find nothing. Clipboard and
 alarm checks construct a focused clipboard and wait for a real listener alarm.
 `ManagedServiceBatch` exercises these through the real managers; see
-[the test record](../archive/TESTS-history.md#common-device-services-2026-10-13).
+[the test record](../../archive/TESTS-history.md#common-device-services-2026-10-13).
 
 ### Android Keystore (2026-11-02)
 
@@ -1315,7 +1315,7 @@ and
 [LowPowerStandbyController](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/power/LowPowerStandbyController.java).
 They do not alter host suspend policy or implement Doze, exemption scheduling,
 foreground-service policy or notification delivery. These are local Java service-cache
-contracts; see [runtime checks](../archive/TESTS-history.md#user-and-idle-policy-queries-2026-10-14).
+contracts; see [runtime checks](../../archive/TESTS-history.md#user-and-idle-policy-queries-2026-10-14).
 
 ### Settings, PendingIntents and broadcasts (2026-10-13)
 
@@ -1904,7 +1904,7 @@ guess could win.
 ART then computed a negative `madvise` length below the stack. `madvise` now
 returns `EINVAL` for wrapping ranges like Linux `do_madvise`; it previously
 zeroed every page above the start, including libc text. This caused the
-layout-dependent early SIGILL recorded in the [October 6 framework tests](../archive/TESTS-history.md#android-framework-regressions-2026-10-06).
+layout-dependent early SIGILL recorded in the [October 6 framework tests](../../archive/TESTS-history.md#android-framework-regressions-2026-10-06).
 
 With userfaultfd available, ART uses the CMC collector, and its linear-alloc
 arena release (`TrackedArena::ReleasePages` in
@@ -1941,10 +1941,10 @@ window stays open.
 ### Managed framework service modules (2026-10-09)
 
 The managed launcher separates the local Binder registration into
-[`FrameworkServices.java`](../../Guest/Android/Managed/Framework/FrameworkServices.java), manifest-backed
-package state into [`FrameworkPackages.java`](../../Guest/Android/Managed/Framework/FrameworkPackages.java),
+[`FrameworkServices.java`](../../../Guest/Android/Managed/Framework/FrameworkServices.java), manifest-backed
+package state into [`FrameworkPackages.java`](../../../Guest/Android/Managed/Framework/FrameworkPackages.java),
 and host-network state and callbacks into
-[`FrameworkConnectivity.java`](../../Guest/Android/Managed/Framework/FrameworkConnectivity.java).
+[`FrameworkConnectivity.java`](../../../Guest/Android/Managed/Framework/FrameworkConnectivity.java).
 `ManagedLauncher` retains Activity lifecycle, windows, input and native wire services.
 The explicit launcher build and freshness check hash every module. After changing
 any of them, `make android-managed-launcher` (or `make android-provision`, which also checks the adapters and the rest) rebuilds
@@ -2046,7 +2046,7 @@ and [ArrayUtils](https://github.com/aosp-mirror/platform_frameworks_base/blob/an
 
 ### Managed Android Service execution (2026-10-09)
 
-[`FrameworkServiceRuntime.java`](../../Guest/Android/Managed/Framework/FrameworkServiceRuntime.java)
+[`FrameworkServiceRuntime.java`](../../../Guest/Android/Managed/Framework/FrameworkServiceRuntime.java)
 implements started and bound Services for explicit components in the installed
 APK's main process or a fresh remote ART VM. It manages service tokens, start IDs, intent-filter binding
 records and client connections. Android's real `ActivityThread` creates the app's
@@ -2101,7 +2101,7 @@ Isolated callers cannot start or bind other services, but can stop their own
 service. A dead child releases its outgoing bindings. This permits nested service
 clients such as Phonesky calling microG's DroidGuard without giving the child
 direct access to the host supervisor. The focused headless regression is described
-in [the test guide](../archive/TESTS-history.md#child-service-routing-2026-10-23).
+in [the test guide](../../archive/TESTS-history.md#child-service-routing-2026-10-23).
 
 The real APK service gate checks a different PID, the same ordinary app UID,
 and a synchronous Binder round trip, in addition to local lifecycle behavior.
@@ -2902,7 +2902,7 @@ in landscape was not run.
 
 Most games declare no `resizeableActivity`, which Android reads as resizable, so a host window of another shape reaches them as
 a new display size and some draw wrongly (stretched, cropped, black). The per-app `window_mode` setting (see
-[the settings table](ANDROID_APK.md)) chooses: `resizable`, the default, passes the window's shape on, and `keep` (host
+[the settings table](../../Players/ANDROID_APK.md)) chooses: `resizable`, the default, passes the window's shape on, and `keep` (host
 variable `BIFROST_ANDROID_WINDOW_MODE=keep`, passed to the guest by `android_managed.window_mode_environment`) makes the
 managed launcher take the `fixWindow` path above for any app, not only one that declares `resizeableActivity=false`.
 
@@ -2925,7 +2925,7 @@ fork was not read. Both are games the AOSP rule would not freeze, since neither 
 A Unity game takes its render size from the display when it starts and keeps it. Umamusume's session logs show the window opening
 at 584x1038 and growing to 778x1384 after its orientation requests, Unity logging "Hardware resolution scaling not supported,
 falling back to software scaling (blit)", and the game's own screenshots at 584x1039 (on 2026-10-23 they were 1384x1440, taken
-when the window was already that size). The per-app `resolution` setting (see [the settings table](ANDROID_APK.md)) gives any app
+when the window was already that size). The per-app `resolution` setting (see [the settings table](../../Players/ANDROID_APK.md)) gives any app
 a fixed panel of the chosen short side, in the window's shape, so the app draws at that size whatever the window does:
 `ManagedLauncher` takes the `fixWindow` path (as for `window_mode=keep`), re-reads the display, and scales the density by the
 same factor so layouts keep their dp sizes. The host scales the panel to the window like any fixed panel. It does not make an app
@@ -3009,7 +3009,7 @@ Kidoz ad WebView logged "too large to fit into a software layer, needs
 19043840 bytes, only 0 available" every two seconds. Window-sized bounds
 would still be too small after maximizing, since the process configuration
 is not reapplied on resize. That warning is gone, but the ad still does not
-get past its loading screen (see [SpongeBob](../Apps/spongebob.md#kidoz-ad-stuck-on-its-loading-screen-2026-10-13)).
+get past its loading screen (see [SpongeBob](../../Apps/spongebob.md#kidoz-ad-stuck-on-its-loading-screen-2026-10-13)).
 Moving the window to another monitor does not update max bounds.
 Loadable window plugins do not report a display, so they keep window-sized bounds.
 

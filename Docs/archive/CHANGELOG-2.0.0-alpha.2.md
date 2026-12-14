@@ -1,12 +1,12 @@
 # Changelog archive: 2.0.0-alpha.2
 
-An older release moved out of [the changelog](../CHANGELOG.md), unchanged.
+An older release moved out of [the changelog](../Project/CHANGELOG.md), unchanged.
 
 ## [2.0.0-alpha.2] — Android compatibility and runtime fixes (2026-10-21)
 
 **2.0.0-alpha.2** collects the changes made after 2.0.0-alpha.1 (2026-10-12): Android service
 contracts, toasts, window scaling, memory and JIT measurements, and their tests. The
-[v2.0 goals](../roadmap.md) remain in progress; older version labels below are historical records.
+[v2.0 goals](../Project/roadmap.md) remain in progress; older version labels below are historical records.
 
 ### Toasts, NsdManager and Settings intents (2026-10-21)
 

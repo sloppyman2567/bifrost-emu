@@ -9,7 +9,7 @@ passing a focused test is not a claim of complete Linux ABI compatibility.
 | Area | Supported / checked | Limits |
 |---|---|---|
 | Host | Linux x86_64; pull-request CI builds on Ubuntu 24.04 | Other Linux distributions are not release-gated. Non-Linux and ARM hosts are unsupported. |
-| Host compilers | C++20 with GCC 13+ or Clang 18+ and libstdc++ 13+. Ubuntu 24.04 builds checked with GCC 13.3 (AppImage native flags, SDL3 enabled) and Clang 18.1 (headless). | Older compilers and libc++ are not release targets. The [AppImage](BUILDING.md#the-installer-appimage) still limits imports to GLIBC_2.38 and GLIBCXX_3.4.32. This runtime limit is separate from the source compiler requirement. |
+| Host compilers | C++20 with GCC 13+ or Clang 18+ and libstdc++ 13+. Ubuntu 24.04 builds checked with GCC 13.3 (AppImage native flags, SDL3 enabled) and Clang 18.1 (headless). | Older compilers and libc++ are not release targets. The [AppImage](../Development/BUILDING.md#the-installer-appimage) still limits imports to GLIBC_2.38 and GLIBCXX_3.4.32. This runtime limit is separate from the source compiler requirement. |
 | Other distributions | Earlier results in this row predate the C++20 switch. A manual Ubuntu 25.10 run (2026-10-24; GCC 15.2, SDL 3.2.20, ffmpeg 7.1) compiled the source, installed the packages and ran `--setup-rootfs` and `asgard-setup` | On 2026-11-01 a Fedora 44 chroot (GCC 16.2, SDL 3.4, FFmpeg 8.1 from `ffmpeg-free`) on this machine's kernel built the source, passed the quick unit suite with both engines and installed both rootfs; no display, GPU, Android or Distrobox/Bazzite run. `make deps` (2026-11-01), in containers on this machine's kernel: on Debian 13 and 12 it installed the packages and a plain `make` compiled, with only `--version` run afterwards; Debian 12 has no SDL3 package, so no Android windows, and its Python 3.11 is below what Asgard needs. It failed in Arch and openSUSE Tumbleweed containers, undiagnosed, with a test harness that piped `yes` into the package manager, so the cause may be the harness; Fedora was not run. On this CachyOS machine it installed the one package that was missing. `make provision-asgard` passed from a fresh clone on this machine, and `make bootstrap` is not confirmed end to end. Apart from those, no Arch, Debian stable, openSUSE or musl-host run, and no run on another kernel. Graphics and audio were part of one 2026-11-01 run only, the CI full-suite job in an Ubuntu 24.04 chroot with Mesa's software drivers and no display, GPU or sound; Android was not. Android games on other distributions were reported second-hand, and Hungry Shark World's black screen on an Ubuntu VM is undiagnosed. |
 | Guest | Linux AArch64 LP64 ELF applications | AArch32 and full-system/kernel emulation are unsupported. |
 | Static libc | musl-linked guest tests via the bundled AArch64 cross toolchain in `make check-all` | This covers the registered fixtures, not every musl version or Linux syscall. |
@@ -57,8 +57,8 @@ claimed. The Android Vulkan HAL copies each presented frame through a host stagi
 read-back, a wait for the GPU and a CPU copy into the app's buffer on release, then another copy into the window; the
 upload on acquire is skipped after an image's first release (2026-11-08, not yet run in a game). An APK that ships only 32-bit
 libraries cannot start. See
-[runtime contracts](Android/ANDROID_RUNTIME_REFERENCE.md), [APK tooling](Android/ANDROID_APK.md)
-and the [roadmap](roadmap.md) for open items and the known blockers by cause.
+[runtime contracts](../Development/Android/ANDROID_RUNTIME_REFERENCE.md), [APK tooling](ANDROID_APK.md)
+and the [roadmap](../Project/roadmap.md) for open items and the known blockers by cause.
 
 ## CI gates
 

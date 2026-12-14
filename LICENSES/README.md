@@ -23,4 +23,4 @@ other bundled libraries and tools must retain their individual terms.
 Vendored dependencies, external applications and game images/assets retain
 their own copyrights and licenses. The project licenses do not grant rights
 to the games depicted in compatibility screenshots. See
-[third-party distribution notes](../Docs/THIRD_PARTY.md).
+[third-party distribution notes](../Docs/Project/THIRD_PARTY.md).

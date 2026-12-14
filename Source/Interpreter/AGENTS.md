@@ -2,7 +2,7 @@
 
 `Decoder/` extracts AArch64 instruction fields for both execution engines.
 `Core/` implements integer/control-flow reference execution; `FloatSIMD/`
-contains scalar FP and SIMD families. Read [the JIT guide](../../Docs/JIT.md)
+contains scalar FP and SIMD families. Read [the JIT guide](../../Docs/Development/JIT.md)
 before changing shared decode contracts or JIT-facing instruction behavior.
 
 - Preserve input values before destination or writeback updates, including

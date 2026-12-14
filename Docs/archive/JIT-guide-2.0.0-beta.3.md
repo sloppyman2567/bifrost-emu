@@ -1,8 +1,8 @@
 # JIT guide as it was until 2.0.0-beta.3 (snapshot, 2026-11-25)
 
-The long form of [the JIT guide](../JIT.md), kept unchanged except for its links when the guide was shortened. It holds the per-instruction notes, the
+The long form of [the JIT guide](../Development/JIT.md), kept unchanged except for its links when the guide was shortened. It holds the per-instruction notes, the
 reasons behind old fixes and the references to Arm and Intel documents. It is not kept up to date: the guide and
-`Source/FrostJIT/AGENTS.md` hold the current contracts, and [PROFILING.md](../PROFILING.md) the profiling sections.
+`Source/FrostJIT/AGENTS.md` hold the current contracts, and [PROFILING.md](../Development/PROFILING.md) the profiling sections.
 
 This guide describes how the AArch64-to-x86_64 JIT works now and the steps for changing instruction support without
 letting decode, translation, optimization and code generation drift apart. Read it before any JIT, shared decoder or IR
@@ -12,7 +12,7 @@ Why each mechanism is shaped the way it is, with the measurements and failed att
 [the JIT history](JIT-history.md), dated and listed under [Recorded changes](#recorded-changes): read the matching
 entry before changing that code. Figures quoted here carry their date and are not measurements of the current executable.
 
-The [source map](../ARCHITECTURE.md) describes the subsystem layout and split
+The [source map](../Development/ARCHITECTURE.md) describes the subsystem layout and split
 boundaries. Compiler prediction/leaf analysis lives in `Compiler/BlockAnalysis.cpp`,
 Lean orchestration in `BlockCompiler.cpp` and differential store-footprint
 analysis in `VerificationStores.cpp`. The refactor's build/test checkpoint is
@@ -778,7 +778,7 @@ ended with status 137 after four swaps because the strict Java launcher
 rejected `reportActivityFullyDrawn`. After that and the subsequent service
 calls were implemented, the game rendered 670 frames and reached an unhandled
 `frecps v3.4s,v16.4s,v18.4s` (0x4e32fe03), which raised guest SIGILL. See the
-current service checkpoint in [the runtime reference](../Android/ANDROID_RUNTIME_REFERENCE.md).
+current service checkpoint in [the runtime reference](../Development/Android/ANDROID_RUNTIME_REFERENCE.md).
 
 These policies share the buffer emulation, which maps the host buffer and
 gives the guest a bounce of the same range (see the graphics guide). Flush
@@ -844,7 +844,7 @@ Variable shifts and rotates must preserve a live count vreg. The x86 CL forms
 mask the effective count in hardware; an explicit AND on the cached RCX value
 destroys source bits that a later IR instruction may read. Keep every W-form
 shift at width 32, including shifted operands produced by `apply_shift()` and
-constant folding. See [zstd regression notes](../Apps/zstd.md) and the
+constant folding. See [zstd regression notes](../Development/zstd.md) and the
 `jit_variable_shift_source` / `jit_shifted_operand_width` regressions.
 
 ## Bitfield insertion and NZCV passthrough
@@ -1229,7 +1229,7 @@ CPU's private cache or adding a global cache lock. The synchronized
 
 At the October 3 decode-cache repair checkpoint, the complete interpreter
 suite passed 249/249 (three JIT-only skips), and the JIT unit suite passed
-75/75 with IR validation. Current inventory/results are in [TESTS.md](../TESTS.md).
+75/75 with IR validation. Current inventory/results are in [TESTS.md](../Development/TESTS.md).
 The cross-thread regression passes five interpreter repeats and QEMU.
 
 ## Indexed vector floating-point multiply
@@ -1796,7 +1796,7 @@ by method rather than by fixed address ranges.
   registration), not generated code. CoreMark does not predict game frame rates.
 - **Latest recorded figures.** CoreMark 16,880 iterations/s on the shipped build against 8,024 for QEMU 11.1.3 (Ryzen 7
   5800X3D, pinned to one core, 2026-11-23), and 37,951 natively (gcc `-O2`, same host, 2026-11-07); records and methods are under
-  [Recorded changes](#recorded-changes). The tables in [PERFORMANCE.md](../PERFORMANCE.md) are the published figures.
+  [Recorded changes](#recorded-changes). The tables in [PERFORMANCE.md](../Development/PERFORMANCE.md) are the published figures.
 
 ## Recorded changes
 

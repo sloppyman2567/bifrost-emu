@@ -2,9 +2,9 @@
 
 Asgard is the Android layer of Bifrost: guest Bionic/ART, framework adapters,
 APK installation, app sessions, and shared Binder communication. One-off checkpoints and per-game investigations are in
-[the runtime history](../archive/ANDROID_RUNTIME-history.md), listed under [Recorded changes](#recorded-changes). Original
+[the runtime history](../../archive/ANDROID_RUNTIME-history.md), listed under [Recorded changes](#recorded-changes). Original
 integration code uses the project Unlicense; reused AOSP material keeps its
-upstream terms. See [license scope and Android attribution](../../LICENSES/README.md).
+upstream terms. See [license scope and Android attribution](../../../LICENSES/README.md).
 Existing `android_package.py` commands remain supported. The Asgard entry point also
 starts one shared Binder broker per state root:
 
@@ -48,9 +48,9 @@ is rejected before anything runs.
 The details of each part (windows, input, audio and media, accounts, framework services, launching) are in the
 [runtime reference](ANDROID_RUNTIME_REFERENCE.md), which keeps the dated implementation and failure checkpoints. Later
 checkpoints supersede earlier limits only for the contracts they cover; an old failure report is not automatically a
-current compatibility claim. See [current support](../SUPPORT.md#android-scope-and-v20-plans),
+current compatibility claim. See [current support](../../Players/SUPPORT.md#android-scope-and-v20-plans),
 [host media](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14) and the
-[roadmap](../roadmap.md) for the latest scope and remaining work.
+[roadmap](../../Project/roadmap.md) for the latest scope and remaining work.
 
 
 ## How it fits together
@@ -67,7 +67,7 @@ current compatibility claim. See [current support](../SUPPORT.md#android-scope-a
 - **Google services come from microG,** installed as a privileged system package set in every root.
 
 The parts below are described in the [runtime reference](ANDROID_RUNTIME_REFERENCE.md); the install and run commands are in the
-[APK guide](ANDROID_APK.md).
+[APK guide](../../Players/ANDROID_APK.md).
 
 ## Where the details are
 
@@ -248,31 +248,31 @@ After the October 5 audio fix `9403911`, the strict ART-foundation Linux suite p
 in default JIT mode and 268/268 in interpreter mode, with seven expected
 JIT-only skips. AAudio passed in both full runs. The earlier native
 checkpoint passed 273/273 and 266/266 respectively. All six Bionic bootstrap
-variants passed after the mmap/procfs changes; see [the October 5 results](../archive/TESTS-history.md#complete-regression-suites).
+variants passed after the mmap/procfs changes; see [the October 5 results](../../archive/TESTS-history.md#complete-regression-suites).
 The subsequent AAudio wake-up fix passed 20 callback stress runs, including
 injected delayed waits in both engines, and four neighboring audio/thread tests
 per engine. This resolves a reproducible lost-notification race without raising
 the guest fixture's callback deadline. The older interpreter checkpoint's
-267/268 result is in the [same report](../archive/TESTS-history.md#complete-regression-suites).
+267/268 result is in the [same report](../../archive/TESTS-history.md#complete-regression-suites).
 
 ## Recorded changes
 
-Checkpoints and investigations are in [the history](../archive/ANDROID_RUNTIME-history.md), unchanged:
+Checkpoints and investigations are in [the history](../../archive/ANDROID_RUNTIME-history.md), unchanged:
 
-- [Ad SDK framework gaps (2026-10-17)](../archive/ANDROID_RUNTIME-history.md#ad-sdk-framework-gaps-2026-10-17)
-- [Global Umamusume after the null-call fix (2026-10-22)](../archive/ANDROID_RUNTIME-history.md#global-umamusume-after-the-null-call-fix-2026-10-22)
-- [Guest ptrace continuation (2026-10-22)](../archive/ANDROID_RUNTIME-history.md#guest-ptrace-continuation-2026-10-22)
-- [Real media JNI (2026-10-13)](../archive/ANDROID_RUNTIME-history.md#real-media-jni-2026-10-13)
-- [Wi-Fi display and local media routing (2026-10-15)](../archive/ANDROID_RUNTIME-history.md#wi-fi-display-and-local-media-routing-2026-10-15)
-- [Azur Lane interaction checkpoint (2026-10-14)](../archive/ANDROID_RUNTIME-history.md#azur-lane-interaction-checkpoint-2026-10-14)
-- [WebView startup checkpoint (2026-10-10)](../archive/ANDROID_RUNTIME-history.md#webview-startup-checkpoint-2026-10-10)
-- [Activity creation checkpoint](../archive/ANDROID_RUNTIME-history.md#activity-creation-checkpoint)
-- [Installed-app creation checkpoint (2026-10-07)](../archive/ANDROID_RUNTIME-history.md#installed-app-creation-checkpoint-2026-10-07)
-- [Complete IAppOpsService (2026-10-21)](../archive/ANDROID_RUNTIME-history.md#complete-iappopsservice-2026-10-21)
-- [Manifest provider startup and Azur Lane downloads (2026-10-13)](../archive/ANDROID_RUNTIME-history.md#manifest-provider-startup-and-azur-lane-downloads-2026-10-13)
-- [Signals at syscall entry (2026-10-07)](../archive/ANDROID_RUNTIME-history.md#signals-at-syscall-entry-2026-10-07)
-- [Binder registration ordering checkpoint (2026-10-07)](../archive/ANDROID_RUNTIME-history.md#binder-registration-ordering-checkpoint-2026-10-07)
-- [Managed audio checkpoint (2026-10-07)](../archive/ANDROID_RUNTIME-history.md#managed-audio-checkpoint-2026-10-07)
-- [First SpongeBob rendering milestone (2026-10-07)](../archive/ANDROID_RUNTIME-history.md#first-spongebob-rendering-milestone-2026-10-07)
-- [Native sensor-service profile (2026-10-07)](../archive/ANDROID_RUNTIME-history.md#native-sensor-service-profile-2026-10-07)
-- [ART field lookup restart correction](../archive/ANDROID_RUNTIME-history.md#art-field-lookup-restart-correction)
+- [Ad SDK framework gaps (2026-10-17)](../../archive/ANDROID_RUNTIME-history.md#ad-sdk-framework-gaps-2026-10-17)
+- [Global Umamusume after the null-call fix (2026-10-22)](../../archive/ANDROID_RUNTIME-history.md#global-umamusume-after-the-null-call-fix-2026-10-22)
+- [Guest ptrace continuation (2026-10-22)](../../archive/ANDROID_RUNTIME-history.md#guest-ptrace-continuation-2026-10-22)
+- [Real media JNI (2026-10-13)](../../archive/ANDROID_RUNTIME-history.md#real-media-jni-2026-10-13)
+- [Wi-Fi display and local media routing (2026-10-15)](../../archive/ANDROID_RUNTIME-history.md#wi-fi-display-and-local-media-routing-2026-10-15)
+- [Azur Lane interaction checkpoint (2026-10-14)](../../archive/ANDROID_RUNTIME-history.md#azur-lane-interaction-checkpoint-2026-10-14)
+- [WebView startup checkpoint (2026-10-10)](../../archive/ANDROID_RUNTIME-history.md#webview-startup-checkpoint-2026-10-10)
+- [Activity creation checkpoint](../../archive/ANDROID_RUNTIME-history.md#activity-creation-checkpoint)
+- [Installed-app creation checkpoint (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#installed-app-creation-checkpoint-2026-10-07)
+- [Complete IAppOpsService (2026-10-21)](../../archive/ANDROID_RUNTIME-history.md#complete-iappopsservice-2026-10-21)
+- [Manifest provider startup and Azur Lane downloads (2026-10-13)](../../archive/ANDROID_RUNTIME-history.md#manifest-provider-startup-and-azur-lane-downloads-2026-10-13)
+- [Signals at syscall entry (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#signals-at-syscall-entry-2026-10-07)
+- [Binder registration ordering checkpoint (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#binder-registration-ordering-checkpoint-2026-10-07)
+- [Managed audio checkpoint (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#managed-audio-checkpoint-2026-10-07)
+- [First SpongeBob rendering milestone (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#first-spongebob-rendering-milestone-2026-10-07)
+- [Native sensor-service profile (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#native-sensor-service-profile-2026-10-07)
+- [ART field lookup restart correction](../../archive/ANDROID_RUNTIME-history.md#art-field-lookup-restart-correction)

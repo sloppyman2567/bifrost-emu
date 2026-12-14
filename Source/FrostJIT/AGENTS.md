@@ -1,18 +1,18 @@
 # FrostJIT
 
-Read [the JIT guide](../../Docs/JIT.md) before implementation, debugging or review.
-The [source map](../../Docs/ARCHITECTURE.md) describes subsystem boundaries.
+Read [the JIT guide](../../Docs/Development/JIT.md) before implementation, debugging or review.
+The [source map](../../Docs/Development/ARCHITECTURE.md) describes subsystem boundaries.
 Document a JIT change by updating the guide's section for that mechanism (no dated sections in the guide); put its dated
 write-up, measurements and rejected attempts at the top of [the JIT history](../../Docs/archive/JIT-history.md).
 
 One place per kind of fact, so a later change has one place to correct:
 
-- The guide (`Docs/JIT.md`): how the mechanism works now, in a few lines a mechanism. Keep it short: an encoding, an old bug or a number belongs in the history or a comment.
-- `Docs/PROFILING.md`: the profiler, the waiting and stall reports, Tracy and the trace switches.
+- The guide (`Docs/Development/JIT.md`): how the mechanism works now, in a few lines a mechanism. Keep it short: an encoding, an old bug or a number belongs in the history or a comment.
+- `Docs/Development/PROFILING.md`: the profiler, the waiting and stall reports, Tracy and the trace switches.
 - The history: dated write-up, every number, rejected attempts, what was and was not tested.
 - This file: contracts, what must not break and which test covers it. A number only where it is the reason for the rule.
-- `Docs/roadmap.md`: open work in a plain line each. Details, numbers and finished work go to the history or a dated roadmap snapshot in the archive.
-- `Docs/CHANGELOG.md`: 2 to 6 lines for people. The commit message carries the evidence.
+- `Docs/Project/roadmap.md`: open work in a plain line each. Details, numbers and finished work go to the history or a dated roadmap snapshot in the archive.
+- `Docs/Project/CHANGELOG.md`: 2 to 6 lines for people. The commit message carries the evidence.
 
 A new history section can make an older "not measured" or "next section" line wrong: recheck them.
 
@@ -27,7 +27,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `Runtime/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
   `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. A new need is a new bridge function, not an
   include; the build fails if a non-JIT file uses a member without one.
-- `Carry/` is the planned register-resident second JIT ([design](../../Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- `Carry/` is the planned register-resident second JIT ([design](../../Docs/Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
   Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
   written under the compile lock or the exclusive table lock, so the reader takes `compile_mutex_` (try-lock, as `dump_memory_stats` does) and then the table lock.
@@ -434,7 +434,7 @@ A new history section can make an older "not measured" or "next section" line wr
   Forward static edges carry no poll; ST code keeps the 256-edge budget. MT `BL` calls through a revocable cell.
   A test that expects an MT indirect branch to chain must allow for the ticker ending the lease between the grant and
   the probe, which exits to the dispatcher with correct state (`jit_mt_publication` retries when the epoch moved).
-- Several threads compile at once in MT code ([guide](../../Docs/JIT.md#several-compilers-at-once)). Codegen reads the core's tables only through
+- Several threads compile at once in MT code ([guide](../../Docs/Development/JIT.md#several-compilers-at-once)). Codegen reads the core's tables only through
   `with_table`, keeps nothing that points into one, and changes none: what a compile creates goes into the compiler's own containers and
   `adopt_staged` moves it (rebase a new kind of offset there, empty a new container in `discard_staged`, and copy a new member that codegen
   reads in `FrostJIT(FrostJIT& core)`). Counters belong to the core (`core_->`), and so do addresses in generated code. Route publication
@@ -504,7 +504,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `BlockEntry::edges`, the edges to a pc on its `mt_targets_` record, and only `link_mt_block`, `refresh_mt_edges` and the retire paths write their cells.
   Add a container to `dump_memory_stats` when you add per-block state, and to
   `release_resources` (`Runtime/Generations.cpp`) when it is per-block or generated code addresses it.
-- The shared instance recycles its code chunks oldest first (`Runtime/CodeRecycling.cpp`, [guide](../../Docs/JIT.md#a-full-cache)).
+- The shared instance recycles its code chunks oldest first (`Runtime/CodeRecycling.cpp`, [guide](../../Docs/Development/JIT.md#a-full-cache)).
   Code bytes are reused only after `jit_generations::fence` and `passed`: every thread acked a dispatch boundary with no generated frames
   (`cpu.jit_call_depth == 0` in `run_block`) or is parked in a syscall that C++ runs. So:
   - Every publication goes through `publish_block` or `adopt_staged`, which record the block's pc in its chunk (`note_chunk_publication`). A block

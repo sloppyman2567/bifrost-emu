@@ -2,8 +2,8 @@
 """Build the project site (GitHub Pages: home, install, games, screenshots and JIT pages) from files in the repository.
 
 The pages take the version from Include/Bifrost/Version.hpp, the summary and table of programs from
-Docs/COMPATIBILITY.md, the screenshots from Docs/SCREENSHOTS.md and the CoreMark and bench_* tables from
-Docs/PERFORMANCE.md; the plain-language copy of each page is its own
+Docs/Players/COMPATIBILITY.md, the screenshots from Docs/Players/SCREENSHOTS.md and the CoreMark and bench_* tables from
+Docs/Development/PERFORMANCE.md; the plain-language copy of each page is its own
 file here (home.html, install.html, games.html, screenshots.html, jit.html) and layout.html holds the sidebar.
 Each table row's status is checked against Scripts/Android/compatibility.json, and the build fails
 rather than publish a page that disagrees with it. Writes one index.html per page, sitemap.xml
@@ -98,15 +98,19 @@ def table_rows(text, where):
 
 
 def games(compat):
-    page = (ROOT / "Docs/COMPATIBILITY.md").read_text()
+    source = ROOT / "Docs/Players/COMPATIBILITY.md"
+    page = source.read_text()
     summary = re.search(r"\*\*(\d+) Android games recorded \((\d{4}-\d{2}-\d{2})\): (\d+) playable\*\*.*?(?=\n\n)", page, re.S)
     if not summary:
-        raise SystemExit("Docs/COMPATIBILITY.md summary line not understood")
-    full = table_rows(page, "Docs/COMPATIBILITY.md")
+        raise SystemExit("Docs/Players/COMPATIBILITY.md summary line not understood")
+    full = table_rows(page, "Docs/Players/COMPATIBILITY.md")
     rows, statuses, playable = [], [], []
-    # The page lives in Docs/, so its relative links are rewritten to be relative to the repository root.
+    # The rendered rows use repository-relative paths, not paths relative to the source page.
     def from_root(cell):
-        return re.sub(r"\]\((?![a-z]+://|#|Docs/)", "](Docs/", cell)
+        def repo_link(match):
+            target = (source.parent / match[1]).resolve().relative_to(ROOT)
+            return f"]({target.as_posix()}"
+        return re.sub(r"\]\((?![a-z][a-z0-9+.-]*:|/|#|Docs/)([^\s)]+)", repo_link, cell)
 
     for program, kind, status in full:
         program, kind, status = from_root(program), from_root(kind), from_root(status)
@@ -126,20 +130,20 @@ def games(compat):
         name = normalized(app["name"])
         found = [state for row, state in statuses if name in row]
         if not found:
-            raise SystemExit(f"Docs/COMPATIBILITY.md has no row for {app['name']} ({package}, {app['status']})")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md has no row for {app['name']} ({package}, {app['status']})")
         if app["status"] == "playable" and "playable" not in found:
-            raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json playable")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json playable")
         if app["status"] == "flaky" and "flaky" not in found:
-            raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json flaky")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json flaky")
         if app["status"] == "blocked" and found[0] not in ("blocked", "playable"):
-            raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json blocked")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json blocked")
     text = " ".join(summary.group(0).split())
     return summary, inline(text), "\n".join(rows), playable
 
 
 def performance():
-    """The CoreMark (one and several threads) and bench_* tables of Docs/PERFORMANCE.md for the JIT page; the build fails rather than show figures it misread."""
-    body = (ROOT / "Docs/PERFORMANCE.md").read_text()
+    """The CoreMark (one and several threads) and bench_* tables of Docs/Development/PERFORMANCE.md for the JIT page; the build fails rather than show figures it misread."""
+    body = (ROOT / "Docs/Development/PERFORMANCE.md").read_text()
     when = re.search(r"CoreMark \(([A-Z][a-z]+ \d{1,2}, \d{4})\), measured on (an? [^,]+?) with", body)
     def table(header):
         match = re.search(rf"^{re.escape(header)}\n\|[-|]+\|\n((?:\|.*\|\n)+)", body, re.M)
@@ -148,12 +152,12 @@ def performance():
     threads = table("| Threads | Native | bifrost-emu | QEMU | bifrost-emu / native |")
     bench = table("| Benchmark | Interpreter | JIT | Speedup |")
     if not when or len(coremark) < 3 or not threads or not bench or not all(re.fullmatch(r"[\d,]+", value) for _, value in coremark):
-        raise SystemExit("Docs/PERFORMANCE.md CoreMark or bench_* table not understood")
+        raise SystemExit("Docs/Development/PERFORMANCE.md CoreMark or bench_* table not understood")
     values = [int(value.replace(",", "")) for _, value in coremark]
     def only(word):
         found = [value for (build, _), value in zip(coremark, values) if word in build]
         if len(found) != 1:
-            raise SystemExit(f"Docs/PERFORMANCE.md CoreMark table needs exactly one {word} row")
+            raise SystemExit(f"Docs/Development/PERFORMANCE.md CoreMark table needs exactly one {word} row")
         return found[0]
     qemu, native = only("QEMU"), only("Native")
     reference = lambda build: "QEMU" in build or "Native" in build
@@ -172,7 +176,7 @@ def performance():
 
 
 def screenshots(output, url):
-    """The screenshots of Docs/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
+    """The screenshots of Docs/Players/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
     one (a gameplay loop) is copied as it is. Each still tile links to its image, since the tile crops it. Also the home page's
     figure for the first gameplay loop ("" without one)."""
     try:
@@ -182,9 +186,10 @@ def screenshots(output, url):
     shots, hero = [], ""
     images = output / "images"
     images.mkdir(parents=True, exist_ok=True)
+    catalog = ROOT / "Docs/Players/SCREENSHOTS.md"
     for src, alt, caption in re.findall(r'<img src="([^"]+)" alt="([^"]+)"[^>]*><br><sub>([^<]+)</sub>',
-                                        (ROOT / "Docs/SCREENSHOTS.md").read_text()):
-        source = ROOT / "Docs" / src
+                                        catalog.read_text()):
+        source = catalog.parent / src
         stem = source.parent.name.lower() + "-" + source.stem
         with Image.open(source) as image:
             animated = getattr(image, "is_animated", False)
@@ -207,7 +212,7 @@ def screenshots(output, url):
             picture = f'<a href="{url}images/{stem}.webp">{picture}</a>'
         shots.append(f"    {figure}{picture}<figcaption>{html.escape(caption)}</figcaption></figure>")
     if not shots:
-        raise SystemExit("Docs/SCREENSHOTS.md has no screenshots")
+        raise SystemExit("Docs/Players/SCREENSHOTS.md has no screenshots")
     return "\n".join(shots), hero
 
 
@@ -305,8 +310,8 @@ def main():
         shutil.copyfile(verification, args.output / verification.name)
     # The date of the newest commit to anything the pages are built from (the build date when git is unavailable).
     try:
-        today = subprocess.run(["git", "log", "-1", "--format=%cs", "--", "README.md", "Docs/COMPATIBILITY.md", "Docs/PERFORMANCE.md",
-                                "Docs/SCREENSHOTS.md", "Scripts/Android/compatibility.json",
+        today = subprocess.run(["git", "log", "-1", "--format=%cs", "--", "README.md", "Docs/Players/COMPATIBILITY.md", "Docs/Development/PERFORMANCE.md",
+                                "Docs/Players/SCREENSHOTS.md", "Scripts/Android/compatibility.json",
                                 "Include/Bifrost/Version.hpp", "Docs/Images", "Assets/Branding", "Tools/Site"],
                                cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
         datetime.date.fromisoformat(today)

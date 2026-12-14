@@ -1,7 +1,7 @@
 # Install and update
 
-The plain steps. The [README](../README.md) is the short version and the
-[Android guide](Android/ANDROID_APK.md) has every option. What has been checked on which distribution is in the
+The plain steps. The [README](../../README.md) is the short version and the
+[Android guide](ANDROID_APK.md) has every option. What has been checked on which distribution is in the
 [support matrix](SUPPORT.md).
 
 You need an x86_64 Linux PC with SSE4.1 and FMA3 (the JIT will not start without them; `--no-jit` runs on any x86-64 CPU),
@@ -45,7 +45,7 @@ bifrost-emu ./program-arm64       # runs an ARM64 Linux program
 bifrost-emu --setup-rootfs        # once, if a Linux program needs shared libraries
 ```
 
-The [rootfs guide](ROOTFS.md) has the options of `--setup-rootfs` (`--games`, `--full`, `--system`, `--uninstall`).
+The [rootfs guide](../Development/ROOTFS.md) has the options of `--setup-rootfs` (`--games`, `--full`, `--system`, `--uninstall`).
 
 ## Update
 
@@ -82,7 +82,7 @@ Your apps and their data stay in `~/.local/share/bifrost` until you delete that 
 One file that installs the emulator and Asgard under `~/.local`, with nothing to build and no administrator password. It
 brings its own Python, Qt, Java and SDL3, so it only needs a 64-bit PC with glibc 2.38 or newer (Fedora 39, Ubuntu 24.04,
 Debian 13 or later) and working OpenGL drivers. It isn't published yet: build it with `Tools/AppImage/build-appimage.sh`
-(see [Building](BUILDING.md#the-installer-appimage)).
+(see [Building](../Development/BUILDING.md#the-installer-appimage)).
 
 ```bash
 chmod +x Bifrost-Installer-*-x86_64.AppImage
@@ -163,7 +163,7 @@ This was checked in a Fedora 44 chroot on one machine, without Distrobox, a disp
 - `make bootstrap` and `make deps` need `make`, and bootstrap also needs Python. On a minimal system without them, run
   `Scripts/Setup/install-deps.sh` first: it needs only bash and installs both.
 - Nothing needs root for what is already installed. A tool that is present but not on your `PATH` is found anyway (the places are
-  listed in the [APK guide](Android/ANDROID_APK.md); `BIFROST_TOOL_DIRS=DIR` adds a directory).
+  listed in the [APK guide](ANDROID_APK.md); `BIFROST_TOOL_DIRS=DIR` adds a directory).
 - Where the distribution has no SDL3 (Debian 12, Ubuntu 24.04), bootstrap builds SDL 3.4.18 from the pinned release into
   `Tools/sdl3` and installs it beside the emulator.
 - If Bifrost is already installed elsewhere, such as `/usr/local`, `make bootstrap` makes a second copy of about 1.1 GB, which

@@ -3,7 +3,7 @@
 Current version: **2.0.0** (December 9, 2026).
 
 This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
-with all their details are in the [archive](archive/roadmap-2026-11-25.md).
+with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
 
 ## Goals for 2.0
 
@@ -26,7 +26,7 @@ In this order.
 
 Translated code does a lot of extra work around the game's own instructions: loading and storing guest registers, copying vectors, saving flags and
 checking memory addresses. In Zenless Zone Zero and Umamusume, loading and storing guest state alone was about a quarter of the translated code's work
-([numbers](archive/JIT-history.md#game-profiles-zenless-zone-zero-and-umamusume-2026-11-23)).
+([numbers](../archive/JIT-history.md#game-profiles-zenless-zone-zero-and-umamusume-2026-11-23)).
 
 - **Flags:** straight-line code no longer saves them before memory accesses. Loops that are one block still save them every pass, and a fault early in
   such a loop can show the previous pass's flags to a signal handler. Fixing both was tried and made CoreMark slower, so it waits for a cheaper design.
@@ -38,13 +38,13 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
 - **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
   protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, `smov`, some narrowing shifts, and whatever else shows up while Android starts.
-- **Carry regions:** hot paths now follow direct branches, a direct call and a proven return. Measure that in games before extending it to nested calls ([plan](JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- **Carry regions:** hot paths now follow direct branches, a direct call and a proven return. Measure that in games before extending it to nested calls ([plan](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
 
 It's done when CoreMark, the game-style tests and a real game all run fewer host instructions, with no new bugs and no slower Android start.
 
 ### 2. Smoother games
 
-- **Frame times.** [Frame tracing](PROFILING.md) is available. Measure time to first frame, then p50/p95/p99 during comparable gameplay.
+- **Frame times.** [Frame tracing](../Development/PROFILING.md) is available. Measure time to first frame, then p50/p95/p99 during comparable gameplay.
   Keep menu transitions, playable ads and steady play separate. Average FPS can hide a hitch.
 - **Startup and the disk cache.** Compare cache off, cold and warm using the same build and scene. Some eligible cached blocks
   promote to Carry sooner; the disk copy remains Lean. Warm launches can start faster, but current Subway Surfers traces do not establish
@@ -131,7 +131,7 @@ but the default hasn't switched. Android already uses its own linker.
 
 - Repeat the `--guest-ld` game checks on the current `games` profile. A November 1 run of Neverball missed
   `libudev.so.1`; vkQuake crashed before its stack fix and the guest-linker run wasn't repeated afterward.
-  Those checkpoints do not override [working gameplay reports](COMPATIBILITY.md) under the default linker.
+  Those checkpoints do not override [working gameplay reports](../Players/COMPATIBILITY.md) under the default linker.
 - Doom 3's frame pacing and save games.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
 - Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
@@ -154,11 +154,11 @@ but the default hasn't switched. Android already uses its own linker.
 
 - Run the full tests on an AVX-512 machine, and more games on RDNA 4.
 - After a header change, a host test can time out once while it rebuilds the headless library inside its own time limit.
-- Fedora, openSUSE and Alpine have had little or no testing ([support](SUPPORT.md)).
+- Fedora, openSUSE and Alpine have had little or no testing ([support](../Players/SUPPORT.md)).
 
 ## Game compatibility
 
-[What has been run](COMPATIBILITY.md) holds the current game list and version-specific results. Keep compatibility
+[What has been run](../Players/COMPATIBILITY.md) holds the current game list and version-specific results. Keep compatibility
 ratings there and in Asgard's data rather than copying them into this plan.
 
 ## Not planned

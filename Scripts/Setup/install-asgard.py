@@ -24,7 +24,7 @@ plus <prefix>/bin/asgard. Run it again after updating the checkout: only files t
 manifests record) are copied, the manifests last, each replaced atomically so a running
 session keeps the file it opened, and files that no longer exist in the checkout are removed.
 App state is not part of the install: it lives in ~/.local/share/bifrost/android, or in
-BIFROST_ANDROID_STATE (see Docs/Android/ANDROID_APK.md).
+BIFROST_ANDROID_STATE (see Docs/Players/ANDROID_APK.md).
 """
 import argparse
 import compileall
@@ -527,7 +527,7 @@ def install(prefix, verify, dry_run, build=True, offline=False):
         compileall.compile_dir(tree / "Tools/Android", quiet=2)
     wrapper = write_wrapper(prefix)
     print(f"Asgard installed in {tree}\nCommand: {wrapper}\n"
-          "bifrost-emu app.apk finds it automatically (see Docs/Android/ANDROID_APK.md).")
+          "bifrost-emu app.apk finds it automatically (see Docs/Players/ANDROID_APK.md).")
     if not qt_widgets():
         print("note: the desktop launcher (asgard launcher) needs PySide6 or PyQt6, neither of which is installed for this\n"
               "  Python: Scripts/Setup/install-deps.sh installs PyQt6, or pip install PySide6.\n"

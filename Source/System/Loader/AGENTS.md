@@ -94,7 +94,7 @@
   set `BIFROST_ROOT` or confine guest paths. Any native link failure, a missing libc
   included, is fatal (`load_elf_file` throws): there is no guest `ld.so` fallback,
   and an unrelocated program only crashes. `--guest-ld` is chosen up front. `Scripts/Setup/install-rootfs.sh` produces the installable
-  tree ([ROOTFS.md](../../../Docs/ROOTFS.md)); keep its destinations and the
+  tree ([ROOTFS.md](../../../Docs/Development/ROOTFS.md)); keep its destinations and the
   default candidates in step. `test_rootfs_discovery.sh` copies the binary away from the
   checkout so the bundled toolchain cannot mask a lookup failure.
 - Android runtime (`--android-runtime` bootstrap and `execve`): PT_INTERP must be a Bionic `linker64`, else the error

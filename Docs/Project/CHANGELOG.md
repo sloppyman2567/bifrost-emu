@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
-Older releases are in the archive, unchanged: [2.0.0-alpha.2](archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](archive/CHANGELOG-1.x.md).
+Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
@@ -21,7 +21,7 @@ These notes include changes made after the original 2.0.0 build. Update your ins
   by default. It does not rebuild or download anything and tells you if a file is missing.
 - Run `sudo make uninstall-global` from the checkout to remove the source-installed Bifrost, Asgard and
   default Linux rootfs under `/usr/local`. It leaves per-user installs, game saves and the checkout alone.
-  See [Install and update](INSTALL.md) for details.
+  See [Install and update](../Players/INSTALL.md) for details.
 - On KDE, running games use their app name and icon in System Monitor without adding a menu shortcut.
   Shortcut creation is still optional, and the raw Processes view may still show the underlying process name.
 - microG settings and sign-in windows are resizable but open at the default size next time. Only the main
@@ -60,7 +60,7 @@ These notes include changes made after the original 2.0.0 build. Update your ins
   calculate a PC-relative address or end in a call. Other blocks still get a second emission to check relocation. When disk caching and Carry are both enabled, sustained
   hits can become Carry code in memory after 5,120 entries by default. A limited number of blocks that
   already earned Carry can promote earlier on the next launch. The disk copy stays Lean.
-- Tracy shows the phases of a code-cache recycling round. [Performance checks](PERFORMANCE.md)
+- Tracy shows the phases of a code-cache recycling round. [Performance checks](../Development/PERFORMANCE.md)
   now compare FrostJIT, Dynarmic, ARMeilleure and, on Android, Waydroid's libndk against native controls.
   The page separates compiler-generated workloads from hand-written diagnostics. A faster replay
   or compiler pass does not establish smoother gameplay.
@@ -279,7 +279,7 @@ have.
 
 This is the second release candidate. Translated code is faster again: CoreMark runs about 10% faster than rc.1 on the same machine, and
 Linux programs skip the memory-bounds check. Android apps free memory much more cheaply, and a program no longer hangs on exit while a
-thread waits ([numbers](PERFORMANCE.md)). No game has been timed against rc.1 yet; some fixes below were checked in one game only.
+thread waits ([numbers](../Development/PERFORMANCE.md)). No game has been timed against rc.1 yet; some fixes below were checked in one game only.
 
 Speed:
 
@@ -350,7 +350,7 @@ Windows and games:
 - Melon Sandbox is playable (slow to load), Hungry Shark World connects to Play Games, and Epic Battle Simulator (1.9.40) is
   playable at about 30 FPS. Goat Simulator Free is playable too. Zenless Zone Zero and Solar Smash (2.7.5) are marked flaky:
   both have been played, but a session can crash, and Solar Smash sometimes crashes in its first minute. 15 of 19 Android games
-  and 4 of 5 Linux games are playable ([list](COMPATIBILITY.md)).
+  and 4 of 5 Linux games are playable ([list](../Players/COMPATIBILITY.md)).
 - Android games can run faster than 60 FPS. The app's screen now refreshes as fast as the monitor its window opens on, up to
   240 Hz, so a game that keeps up runs at 165 FPS on a 165 Hz monitor. If the monitor's rate can't be read, it stays at 60.
   A game that runs too fast or unevenly can be set back to 60 Hz under Frame rate in its settings. Games that cap
@@ -432,7 +432,7 @@ Other changes:
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 
 This is a release candidate. Most games tried so far play well, but it isn't production grade yet; see [what's missing](roadmap.md#whats-missing).
-CoreMark now runs at about half of native speed, 28% faster than beta.3 ([numbers](PERFORMANCE.md)). No game has been timed with these changes yet.
+CoreMark now runs at about half of native speed, 28% faster than beta.3 ([numbers](../Development/PERFORMANCE.md)). No game has been timed with these changes yet.
 
 Speed:
 
@@ -455,7 +455,7 @@ Windows and games:
 - Geometry Dash Lite and Family Island keep the shape they opened at and scale when you resize the window.
 - A game that rotates now turns inside its window instead of resizing it off the screen. `asgard config APP rotation reshape` brings the old behaviour back.
 - SpongeBob: Krusty Cook-Off gets past the age question with an adult age.
-- Melon Sandbox is playable (slow to load), and Hungry Shark World connects to Play Games. 18 of 21 games are playable ([list](COMPATIBILITY.md)).
+- Melon Sandbox is playable (slow to load), and Hungry Shark World connects to Play Games. 18 of 21 games are playable ([list](../Players/COMPATIBILITY.md)).
 - The stats overlay has a new look, modelled on MangoHud.
 
 Fixed:
@@ -466,8 +466,8 @@ Fixed:
 
 Other changes:
 
-- Profiling has its own page, [PROFILING.md](PROFILING.md), and the [JIT guide](JIT.md) is much shorter. The old guide is
-  [in the archive](archive/JIT-guide-2.0.0-beta.3.md).
+- Profiling has its own page, [PROFILING.md](../Development/PROFILING.md), and the [JIT guide](../Development/JIT.md) is much shorter. The old guide is
+  [in the archive](../archive/JIT-guide-2.0.0-beta.3.md).
 - `BIFROST_PROF` also shows how long each thread translated or waited for it and, with `BIFROST_PC_HIST=1`, the hottest loops.
 - The JIT's "Tier-1" is now called Lean, and `BIFROST_TIER1_SSA` is now `BIFROST_LEAN_SSA`.
 - Tier-2 regions are gone. They were off by default and gained little. `BIFROST_TIER2`, `BIFROST_TIER2_*`, `BIFROST_T2_REGIONDUMP` and their
@@ -506,8 +506,8 @@ A large release: more than 60 commits since 2.0.0-beta.2, mostly speed and diagn
   scratch copy: fewer instructions per iteration. About 1% on CoreMark and gzip on one machine, nothing on programs without
   such loops. `BIFROST_NO_PIN_INPLACE=1` switches it off.
 - The README is now a short page for people: what Bifrost is, the quick start, a few screenshots and links. The game list stays in
-  [COMPATIBILITY.md](COMPATIBILITY.md); the CoreMark tables, the screenshot gallery and the build, configuration and
-  contributing notes moved to [PERFORMANCE.md](PERFORMANCE.md), [SCREENSHOTS.md](SCREENSHOTS.md) and [BUILDING.md](BUILDING.md).
+  [COMPATIBILITY.md](../Players/COMPATIBILITY.md); the CoreMark tables, the screenshot gallery and the build, configuration and
+  contributing notes moved to [PERFORMANCE.md](../Development/PERFORMANCE.md), [SCREENSHOTS.md](../Players/SCREENSHOTS.md) and [BUILDING.md](../Development/BUILDING.md).
   The project site reads them from there and looks the same.
 - `[stall]` lines stop repeating: a call site prints its first five stalls and the report counts the rest (`repeated stalls:
   ... x179, 179.0 s in all`). A game's 1 s watchdog sleep used to fill the 200-line limit within minutes and hide later freezes.
@@ -523,8 +523,8 @@ A large release: more than 60 commits since 2.0.0-beta.2, mostly speed and diagn
   build, 2.1 times QEMU 11.1.3 (8,024), and the `bench_*` speedups are 61x to 111x. The `wait_stall` test no longer depends on how
   many cores the machine has (it failed on CI).
 - The README is shorter and easier to scan: Quick start comes right after the highlights, each game in "What runs" has one
-  line, and the long notes moved to the new [Docs/COMPATIBILITY.md](COMPATIBILITY.md). The other install routes and their notes
-  are in [Install and update](INSTALL.md#other-ways-to-install). The project site shows the full notes as before.
+  line, and the long notes moved to the new [Docs/Players/COMPATIBILITY.md](../Players/COMPATIBILITY.md). The other install routes and their notes
+  are in [Install and update](../Players/INSTALL.md#other-ways-to-install). The project site shows the full notes as before.
 - Review fixes for the stall and hostname work: the generic rootfs writes `/etc/hostname` as `bifrost-emu` too (it said `bifrost`);
   the DNS reply is sent before a slow lookup is logged, so a broken log cannot drop it; the guest's own name keeps itself as the
   canonical name; stall sites are keyed by thread record (a reused tid cannot hide a thread's first stalls), the retry is bounded
@@ -555,7 +555,7 @@ A large release: more than 60 commits since 2.0.0-beta.2, mostly speed and diagn
 
 - A Tracy timeline of the emulator: one row per guest thread, every guest syscall, every GL and EGL call by name, JIT
   translation and a frame at each buffer swap. Run `Tools/Fetch/fetch-tracy.sh` once, build with `make USE_TRACY=1`, and start
-  with `BIFROST_PROF=tracy` (an Android app: `BIFROST_PROF=tracy:PACKAGE`). A normal build is unchanged. See `Docs/JIT.md`.
+  with `BIFROST_PROF=tracy` (an Android app: `BIFROST_PROF=tracy:PACKAGE`). A normal build is unchanged. See `Docs/Development/JIT.md`.
 
 ### Added (`BIFROST_PROF` shows where threads wait)
 
@@ -669,7 +669,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   games badge now says 17 playable of 20.
 - The README's performance tables are re-measured (2026-11-08): CoreMark 14,874 iterations/s (shipped build) and 14,753
   (headless) against 12,711 for alpha.2 and 7,992 for QEMU 11.1.1, every CRC valid, and the `bench_*` speedups are 55x to 97x.
-  Method, limits and the near-limit 160,000 iteration count are in [JIT.md](archive/JIT-history.md#coremark-re-measurement-2026-11-08).
+  Method, limits and the near-limit 160,000 iteration count are in [JIT.md](../archive/JIT-history.md#coremark-re-measurement-2026-11-08).
 - The benchmark runner's CoreMark count is 200,000 iterations (`crcfinal` 0x4983, the value QEMU 11.1.1 prints): 160,000
   finished in 9.7 s on 2026-11-10, under CoreMark's ten-second minimum, so every run was reported invalid.
 - The site's Screenshots page showed no images: its relative `images/...` paths resolved below `/screenshots/`, so every request was
@@ -687,7 +687,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
 
 - `make check-fresh` builds the emulator, fetches the toolchains and fixtures the tests need, runs every test stage and prints
   a summary naming each skipped test. On a new machine: `Scripts/Setup/install-deps.sh --yes --no-asgard --tests`, then
-  `make check-fresh`. `install-deps.sh --yes` answers the package manager's questions for scripts. See [the test guide](TESTS.md).
+  `make check-fresh`. `install-deps.sh --yes` answers the package manager's questions for scripts. See [the test guide](../Development/TESTS.md).
 - With no display, the test runner now uses Mesa's display-less EGL, so six GL tests that skipped on a headless machine run
   (and pass). Five tests still need a window system or GPU and skip there, and `xwayland_wire` is optional (it needs X11 libraries in the rootfs).
 - The apt package names for `--tests` are the ones in use; the dnf, zypper and pacman names are untried.
@@ -725,7 +725,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
 
 - `sudo make install-asgard` now builds whatever is out of date (the app launcher, the adapters, the framework files) before it
   installs, as the checkout's owner. Updating is `git pull`, `make`, `sudo make install`, `sudo make install-asgard`; see
-  [Install and update](INSTALL.md). Before, an update could leave a launcher that no longer matched its sources, and every app
+  [Install and update](../Players/INSTALL.md). Before, an update could leave a launcher that no longer matched its sources, and every app
   launch stopped with "run make android-managed-launcher".
 - Tested with unit tests and a real install into a scratch directory; not tested as real root.
 
@@ -797,7 +797,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
 - The site has a JIT page (2026-11-11): how FrostJIT turns ARM64 code into x86_64 code, what makes it fast, how it is
   checked, and the CoreMark and `bench_*` figures, read from the README's Performance section when the site is built so
   they cannot drift (the build fails if it cannot read them). The home page links to it.
-- `Docs/JIT.md` describes the JIT as it works now, organised by mechanism; the dated write-ups it opened with moved to
+- `Docs/Development/JIT.md` describes the JIT as it works now, organised by mechanism; the dated write-ups it opened with moved to
   `Docs/archive/JIT-history.md`.
 
 ### Fixed (memory with the JIT disk cache on)
@@ -996,7 +996,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   with the AL or NV condition now always compares (it used the immediate flags whenever Z was clear).
 - Host instructions executed fall by 11.9% on CoreMark, 12.2% on `bench_mips`, 5.8% on `bench_sort`, 5.2% on `bench_fib`
   and 3.5% on `bench_dispatch` (instruction counts, not run time; no game was measured). Details and what the sample
-  still shows as waste are in [the JIT guide](archive/JIT-history.md#pc-stores-behind-the-chain-slot-loop-pins-and-four-peepholes-2026-11-10).
+  still shows as waste are in [the JIT guide](../archive/JIT-history.md#pc-stores-behind-the-chain-slot-loop-pins-and-four-peepholes-2026-11-10).
 
 ### Fixed (a loop's first read of its counter)
 
@@ -1080,7 +1080,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   and the settings tests pass; no game was run with it.
 - Known, not fixed: resizing the window does not make an app such as YouTube switch to its portrait layout. The launcher passes
   the new orientation and size to `onConfigurationChanged` but never relaunches an Activity, which Android does for an app that
-  does not declare it handles the change. Written up in [the runtime notes](Android/ANDROID_RUNTIME_REFERENCE.md#the-window-setting-and-resizing-2026-11-07).
+  does not declare it handles the change. Written up in [the runtime notes](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#the-window-setting-and-resizing-2026-11-07).
 
 ### Added (library gamepad control)
 
@@ -1268,14 +1268,14 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   On a reconstructed kernel set cull went from 33.9 to 27.1 times native, collide from 11.4 to 8.1 and particles from 3.4 to 3.0; a
   frame of all nine kernels took 7.3% less time and mispredicted 12.6% fewer branches. Other consumers (`fcsel`, `mrs`) keep the
   old sequence, which is faster when the outcome is predictable. `jit_fcmp_flags` is new (2328 checks, also run under QEMU).
-  [Details](archive/JIT-history.md#fp-compares-in-the-host-flags-and-where-last-level-misses-come-from-2026-11-07).
+  [Details](../archive/JIT-history.md#fp-compares-in-the-host-flags-and-where-last-level-misses-come-from-2026-11-07).
 
 ### Changed (scalar FP cold steps after the block)
 
 - The ARM-semantic NaN step of every scalar FP operation is emitted after the block, as the vector guards already were, so the hot
   path no longer jumps over a few hundred bytes of cold code per operation. In a profiled loop the executed code spans 29% fewer
   cache lines, and L1 instruction misses fell 20% on a multi-kernel frame; run time did not change on any workload measured here, and
-  total emitted bytes are unchanged. [Details](archive/JIT-history.md#scalar-fp-cold-steps-after-the-block-2026-11-07).
+  total emitted bytes are unchanged. [Details](../archive/JIT-history.md#scalar-fp-cold-steps-after-the-block-2026-11-07).
 
 ### Added (NEON structure loads and stores in the block)
 
@@ -1285,7 +1285,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   22.7 to 4.2 times a native AVX2 build and 4-bone skinning from 45.8 to 11.2; the other seven kernels did not move. `LD3`/`ST3`
   use a correct but untuned gather. Lane and replicate forms, `.1D` and register lists past V31 keep the helper; Tier-2 stops at
   the op. Checked by `jit_neon_struct` (1699 checks against a reference model, which also passes under QEMU), `--no-jit`,
-  `BIFROST_JIT_VERIFY` and `make verify`; measured on this machine only, with a game running. [Details](archive/JIT-history.md#ld2-ld4-and-st2-st4-inside-the-block-2026-11-07).
+  `BIFROST_JIT_VERIFY` and `make verify`; measured on this machine only, with a game running. [Details](../archive/JIT-history.md#ld2-ld4-and-st2-st4-inside-the-block-2026-11-07).
 
 ### Fixed (post-index by X30)
 
@@ -1505,7 +1505,7 @@ there (guided provisioning, update/reinstall) remain in progress.
   there is no zero-copy path. `vkCreateInstance` drops instance extensions the host does not advertise, and device
   groups that list their members explicitly are rejected. Unity now reports the host GPU (Zenless Zone Zero logs
   `AMD Radeon RX 9060 XT (RADV GFX1200)`, Vulkan 1.3.0). The module and its limits are described in
-  [ANDROID_RUNTIME.md](Android/ANDROID_RUNTIME.md); the roadmap's "no Android Vulkan HAL" gap is replaced by the
+  [ANDROID_RUNTIME.md](../Development/Android/ANDROID_RUNTIME.md); the roadmap's "no Android Vulkan HAL" gap is replaced by the
   zero-copy item.
 
 ### Fixed (GPU surfaces)
@@ -1702,7 +1702,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 
 - **Installed apps had no presence on the desktop: not in the application menu, and a game window had no application id for the
   taskbar to match.** `android_desktop.py` writes `asgard-PACKAGE.desktop` with the app's icon after an install, removes it after an
-  uninstall, and `asgard desktop [--remove]` does it on request (details in [APK tooling](Android/ANDROID_APK.md#menu-entries-2026-11-04)).
+  uninstall, and `asgard desktop [--remove]` does it on request (details in [APK tooling](../Players/ANDROID_APK.md#menu-entries-2026-11-04)).
   Game processes now get `SDL_APP_ID=asgard-PACKAGE`; on KDE Plasma (Wayland) a 2048 window reported that desktop file name. Entries
   pass `desktop-file-validate`, `Exec` quoting is round-tripped through a specification-style parser in a test, and entries are
   made only for the default state root. Launching an entry for real found two faults in the first version, now fixed: its `Exec` did not
@@ -1743,7 +1743,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   per-thread rings and the block lookup are replaced by `Runtime/SampleProfile.cpp`: a ring per thread that survives the thread, and
   a registry of where each translated block's entry, body, exit and cold code are. The report now gives the JIT samples split into
   those parts and the shared stubs, per thread and for the hottest guest blocks, and counts lost samples instead of hiding them
-  (details in [JIT.md](PROFILING.md#where-host-time-goes-bifrost_prof)). On `bench_dispatch` 56.5% of the samples fell in block
+  (details in [JIT.md](../Development/PROFILING.md#where-host-time-goes-bifrost_prof)). On `bench_dispatch` 56.5% of the samples fell in block
   exits and 43.5% in bodies (85 samples, one run): a first reading, not a measurement of a game.
 - **`BIFROST_REGALLOC_PROFILE` is capped** at `BIFROST_REGALLOC_PROFILE_MB` (default 256 MiB). An Android game had written 3.3 GB to
   it in 15 seconds, enough to fill a tmpfs `/tmp` before it reached steady state.
@@ -1785,7 +1785,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   and single-register `ld1r` no longer call out of translated code; loop bodies of 33 to 64 instructions stay one block instead of
   splitting every iteration; and Q-register loads and stores use the same light bounds check as scalar ones. Skinning went from
   2.72 to 0.71 ms per frame and particles from 0.40 to 0.26; the nine kernels average 4.2 times native, from 5.8 at the start of
-  the day ([details](archive/JIT-history.md#vector-fmla-by-element-ld1r-loop-bodies-and-q-accesses-2026-11-03)).
+  the day ([details](../archive/JIT-history.md#vector-fmla-by-element-ld1r-loop-bodies-and-q-accesses-2026-11-03)).
 - New `jit_ld1r` test; `jit_simd_fp_indexed` and `jit_guard_stubs` cover the new paths, including 16-byte accesses crossing into
   a missing page. Not checked against QEMU, and no game or CoreMark measurement yet.
 
@@ -1794,7 +1794,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 - **`fmul`, `fmulx`, `fmla` and `fmls` on a scalar and a vector element no longer run in the interpreter.** clang emits them for
   matrix-times-vector code, and Unity's engine library holds about 2,000 to 3,000 of them. A test kernel doing 4-bone skinning
   got 3 times faster (8.25 to 2.72 ms per frame); the vector forms that then dominated it are in the entry above
-  ([details](archive/JIT-history.md#scalar-fp-by-element-2026-11-03)).
+  ([details](../archive/JIT-history.md#scalar-fp-by-element-2026-11-03)).
 - `jit_fp_pw_elem` now sweeps every form and element over special values, register aliasing and both register caches. It was
   checked against C references and the interpreter, not QEMU.
 
@@ -1804,7 +1804,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   their target to a dead stack slot. A conditional branch that finds its flags only in memory tests HI/LS/GE/LT/GT/LE there, as it
   already did for one-flag conditions, instead of rebuilding them in 14 instructions. `cset` is `setcc` + `movzx`, from five
   instructions. Flag commits skip a needless RAX save, small negative constants take 7 bytes instead of 10, and fault exits drop
-  dead stores ([details](archive/JIT-history.md#exit-spills-cset-and-two-flag-branches-2026-11-03)).
+  dead stores ([details](../archive/JIT-history.md#exit-spills-cset-and-two-flag-branches-2026-11-03)).
 - On that workload code is 6.6% smaller and a run about 3% faster, on one desktop. CoreMark and games were not measured.
   `jit_csel` and `jit_imm_flags_zext` gain exact checks for the new forms.
 
@@ -1813,7 +1813,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 - **A 4,096-entry indirect-branch table missed constantly in Unity.** Every miss cost a trip through `run_block`, 11.9% of cycles in a
   Subway Surfers profile. Each thread's table now starts at 1,024 entries and quadruples up to 65,536 as targets replace each other. In
   its lobby dispatches fell 47% (64.6M to 34.1M per minute), `run_block` to 2.5% of cycles and cycles about 4.7% (one run against two
-  baselines, which repeated within 1.3%). Dispatch tables took up to about 56 MB more ([details](archive/JIT-history.md#growing-indirect-branch-tables-and-shared-block-exits-2026-11-03)).
+  baselines, which repeated within 1.3%). Dispatch tables took up to about 56 MB more ([details](../archive/JIT-history.md#growing-indirect-branch-tables-and-shared-block-exits-2026-11-03)).
 - **Generated code is about 5% smaller.** Frame exits are a shared stub and the indirect-branch probe uses short jumps: 64.5 to 61.0 bytes per
   guest instruction in that lobby, with no measurable change in its CPU time. Pinned benchmarks moved under 1%, except `bench_dispatch`,
   2.6% slower. A shared probe reached 57.8 bytes but made `bench_dispatch` 44% slower, so it was dropped.
@@ -1833,7 +1833,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   `lock not` on a per-CPU word, which orders loads and stores the same way for the write-back memory guests use, without
   touching flags: 4.05 ns in a guest store/barrier/load loop. `DMB ISHLD`/`ISHST` and other load- or store-only barriers emit
   nothing, as x86 never reorders those accesses (0.55 ns, from 17). The barrier stays in the IR, so translation still moves
-  nothing across it ([details](JIT.md#guest-memory-barriers)).
+  nothing across it ([details](../Development/JIT.md#guest-memory-barriers)).
 - `test_atomic_stress` adds an ISHST/ISHLD message-passing check; its store-buffer checks fail 16 to 29% of rounds when full
   barriers emit nothing. A Subway Surfers profile with the change has not been taken yet, so the in-game gain is unmeasured.
 
@@ -1843,7 +1843,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   AES master key. That provider is installed by Zygote, which does not run here, so the plugin failed to load with
   `AndroidKeyStore not found` and every database call failed. Each managed process now installs the provider and serves keystore2
   (`FrameworkKeystore`) with a software KeyMint for AES and HMAC keys. Its checks and errors follow the AOSP reference KeyMint
-  ([details and limits](Android/ANDROID_RUNTIME_REFERENCE.md#android-keystore-2026-11-02)). PolyTrack now creates its key and encrypted
+  ([details and limits](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#android-keystore-2026-11-02)). PolyTrack now creates its key and encrypted
   preferences, opens its database and reaches its menu, where a track starts; its second start reuses the key. Longer play and
   saved progress were not checked.
 - Keys are kept unencrypted per uid in `/data/misc/keystore`. They survive runtime replacement and are removed by `clear-data`. RSA,
@@ -1868,7 +1868,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 
 - **A third less generated code on a mixed test workload.** Each Tier-1 guarded memory access carried its own page checks and
   fault exit, which normally never run. One copy per JIT now serves them all
-  ([details and limits](archive/JIT-history.md#shared-cold-stubs-and-smaller-encodings-2026-11-02)). Battle Cats launches measured 103.5 bytes per
+  ([details and limits](../archive/JIT-history.md#shared-cold-stubs-and-smaller-encodings-2026-11-02)). Battle Cats launches measured 103.5 bytes per
   guest instruction before and 70.6 after, in runs of different lengths; frame rates were not measured. Accesses are slower
   while an ART compaction has software checks on (2.5 to 4.3 ns per four accesses in a loop).
 - **Smaller encodings and less hot work.** No bare REX prefixes or zero displacements, no RAX save around the flag commit
@@ -1890,7 +1890,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   `~/.local` unless you give a `PREFIX`. **`make deps`** is the host packages alone, with apt, dnf, zypper or pacman
   (`Scripts/Setup/install-deps.sh`). It installs only what is missing, so it needs `sudo` only then. That includes PyQt6 for the
   desktop launcher, which nothing installed before; the `bifrost-emu-asgard` package now recommends it too. `make bootstrap` is not
-  yet confirmed end to end, and `make deps` failed, undiagnosed, in Arch and openSUSE containers: see the [support matrix](SUPPORT.md).
+  yet confirmed end to end, and `make deps` failed, undiagnosed, in Arch and openSUSE containers: see the [support matrix](../Players/SUPPORT.md).
 - **`make provision-asgard`** goes from a fresh clone to a working `asgard` command: the runtime, signing tools, adapters,
   launcher, ART and framework, microG, then the install. It can be run again, respects `PREFIX` and `DESTDIR`, and checks that
   it can write to the prefix before downloading anything, so the default `/usr/local` without `sudo` fails at once and not after 1.5 GB.
@@ -1931,13 +1931,13 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 ### Documentation (2026-11-01)
 
 - **Smaller guides:** dated checkpoints and per-game investigations moved, unchanged, out of `JIT.md` (3,247 to about
-  1,550 lines) and `ANDROID_RUNTIME.md` (4,253 to about 3,120) into [the JIT history](archive/JIT-history.md) and
-  [the runtime history](archive/ANDROID_RUNTIME-history.md). Each guide lists what moved under "Recorded changes", and
-  links across the docs follow. 2.0.0-alpha.2 moved to [its own archive file](archive/CHANGELOG-2.0.0-alpha.2.md).
+  1,550 lines) and `ANDROID_RUNTIME.md` (4,253 to about 3,120) into [the JIT history](../archive/JIT-history.md) and
+  [the runtime history](../archive/ANDROID_RUNTIME-history.md). Each guide lists what moved under "Recorded changes", and
+  links across the docs follow. 2.0.0-alpha.2 moved to [its own archive file](../archive/CHANGELOG-2.0.0-alpha.2.md).
 - **Links:** those pointing at sections that left `TESTS.md` earlier now reach the test history.
-- **App pages:** a new [Umamusume page](Apps/umamusume.md), and current screenshots and readings for
-  [Azur Lane](Apps/azur-lane.md) and [SpongeBob](Apps/spongebob.md). The account ID on one SpongeBob screen is covered.
-  The [Doom 3 page](Apps/doom3.md) records the maintainer's report of mostly sustained 60 FPS in the demo, even in heavy
+- **App pages:** a new [Umamusume page](../Apps/umamusume.md), and current screenshots and readings for
+  [Azur Lane](../Apps/azur-lane.md) and [SpongeBob](../Apps/spongebob.md). The account ID on one SpongeBob screen is covered.
+  The [Doom 3 page](../Apps/doom3.md) records the maintainer's report of mostly sustained 60 FPS in the demo, even in heavy
   scenes. It is not an instrumented measurement and does not cover the full game.
 
 ### Asgard launcher cleanup (2026-11-01)
@@ -1964,7 +1964,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 
 - The `RAM` title field and the overlay's `Emulator` figure counted only the windowed process's `VmRSS`. They now show
   the whole session's memory by PSS: the app, its Binder realm and their descendants
-  ([details](window-stats.md)). Azur Lane read 2.70 GiB while the realm held 3.21 GiB, by a separate `smaps_rollup` snapshot. The
+  ([details](../Development/window-stats.md)). Azur Lane read 2.70 GiB while the realm held 3.21 GiB, by a separate `smaps_rollup` snapshot. The
   new sampler matched such a snapshot on that live realm (2.816 GiB against 2.82). In an Azur Lane window it shows
   `RAM 3349/33567 MB` and `3.3 GB` at 60 FPS; its effect on frame pacing has not been measured.
 
@@ -2073,7 +2073,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   15.6.1, Umamusume Global 1.35.2, Subway Surfers 3.70.3 (ads work) and Geometry Dash Lite 2.2.148 (ads somewhat
   stable) as playable on the maintainer's report, with no captures. Umamusume JP 2.32.0 is blocked: it stops at a
   device integrity check when it connects. YouTube 21.42.247 gets a README row, and its entry no longer lists the
-  MediaSession blocker fixed on October 28. See [Azur Lane](Apps/azur-lane.md).
+  MediaSession blocker fixed on October 28. See [Azur Lane](../Apps/azur-lane.md).
 
 ### A system-wide Asgard install is readable by its users (2026-10-28)
 
@@ -2081,14 +2081,14 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   after `sudo make install-asgard`. Upgrading a framework or ART manifest's inventory rewrote it through a 0600 temporary
   file, and the installer copied that mode, so root's copy was unreadable for anyone else. The rewritten manifests and
   downloaded microG archives are now 0644, and `install-asgard.py` gives every installed file `a+rX` without group or
-  other write; re-running it repairs an existing install. See [the APK guide](Android/ANDROID_APK.md).
+  other write; re-running it repairs an existing install. See [the APK guide](../Players/ANDROID_APK.md).
 
 ### Bitmaps get the display's density (2026-10-28)
 
 - YouTube's like, dislike and comment icons drew at half size: bitmaps created without a density got 160 (the unset
   `ro.sf.lcd_density` default) on a 320 dpi window, and the app's image drawable scales by density. The launcher now
   sets `Bitmap`'s default density to the window's, as `ActivityThread` does. See
-  [the runtime guide](Android/ANDROID_RUNTIME.md).
+  [the runtime guide](../Development/Android/ANDROID_RUNTIME.md).
 
 ### Hardware bitmaps keep their pixels: images load (2026-10-28)
 
@@ -2096,14 +2096,14 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   `Bitmap.Config.HARDWARE` bitmaps; HWUI uploads their pixels into the bitmap's gralloc buffer through an EGL image, and
   this runtime's image was a read-only snapshot, so the pixels went to a host texture only and the bitmap read back as
   zeros. The upload is now also copied into the buffer. `ManagedHardware` copies a bitmap to `HARDWARE` and back and checks
-  the pixel. See [the runtime guide](Android/ANDROID_RUNTIME.md).
+  the pixel. See [the runtime guide](../Development/Android/ANDROID_RUNTIME.md).
 
 ### Dialogs and popup menus draw on the GPU (2026-10-28)
 
 - YouTube exited when a popup menu drew an image: `IllegalArgumentException: Software rendering doesn't support hardware
   bitmaps`. Only base application windows used their ThreadedRenderer; dialogs and popup menus were drawn on a software
   canvas, which refuses the hardware bitmaps an image loader (Glide) hands out. Every window whose ViewRootImpl has a
-  renderer now draws on the GPU, as on Android. See [the runtime guide](Android/ANDROID_RUNTIME.md).
+  renderer now draws on the GPU, as on Android. See [the runtime guide](../Development/Android/ANDROID_RUNTIME.md).
 - That left their `FLAG_DIM_BEHIND` dim in the software dim layer, above every surface, so popups looked dimmed. A GPU
   window now keeps its dim in a display-sized layer just below its own. The fixture asserts the dim's alpha, not the
   stacking itself.
@@ -2114,28 +2114,28 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   on the main Looper (1.3 fps, main thread 104% busy), so the UI starved and a search's video page stayed gray. The
   conversion is host code now (about 16 ms a frame at the same sizes, visible region only) and frames are handled on
   their own thread. `APP_SURFACE_FRAMES` reports the per-frame cost while video plays. See
-  [the runtime guide](Android/ANDROID_RUNTIME.md).
+  [the runtime guide](../Development/Android/ANDROID_RUNTIME.md).
 
 ### SurfaceView layers are clipped; large surfaces no longer end the app (2026-10-28)
 
 - Scrolling YouTube's Shorts drew whole videos over the UI and killed the process (`Surface geometry: -22`, a layer
   taller than 4096 px). A video layer is now clipped to the part of its view that shows and only that part is
   converted and presented; the geometry call takes sizes up to 16384. GL SurfaceViews are still positioned whole. See
-  [the runtime guide](Android/ANDROID_RUNTIME.md).
+  [the runtime guide](../Development/Android/ANDROID_RUNTIME.md).
 
 ### Battery follows the host; usage and network stats services (2026-10-28)
 
 - Battery: the guest now sees the host's `/sys/class/power_supply` (read-only), and `FrameworkBattery` reports the
   machine's real battery, status, charger and plug type, re-read every 30 s with Android's transition broadcasts
   (`ACTION_BATTERY_CHANGED`, power connected/disconnected, low/okay). A host without a battery (a desktop) is a full
-  battery on AC mains instead of "absent, unknown status". See [Battery](Android/ANDROID_RUNTIME.md).
+  battery on AC mains instead of "absent, unknown status". See [Battery](../Development/Android/ANDROID_RUNTIME.md).
 - YouTube resumed after a permission result and crashed with a `NullPointerException` in a constructor: the app asks
   for `NetworkStatsManager` (`netstats`) and `UsageStatsManager` (`usagestats`), which were not published, so
   `getSystemService` returned null. Both exist now, modelled on the Android 15 services for one app: standby bucket
   ACTIVE, empty history and traffic, the services' permission gates and argument checks, and
   `TrafficStats.UNSUPPORTED` for kernel counters. `batterystats.takeUidSnapshot` no longer throws.
 - Also published, as YouTube looked them up at start: `media_metrics`, `locale`, `legacy_permission` and `auth`
-  (see the service table in [the runtime guide](Android/ANDROID_RUNTIME.md)).
+  (see the service table in [the runtime guide](../Development/Android/ANDROID_RUNTIME.md)).
 
 ### Window shape: Roblox no longer opens near-square (2026-10-28)
 
@@ -2144,7 +2144,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   now asked again for the requested shape at the largest size that fits, apps with no orientation open landscape, and a
   fixed-size app's rotation takes its panel's other shape (landscape 1230x692, portrait 389x692 desktop units on a 1440p
   panel) instead of swapping clamped pixels. Roblox's lobby surface matches its 2460x1384 window. A maximized 21:9 window
-  letterboxes the 16:9 panel. See [Window shape](Android/ANDROID_RUNTIME.md). A landscape game was not run.
+  letterboxes the 16:9 panel. See [Window shape](../Development/Android/ANDROID_RUNTIME.md). A landscape game was not run.
 
 ### Foreground services and notification posting (2026-10-28)
 
@@ -2156,7 +2156,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   `getRunningServices`, for services in the app and in child processes. Their notification, and an app's own, go to an
   in-memory store (`enqueueNotificationWithTag`, `cancelNotificationWithTag`, `getAppActiveNotifications`) that drops posts
   as `NotificationManagerService` does. Nothing is shown on the host yet. See
-  [Foreground services](Android/ANDROID_RUNTIME.md).
+  [Foreground services](../Development/Android/ANDROID_RUNTIME.md).
 
 ### MediaSession: an app can create and publish its own sessions (2026-10-28)
 
@@ -2167,7 +2167,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   `ISessionController` per session, the state the app publishes, controller callbacks delivered in order on one thread
   as the platform's handler does, a playing position that moves on with the clock, and a controller's transport
   commands, `sendCommand` and media buttons forwarded to the app's `ISessionCallback`. See
-  [the service table](Android/ANDROID_RUNTIME.md).
+  [the service table](../Development/Android/ANDROID_RUNTIME.md).
 - The next call YouTube made after the session was created, `audio.registerModeDispatcher` (`AudioManager.addOnModeChangedListener`),
   was also unsupported and was also uncaught. It is accepted like the loudness dispatcher (one shared register/unregister
   helper now): a listener is kept until removed or its process dies, and never called, because the audio mode is always
@@ -2254,7 +2254,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   launcher asks the Activity's view tree (`View.onResolvePointerIcon`) and sends the nearest of twelve shapes to the
   window (`FrameworkCursors`, syscall op 24, optional plugin callback `set_cursor`). The SDL3 backend uses SDL system
   cursors. Only hover updates it, an app's own bitmap cursor shows the arrow, and the first failure turns the feature
-  off with `APP_CURSOR_UNAVAILABLE`; see [pointer icons](Android/ANDROID_RUNTIME_REFERENCE.md#pointer-icons-2026-10-28).
+  off with `APP_CURSOR_UNAVAILABLE`; see [pointer icons](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#pointer-icons-2026-10-28).
 - Checked: the SDL3 backend against a fake SDL3 (create, reuse, hide, show, free before quit), the plugin host and its
   fixture (valid, out-of-range, refused, absent callback), and the Java mapping and send-on-change through a real
   `View` in `ManagedServiceBatch`. Not checked: a game that sets a pointer icon, or a live window.
@@ -2306,7 +2306,7 @@ milestone is not complete. Older version labels below are historical records.
   160,000 iterations with `crcfinal` 0xa14c, the value QEMU 11.1.1 prints for that count.
 - Measured medians (three interleaved runs, all CRCs valid): 13,156 iterations/s for the shipped build, 12,981
   for the same source built headless, 12,332 for the alpha.2 release commit built headless, 7,710 for QEMU 11.1.1.
-  Method and limits: [JIT.md](archive/JIT-history.md#coremark-checkpoint-2026-10-27). The `bench_*` table in the README was
+  Method and limits: [JIT.md](../archive/JIT-history.md#coremark-checkpoint-2026-10-27). The `bench_*` table in the README was
   rerun the same day.
 - `run_tests.sh --strict`: 375/375 with the JIT, 360/360 with `--no-jit` (15 JIT-only tests are not selected
   there). `make verify`: 100 differential fixtures and 10 threaded oracle runs. `make generated-check` passed.
@@ -2609,7 +2609,7 @@ milestone is not complete. Older version labels below are historical records.
   earlier session, the JIT was replaced twice and both old copies were released; not a controlled comparison,
   and hitching was not recorded. `[JIT] generations:` (with `--verbose` or `BIFROST_STATS_PERIOD`) shows whether
   generations are released and how many threads delay it. Details in
-  [JIT.md](archive/JIT-history.md#code-cache-generations-and-syscall-exits-2026-10-25). New `jit_generations` test.
+  [JIT.md](../archive/JIT-history.md#code-cache-generations-and-syscall-exits-2026-10-25). New `jit_generations` test.
 
 ### Wheel, trackpad pinch and middle-drag zoom and pan touch apps (2026-10-25)
 
@@ -2965,7 +2965,7 @@ host x86-64 library at the same path (CachyOS's `/lib64` is `/usr/lib`) is never
 libraries such as `libGL.so.1` still get their in-memory stub. Resolution stays inside the rootfs (absolute and `..`
 symlinks included); writes, other paths and sandboxed runs are unchanged. The guest interpreter and the thunk-stub
 check read through the same opens. The built-in linker remains the default; the guest linker adds about 8 to 15 ms of
-startup per run. The rest of this entry is what was checked: see [TESTS.md](archive/TESTS-history.md#guest-linker-with-a-discovered-rootfs-2026-10-24).
+startup per run. The rest of this entry is what was checked: see [TESTS.md](../archive/TESTS-history.md#guest-linker-with-a-discovered-rootfs-2026-10-24).
 
 ### Installable Asgard (2026-10-24)
 
@@ -2976,7 +2976,7 @@ startup per run. The rest of this entry is what was checked: see [TESTS.md](arch
 size, time, mode or link target changed (`--verify` compares contents), replaces each atomically, removes files the
 checkout dropped, and reports an interrupted run. An installed Asgard keeps app state in
 `~/.local/share/bifrost/android`; `BIFROST_ANDROID_STATE` selects another directory for every layout. Checkout
-behavior is unchanged. See [ANDROID_APK.md](Android/ANDROID_APK.md#installing-asgard).
+behavior is unchanged. See [ANDROID_APK.md](../Players/ANDROID_APK.md#installing-asgard).
 
 ### Running an installed package file skips the installer (2026-10-24)
 
@@ -2992,7 +2992,7 @@ Giving `bifrost-emu` a `.apk`, `.apkm`, `.apks` or `.xapk` file now installs and
 `asgard.py run`, instead of rejecting it as a non-ELF. Exit status and signals pass through (the process is replaced),
 `-d` and `--android-window-plugin` are forwarded, and `BIFROST_ROOT` is dropped. Asgard is found next to the
 executable or at `$BIFROST_ASGARD`; a binary installed on its own has no Android tooling and says so. Details in
-[ANDROID_APK.md](Android/ANDROID_APK.md).
+[ANDROID_APK.md](../Players/ANDROID_APK.md).
 
 ### Installable rootfs (2026-10-24)
 
@@ -3001,7 +3001,7 @@ discovery finds it: `--user` (default, `~/.local/share/bifrost/rootfs`), `--syst
 `--full` adds the real-world libraries and `--uninstall` removes it. It builds beside the destination and renames
 into place, so a failed run keeps the old install. `make install-rootfs` / `uninstall-rootfs` do the same under
 `$(DESTDIR)$(PREFIX)/share/bifrost/rootfs` without downloading, and `make install` points to them. Layout and search
-order are in [ROOTFS.md](ROOTFS.md).
+order are in [ROOTFS.md](../Development/ROOTFS.md).
 
 ### Dynamic programs start without `--rootfs` (2026-10-24)
 
@@ -3189,7 +3189,7 @@ procfs `d_type` constants are not changed.
   roots gain the links and updated inventories; managed roots refresh on their next start.
   Tracing global Umamusume confirmed that restoring these paths resolves `__errno` and
   removes its initial null-call crash. Later startup and gameplay remain unverified.
-  See [runtime evidence](Android/ANDROID_RUNTIME_REFERENCE.md#bionic-compatibility-paths-2026-10-21).
+  See [runtime evidence](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#bionic-compatibility-paths-2026-10-21).
 
 ### Signal queries and fork-child shutdown (2026-10-22)
 
@@ -3200,7 +3200,7 @@ procfs `d_type` constants are not changed.
   existing process/signal/futex/exit checks pass 10/10 in each engine.
   Global Umamusume now gets past the child-exit hang, requests HOME and exits
   127; the reason for that app-requested termination remains unconfirmed.
-  See [the trace](archive/ANDROID_RUNTIME-history.md#global-umamusume-after-the-null-call-fix-2026-10-22).
+  See [the trace](../archive/ANDROID_RUNTIME-history.md#global-umamusume-after-the-null-call-fix-2026-10-22).
 
 ### Play Games profile creation is a user choice (2026-10-21)
 
@@ -3208,7 +3208,7 @@ procfs `d_type` constants are not changed.
   profile; microG would create one but its setting is off. `asgard.py google games-profile
   on|off|status` stores the user's choice (default off, with a notice) and every app root gets it
   before its session starts. Nothing changes unless the user turns it on. See
-  [Play Games sign-in answers 404](Android/ANDROID_RUNTIME_REFERENCE.md#play-games-sign-in-answers-404-2026-10-21).
+  [Play Games sign-in answers 404](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#play-games-sign-in-answers-404-2026-10-21).
 
 ### AudioTrack playback and shared-memory futexes (2026-10-21)
 
@@ -3216,7 +3216,7 @@ procfs `d_type` constants are not changed.
   streaming tracks, with the shared control block and ring in a memfd and a native server
   (`audio_track.c`) that feeds the host engine through one AAudio callback stream per track.
   Umamusume's FMOD logged about 60 `AudioTrack` failures and now none. See
-  [AudioTrack playback](Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21).
+  [AudioTrack playback](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21).
   Not yet: static (shared-buffer) tracks, kernel timestamps, rate changes after creation.
 - Fix: a futex on a MAP_SHARED file mapping (memfd, ashmem, file) is now a host futex, so a wake
   through another mapping of the page, in the same process or another, reaches the waiter. The

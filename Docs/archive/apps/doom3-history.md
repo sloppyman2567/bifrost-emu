@@ -247,7 +247,7 @@ an established cause. Measure translation deltas, cache hits/misses,
 invalidation reasons, shader creation, asset I/O and per-frame timing during
 cold entry, warm idle and repeat visits. Check that cached code is reused
 before choosing eviction, persistence or prewarming changes. The v2.0
-[roadmap](../../roadmap.md) targets more consistent Doom 3 performance, including
+[roadmap](../../Project/roadmap.md) targets more consistent Doom 3 performance, including
 60+ FPS in selected representative scenes where the host permits it.
 
 ### Remaining issues
@@ -422,7 +422,7 @@ The JIT now retains 2,048 per-thread targets in two-way sets, uses shared-lock
 hits for existing multithreaded call targets, and avoids revoking dispatch
 entries for data-only mapping changes. Worker profiler registration also
 covers all participating host threads and the reserved cache-growth range.
-See [JIT.md](../../JIT.md) for contracts and remaining attribution limitations.
+See [JIT.md](../../Development/JIT.md) for contracts and remaining attribution limitations.
 
 On an AMD Ryzen 7 5800X3D host (8 cores/16 threads), a targeted
 conflicting-address indirect-call workload completed with identical
@@ -452,8 +452,8 @@ On the Ryzen 7 5800X3D, three alternating baseline/optimized trials of
 42 million nested calls; it isolates short-call overhead and is not a
 Doom FPS measurement. The optimized build was subsequently launched with the
 latest underground autosave, audio, title statistics and CPU profiling at
-3440×1440, without a runtime limit. See [JIT.md](../../JIT.md) and
-[TESTS.md](../../TESTS.md) for contracts, oracle checks and verifier limitations.
+3440×1440, without a runtime limit. See [JIT.md](../../Development/JIT.md) and
+[TESTS.md](../../Development/TESTS.md) for contracts, oracle checks and verifier limitations.
 
 ### Gameplay profile after helper optimization
 

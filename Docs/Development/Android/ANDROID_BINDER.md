@@ -171,7 +171,7 @@ limits prints a `[binder] limits:` line; `BIFROST_BINDER_TRACE=1` prints one for
 
 The opt-in service-manager subset below supports named native endpoints. Full
 Android servicemanager/framework compatibility remains incomplete. The separate
-[SpongeBob Activity creation probe](../archive/ANDROID_RUNTIME-history.md#installed-app-creation-checkpoint-2026-10-07)
+[SpongeBob Activity creation probe](../../archive/ANDROID_RUNTIME-history.md#installed-app-creation-checkpoint-2026-10-07)
 passes through `onCreate`; it does not exercise playable window attachment.
 
 ## Native service-manager subset
@@ -233,7 +233,7 @@ are registered. Notifications, lazy services, declarations, permission policy
 and complete platform servicemanager behavior are outside this subset.
 
 The package launcher enables this mode automatically; see
-[signed native APK launch](ANDROID_APK.md).
+[signed native APK launch](../../Players/ANDROID_APK.md).
 
 ## Syscall options
 

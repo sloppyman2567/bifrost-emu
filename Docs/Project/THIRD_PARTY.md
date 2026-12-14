@@ -1,11 +1,11 @@
 # Tests, third-party code and distribution
 
 Bifrost's original emulator code and original regression tests use the root
-[Unlicense](../LICENSE). Tests can be published with the project: being freely
+[Unlicense](../../LICENSE). Tests can be published with the project: being freely
 reusable does not prevent a project from including its own test suite.
 The Unlicense describes reuse of the authors' own work; it does not replace
 licenses attached to other people's code, binaries or assets. The
-[license directory](../LICENSES/README.md) contains a copy of the project
+[license directory](../../LICENSES/README.md) contains a copy of the project
 Unlicense, the canonical Apache 2.0 text and Android source attribution.
 
 ## Reused Android source and runtime licenses
@@ -14,8 +14,8 @@ Asgard's original integration code uses the project Unlicense. Its generated
 `Guest/Android/Managed/Framework/FrameworkSettingsDefaults.java` derives defaults,
 initialization expressions, public setting names and validation rules from six
 Android 15 AOSP sources. Their Apache 2.0 terms and copyright attribution are
-recorded in [Apache-2.0.txt](../LICENSES/Apache-2.0.txt) and
-[NOTICE-Android.txt](../LICENSES/NOTICE-Android.txt); the generated header records
+recorded in [Apache-2.0.txt](../../LICENSES/Apache-2.0.txt) and
+[NOTICE-Android.txt](../../LICENSES/NOTICE-Android.txt); the generated header records
 the source tag, input paths and SHA-256 values.
 
 Downloaded Bionic, ART, framework, codec and packaging bundles preserve their
@@ -27,7 +27,7 @@ redistributing any bundle.
 ## Roboto outlines in the stats overlay
 
 `Include/Generated/OverlayFont.hpp` holds the outlines of 98 glyphs of Roboto Medium 2.138, Copyright 2011 Google Inc., under
-the Apache License 2.0 ([Apache-2.0.txt](../LICENSES/Apache-2.0.txt)). `Tools/CodeGen/overlayfont.py` writes it from
+the Apache License 2.0 ([Apache-2.0.txt](../../LICENSES/Apache-2.0.txt)). `Tools/CodeGen/overlayfont.py` writes it from
 `Roboto-Medium.ttf` in the `roboto-unhinted.zip` asset of the
 [googlefonts/roboto v2.138 release](https://github.com/googlefonts/roboto/releases/tag/v2.138) (the script records the file's
 SHA-256). The font file itself is not in the repository. The stats panel draws the glyphs with its own rasterizer.
@@ -62,7 +62,7 @@ fetched to exercise behavior beyond the synthetic tests:
   The existing fetch script also targets 0.8.10; this identity check is not
   a reproducible-build verification.
 - **zstd:** `Tests/Apps/zstd-aarch64` has a BSD license in
-  `Tests/Apps/zstd.LICENSE`; [its fixture notes](../Tests/Apps/ZSTD-README.md)
+  `Tests/Apps/zstd.LICENSE`; [its fixture notes](../../Tests/Apps/ZSTD-README.md)
   record the source revision, build options and checksum.
 - **Minecraft Weekend:** the vendored game has an MIT license in
   `Tests/Apps/minecraft_weekend/LICENSE`. Its dependency headers retain their
@@ -99,7 +99,7 @@ fetched to exercise behavior beyond the synthetic tests:
   The separate ART experiment extracts a verified API-35 ARM64 revision-2 SDK
   image using `Tools/Android/android_art.py`, retains its `NOTICE.txt` and APEX notices,
   and records all runtime file hashes. It reuses the same pinned image as the
-  Media NDK provisioner; see [runtime provenance](Android/ANDROID_RUNTIME_REFERENCE.md#experimental-same-image-art-bootstrap).
+  Media NDK provisioner; see [runtime provenance](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#experimental-same-image-art-bootstrap).
   These downloads retain their upstream terms and are not redistributed by
   the source commit. Generated regression APKs use a temporary test key and
   original fixture code; commercial APKs and installed app state stay local.

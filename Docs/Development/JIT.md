@@ -2,10 +2,10 @@
 
 How the JIT turns AArch64 code into x86_64 code, and what to do when you change it. Read this before working on the JIT, the decoder or the IR.
 
-- [JIT history](archive/JIT-history.md): why things are the way they are, with measurements and things that didn't work. Read the entry for what you're changing.
-- [Source/FrostJIT/AGENTS.md](../Source/FrostJIT/AGENTS.md): the rules that must not be broken, and the tests for them.
-- [The old, long guide](archive/JIT-guide-2.0.0-beta.3.md): notes on single instructions and old bugs.
-- [Profiling](PROFILING.md), [speed](PERFORMANCE.md) and the [roadmap](roadmap.md).
+- [JIT history](../archive/JIT-history.md): why things are the way they are, with measurements and things that didn't work. Read the entry for what you're changing.
+- [Source/FrostJIT/AGENTS.md](../../Source/FrostJIT/AGENTS.md): the rules that must not be broken, and the tests for them.
+- [The old, long guide](../archive/JIT-guide-2.0.0-beta.3.md): notes on single instructions and old bugs.
+- [Profiling](PROFILING.md), [speed](PERFORMANCE.md) and the [roadmap](../Project/roadmap.md).
 
 ## Overview
 
@@ -356,7 +356,7 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   Otherwise each accumulator lane either adds only exact finite products or has already settled at an infinity of fixed
   sign. Opposite infinities, invalid products and input NaNs would have triggered replay. This requires invariant
   multiplicands, no memory or side exits, and the same pins throughout. Register passing, disk recording and verification
-  exclude the path. Test: `jit_simd_fp_nan`. See [the measurements](archive/JIT-history.md#use-one-guarded-trip-for-fma-countdowns-2026-12-14).
+  exclude the path. Test: `jit_simd_fp_nan`. See [the measurements](../archive/JIT-history.md#use-one-guarded-trip-for-fma-countdowns-2026-12-14).
 - `fcmp` followed by `b.cond` is one compare and one or two jumps.
 - The stack-slot scan also checks whether a block might use a vector or scalar FP register. Integer-only blocks skip both
   register-cache planners after the usual reset. Register loads and stores check the bank; unfamiliar operations keep both
@@ -417,7 +417,7 @@ compiler per CPU, at most 16, and a thread gets the one it had last if it's free
 - If two threads need the same block, the second one waits.
 - There's only one compiler with `BIFROST_JIT_COMPILERS=1`, per-thread JITs, `BIFROST_JIT_VERIFY`, the disk cache, or a small code cache.
 
-Test: `jit_mt_compile` ([numbers](archive/JIT-history.md#several-threads-translate-at-once-2026-11-25)).
+Test: `jit_mt_compile` ([numbers](../archive/JIT-history.md#several-threads-translate-at-once-2026-11-25)).
 
 ## The code cache
 
@@ -493,7 +493,7 @@ Carry already follows direct branches and one direct call with a proven return. 
 path through several blocks, translated as one, so guest registers can stay in host registers along it with no entry or exit work between the blocks.
 
 Paths come before loops because games spread their time over many blocks, loops of several blocks are a small part of it, and many blocks end in a
-return or another indirect branch ([numbers](archive/JIT-history.md#region-planning-what-solar-smashs-block-edges-cost-2026-12-08)).
+return or another indirect branch ([numbers](../archive/JIT-history.md#region-planning-what-solar-smashs-block-edges-cost-2026-12-08)).
 
 - **Start:** a block that gets hot, using the count it already has, and that isn't inside a region. No new counters.
 - **Record:** the interpreter runs on from there once and notes the path: which way each branch went and where calls and indirect branches went.
@@ -516,7 +516,7 @@ Rules for all of them:
 - With several threads, switch to a region by changing one address. Regions aren't saved to disk at first.
 - Tests force a region to be built, compare with the interpreter and never depend on timing. `BIFROST_JIT_VERIFY` turns side exits off, so it can't check them.
 
-[What carrying registers could gain at most](archive/JIT-history.md#carry-ceiling-guest-register-moves-in-coremark-2026-11-24), and the [roadmap](roadmap.md).
+[What carrying registers could gain at most](../archive/JIT-history.md#carry-ceiling-guest-register-moves-in-coremark-2026-11-24), and the [roadmap](../Project/roadmap.md).
 
 ## Checking a change
 

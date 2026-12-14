@@ -1,7 +1,7 @@
 # Build, configure and contribute
 
 For people who want to build Bifrost themselves, change its settings, report a bug or send a change. To just install and run
-programs, [Install and update](INSTALL.md) is enough. To use Bifrost from your own program, see [Embedding](EMBEDDING.md).
+programs, [Install and update](../Players/INSTALL.md) is enough. To use Bifrost from your own program, see [Embedding](EMBEDDING.md).
 
 ## Building
 
@@ -15,7 +15,7 @@ programs, [Install and update](INSTALL.md) is enough. To use Bifrost from your o
 | AArch64 cross toolchain (`./Tools/Fetch/fetch-musl-toolchain.sh`) | Building guest test programs |
 
 `make deps` installs all of these except the cross toolchain, using apt, dnf, zypper or pacman
-([what has been checked](SUPPORT.md)).
+([what has been checked](../Players/SUPPORT.md)).
 
 | Command | Builds |
 |---|---|
@@ -73,7 +73,7 @@ make ci               # local correctness gate (generated files, APIs, both engi
 ```
 
 Missing fixtures fail strict mode, and environment skips (exit 77) stay visible. Results, history and fixture licensing are in the
-[test guide](TESTS.md) and the [third-party notes](THIRD_PARTY.md).
+[test guide](TESTS.md) and the [third-party notes](../Project/THIRD_PARTY.md).
 
 ## Configuration
 
@@ -100,7 +100,7 @@ Useful switches:
 - `--jit-disk-cache` reuses eligible Lean translations across launches. Recording adds work on a cold
   launch. [Compare cold and warm runs](PROFILING.md#compare-cold-and-warm-jit-runs) before assuming a speedup.
 
-[`bifrost.toml.sample`](../bifrost.toml.sample) lists every option, and `Source/System/Core/DebugFlags.hpp` lists the
+[`bifrost.toml.sample`](../../bifrost.toml.sample) lists every option, and `Source/System/Core/DebugFlags.hpp` lists the
 diagnostic switches.
 
 ## Contributing

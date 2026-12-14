@@ -17,4 +17,4 @@ License: Unlicense
 Files: ThirdParty/*
 Copyright: their respective authors
 License: other
- Third-party sources keep their own licenses; see LICENSES/ and Docs/THIRD_PARTY.md in the source package.
+ Third-party sources keep their own licenses; see LICENSES/ and Docs/Project/THIRD_PARTY.md in the source package.

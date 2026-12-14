@@ -14,7 +14,7 @@ or a change to resource limits of library-embedding callers.
 Current tooling scope: October 14, 2026. Bifrost installs signed APK sets and executes a
 `android.app.NativeActivity` through the real guest Bionic linker, and managed
 SurfaceView Activities through the ART/framework
-[managed launcher](ANDROID_RUNTIME_REFERENCE.md#managed-apk-launcher-2026-10-08).
+[managed launcher](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#managed-apk-launcher-2026-10-08).
 The regression APK uses split assets, pthread/TLS, persistent storage, EGL
 pixel readback and an actual Binder service call. Managed Activities still
 require guest ART and Android framework startup.
@@ -46,7 +46,7 @@ package that provides it. Without an SDL3 package, `make bootstrap` builds SDL 3
 (`Tools/Fetch/fetch-sdl3.py`, pinned SHA-256, CMake) and refuses a build that has neither X11 nor Wayland; the emulator
 loads it from `PREFIX/lib/bifrost` or the checkout's `Tools/sdl3/lib` when the system has no `libSDL3.so.0`. Python
 comes from the distribution and `make deps` does not check its version: Debian 12's 3.11, for one, is too old. Not every
-distribution has been shown to work; see the [support matrix](../SUPPORT.md).
+distribution has been shown to work; see the [support matrix](SUPPORT.md).
 
 From a fresh clone, one target does all of the provisioning and the install, with about 1.3 GB of pinned downloads:
 
@@ -72,7 +72,7 @@ safe: each step keeps what it already verified, and the install copies only what
 
 Two installs, for example `/usr/local` and `~/.local`, are separate copies: whichever `bin` comes first on `PATH` runs, and
 `bifrost-emu` uses the Asgard beside it. App data is shared. To update an install, use its own prefix; the steps are in
-[Install and update](../INSTALL.md).
+[Install and update](INSTALL.md).
 
 Asgard remembers which `bifrost-emu` build it was installed for and prints one warning if it is started with another one.
 Update both to clear it. The warning never blocks anything, and `BIFROST_NO_PAIRING_WARNING=1` silences it.
@@ -322,7 +322,7 @@ so it keeps following the emulator's default.
 A game window follows desktop habits without a setting: **F11** toggles fullscreen (the key never reaches the app), and the
 window's size, and whether it was maximised, are remembered per app in `launcher-window.txt` beside the settings and used at the
 next start. Position and fullscreen are not remembered; delete the file to forget the rest.
-([details](ANDROID_RUNTIME_REFERENCE.md#fullscreen-and-remembered-size-2026-11-07))
+([details](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#fullscreen-and-remembered-size-2026-11-07))
 
 Copied text is shared with the desktop while the app's window has focus: copy on the desktop and paste in the app, or the
 other way round. Only plain text is carried. A focused app can read what you copied last, passwords included. To keep an
@@ -332,7 +332,7 @@ app's clipboard to itself, turn off "Share copied text with the desktop" in its 
 python3 Scripts/Android/asgard.py config org.example.package clipboard off
 ```
 
-([details](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04))
+([details](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04))
 
 An app's settings in the launcher are its compatibility profile. General
 contains window stats, Back key, network mode, clipboard sharing, notifications, the current bundled Android API,
@@ -362,14 +362,14 @@ mean the game process has already launched.
 | Setting | Values | Effect |
 |---|---|---|
 | `window_stats` | `on`, `off` | `--window-stats` / `--no-window-stats` (off by default: the window shows only the app's title) |
-| `window_stats_mode` | `minimal`, `normal`, `overlay` (or `1`, `2`, `3`) | `--window-stats-mode=` while `window_stats` is on: title only, title and in-window overlay (default), or overlay only; see [window stats](../window-stats.md) |
+| `window_stats_mode` | `minimal`, `normal`, `overlay` (or `1`, `2`, `3`) | `--window-stats-mode=` while `window_stats` is on: title only, title and in-window overlay (default), or overlay only; see [window stats](../Development/window-stats.md) |
 | `back_key` | `escape`, `backspace`, `delete`, `f1`, `f2`, `f12`, `none` | host key delivered as Back (`BIFROST_ANDROID_BACK_KEY`) |
 | `enter_key` | `enter`, `dpad_center`, `button_a` | what Enter sends outside a text field, for games with their own cursor (`BIFROST_ANDROID_ENTER_KEY`); `button_a` reports a gamepad source |
 | `jit_disk_cache` | `default`, `on`, `off`, `verify` | experimental reuse of JIT translations across launches (`BIFROST_JIT_DISK_CACHE`); `default` follows `[jit] disk_cache` |
 | `jit_disk_cache_mb` | `default`, `128`, `256`, `512`, `1024`, `2048`, `4096` | on-disk budget of that cache for this app (`BIFROST_JIT_DISK_CACHE_MB`); `default` follows `[jit] disk_cache_mb`, normally 512 |
-| `jit_carry` | `default`, `on`, `off` | JIT mode that keeps guest registers in host registers across branches and between blocks (`BIFROST_CARRY`; [JIT.md](../JIT.md)); `default` is on. Faster code (about 10% fewer cycles on CoreMark), but longer translation at start and more generated code; code stored by the JIT disk cache does not use it. No app has been timed |
-| `controller` | `auto`, `gamepad`, `cursor` | what a gamepad does for an app that only takes touch (`BIFROST_ANDROID_CONTROLLER`): `auto` (the default) leaves the pad a pad and lets Start and Select pressed together turn a touch cursor on and off (left stick moves, A touches, X is a second finger; the triggers slow and speed it); `gamepad` never has a cursor and leaves Start and Select to the game; `cursor` has it on from the start. See [Touch cursor](ANDROID_RUNTIME_REFERENCE.md#touch-cursor-2026-11-07) |
-| `window_mode` | `resizable`, `keep` | `resizable` (the default) lets the host window resize the app's display; `keep` gives the app a fixed panel of the shape it opened at, scaled to the window and pillarboxed, as Android does for `resizeableActivity=false` (`BIFROST_ANDROID_WINDOW_MODE=keep`): for a game that draws wrongly in a window of another shape. See [Window shape](ANDROID_RUNTIME_REFERENCE.md#window-shape-2026-10-28) |
+| `jit_carry` | `default`, `on`, `off` | JIT mode that keeps guest registers in host registers across branches and between blocks (`BIFROST_CARRY`; [JIT.md](../Development/JIT.md)); `default` is on. Faster code (about 10% fewer cycles on CoreMark), but longer translation at start and more generated code; code stored by the JIT disk cache does not use it. No app has been timed |
+| `controller` | `auto`, `gamepad`, `cursor` | what a gamepad does for an app that only takes touch (`BIFROST_ANDROID_CONTROLLER`): `auto` (the default) leaves the pad a pad and lets Start and Select pressed together turn a touch cursor on and off (left stick moves, A touches, X is a second finger; the triggers slow and speed it); `gamepad` never has a cursor and leaves Start and Select to the game; `cursor` has it on from the start. See [Touch cursor](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#touch-cursor-2026-11-07) |
+| `window_mode` | `resizable`, `keep` | `resizable` (the default) lets the host window resize the app's display; `keep` gives the app a fixed panel of the shape it opened at, scaled to the window and pillarboxed, as Android does for `resizeableActivity=false` (`BIFROST_ANDROID_WINDOW_MODE=keep`): for a game that draws wrongly in a window of another shape. See [Window shape](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#window-shape-2026-10-28) |
 | `resolution` | `window`, `720`, `1080`, `1440`, `2160` | the size the app draws its display at, as the short side in pixels (`1080` is 1080x1920 or 1920x1080), which the host window scales to its own size (`BIFROST_ANDROID_RESOLUTION`); `window` (the default) follows the window. A game that keeps the size it started with, such as a Unity game, draws at the small size the window opened at and looks soft once the window grows; a bigger value is sharper and costs more to draw |
 | `rotation` | `keep`, `reshape` | what happens to the window of an app whose shape is fixed (not resizable, `window_mode=keep` or a `resolution`) when it turns between portrait and landscape: `keep` (the default) leaves your window alone and turns the app inside it; `reshape` gives the window the app's new shape each time (`BIFROST_ANDROID_ROTATION=reshape`), which can reach past the edge of the screen |
 | `frame_rate` | `display`, `60` | how often the app's display refreshes: `display` (the default) follows the monitor the window opens on, up to 240 Hz (a faster monitor runs at a whole fraction of its rate, 60 Hz when the rate is unknown), so a game that draws once per refresh runs at 165 FPS on a 165 Hz monitor; `60` fixes it at 60 Hz (`BIFROST_ANDROID_REFRESH=60`) for a game that runs too fast or unevenly above that, and for a game capped at 30 or 60 FPS on a monitor whose rate 60 doesn't divide into (see [Frames on a fast monitor](#frames-on-a-fast-monitor-2026-12-01)) |
@@ -377,7 +377,7 @@ mean the game process has already launched.
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
 | `google_account` | `on`, `off` | whether the app may use the Google account you added to Asgard (see [Google account](#google-account)). Unset, only an app that already had the account has it; an app that has it can likely read the saved sign-in |
 | `clipboard` | `on`, `off` | `on` (the default) shares copied plain text with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |
-| `notifications` | `ask`, `allow`, `block` | whether the app may post notifications. `ask` (the default) keeps them off until the app asks for the permission, then shows Android's own question in the app's window and saves your answer here; `allow` and `block` answer for the app (`BIFROST_ANDROID_NOTIFICATIONS`). An answer you or the question saved can't be changed by the app. An allowed app's notifications show on the desktop through its notification service (needs `busctl`, which comes with systemd); clicking one doesn't reach the app yet ([details](ANDROID_RUNTIME_REFERENCE.md#desktop-notifications-2026-12-09)) |
+| `notifications` | `ask`, `allow`, `block` | whether the app may post notifications. `ask` (the default) keeps them off until the app asks for the permission, then shows Android's own question in the app's window and saves your answer here; `allow` and `block` answer for the app (`BIFROST_ANDROID_NOTIFICATIONS`). An answer you or the question saved can't be changed by the app. An allowed app's notifications show on the desktop through its notification service (needs `busctl`, which comes with systemd); clicking one doesn't reach the app yet ([details](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#desktop-notifications-2026-12-09)) |
 
 ### Frames on a fast monitor (2026-12-01)
 
@@ -386,7 +386,7 @@ game that caps itself at 60 or 30 FPS is a different case: its frames only land 
 60, 120, 180 and 240 Hz divide by 60 and by 30, so a capped game keeps its frame rate there. 144, 165 and 200 Hz do not:
 at 165 Hz a 60 FPS game skips between two and three refreshes and settles at 55 FPS, and a 30 FPS game at 27.5. Set Frame
 rate to `60 Hz` on those monitors to keep a capped game exact. Phones switch the screen to a rate the game's frame rate
-divides into; Bifrost doesn't yet ([roadmap](../roadmap.md#2-smoother-games)).
+divides into; Bifrost doesn't yet ([roadmap](../Project/roadmap.md#2-smoother-games)).
 
 An app can carry built-in defaults: the `settings` object of its entry in `Scripts/Android/compatibility.json` (any setting above
 except `property.*`; `test_android_package.py` validates them). They apply under what the user saved: `asgard config APP` shows an
@@ -633,7 +633,7 @@ the library says so. Switching an app off removes the sign-in and microG's data 
 isn't running. The maintainer reports that Google sign-in works in Arknights,
 Azur Lane and Zenless Zone Zero; Hungry Shark World also signs in to Play Games (2026-11-25), but another
 game's own Play Games sign-in can still fail. See the
-[runtime guide](ANDROID_RUNTIME_REFERENCE.md#google-accounts-and-sign-in-2026-10-20) for
+[runtime guide](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#google-accounts-and-sign-in-2026-10-20) for
 the account service and its limits. When an app itself starts a Google
 screen (a Google Sign-In button, `AccountManager.addAccount`), it opens in the
 same kind of separate window and returns to the app; the library window then
@@ -680,7 +680,7 @@ changing the media bundle requires a fresh app state; reinstall with the same
 Real `AMediaFormat` allocation, typed fields, copied strings/buffers, format
 copy/clear/description and deletion are exercised in the signed APK gate.
 No Media NDK replacement functions are supplied. The managed framework's later
-[host media checkpoint](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14)
+[host media checkpoint](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14)
 adds real Codec2 services owned by the Binder realm, host decoding and genuine
 ImageReader/native-window output. Temporary Java MediaCodec probes decoded
 exact 64x64 AVC/HEVC/VP8/VP9 frames with checked timestamps and EOS; separate
@@ -690,7 +690,7 @@ the Media NDK bundle alone does not create those codec services.
 
 The realm-owned software Gralloc5 allocator and guest mapper are also checked
 through AHardwareBuffer and AImageReader CPU pixels (see
-[allocation validation](ANDROID_RUNTIME_REFERENCE.md#software-gralloc5-2026-10-13)).
+[allocation validation](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#software-gralloc5-2026-10-13)).
 `media.player` and `media.resource_manager` come from the image's real `mediaserver` when it has one (the LineageOS
 image doesn't, so it gets `media.resource_manager` alone, from `bifrost-media-resource`), and `media.extractor`
 is the image's real daemon; Oddmar's splash video opens through it. Full stream reconfiguration, HDR,
@@ -779,7 +779,7 @@ guest-owned NDK LP64 Activity and callback table. Guest linker64 owns relocation
 constructors, dependency loading and TLS. The API-35 linker configuration uses
 an isolated app namespace; APK code resides in its permitted `/data/app` tree.
 The pinned runtime's provenance and 4 KiB pages/16 KiB ELF alignment are covered
-in [the runtime reference](ANDROID_RUNTIME_REFERENCE.md). This does not establish a complete
+in [the runtime reference](../Development/Android/ANDROID_RUNTIME_REFERENCE.md). This does not establish a complete
 API-35 platform implementation.
 
 Before app loading, the guest launcher gives Bionic the packaged library
@@ -793,7 +793,7 @@ the host descriptor with the same number must never decide namespace access.
 Guest `libandroid`, `liblog`, `libEGL` and `libGLESv2` adapters resolve explicit
 exports into Bifrost's existing thunks. Assembly wrappers preserve AAPCS64
 arguments and cache trampoline addresses with acquire/release operations.
-Graphics remain behind the [window plugin interface](ANDROID_WINDOW_PLUGINS.md).
+Graphics remain behind the [window plugin interface](../Development/Android/ANDROID_WINDOW_PLUGINS.md).
 The build automatically fetches AOSP Bionic, NativeActivity, window, rectangle,
 JNI-type, logging and Media NDK headers at pinned Android-15 repository revisions.
 Public ABI declarations come from those headers. Downloaded archives live under
@@ -850,10 +850,10 @@ thunk subset; the adapter route does not establish arbitrary NDK or audio
 compatibility. Missing adapter exports fail explicitly.
 
 `--android-services` enables the bounded native service-manager subset described in
-[ANDROID_BINDER.md](ANDROID_BINDER.md). That flag alone does not start the managed
+[ANDROID_BINDER.md](../Development/Android/ANDROID_BINDER.md). That flag alone does not start the managed
 framework. The managed launcher separately supplies Activity/Package manager
 contracts and limited SurfaceFlinger endpoints; it is not a full Android system.
-See [framework service scope](ANDROID_RUNTIME_REFERENCE.md#managed-framework-service-modules-2026-10-09).
+See [framework service scope](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#managed-framework-service-modules-2026-10-09).
 
 Historical native-loading results: the user-provided SpongeBob
 5.11.5 set installs successfully: nine signed APKs

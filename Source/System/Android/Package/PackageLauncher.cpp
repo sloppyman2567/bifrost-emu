@@ -74,7 +74,7 @@ int exec_android_package(const std::string& package,
         fprintf(stderr, "bifrost-emu: Android packages run through Asgard, which was not found in:\n");
         for (const auto& path : candidates) fprintf(stderr, "  %s\n", path.c_str());
         fprintf(stderr, "  Install it with Scripts/Setup/install-asgard.py from a source checkout whose\n"
-                        "  Android tooling is provisioned (Docs/Android/ANDROID_APK.md), or set\n"
+                        "  Android tooling is provisioned (Docs/Players/ANDROID_APK.md), or set\n"
                         "  BIFROST_ASGARD to an asgard.py.\n");
         return 127;
     }

@@ -2,7 +2,7 @@
 
 How the suite is organized and run. Passing fixtures do not establish untested application behavior, and a smoke
 launch is not game playability. The dated checkpoints that used to live here (what was run, when, and what it found)
-are kept unchanged in [the test history](archive/TESTS-history.md); the changelog records what changed.
+are kept unchanged in [the test history](../archive/TESTS-history.md); the changelog records what changed.
 
 ## Historical suite results
 
@@ -27,7 +27,7 @@ python3 Scripts/Testing/android_app_smoke.py --judge RUN        # read a finishe
 It needs a provisioned Android setup (`make android-provision`). Downloads, installed apps and results go under
 `build/android-smoke/`; each app is removed again unless you pass `--keep`. The apps and their SHA-256 hashes are pinned in
 `Scripts/Testing/android_smoke_apps.json`. They run without your Google account, with the desktop clipboard turned off and,
-where systemd allows it, under memory, swap and task limits. That is not a sandbox ([security](SECURITY.md)).
+where systemd allows it, under memory, swap and task limits. That is not a sandbox ([security](../Project/SECURITY.md)).
 
 | Verdict | What the logs showed |
 |---|---|
@@ -44,13 +44,13 @@ The report also lists the system calls Bifrost didn't support and the requests t
 
 Original regression sources ship under Bifrost's Unlicense. Generated guest
 ELFs are rebuilt locally; included and downloaded third-party fixtures keep
-their upstream licenses. See [fixture distribution](THIRD_PARTY.md) for the
+their upstream licenses. See [fixture distribution](../Project/THIRD_PARTY.md) for the
 source/binary distinction and game-data boundaries.
 
 The `fcsel_high_regs` regression has 61 checks for high FCSEL source registers,
 FP destination 31, single/double precision, aliasing, GPR preservation, and
 discarded FP-to-GPR writes to XZR. It passes under QEMU, JIT, and interpreter;
-see [the vkQuake reproduction](Apps/vkquake.md).
+see [the vkQuake reproduction](../Apps/vkquake.md).
 
 The runner's categories are: unit (focused guest instruction and JIT regressions and host gates), integration (guest programs in `Tests/Apps/` and
 `Tests/Asm/`), sandbox, per-thread JIT, uncached FP registers (the by-element FP fixtures with `BIFROST_NO_VEC_CACHE=1` and
@@ -59,7 +59,7 @@ dynamic linking (musl/glibc and XWayland; needs a rootfs) and benchmarks (omitte
 each category's count when it starts, and `--filter REGEX` runs only the tests whose names match. Without a configured rootfs the
 dynamic runs are not selected; missing guest fixtures and unavailable display or SDL support appear as skips, never as passes.
 
-The [zstd regression](Apps/zstd.md) runs under `--filter zstd_compression` in the JIT suite.
+The [zstd regression](zstd.md) runs under `--filter zstd_compression` in the JIT suite.
 Its host harness checks both engines, so the interpreter-only suite skips it.
 
 A fully provisioned `run_tests.sh --strict` run on 2026-11-14 (an SDL/GL build, offscreen display, no window tests) ran 402 tests with the JIT, all
@@ -149,7 +149,7 @@ mid-block exit. `carried_flags` and `carried_flags_bit` read NZCV after an exit 
 `Tests/Unit/jit_mt_compile.c` (`run_tests.sh` entry `jit_mt_compile`, also a threaded oracle in `make verify`) has eight threads run 1,200 generated
 functions each, once, and 400 shared ones. Every seventh function loads from and stores to an unmapped page, with the faults counted exactly; one thread
 keeps rewriting a function the others call, and one forks three times. A model in C gives every result. `jit_mt_compile.elf THREADS FUNCTIONS FORKS`
-sets the sizes. One run rarely shows a race: loop it, with a small `kCodeChunk` ([contract](../Source/FrostJIT/AGENTS.md)). It does not cover
+sets the sizes. One run rarely shows a race: loop it, with a small `kCodeChunk` ([contract](../../Source/FrostJIT/AGENTS.md)). It does not cover
 signals other than its own faults, code-cache recycling and renewal (`jit_generations`) or a game.
 
 ### Carry follows the hot side of an exit (2026-11-24)

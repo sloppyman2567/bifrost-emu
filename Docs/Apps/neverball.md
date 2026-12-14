@@ -2,7 +2,7 @@
 
 Latest user gameplay confirmation: October 3, 2026. No new issue was reported.
 The dated repair/test results below are historical checkpoints; current
-cross-project suite counts are maintained in [TESTS.md](../TESTS.md).
+cross-project suite counts are maintained in [TESTS.md](../Development/TESTS.md).
 
 As of 2026-10-02, the user reports Neverball 1.6.0 is effectively fully stable
 in interactive play on Bifrost. Gameplay, replay, fonts and menus, configuration
