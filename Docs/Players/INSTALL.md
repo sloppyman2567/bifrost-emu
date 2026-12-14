@@ -1,184 +1,188 @@
 # Install and update
 
-The plain steps. The [README](../../README.md) is the short version and the
-[Android guide](ANDROID_APK.md) has every option. What has been checked on which distribution is in the
-[support matrix](SUPPORT.md).
-
-You need an x86_64 Linux PC with SSE4.1 and FMA3 (the JIT will not start without them; `--no-jit` runs on any x86-64 CPU),
-about 1.3 GB to download and about 1.3 GB of disk for the Android part. To check the CPU, run
-`grep -ow -E 'sse4_1|fma' /proc/cpuinfo | sort -u`: it should print `fma` and `sse4_1`.
+Already installed? [Play an Android game](ANDROID_APK.md) · [Update](#update) · [Remove](#remove) · [Troubleshoot](#if-something-goes-wrong)
 
 ## Install
 
-**Already built?** Run `sh install.sh --reuse-build` (or choose **3** in `sh install.sh`) to
+**Already built?** Run `make install-local` (equivalent to `sh install.sh --reuse-build` or option **3**) to
 install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads.
-Use `--reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
+Use `sh install.sh --reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
 missing. If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
 with `type -a bifrost-emu asgard`.
+
+For Android games, use an x86_64 Linux desktop with working graphics drivers, Git, Make and Python 3.12+.
+Expect a 1.3 GB Android download. Allow several GB of free space for setup, plus room for your games.
+On Bazzite, [start in a container](#an-immutable-fedora-such-as-bazzite).
+
+Check your CPU. This should print both `fma` and `sse4_1`:
+
+```bash
+grep -ow -E 'sse4_1|fma' /proc/cpuinfo | sort -u
+```
+
+Run these commands as yourself. If you already have the source, open its folder and skip the first line.
 
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu
 make bootstrap
+export PATH="$HOME/.local/bin:$PATH"
+asgard launcher
 ```
 
-That installs the packages it needs (it asks for `sudo` only if some are missing), builds the emulator, downloads the Android
-runtime and installs everything under `~/.local`. Add `~/.local/bin` to your `PATH`. If a download stops, run the command again:
-it resumes.
+**Drop your game into the library**, select it and choose **Play**. Or run
+`bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
+See [APK files, updates and settings](ANDROID_APK.md).
 
-Or run the installer, which asks what you want:
+The build asks for `sudo` if packages are missing, then installs Bifrost and Asgard under `~/.local`.
+The PATH line works in this terminal. Add it to your shell's startup file to keep it.
+[Other install methods](#other-ways-to-install) include Debian packages and a system-wide install.
 
-```bash
-sh install.sh
-```
+### Only running Linux programs?
 
-It offers the emulator alone, then a Linux rootfs (about 235 MB) for programs that need shared libraries, or the emulator
-with Asgard for Android games. Where the distribution has no SDL3 package it builds SDL3 from source, with X11 or Wayland
-support. Everything else is the same as `make bootstrap`, including the downloads and the `~/.local` prefix. `sh install.sh
---help` lists the options (`--prefix`, `--skip-deps`, `--dry-run`).
+From the source folder, run `sh install.sh` **instead of** `make bootstrap`. Choose **1** for Bifrost alone.
+If your ARM64 program uses shared libraries, accept the Linux rootfs (about 235 MB). Android doesn't use it.
+Run the PATH line above, then choose the command that matches your program:
 
-Then:
+- **Static:** `bifrost-emu ./program-arm64`
+- **Dynamic:** `bifrost-emu --guest-ld ./program-arm64`. This uses the linker from your ARM64 rootfs.
+  Without the flag, Bifrost still uses its [deprecated built-in Linux linker](../Development/ROOTFS.md#choose-the-linux-dynamic-linker).
+  Android already uses its own linker.
 
-```bash
-bifrost-emu game.apk              # installs and runs an Android app
-asgard launcher                   # a library of the apps you installed
-bifrost-emu ./program-arm64       # runs an ARM64 Linux program
-bifrost-emu --setup-rootfs        # once, if a Linux program needs shared libraries
-```
+If you skipped the libraries, run `bifrost-emu --setup-rootfs` once. For Linux games that need
+[extra libraries](../Development/ROOTFS.md#game-libraries), run `bifrost-emu --setup-rootfs --games` once,
+then `bifrost-emu --guest-ld --rootfs-profile games ./program-arm64` to use them.
 
-The [rootfs guide](../Development/ROOTFS.md) has the options of `--setup-rootfs` (`--games`, `--full`, `--system`, `--uninstall`).
+## If something goes wrong
+
+| Problem | What to try |
+|---|---|
+| No Make or Python | Run `bash Scripts/Setup/install-deps.sh` in the source folder first. Check `python3 --version`: some distributions ship Python older than 3.12. |
+| Download stopped | Run the same installer again in the same folder to resume. |
+| `asgard` or `bifrost-emu` not found | Run the PATH line above. Check `command -v bifrost-emu` and `command -v asgard`. If you chose Linux only, run `make bootstrap` to add Asgard. |
+| Library won't open | It needs PyQt6 or PySide6. `make deps` installs PyQt6. The APK command works without Qt. |
+| A game won't open | [Check the game's last session](ANDROID_APK.md#if-a-game-wont-start). |
+| Asgard says the builds don't match | [Update both](#update) under the same prefix. Check that you're not mixing `/usr/local` and `~/.local`. |
+| `sudo make install` asks for a build | Run `make` as yourself first. |
+
+Check the [support matrix](SUPPORT.md) before [reporting an issue](https://github.com/sloppyman2567/bifrost-emu/issues).
+Not every distribution has been tested, and the full bootstrap hasn't been confirmed end to end.
 
 ## Update
 
-Pull the new code (`git pull` in your clone), then run the line that matches how you installed. Run `make` as yourself, never
-with `sudo`.
+In your source folder, run `git pull` once, then use the method you installed with:
 
-| You installed with | Update with |
-|---|---|
-| `make bootstrap` (under `~/.local`) | `make bootstrap` |
-| `sh install.sh` (under `~/.local`) | `git pull`, then `sh install.sh` |
-| `sudo make install` and `sudo make install-asgard` (under `/usr/local`) | `make`, then `sudo make install`, then `sudo make install-asgard` |
-| The Debian or Ubuntu packages | `make deb`, `sudo apt install ../bifrost-emu*.deb`, then `asgard-setup` |
+- **Default:** `make bootstrap`.
+- **Interactive installer:** `sh install.sh`. Choose **1** for Linux only or **2** for Android.
+  Option **3** and `make install-local` copy an existing build, so they won't rebuild pulled changes.
+- **System-wide:** `make`, then `sudo make install`. If you use Asgard, run `sudo make install-asgard` too.
+- **Debian packages:** rebuild and install the new packages [as below](#debian-and-ubuntu-packages), including `asgard-setup` for Android.
+- **AppImage:** skip Git. Run the newer installer.
 
-Update the emulator and Asgard together: Asgard prints a warning when it runs with a `bifrost-emu` it was not installed for.
-`sudo make install-asgard` rebuilds whatever the update changed. If an update leaves the Android framework image unusable, it is
-deleted and rebuilt, which downloads the Android image again (about 1.1 GB).
+Keep Bifrost and Asgard together. An update can download the Android image again if the old one is incompatible.
+To update a game instead, [install the new file over it](ANDROID_APK.md#which-file-do-i-need).
 
 ## Remove
 
-```bash
-make uninstall-asgard             # the Android part
-make uninstall                    # the emulator
-make uninstall-rootfs             # the Linux library root, if you installed one
-```
-
-Add `PREFIX=$HOME/.local` to each if you installed with `make bootstrap` (without it they look under `/usr/local` and report
-nothing to remove). The Linux game libraries are a separate root: `./Scripts/Setup/install-rootfs.sh --uninstall --profile games`.
-Your apps and their data stay in `~/.local/share/bifrost` until you delete that folder.
-
-## Other ways to install
-
-### The installer AppImage
-
-One file that installs the emulator and Asgard under `~/.local`, with nothing to build and no administrator password. It
-brings its own Python, Qt, Java and SDL3, so it only needs a 64-bit PC with glibc 2.38 or newer (Fedora 39, Ubuntu 24.04,
-Debian 13 or later) and working OpenGL drivers. It isn't published yet: build it with `Tools/AppImage/build-appimage.sh`
-(see [Building](../Development/BUILDING.md#the-installer-appimage)).
+For the default source install, run these from the source folder. Skip any parts you didn't install.
 
 ```bash
-chmod +x Bifrost-Installer-*-x86_64.AppImage
-./Bifrost-Installer-*-x86_64.AppImage          # opens the installer window
-./Bifrost-Installer-*-x86_64.AppImage --cli    # the same in a terminal
+make uninstall-asgard PREFIX="$HOME/.local"
+make uninstall PREFIX="$HOME/.local"
+make uninstall-rootfs PREFIX="$HOME/.local"
 ```
-
-While it installs it downloads the LineageOS image (about 1.1 GB). The window names the step it is on and shows the
-download's percentage, so unpacking the image or copying Asgard doesn't look like a hang. Press Stop to end a run partway:
-run it again and it carries on from what was already downloaded.
-
-To update, run a newer AppImage the same way. It finds the install, says whether it is out of date, and downloads the
-Android image again only when a new one is needed. Reinstalling and uninstalling ask first.
-
-To remove everything, run it again and press Uninstall (`--uninstall` in a terminal). Your Android apps and saves stay. It
-doesn't install the Linux rootfs: run `bifrost-emu --setup-rootfs` afterwards if a program needs one.
-
-### Debian and Ubuntu packages
-
-Ubuntu 25.10 or newer is needed for Android windows.
-
-```bash
-sudo apt install build-essential debhelper pkg-config libavcodec-dev libavutil-dev libswscale-dev \
-     libegl-dev libffi-dev libgl-dev libsdl3-dev libsdl2-dev libwayland-dev libx11-dev
-make deb                                  # writes ../bifrost-emu_2.0.0~rc.3_amd64.deb
-sudo apt install ../bifrost-emu_*.deb     # the emulator
-bifrost-emu --setup-rootfs                # once, for Linux programs: downloads the toolchains and builds the guest rootfs
-```
-
-Android apps need Asgard, which `make deb` also packages as `bifrost-emu-asgard`:
-
-```bash
-sudo apt install ../bifrost-emu-asgard_*.deb      # also pulls in clang, lld and a headless JDK
-asgard-setup                                      # once: ~1.3 GB of pinned downloads, then installs ~1.3 GB under ~/.local
-```
-
-### For all users, under /usr/local
 
 From the source folder, run `sudo make uninstall-global` to remove the source-installed emulator,
 Asgard, and the default Linux rootfs from `/usr/local`. It leaves the checkout, per-user installs,
 and Android apps and saves alone. To see which copies are still on your PATH, run
 `type -a bifrost-emu asgard`. For distro packages, use your package manager instead.
 
+To remove just one component, use the corresponding command above with your installation prefix.
+For `/usr/local`, omit `PREFIX` and use `sudo`.
+The [games profile](../Development/ROOTFS.md#installing-one) has its own removal command.
+Removing Asgard leaves your Android apps and data in place, normally in `~/.local/share/bifrost/android`.
+
+## Other ways to install
+
+### Debian and Ubuntu packages
+
+Build both packages from the source folder. For Android windows you'll need SDL3 3.2 or newer
+(`libsdl3-dev` and `libsdl3-0`). If it's missing from your distribution, use [the default install](#install) instead.
+
 ```bash
-make deps                                 # once: the host packages
-make -j$(nproc)                           # build as yourself, never with sudo
-sudo make install install-rootfs          # the emulator, and the Linux library root if you want one
-make provision-asgard PREFIX=$HOME/.local # Android: about 1.3 GB of pinned downloads
-sudo make install-asgard                  # then the Android part
+sudo apt install build-essential debhelper pkg-config libavcodec-dev libavutil-dev libswscale-dev \
+     libegl-dev libffi-dev libgl-dev libsdl3-dev libsdl2-dev libwayland-dev libx11-dev
+make deb
+sudo apt install ../bifrost-emu_*.deb
 ```
+
+For Android, also run:
+
+```bash
+sudo apt install ../bifrost-emu-asgard_*.deb
+asgard-setup
+export PATH="$HOME/.local/bin:$PATH"
+asgard launcher
+```
+
+If the parent folder has several versions, use the exact new filenames instead of the wildcards.
+
+### The installer AppImage
+
+Check [releases](https://github.com/sloppyman2567/bifrost-emu/releases) for an AppImage that matches the version you want.
+If there isn't one, [build it from source](../Development/BUILDING.md#the-installer-appimage). It includes Python, Qt, Java and SDL3,
+and needs glibc 2.38 or newer and working OpenGL drivers. Run it from its folder:
+
+```bash
+chmod +x Bifrost-Installer-*-x86_64.AppImage
+./Bifrost-Installer-*-x86_64.AppImage
+```
+
+It installs under `~/.local` without an administrator password. Allow about 1.1 GB for the Android image.
+**Stop** pauses installation; run it again to resume downloads. For removal choose **Uninstall**. Apps and saves stay.
+The terminal options are `--cli` and `--uninstall`. Linux libraries are separate.
+
+### For all users, under /usr/local
+
+Run these in your source folder. Build as yourself and use `sudo` only for the install steps.
+
+```bash
+make deps
+make -j"$(nproc)"
+sudo make install
+sudo make install-asgard
+```
+
+Skip the last line for Linux only. To add a system-wide Linux rootfs, first run
+`Scripts/Setup/install-rootfs.sh` as yourself to fetch the toolchains. Then run `sudo make install-rootfs`.
 
 ### Only the emulator, without Android
 
+[Use the interactive installer](#only-running-linux-programs) or build without installing:
+
 ```bash
-make deps                                 # once: the host packages
-make -j$(nproc)                           # build (SDL2/GL thunks are detected)
-./bifrost-emu hello.elf                   # run a static ARM64 binary
-./bifrost-emu -v Tests/Apps/fib.elf       # print execution stats on exit
+make deps
+make -j"$(nproc)"
+./bifrost-emu ./program-arm64
 ```
+
+Replace `./program-arm64` with a static ARM64 binary. Add `-v` before its path for execution stats.
 
 ### An immutable Fedora such as Bazzite
 
-Build and run inside a [Distrobox](https://distrobox.it) container, since the emulator links the container's libraries:
+Build and run in the same [Distrobox](https://distrobox.it) container:
 
 ```bash
-distrobox create --name bifrost --image registry.fedoraproject.org/fedora-toolbox:44 && distrobox enter bifrost   # Bazzite only
-sh install.sh                             # asks about Asgard and a Linux rootfs
-./bifrost-emu --setup-rootfs --games      # separately, for Linux games
+distrobox create --name bifrost --image registry.fedoraproject.org/fedora-toolbox:44
+distrobox enter bifrost
 ```
 
-`sh install.sh` stops on the host of an immutable system and prints these commands rather than trying to install packages there.
-The `make deps`, `make -j$(nproc)` and `--setup-rootfs` steps still work inside the container if you prefer them.
-
-This was checked in a Fedora 44 chroot on one machine, without Distrobox, a display or a GPU: see the [support matrix](SUPPORT.md).
+Inside it, open your source folder, run `sh install.sh` and choose **2** for Android or **1** for Linux only.
+Use the PATH line from [Install](#install). The Fedora check didn't cover Distrobox or graphics;
+see [what was tested](SUPPORT.md).
 
 ## Good to know
 
-- `make bootstrap` and `make deps` need `make`, and bootstrap also needs Python. On a minimal system without them, run
-  `Scripts/Setup/install-deps.sh` first: it needs only bash and installs both.
-- Nothing needs root for what is already installed. A tool that is present but not on your `PATH` is found anyway (the places are
-  listed in the [APK guide](ANDROID_APK.md); `BIFROST_TOOL_DIRS=DIR` adds a directory).
-- Where the distribution has no SDL3 (Debian 12, Ubuntu 24.04), bootstrap builds SDL 3.4.18 from the pinned release into
-  `Tools/sdl3` and installs it beside the emulator.
-- If Bifrost is already installed elsewhere, such as `/usr/local`, `make bootstrap` makes a second copy of about 1.1 GB, which
-  takes over if `~/.local/bin` comes first on your `PATH`.
-- `asgard launcher` needs PyQt6 or PySide6. `make deps` and `make bootstrap` install PyQt6; `bifrost-emu app.apk` works
-  without either.
-- `make bootstrap` is new and not yet confirmed end to end, and `make deps` has only been shown to work on some distributions: see
-  the [support matrix](SUPPORT.md).
-
-## If something goes wrong
-
-| You see | Do this |
-|---|---|
-| `sudo make install` says to run `make` first | Run `make` as yourself, then `sudo make install` again. |
-| Asgard warns about a different `bifrost-emu` build | Update both, as in the table above. |
-| An app will not start and says the managed launcher does not match its sources | `sudo make install-asgard`, or `make android-provision` in your clone. |
-| A tool is missing | `make deps` installs the host packages. |
-| Something else | See the [support matrix](SUPPORT.md), then open an [issue](https://github.com/sloppyman2567/bifrost-emu/issues). |
+- If your CPU lacks SSE4.1 or FMA3, the JIT won't start. The slower `--no-jit` interpreter is available on x86_64.
+- `sh install.sh --help` explains `--prefix`, `--skip-deps` and `--dry-run`. The installer and bootstrap build
+  SDL3 from source if needed. Check [tool discovery](../Development/Android/ANDROID_APK_REFERENCE.md#setup-and-use) for tools outside PATH.
+- If the managed launcher doesn't match its sources, update the installed copy. For a run from the source folder, use `make android-provision`.

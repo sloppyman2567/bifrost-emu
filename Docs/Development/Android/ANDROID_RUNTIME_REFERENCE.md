@@ -585,7 +585,7 @@ closes; the RPC size limit is not a lifetime memory quota.
 
 Checkpoint: October 6, 2026. Bifrost can enter a real guest ARM64 Android
 linker and execute Bionic-linked programs. Signed APK installation and native-only
-NativeActivity launch now work through this runtime; see [ANDROID_APK.md](../../Players/ANDROID_APK.md).
+NativeActivity launch now work through this runtime; see [the APK reference](ANDROID_APK_REFERENCE.md#launch-paths).
 A separate same-image ART/libcore provisioner and DEX/JNI bootstrap now create
 a real ART VM and pass their JNI fixture; see the bounded checkpoint below.
 The separate installed-app Activity probe now reaches SpongeBob's real
@@ -596,7 +596,7 @@ The APK native-load diagnostic now checks real packaged dependencies separately:
 19/21 SpongeBob libraries complete loading/cleanup in all three execution modes.
 Firebase Messaging's direct probe loads successfully, then double-destroys a
 shared mutex on exit. Explicitly preloading Firebase App fixes that probe's
-cleanup in all three modes and QEMU. See [the APK checkpoint](../../Players/ANDROID_APK.md)
+cleanup in all three modes and QEMU. See [the APK checkpoint](ANDROID_APK_REFERENCE.md#verification)
 for the load-order evidence and official-header/zlib build.
 An optional checksum-pinned real Media NDK bundle now supplies the genuine
 library and its isolated native dependencies. Real metadata operations pass
@@ -2902,7 +2902,7 @@ in landscape was not run.
 
 Most games declare no `resizeableActivity`, which Android reads as resizable, so a host window of another shape reaches them as
 a new display size and some draw wrongly (stretched, cropped, black). The per-app `window_mode` setting (see
-[the settings table](../../Players/ANDROID_APK.md)) chooses: `resizable`, the default, passes the window's shape on, and `keep` (host
+[the settings table](ANDROID_APK_REFERENCE.md#per-app-settings)) chooses: `resizable`, the default, passes the window's shape on, and `keep` (host
 variable `BIFROST_ANDROID_WINDOW_MODE=keep`, passed to the guest by `android_managed.window_mode_environment`) makes the
 managed launcher take the `fixWindow` path above for any app, not only one that declares `resizeableActivity=false`.
 
@@ -2925,7 +2925,7 @@ fork was not read. Both are games the AOSP rule would not freeze, since neither 
 A Unity game takes its render size from the display when it starts and keeps it. Umamusume's session logs show the window opening
 at 584x1038 and growing to 778x1384 after its orientation requests, Unity logging "Hardware resolution scaling not supported,
 falling back to software scaling (blit)", and the game's own screenshots at 584x1039 (on 2026-10-23 they were 1384x1440, taken
-when the window was already that size). The per-app `resolution` setting (see [the settings table](../../Players/ANDROID_APK.md)) gives any app
+when the window was already that size). The per-app `resolution` setting (see [the settings table](ANDROID_APK_REFERENCE.md#per-app-settings)) gives any app
 a fixed panel of the chosen short side, in the window's shape, so the app draws at that size whatever the window does:
 `ManagedLauncher` takes the `fixWindow` path (as for `window_mode=keep`), re-reads the display, and scales the density by the
 same factor so layouts keep their dp sizes. The host scales the panel to the window like any fixed panel. It does not make an app

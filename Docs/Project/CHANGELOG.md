@@ -1702,7 +1702,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 
 - **Installed apps had no presence on the desktop: not in the application menu, and a game window had no application id for the
   taskbar to match.** `android_desktop.py` writes `asgard-PACKAGE.desktop` with the app's icon after an install, removes it after an
-  uninstall, and `asgard desktop [--remove]` does it on request (details in [APK tooling](../Players/ANDROID_APK.md#menu-entries-2026-11-04)).
+  uninstall, and `asgard desktop [--remove]` does it on request (details in [APK tooling](../Development/Android/ANDROID_APK_REFERENCE.md#menu-entries-2026-11-04)).
   Game processes now get `SDL_APP_ID=asgard-PACKAGE`; on KDE Plasma (Wayland) a 2048 window reported that desktop file name. Entries
   pass `desktop-file-validate`, `Exec` quoting is round-tripped through a specification-style parser in a test, and entries are
   made only for the default state root. Launching an entry for real found two faults in the first version, now fixed: its `Exec` did not
@@ -2976,7 +2976,7 @@ startup per run. The rest of this entry is what was checked: see [TESTS.md](../a
 size, time, mode or link target changed (`--verify` compares contents), replaces each atomically, removes files the
 checkout dropped, and reports an interrupted run. An installed Asgard keeps app state in
 `~/.local/share/bifrost/android`; `BIFROST_ANDROID_STATE` selects another directory for every layout. Checkout
-behavior is unchanged. See [ANDROID_APK.md](../Players/ANDROID_APK.md#installing-asgard).
+behavior is unchanged. See [Install and update](../Players/INSTALL.md#install).
 
 ### Running an installed package file skips the installer (2026-10-24)
 

@@ -233,7 +233,7 @@ are registered. Notifications, lazy services, declarations, permission policy
 and complete platform servicemanager behavior are outside this subset.
 
 The package launcher enables this mode automatically; see
-[signed native APK launch](../../Players/ANDROID_APK.md).
+[signed native APK launch](ANDROID_APK_REFERENCE.md#launch-paths).
 
 ## Syscall options
 
