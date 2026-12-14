@@ -810,27 +810,41 @@ def probe(package, state, emu, libraries=None, no_jit=False, timeout=45, preload
 
 
 def update_desktop(state, package=None):
-    """Keep the menu entries in step with the installed apps (see android_desktop). An entry is a convenience: failing to
-    write one never fails an install or an uninstall."""
+    """Keep desktop identities and optional menu entries in sync. Failures must not prevent an install or uninstall."""
     import android_desktop
     if not android_desktop.enabled(state):
         return
     try:
-        android_desktop.sync(state, installed_apps(state), only=package)
-    except OSError as error:
+        android_desktop.sync(state, installed_apps(state, only=package, sessions=False), only=package)
+    except (OSError, ValueError, TypeError) as error:
         print(f"Menu entry not updated: {error}", file=sys.stderr)
 
 
-def installed_apps(state):
+def register_session(state, package, session_id):
+    """Backfill an older install before the desktop sees the scope. No child or session probe before scope entry."""
+    import android_desktop
+    from android_sessions import enter_app_scope
+    try:
+        if android_desktop.enabled(state) and not android_desktop.entry_path(package).is_file():
+            for app in installed_apps(state, only=package, sessions=False):
+                if android_desktop.launchable(app):
+                    # Even if a shortcut was removed manually, starting a game must not put it back in the menu.
+                    android_desktop.write_entry(app, state, visible=False)
+    except (OSError, ValueError, TypeError) as error:
+        print(f"Desktop identity not updated: {error}", file=sys.stderr)
+    enter_app_scope(android_desktop.desktop_id(package), session_id)
+
+
+def installed_apps(state, *, only=None, sessions=True):
     from android_sessions import control
     result = []
-    if not state.is_dir(): return result
-    for app in sorted(state.iterdir()):
+    if not state.is_dir() or (only is not None and not PACKAGE.fullmatch(only)): return result
+    for app in ([state / only] if only else sorted(state.iterdir())):
         if not PACKAGE.fullmatch(app.name) or not (app / "package.json").is_file(): continue
         try:
             metadata = json.loads((app / "package.json").read_text())
             if metadata["package"] != app.name: raise ValueError("Package directory mismatch")
-            session = control(app)
+            session = control(app) if sessions else None
             # Records from before label/icon capture still carry the base APK report.
             base = next((x for x in metadata.get("packages", []) if not x.get("split")), {})
             icon = metadata.get("icon")
@@ -1211,9 +1225,7 @@ def main():
             return show(args.state_root.resolve(), args.fullscreen)
         if args.command == "refresh-icons":
             refresh_icons(args.state_root, ROOT / "Tools/android-tools/aapt2")
-            # A menu entry written before names the bitmap this may have replaced.
-            import android_desktop
-            android_desktop.sync(args.state_root, installed_apps(args.state_root))
+            # The desktop record may still point at the previous bitmap. Respect the opt-out and scratch roots.
             update_desktop(args.state_root)
             return 0
         if args.command == "desktop":
@@ -1222,11 +1234,11 @@ def main():
                 android_desktop.set_default(args.state_root, args.default == "on")
             if args.remove:
                 removed = android_desktop.remove_all(args.state_root)
-                print(f"Removed {len(removed)} menu entries from {android_desktop.applications_dir()}")
+                print(f"Removed {len(removed)} desktop records from {android_desktop.applications_dir()}")
             else:
-                written, removed = android_desktop.sync(args.state_root, installed_apps(args.state_root))
-                print(f"Wrote {len(written)} menu entries in {android_desktop.applications_dir()}"
-                      + (f", removed {len(removed)} for apps that are off or gone" if removed else ""))
+                written, removed = android_desktop.sync(args.state_root, installed_apps(args.state_root, sessions=False))
+                print(f"{len(written)} visible menu entries in {android_desktop.applications_dir()}"
+                      + (f", removed {len(removed)} outdated desktop records" if removed else ""))
                 if not written and not android_desktop.default_on(args.state_root):
                     print("No app is set to show in the menu. Turn one on with `asgard config PACKAGE menu_entry on` "
                           "(or in its settings in the library), or all of them with `asgard desktop --default on`.")
@@ -1360,10 +1372,8 @@ def main():
             # process monitor lists the app as itself, not under the library window or terminal that launched it.
             # A test that imports this module and calls main() stays where it is.
             if __name__ == "__main__":
-                import android_desktop
-                from android_sessions import enter_app_scope
                 args.session_id = args.session_id or uuid.uuid4().hex
-                enter_app_scope(android_desktop.desktop_id(args.package), args.session_id)
+                register_session(args.state_root, args.package, args.session_id)
         if args.binder_broker:
             emu_args += ["--android-binder-broker", str(args.binder_broker.resolve())]
         return launch(

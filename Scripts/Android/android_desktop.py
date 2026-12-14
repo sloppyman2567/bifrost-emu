@@ -1,21 +1,17 @@
-"""Menu entries for installed Android apps: each one starts from the desktop's own launcher, with its icon.
+"""One desktop ID per installed Android app, shared by its scope, window, and optional menu shortcut.
 
-An entry is `asgard-PACKAGE.desktop` in $XDG_DATA_HOME/applications (default ~/.local/share/applications). Its Exec line starts
-the app through the Asgard that wrote it. The app's window gets the same name as its application id (SDL_APP_ID), so a taskbar
-that matches windows to entries by application id shows the app's icon on its button.
-
-Entries are made only for the default state root: a scratch state root, such as a test's, must not fill the user's menu.
-`ASGARD_DESKTOP_ENTRIES=0` turns them off; `asgard desktop` writes them for every installed app on request and
-`asgard desktop --remove` removes all of them.
-
-Which apps get one: the per-app setting `menu_entry` (on or off) decides, and an app without it follows the state root's default
-(`asgard desktop --default on|off`), which is OFF: nothing is added to the menu until it is asked for, app by app.
+The registry entry in XDG_DATA_HOME/applications supplies the label and icon even when NoDisplay hides it
+from the menu. Only a per-app menu_entry setting or the state default makes it visible (off by default).
+Automatic writes are restricted to the default state root. ASGARD_DESKTOP_ENTRIES=0 disables them;
+an explicit `asgard desktop` or `asgard desktop --remove` still works.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 import android_paths
 import android_settings
@@ -119,6 +115,17 @@ def compose_adaptive(layers, side, inset=0):
     return image
 
 
+@contextmanager
+def staging_file(target):
+    """An exclusive sibling for atomic updates, even during simultaneous launches after an upgrade."""
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        temporary = Path(out.name)
+    try:
+        yield temporary
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def icon_file(app, state):
     """The path for the entry's Icon key: the app's own PNG, or a PNG made beside it (its composed adaptive icon, or its
     JPEG or WebP bitmap, which not every desktop can load as an icon), or None."""
@@ -143,22 +150,24 @@ def icon_file(app, state):
         return None
     if image.isNull():
         return None
-    temporary = target.with_suffix(".png.tmp")
-    if not image.save(str(temporary), "PNG"):
-        temporary.unlink(missing_ok=True)
-        return None
-    temporary.replace(target)
+    with staging_file(target) as temporary:
+        if not image.save(str(temporary), "PNG"):
+            return None
+        temporary.replace(target)
     return str(target)
 
 
-def entry_text(app, state, icon):
+def entry_text(app, state, icon, *, visible=True):
     lines = ["[Desktop Entry]", "Type=Application", "Version=1.5", "Name=" + escape_value(app["label"]),
              "Comment=Android app running on Bifrost", "Exec=" + exec_line(app["package"], state), "Terminal=false",
              # Without a category KDE lists the entry under "Lost & Found". Installed apps carry no Android app category,
              # and what Bifrost runs is mostly games, so all of them go under Games.
              "Categories=Game;", "StartupWMClass=" + desktop_id(app["package"])]
+    if not visible:
+        # Hidden=true would remove the service from KDE's lookup as well as the menu.
+        lines.append("NoDisplay=true")
     if icon:
-        lines.append("Icon=" + escape_value(icon))
+        lines.append("Icon=" + escape_value(str(Path(icon).absolute())))
     lines += ["X-Asgard-Package=" + app["package"], "X-Asgard-State=" + escape_value(str(Path(state).resolve()))]
     return "\n".join(lines) + "\n"
 
@@ -168,34 +177,43 @@ def launchable(app):
             and bool(PACKAGE.fullmatch(app["package"])))
 
 
-def write_entry(app, state):
+def made_here(path, state):
+    """Do not replace another library's registration, a manual entry or a symlink."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    package = path.name[len(PREFIX):-len(".desktop")]
+    return ("X-Asgard-Package=" + package in lines
+            and "X-Asgard-State=" + escape_value(str(Path(state).resolve())) in lines)
+
+
+def write_entry(app, state, *, visible=True):
     path = entry_path(app["package"])
+    if path.is_symlink() or (path.exists() and not made_here(path, state)):
+        return None
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(entry_text(app, state, icon_file(app, state)))
-    temporary.replace(path)
+    text = entry_text(app, state, icon_file(app, state), visible=visible)
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        return path
+    with staging_file(path) as temporary:
+        temporary.write_text(text, encoding="utf-8")
+        temporary.replace(path)
     return path
 
 
-def made_here(path, state):
-    """Whether an entry file was written for this state root; one for another root, or by hand, is not ours to remove."""
-    try:
-        text = path.read_text()
-    except (OSError, UnicodeDecodeError):
-        return False
-    return ("X-Asgard-State=" + escape_value(str(Path(state).resolve()))) in text.splitlines()
-
-
 def sync(state, apps, only=None):
-    """Make the entries match the installed apps (or just `only`): write those that can be launched and remove the ones
-    this state root made for apps that are gone. Returns (written, removed) package lists."""
-    keep = {app["package"]: app for app in apps if launchable(app) and wanted(app, state)}
+    """Register all launchable apps. Report visible menu entries and obsolete registrations removed."""
+    keep = {app["package"]: app for app in apps if launchable(app)}
     written, removed = [], []
     for package, app in keep.items():
         if only not in (None, package):
             continue
-        write_entry(app, state)
-        written.append(package)
+        visible = wanted(app, state)
+        if write_entry(app, state, visible=visible) and visible:
+            written.append(package)
     directory = applications_dir()
     for path in sorted(directory.glob(PREFIX + "*.desktop")) if directory.is_dir() else ():
         package = path.name[len(PREFIX):-len(".desktop")]

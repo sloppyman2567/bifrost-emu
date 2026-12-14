@@ -3710,13 +3710,14 @@ session. The supervisor forwards interruption, terminates owned descendants,
 removes its log socket, and propagates guest failure; a requested timeout returns
 124 and interruption returns 130. Normal runs have no time limit.
 
-Before it starts anything, the supervisor (`android_package.py run`, run as a program) moves itself into a transient
-systemd user scope named after the app's menu entry, `app-asgard\x2d<package>-<session id>.scope`
+Before starting any child, the supervisor (`android_package.py run`, run as a program) fills in a missing
+desktop record (hidden from the menu by default) for an older installation and moves itself into a transient
+systemd user scope named for the same application ID, `app-asgard\x2d<package>-<session id>.scope`
 (`android_sessions.enter_app_scope`, systemd's
 [XDG unit naming](https://systemd.io/DESKTOP_ENVIRONMENTS/)). The app, its session Zygote and its helpers inherit
 it, so a process monitor that groups by unit (KDE System Monitor's Applications page) lists the app as itself instead
 of under the library window or terminal that launched it. It moves only out of another application's unit; its own
-menu entry's unit, a unit that is not an application's (a `systemd-run` scope capping memory) and a login session
+desktop entry's unit, a unit that is not an application's (a `systemd-run` scope capping memory) and a login session
 are left alone. The shared realm broker stays with the `asgard` command that started it. Without busctl or a
 reachable systemd user manager the supervisor logs one line to `launcher.log` and stays where it is.
 

@@ -2707,6 +2707,83 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertEqual(self.desktop.remove_all(other), ["org.example.elsewhere"])
         self.assertEqual(self.entries(), ["asgard-org.example.mine.desktop"])
 
+    def menu_entries(self):
+        return sorted(path.name for path in self.desktop.applications_dir().glob("*.desktop")
+                      if "NoDisplay=true" not in path.read_text().splitlines())
+
+    def test_hidden_registration_uses_the_scope_and_window_id_and_survives_menu_changes(self):
+        from android_sessions import app_scope_name, unit_unescape, APP_UNIT
+        app = self.app(label="Example Game\nIcon=bogus")
+        self.assertEqual(self.desktop.sync(self.state, [app]), ([], []))
+        path = self.desktop.entry_path(app["package"])
+        self.assertEqual(self.menu_entries(), [])
+        fields = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+        self.assertEqual(fields["NoDisplay"], "true")
+        self.assertNotIn("Hidden", fields)
+        self.assertEqual(fields["Icon"], str(self.icon))
+        self.assertEqual(fields["Name"], "Example Game Icon=bogus")
+        app_id = self.desktop.window_environment(app["package"])["SDL_APP_ID"]
+        self.assertEqual(path.name, app_id + ".desktop")
+        self.assertEqual(fields["StartupWMClass"], app_id)
+        for session in ("a01", "b02"):
+            unit = app_scope_name("/app.slice/app-org.kde.konsole-1.scope", app_id, session)
+            self.assertEqual(unit_unescape(APP_UNIT.search(unit).group(1)), app_id)
+        if shutil.which("desktop-file-validate"):
+            subprocess.run(["desktop-file-validate", str(path)], check=True)
+        previous = path.stat().st_ino
+        self.desktop.sync(self.state, [app])
+        self.assertEqual(path.stat().st_ino, previous)
+        self.desktop.set_default(self.state, True)
+        self.desktop.sync(self.state, [app])
+        self.assertEqual(self.menu_entries(), [path.name])
+        self.assertEqual(path.read_text(), self.desktop.entry_text(app, self.state, str(self.icon)))
+        self.desktop.set_default(self.state, False)
+        self.desktop.sync(self.state, [self.app(label="Updated", icon=None)])
+        self.assertIn("Name=Updated", path.read_text())
+        self.assertNotIn("Icon=", path.read_text())
+        self.assertEqual(self.menu_entries(), [])
+        self.assertEqual(self.desktop.sync(self.state, []), ([], [app["package"]]))
+        self.assertFalse(path.exists())
+
+    def test_a_hidden_entry_never_replaces_another_library_or_a_manual_entry(self):
+        foreign = self.desktop.write_entry(self.app("org.example.one"), self.root / "other")
+        manual = self.desktop.entry_path("org.example.two")
+        manual.write_text("[Desktop Entry]\nName=Custom\n")
+        link = self.desktop.entry_path("org.example.three")
+        link.symlink_to(manual)
+        originals = [p.read_bytes() for p in (foreign, manual, link)]
+        for visible in (False, True):
+            self.desktop.set_default(self.state, visible)
+            self.desktop.sync(self.state, [self.app("org.example." + n) for n in ("one", "two", "three")])
+            self.assertEqual(self.desktop.remove_all(self.state), [])
+            self.assertTrue(link.is_symlink())
+            self.assertEqual([p.read_bytes() for p in (foreign, manual, link)], originals)
+
+    def test_first_run_backfills_only_this_game_before_its_scope_without_probing_other_sessions(self):
+        name = "org.example.game"
+        app = self.state / name
+        app.mkdir()
+        (app / "package.json").write_text(json.dumps({"package": name, "version_code": "1",
+            "packages": [{"label": "Old install"}], "launcher": {"kind": "native_activity"}}))
+        path = self.desktop.entry_path(name)
+        def check_scope(app_id, session):
+            self.assertEqual((app_id, session), (path.stem, "aa"))
+            self.assertIn("Name=Old install", path.read_text())
+            self.assertIn("NoDisplay=true", path.read_text())
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch("android_sessions.enter_app_scope", side_effect=check_scope), \
+                patch("android_sessions.control", side_effect=AssertionError), \
+                patch("subprocess.Popen", side_effect=AssertionError):
+            package.register_session(self.state, name, "aa")
+            with patch.object(package, "installed_apps", side_effect=AssertionError):
+                package.register_session(self.state, name, "aa")
+        self.assertEqual(self.desktop.remove_all(self.state), [name])
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch("android_sessions.enter_app_scope") as scope, patch.dict(os.environ, {"ASGARD_DESKTOP_ENTRIES": "0"}):
+            package.register_session(self.state, name, "bb")
+            scope.assert_called_once_with(path.stem, "bb")
+            self.assertFalse(path.exists())
+
     def test_a_per_app_setting_and_the_state_default_decide_which_apps_get_an_entry(self):
         import android_settings
         names = ("one", "two", "three")
@@ -2715,21 +2792,22 @@ class DesktopEntryTests(unittest.TestCase):
         # Nothing is added to the menu until it is asked for.
         self.assertFalse(self.desktop.default_on(self.state))
         self.assertEqual(self.desktop.sync(self.state, apps), ([], []))
-        self.assertEqual(self.entries(), [])
+        self.assertEqual(self.menu_entries(), [])
+        self.assertEqual(len(self.entries()), 3)
         # One app turned on: only its entry.
         android_settings.save(self.state / "org.example.two", {"menu_entry": True})
         self.assertEqual(self.desktop.sync(self.state, apps), (["org.example.two"], []))
-        self.assertEqual(self.entries(), ["asgard-org.example.two.desktop"])
+        self.assertEqual(self.menu_entries(), ["asgard-org.example.two.desktop"])
         # The default on: apps with no setting follow it, and one that said off stays off.
         self.desktop.set_default(self.state, True)
         android_settings.save(self.state / "org.example.one", {"menu_entry": False})
         written, removed = self.desktop.sync(self.state, apps)
         self.assertEqual((sorted(written), removed), (["org.example.three", "org.example.two"], []))
-        self.assertEqual(self.entries(), ["asgard-org.example.three.desktop", "asgard-org.example.two.desktop"])
+        self.assertEqual(self.menu_entries(), ["asgard-org.example.three.desktop", "asgard-org.example.two.desktop"])
         # The default back off: only the app that says on keeps its entry.
         self.desktop.set_default(self.state, False)
         self.desktop.sync(self.state, apps)
-        self.assertEqual(self.entries(), ["asgard-org.example.two.desktop"])
+        self.assertEqual(self.menu_entries(), ["asgard-org.example.two.desktop"])
         # A damaged default file means off.
         (self.state / self.desktop.DEFAULT_FILE).write_text("not json")
         self.assertFalse(self.desktop.default_on(self.state))
@@ -2754,19 +2832,38 @@ class DesktopEntryTests(unittest.TestCase):
         with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
                 patch.object(package, "installed_apps", return_value=[self.app()]), patch("builtins.print"):
             package.update_desktop(self.state)
-            self.assertEqual(self.entries(), [])  # off by default: installing or syncing adds nothing
+            self.assertEqual(self.menu_entries(), [])  # off by default: registration adds no menu shortcut
             args.value = "on"; package.configure(args)
-            self.assertEqual(self.entries(), ["asgard-org.example.game.desktop"])
+            self.assertEqual(self.menu_entries(), ["asgard-org.example.game.desktop"])
             args.value = "off"; package.configure(args)
-            self.assertEqual(self.entries(), [])
+            self.assertEqual(self.menu_entries(), [])
             args.value = "on"; package.configure(args)
             args.value = None; args.reset = True; package.configure(args)  # reset: back to the default, which is off
-            self.assertEqual(self.entries(), [])
+            self.assertEqual(self.menu_entries(), [])
             # Another setting does not touch the menu.
             args.value = "on"; args.reset = False; package.configure(args)
             (self.desktop.applications_dir() / "asgard-org.example.game.desktop").unlink()
             args.key = "network"; args.value = "offline"; package.configure(args)
-            self.assertEqual(self.entries(), [])
+            self.assertEqual(self.menu_entries(), [])
+
+    def test_icon_refresh_respects_the_opt_out_and_writes_once(self):
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch.object(package, "installed_apps", return_value=[self.app()]), \
+                patch.object(package, "refresh_icons"), patch.object(self.desktop, "sync") as sync, \
+                patch.object(sys, "argv", ["asgard", "refresh-icons"]):
+            with patch.dict(os.environ, {"ASGARD_DESKTOP_ENTRIES": "0"}):
+                self.assertEqual(package.main(), 0)
+                sync.assert_not_called()
+            self.assertEqual(package.main(), 0)
+            sync.assert_called_once()
+
+    def test_registration_failure_does_not_skip_grouping(self):
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch.object(package, "installed_apps", return_value=[self.app()]), \
+                patch.object(self.desktop, "write_entry", side_effect=PermissionError), \
+                patch("android_sessions.enter_app_scope") as scope, patch("sys.stderr"):
+            package.register_session(self.state, "org.example.game", "bb")
+            scope.assert_called_once_with("asgard-org.example.game", "bb")
 
     def test_only_the_default_state_root_gets_entries(self):
         with patch.object(self.desktop.android_paths, "state_root", return_value=self.state):
