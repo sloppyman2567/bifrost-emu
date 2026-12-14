@@ -26,7 +26,7 @@ struct DebugFlags {
     bool media_trace = false; // BIFROST_MEDIA_TRACE — decoded frame transport
     // ── X protocol wire / fd-lifecycle traces ─────────────────────────
     size_t jit_cache_initial_mb = 64; // BIFROST_JIT_CACHE_INITIAL_MB: growth-regression diagnostic
-    size_t jit_cache_mb = 512; // BIFROST_JIT_CACHE_MB: code-cache budget before the JIT is replaced (1..1024 MiB)
+    size_t jit_cache_mb = 512; // BIFROST_JIT_CACHE_MB: code cache budget (1..1024 MiB); shared JITs can recycle chunks
     int jit_block_limit = 0; // BIFROST_JIT_BLOCK_LIMIT: override both Lean and promoted limits (8..128)
     bool xtrace   = false;  // BIFROST_XTRACE     — X wire + fd lifecycle
     bool xfull    = false;  // BIFROST_XFULL      — full X request payload dumps

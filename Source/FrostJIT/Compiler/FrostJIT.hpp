@@ -318,8 +318,8 @@ public:
     inline static thread_local uint64_t tls_retire_seen_ = 0;
     void invalidate_dispatch_cache(int reason) {
         cache_bumps_[reason].fetch_add(1, std::memory_order_relaxed);
-        // Reason 0 is a block retirement: its pcs go through retire_ring_, so the "drop everything"
-        // generation stays put and the caches keep their other entries.
+        // Reason 0 records retired PCs in retire_history() without bumping the full-cache
+        // generation. Readers that can replay the history keep their other entries.
         if (reason != 0) {
             cache_generation_.store(next_cache_generation_.fetch_add(1, std::memory_order_relaxed),
                                     std::memory_order_release);

@@ -1020,8 +1020,8 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
         for (uint64_t pc : selected) side_exit_table_.erase(pc);
     }
     const std::vector<uint64_t>& victims = with_stubs.empty() ? selected : with_stubs;
-    // Publish the victims before the epoch bump: each thread erases exactly these pcs on its next
-    // sync instead of dropping its whole dispatch cache (see retire_ring_).
+    // Publish the victims to retire_history() before the epoch bump. Threads that can replay
+    // the history erase those PCs instead of clearing their whole dispatch cache.
     for (uint64_t vpc : victims) note_retired_pc(vpc);
     invalidate_dispatch_cache(0);
     auto unpatch_slot = [&](size_t off) {

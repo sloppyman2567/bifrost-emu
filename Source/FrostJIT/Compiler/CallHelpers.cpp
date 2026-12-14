@@ -419,18 +419,14 @@ void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,
 }
 // ── emit_call_interp ───────────────────────────────────────────────────
 void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
-    // flush ALL dirty vregs BEFORE materializing flags: emit_materialize_flags clobbers RAX/RCX/RDX, and if those held
-    // dirty vregs their values would be lost before flush_all_vregs could spill them (state corruption in __multf3 blocks
-    // printed printf("%f", 3.14) as "2.000000").
+    // Write dirty guest registers back before handing control to the interpreter.
     flush_all_vregs();
     // Materialize host flags to pstate if valid.
     if (flags_in_host_) {
         if (!host_flags_match_pstate()) emit_materialize_flags(flags_from_sub_);
         flags_in_host_ = false;
-        // emit_materialize_flags clobbers RAX/RCX/RDX. Drop their
-        // cache mappings (values were already flushed above, so
-        // dirty vregs are safe — just drop the stale associations).
-        // use bitmask helper.
+        // Flag packing preserves RAX here. Conservatively discard all three scratch mappings;
+        // their guest values were already written back.
         invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
     }
     // flush_all_vregs already called above (before

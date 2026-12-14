@@ -2,9 +2,10 @@
 //
 // The core of a renewable FrostJIT leases its code in kCodeChunk pieces like every compiler, so each published block lies
 // in one chunk. A chunk is open while its lessee writes in it and sealed once the lessee moves on. When the unused and
-// freed chunks fall to a sixteenth of the budget, recycle_code_chunks retires the blocks of the oldest eighth of the sealed
-// chunks with retire_blocks_locked (the same unlinking a code change gets: chain slots, edges, direct calls and every
-// thread's dispatch caches), a slice at a time in multithreaded code, and advances the generation epoch. A chunk's bytes are leased again only once every thread
+// freed chunks fall to a sixteenth of the capacity (at least one chunk), recycling selects the oldest sealed, unpinned
+// chunks, up to an eighth of total capacity (at least one if available). retire_blocks_locked unlinks their blocks
+// as it would for a code change, in slices for multithreaded code. Recycling then advances the generation epoch.
+// A chunk's bytes are leased again only once every thread
 // has passed that epoch (jit_generations::passed, see Generations.hpp): until then a thread may still be running the
 // retired code or hold a function pointer into it. A compile that finds no chunk meanwhile interprets its block and
 // tries again later; only when nothing can be freed does the old path run (interpreter fallback and a renewal).
@@ -80,7 +81,7 @@ bool FrostJIT::reuse_code_chunk_locked(size_t& start) {
     chunk.edges.clear();
     // Its fault sites go with its code; no thread can fault there now.
     if (fault_chunks_ && c < fault_chunk_count()) fault_chunks_[c].count.store(0, std::memory_order_release);
-    // A jump that was missed by the unlinking traps here instead of running whatever is emitted next.
+    // Without W^X, fill with INT3 to help catch stale jumps into bytes not yet overwritten.
     if (!wex_enabled_) std::memset(code_buf_ + start, 0xCC, kCodeChunk);
     recycle_chunks.fetch_add(1, std::memory_order_relaxed);
     return true;

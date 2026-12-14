@@ -10,15 +10,15 @@
 #   ./Scripts/Setup/install-rootfs.sh --profile NAME # a named rootfs: <data>/rootfs.d/NAME (bifrost-emu --rootfs-profile NAME)
 #   ./Scripts/Setup/install-rootfs.sh --games        # also Linux game libraries (OpenAL, SDL2_ttf, Vorbis, ...); profile "games"
 #   ./Scripts/Setup/install-rootfs.sh --rebuild      # with --games: rebuild from scratch instead of updating an existing install
-#   ./Scripts/Setup/install-rootfs.sh --no-fetch     # never download; use toolchains already in Tools/
+#   ./Scripts/Setup/install-rootfs.sh --no-fetch     # use toolchains already in Tools/; optional libraries may still download
 #   ./Scripts/Setup/install-rootfs.sh --uninstall    # remove the rootfs at the chosen location
 #   ./Scripts/Setup/install-rootfs.sh --help
 #
-# The rootfs is built next to its destination and renamed into place, so a
-# failed run leaves an existing install untouched. Run it as your own user;
-# it downloads the glibc and musl toolchains into the checkout's Tools/ unless
-# --no-fetch is given (the make targets use --no-fetch so root never downloads).
-# --games downloads the game libraries from Debian (fetch-game-libs.py) even with --no-fetch. When the
+# The rootfs is built next to its destination and renamed into place. If publication
+# fails, the installer tries to restore the previous tree. If restoration also fails,
+# it keeps the backup and prints its path. Run setup as your own user.
+# --no-fetch skips glibc and musl toolchain downloads; --full and --games can still fetch libraries.
+# --games gets the game libraries from Debian (fetch-game-libs.py). When the
 # destination already is a rootfs, --games checks its game libraries against the Debian index, exits if they are
 # current, and otherwise updates a copy of it in place of rebuilding (no toolchains needed); --rebuild forces a rebuild.
 set -euo pipefail
