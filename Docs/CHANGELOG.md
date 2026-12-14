@@ -54,7 +54,8 @@ These notes include changes made after the original 2.0.0 build. Update your ins
   a potentially trapping floating-point instruction. Flag lookahead now checks the successor code or
   loop instructions it relied on.
 - The optional disk cache reads and verifies records with less work and retains more warm translations
-  as it fills. Code with guest instruction counting no longer shares records with ordinary runs.
+  as it fills. Code with guest instruction counting no longer shares records with ordinary runs. Background merges batch their writes
+  instead of issuing a separate write for each block.
 - Some blocks can be recorded after one emission rather than two. Blocks that cannot prove relocation
   still get a second emission to check it. When disk caching and Carry are both enabled, sustained
   hits can become Carry code in memory; the disk copy stays in the simpler Lean form.

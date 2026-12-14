@@ -115,6 +115,30 @@ using the populated cache, as medians. The private cache budget was 256 MiB; the
 controls forced immediate compaction to exercise it rather than using the normal
 15-second delay. The recorded launch still needs work. No game or user account was used.
 
+## What still makes an empty disk cache slow (2026-12-14)
+
+Sampled one in 101 calls to finish recording in a scratch build running offline microG
+Settings. Of 1,792 samples on the app's main thread, the second, shifted compilation
+used 68% of sampled recording time. Submitting the finished record used 8%. This
+breaks down the recording stage, not all time before the first frame.
+
+A scratch allowlist for more straight-line integer operations almost quintupled
+single-emission records in the small dispatch fixture (512 to 2,317 in separate
+runs) but lifted coverage in microG only from about 153k to 156k records. A separate
+verify launch checked 155,191 single-emission candidates and found no mismatches
+against the shifted compiler. Four matched cold launches with normal delayed
+compaction had medians of 3,988 ms baseline and 4,004 ms candidate to the first GPU
+frame; two of four were faster, and the median paired change was +0.2%. The wider
+allowlist is not included.
+
+A separate sample of 1,364 rejected block shapes had 422 with an interior ADRP,
+337 ending in BL, and 163 ending in BLR. These three account for about two-thirds
+of the rejected shapes in that sample. ADRP writes a page-relative address, and BL
+and BLR write the return PC to X30. The next single-emission path needs to preserve
+that address information through IR and code generation; simply widening the
+allowlist cannot prove those values relocate. Keep the shifted compiler as the
+verification reference, including loads on both sides of the 4 GiB boundary.
+
 ## Record eligible Lean blocks from one emission (2026-12-13)
 
 On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,
