@@ -524,7 +524,7 @@ uninstall:
 	  done; true; }
 	rm -f $(DESTDIR)$(PREFIX)/bin/bifrost-emu
 	rm -f $(DESTDIR)$(PREFIX)/lib/bifrost/libSDL3.so*
-	-rmdir $(DESTDIR)$(PREFIX)/lib/bifrost 2>/dev/null
+	@rmdir "$(DESTDIR)$(PREFIX)/lib/bifrost" 2>/dev/null || :
 
 # Debian/Ubuntu package (needs build-essential, debhelper and the Build-Depends in debian/control):
 # writes ../bifrost-emu_<version>_amd64.deb. Install it with `sudo apt install ../bifrost-emu_*.deb`.
@@ -604,6 +604,11 @@ install-rootfs:
 
 uninstall-rootfs:
 	Scripts/Setup/install-rootfs.sh --prefix "$(DESTDIR)$(PREFIX)" --uninstall
+
+# Remove only the source install under /usr/local, even if PREFIX is set.
+.PHONY: uninstall-global
+uninstall-global:
+	$(MAKE) PREFIX=/usr/local uninstall-asgard uninstall uninstall-rootfs
 
 clean:
 	rm -rf build bifrost-emu bifrost-emu-dbg *.o *.d libbifrost.a

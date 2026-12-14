@@ -115,6 +115,11 @@ asgard-setup                                      # once: ~1.3 GB of pinned down
 
 ### For all users, under /usr/local
 
+From the source folder, run `sudo make uninstall-global` to remove the source-installed emulator,
+Asgard, and the default Linux rootfs from `/usr/local`. It leaves the checkout, per-user installs,
+and Android apps and saves alone. To see which copies are still on your PATH, run
+`type -a bifrost-emu asgard`. For distro packages, use your package manager instead.
+
 ```bash
 make deps                                 # once: the host packages
 make -j$(nproc)                           # build as yourself, never with sudo
