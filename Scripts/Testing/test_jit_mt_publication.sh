@@ -35,7 +35,7 @@ ring_size 128 16384 BIFROST_JIT_LARGE_RETIRE_RING=0junk
 env -u BIFROST_ROOT -u BIFROST_NO_CHAIN -u BIFROST_NO_CHAIN_SKIP BIFROST_JIT_CACHE_MB=16 \
     timeout -s KILL 30 "$task_tmp/compaction"
 # Pin a live generation while its worker retires the oldest batch with no spare chunks.
-"${CXX:-g++}" -O2 -std=c++20 -pthread -fno-access-control -IInclude -ISource Tests/Unit/jit_cache_worker.cpp \
+"${CXX:-g++}" -O2 -std=c++20 -pthread -fno-access-control -IInclude -ISource -Wl,--wrap=pthread_create Tests/Unit/jit_cache_worker.cpp \
     "$HOST_LIB_DIR"/libbifrost.a $(sed -n "s/^LDFLAGS=//p" "$HOST_LIB_DIR"/.build-config) -o "$task_tmp/worker"
 for large in 0 1; do
     env -u BIFROST_ROOT -u BIFROST_NO_CHAIN -u BIFROST_NO_CHAIN_SKIP BIFROST_JIT_CACHE_MB=16 \

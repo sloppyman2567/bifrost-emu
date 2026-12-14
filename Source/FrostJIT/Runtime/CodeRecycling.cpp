@@ -20,6 +20,7 @@
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include <algorithm>
+#include <csignal>
 #include <cstring>
 #include <exception>
 #include <new>
@@ -186,10 +187,20 @@ void FrostJIT::recycle_code_chunks() {
         pthread_attr_t attr;
         if (pthread_attr_init(&attr) == 0) {
             pthread_attr_setstacksize(&attr, 512 * 1024);
-            recycler_started_ = pthread_create(&recycler_thread_, &attr, [](void* p) -> void* {
-                static_cast<FrostJIT*>(p)->run_recycler();
-                return nullptr;
-            }, this) == 0;
+            // A process signal caught here would queue a guest signal without interrupting
+            // a guest syscall. Block asynchronous signals before creation, not in run_recycler:
+            // the new thread inherits this mask. Keep host fault and abort handling intact.
+            sigset_t blocked, saved;
+            sigfillset(&blocked);
+            for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS, SIGABRT})
+                sigdelset(&blocked, sig);
+            if (pthread_sigmask(SIG_BLOCK, &blocked, &saved) == 0) {
+                recycler_started_ = pthread_create(&recycler_thread_, &attr, [](void* p) -> void* {
+                    static_cast<FrostJIT*>(p)->run_recycler();
+                    return nullptr;
+                }, this) == 0;
+                if (pthread_sigmask(SIG_SETMASK, &saved, nullptr) != 0) std::terminate();
+            }
             pthread_attr_destroy(&attr);
         }
     }

@@ -3,7 +3,10 @@
 #include "FrostJIT/Runtime/Generations.hpp"
 #include "System/Core/Emulator.hpp"
 #include <cassert>
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
+#include <poll.h>
 #include <future>
 #include <memory>
 #include <sys/wait.h>
@@ -19,9 +22,74 @@ static void idle(J& j) {
     assert(j.recycler_started_);
 }
 
+// Inspect the real worker before its first instruction, not once run_recycler has
+// already had a chance to change its mask. Only intercept the test instance.
+using Start = void* (*)(void*);
+extern "C" int __real_pthread_create(pthread_t*, const pthread_attr_t*, Start, void*);
+static J* observed;
+static Start worker;
+static bool fail_create;
+static sigset_t initial;
+extern "C" int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* attr, Start start, void* arg) {
+    if (!observed || arg != observed) return __real_pthread_create(thread, attr, start, arg);
+    if (fail_create) return EAGAIN;
+    worker = start;
+    return __real_pthread_create(thread, attr, [](void* p) -> void* {
+        assert(!pthread_sigmask(SIG_SETMASK, nullptr, &initial));
+        return worker(p);
+    }, arg);
+}
+
+static volatile sig_atomic_t caught;
+static void check_signals() {
+    auto owner = std::make_unique<J>();
+    J& j = *owner;
+    j.set_renewable(true);
+    j.mt_active_.store(true);
+    sigset_t caller, saved;
+    sigemptyset(&caller);
+    sigaddset(&caller, SIGUSR2);
+    assert(!pthread_sigmask(SIG_SETMASK, &caller, &saved));
+    observed = &j;
+    for (bool fail : {true, false}) {
+        fail_create = fail;
+        j.recycle_wanted_.store(true);
+        j.recycle_code_chunks();
+        sigset_t now;
+        assert(!pthread_sigmask(SIG_SETMASK, nullptr, &now));
+        for (int sig = 1; sig < NSIG; ++sig)
+            assert(sigismember(&now, sig) == sigismember(&caller, sig));
+        if (fail) assert(!j.recycler_started_ && !j.recycle_wanted());
+        else idle(j);
+    }
+    observed = nullptr;
+    for (int sig : {SIGINT, SIGTERM, SIGCHLD, SIGUSR1, SIGUSR2, SIGALRM, SIGWINCH, SIGRTMIN, 63})
+        assert(sigismember(&initial, sig) == 1);
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS, SIGABRT})
+        assert(!sigismember(&initial, sig));
+
+    // With the guest-side caller temporarily masked, a process signal must remain
+    // pending and interrupt its wait on unmask, not wake the idle recycler.
+    struct sigaction action{}, old{};
+    action.sa_handler = [](int sig) { caught = sig; };
+    sigemptyset(&action.sa_mask);
+    assert(!sigaction(SIGUSR1, &action, &old));
+    sigset_t blocked = caller;
+    sigaddset(&blocked, SIGUSR1);
+    assert(!pthread_sigmask(SIG_SETMASK, &blocked, nullptr));
+    assert(!kill(getpid(), SIGUSR1));
+    const timespec limit{1, 0};
+    assert(ppoll(nullptr, 0, &limit, &caller) == -1 && errno == EINTR && caught == SIGUSR1);
+    assert(!sigaction(SIGUSR1, &old, nullptr));
+    assert(!pthread_sigmask(SIG_SETMASK, &saved, nullptr));
+    j.stop_recycler();
+    std::puts("jit_cache_worker: startup mask, failed creation and process signal wakeup PASS");
+}
+
 int main(int argc, char** argv) {
     const bool large = argc == 2 && argv[1][0] == '1';
     J::force_rwx_code_buffers();
+    check_signals();
     auto emu = std::make_unique<Emulator>();
     auto owner = std::make_unique<J>();
     J& j = *owner;

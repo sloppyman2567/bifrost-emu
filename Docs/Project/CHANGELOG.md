@@ -78,6 +78,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   a short delay is less likely to flush unrelated thread-local entries. A compiler starting during a table
   rebuild now uses the right register layouts when linking jumps. Targeted cache stress and differential tests
   passed; this has not been measured as a gameplay frame-time improvement.
+- The cache recycler blocks asynchronous host signals from startup, so it cannot take a guest-directed signal
+  that needs to interrupt a guest syscall. The creating thread's original signal mask is restored.
 - Saving guest condition flags no longer evicts allocated registers when the next operation doesn't use fixed scratch registers.
 - One Subway Surfers warm launch reached its first frame sooner than the cold launch. Repeated gameplay traces
   did not show a consistent improvement in tail frame times. Keep startup and gameplay comparisons separate.

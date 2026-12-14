@@ -441,7 +441,8 @@ so a block never spans two. When only a sixteenth of the cache is left, the olde
 - Their blocks are retired the way changed code is: chain slots, edges, direct calls and dispatch caches stop pointing at them. A hot block among them
   is translated again on its next run, as Carry straight away if it had been promoted.
 - In multithreaded mode the first request starts one worker. It retires blocks and rebuilds the tables in short slices, letting compilers and
-  readers through between them. It sleeps between requests. Single-threaded mode and a failed worker start keep the work on the caller.
+  readers through between them. It sleeps between requests. It inherits a mask that keeps guest-directed signals off the worker
+  so they can interrupt a blocked guest syscall. Single-threaded mode and a failed worker start keep the work on the caller.
 - The bytes are reused once every thread has passed a dispatch boundary since then, or is parked in a syscall (`jit_generations::fence` and `passed`,
   `Runtime/Generations.hpp`). The requesting thread must cross that boundary too. Each new lease resets just its chunk, including fault sites,
   Carry profiles, Lean budgets and edge ownership.

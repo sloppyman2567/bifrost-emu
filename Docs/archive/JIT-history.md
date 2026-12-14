@@ -2,6 +2,18 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep guest-directed signals off the recycler (2026-12-14)
+
+The worker inherited the creating thread's signal mask. A host handler on the worker could queue a signal
+without interrupting a blocked guest syscall. Block asynchronous signals before creating the worker, leave
+host faults and abort alone, then restore the caller's mask even if creation fails. If blocking fails, recycle
+on the caller instead.
+
+The worker test failed on the inherited mask before the fix. It checks the actual thread at entry, forces a
+creation failure, checks the caller's mask and delivers a process signal during a wait. In four separate ARM64
+guest runs, each after 79 recycling rounds at 1 MiB, SIGUSR1 ran the guest handler and interrupted poll with EINTR.
+This checks the recycler, not every host thread.
+
 ## Select the current register layout before linking edges (2026-12-14)
 
 Between compaction slices the serialized compiler could collect a new block's edges using a register layout
