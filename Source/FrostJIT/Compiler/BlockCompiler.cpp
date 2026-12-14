@@ -1444,7 +1444,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // These adjacent vector ops have no GPR inputs, results or side exits.
         if (inst.op == IROp::SIMD_FP_FMA && !dbg().need_store_pc() && !dbg().jit_verify &&
             !dbg().jit_slow_stores && !recording_ && !record_oracle_ && !allocation_profile_active_ &&
-            !profile_sections_active_ && !nzcv_lazy_.active && !rp_mirrors_) {
+            !profile_sections_active_ && !nzcv_lazy_.active) {
             if (unsigned count = compile_fma_group()) {
                 i += count - 1;
                 continue;

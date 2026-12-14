@@ -33,6 +33,15 @@ unsigned FrostJIT::compile_fma_group() {
         if (n && (op.src1 == a.dest || op.src2 == a.dest)) break;
     }
     if (n < 2) return 0;
+    // A group skips the main loop's per-op mirror release and takes
+    // one GPR snapshot for every replayed FMA. Only do so when the
+    // whole span leaves the same GPR ownership and recovery contract.
+    if (rp_mirrors_) {
+        for (size_t k = i; k < i + n; ++k)
+            if (!kills_per_op_[k].empty()) return 0;
+        for (const CarryWrite& w : carry_writes_)
+            if (w.store < static_cast<int>(i + n) && w.through >= static_cast<int>(i)) return 0;
+    }
     clobber_flags();
     const bool dbl = width == 8;
     if (!pair || a.fp_fma_params().lane < 0) emit_vex3(1, false, 0, 0, 0, vec_xmm(a.dest), true, 0x28);

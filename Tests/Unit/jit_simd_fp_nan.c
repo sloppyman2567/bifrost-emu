@@ -215,6 +215,35 @@ int main(int argc, char **argv) {
     { uint32_t w[4]={0x40A00000u,0x40A00000u,0x7FC00003u,0x40A00000u};
       expect_s("indexed FMA chain",d,w); }
 
+    // Promote a non-loop block with 12 GPR results and NZCV live across
+    // a pair and a chain. Enter through both a direct and an indirect
+    // edge, and let either half take the out-of-line NaN replay.
+    for (uint64_t i = 0; i < 4096; ++i) {
+        uint64_t live[13];
+        S4(ONE, ONE, ONE, ONE, a);
+        S4((i & 2) ? SN3 : ONE, ONE, ONE, (i & 4) ? SN3 : ONE, b);
+        __asm__ volatile(
+            "ldr q0,[%0]\n ldr q1,[%0]\n ldr q2,[%1]\n ldr q3,[%0]\n"
+            "tbz %2,#0,1f\n adr x16,1f\n br x16\n"
+            "1: .irp r,4,5,6,7,8,9,10,11,12,13,14,15\n add x\\r,%2,#\\r\n .endr\n"
+            "cmp %2,#3072\n fmla v0.4s,v2.4s,v3.s[1]\n fmla v1.4s,v3.4s,v2.s[3]\n"
+            "fmla v0.4s,v3.4s,v3.s[2]\n fmla v0.4s,v3.4s,v3.s[1]\n"
+            "cset x16,hs\n str x16,[%3,#96]\n stp x4,x5,[%3]\n stp x6,x7,[%3,#16]\n"
+            "stp x8,x9,[%3,#32]\n stp x10,x11,[%3,#48]\n stp x12,x13,[%3,#64]\n"
+            "stp x14,x15,[%3,#80]\n str q0,[%4]\n str q1,[%5]\n"
+            :: "r"(a), "r"(b), "r"(i), "r"(live), "r"(d), "r"(second)
+            : "x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16",
+              "v0","v1","v2","v3","cc","memory");
+        int bad = live[12] != (i >= 3072);
+        for (unsigned r = 0; r < 12; ++r) bad |= live[r] != i + r + 4;
+        for (unsigned r = 0; r < 4; ++r) {
+            bad |= d[r] != (b[r] == SN3 ? 0x7FC00003u : 0x40800000u);
+            bad |= second[r] != (b[3] == SN3 ? 0x7FC00003u : 0x40000000u);
+        }
+        ++checks;
+        if (bad) { ++failures; printf("FAIL FMA live GPRs at %lu\n", (unsigned long)i); break; }
+    }
+
     if (failures) {
         printf("%d/%d checks failed\n", failures, checks);
         return 1;
