@@ -134,7 +134,9 @@ bool FrostJIT::nzcv_flags_dead_ahead() {
         }
         if (!nzcv_lazy_safe_op(x)) return false;
         if (x.op == IROp::LOAD_MEM || x.op == IROp::STORE_MEM) {
-            if (!tried) { tried = true; have = nzcv_recipe(insts, at, r); }
+            // Check through the first fault site: an op that clobbers host flags
+            // can also overwrite a setter input before the access.
+            if (!tried) { tried = true; have = nzcv_recipe(insts, i, r); }
             if (!have || wrote) return false;  // its fault exit could not recompute the flags
             last_site = i;
         }

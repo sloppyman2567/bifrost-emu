@@ -72,8 +72,9 @@ can't forward that. A 64-bit vector result is zero-extended and stored as 16 byt
 
 **Flags.** `CPU::nzcv_host` holds the flags the way `lahf; seto al` leaves them: N in bit 15, Z in bit 14, the inverted carry in bit 8 and V in bit 0. Loading them back
 only changes RAX. Saving them for an operation that uses no fixed scratch preserves every mapped register. Flags stay in the host's own flags as long as nothing needs them elsewhere. A block may skip saving them only if the next block overwrites all four
-before anything can fault, because a signal handler must see them. Inside a block, a memory access no longer saves them first when the next `cmp`, `cmn` or `tst`
-comes before anything else that could read them: the access's fault exit works them out again from that compare's registers (`nzcv_lazy_`, `Flags.cpp`). Test:
+before anything can fault, because a signal handler must see them. Inside a block, if the next `cmp`, `cmn` or `tst` comes before any other flag reader,
+a fault exit can reconstruct the previous flags from the setter's inputs (`nzcv_lazy_`, `Flags.cpp`). The compiler
+checks those inputs from the setter through the last possible fault, including writes before the first access. Test:
 `jit_nzcv_fault`. In C++, use `nzcv()` and `set_nzcv()`.
 
 The exit scan records only the prefix through that flag overwrite as a code dependency. A loop uses the same scan on its own words

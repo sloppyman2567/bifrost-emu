@@ -155,6 +155,13 @@ static void round_of_probes(void) {
     PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 0x1357, 0x2468, 0x1357);
     PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 5, 5, 5);
     PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, big, 1, big);
+    // Force a block entry before the comparison so the inputs are live,
+    // not propagated constants. EOR overwrites an input before the first fault.
+    PROBE("b 2f\n\t2: cmp x19, x20", "eor x19, x19, x20",
+          "ldr x10, [%[addr]]", SUB, 1, big, 1, big + 1);
+    // A shifted ADD preserves the compare, including C and V, at the next fault.
+    PROBE("b 2f\n\t2: and x11, x20, #0x3ff\n\tcmp x19, x20", "add x19, x19, x11, lsl #6",
+          "ldr x10, [%[addr]]", SUB, 1, big, 1, big + 64);
     PROBE("cmp w19, w20", "", "ldr w10, [%[addr]]", SUB, 0, 0x80000000u, 1, 0x80000000u);
     PROBE("cmp x19, #0x123", "", "ldrb w10, [%[addr], #7]", SUB, 1, 0x100, 0x123, 0x100);
     PROBE("cmn x19, x20", "", "ldr x10, [%[addr]]", ADD, 1, max, 1, max);
