@@ -282,6 +282,14 @@ On the Ryzen 7 5800X3D, 10 matched pairs with compiler-generated NDK r30 workloa
 by 4.4% for the Android mixed loop and 6.0% for the 64×64 matrix. The 128×128 matrix loop had no eligible
 Q pairs and was unchanged in disassembly. These are kernel timings on the then-current local build, not game FPS.
 
+Consecutive Q loads or consecutive Q stores at increasing offsets from the same temporary can also reuse the
+normalized address. The first address is already inside the guest window (at most 2^46 bytes), so adding a
+nonnegative signed 32-bit difference cannot carry into bit 56. Each separate instruction keeps its own
+bounds gate, page checks and fault recovery. Changing direction or base, or emitting intervening code, ends reuse.
+In six held-out Android pairs against the pair-only build, this cut 128×128 matrix time by 5.82%
+and 64×64 time by 1.12%; the mixed loop was flat. The 128×128 loop went from nine masks to four
+and kept all nine gates. Tag-off hot code was byte-identical in both checked loops.
+
 A Linux program skips the check altogether until it turns tagged addresses on or opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
 reaches whatever the host has mapped there, and faults only if nothing is. An address up to 1 GiB below zero (a small negative offset from a null pointer)
 wraps to just below guest memory, where a 1 GiB empty gap makes it fault; the JIT's own header page sits below that gap. Opening a userfaultfd replaces the

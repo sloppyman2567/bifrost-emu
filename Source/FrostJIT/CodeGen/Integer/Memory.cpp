@@ -87,7 +87,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
         // A nonzero pair_end proves the matching next IR op. No emitted
         // instruction or control flow may intervene. Reserve the unmapped
         // effective address before the allocator can reuse it.
-        if (prev.pair_end && prev.pair_end == code_buf_used_ &&
+        if (prev.inst.op == inst.op && prev.pair_end && prev.pair_end == code_buf_used_ &&
             prev.state.op_index + 1 == cur_op_index_ && prev.inst.src1 == inst.src1 &&
             reg_vreg_[prev.effective] < 0)
             prior = prev.effective;
@@ -315,15 +315,32 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     // architectural state. Never borrow an address across emitted code.
     int prior = -1;
     int span = width;
-    if (lane < 0 && !unguarded && data_tbi() && use_cold_stubs() && cur_insts_ &&
-        skip_fixups_.empty() && !record_oracle_) {
+    int reuse = -1;
+    int32_t delta = 0;
+    const bool tagged_q = lane < 0 && !unguarded && data_tbi() && use_cold_stubs() &&
+        cur_insts_ && skip_fixups_.empty() && !record_oracle_;
+    if (tagged_q) {
         if (!deferred_guards_.empty()) {
             const DeferredGuard& prev = deferred_guards_.back();
-            if (prev.width == 32 && prev.pair_end && prev.pair_end == code_buf_used_ &&
+            if (prev.pair_end && prev.pair_end == code_buf_used_ &&
                 prev.state.op_index + 1 == cur_op_index_ && prev.inst.op == inst.op &&
-                prev.inst.arm_pc == inst.arm_pc && prev.inst.src1 == inst.src1 &&
-                reg_vreg_[prev.effective] < 0)
-                prior = prev.effective;
+                prev.inst.src1 == inst.src1 && reg_vreg_[prev.effective] < 0) {
+                if (prev.width == 32 && prev.inst.arm_pc == inst.arm_pc)
+                    prior = prev.effective;
+                // Reuse only the already normalized address, never the guard,
+                // across distinct instructions. The prior gate or its cold
+                // checks proved it lies below 2^46: a nonnegative signed
+                // displacement cannot carry into bit 56.
+                if (prev.width == 16 && prev.inst.arm_pc + 4 == inst.arm_pc &&
+                    inst.src1 > 32 && inst.src1 < 4096) {
+                    const auto old = load ? prev.inst.ld16_params().offset : prev.inst.st16_params().offset;
+                    const uint64_t distance = offset - old;
+                    if (distance <= INT32_MAX) {
+                        reuse = prev.effective;
+                        delta = static_cast<int32_t>(distance);
+                    }
+                }
+            }
         }
         if (prior < 0 && cur_op_index_ + 1 < cur_insts_->size()) {
             const IRInst& next = (*cur_insts_)[cur_op_index_ + 1];
@@ -341,11 +358,17 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     const bool covered = unguarded || prior >= 0;
     memory_fault_stub_ = 0;
     clobber_flags(false, /*rdx_only=*/true);
-    const int address = prior >= 0 ? prior : ensure_vreg(inst.src1);
+    const int address = prior >= 0 ? prior : reuse >= 0 ? reuse : ensure_vreg(inst.src1);
     const uint16_t saved_pins = pinned_host_regs_;
     pinned_host_regs_ |= (1u << address);
     int effective = address;
-    if (!covered && (disp || data_tbi())) {
+    if (reuse >= 0) {
+        if (delta) {
+            emit_byte(rex(true, reuse >= 8, false, reuse >= 8));
+            emit_byte(0x8D);
+            emit_modrm_disp(reuse, reuse, delta);
+        }
+    } else if (!covered && (disp || data_tbi())) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         if (disp) {
@@ -425,7 +448,9 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         }
         access(pinned >= 0 ? pinned : 0);
     }
-    if (gated && span != width) guard.pair_end = code_buf_used_;
+    if (tagged_q && gated && cur_op_index_ + 1 < cur_insts_->size() &&
+        (*cur_insts_)[cur_op_index_ + 1].op == inst.op)
+        guard.pair_end = code_buf_used_;
     guard.has_site = fault_sites_added_ == sites_before + 1;
     guard.site_index = fault_last_site_;
     memory_fault_stub_ = 0;
@@ -597,9 +622,11 @@ void FrostJIT::flush_deferred_guards() {
         size_t tail = code_buf_used_;
         size_t checked = SIZE_MAX;
         uint32_t target = 0;
+        const bool integer_pair = g.width == 16 && g.pair_end &&
+            (g.inst.op == IROp::LOAD_MEM || g.inst.op == IROp::STORE_MEM);
         if (g.covered) {
             // nothing: the tail starts at the fault exit
-        } else if (g.gated && (g.width <= 8 || (g.width == 16 && g.pair_end)) && use_cold_stubs() && cold_stub_register(g.effective)) {
+        } else if (g.gated && (g.width <= 8 || integer_pair) && use_cold_stubs() && cold_stub_register(g.effective)) {
             const int width = g.width == 1 ? 0 : g.width == 2 ? 1 : g.width == 4 ? 2 : g.width == 8 ? 3 : 4;
             target = guard_stub_[g.effective][width][(g.required & Memory::GUEST_PROT_WRITE) ? 1 : 0];
             emit_byte(0xE8);  // call rel32

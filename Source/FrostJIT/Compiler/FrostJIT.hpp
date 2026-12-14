@@ -960,7 +960,7 @@ private:
         std::vector<size_t> cold;  // jcc placeholders targeting the fault exit
         GuardState state;
         bool covered = false;  // no gate compare of its own: the tail is the fault exit alone
-        size_t pair_end = 0;   // first half checked the pair; effective is live here and nowhere else
+        size_t pair_end = 0;   // pair or adjacent Q access: normalized scratch is live only here
     };
     bool defer_guards_ = false;
     std::vector<DeferredGuard> deferred_guards_;

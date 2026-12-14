@@ -233,6 +233,9 @@ __attribute__((noinline)) static uint64_t pair_at(int kind, uint64_t address, ui
     case 10: PAIR("stp w8,w8,[x9]"); break;
     case 11: PAIR("ldp q0,q1,[x9],#32\n fmov x8,d0\n mov x10,v1.d[1]\n add x8,x8,x10"); break;
     case 12: PAIR("dup v0.2d,x8\n add x10,x8,#1\n dup v1.2d,x10\n stp q0,q1,[x9,#-32]!"); break;
+    case 13: PAIR("ldr q0,[x9]\n ldr q1,[x9,#512]\n fmov x8,d0\n mov x10,v1.d[1]\n add x8,x8,x10"); break;
+    case 14: PAIR("dup v0.2d,x8\n add x10,x8,#1\n dup v1.2d,x10\n str q0,[x9]\n str q1,[x9,#512]"); break;
+    case 15: PAIR("ldr q0,[x9,#16]\n ldp x8,x10,[x9,#496]\n add x8,x8,x10"); break;
     }
     return value;
 }
@@ -395,6 +398,9 @@ int main(void) {
             const uint64_t q = at - 16 + (i & 7);
             pair_at(12, q + 32, PATTERN);
             CHECK(pair_at(11, q, 0) == PATTERN + PATTERN + 1);
+            pair_at(14, q - 512, PATTERN);
+            CHECK(pair_at(13, q - 512, 0) == PATTERN + PATTERN + 1);
+            CHECK(pair_at(15, q - 496, 0) == PATTERN + PATTERN + 2);
             pair_at(9, at + 8, PATTERN);
             CHECK(pair_at(7, at - 8, 0) == PATTERN + PATTERN);
             pair_at(10, at - 4, 0xfffffff1);
@@ -403,12 +409,16 @@ int main(void) {
             CHECK(pair_at(8, at - 4, 0) == 4);
         }
         const uint64_t end = (uint64_t)(base + 2 * PAGE);
+        expect_pair_fault(13, (tag | end) - 512, SIGSEGV, SEGV_ACCERR, end, 0);
+        expect_pair_fault(14, (tag | end) - 512, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(11, (tag | end) - 16, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(12, (tag | end) + 16, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(7, (tag | end) - 8, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(9, (tag | end) + 8, SIGSEGV, SEGV_ACCERR, end, 0);
         if (closed) {
             const uint64_t m = (uint64_t)missing;
+            expect_pair_fault(13, (tag | m) - 512, SIGBUS, BUS_ADRERR, m, 0);
+            expect_pair_fault(14, (tag | m) - 512, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(11, (tag | m) - 16, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(12, (tag | m) + 16, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(7, (tag | m) - 8, SIGBUS, BUS_ADRERR, m, 0);
