@@ -24,6 +24,10 @@ That's 59.9% of native speed and 2.9 times QEMU. It is 0.7% faster than rc.3, wh
 percent, and the development build and rc.3 weren't measured taking turns, so the 0.7% shows no change. Older versions of this page used a different build of CoreMark,
 so only compare numbers from the same table.
 
+A [separate check on December 14](archive/perf/coremark-2026-12-14.md) ran one AArch64 binary under three JITs.
+FrostJIT reached 22,330 iterations/s, Dynarmic 9,848 and ARMeilleure 5,433. The last two used custom Linux harnesses.
+Compare those results with each other, not with the older table above.
+
 ## CoreMark, several threads
 
 Iterations per second for all threads together. These are rc.1's figures from November 25; rc.3 and rc.2 haven't been measured with several threads yet.
