@@ -2,6 +2,16 @@
 
 How fast the JIT is on one PC. These numbers are for comparing builds on the same machine. They don't tell you how fast a game will run.
 
+## Compiled workloads, December 14
+
+In [the latest tests](archive/perf/fresh-2026-12-14.md), FrostJIT led the three Linux JITs
+on both matrix sizes and the mixed integer and floating-point loop. On Android, Waydroid's
+ARM translator finished the 128×128 matrix batch in **157 ms** versus FrostJIT's **232 ms**.
+FrostJIT finished the mixed batch in **172 ms** versus Waydroid's **310 ms**.
+
+The report includes native x86-64 controls, run ranges and CoreMark results. The older
+measurements below are separate sessions.
+
 ## CoreMark, one thread
 
 CoreMark (December 9, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
