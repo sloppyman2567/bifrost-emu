@@ -65,6 +65,15 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     } compile_timer{core_};
     block_words_.clear();
     if (!code_buf_) return nullptr;
+    // The first lease of a parallel compiler can also arrive while a full cache drains.
+    // Do not poison the entire generation for a temporary miss, or reuse a sealed tail.
+    if (!code_lease_end_ && !record_oracle_ && !take_code_lease()) {
+        if (lease_waiting_) {
+            core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
+            return nullptr;
+        }
+        core_->code_budget_exhausted_ = true;
+    }
     if (core_->code_budget_exhausted_.load(std::memory_order_relaxed)) {
         core_->renewal_wanted_.store(true, std::memory_order_relaxed);  // retried: a renewal may have been refused
         BlockEntry fallback;
@@ -104,6 +113,12 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                            with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
     if (!record_oracle_ && !carry_hot && disk_cache_ready(emu)) {
         if (auto cached = install_cached(emu, start_pc)) return cached;
+        // Installing a cached body can also seal the compiler's last chunk.
+        if (!code_lease_end_) {
+            if (lease_waiting_) core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
+            else core_->renewal_wanted_.store(true, std::memory_order_relaxed);
+            return nullptr;
+        }
         begin_recording(start_pc);
     }
     // W^X: toggle the code buffer to writable before emitting x86 code.
@@ -1770,7 +1785,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         }
         // A proof compile that does not fit leaves the block unrecorded; the budget is not the reason. Recycling is freeing
         // chunks: interpret for now and translate again once one is free (no fallback entry, no renewal).
-        if (record_oracle_ || (core_->recycles_code_ && core_->recycle_pending_.load(std::memory_order_relaxed))) {
+        if (record_oracle_ || lease_waiting_) {
             discard_staged();
             if (!record_oracle_) core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
             make_executable();

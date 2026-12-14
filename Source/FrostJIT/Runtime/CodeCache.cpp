@@ -47,7 +47,6 @@ namespace arm64emu {
 std::atomic<uint64_t> FrostJIT::next_cache_generation_{1};
 thread_local const FrostJIT* FrostJIT::tls_cache_owner_ = nullptr;
 thread_local uint64_t FrostJIT::tls_cache_generation_ = 0;
-thread_local uint64_t FrostJIT::tls_retire_seen_ = 0;
 thread_local std::unique_ptr<FrostJIT::IblTable> FrostJIT::tls_ibl_;
 uint64_t (*FrostJIT::lookup_or_translate(Emulator& emu, uint64_t pc))(CPU*, Emulator*) {
     {
@@ -74,7 +73,11 @@ void FrostJIT::lock_table_shared() {
     if (blocks_mutex_.try_lock_shared()) return;
     BIFROST_ZONE("table lock wait");
     const auto start = std::chrono::steady_clock::now();
-    if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock_shared(); })) blocks_mutex_.lock_shared();
+    if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock_shared(); })) {
+        table_waiters_.fetch_add(1, std::memory_order_relaxed);
+        blocks_mutex_.lock_shared();
+        table_waiters_.fetch_sub(1, std::memory_order_relaxed);
+    }
     table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
 }
 void FrostJIT::lock_table() {
@@ -82,9 +85,9 @@ void FrostJIT::lock_table() {
     BIFROST_ZONE("table lock wait");
     const auto start = std::chrono::steady_clock::now();
     if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock(); })) {
-        waiting_writers_.fetch_add(1, std::memory_order_relaxed);
+        table_waiters_.fetch_add(1, std::memory_order_relaxed);
         blocks_mutex_.lock();
-        waiting_writers_.fetch_sub(1, std::memory_order_relaxed);
+        table_waiters_.fetch_sub(1, std::memory_order_relaxed);
     }
     table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
 }
@@ -140,7 +143,9 @@ bool FrostJIT::compile_entry(Emulator& emu, uint64_t pc, BlockEntry& out) {
     clock.wait([&] {
         if (!compiling.try_lock()) {
             const auto start = std::chrono::steady_clock::now();
+            table_waiters_.fetch_add(1, std::memory_order_relaxed);
             compiling.lock();
+            table_waiters_.fetch_sub(1, std::memory_order_relaxed);
             table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
         }
         lock_table_shared();
@@ -272,10 +277,11 @@ void FrostJIT::dump_code_cache_stats() {
     }
     if (recycles_code_) {
         std::lock_guard<std::mutex> lease(lease_mutex_);
-        fprintf(stderr, "[JIT] recycling: rounds=%llu blocks=%llu chunks_reused=%llu waits=%llu compactions=%llu records_swept=%llu free=%zu draining=%zu sealed=%zu\n",
+        fprintf(stderr, "[JIT] recycling: rounds=%llu blocks=%llu chunks_reused=%llu waits=%llu compactions=%llu records_swept=%llu free=%zu draining=%zu sealed=%zu retire_slots=%zu\n",
                 (unsigned long long)recycle_rounds.load(), (unsigned long long)recycle_blocks.load(),
                 (unsigned long long)recycle_chunks.load(), (unsigned long long)recycle_waits.load(),
-                (unsigned long long)recycle_compactions.load(), (unsigned long long)recycle_records_swept.load(), free_chunks_.size(), draining_chunks_.size(), sealed_chunks_.size());
+                (unsigned long long)recycle_compactions.load(), (unsigned long long)recycle_records_swept.load(), free_chunks_.size(),
+                draining_chunks_.size(), sealed_chunks_.size(), released() ? size_t{0} : retire_history().capacity);
     }
     // Shape of the published code: guest instructions covered against host bytes emitted, to
     // tell bytes-per-instruction growth from sheer block count when the cache is large.
@@ -379,6 +385,9 @@ FrostJIT::MtEdge* FrostJIT::create_chain_edge(uint64_t target_pc, bool cold_entr
 }
 // The edges this compile created become its entry's, each with the registers its slot leaves.
 void FrostJIT::collect_edges(BlockEntry& entry) {
+    // A serialized compile may run between compaction slices. Its layout already
+    // belongs to the current bank, before publish_block stamps the table slot.
+    entry.side_bank = side_bank_;
     const RegPass* pass = reg_pass_of(entry);
     for (size_t i = compile_edge_mark_; i < mt_edges_.size(); ++i) {
         MtEdge& edge = *mt_edges_[i];
@@ -836,6 +845,7 @@ void FrostJIT::publish_block(uint64_t pc, const BlockEntry& entry) {
     // A replaced entry's slots leave the index (a new entry has no targets yet).
     if (!mt_active()) drop_out_back_refs(pc, slot);
     slot = entry;
+    slot.side_bank = side_bank_;
 }
 
 // Appends the words fetched by the current compile when they are exactly
@@ -874,11 +884,13 @@ bool FrostJIT::block_code_unchanged(const BlockEntry& entry, uint64_t pc) const 
         const uint8_t f = flags[p].load(std::memory_order_acquire);
         if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return false;
     }
-    if (std::memcmp(window_base_ + pc, &code_words_[entry.code_words_off], bytes) != 0)
+    const auto* old = previous_of(entry);
+    const auto& words = old ? old->words : code_words_;
+    if (std::memcmp(window_base_ + pc, &words[entry.code_words_off], bytes) != 0)
         return false;
     // The successor streams a dead-NZCV exit relied on must still match.
     for (unsigned i = 0; i < entry.flag_deps_count; ++i) {
-        const FlagDep& dep = flag_dep_table_[entry.flag_deps_off + i];
+        const FlagDep& dep = flag_dep_of(entry, i);
         const uint64_t dep_bytes = static_cast<uint64_t>(dep.count) * 4;
         if (!dep_bytes || dep.words_off == UINT32_MAX ||
             dep.pc > guest_memory_->window_size() || dep_bytes > guest_memory_->window_size() - dep.pc)
@@ -887,7 +899,7 @@ bool FrostJIT::block_code_unchanged(const BlockEntry& entry, uint64_t pc) const 
             const uint8_t f = flags[p].load(std::memory_order_acquire);
             if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return false;
         }
-        if (std::memcmp(window_base_ + dep.pc, &code_words_[dep.words_off], dep_bytes) != 0)
+        if (std::memcmp(window_base_ + dep.pc, &words[dep.words_off], dep_bytes) != 0)
             return false;
     }
     return true;
@@ -951,7 +963,7 @@ void FrostJIT::invalidate_range(uint64_t addr, uint64_t size, CodeInvalidation r
         for (const auto& r : entry.inlined_ranges_)
             if (ranges_overlap(r.first, r.first + static_cast<uint64_t>(r.second) * 4)) return true;
         for (unsigned i = 0; i < entry.flag_deps_count; ++i) {
-            const FlagDep& dep = flag_dep_table_[entry.flag_deps_off + i];
+            const FlagDep& dep = flag_dep_of(entry, i);
             if (ranges_overlap(dep.pc, dep.pc + static_cast<uint64_t>(dep.count) * 4)) return true;
         }
         return false;

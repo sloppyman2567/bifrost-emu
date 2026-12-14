@@ -99,7 +99,8 @@ int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<ui
 int FrostJIT::compile_cbz_side_exit(const IRInst& inst) {
     const BrCondZeroParams bp = inst.brcond_zero_params();
     // The test leaves the NZCV store to this commit: it is dead when both the exit and the code after the branch overwrite the flags first.
-    clobber_flags(flags_in_host_ && exit_flags_dead(carry_continuation(inst.arm_pc)) && exit_flags_dead(bp.target));
+    clobber_flags(flags_in_host_ && exit_flags_dead(carry_continuation(inst.arm_pc)) &&
+                  exit_flags_dead(bp.target), /*preserve_gprs=*/true);
     const int s1 = ensure_vreg(inst.src1);
     if (const uint8_t prefix = rex(bp.sf, s1 >= 8, false, s1 >= 8); prefix != 0x40) emit_byte(prefix);
     emit_byte(0x85); emit_byte(modrm(3, s1 & 7, s1 & 7));  // test s1, s1
@@ -113,7 +114,8 @@ int FrostJIT::compile_cbz_side_exit(const IRInst& inst) {
 // TBZ/TBNZ: the same bit test as BRCOND_BIT, the block goes on.
 int FrostJIT::compile_bit_side_exit(const IRInst& inst) {
     const BrCondBitParams bp = inst.brcond_bit_params();
-    clobber_flags(flags_in_host_ && exit_flags_dead(carry_continuation(inst.arm_pc)) && exit_flags_dead(bp.target));
+    clobber_flags(flags_in_host_ && exit_flags_dead(carry_continuation(inst.arm_pc)) &&
+                  exit_flags_dead(bp.target), /*preserve_gprs=*/true);
     const int s1 = ensure_vreg(inst.src1);
     emit_byte(rex(true, false, false, s1 >= 8));
     emit_byte(0x0F); emit_byte(0xBA); emit_byte(modrm(3, 4, s1 & 7)); emit_byte(bp.bit);  // bt s1, bit
@@ -305,6 +307,7 @@ void FrostJIT::register_side_exit_stubs(uint64_t start_pc) {
     for (size_t k = 0; k < it->second.size(); ++k) {
         const uint64_t key = side_exit_key(start_pc, k);
         BlockEntry stub;
+        stub.side_bank = side_bank_;
         stub.chain_target_pc = it->second[k].target;
         stub.chain_patch_off = static_cast<uint32_t>(it->second[k].slot);
         if (it->second[k].layout) stub.reg_pass = add_reg_pass({0, it->second[k].layout, 0, 0});

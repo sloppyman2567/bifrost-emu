@@ -127,6 +127,7 @@ The user-facing switches are listed above and in [Build, configure and contribut
 | `BIFROST_NO_OPT / BIFROST_NO_DSE` | Skip the IR optimizer; skip dead-store elimination. |
 | `BIFROST_CARRY=0` | Turn Carry off. On by default, it lets a block go on past a forward conditional branch along its fall-through (the taken side is a mid-block exit) and passes guest registers between chained blocks. |
 | `BIFROST_JIT_COMPILERS=N` | How many threads may translate at once in a multithreaded program, 1 to 16 (default: one per CPU, at most 16). 1 lets one thread translate at a time. |
+| `BIFROST_JIT_LARGE_RETIRE_RING` | Shared JITs keep 16,384 retired addresses for budgets of 128 MiB and up, 4,096 otherwise. Set `0` for 4,096 or `1` for 16,384 (+128 KiB). Unset or invalid values use the budget. Per-thread JITs and allocation failures keep 4,096. |
 | `BIFROST_NO_SIDE_EXIT` | Keep a loop whose inner branches are conditional exits (and every Carry block) split into several blocks. |
 | `BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL` | Turn off the native call within a block for `BL` or `BLR`. |
 | `BIFROST_ENABLE_LEAF_INLINE / BIFROST_HOT_INTERP / BIFROST_FP_NATIVE_GATE=mask / BIFROST_REGALLOC_CHECK` | Enable leaf inlining (translations shaped by it are not recorded in the persistent cache); enable the hot-interpreter path (measured 8 to 10% slower in a game, so off); a bit mask of floating-point forms the JIT runs natively (default all); run the register-allocator checker. |

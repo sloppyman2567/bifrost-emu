@@ -10,6 +10,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -483,33 +484,40 @@ static bool check_forward_chains() {
     std::puts("jit_mt_publication: forward edges chain without a poll PASS");
     return true;
 }
-// Compaction rewrites offsets in place. A skipped entry would keep an old offset,
-// and a second visit would treat a new offset as an index into the old table.
+// A new publication can grow a shard while the recycler has dropped the lock. The next slice
+// must restart that shard, skipping entries already moved or published in the new bank.
 static bool check_compaction_walk() {
     Sharded<std::unordered_map<uint64_t, unsigned>> entries;
-    auto check = [&] {
-        entries.visit_interleaved([](auto& kv) { ++kv.second; });
-        for (auto& kv : entries) {
-            if (kv.second != 1) return false;
-            kv.second = 0;
-        }
-        return true;
-    };
-    if (!check()) return false;
-    // First one long shard with empty neighbours, then uneven lengths across the table.
-    for (unsigned i = 0; i < 512; ++i) entries[i * 4] = 0;
-    if (!check()) return false;
+    for (unsigned i = 0; i < 32; ++i) entries[i * 4] = 0;
     for (unsigned page = 1; page < 256; ++page)
         for (unsigned i = 0; i < page % 13; ++i) entries[page * 4096 + i * 4] = 0;
-    if (!check()) return false;
-    std::puts("jit_mt_publication: compaction visits every block once PASS");
+    for (size_t shard = 0; shard < entries.shard_count; ++shard) {
+        size_t bucket = 0, count = 0;
+        auto visit = [](unsigned& value) { if (!value) value = 1; };
+        if (!shard) {
+            if (!entries.visit_buckets(shard, bucket, count, 7, visit)) return false;
+            const size_t before = count;
+            for (unsigned i = 32; i < 1024; ++i) entries[i * 4] = 2;
+            entries.erase(0);
+            entries[4] = 2;
+            if (!entries.visit_buckets(shard, bucket, count, 7, visit) || count <= before || bucket != 7) return false;
+        }
+        while (entries.visit_buckets(shard, bucket, count, 7, visit)) {}
+    }
+    for (auto& kv : entries) {
+        const bool fresh = kv.first == 4 || (kv.first >= 32 * 4 && kv.first < 4096);
+        if (kv.second != (fresh ? 2u : 1u)) return false;
+    }
+    if (entries.count(0)) return false;
+    std::puts("jit_mt_publication: compaction across a shard rehash PASS");
     return true;
 }
 // Pause a reader after it samples the head. The writer can then reuse the oldest
 // unread slot before the reader gets to it. No scheduling or sleeps are needed.
-static bool check_retirement_ring() {
+static bool check_retirement_ring(size_t expected = 0) {
     auto j = std::make_unique<FrostJIT>();
     CPU cpu;
+    j->set_renewable(true);
     j->bind_ibl(cpu);
     constexpr uint64_t victim = 0x4000, other = victim + 4;
     auto marker = +[](CPU*, Emulator*) -> uint64_t { return 0; };
@@ -522,7 +530,13 @@ static bool check_retirement_ring() {
         const auto& table = *j->tls_ibl_;
         return table.entries[(pc >> 2) & table.mask].pc == pc;
     };
-    constexpr size_t n = FrostJIT::RETIRE_RING;
+    const auto history = j->retire_history();
+    const size_t n = history.capacity;
+    if (!expected) expected = dbg().jit_large_retire_ring ? 16384u : 4096u;
+    if (n != expected) {
+        std::fprintf(stderr, "retirement ring: expected %zu slots, got %zu\n", expected, n);
+        return false;
+    }
     auto run = [&](size_t pending, size_t extra, bool keep_other, bool pause_writer = false) {
         j->tls_last_block_ = {victim, marker, 1};
         for (uint64_t pc : {victim, other}) {
@@ -541,7 +555,7 @@ static bool check_retirement_ring() {
         if (pause_writer) {
             // The writer has filled the ring and stored the next PC, but hasn't advanced the head yet.
             std::unique_lock<std::shared_mutex> lock(j->blocks_mutex_);
-            j->retire_ring_[(head + extra) % n].store(0x8000 + 4 * n, std::memory_order_release);
+            history.slots[(head + extra) % n].store(0x8000 + 4 * n, std::memory_order_release);
         }
         j->drain_retired_pcs(head);
         if (pause_writer) publish(n, n + 1);
@@ -556,7 +570,20 @@ static bool check_retirement_ring() {
     if (!run(1, 0, true) || !run(1, 1, true) || !run(n - 1, 0, true) ||
         !run(n - 1, 2, false) || !run(n - 1, 1, false, true) ||
         !run(n, 0, false) || !run(n, 1, false) || !run(n + 1, 0, false)) return false;
-    std::puts("jit_mt_publication: retirement ring wraparound PASS");
+    // The previous owner's cursor is ahead of the new head. Then a non-retirement
+    // invalidation on the new owner must still flush all three caches with no lag.
+    auto next = std::make_unique<FrostJIT>();
+    if (next->retire_history().capacity != 4096 || !j->tls_retire_seen_) return false;
+    for (int pass = 0; pass < 2; ++pass) {
+        j->tls_last_block_ = {other, marker, 1};
+        j->inline_cache_insert(other, marker, 1);
+        j->ibl_note(other, marker);
+        if (pass) next->invalidate_dispatch_cache(1);
+        next->sync_dispatch_cache();
+        if (next->tls_cache_owner_ != next.get() || next->tls_retire_seen_ ||
+            next->tls_last_block_.pc == other || cached(other) || in_ibl(other)) return false;
+    }
+    std::printf("jit_mt_publication: retirement ring wraparound PASS (%zu slots)\n", n);
     return true;
 }
 // Five sources on separate pages jump to one target. Retire the middle, head and tail,
@@ -608,7 +635,8 @@ static bool check_incoming_edges() {
     std::puts("jit_mt_publication: incoming edge removal PASS");
     return true;
 }
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2) return !check_retirement_ring(std::strtoul(argv[1], nullptr, 10));
     auto e = std::make_unique<Emulator>();
     e->mem().map_range(0x10000, 8192);
     e->mem().mprotect_guest(0x10000, 8192, 7);

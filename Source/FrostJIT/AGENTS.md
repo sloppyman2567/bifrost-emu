@@ -223,9 +223,9 @@ A new history section can make an older "not measured" or "next section" line wr
   `emit_load_flags_from_pstate` (`add al, 0x7f; sahf`) clobbers RAX only. A constant NZCV goes
   through `host_from_arm_nzcv`; C++ uses `nzcv()`/`set_nzcv()`, never the raw bits. A BRCOND with
   its flags in memory tests one flag as a bit and reloads RFLAGS for the others.
-  `clobber_flags(false, true)` (RDX only, ALU ops and guarded accesses) is for callers
-  that pick registers through the allocator afterwards; others assume RAX/RCX/RDX and keep
-  the RAX save, since they may hold a value in RAX the allocator does not know about.
+  `clobber_flags(dead, true)` keeps every mapping. Use it only when the caller uses no
+  untracked fixed scratch: the NZCV pack saves RAX only if mapped or holding the next PC.
+  Other callers still flush RAX/RCX/RDX and save RAX, which may hold an untracked value.
 - `fold_ahead_kind_` (BlockCompiler.cpp) must mirror its consumer's fold guards exactly: a
   skipped `mov` whose consumer then does not fold leaves the vreg unmapped. Kind 3 is the CSET
   form of CSEL (constants 0 and 1, read through `csel_const`). Pass 0b of
@@ -427,8 +427,10 @@ A new history section can make an older "not measured" or "next section" line wr
   replaces code advances the epoch (`invalidate_dispatch_cache`). A retirement passes reason 0: it advances the epoch only, publishes
   the victims' pcs on a ring (`note_retired_pc`) and erases the retiring thread's own IBL entries, so every other thread drains those
   pcs in `sync_dispatch_cache` and erases just them (`ibl_erase`). Keep the release/acquire pair on each slot and recheck the head
-  after reading. A writer can reuse the first unread slot before advancing the head, so a gap of exactly `RETIRE_RING` already
-  requires clearing all three local caches (`jit_mt_publication`). Every other reason bumps
+  after reading. A writer can reuse the first unread slot before advancing the head, so a gap of exactly the active capacity
+  already requires clearing all three local caches (`jit_mt_publication`). Select storage once on the shared core before
+  dispatch. Use the same capacity for both masks and both checks. Never switch a live ring or free the larger one before
+  quiescence (`jit_cache_worker`). Every other reason bumps
   `cache_generation_`, which does make every thread drop all of its dispatch caches and IBL; keep that for anything a stale entry
   could still name.
   Forward static edges carry no poll; ST code keeps the 256-edge budget. MT `BL` calls through a revocable cell.
@@ -512,24 +514,34 @@ A new history section can make an older "not measured" or "next section" line wr
   - An object that generated code addresses and that is made per compile is recorded in its block's chunk and reused or freed when the chunk
     drains, never when the block retires (Carry profiles and Lean budgets through `new_carry_profile` / `new_lean_budget`, a retired block's
     out-edges in `note_chunk_retirement`). A new kind needs the same.
-  - A new index into `code_words_`, `flag_dep_table_`, `reg_pass_`, `reg_stubs_` or `mt_edges_` held outside a live `BlockEntry` must be rebased
-    by `compact_side_tables_locked`, or must not live across a recycle (which holds the compile lock and the exclusive table lock).
-  - A compaction also prunes the per-pc tables that would otherwise keep every pc ever translated. `retired_pcs_` is emptied in the
-    rebuild (the `recompiles` count then misses a pc retired before it). `finish_compaction` does the rest after the rebuild's exclusive
-    hold: dead `mt_targets_` records are swept (`records_swept=` in `[JIT] recycling:`) and `code_index_` drops pcs not in `blocks_`,
-    `kPruneSlicePages` pages per hold of the table lock. A new per-pc table that outlives its blocks needs a prune in one of them, and
-    a prune that walks the whole cache must not run under the rebuild's hold: that hold stalled every thread for 126 ms at 262,000 live
-    blocks, half of it these two.
+  - `compact_side_tables` changes banks under the table lock and moves entries in slices. Under that same lock a live block's
+    `side_bank` selects its words, flag dependencies, register pass and partial-entry stubs together. Stamp fresh entries before `collect_edges` reads the register layout and again at publication,
+    including staged copies and ST side-exit stubs. A new reference to those tables must not survive an unlock without a fresh lookup.
+    Restart a shard if its bucket count changes; skip current entries, including a replacement published between slices.
+    `jit_mt_publication` checks rehash, bank transitions, invalidation, partial entries and edge lifetime.
+  - Only drained edge cells can be destroyed. Generated code names a cell, never its slot in `mt_edges_`. Check `reclaimed` under
+    the lease lock; a concurrent lease can leave another sweep pending. A compaction also empties `retired_pcs_` (the recompile count
+    can miss older retirements). `finish_compaction` sweeps dead `mt_targets_` outside the table lock, then prunes `code_index_`
+    by `kPruneSlicePages` per hold. A new per-pc table that outlives its blocks needs a prune, not an unbounded exclusive walk.
   - A direct-call or patch record that names a code offset must be purged when its chunk is recycled, as `recycle_code_chunks` does for
     `pending_call_sites_` and `direct_call_sites_`.
   - A compile that rewinds to a saved offset must not take a new lease in between (the disk-cache proof compile never does).
   - Code shared by every block (the cold stubs) is pinned through `pin_code_range`.
-  - A round holds the compile lock throughout (which keeps the reaper and other rounds out) but the table lock only per slice of
-    `kRetireSlice` candidates in MT code. Leave the request pending if the compile lock is busy. Give writers waiting in
-    `lock_table` a turn between slices with neither the table nor the lease lock held. Only a completed drain sets
-    `has_reclaimed_edges_`, under the lease lock. Anything decided before a slice is checked again under its lock (a victim must still lie in the
-    batch), and `recycling_now_` makes a lease that fails meanwhile wait instead of renewing. A batch retired under one hold stalled
-    every publishing thread for 88-90 ms at a 128 MiB cache.
+  - A sealed chunk has an immutable pc list until the next lease, even if a request to replace the lease failed. No
+    compiler may emit into its remaining tail. A new lease also resets the staged retry cursor; a temporary miss
+    belongs to the caller, not the entire cache. A cleared epoch makes the batch eligible, but reset the bytes,
+    fault sites and associated objects only for the chunk being handed out.
+  - One lazy shared-MT worker owns a round, including post-fence compaction. It never acknowledges a guest's epoch.
+    Keep ST and thread-creation fallback synchronous. Under `recycler_mutex_` exclude a second owner and forbid
+    inheriting an active round at fork. Reset the idle thread and condition variable in the child; never join a
+    vanished parent thread. Join before reaping, destruction and exec, without compiler, table or lease locks.
+    Only final teardown may stop a migration early; the reaper drops both banks in that case.
+  - Each slice locks the core compiler before the table, then the lease if needed. A serialized compiler must not
+    span a bank flip or a moved edge slot. Give table and compiler waiters a turn outside all three locks. Recheck
+    each candidate under the table lock; invalidation or retranslation may have replaced it. While the batch is
+    out of the sealed list and not yet draining, `recycling_now_` makes a failed lease wait rather than renew.
+    `jit_cache_worker` (in `jit_mt_publication`) exercises handoff, both sides of the generation fence, a late
+    compiler, reset on lease, a staged retry cursor and worker lifetime across fork and shutdown.
   `jit_generations` covers it (1 MiB budget, threads in syscalls, nested calls, code changes, signals, a fork); for more pressure run the
   `--filter jit` set with `BIFROST_JIT_CACHE_MB=1`.
 - When recycling is blocked (a thread stays in generated frames past `kDrainPatience`, or nothing is sealed) or the instance does not

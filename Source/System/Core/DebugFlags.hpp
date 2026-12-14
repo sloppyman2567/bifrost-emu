@@ -72,6 +72,7 @@ struct DebugFlags {
     bool no_vec_cache = false;  // BIFROST_NO_VEC_CACHE: no cached vector registers across instructions (A/B control)
     bool no_fp_cache = false;  // BIFROST_NO_FP_CACHE: no cached scalar FP registers across instructions (A/B control)
     bool step_trace = false;  // BIFROST_STEP_TRACE: trace the interpreter steps the JIT bridge takes
+    bool jit_large_retire_ring = true; // BIFROST_JIT_LARGE_RETIRE_RING=0|1 overrides the shared cache budget policy
     bool no_shared_jit = false;  // BIFROST_NO_SHARED_JIT: one JIT per thread instead of one shared instance
     int jit_compilers = 0;       // BIFROST_JIT_COMPILERS: threads that may translate at once (1 to 16); 0 is one per host CPU, at most 16
     bool block_prof = false;  // BIFROST_BLOCK_PROF: print the block-end reason counters at exit
@@ -319,6 +320,11 @@ struct DebugFlags {
         f.no_vec_cache = env("BIFROST_NO_VEC_CACHE");
         f.no_fp_cache = env("BIFROST_NO_FP_CACHE");
         f.step_trace = env("BIFROST_STEP_TRACE");
+        f.jit_large_retire_ring = f.jit_cache_mb >= 128;
+        if (const char* large = std::getenv("BIFROST_JIT_LARGE_RETIRE_RING")) {
+            if (std::strcmp(large, "0") == 0) f.jit_large_retire_ring = false;
+            if (std::strcmp(large, "1") == 0) f.jit_large_retire_ring = true;
+        }
         f.no_shared_jit = env("BIFROST_NO_SHARED_JIT");
         if (const char* n = std::getenv("BIFROST_JIT_COMPILERS")) f.jit_compilers = std::max(1, std::min(16, static_cast<int>(std::strtol(n, nullptr, 10))));
         f.block_prof = env("BIFROST_BLOCK_PROF");

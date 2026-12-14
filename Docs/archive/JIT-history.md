@@ -2,6 +2,13 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Select the current register layout before linking edges (2026-12-14)
+
+Between compaction slices the serialized compiler could collect a new block's edges using a register layout
+from the old tables. Publication set the correct bank on the block, but the edges already held the wrong layout.
+`collect_edges` now marks the bank before reading the layout. The `jit_cache_compaction` test reuses an index
+in both tables with different layouts and checks the outgoing edge before publication.
+
 ## Use one guarded trip for FMA countdowns (2026-12-14)
 
 The exponent check in `f146e748` rejected even infinity times one. Instead run the first trip with normal
@@ -421,6 +428,79 @@ split 4/8 each way and did not repeat (−0.13%, 16 pairs); the other plain medi
 Results depend on layout, host, tag mode and workload; no gameplay or other-host speedup is implied.
 Checked against QEMU for all data tags, scalar widths, loop exits and fault NZCV, with the mask fallback
 also forced. Differential, threaded, recycling and persistent-cache checks passed.
+
+## Keep hot dispatch entries across larger retirements (2026-12-13)
+
+Two earlier offline Melon Sandbox starts reached the first-use prompt. The main thread fell 9,884 and 13,359
+retirements behind. Each time it cleared its local caches and looked up 5,510 and 4,828 unchanged native entries
+in the same long swap gap, waiting 57 and 58 ms on those reads. Those were not gameplay measurements.
+
+Headless checks replayed those counts against a populated cache, not the game. With 16,384 slots instead of
+4,096, neither replay needed any of those shared lookups. In six paired trials per case without a competing
+writer, the median time to drain the ring and revisit those entries fell from 411 to 149 us and from 362 to
+147 us. With only 128 entries to revisit it rose from 6 to 33 us and from 6 to 45 us. These comparisons forced
+each size before enabling the larger ring by default for shared code caches of at least 128 MiB. They do not
+predict a frame rate or the duration of a whole cleanup. The threshold is a rollout choice, not a measured
+break-even point. `BIFROST_JIT_LARGE_RETIRE_RING=0` restores the old capacity.
+
+Each large ring adds 128 KiB to the shared core until quiescent release. A thread a full ring behind must still
+wipe its caches: the writer may have replaced the first unread address before it advances the head. The
+publication test covers this interleaving, both capacities and a change of owner with a lower cursor.
+
+## Give the cache recycler its own turn (2026-12-13)
+
+Slicing metadata work reduced waits for publishers but made the calling thread do the entire round. It could still hold
+a guest function and so could not acknowledge the new epoch before returning. With no spare chunks a real compiler could
+run out the 100 ms drain grace while the caller was still compacting. A lazy MT worker now retires and compacts, taking
+the compiler and table locks for one slice at a time. It never acknowledges an epoch. A failed lease now closes the old
+tail even if a smaller block would fit there. A temporary first-lease miss no longer exhausts the generation. Both
+conditions reproduced in a host probe. A late first lease also sets the rewind cursor for a staged retry.
+
+All comparisons below are headless against the previous sliced-table patch on the same working tree. These are medians
+of per-run statistics, not guarantees. With a full 512 MiB buffer, 1,097,192 synthetic entries and a registered owner
+returning through `translate_entry`, the caller returned in 35.6 us instead of 169.61 ms; the longest concurrent
+serialized lookup went from 169.58 to 0.28 ms. A separate lease probe saw the grace expire in all eight baseline runs and
+none of the eight paired worker runs. First safe lease: 173.56 to 24.79 ms; clearing only the chosen chunk cut the reset
+itself from 3.27 ms to 40 us. The batch still took 181.64 instead of 169.61 ms while serving 1,468 instead of 46 peer
+lookups. Peak RSS was 4.8 MiB higher. Fork still waits for a complete round. Stopping an obsolete worker between slices
+avoids finishing a migration just to discard it, but destruction still has to free the tables.
+
+A separate 1,029,120-entry probe drove a staged publisher and reader throughout the round. Copying the immutable list
+of sealed pcs outside the lock, migrating 1,024 buckets instead of 2,048 and pruning 48 pages instead of 96 gave shorter
+maximum holds in 8/8 pairs (0.453 to 0.271 ms); a 1,536-bucket trial had longer p99 waits. With a fixed 1,400 operations
+per client the last finisher improved in 5/6 pairs (208.94 to 194.02 ms). Under no-sleep saturation, fixed 1,500 operations
+on one publisher and two readers, the total grew in 4/4 pairs (32.89 to 34.27 ms) and publisher maximum rose from
+0.36 to 0.49 ms. This targets latency, not universal throughput.
+
+In eight alternating `jit_mt_compile.elf 8 4000 4` pairs with 8 MiB and four compilers, the maximum `translate_block`
+time fell in seven pairs (1.338 to 0.857 ms). Median temporary lease waits went from 732 to 0; one worker run still
+had 465. Process elapsed was mixed (497.6 vs 493.4 ms). No post-change game comparison was made.
+
+The tiny-cache control revealed a different problem: at 2 MiB eight threads could consume the remaining space while
+the worker slept for a waiting compiler. Below 4 MiB the worker now yields once instead. In three subsequent pairs the
+2 MiB worker logged 0, 7,068 and 0 temporary misses instead of 91,560, 84,374 and 79,220 before tuning. Across 15 final
+pairs (1, 2, 4, 8, 16 MiB) both versions produced correct guest results with no overflows, budget fallbacks or renewals.
+
+## Rebuild cache metadata between publications (2026-12-13)
+
+A game trace showed one 70.1 ms table wait during side-table compaction. The recycler now switches to fresh side tables
+and rebases the surviving blocks a slice at a time. A prototype that snapshotted every shard's keys and looked them up again
+shortened the stalls but took 304 ms for a 185 ms round. The bucket cursor avoids that second walk. It restarts a growing shard
+and skips entries already in the new bank. The new bit fits in the existing 152-byte block entry on this host.
+
+Compared with the same local tree at `7dcbe625` before this change. A synthetic host probe preloaded 1,029,120 entries in
+512 MiB, retired 137,216 via the real recycler and checked the remaining 891,904 plus every staged publication. One publisher
+and one reader each requested 30 us of sleep between operations. Medians of eight alternating pairs: the longest table hold
+fell from 113.76 to 0.53 ms, the longest publisher wait from 113.75 to 0.54 ms and the longest lookup wait from 113.75 to
+0.49 ms. The full round took 191.34 vs 191.02 ms. With a fixed 1,400 publications and 1,400 reads, all six pairs finished
+earlier (median 294.86 to 218.43 ms). These measure table contention, not displayed frames.
+
+This trades some throughput under saturation for shorter stops. With two readers and a publisher running without sleeps
+until the round ended (192,000 entries, 128 MiB, four pairs), the median round grew from 38.45 to 47.29 ms; the longest
+publication wait fell from 22.29 to 1.54 ms, but one reader's p99 grew from 1.5 to 76 us. Shortening the backoff did not help
+the tails. In eight alternating `jit_mt_compile.elf 8 4000 4` pairs with four compilers and 8 MiB, the maximum translation time
+fell in every pair (medians 5.87 to 1.52 ms). Total table wait increased from 236 to 265 ms across threads. Elapsed time was
+mixed (527 vs 531 ms). Both versions produced the same results. No post-change game comparison was made.
 
 ## Carry through a direct call and a proven return (2026-12-12)
 

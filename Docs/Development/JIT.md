@@ -71,7 +71,7 @@ generated test compares every accepted encoding with QEMU's results.
 can't forward that. A 64-bit vector result is zero-extended and stored as 16 bytes.
 
 **Flags.** `CPU::nzcv_host` holds the flags the way `lahf; seto al` leaves them: N in bit 15, Z in bit 14, the inverted carry in bit 8 and V in bit 0. Loading them back
-only changes RAX. Flags stay in the host's own flags as long as nothing needs them elsewhere. A block may skip saving them only if the next block overwrites all four
+only changes RAX. Saving them for an operation that uses no fixed scratch preserves every mapped register. Flags stay in the host's own flags as long as nothing needs them elsewhere. A block may skip saving them only if the next block overwrites all four
 before anything can fault, because a signal handler must see them. Inside a block, a memory access no longer saves them first when the next `cmp`, `cmn` or `tst`
 comes before anything else that could read them: the access's fault exit works them out again from that compare's registers (`nzcv_lazy_`, `Flags.cpp`). Test:
 `jit_nzcv_fault`. In C++, use `nzcv()` and `set_nzcv()`.
@@ -394,6 +394,13 @@ When the JIT retires a block, it puts the block's address in a ring. Each thread
 removes those addresses from its own caches. A busy writer can wrap around and overwrite an address while another thread
 is reading. The reader checks again after it finishes. If it fell a full ring behind, it clears its local caches.
 
+With a code cache budget of at least 128 MiB, the shared JIT keeps the last 16,384 retirements instead of 4,096.
+That costs another 128 KiB per shared JIT, not per compiler or thread. A thread that returns during a large cleanup
+can keep unrelated entries instead of looking them all up again. With few entries, scanning the extra addresses
+can cost more than the lookups. Set `BIFROST_JIT_LARGE_RETIRE_RING=0` to use 4,096 slots, or `=1` to try 16,384
+with a smaller budget. Other values use the budget rule. Per-thread JITs and allocation failures keep 4,096 slots.
+Check `retire_slots` on the `-v` recycling line for the active size.
+
 Tests: `jit_mt_loops`, `jit_mt_publication`.
 
 ### Preemption
@@ -432,20 +439,23 @@ The cache uses 512 MiB by default (`BIFROST_JIT_CACHE_MB`), split into 256 KiB c
 so a block never spans two. When only a sixteenth of the cache is left, the oldest eighth of the full chunks is recycled (`Runtime/CodeRecycling.cpp`):
 
 - Their blocks are retired the way changed code is: chain slots, edges, direct calls and dispatch caches stop pointing at them. A hot block among them
-  is translated again on its next run, as Carry straight away if it had been promoted. With several threads the JIT checks up to 1,024
-  candidates at a time. Between batches it gives waiting writers a turn. A thread that finds another round in progress can go on running.
+  is translated again on its next run, as Carry straight away if it had been promoted.
+- In multithreaded mode the first request starts one worker. It retires blocks and rebuilds the tables in short slices, letting compilers and
+  readers through between them. It sleeps between requests. Single-threaded mode and a failed worker start keep the work on the caller.
 - The bytes are reused once every thread has passed a dispatch boundary since then, or is parked in a syscall (`jit_generations::fence` and `passed`,
-  `Runtime/Generations.hpp`). The Carry profiles, Lean budgets and edges their code used are reused or freed then too.
-- A compile that finds no free chunk meanwhile runs its block in the interpreter and tries again next time. After 100 ms of waiting, or with nothing left
+  `Runtime/Generations.hpp`). The requesting thread must cross that boundary too. Each new lease resets just its chunk, including fault sites,
+  Carry profiles, Lean budgets and edge ownership.
+- A compile that finds no free chunk meanwhile interprets and tries again next time. If the fence is still blocked after 100 ms, or with nothing left
   to recycle, the old path takes over: a new cache replaces the full one, the old one is released when no thread can still be using it, and only one old
   cache can wait for that. Until then, a full new one falls back to the interpreter.
-- When the tables beside the code have doubled, the JIT rebuilds them from the live blocks. It walks four parts of the block table
-  at once so the CPU can fetch several blocks at a time. It only scans the edges if a chunk has finished draining and left edges to free.
-  The rebuild also clears the list of retired addresses. After releasing the table lock, the JIT removes unused jump targets and
-  prunes the code index a few pages at a time.
+- When the tables beside the code have doubled, new translations start using fresh tables. Each older block keeps a bit saying
+  which tables hold its instruction words, flag dependencies and register layouts. The JIT copies them a few buckets at a time,
+  so other threads can look up, replace or invalidate blocks between slices. Only drained chunks' edge cells can be freed.
+  The compiler selects the fresh tables before it records which registers each jump passes to the next block.
+  The JIT forgets retired addresses, sweeps unused jump targets and prunes the code index in batches.
 
 Only the emulator's shared JIT recycles; per-thread JITs keep the old path. `[JIT] recycling:` in the `-v` stats counts rounds, retired blocks, reused
-chunks, waits, rebuilds and forgotten jump-target records. Tests: `jit_cache`, `jit_generations`.
+chunks, waits, rebuilds and forgotten jump-target records. Tests: `jit_cache`, `jit_generations`, `jit_mt_publication`.
 
 ### Persistent translation cache
 

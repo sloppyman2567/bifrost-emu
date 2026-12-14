@@ -98,7 +98,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
     memory_fault_stub_ = 0;
-    clobber_flags(false, /*rdx_only=*/true);
+    clobber_flags(false, /*preserve_gprs=*/true);
     const uint16_t saved_pins = pinned_host_regs_;
     int address, value = -1;
     if (prior >= 0) {
@@ -357,7 +357,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     }
     const bool covered = unguarded || prior >= 0;
     memory_fault_stub_ = 0;
-    clobber_flags(false, /*rdx_only=*/true);
+    clobber_flags(false, /*preserve_gprs=*/true);
     const int address = prior >= 0 ? prior : reuse >= 0 ? reuse : ensure_vreg(inst.src1);
     const uint16_t saved_pins = pinned_host_regs_;
     pinned_host_regs_ |= (1u << address);

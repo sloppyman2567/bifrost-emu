@@ -12,6 +12,10 @@
 namespace arm64emu {
 
 bool FrostJIT::try_lock_for_fork() {
+    // Never inherit a half-retired batch or a partially migrated bank. Retain the scheduler
+    // lock until the parent unlocks, so an idle worker cannot start in the meantime.
+    std::unique_lock<std::mutex> recycler(recycler_mutex_, std::try_to_lock);
+    if (!recycler || recycler_busy_ || recycler_stop_) return false;
     if (!blocks_mutex_.try_lock()) return false;
     if (!compile_mutex_.try_lock()) { blocks_mutex_.unlock(); return false; }
     if (!compile_invalidations_mu_.try_lock()) {
@@ -24,6 +28,7 @@ bool FrostJIT::try_lock_for_fork() {
     const bool pool = pool_mutex_.try_lock();
     if (pool && compiling_pcs_.empty()) {
         if (dbg().jit_perf_map) perf_map_before_fork();
+        recycler.release();
         return true;
     }
     if (pool) {
@@ -43,6 +48,7 @@ void FrostJIT::unlock_after_fork() {
     compile_invalidations_mu_.unlock();
     compile_mutex_.unlock();
     blocks_mutex_.unlock();
+    recycler_mutex_.unlock();
 }
 
 void FrostJIT::reset_after_fork_child() {
@@ -51,6 +57,11 @@ void FrostJIT::reset_after_fork_child() {
     new (&pool_free_) std::condition_variable();
     new (&pool_done_) std::condition_variable();
     new (&lease_mutex_) std::mutex();
+    // The idle parent worker and its condition-variable waiter did not survive fork. Any
+    // outstanding low-water flag will start a child worker at the next translation.
+    new (&recycler_mutex_) std::mutex();
+    new (&recycler_wake_) std::condition_variable();
+    recycler_started_ = false;
     mt_targets_.renew_locks();
     pool_waiters_ = done_waiters_ = 0;
     compiles_paused_until_ = {};
@@ -59,7 +70,7 @@ void FrostJIT::reset_after_fork_child() {
     new (&compile_invalidations_mu_) std::mutex();
     new (&compile_mutex_) std::mutex();
     new (&blocks_mutex_) std::shared_mutex();
-    waiting_writers_.store(0, std::memory_order_relaxed);
+    table_waiters_.store(0, std::memory_order_relaxed);
     shared_compile_active_.store(false, std::memory_order_relaxed);
     compile_invalidations_.clear();
     compile_invalidations_overflow_ = false;

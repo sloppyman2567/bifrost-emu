@@ -217,6 +217,7 @@ void FrostJIT::retire() {
 // object itself stays, because generated code embeds the address of members such as
 // cache_generation_ and a parked thread may still return through run_block on it.
 void FrostJIT::release_resources() {
+    stop_recycler();  // before taking either lock that a running slice needs
     std::lock_guard<std::mutex> compiling(compile_mutex_);
     std::unique_lock<std::shared_mutex> table(blocks_mutex_);
     if (released_.load(std::memory_order_relaxed)) return;
@@ -248,6 +249,7 @@ void FrostJIT::release_resources() {
     clear(direct_call_sites_);
     mt_targets_.clear();
     clear(mt_edges_);
+    previous_tables_.reset();  // teardown may have stopped an in-flight bank migration
     clear(code_words_);
     clear(carry_info_);
     clear(side_stubs_);
@@ -269,6 +271,7 @@ void FrostJIT::release_resources() {
     clear(free_lean_budgets_);
     clear(carry_hot_);
     clear(retired_pcs_);
+    large_retire_ring_.reset();
     clear(compile_invalidations_);
     clear(allocation_events_);
     released_.store(true, std::memory_order_release);

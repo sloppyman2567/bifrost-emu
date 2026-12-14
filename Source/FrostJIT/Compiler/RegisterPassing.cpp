@@ -517,8 +517,10 @@ const uint8_t* FrostJIT::chain_target_for(uint64_t layout, const BlockEntry& tar
     }
     if (covered) {  // the stub that loads the fewest registers and covers every one the slot lacks
         const RegStub* best = nullptr;
+        const auto* old = previous_of(target);
+        const auto& stubs = old ? old->stubs : reg_stubs_;
         for (int k = 0; k < want->stub_count; k++) {
-            const RegStub& stub = reg_stubs_[want->stub_first + k];
+            const RegStub& stub = stubs[want->stub_first + k];
             if ((stub.loaded & (all & ~covered)) != (all & ~covered)) continue;
             if (!best || __builtin_popcount(stub.loaded) < __builtin_popcount(best->loaded)) best = &stub;
         }

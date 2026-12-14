@@ -264,6 +264,9 @@ void Emulator::restart_jit_for_exec() {
     // Abandon the old JIT instead of destroying it: this thread is still inside its code buffer
     // (the execve syscall was called from JIT code and returns through it), and destroying it would
     // unmap that buffer. It is released with the process.
+    // Exec has joined the other guests. Keep their code, but not any maintenance threads.
+    // Do not do this inside abandon(): a fork child on the fallback path can inherit locked mutexes.
+    jit_.for_each_live([](FrostJIT* jit) { jit->stop_recycler(); });
     jit_.abandon();
     jit_enabled_ = false;
     enable_jit();

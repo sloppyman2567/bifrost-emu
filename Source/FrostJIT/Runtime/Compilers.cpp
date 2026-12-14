@@ -68,7 +68,8 @@ FrostJIT::FrostJIT(FrostJIT& core) {
 
 // A chunk of the code buffer for one compiler: the next unused one, or, once the budget is used up, one that recycling
 // freed (Runtime/CodeRecycling.cpp). The caller's previous chunk is sealed: nothing more is written there.
-bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end) {
+bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end, bool* waiting) {
+    if (waiting) *waiting = false;
     std::lock_guard<std::mutex> lock(lease_mutex_);
     if (recycles_code_ && previous_end) seal_code_chunk_locked((previous_end - 1) / kCodeChunk);
     start = code_next_lease_.load(std::memory_order_relaxed);
@@ -84,9 +85,12 @@ bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end) {
             const bool pending = recycling_now_ ||
                                  (draining_chunks_.empty() ? !sealed_chunks_.empty()
                                                            : std::chrono::steady_clock::now() - drain_started_ < kDrainPatience);
-            recycle_pending_.store(pending, std::memory_order_relaxed);
+            if (waiting) *waiting = pending;
             recycle_waited_ |= pending;
-            recycle_wanted_.store(true, std::memory_order_relaxed);
+            // A batch already being retired or draining needs an actual epoch boundary,
+            // not another round of wakeups on every failed lease.
+            if (!recycling_now_ && draining_chunks_.empty() && !sealed_chunks_.empty())
+                recycle_wanted_.store(true, std::memory_order_relaxed);
         }
         return false;
     }
@@ -103,8 +107,15 @@ bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end) {
 }
 bool FrostJIT::take_code_lease() {
     size_t start = 0;
-    if (!core_->lease_code_chunk(start, code_lease_end_)) return false;
-    code_buf_used_ = start;
+    if (!core_->lease_code_chunk(start, code_lease_end_, &lease_waiting_)) {
+        // Even a failed request sealed the previous chunk. A smaller subsequent block
+        // cannot be emitted into its remaining space while the worker retires it.
+        code_buf_used_ = code_lease_end_ = 0;
+        return false;
+    }
+    // A first lease can now arrive after staging began. A forced retry must rewind
+    // only this lease's unpublished bytes, never the old (or empty) cursor.
+    staged_start_ = code_buf_used_ = start;
     code_lease_end_ = start + kCodeChunk;
     return true;
 }
@@ -226,7 +237,6 @@ bool FrostJIT::compile_entry_parallel(Emulator& emu, uint64_t pc, BlockEntry& ou
             core->release_compiler(compiler, pc);
         }
     } claim{this, compiler, pc};
-    if (compiler->code_lease_end_ == 0 && !compiler->take_code_lease()) code_budget_exhausted_ = true;
     {
         std::lock_guard<std::mutex> log(compiler->compile_invalidations_mu_);
         compiler->compile_invalidations_.clear();
@@ -279,6 +289,7 @@ void FrostJIT::adopt_staged(FrostJIT& compiler, uint64_t pc, BlockEntry& out) {
     const uint32_t deps = static_cast<uint32_t>(flag_dep_table_.size());
     const uint32_t passes = static_cast<uint32_t>(reg_pass_.size()), stubs = static_cast<uint32_t>(reg_stubs_.size());
     for (BlockEntry* entry : {&compiler.staged_node_.mapped(), &out}) {
+        entry->side_bank = side_bank_;
         entry->code_words_off += words;
         entry->flag_deps_off += deps;
         if (entry->reg_pass) entry->reg_pass += passes;

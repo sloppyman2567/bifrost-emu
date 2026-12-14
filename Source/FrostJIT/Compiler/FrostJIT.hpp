@@ -60,6 +60,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <pthread.h>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -297,10 +298,24 @@ public:
     // thread erases exactly those entries when it next syncs. The preemption epoch still advances on
     // every retirement, so running MT code leaves the retired translation at its next back-edge or
     // probe. A thread that falls a full ring behind, even while draining it, drops its local caches.
-    static constexpr size_t RETIRE_RING = 4096;  // power of two
+    static constexpr size_t RETIRE_RING = 4096;
+    static constexpr size_t LARGE_RETIRE_RING = 4 * RETIRE_RING;
+    static_assert((RETIRE_RING & (RETIRE_RING - 1)) == 0);
     std::atomic<uint64_t> retire_ring_[RETIRE_RING]{};
     std::atomic<uint64_t> retire_head_{0};
-    static thread_local uint64_t tls_retire_seen_;
+    // Only the shared core can select the larger ring. Its storage stays fixed from
+    // start_code_recycling until the reaper has excluded both dispatch and publication.
+    std::unique_ptr<std::atomic<uint64_t>[]> large_retire_ring_;
+    struct RetireHistory {
+        std::atomic<uint64_t>* slots;
+        size_t capacity;
+    };
+    RetireHistory retire_history() {
+        if (large_retire_ring_) return {large_retire_ring_.get(), LARGE_RETIRE_RING};
+        return {retire_ring_, RETIRE_RING};
+    }
+    // Constant initialization is visible at every dispatch site: no out-of-line TLS init check.
+    inline static thread_local uint64_t tls_retire_seen_ = 0;
     void invalidate_dispatch_cache(int reason) {
         cache_bumps_[reason].fetch_add(1, std::memory_order_relaxed);
         // Reason 0 is a block retirement: its pcs go through retire_ring_, so the "drop everything"
@@ -317,7 +332,8 @@ public:
     void note_retired_pc(uint64_t pc) {
         const uint64_t head = retire_head_.load(std::memory_order_relaxed);
         // A reader that sees this PC must also see at least the preceding head update.
-        retire_ring_[head & (RETIRE_RING - 1)].store(pc, std::memory_order_release);
+        const auto history = retire_history();
+        history.slots[head & (history.capacity - 1)].store(pc, std::memory_order_release);
         retire_head_.store(head + 1, std::memory_order_release);
     }
     void ibl_erase(uint64_t pc) {
@@ -330,18 +346,19 @@ public:
         const uint64_t first = tls_retire_seen_;
         if (__builtin_expect(first == head, 1)) return;
         if (__builtin_expect(!tls_inline_cache_, 0)) { tls_retire_seen_ = head; return; }
-        if (head - first < RETIRE_RING) {
+        const auto history = retire_history();
+        if (head - first < history.capacity) {
             for (uint64_t i = first; i != head; ++i) {
-                const uint64_t pc = retire_ring_[i & (RETIRE_RING - 1)].load(std::memory_order_acquire);
+                const uint64_t pc = history.slots[i & (history.capacity - 1)].load(std::memory_order_acquire);
                 if (tls_last_block_.pc == pc) tls_last_block_ = LastBlockCache{};
                 inline_cache_erase(pc);
                 ibl_erase(pc);
             }
             // A writer can overwrite our first slot before it publishes the new head. If any
             // load saw a replacement, its acquire pairs with the slot's release, so the head
-            // is already at least first + RETIRE_RING. Equality is enough to lose a PC.
+            // is already at least first + capacity. Equality is enough to lose a PC.
             const uint64_t latest = retire_head_.load(std::memory_order_relaxed);
-            if (latest - first < RETIRE_RING) {
+            if (latest - first < history.capacity) {
                 tls_retire_seen_ = head;
                 return;
             }
@@ -890,7 +907,9 @@ private:
     static constexpr size_t kCodeChunk = 256 * 1024;
     std::atomic<size_t> code_next_lease_{0};
     std::mutex lease_mutex_;
-    bool lease_code_chunk(size_t& start, size_t previous_end);  // on the core; previous_end ends the caller's last lease, 0 if none
+    // On the core. previous_end is zero for a first request. A failure returns its own
+    // wait decision so another compiler cannot overwrite it while draining a batch.
+    bool lease_code_chunk(size_t& start, size_t previous_end, bool* waiting = nullptr);
     bool take_code_lease();                 // this compiler's next chunk
     bool renewable_ = false;
     std::atomic<bool> renewal_wanted_{false}, retired_{false}, released_{false};
@@ -1111,8 +1130,8 @@ private:
         State state = Unused;
         bool pinned = false;                  // holds the cold stubs every block shares: never recycled
         uint64_t drain_epoch = 0;
-        // Written by publication and retirement under the exclusive table lock while the chunk is open or sealed, and by
-        // the lease path under lease_mutex_ once it drains.
+        // Publication under the table lock adds pcs to open chunks only. After sealing the
+        // pc list is immutable until reset under lease_mutex_. Retirement may still add edges.
         std::vector<uint64_t> pcs;            // blocks published here, some since replaced or retired
         std::vector<CarryProfile*> profiles;  // what those blocks' code addresses
         std::vector<int32_t*> budgets;
@@ -1129,16 +1148,25 @@ private:
     // for now instead of asking for a renewal. A thread that stays in generated frames blocks a drain for as long as it
     // does, and then the old path (interpreter fallback, renewal) is cheaper than failing compile after compile.
     static constexpr std::chrono::milliseconds kDrainPatience{100};
-    std::atomic<bool> recycle_pending_{false};
+    bool lease_waiting_ = false;  // this compiler's last lease failed temporarily, not a shared snapshot
+    // One lazily created worker per shared MT instance. It never runs generated code or registers
+    // as a guest. Idle workers wait for a low-water request; no polling or work at ordinary dispatch.
+    std::mutex recycler_mutex_;
+    std::condition_variable recycler_wake_;
+    pthread_t recycler_thread_{};
+    bool recycler_started_ = false, recycler_busy_ = false;
+    std::atomic<bool> recycler_stop_{false};  // also checked between slices on final teardown
+    void run_recycler();
+    void run_recycle_round();
     bool recycle_waited_ = false;  // under lease_mutex_, as the start below: such a compile happened since the last drain
     bool recycling_now_ = false;   // under lease_mutex_: a round is retiring its batch (neither sealed nor draining)
-    // Block candidates a round checks per hold of the table lock in multithreaded code (about 0.6 ms).
-    static constexpr size_t kRetireSlice = 1024;
+    // Block candidates a round checks per hold of the table lock in multithreaded code.
+    static constexpr size_t kRetireSlice = 512;
     std::chrono::steady_clock::time_point drain_started_{};
     size_t side_tables_after_compaction_ = 0;
     bool has_reclaimed_edges_ = false;  // under lease_mutex_, set only once a chunk has drained
-    std::atomic<unsigned> waiting_writers_{0};  // contended table writers, for the gaps between slices
-    void yield_to_table_writers();
+    std::atomic<unsigned> table_waiters_{0};  // contended table readers and writers, for the gaps between slices
+    void yield_to_table_waiters();
     std::pair<size_t, size_t> cold_stubs_range_{0, 0};  // {offset, bytes}
     void start_code_recycling();
     // The chunk generated code at `code` lies in, or SIZE_MAX outside the buffer.
@@ -1153,16 +1181,15 @@ private:
     void pin_code_range(size_t start, size_t end);
     void note_chunk_publication(uint64_t pc, const BlockEntry& entry, FrostJIT& compiler);
     void note_chunk_retirement(const BlockEntry& entry);
-    void compact_side_tables_locked();
-    bool compact_side_tables_if_grown_locked();  // when they have doubled since the last rebuild; true when it rebuilt
-    // What a rebuild leaves for after the exclusive table lock, which the round holds no longer: the edge sweep and the prune of the
-    // code index, both proportional to the whole cache (half of a 126 ms hold at 262,000 live blocks). The round calls it.
+    void compact_side_tables();
+    bool side_tables_due_locked() const;
+    // A single recycler owns the two banks; each slice excludes a serialized compiler and table writers.
     void finish_compaction();
-    static constexpr size_t kPruneSlicePages = 256;  // code index pages pruned per hold of the table lock
+    static constexpr size_t kPruneSlicePages = 48;  // code index pages pruned per hold of the table lock
 public:
-    // After a compile: retires the oldest batch when free chunks run low. Holds the compile lock throughout and the table
-    // lock a slice at a time.
+    // After a compile, with no table or compiler lock held. MT hands off to a worker.
     void recycle_code_chunks();
+    void stop_recycler();  // reaping, destruction or exec; never an unquiesced fork child
     bool recycle_wanted() const { return recycles_code_ && recycle_wanted_.load(std::memory_order_relaxed); }
 private:
     std::atomic<uint64_t> lean_budgeted{0};    // budgets made, on the core
@@ -1379,6 +1406,7 @@ private:
         // Differential verification compares NZCV after a block; an exit that
         // legitimately left stale flags in pstate must not be compared.
         bool skips_dead_flag_store = false;
+        bool side_bank = false;  // which set of recorded words, flag dependencies and register layouts owns these offsets
         bool learn_disk_carry = false;  // a cached Lean block with the full, default entry budget
     };
     static_assert(CODE_BUF_SIZE <= UINT32_MAX, "BlockEntry code offsets are 32-bit");
@@ -1927,7 +1955,28 @@ private:
     uint32_t rp_stub_first_ = 0;
     int rp_pred_layouts(uint64_t pc, std::vector<uint64_t>& layouts);
     SegmentedArray<RegPass> reg_pass_;
-    const RegPass* reg_pass_of(const BlockEntry& e) const { return e.reg_pass ? &reg_pass_[e.reg_pass - 1] : nullptr; }
+    // Only while compacting. New publications append to the current bank. Until a block is migrated,
+    // readers under blocks_mutex_ resolve all its offsets in the old bank, never a mixture of the two.
+    struct PreviousTables {
+        decltype(code_words_) words;
+        decltype(flag_dep_table_) deps;
+        decltype(reg_pass_) passes;
+        decltype(reg_stubs_) stubs;
+    };
+    std::unique_ptr<PreviousTables> previous_tables_;
+    bool side_bank_ = false;
+    const PreviousTables* previous_of(const BlockEntry& entry) const {
+        return entry.side_bank == side_bank_ ? nullptr : previous_tables_.get();
+    }
+    const FlagDep& flag_dep_of(const BlockEntry& entry, unsigned index) const {
+        const auto* old = previous_of(entry);
+        return (old ? old->deps : flag_dep_table_)[entry.flag_deps_off + index];
+    }
+    const RegPass* reg_pass_of(const BlockEntry& e) const {
+        if (!e.reg_pass) return nullptr;
+        const auto* old = previous_of(e);
+        return &(old ? old->passes : reg_pass_)[e.reg_pass - 1];
+    }
     uint32_t add_reg_pass(const RegPass& info) {
         reg_pass_.push_back(info);
         return static_cast<uint32_t>(reg_pass_.size());
@@ -2704,10 +2753,9 @@ private:
     // SHL/SHR/SAR/ROR/NOT/NEG/IMUL to preserve flag correctness.
     // `dead`: the flags are provably overwritten before any observer, so the
     // register state is updated exactly as for a store but none is emitted.
-    // `rdx_only`: the caller allocates registers through the allocator afterwards,
-    // so only RDX (the one register emit_materialize_flags overwrites; it saves and
-    // restores RAX and never touches RCX) is flushed and invalidated.
-    void clobber_flags(bool dead = false, bool rdx_only = false);
+    // `preserve_gprs`: the caller uses no untracked fixed scratch. Packing
+    // NZCV needs only RAX, saved if mapped or holding the next PC.
+    void clobber_flags(bool dead = false, bool preserve_gprs = false);
     // True when NZCV is dead on entry to guest `pc` (a statically known exit
     // target): the first instructions at `pc` overwrite all four flags before
     // anything that could read them, fault or branch. Records the words the

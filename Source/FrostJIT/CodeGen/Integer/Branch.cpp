@@ -675,7 +675,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             if (bp.edge != FollowedEdge::None) {
                 // The target is known, but a host callback can stop at
                 // either edge. A nested caller must also see its return.
-                clobber_flags(false, true);
+                clobber_flags(false, /*preserve_gprs=*/true);
                 DeferredSideExit exit{emit_selfloop_stop_compare(bp.target, 4), bp.target, capture_guard_state()};
                 exit.dispatch_only = true;
                 if (bp.edge == FollowedEdge::Return) {

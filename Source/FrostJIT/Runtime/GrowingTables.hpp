@@ -56,29 +56,23 @@ template <class Table> class Sharded {
         return {owner, shard, at};
     }
 public:
+    static constexpr size_t shard_count = kShards;
+    // The cursor is a bucket number, never an iterator across unlocks. Inserting entries can grow
+    // a shard between slices: restart that shard after a rehash. The visitor must tolerate repeats.
+    template <class Visit> bool visit_buckets(size_t shard, size_t& bucket, size_t& count, size_t step, Visit&& visit) {
+        auto& entries = shards_[shard];
+        if (count != entries.bucket_count()) {
+            count = entries.bucket_count();
+            bucket = 0;
+        }
+        const size_t end = std::min(bucket + step, count);
+        for (; bucket < end; ++bucket)
+            for (auto it = entries.begin(bucket); it != entries.end(bucket); ++it) visit(it->second);
+        return bucket < count;
+    }
     using value_type = typename Table::value_type;
     using iterator = Iterator<Sharded, typename Table::iterator>;
     using const_iterator = Iterator<const Sharded, typename Table::const_iterator>;
-    // Walk four independent node chains together so a cache miss in one needn't stall the others.
-    // The visitor may change values but must not insert or erase entries.
-    template <class Visit> void visit_interleaved(Visit&& visit) {
-        constexpr size_t width = 4;
-        static_assert(kShards % width == 0);
-        for (size_t base = 0; base < kShards; base += width) {
-            typename Table::iterator at[width];
-            for (size_t i = 0; i < width; ++i) at[i] = shards_[base + i].begin();
-            bool more;
-            do {
-                more = false;
-                for (size_t i = 0; i < width; ++i) {
-                    if (at[i] == shards_[base + i].end()) continue;
-                    more = true;
-                    auto& entry = *at[i]++;
-                    visit(entry);
-                }
-            } while (more);
-        }
-    }
     iterator begin() { return first<Sharded, typename Table::iterator>(this); }
     const_iterator begin() const { return first<const Sharded, typename Table::const_iterator>(this); }
     iterator end() { return {}; }
@@ -203,6 +197,8 @@ public:
         for (size_t i = size; i < size_; ++i) (*this)[i] = T();
         size_ = std::min(size_, size);
     }
+    // A drained code chunk can leave entire segments of empty edge slots at the tail.
+    void release_unused_segments() { segments_.resize((size_ + kSegment - 1) / kSegment); }
     // Keeps the first segment: a compiler empties its own arrays after every block.
     void clear() {
         truncate(0);

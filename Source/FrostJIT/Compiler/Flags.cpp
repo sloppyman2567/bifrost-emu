@@ -17,32 +17,21 @@ namespace arm64emu {
 // materialize them to cpu.pstate BEFORE a flag-clobbering instruction
 // overwrites them. Without this, any ALU op after ADDS/SUBS/TST would
 // lose the flags, causing wrong branch decisions downstream.
-void FrostJIT::clobber_flags(bool dead, bool rdx_only) {
+void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
     if (flags_in_host_) {
         dead = dead || host_flags_match_pstate() || nzcv_flags_dead_ahead();
-        // emit_materialize_flags overwrites RDX and RAX (RAX optionally saved,
-        // RCX never touched). Callers that go on to pick registers through the
-        // allocator can leave RAX/RCX mapped; the rest take all three, as an
-        // unspecific caller may use RAX/RCX/RDX as fixed scratch next.
-        const uint16_t FLAGS_CLOBBER = rdx_only
-            ? static_cast<uint16_t>(1u << RDX)
-            : static_cast<uint16_t>((1u << RAX) | (1u << RCX) | (1u << RDX));
-        // Spill dirty vregs AND non-dirty scratch vregs BEFORE the
-        // materialize — otherwise non-dirty scratch vregs cached in the
-        // clobbered registers are lost (their value is only in the host reg,
-        // and materialize overwrites it before invalidate_host_regs can drop
-        // the mapping). This was the root cause of the FWD crash on
-        // `toybox ls /` (x30 store using a stale/garbage value).
-        flush_dirty_host_regs(FLAGS_CLOBBER);
-        flush_scratch_host_regs(FLAGS_CLOBBER);
-        // RAX needs saving only while it holds a mapped vreg (rdx_only leaves
-        // the mapping) or the exit's next PC. The full form keeps the save:
-        // its callers may stage a value in RAX outside the allocator.
-        const bool keep_rax = !rdx_only || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0;
+        // The NZCV pack uses only RAX, saved when mapped. Allocator-safe
+        // callers need no eviction. Other callers can use all three fixed
+        // scratch registers afterwards, or hold an untracked value in RAX.
+        constexpr uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX);
+        if (!preserve_gprs) {
+            flush_dirty_host_regs(scratch);
+            flush_scratch_host_regs(scratch);
+        }
+        const bool keep_rax = !preserve_gprs || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0;
         if (!dead) emit_materialize_flags(flags_from_sub_, keep_rax);
         flags_in_host_ = false;
-        // Drop cache mappings for the clobbered registers (values were spilled above).
-        invalidate_host_regs(FLAGS_CLOBBER);
+        if (!preserve_gprs) invalidate_host_regs(scratch);
     }
 }
 // ── NZCV left out of memory ─────────────────────────────────────────────

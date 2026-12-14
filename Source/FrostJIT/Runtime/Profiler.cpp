@@ -115,6 +115,7 @@ FrostJIT::FrostJIT() {
 }
 FrostJIT::~FrostJIT() {
     if (core_ != this) return;  // a compiler borrows everything below
+    stop_recycler();
     destroy_fault_recovery();
     if (code_buf_ && dbg().cpu_profile) prof_release_code(code_buf_, code_buf_limit_);
     if (code_buf_) munmap(code_buf_, code_buf_limit_);

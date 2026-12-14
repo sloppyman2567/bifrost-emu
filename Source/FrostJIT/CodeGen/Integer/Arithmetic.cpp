@@ -206,8 +206,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     lea_sub = c > INT32_MIN && c <= INT32_MAX;
                 }
             }
-            // Every register below comes from the allocator: only RDX need go.
-            if (inst.op != IROp::ADD && !lea_sub) clobber_flags(false, /*rdx_only=*/true);
+            // Every register below comes from the allocator, not fixed scratch.
+            if (inst.op != IROp::ADD && !lea_sub) clobber_flags(false, /*preserve_gprs=*/true);
             // ── Constant-src2 immediate folding ──
             // If src2 is a block-local IMM constant (dead after this op and
             // not the dest), fold it into an x86 immediate form. The JIT ALU
