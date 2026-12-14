@@ -686,6 +686,19 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 deferred_side_exits_.push_back(std::move(exit));
                 return 0;
             }
+            // Only selected Carry regions hoist the stop check for a
+            // terminal B. Keep the pins across repeats, never across a
+            // chain slot. The poll overwrites host flags; commit NZCV
+            // first, including on the revoked-lease path. That path runs
+            // the normal epilogue, but must return to the dispatcher.
+            if (selfloop_stop_hoisted_ && bp.target == current_start_pc_) {
+                clobber_flags(false, /*preserve_gprs=*/true);
+                emit_selfloop_backedge(bp.target);
+                unchainable_end_ = true;
+                emit_mov_imm_to_rax(bp.target);
+                rax_holds_next_pc_ = true;
+                return 1;
+            }
             // Ends the block: scratch values are dead at the exit.
             flush_all_vregs_exit();
             emit_mov_imm_to_rax(bp.target);

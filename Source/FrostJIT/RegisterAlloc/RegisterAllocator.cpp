@@ -34,6 +34,7 @@
 #include <climits>    // INT_MAX
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <mutex>
 #include <unistd.h>
 namespace arm64emu {
@@ -131,6 +132,12 @@ bool FrostJIT::loop_allows_extra_pins(const std::vector<IRInst>& instructions) c
                     offset < INT32_MIN || offset > INT32_MAX) return false;
                 break;
             }
+            case IROp::BRCOND_FALLTHRU:
+                // A promoted region's terminal B only polls and repeats.
+                // No call, and neither RSI nor RDI is scratch on the edge.
+                if (&inst != &instructions.back() || inst.fallthru_params().edge != FollowedEdge::None ||
+                    inst.branch_target() != current_start_pc_) return false;
+                break;
             case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
             case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::SMULH: case IROp::UMULH:
             case IROp::UDIV: case IROp::SDIV: case IROp::AND: case IROp::OR: case IROp::XOR:
@@ -176,6 +183,23 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
         if (!direct[a] && (first_read[a] != INT_MAX || first_write[a] != INT_MAX) &&
             (first_read[a] <= first_write[a] || !dbg().no_pin_inplace))
             candidates.push_back(a);
+    if (!instructions.empty() && instructions.back().op == IROp::BRCOND_FALLTHRU) {
+        // Prefer live-ins over written-first temporaries on a selected repeat.
+        // An intermediate used again after MULH also avoids a stack round
+        // trip if it can be read from its pin rather than a copy in RAX.
+        for (int a : candidates)
+            if (first_read[a] < first_write[a]) ++benefit[a];
+        std::bitset<4096> crosses_mulh;
+        for (size_t i = instructions.size(); i-- > 0;) {
+            const auto& op = instructions[i];
+            if (op.op == IROp::UMULH || op.op == IROp::SMULH) {
+                for (unsigned v : {op.src1, op.src2})
+                    if (v > 32 && v < last_use.size() && last_use[v] > int(i)) crosses_mulh[v] = true;
+            } else if (op.op == IROp::STORE_REG && op.dest < 31 && op.src1 < crosses_mulh.size() && crosses_mulh[op.src1]) {
+                benefit[op.dest] += 2;
+            }
+        }
+    }
     std::sort(candidates.begin(), candidates.end(), [&](int a, int b) {
         if (benefit[a] != benefit[b]) return benefit[a] > benefit[b];
         return stores[a] != stores[b] ? stores[a] > stores[b] : a < b;

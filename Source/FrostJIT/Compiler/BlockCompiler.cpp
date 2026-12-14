@@ -14,6 +14,7 @@
 //   7. Returns a function pointer to the compiled block.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
+#include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
@@ -270,9 +271,11 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     int carry_exits = 0;
     // A block translated again after its profile (Carry/HotSide.cpp), or given Carry once it is hot, goes on through code that has a block of
     // its own by now, as a first translation does: otherwise the later translation, made when more of the code exists, comes out shorter.
-    bool merge_known = carry_hot, profile_done = false;
+    bool merge_known = carry_hot, profile_done = false, repeat_selected = false;
     if (carry_formation && core_->carry_tripped_.may_contain(start_pc)) with_table([&](const FrostJIT& t) {
-        merge_known = merge_known || t.carry_rounds_.count(start_pc) != 0;
+        const auto found = t.carry_rounds_.find(start_pc);
+        merge_known = merge_known || found != t.carry_rounds_.end();
+        repeat_selected = found != t.carry_rounds_.end() && found->second == kCarryRepeatSelected;
         profile_done = t.carry_done_.count(start_pc) != 0;
     });
     // What the table says about a pc: no block starts there, or one does, and is a loop tail of this block with that many
@@ -794,18 +797,30 @@ if (demote_interp) {
     // Plan from the final IR, before Carry sets up its profile and the
     // prologue chooses between the block's frame and the shared chain frame.
     const uint32_t stack_bytes = prepare_block_frame(ir_block);
+    // Profile only promoted, contiguous integer loops. A hot header
+    // alone does not tell us how many passes execute per entry.
+    static_assert(kCarryMaxExits < 8);  // high bit of flipped marks a loop probe
+    const bool repeat_candidate = carry_hot && carry_formation && mt_active() &&
+            !dbg().no_chain && !dbg().no_carry_follow &&
+            !ir_block.insts.empty() && ir_block.insts.back().op == IROp::BRCOND_FALLTHRU &&
+            !block_words_.empty() && (block_words_.back() & 0xfc000000u) == 0x14000000u &&  // B, not BL
+            block_has_side_exit_ && !has_inlined_leaf && !block_stats_ && !dbg().no_pin &&
+            !dbg().jit_slow_stores && !dbg().need_store_pc() && !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+            (dbg().no_native_libc || emu.native_libc().find(start_pc) == NativeLibcKind::None) &&
+            hot_carry_loop(ir_block.insts, start_pc);
     // The profile of a block with exits Carry formed (Carry/HotSide.cpp), unless it had its rounds.
     if (carry_formation && !dbg().no_carry_follow && block_has_side_exit_ && !profile_done) {
         int n = 0;
         bool fits = true;
         for (const CarryExit& e : carry_exits_)
-            if (e.eligible) { ++n; fits &= static_cast<int64_t>(e.pc - start_pc) == static_cast<int32_t>(e.pc - start_pc); }
+            if (repeat_candidate || e.eligible) { ++n; fits &= static_cast<int64_t>(e.pc - start_pc) == static_cast<int32_t>(e.pc - start_pc); }
         if (n > 0 && n <= kCarryMaxExits && fits) {
             carry_profile_ = new_carry_profile();
             carry_profile_->block_pc = start_pc;
+            if (repeat_candidate) carry_profile_->flipped = kCarryRepeatProfile;
             carry_profile_->budget = kCarryProfileBudget;
             for (const CarryExit& e : carry_exits_) {
-                if (!e.eligible) continue;
+                if (!repeat_candidate && !e.eligible) continue;
                 carry_profile_->branch_off[carry_profile_->exits] = static_cast<int32_t>(e.pc - start_pc);
                 if (e.flipped) carry_profile_->flipped |= static_cast<uint8_t>(1u << carry_profile_->exits);
                 ++carry_profile_->exits;
@@ -886,14 +901,18 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             if (++writes[op.dest] >= 6) copy_pin = op.dest;
         }
     }
+    // Only hot, contiguous scalar regions can promote an unconditional
+    // repeat. Decide once: pin ownership, register entry, and the stop
+    // sentinel check must agree on which backedges skip the prologue.
+    bool loop_block = false;
+    if (!ir_block.insts.empty()) {
+        const IRInst& last = ir_block.insts.back();
+        loop_block = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
+                     last.branch_target() == start_pc;
+        if (repeat_selected && repeat_candidate) loop_block = true;
+    }
     bool rp_possible = false;
     {
-        bool loop_block = false;
-        if (!ir_block.insts.empty()) {
-            const IRInst& last = ir_block.insts.back();
-            loop_block = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
-                         last.branch_target() == start_pc;
-        }
         const bool rp_eligible = !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ && !record_oracle_ &&
                                  !dbg().jit_verify && !dbg().jit_slow_stores &&
                                  !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
@@ -1025,13 +1044,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         keep_store_dest_ = false;
         bool no_selfloop = (mt_active() && dbg().no_chain) ||
             dbg().no_selfloop;
-        bool is_selfloop = false;
-        if (!ir_block.insts.empty()) {
-            const IRInst& last = ir_block.insts.back();
-            is_selfloop = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO ||
-                           last.op == IROp::BRCOND_BIT) && last.branch_target() == start_pc;
-        }
-        if (is_selfloop && !no_selfloop && !dbg().no_pin &&
+        if (loop_block && !no_selfloop && !dbg().no_pin &&
             !dbg().jit_verify) {
             // Pinning is disabled under BIFROST_JIT_VERIFY: verify mode
             // un-patches the self-loop slot, so the taken back-edge returns
@@ -1083,13 +1096,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     }
     // A published MT self-loop checks the callback sentinel once per entry here, past the pin preloads and before
     // the body start the back edge jumps to, so an iteration pays no compare for it.
-    if (!ir_block.insts.empty() && mt_active() && !dbg().no_selfloop && !dbg().no_chain) {
-        const IRInst& last = ir_block.insts.back();
-        if ((last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
-            last.branch_target() == start_pc) {
-            emit_selfloop_stop_entry_check(start_pc);
-            selfloop_stop_hoisted_ = true;
-        }
+    if (loop_block && mt_active() && !dbg().no_selfloop && !dbg().no_chain) {
+        emit_selfloop_stop_entry_check(start_pc);
+        selfloop_stop_hoisted_ = true;
     }
     // Record the block body start offset (after prologue). Used for
     // self-loop chaining: the selfloop slot is patched to jmp here.

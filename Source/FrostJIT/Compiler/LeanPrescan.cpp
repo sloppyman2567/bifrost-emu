@@ -209,7 +209,14 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts) {
             if (u <= from) continue;
             // An in-place update of `a` reads its old value as the pin; as its other operand `v` is a plain one.
             const bool updates = pin_inplace_[u] && insts[u].src1 == v;
-            if (!updates && !pin_readable(insts[u], v)) return false;
+            // MULH copies an operand into RAX but never rehomes it.
+            // Only RAX/RDX are clobbered, and neither can be a pin.
+            // Avoid copying a live pin into RAX just to spill and reload
+            // that copy after the multiply in a promoted direct loop.
+            const bool high_product = insts.back().op == IROp::BRCOND_FALLTHRU &&
+                (insts[u].op == IROp::UMULH || insts[u].op == IROp::SMULH) &&
+                insts[u].aux != v && insts[u].dest != v;
+            if (!updates && !high_product && !pin_readable(insts[u], v)) return false;
             last = std::max<size_t>(last, u);
         }
         for (size_t k = from + 1; k < last; k++)

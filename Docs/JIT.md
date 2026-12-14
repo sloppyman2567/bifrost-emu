@@ -156,12 +156,49 @@ With Carry on, a new block is translated the Lean way. If Carry would translate 
 (`BIFROST_CARRY_AFTER`; 0 gives every block Carry at once) it leaves for the dispatcher before it runs. `carry_promote` marks it hot and throws it away,
 and the next translation uses Carry. That translation goes on through code that has a block of its own by now, as a first translation would; stopping
 there made the blocks short and lost most of Carry's gain. When it picks its register entry, predecessors that are still Lean don't count; they adapt to
-the entry once they get Carry themselves. Loops that stay one block don't count, and neither do recording or verification. Tests: the last run of
+the entry once they get Carry themselves. Existing conditional self-loops do not count, and neither do recording or verification. Tests: the last run of
 `jit_carry_follow` and of `jit_reg_pass`.
 
 A promoted path can span 64 guest instructions when Carry can form side exits. The first translation still uses
 the Lean limit. Dense IR, calls and the six profiled exits can end the path earlier. `BIFROST_JIT_BLOCK_LIMIT`
 sets the same instruction limit for both translations. The loop probe keeps its separate limit of twice the Lean limit.
+
+### Carry loops with an unconditional back edge
+
+A loop can check for an exit partway through a scan and finish with an unconditional `b` to its own start.
+It used to take a chain slot on every repeat, even when all the instructions were already in one block.
+A frequent **entry** alone is a poor signal: a lookup that almost always succeeds on its first probe
+pays the cost of loading pins but rarely gets to reuse them.
+
+After normal Lean-to-Carry promotion, a multithreaded block can use Carry's 1,024-pass profile to count
+exits instead of choosing a branch to flip. At least four passes in five must repeat. The budget trips
+before the last entry runs, so a sample of 1,023 completed passes permits at most 204 exits.
+The next translation rechecks the actual IR: up to 64 contiguous guest instructions, one to six conditional
+exits outside the loop, an integer register read before its first write, and only supported scalar operations.
+Calls and vector work stay out. The counters guide selection; correctness does not depend on their accuracy.
+
+On a repeat, the body keeps its pins and checks the execution lease. The entry checks the callback stop
+address. Side exits, faults and expired leases commit the state at their own exit points. The allocator
+favors inputs used across iterations and values live through a high multiply: `mul` can overwrite RAX
+and RDX without spilling an operand held in a pin.
+
+This is automatic with default Carry settings. `BIFROST_CARRY_AFTER=0` skips the promotion step,
+so it does not run this probe. Disabling Carry, hot-side profiling (`BIFROST_NO_CARRY_FOLLOW=1`),
+chaining, self-loops, pins or side exits also disables the optimization. Block statistics (including
+`-v`) and differential replay do not exercise this path. Run `bash Scripts/Testing/test_jit_hot_region.sh`
+for the threaded exit and invalidation checks.
+
+The decision and pinned code live only in memory. Recording and shifted proof compiles cannot select
+the region. Neither the disk record layout nor the chaining ABI changes; the existing cache fingerprint
+already includes the JIT image's build ID or a hash of the image when the ID is absent.
+
+In an isolated replay of the 14-instruction Melon Sandbox IL2CPP probe loop at RVA `0x4750000`,
+median paired thread CPU time changed by **+0.44%, +0.66%, −9.98%, −18.97%** at 40%, 70%, 85% and
+95% synthetic table occupancy respectively (16 alternating pairs per case versus the pre-change build,
+QEMU-checked results). These are lookup costs, not game frame times. The lighter two cases kept the
+ordinary path after profiling. Profiling adds a translation even on rejection. Across 24 paired runs,
+median total translation CPU time for this header went from 27.1 to 40.4 µs at 40% occupancy and from
+27.6 to 43.0 µs at 85% occupancy.
 
 ### Direct calls and returns
 

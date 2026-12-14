@@ -13,6 +13,7 @@
 // first translated the Lean way with a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry.
 // Code that runs a few times never pays for Carry's translation.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <algorithm>
 
@@ -69,6 +70,15 @@ void FrostJIT::carry_trip(CarryProfile* p) {
     const uint64_t block_pc = p->block_pc;
     carry_tripped_.add(block_pc);
     uint8_t& rounds = carry_rounds_[block_pc];
+    if (p->flipped & kCarryRepeatProfile) {
+        // All exits leave this loop: passes minus exits estimates repeats.
+        // The counters are only a profitability hint, never a safety proof.
+        rounds = frequent_carry_repeat(passes, passes - left) ? kCarryRepeatSelected : 1;
+        carry_done_.insert(block_pc);
+        log_invalidation_for_compiles(block_pc, block_pc + 4);
+        retire_for_retranslation_locked(block_pc);
+        return;
+    }
     ++rounds;
     bool changed = false;
     if (pick >= 0) {
