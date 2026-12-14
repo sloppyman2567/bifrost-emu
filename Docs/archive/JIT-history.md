@@ -95,6 +95,26 @@ set, a signaling NaN on every call made 32 warm single-trip sweeps 8.8% slower a
 Mixed-lane and alias tests matched the previous JIT. Its existing signed-zero and FPSR differences
 from QEMU in mixed FP tests are not fixed here.
 
+## Batch disk-cache compaction writes (2026-12-14)
+
+The compactor still keeps the same records in the same order. It checksums each rewritten
+header and body, collects up to 256 KiB of output at a time, then writes the index, syncs
+the file and renames it as before. A record at least as large as the batch is written on
+its own. A failed write still leaves the old cache in place.
+
+On a Ryzen 7 5800X3D, nine counterbalanced pairs merged the same 235,000 records under
+a 256 MiB budget. Median completion time fell from 610 to 360 ms; process CPU time fell
+from 488 to 226 ms. Write calls fell from 235,003 to 866. The compacted files were
+byte-identical across all 18 runs. The disk-cache suite passed recording, warm reuse,
+relocation verification, corruption recovery, tight budgets and competing writers.
+This measures a background disk merge, not first launch or gameplay.
+
+Four separate offline microG Settings controls on the RX 7600 took 2,845 ms to the first
+GPU frame with caching off, 4,001 ms when recording to an empty cache and 2,458 ms when
+using the populated cache, as medians. The private cache budget was 256 MiB; these
+controls forced immediate compaction to exercise it rather than using the normal
+15-second delay. The recorded launch still needs work. No game or user account was used.
+
 ## Record eligible Lean blocks from one emission (2026-12-13)
 
 On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,

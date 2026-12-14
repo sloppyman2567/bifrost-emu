@@ -627,19 +627,34 @@ void PersistentCache::compact() {
             CacheFileHeader h{CacheFileHeader::kMagic, CacheFileHeader::kVersion, fp_hi_, fp_lo_, next, 0, 0, 0};
             ok = write_all(out, &h, sizeof h);
             uint64_t at = sizeof h;
-            std::vector<uint8_t> copy;
+            // Merge writes go through a bounded batch, just like the segment writer.
+            // Keep record order and offsets identical without issuing one write per block.
+            constexpr size_t kBatchBytes = 256u << 10;
+            std::vector<uint8_t> batch;
+            batch.reserve(kBatchBytes);
             for (const auto& item : order) {
                 const CacheRecordHeader* r = item.second.record;
                 if (!ok || at + r->size + (index.size() + 1) * sizeof(IndexEntry) > keep_bytes) break;
-                copy.assign(reinterpret_cast<const uint8_t*>(r), reinterpret_cast<const uint8_t*>(r) + r->size);
-                auto* w = reinterpret_cast<CacheRecordHeader*>(copy.data());
+                if (!batch.empty() && r->size > kBatchBytes - batch.size()) {
+                    ok = write_all(out, batch.data(), batch.size());
+                    batch.clear();
+                    if (!ok) break;
+                }
+                const size_t begin = batch.size();
+                const auto* bytes = reinterpret_cast<const uint8_t*>(r);
+                batch.insert(batch.end(), bytes, bytes + r->size);
+                auto* w = reinterpret_cast<CacheRecordHeader*>(batch.data() + begin);
                 w->generation = item.second.generation;
                 w->checksum = 0;
-                w->checksum = checksum(copy.data(), copy.size());
-                ok = write_all(out, copy.data(), copy.size());
+                w->checksum = checksum(batch.data() + begin, r->size);
+                if (batch.size() >= kBatchBytes) {
+                    ok = write_all(out, batch.data(), batch.size());
+                    batch.clear();
+                }
                 index.push_back({item.first, at, r->size, 0});
                 at += r->size;
             }
+            ok = ok && (batch.empty() || write_all(out, batch.data(), batch.size()));
             std::sort(index.begin(), index.end(), [](const IndexEntry& a, const IndexEntry& b) { return a.key < b.key; });
             h.index_offset = at;
             h.index_count = index.size();
