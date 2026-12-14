@@ -24,13 +24,6 @@ That's 59.9% of native speed and 2.9 times QEMU. It is 0.7% faster than rc.3, wh
 percent, and the development build and rc.3 weren't measured taking turns, so the 0.7% shows no change. Older versions of this page used a different build of CoreMark,
 so only compare numbers from the same table.
 
-A [separate check on December 14](archive/perf/coremark-2026-12-14.md) ran one AArch64 binary under three JITs.
-FrostJIT reached 22,330 iterations/s, Dynarmic 9,848 and ARMeilleure 5,433. The last two used custom Linux harnesses.
-Compare those results with each other, not with the older table above.
-
-The [floating-point, matrix and mixed tests](archive/perf/fp-mixed-2026-12-14.md) compare the three JITs with native x86-64.
-They show where handwritten loops and the same C code compiled for each CPU give different results.
-
 ## CoreMark, several threads
 
 Iterations per second for all threads together. These are rc.1's figures from November 25; rc.3 and rc.2 haven't been measured with several threads yet.
@@ -45,6 +38,23 @@ Iterations per second for all threads together. These are rc.1's figures from No
 
 This CPU has eight cores with two threads each. Going from eight threads to sixteen helps native code but hardly helps Bifrost or QEMU. Beta.3 reached
 102,191 with eight threads, so rc.1 is 27% faster there.
+
+## Cross-engine checks, December 14
+
+For each test, all three JITs ran the same AArch64 binary on one core of the Ryzen 7 5800X3D.
+Dynarmic and ARMeilleure used custom Linux harnesses. Compare medians across a row, not with the older runs above.
+
+| Test | FrostJIT | Dynarmic | ARMeilleure | Native x86-64 |
+|---|---:|---:|---:|---:|
+| [CoreMark](archive/perf/coremark-2026-12-14.md), iterations/s (higher is better) | 22,330 | 9,848 | 5,433 | — |
+| [64×64 matrix](archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 214.67 | 280.48 | 232.11 | 88.87 |
+| [128×128 matrix](archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 171.68 | 303.80 | 357.74 | 95.06 |
+| [Mixed integer and FP](archive/perf/fp-mixed-2026-12-14.md#mixed-integer-memory-and-floating-point-work), ms (lower is better) | 146.09 | 328.00 | 239.95 | 43.68 |
+
+CoreMark used elapsed time and had no native run in this set. The other rows show warm thread CPU time per batch.
+Clang compiled the same C for each architecture, with native vectors limited to 128 bits. These comparisons predate
+FrostJIT's grouped fused multiply-adds. See [the separate follow-ups and handwritten loops](archive/perf/fp-mixed-2026-12-14.md)
+for where the results changed and where ARMeilleure led.
 
 ## Translating code
 
