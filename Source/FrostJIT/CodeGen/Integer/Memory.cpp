@@ -285,8 +285,9 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
 // the whole instruction. Unguarded mode (access_unguarded) drops the gate
 // compare as for a scalar access. A 16-byte access may cross a page in bytes
 // 8-15, so its page checks stay in its own tail rather than the shared stubs
-// (the 16-byte stub serves integer pairs only). Vector pairs, lists and lane forms of several
-// registers keep emit_memory_guard and their own emitters.
+// (the 16-byte stub serves integer pairs only). Adjacent Q transfers from
+// one tagged pair can share a 32-byte inline check; other multi-register
+// forms keep their existing emitters.
 bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     if (!defer_guards_ || !fault_sites_ || !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
     bool load;
@@ -309,13 +310,42 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     const bool unguarded = access_unguarded();
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
+    // LDP/STP Q produces two adjacent accesses from a single instruction.
+    // Test the complete span, but keep each native fault site and its own
+    // architectural state. Never borrow an address across emitted code.
+    int prior = -1;
+    int span = width;
+    if (lane < 0 && !unguarded && data_tbi() && use_cold_stubs() && cur_insts_ &&
+        skip_fixups_.empty() && !record_oracle_) {
+        if (!deferred_guards_.empty()) {
+            const DeferredGuard& prev = deferred_guards_.back();
+            if (prev.width == 32 && prev.pair_end && prev.pair_end == code_buf_used_ &&
+                prev.state.op_index + 1 == cur_op_index_ && prev.inst.op == inst.op &&
+                prev.inst.arm_pc == inst.arm_pc && prev.inst.src1 == inst.src1 &&
+                reg_vreg_[prev.effective] < 0)
+                prior = prev.effective;
+        }
+        if (prior < 0 && cur_op_index_ + 1 < cur_insts_->size()) {
+            const IRInst& next = (*cur_insts_)[cur_op_index_ + 1];
+            if (next.op == inst.op && next.arm_pc == inst.arm_pc && next.src1 == inst.src1) {
+                DecodedInst decoded;
+                const auto n = load ? next.ld16_params().count : next.st16_params().count;
+                const auto off = load ? next.ld16_params().offset : next.st16_params().offset;
+                if (n <= 1 && off == offset + 16 &&
+                    decode(decoded, guest_memory_->fetch_inst(fetch_address(inst.arm_pc))) &&
+                    decoded.is_vec && decoded.cls == (load ? InstClass::LDP : InstClass::STP))
+                    span = 32;
+            }
+        }
+    }
+    const bool covered = unguarded || prior >= 0;
     memory_fault_stub_ = 0;
     clobber_flags(false, /*rdx_only=*/true);
-    const int address = ensure_vreg(inst.src1);
+    const int address = prior >= 0 ? prior : ensure_vreg(inst.src1);
     const uint16_t saved_pins = pinned_host_regs_;
     pinned_host_regs_ |= (1u << address);
     int effective = address;
-    if (!unguarded && (disp || data_tbi())) {
+    if (!covered && (disp || data_tbi())) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         if (disp) {
@@ -330,7 +360,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     // An unguarded access has no compare and no page checks, so it needs neither scratch register.
     // Each is pinned before the next allocation, which would otherwise hand out the same register.
     int temp = -1, page = -1;
-    if (!unguarded) {
+    if (!covered) {
         temp = alloc_reg();
         pinned_host_regs_ |= (1u << temp);
         page = alloc_reg();
@@ -339,8 +369,8 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     std::vector<size_t> cold;
     bool gated = false;
     size_t checked = 0;
-    if (!unguarded) {
-        const int outside = emit_window_bound_cmp(effective, width, temp, true);
+    if (!covered) {
+        const int outside = emit_window_bound_cmp(effective, span, temp, true);
         gated = outside == kJccAE;
         if (gated) {
             checked = emit_jcc_rel32_placeholder(outside);
@@ -353,9 +383,9 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     const uint8_t required = Memory::GUEST_PAGE_MAPPED |
         (load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE);
     const uint8_t mask = required | Memory::GUEST_PAGE_UFFD_MISSING;
-    DeferredGuard guard{inst, effective, temp, page, static_cast<uint8_t>(width), required, mask,
+    DeferredGuard guard{inst, effective, temp, page, static_cast<uint8_t>(span), required, mask,
                         0, checked, 0, false, gated, std::move(cold), capture_guard_state()};
-    guard.covered = unguarded;
+    guard.covered = covered;
     guard.access = code_buf_used_;
     memory_fault_stub_ = 1;  // placeholder; flush_deferred_guards patches the site
     const uint64_t sites_before = fault_sites_added_;
@@ -378,7 +408,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
                 emit_byte(load ? (width == 1 ? 0x20 : 0x22) : (width == 1 ? 0x14 : width == 2 ? 0x15 : 0x16));
             }
         }
-        emit_modrm_sib_win(xmm, effective, unguarded ? static_cast<int32_t>(disp) : 0);
+        emit_modrm_sib_win(xmm, effective, prior >= 0 ? 16 : unguarded ? static_cast<int32_t>(disp) : 0);
         if (lane >= 0) emit_byte(static_cast<uint8_t>(lane));
     };
     if (load) {
@@ -395,6 +425,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         }
         access(pinned >= 0 ? pinned : 0);
     }
+    if (gated && span != width) guard.pair_end = code_buf_used_;
     guard.has_site = fault_sites_added_ == sites_before + 1;
     guard.site_index = fault_last_site_;
     memory_fault_stub_ = 0;
@@ -568,7 +599,7 @@ void FrostJIT::flush_deferred_guards() {
         uint32_t target = 0;
         if (g.covered) {
             // nothing: the tail starts at the fault exit
-        } else if (g.gated && (g.width <= 8 || g.pair_end) && use_cold_stubs() && cold_stub_register(g.effective)) {
+        } else if (g.gated && (g.width <= 8 || (g.width == 16 && g.pair_end)) && use_cold_stubs() && cold_stub_register(g.effective)) {
             const int width = g.width == 1 ? 0 : g.width == 2 ? 1 : g.width == 4 ? 2 : g.width == 8 ? 3 : 4;
             target = guard_stub_[g.effective][width][(g.required & Memory::GUEST_PROT_WRITE) ? 1 : 0];
             emit_byte(0xE8);  // call rel32

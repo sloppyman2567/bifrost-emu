@@ -272,9 +272,15 @@ Rotates, older hosts and `BIFROST_NO_BMI2_SHIFT=1` use CL. Test: `jit_mulh_shift
 A normal load or store, a single Q register or a single element of a vector (`ld1 {v0.s}[1]`) included, checks the address against the end of guest memory and then accesses it directly. Guest page protection is the host's own, so a forbidden access faults and is
 handled. Pointer tags (Android, or a Linux program that turned tagged addresses on) are removed from a copy of the address. A second access to an address that was just checked skips the check (`scan_covered_guards`).
 On BMI2 hosts, guarded scalar accesses can keep the low 56 bits with `bzhi` instead of loading a mask. With no offset the destination supplies the count. For a displaced stack access that needs a gate check, the gate scratch supplies it after the address addition. `BIFROST_NO_BZHI=1` forces the old header mask. Nonzero offsets still add before masking. The original tagged pointer, page checks and fault recovery are unchanged.
-Tagged integer pairs can share one bounds and page check for their full 8- or 16-byte span. They still emit two accesses and
-two precise fault sites. Vector pairs keep their existing checks. Tagged cores have a width-16 scalar guard stub; recording
-and cores without that stub keep the existing path.
+Tagged integer pairs can share one bounds and page check for their full 8- or 16-byte span. The same applies to
+adjacent Q transfers from one tagged LDP/STP: the first checks all 32 bytes after adding its displacement and
+removing the tag. The second can reuse that address at +16 only if no code intervenes and its scratch register is
+still free. Both accesses keep separate native fault sites. A closed gate checks the full bound and the first and last
+pages inline for Q pairs, never through the 16-byte integer stub. Recording keeps separate checks.
+
+On the Ryzen 7 5800X3D, 10 matched pairs with compiler-generated NDK r30 workloads cut median paired time
+by 4.4% for the Android mixed loop and 6.0% for the 64×64 matrix. The 128×128 matrix loop had no eligible
+Q pairs and was unchanged in disassembly. These are kernel timings on the then-current local build, not game FPS.
 
 A Linux program skips the check altogether until it turns tagged addresses on or opens a userfaultfd (`access_unguarded`): a wild pointer past guest memory then
 reaches whatever the host has mapped there, and faults only if nothing is. An address up to 1 GiB below zero (a small negative offset from a null pointer)

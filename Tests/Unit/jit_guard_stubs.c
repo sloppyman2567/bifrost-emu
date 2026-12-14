@@ -216,7 +216,7 @@ static uint64_t csel_expected(uint64_t a, uint64_t b, uint64_t s) {
 enum { PAIR_KINDS = 7 };
 #define PAIR(insn) \
     __asm__ volatile("mov x9,%[a]\n mov x8,%[v]\n" insn "\n mov %[r],x8\n" \
-                     : [r] "=&r"(value) : [a] "r"(address), [v] "r"(value_in) : "x8", "x9", "x10", "memory")
+                     : [r] "=&r"(value) : [a] "r"(address), [v] "r"(value_in) : "x8", "x9", "x10", "v0", "v1", "memory")
 __attribute__((noinline)) static uint64_t pair_at(int kind, uint64_t address, uint64_t value_in) {
     uint64_t value = 0;
     switch (kind) {
@@ -231,6 +231,8 @@ __attribute__((noinline)) static uint64_t pair_at(int kind, uint64_t address, ui
     case 8: PAIR("ldpsw x8,x10,[x9]\n add x8,x8,x10"); break;
     case 9: PAIR("stp x8,x8,[x9,#-16]!"); break;
     case 10: PAIR("stp w8,w8,[x9]"); break;
+    case 11: PAIR("ldp q0,q1,[x9],#32\n fmov x8,d0\n mov x10,v1.d[1]\n add x8,x8,x10"); break;
+    case 12: PAIR("dup v0.2d,x8\n add x10,x8,#1\n dup v1.2d,x10\n stp q0,q1,[x9,#-32]!"); break;
     }
     return value;
 }
@@ -389,6 +391,10 @@ int main(void) {
         const uint64_t tag = 0x4300000000000000ull;
         const uint64_t at = tag | (uint64_t)(base + PAGE);
         for (int i = 0; i < 3000; ++i) {
+            // Distinct Q values across a page, including unaligned pairs.
+            const uint64_t q = at - 16 + (i & 7);
+            pair_at(12, q + 32, PATTERN);
+            CHECK(pair_at(11, q, 0) == PATTERN + PATTERN + 1);
             pair_at(9, at + 8, PATTERN);
             CHECK(pair_at(7, at - 8, 0) == PATTERN + PATTERN);
             pair_at(10, at - 4, 0xfffffff1);
@@ -397,10 +403,14 @@ int main(void) {
             CHECK(pair_at(8, at - 4, 0) == 4);
         }
         const uint64_t end = (uint64_t)(base + 2 * PAGE);
+        expect_pair_fault(11, (tag | end) - 16, SIGSEGV, SEGV_ACCERR, end, 0);
+        expect_pair_fault(12, (tag | end) + 16, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(7, (tag | end) - 8, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(9, (tag | end) + 8, SIGSEGV, SEGV_ACCERR, end, 0);
         if (closed) {
             const uint64_t m = (uint64_t)missing;
+            expect_pair_fault(11, (tag | m) - 16, SIGBUS, BUS_ADRERR, m, 0);
+            expect_pair_fault(12, (tag | m) + 16, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(7, (tag | m) - 8, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(8, (tag | m) - 4, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(9, (tag | m) + 8, SIGBUS, BUS_ADRERR, m, 0);
