@@ -423,7 +423,6 @@ def session_options(emu, emu_args, no_jit, window_plugin):
     options, arguments = ["--emu", str(emu)], list(emu_args)
     for index, argument in enumerate(arguments):
         if argument == "--android-binder-broker": options += ["--binder-broker", arguments[index + 1]]
-        elif argument.startswith(("--window-stats", "--no-window-stats")): options.append(argument)
     if no_jit: options.append("--no-jit")
     if window_plugin: options += ["--android-window-plugin", str(window_plugin)]
     return options
@@ -505,8 +504,10 @@ class ActivityRelay:
         while self.last is not None and alive(self.last) and time.monotonic() < deadline: time.sleep(.1)
         if control(app).get("state") in ACTIVE: raise RuntimeError("A Google window is already open")
         prepare(self.state, activity, directory, self.requester(directory))
-        # This process carries the game's saved settings. The Google window keeps its own size: it must not save over the game's.
-        environment = {k: v for k, v in os.environ.items() if k not in android_settings.WINDOW_ENVIRONMENT}
+        # Don't pass the game's window settings through the new supervisor.
+        environment = android_settings.auxiliary_environment(os.environ)
+        for name in android_settings.WINDOW_ENVIRONMENT:
+            environment.pop(name, None)
         # microG's sign-in consent screen (signin_confirm.xml) paints a white card but takes its text colours from the
         # system theme, so at night the text all but vanishes. The Google window opens light unless a theme is fixed.
         if not environment.get("BIFROST_ANDROID_THEME"): environment["BIFROST_ANDROID_THEME"] = "light"

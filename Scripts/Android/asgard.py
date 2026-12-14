@@ -22,6 +22,7 @@ from android_preflight import EXIT_UNSUPPORTED_ABI
 from android_processes import exit_description, log_tail
 import android_pairing
 import android_paths
+import android_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 HEADER = struct.Struct("<IIIIQQ")
@@ -349,6 +350,7 @@ def launch_broker(state, emu, path, log_path, extra):
     with log_path.open("ab", buffering=0) as log:
         start = log.tell()
         child = subprocess.Popen([str(emu), "--asgard-broker", str(path), *extra],
+                                 env=android_settings.auxiliary_environment(os.environ),
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:

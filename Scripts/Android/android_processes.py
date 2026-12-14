@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 
+import android_settings
+
 
 URL = re.compile(r'https?://[^\s\x00-\x1f\x7f]{1,2000}\Z')
 OPEN_INTERVAL = 1.0
@@ -254,7 +256,8 @@ class ProcessHost:
         self.task_visible = None
         self.home_active = False
         self.last_url = [-SAME_LINK_WINDOW, None]
-        self.emu_args, self.environment = list(emu_args), dict(environment)
+        self.environment = dict(environment)  # returned to the main app
+        self.emu_args = android_settings.auxiliary_arguments(emu_args)
         self.dex, self.logs = dex, Path(logs)
         self.art_options = list(art_options)
         self.logs.mkdir(parents=True, exist_ok=True)
@@ -275,7 +278,7 @@ class ProcessHost:
             self.broker = subprocess.Popen([self.emu, '--asgard-broker', self.socket,
                                            '--asgard-service-parent', str(os.getpid())],
                                           stdout=self.broker_log, stderr=subprocess.STDOUT,
-                                          env=self.environment)
+                                          env=self.child_environment())
             deadline = time.monotonic() + 5
             while not Path(self.socket).exists():
                 if self.broker.poll() is not None or time.monotonic() > deadline:
@@ -312,7 +315,7 @@ class ProcessHost:
 
     def child_environment(self):
         """The supervisor's capability stays with the session process."""
-        environment = dict(self.environment)
+        environment = android_settings.auxiliary_environment(self.environment)
         environment['BIFROST_GUEST_ENV'] = ';'.join(
             item for item in environment.get('BIFROST_GUEST_ENV', '').split(';')
             if item and not item.startswith('ASGARD_PROCESS_TOKEN='))

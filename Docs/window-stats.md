@@ -1,6 +1,7 @@
 # Graphics window stats
 
 Statistics are **opt-in**: a game window shows only the game's own title until you ask for them.
+In Asgard, only the main app gets stats. The microG settings and sign-in windows and background services skip them.
 `--window-stats` (alias `--window_stats`) turns them on in the default layout. `--window-stats-mode MODE`
 (or `--window-stats-mode=MODE`) picks a layout and turns them on:
 

@@ -477,6 +477,33 @@ class LauncherArgumentTests(unittest.TestCase):
             self.assertEqual(apply_to_launch(root / "other", [], {})[1],
                              {"BIFROST_ANDROID_WINDOW_STATE": str(root / "other/launcher-window.txt")})
 
+    def test_only_main_app_uses_saved_geometry_and_stats(self):
+        import android_google as google
+        from android_managed import managed_window
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("org.example.game", google.GMS):
+                app = Path(directory) / name
+                app.mkdir()
+                android_settings.save(app, dict(window_stats=True, window_stats_mode="overlay",
+                                                resolution="1080", window_mode="resizable"))
+                # Both start and run apply settings, even when the relay passes no window options.
+                options, env = android_settings.apply_to_launch(app, ["--no-jit"], {})
+                options, extra = android_settings.apply_to_launch(app, options, env)
+                env.update(extra)
+                self.assertIn("--window-stats-mode=overlay", options)
+                self.assertEqual(env["BIFROST_ANDROID_WINDOW_STATE"], str(app / android_settings.WINDOW_STATE))
+                env.update(BIFROST_WINDOW_STATS="1", BIFROST_WINDOW_STATS_MODE="3", BIFROST_WINDOW_STATS_TITLE="1",
+                           BIFROST_WINDOW_STATS_OVERLAY="1", BIFROST_WINDOW_STATS_WINDOW="1", BIFROST_ANDROID_THEME="light")
+                if name != google.GMS:
+                    self.assertEqual(managed_window(dict(package=name), options, env), (options, env))
+                    continue
+                for system in (True, False):
+                    args, result = managed_window(dict(package=name, system=system), options, env)
+                    self.assertEqual(args, ["--no-jit"])
+                    self.assertEqual(result, {"BIFROST_ANDROID_THEME": "light"})
+                self.assertIn("BIFROST_ANDROID_WINDOW_STATE", env)
+                self.assertIn("--window-stats", options)
+
     def test_start_hands_saved_settings_to_the_session_process(self):
         import json
         from android_settings import save
@@ -4278,7 +4305,7 @@ class GoogleAccountStateTests(unittest.TestCase):
             self.assertFalse((gms / google.ACTIVITY).exists())
             self.assertEqual(google.session_options("/emu", ["--window-stats", "--android-binder-broker", "/realm",
                                                               "--unrelated"], True, "/plugin.so"),
-                             ["--emu", "/emu", "--window-stats", "--binder-broker", "/realm", "--no-jit",
+                             ["--emu", "/emu", "--binder-broker", "/realm", "--no-jit",
                               "--android-window-plugin", "/plugin.so"])
 
     def test_activity_result_returns_while_service_session_is_running(self):
@@ -4312,6 +4339,7 @@ class GoogleAccountStateTests(unittest.TestCase):
                 def start(package, state, options, environment):
                     # The Google window must not save over the size of the game that asked for it.
                     self.assertEqual([k for k in android_settings.WINDOW_ENVIRONMENT if k in environment], [])
+                    self.assertFalse(any(k.startswith("BIFROST_WINDOW_STATS") for k in environment))
                     self.assertEqual(environment["BIFROST_ANDROID_OFFLINE"], "0")
                     self.assertEqual(environment["BIFROST_ANDROID_THEME"], "light")   # microG's card is white
                     google.stage_request(gms, request)
@@ -4324,6 +4352,7 @@ class GoogleAccountStateTests(unittest.TestCase):
                 live = {"state": "running", "session_id": "still-running"}
                 relay = google.ActivityRelay(state, root, [])
                 game = dict({name: "game" for name in android_settings.WINDOW_ENVIRONMENT}, BIFROST_ANDROID_OFFLINE="0")
+                game.update(BIFROST_WINDOW_STATS="1", BIFROST_WINDOW_STATS_OVERLAY="1")
                 with patch('android_sessions.control', side_effect=[{"state": "exited"}, live]) as control, \
                         patch.dict(os.environ, game), \
                         patch.dict(os.environ, {"BIFROST_ANDROID_THEME": ""}), \

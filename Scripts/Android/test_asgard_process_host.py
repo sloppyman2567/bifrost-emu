@@ -70,8 +70,10 @@ class ServiceChildTests(unittest.TestCase):
             stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_RECORD"\nexec sleep 30\n')
             stub.chmod(0o755)
             host = android_processes.ProcessHost(
-                root / "rootfs", stub, ["--android-binder-broker", str(root / "binder")],
-                dict(os.environ, ARGV_RECORD=str(record)), "/data/local/tmp/x.dex", root / "logs")
+                root / "rootfs", stub, ["--android-binder-broker", str(root / "binder"), "--window-stats",
+                                       "--window-stats-mode", "overlay", "--window-stats-title", "--window_stats"],
+                dict(os.environ, ARGV_RECORD=str(record), BIFROST_WINDOW_STATS_OVERLAY="1",
+                     BIFROST_ANDROID_WINDOW_STATE="game.txt"), "/data/local/tmp/x.dex", root / "logs")
             try:
                 reply = host.spawn(dict(key="a" * 32, controller="asgard.process.1", uid=10001))
                 self.pids.append(reply["pid"])
@@ -79,6 +81,12 @@ class ServiceChildTests(unittest.TestCase):
                 while not (record.exists() and record.read_text().endswith("\n")) and time.monotonic() < deadline:
                     time.sleep(0.02)
                 arguments = record.read_text().split("\n")
+                self.assertFalse(any(arg.startswith(("--window-stats", "--window_stats")) for arg in arguments))
+                self.assertNotIn("overlay", arguments)
+                self.assertNotIn("BIFROST_WINDOW_STATS_OVERLAY", host.child_environment())
+                self.assertNotIn("BIFROST_ANDROID_WINDOW_STATE", host.child_environment())
+                self.assertEqual(host.environment["BIFROST_WINDOW_STATS_OVERLAY"], "1")
+                self.assertEqual(host.environment["BIFROST_ANDROID_WINDOW_STATE"], "game.txt")
                 self.assertIn("--asgard-service-parent", arguments)
                 self.assertEqual(arguments[arguments.index("--asgard-service-parent") + 1], str(os.getpid()))
             finally:

@@ -30,6 +30,7 @@ import android_google
 import android_microg
 import android_notify
 import android_paths
+import android_settings
 from android_processes import ProcessHost, media_folder, pictures_directory
 
 PRIORITIES = "??VDIWEFS"
@@ -915,7 +916,7 @@ def image_properties(root, names, prefixes=()):
 
 def run_guest_tool(root, emu, guest_env, no_jit, binary, *args, timeout):
     """Run one image command-line tool (profman, dex2oat64) in the app root."""
-    environment = dict(os.environ, **READONLY_ENVIRONMENT,
+    environment = dict(android_settings.auxiliary_environment(os.environ), **READONLY_ENVIRONMENT,
                        BIFROST_GUEST_ENV=";".join(f"{k}={v}" for k, v in guest_env.items()))
     environment.pop("BIFROST_ROOT", None)
     command = [str(emu), *(["--no-jit"] if no_jit else []), "--android-runtime",
@@ -1303,7 +1304,6 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
         if file_hash(adapters / name) != adapter_manifest["files"].get(name):
             raise ValueError("Modified managed runtime adapter: " + name)
     settings_key = settings_user_key(app.parent)
-    import android_settings
     property_overrides = android_settings.properties(android_settings.load(app))
     # Both the app-facing detection (Unity logs and gates on this) and the
     # loader's driver name come from this property; the module above is
@@ -1420,10 +1420,22 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
     return root, environment
 
 
+def managed_window(metadata, emu_args, environment):
+    # run applies saved settings again after start, including microG's own launcher-window.txt.
+    # Enforce the policy here for both standalone Settings and relayed sign-in, before building guest or host env.
+    if not metadata.get("system") and metadata["package"] != android_google.GMS:
+        return emu_args, environment
+    env = android_settings.auxiliary_environment(environment)
+    for key in ("BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION", "BIFROST_ANDROID_ROTATION"):
+        env.pop(key, None)
+    return android_settings.auxiliary_arguments(emu_args), env
+
+
 def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                    window_plugin=None, emu_args=(), timeout=0, trace_apk=None, trace_after=0, trace_duration=15,
                    process_session=None):
     if process_session is None: raise ValueError("Managed launch requires an app process session")
+    emu_args, launch_env = managed_window(metadata, emu_args, os.environ)
     dex = launcher_dex(ROOT / "build/android-managed-launcher")
     process_session.update(phase="Checking media services")
     from asgard import decoder_mask
@@ -1437,8 +1449,8 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                                       ROOT / "build/android-framework/rootfs",
                                       ROOT / "build/android-art/rootfs",
                                       ROOT / "build/android-adapters", dex, media_mask)
-        guest_env = dict(guest_env, **network.result(), **window_mode_environment(os.environ),
-                         **resolution_environment(os.environ), **theme_environment(os.environ),
+        guest_env = dict(guest_env, **network.result(), **window_mode_environment(launch_env),
+                         **resolution_environment(launch_env), **theme_environment(os.environ),
                          **notifications_environment(os.environ))
         guest_env["PATH"] = "/system/bin:/apex/com.android.runtime/bin"
         session_preload = {"LD_PRELOAD": "/system/lib64/" + BINDER_ATTACH}
@@ -1470,7 +1482,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                     "/system/bin/app_process64", "-Xuse-stderr-logger", *trace_args,
                     "-Djava.class.path=/data/local/tmp/launcher.dex", "/system/bin",
                     "ManagedLauncher", *installed_arguments(metadata, code)]
-        environment = dict(os.environ, **READONLY_ENVIRONMENT)
+        environment = dict(launch_env, **READONLY_ENVIRONMENT)
         environment.pop("BIFROST_ROOT", None)
         # The persistent JIT cache (BIFROST_JIT_DISK_CACHE) keeps one directory and
         # budget per app, shared by the session's helper processes.
@@ -1498,7 +1510,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 None if shares_google else refuse_google)
             notifier = None
             if not metadata.get("system"):   # a system app's session has no setting to show notifications under
-                import android_desktop, android_settings
+                import android_desktop
                 notifier = android_notify.Notifier(
                     metadata.get("label"), metadata["package"], icon=app / "desktop-icon.png",
                     entry=android_desktop.desktop_id(metadata["package"]),

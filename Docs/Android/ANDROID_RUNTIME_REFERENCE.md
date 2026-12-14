@@ -2829,9 +2829,9 @@ inside the remembered size. The size is held inside the display. Position is not
 window, and an X11-only position would differ between desktops. Fullscreen is not remembered either, so a game never opens full
 screen unexpectedly. A window that opened maximised returns to the remembered size.
 
-A Google window that a game opens (`android_google.ActivityRelay`) is started without the game's window settings
-(`android_settings.WINDOW_ENVIRONMENT`). It used to inherit the state file and save its own size over the game's: Hungry Shark
-World's file was rewritten at 02:31:08 on 2026-11-25, the second the sign-in window's log ended.
+`android_google.ActivityRelay` leaves the game's window options behind. Since both `start` and `run` apply saved settings,
+`android_managed.managed_window` also removes the state path and geometry overrides at launch. Neither sign-in nor
+standalone microG settings reads or writes `launcher-window.txt`, even if an old file still exists.
 
 The same window opens light unless `BIFROST_ANDROID_THEME` is set (2026-12-04). microG v0.3.17.252432's sign-in consent
 layout (`signin_confirm.xml`, the same on its `master` that day) paints `@android:color/white` under a `DayNight` Material 3

@@ -216,6 +216,25 @@ WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MO
                       "BIFROST_ANDROID_NOTIFICATIONS")
 
 
+def auxiliary_environment(environment):
+    """Only the main app owns its window file and stats. Never modify the supervisor's copy."""
+    return {key: value for key, value in environment.items()
+            if key not in ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_WINDOW_STATS")
+            and not key.startswith("BIFROST_WINDOW_STATS_")}
+
+
+def auxiliary_arguments(emu_args):
+    # A layout alone enables stats, too. Drop both forms before starting the emulator.
+    args = []
+    options = iter(emu_args)
+    for option in options:
+        if option == "--window-stats-mode":
+            next(options, None)
+        elif not option.startswith(("--window-stats", "--no-window-stats", "--window_stats")):
+            args.append(option)
+    return args
+
+
 def apply_to_launch(app, options, environment):
     """Options and extra environment from saved choices; the command line and environment win."""
     flags, env = launch_changes(effective(app))
