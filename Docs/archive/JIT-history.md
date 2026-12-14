@@ -178,6 +178,26 @@ Separate verbose runs promoted 489 / 489 blocks at 16,384 and
 668.35 / 640.19 ms and 682.69 / 667.51 ms respectively.
 That confirms earlier promotion, not a repeatable startup or gameplay win.
 
+### Remember Carry hotness between launches (2026-12-14)
+
+An eligible cached block that earns Carry at the full default budget journals
+a small hint by backing-file offset and threading mode. Compaction carries the
+hint on the checksummed Lean record. Later launches validate the record as
+before, then give up to 128 remembered blocks a 256-entry budget instead of
+5,120. The Carry code is recompiled in the normal dispatcher and is not saved.
+Explicit thresholds and verification do not replay the history.
+
+The targeted test saw no promotion at 5,119 on first reuse, then promotion at
+5,120. After a restart it saw no promotion at 255 and promotion at 256.
+Cache merge/reopen retained the hint; damage to the journal checksum fell
+back without early promotion. The disk-cache and Carry regressions passed.
+
+Six alternating warm runs on the RX 7600 measured offline microG Settings from
+process start to its first GPU frame. The median moved from
+2263 to 2213 ms, faster in 4/6 pairs (median paired change
+-1.78%). A separate verbose restart gave 128 blocks shorter entry
+budgets. These are launch measurements, not gameplay frame timings.
+
 ## Record eligible Lean blocks from one emission (2026-12-13)
 
 On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,

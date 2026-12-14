@@ -462,7 +462,10 @@ thresholds. The installer counts entries to
 forward conditional blocks with a fall-through slot and a shared entry just after the cold setup. This requires Carry,
 chaining, chain-skip and side exits. Calls, services and self-loops are excluded. Both direct edges and dispatcher entries
 spend the same budget. At the threshold the ordinary Carry path retires the entry and retranslates it from guest memory.
-The promoted code is never saved. A later process starts again with Lean. Recording and verification do not count;
+The promoted code is never saved. A later process starts again with Lean. If a cached block previously earned Carry at
+the default threshold, up to 128 such hits per launch can instead promote on entry 256. History is a hint, not code: the
+Lean record still has to pass validation, and recompilation uses the current guest code. Explicit thresholds bypass history.
+Recording and verification do not count;
 `BIFROST_CARRY=0` and the immediate compiler setting (`BIFROST_CARRY_AFTER=0`) leave cache hits as Lean without a budget.
 Test: `jit_carry_follow`.
 

@@ -72,5 +72,18 @@ for phase in record reuse verify; do
         check "disk $phase: no promotions" 0 "$(promoted "$out")"
     fi
 done
+# Use a separate fingerprint without an override. A warm run earns Carry;
+# the next process should see the saved hint, not an executable Carry record.
+for phase in seed learn replay; do
+    out=$(run BIFROST_JIT_DISK_CACHE_DIR="$cache/history" BIFROST_JIT_DISK_CACHE=1 \
+        BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=15 BIFROST_CARRY=1)
+    check "Carry history $phase: correct result" 1 "$(grep -c 'jit_carry_follow loop: PASS' <<<"$out" || true)"
+    hints=$(grep -Ec 'disk Carry history: [1-9][0-9]* shorter entry budgets' <<<"$out" || true)
+    if [[ $phase == replay ]]; then
+        check "Carry history: a later process reads the hint" 1 "$hints"
+    else
+        check "Carry history $phase: no prior hint" 0 "$hints"
+    fi
+done
 [[ $fail -eq 0 ]] && echo "jit_carry_follow: ALL PASS"
 exit $fail

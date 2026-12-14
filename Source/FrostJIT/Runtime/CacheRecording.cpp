@@ -729,6 +729,8 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
     // the same virtual block start; only the first window relocation is in
     // the cold prefix. A patched direct edge enters at the check too.
     const uint32_t prefix = count ? body.chain_entry_off : 0;
+    static const bool explicit_after = std::getenv("BIFROST_CARRY_AFTER") != nullptr;
+    bool learn_carry = false;
     if (count) {
         memcpy(code_buf_ + entry_start, code, prefix);
         code_buf_used_ += prefix;
@@ -737,8 +739,9 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         // Reused code is cheap to install. A burst of translations while
         // loading an app can cost more than it saves before the first frame.
         // Wait for sustained use; an explicit threshold still wins.
-        static const uint32_t after = std::getenv("BIFROST_CARRY_AFTER") ? dbg().carry_after : 5120;
-        *lean_budget_ = static_cast<int32_t>(after);
+        const bool remembered = !explicit_after && disk_cache_->prefer_carry(*h);
+        *lean_budget_ = explicit_after ? static_cast<int32_t>(dbg().carry_after) : remembered ? 256 : 5120;
+        learn_carry = !explicit_after && !remembered;
         emit_carry_budget_check();
         if (code_buf_overflow_ || !ensure_code_space(body.code_bytes - prefix)) {
             rewind_codegen(entry_start);
@@ -822,6 +825,7 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
     entry.instr_count = body.instr_count;
     entry.call_interp_count = body.call_interp_count;
     entry.ends_with_branch = body.flags & kEndsWithBranch;
+    entry.learn_disk_carry = learn_carry;
     entry.has_svc = body.flags & kHasSvc;
     entry.has_call = body.flags & kHasCall;
     entry.verified_once = body.flags & kVerifiedOnce;

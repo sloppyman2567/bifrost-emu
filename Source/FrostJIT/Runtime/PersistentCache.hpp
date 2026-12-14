@@ -19,6 +19,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 namespace arm64emu {
 
@@ -38,7 +39,7 @@ struct CacheRecordHeader {
 };
 static_assert(sizeof(CacheRecordHeader) == 48);
 // A touch record's body lists records used since the last compaction.
-enum CacheRecordKind : uint8_t { kRecordNative = 0, kRecordTouch = 2 };
+enum CacheRecordKind : uint8_t { kRecordNative = 0, kRecordTouch = 2, kRecordCarry = 3 };
 
 class PersistentCache {
 public:
@@ -58,6 +59,9 @@ public:
     void submit(std::vector<uint8_t> record);
     // A stored record was used: keep it through the next compaction.
     void note_use(const CacheRecordHeader* used);
+    // Profile hints can change when a validated block recompiles, never what runs.
+    void note_carry(uint64_t file_key, uint64_t file_offset, bool mt);
+    bool prefer_carry(const CacheRecordHeader& used);
     void flush();
     static void flush_all();  // exit paths
     std::atomic<uint64_t> hits{0}, misses{0}, rejected{0}, recorded{0}, unrecordable{0};
@@ -78,7 +82,7 @@ private:
     void writer_loop();
     void start_writer_locked();
     bool open_segment_locked();
-    void append_touches_locked();
+    void append_touches_locked(std::vector<uint8_t>& touches, CacheRecordKind kind);
     bool would_exceed_budget_locked(size_t bytes) const;
     static void after_fork_child();
     struct IndexEntry { uint64_t key, offset; uint32_t size, reserved; };            // main.bin's table
@@ -105,12 +109,16 @@ private:
     std::vector<SegmentEntry> segment_index_;
     std::vector<std::pair<int, uint64_t>> segment_fds_;  // descriptor and size
     uint64_t segment_bytes_ = 0;
+    std::unordered_set<uint64_t> carry_hints_;  // immutable after load_index()
+    std::atomic<uint32_t> carry_replays_{0};
+    uint32_t carry_noted_ = 0;  // under mu_
     // Writer: records queue here and a background thread appends them to
     // this process's segment, which it holds with a shared flock.
     std::mutex mu_;
     std::condition_variable wake_;
     std::vector<uint8_t> pending_;
     std::vector<uint8_t> pending_touches_;  // 24-byte entries
+    std::vector<uint8_t> pending_carry_;    // same entry layout, distinct journal kind
     std::thread writer_;
     bool writer_started_ = false, stop_ = false;
     int segment_fd_ = -1;

@@ -1379,6 +1379,7 @@ private:
         // Differential verification compares NZCV after a block; an exit that
         // legitimately left stale flags in pstate must not be compared.
         bool skips_dead_flag_store = false;
+        bool learn_disk_carry = false;  // a cached Lean block with the full, default entry budget
     };
     static_assert(CODE_BUF_SIZE <= UINT32_MAX, "BlockEntry code offsets are 32-bit");
     using BlockMap = std::unordered_map<uint64_t, BlockEntry>;
