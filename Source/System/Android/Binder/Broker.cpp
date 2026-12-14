@@ -522,6 +522,12 @@ struct Broker {
                 }
                 cpu->tid = request.tid; endpoint->node->set_flags(request.flags);
                 auto result = endpoint->node->ioctl_broker(request.request, request.argument, endpoint->memory, *cpu, endpoint->files, [&] { return hung_up(fd); }, &source_files);
+                // Binder has discarded the exited thread's state; release its broker slot too.
+                if (request.request == BF_BINDER_THREAD_EXIT && result == 0) {
+                    std::lock_guard<std::mutex> lock(endpoint->mutex);
+                    const auto it = endpoint->cpus.find(request.tid);
+                    if (it != endpoint->cpus.end() && it->second == cpu) endpoint->cpus.erase(it);
+                }
                 Result reply{result}; std::vector<uint8_t> data;
                 auto returned = [&](uint64_t address, uint32_t length) {
                     append(data, Chunk{address, length, 1}); size_t begin = data.size(); data.resize(begin + length);

@@ -17,7 +17,8 @@ and [driver implementation](https://raw.githubusercontent.com/torvalds/linux/v6.
 - Exclusive context-manager registration, including its pointer/cookie form.
 - Looper entry/exit, `BR_SPAWN_LOOPER` requests, registration accounting and
   maximum spawned-worker limits. User space creates the requested thread.
-  Explicit thread exit is supported when no synchronous call is active.
+  Explicit thread exit is supported when no synchronous call is active. A successful
+  exit also releases the guest thread's slot in the shared broker.
 - Transactions to context handle 0 and service handles, synchronous replies and one-way
   delivery between guest endpoints, including independent emulator processes
   attached to an Asgard realm.
