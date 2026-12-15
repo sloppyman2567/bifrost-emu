@@ -152,10 +152,10 @@
       "name": "Melon Sandbox",
       "tested_version": "38.666.2",
       "status": "playable",
-      "checked": "2026-11-25",
+      "checked": "2026-12-14",
       "evidence": "Gameplay was stable at about 60 FPS.",
       "notes": [
-        "The first frame took about 18 seconds to appear."
+        "In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one."
       ],
       "settings": {
         "bionic_time": "inverse-v1"
@@ -213,10 +213,11 @@
       "name": "Solar Smash",
       "tested_version": "2.7.5",
       "status": "playable",
-      "checked": "2026-11-29",
+      "checked": "2026-12-15",
       "evidence": "Played at about 60 FPS. The maintainer reports fewer early crashes after recent fixes.",
       "notes": [
-        "Maximizing the window while pressing Play can freeze the game."
+        "Maximizing the window while pressing Play can freeze the game.",
+        "Memory use can grow as banner ads refresh. Returning to the menu stopped new ad buffers from appearing but left earlier ones in memory."
       ],
       "settings": {
         "bionic_time": "inverse-v1"

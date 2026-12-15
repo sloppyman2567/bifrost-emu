@@ -38,7 +38,7 @@ checking memory addresses. In Zenless Zone Zero and Umamusume, loading and stori
 - **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
   protecting those pages on the host instead would let Android skip them too.
 - **Interpreter fallbacks:** `ldxp`/`stxp`, `smov`, some narrowing shifts, and whatever else shows up while Android starts.
-- **Carry regions:** hot paths now follow direct branches, a direct call and a proven return. Measure that in games before extending it to nested calls ([plan](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- **Carry regions.** Measure register passing on hot side exits and across direct calls and returns in games before extending it to nested calls ([plan](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
 
 It's done when CoreMark, the game-style tests and a real game all run fewer host instructions, with no new bugs and no slower Android start.
 
@@ -47,8 +47,9 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
 - **Frame times.** [Frame tracing](../Development/PROFILING.md) is available. Measure time to first frame, then p50/p95/p99 during comparable gameplay.
   Keep menu transitions, playable ads and steady play separate. Average FPS can hide a hitch.
 - **Startup and the disk cache.** Compare cache off, cold and warm using the same build and scene. Some eligible cached blocks
-  promote to Carry sooner; the disk copy remains Lean. Warm launches can start faster, but current Subway Surfers traces do not establish
-  smoother gameplay. Keep the cache experimental until repeated game runs show where it helps.
+  promote to Carry sooner. The disk copy remains Lean. Add a cache-off control to the [Melon Sandbox launch test](../Development/PERFORMANCE.md#melon-sandbox-startup)
+  and investigate the [Android CoreMark replay cost](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid).
+  Keep the cache experimental until repeated game runs show where it helps.
 - **Recycling costs.** The JIT recycles old chunks and lets other threads publish code between batches. Rebuilding the tables still makes them wait.
   Check whether assigning tables to their code chunks can remove that work.
 - **Ads and shaders.** Measure a gameplay session before, during and after an ad. Track shader work separately from guest CPU stalls.
@@ -79,6 +80,9 @@ but the default hasn't switched. Android already uses its own linker.
 
 ### 5. Ads, WebView and windows
 
+- Compare [Solar Smash banner cleanup](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15)
+  with stock Android. Match the game and WebView versions, window size and ad network. Check whether the ad sessions
+  end when a banner is replaced and whether the renderer releases its buffers after returning to the menu.
 - Clicks, scrolling and text input inside WebView pages, and links that return from the browser to the app.
 - SpongeBob's ad that gets stuck, and rewarded ads with the SDKs' own test ads.
 - YouTube keeps its landscape layout when the window gets narrow.

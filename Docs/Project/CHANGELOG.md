@@ -45,29 +45,24 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   Historical game reports and benchmark evidence are still available. The roadmap separates measured results
   from planned work, including the still-pending glibc 2.44 guest rootfs.
 
-#### Program startup
+#### Startup and loading
 
 - Bifrost no longer scans thousands of earlier graphics functions whenever it registers
   another one. [Short programs](../archive/perf/graphics-startup-2026-12-15.md) started
   and finished about 5 ms faster in tests, with or without the JIT disk cache.
+- In offline tests, [Melon Sandbox](../Development/PERFORMANCE.md#melon-sandbox-startup) showed its first frame
+  about 3.4 seconds sooner with a populated JIT disk cache than with an empty one.
+  In [Android CoreMark](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid),
+  recording and replay both ran slower than leaving the cache off. The experimental cache stays off by default.
 
 #### FrostJIT and the disk cache
 
-- FrostJIT can use one host AND for the result and flags, then retain the saved flags for the branch after
-  an eligible scalar load. [Two DEFLATE workloads](../archive/perf/deflate-branch-flags-2026-12-15.md)
-  used about 1–2% less CPU; a highly repetitive decode showed no clear change.
-- Widening absolute differences of unsigned low-half NEON bytes can stay in host registers.
-  [Two Paeth-filtered PNG decodes](../archive/perf/png-unsigned-byte-widen-2026-12-15.md)
-  used 2–3% less CPU; Sub and unfiltered controls showed no clear change.
-- Full-width NEON byte `ST3` uses fewer shuffle masks and constant-building instructions
-  to interleave three channels. [RGB decoding tests](../archive/perf/jpeg-st3-2026-12-15.md)
-  used 1–2% less CPU; a compiled pixel interleave loop used 31% less.
-- Halfword widening multiplies by a selected NEON lane can now keep values in host registers.
-  [Compiled JPEG RGB decode tests](../archive/perf/jpeg-indexed-widening-2026-12-15.md)
-  used 4–6% less thread CPU. Grayscale results were mixed.
-- Immediate integer rotates now use the host rotate instead of two shifts and a merge.
-  [Compiled hash tests](../archive/perf/zstd-rotate-2026-12-15.md) took 14–25% less CPU time;
-  whole zstd runs changed by less than 1% in the paired medians.
+- FrostJIT keeps more JPEG and PNG filter calculations in vector registers and reuses shuffle masks when
+  writing RGB pixels. RGB JPEG and Paeth-filtered PNG images used less CPU time to decode. Other filters
+  and grayscale images saw little or inconsistent benefit.
+- Integer rotates now use one host instruction. FrostJIT also combines a bitwise AND with its flag update
+  and can reuse the flags across a load. Two DEFLATE workloads used less CPU time. Faster hashing made
+  little difference to whole zstd runs. See the [image and compression results](../Development/PERFORMANCE.md#image-decoding-and-compression).
 - The experimental disk cache skips saving flags that arithmetic overwrites before use.
   [CRC tests](../archive/JIT-history.md#skip-dead-flag-saves-in-recorded-arithmetic-2026-12-15)
   got smaller and faster; one fixed 9×9 matrix test slowed down about 1.5%.
@@ -154,8 +149,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 - Software Android windows draw into a Surface. The host reads its image directly,
   so each window no longer needs a separate bitmap and Java pixel array.
-  Hardware-accelerated windows still use Android's GPU renderer.
-
+  Hardware-accelerated windows still use Android's GPU renderer. In Solar Smash, refreshing banner ads
+  can still [keep old WebViews in memory](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15).
 - Programs such as `zstd` can now read piped or file-redirected standard input without mistaking it
   for a terminal. Real terminals and the existing stdout and stderr buffering behavior are unchanged.
 - Play Games sign-in no longer pauses the game to open a screen that Asgard will deny. If the app’s Google account

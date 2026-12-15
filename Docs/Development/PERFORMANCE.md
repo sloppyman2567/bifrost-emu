@@ -2,9 +2,29 @@
 
 How fast the JIT is on one PC. These numbers are for comparing builds on the same machine. They don't tell you how fast a game will run.
 
+## Image decoding and compression
+
+These December 15 tests compare each optimization with the build immediately
+before it. The percentages are median changes within matched pairs. The two
+JPEG tests have different baselines, so their percentages can't be added.
+
+| Workload | What changed in FrostJIT | CPU time saved | Where the result differed |
+|---|---|---:|---|
+| [RGB JPEG](../archive/perf/jpeg-indexed-widening-2026-12-15.md) | Keep indexed widening multiplies in vector registers | 3.98–5.62% | Grayscale results varied by input. |
+| [RGB JPEG](../archive/perf/jpeg-st3-2026-12-15.md) | Reuse shuffle masks for three-channel byte stores | 1.27–1.51% | Neither grayscale case improved consistently. |
+| [PNG](../archive/perf/png-unsigned-byte-widen-2026-12-15.md) | Keep unsigned byte differences in vector registers | 2.17–3.35% | Both wins used the Paeth filter. Sub and unfiltered controls showed little change. |
+| [DEFLATE](../archive/perf/deflate-branch-flags-2026-12-15.md) | Combine AND and flag updates, then preserve flags across eligible loads | 1.42–1.98% | A texture and a source archive improved. Repetitive tiles showed no clear difference. |
+
+The table measures thread CPU time. The isolated [RGB interleave loop](../archive/perf/jpeg-st3-2026-12-15.md)
+used 31.32% less CPU per pixel. That loop accounts for only a small part of a full JPEG decode.
+
+In [separate rotate tests](../archive/perf/zstd-rotate-2026-12-15.md),
+two hash loops used about 14–25% less CPU time. Whole zstd encode and decode
+runs changed by less than 1% in either direction. No game frame times were measured here.
+
 ## Compiled workloads, December 14
 
-In [the latest tests](../archive/perf/fresh-2026-12-14.md), FrostJIT led the three Linux JITs
+In [the December 14 comparison](../archive/perf/fresh-2026-12-14.md), FrostJIT led the three Linux JITs
 on both matrix sizes and the mixed integer and floating-point loop. On Android, Waydroid's
 ARM translator finished the 128×128 matrix batch in **157 ms** versus FrostJIT's **232 ms**.
 FrostJIT finished the mixed batch in **172 ms** versus Waydroid's **310 ms**.
@@ -110,7 +130,16 @@ How long it takes to translate about 500,000 blocks of code, before and after se
 | 16 | 4.14 s | 0.41 s |
 
 "Before" is the version just before this change, with Carry already on, not beta.3. Compared with it, starting the Android runtime spends 12% less time translating
-and uses 10% fewer CPU cycles. Game loading times haven't been measured yet.
+and uses 10% fewer CPU cycles. That comparison did not time game launches. The [Melon Sandbox test](#melon-sandbox-startup)
+below measured a different change.
+
+## Graphics registration at startup
+
+Bifrost now checks for duplicate graphics functions as it registers them in each library.
+The [short process tests](../archive/perf/graphics-startup-2026-12-15.md) measured launch through
+exit. With the disk cache off, the dynamically linked Android program went from 75.52 to
+70.62 ms. With a merged cache it went from 58.05 to 53.46 ms. These timings include
+the program's own work.
 
 ## Small programs
 
@@ -129,11 +158,19 @@ has them. It doesn't use AVX-512. Notes on single games are on their pages, for 
 
 ## Melon Sandbox startup
 
-In [three matched launch pairs](../archive/perf/melon-startup-2026-12-14.md),
+In [three offline launch pairs](../archive/perf/melon-startup-2026-12-14.md),
 the median first frame arrived in 16.75 s with an empty JIT disk cache and
 13.33 s with a populated one. A separate profile found zlib decompression
 was the busiest individual routine in the wait after the window opened.
-This measures first presentation, not menu readiness or gameplay stutter.
+Timing began after the Binder broker was ready and ended at Unity's first presentation.
+The test compared empty and populated caches only. It did not measure the default cache-off
+mode, menu readiness or gameplay stutter.
+
+## Software windows and Solar Smash
+
+Software windows now draw into an Android Surface. In [two comparisons with a local WebView workload](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15),
+the app used less memory with the Surface path, but the size of the difference varied between runs.
+The graphics queue still needs buffers. Solar Smash also retained separate Chromium buffers as ads refreshed.
 
 ## Game-style kernels
 

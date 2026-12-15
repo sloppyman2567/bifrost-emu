@@ -42,7 +42,14 @@
 
 <section id="performance" aria-labelledby="performance-title">
   <h2 id="performance-title">How fast</h2>
-  <p class="lead">For a matched <code>-O2</code> comparison, see the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md">latest benchmark results</a>.
+  <p class="lead">Recent FrostJIT changes cut CPU time for RGB JPEG decoding by about 4–6% in one comparison
+  and for Paeth-filtered PNG decoding by 2–3% in another. Whole zstd runs changed by less than 1%.
+  See the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#image-decoding-and-compression">workloads and measurements</a>.</p>
+  <p>In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#melon-sandbox-startup">offline Melon Sandbox tests</a>,
+  the first frame took about 17 seconds with an empty disk cache and 13 with a populated one.
+  The cache has a cost too. In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">Android CoreMark</a>,
+  replay ran about 5% slower than leaving it off.</p>
+  <p>For a matched <code>-O2</code> comparison, see the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#linux-coremark-at--o2-one-thread">Linux results</a>.
   In an earlier CoreMark comparison on $host ($measured), the development build ran
   <strong>$vs_qemu times</strong> as many iterations per second as QEMU's user-mode emulator, and <strong>$vs_native%</strong> of what
   the same program does when it is compiled for the PC itself.</p>
