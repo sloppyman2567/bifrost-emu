@@ -417,6 +417,8 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   already fit in the packed width, so none saturate. Narrow and uncached forms keep their old paths.
 - With cached registers, `EXT`, the bit selects (`BSL`, `BIT`, `BIF`), widening shifts, widening add, subtract and multiply, and 16-
   and 32-bit `MLA`, `MLS` and `MUL` work straight on them with three-operand AVX instructions.
+  The halfword indexed widening multiply and accumulate/subtract forms also stay in the full-vector cache;
+  the existing SSE arithmetic uses reserved scratch registers, including when the destination aliases a source.
 - `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.
 - `Tools/CodeGen/native_simd.txt` lists a further set of encodings by kind, among them the saturating and rounding integer
   forms, scalar pairwise and FP across-lanes reductions and the vector conversions with fraction bits. Their common

@@ -571,6 +571,38 @@ static void test_smull2_s(void) {
     CHECK(memcmp(out, exp, sizeof(out)) == 0, "smull2 v.2d, v.4s, v.s[1] uses upper source half");
 }
 
+// A cached widening accumulate must read aliases and the previous Vd
+// before publishing its full-width result to the next vector operation.
+static void test_widening_elem_alias(void) {
+    const int16_t src[8] = {-32768, -22, 199, -155, 10, -400, 23, -32768};
+    const int16_t coeff[8] = {1, -3, 88, -77, 47, 11, -31, 32767};
+    uint32_t sd[4], ud[4], accum[4], got_s[4], got_u[4];
+    memcpy(sd, src, sizeof sd);
+    memcpy(ud, coeff, sizeof ud);
+    for (int i = 0; i < 4; ++i) {
+        sd[i] -= (uint32_t)((int32_t)src[i + 4] * coeff[6]);
+        ud[i] += (uint32_t)(uint16_t)src[i] * (uint16_t)coeff[3];
+        accum[i] = sd[i] + ud[i];
+    }
+    uint32_t got_sum[4];
+    __asm__ volatile (
+        "ldr q0, [%[s]]\n"
+        "ldr q1, [%[c]]\n"
+        "orr v2.16b, v0.16b, v0.16b\n"
+        "smlsl2 v0.4s, v0.8h, v1.h[6]\n"
+        "umlal v1.4s, v2.4h, v1.h[3]\n"
+        "add v3.4s, v0.4s, v1.4s\n"
+        "str q0, [%[os]]\n"
+        "str q1, [%[ou]]\n"
+        "str q3, [%[sum]]\n"
+        :: [s]"r"(src), [c]"r"(coeff), [os]"r"(got_s), [ou]"r"(got_u), [sum]"r"(got_sum)
+        : "v0", "v1", "v2", "v3", "memory"
+    );
+    CHECK(memcmp(got_s, sd, sizeof sd) == 0, "smlsl2 keeps its signed aliased accumulator");
+    CHECK(memcmp(got_u, ud, sizeof ud) == 0, "umlal reads its original aliased lane");
+    CHECK(memcmp(got_sum, accum, sizeof accum) == 0, "widening indexed writes feed vector consumer");
+}
+
 int main(void) {
     printf("=== jit_simd_misc ===\n");
     test_cnt_16b();
@@ -609,6 +641,7 @@ int main(void) {
     test_ins_d();
     test_smull2_h();
     test_smull2_s();
+    test_widening_elem_alias();
     printf("=== Results: %d/%d checks passed, %d failures ===\n",
            checks - failures, checks, failures);
     return failures ? 1 : 0;

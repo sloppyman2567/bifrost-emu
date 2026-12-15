@@ -53,6 +53,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Halfword widening multiplies by a selected NEON lane can now keep values in host registers.
+  [Compiled JPEG RGB decode tests](../archive/perf/jpeg-indexed-widening-2026-12-15.md)
+  used 4–6% less thread CPU. Grayscale results were mixed.
 - Immediate integer rotates now use the host rotate instead of two shifts and a merge.
   [Compiled hash tests](../archive/perf/zstd-rotate-2026-12-15.md) took 14–25% less CPU time;
   whole zstd runs changed by less than 1% in the paired medians.

@@ -111,6 +111,15 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 (kind == NativeSimdKind::HalfFp && !(w & 0x1000)))) read(w & 31);
             return true;
         }
+        case IROp::SIMD_MUL_ELEM: {
+            const auto p = inst.mul_elem_params();
+            // Widening halfword multiply with an indexed lane uses XMM0-2
+            // only (reserved), and reads the old Vd only in accumulate forms.
+            if (p.esize != 2 || p.subop < 3 || p.subop > 8 || !has_sse41()) return false;
+            read(inst.src1); read(inst.src2);
+            if (p.subop >= 5) read(inst.dest);
+            write(inst.dest); return true;
+        }
         case IROp::SIMD_CVTF:
             if (inst.cvtf_params().subop > 1) return false;
             read(inst.src1); write(inst.dest); return true;

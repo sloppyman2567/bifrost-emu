@@ -425,8 +425,12 @@ bool FrostJIT::compile_simd_widening_(const IRInst& inst) {
             const int idx = static_cast<int>(mp.lane);
             const bool q = mp.q;
             const bool widen = (subop >= 3 && subop <= 8) || subop == 11;
-            if (vec_cache_active_ || !has_sse41() || esize == 1 ||
-                esize > 4 || subop >= 9) {
+            // Keep supported widening halfword forms in the full-vector
+            // cache. load_vec/store_vec handle both cached and spilled slots,
+            // and the accumulator is read before overwriting any alias.
+            const bool cacheable = esize == 2 && subop >= 3 && subop <= 8;
+            if ((vec_cache_active_ && (!cacheable || fp_cache_active_)) ||
+                !has_sse41() || esize == 1 || esize > 4 || subop >= 9) {
                 emit_call_interp(inst.arm_pc, false); return true;
             }
             clobber_flags();
