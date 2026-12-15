@@ -241,8 +241,11 @@ flipped at most twice and a block is redone at most three times. Test: `jit_carr
 When a block ends, some guest registers are still in host registers. The exit records which ones (its layout, up to seven). If the next block needs exactly those, it's entered past
 its loads. If some are missing, a small stub loads them first. A block that reads a register first takes the host register most of the blocks that jump to it leave it in,
 so fewer of those edges need the stub. A block translated after such a successor knows its entry, so the exit to it first moves the registers it
-holds elsewhere and loads the few it lacks, and the edge takes the register entry too. Memory agrees with the layout at every chain slot. It isn't used for loops,
-`BIFROST_JIT_VERIFY`, recording or indirect exits. `BIFROST_NO_REG_PASS=1` turns it off. Test: `jit_reg_pass`.
+holds elsewhere and loads the few it lacks, and the edge takes the register entry too. Memory agrees with the layout at every chain slot.
+Loops don't get a register entry. A short scalar Carry loop in MT that is already hot can pass copies on a normal side exit: it writes the
+branch's guest state once, then offers the registers that survived the exit to that successor. It never adds a load to reconcile that edge.
+Faults and returns to the dispatcher still see complete guest state. `BIFROST_JIT_VERIFY`, recording and indirect exits do not use register
+passing. `BIFROST_NO_REG_PASS=1` turns it off. Tests: `jit_reg_pass` and `test_jit_hot_region.sh`.
 
 Inside a Carry path with side exits, a later write can replace a general-purpose register before anything reads
 it back. The earlier value stays in its temporary through the last branch or access that can observe it.

@@ -2,6 +2,60 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Pass registers from hot Carry side exits (2026-12-14)
+
+A hot scalar loop still writes its full architectural state when a side branch leaves it.
+It now publishes each guest register once. The slot can offer the host copies that
+survive the branch's flags pack and take the target's register entry. A revoked link,
+a target with a different layout and a memory fault still use the existing safe paths.
+This changes neither the set of loops Carry forms nor the disk cache format.
+
+Tested on a Ryzen 7 5800X3D, CPU 3, performance governor, disk cache off, against
+8195a617. An Android NDK C harness called the same ARM64 Android `libz.so` used in
+the Melon Sandbox startup profile. It inflated three 128 KiB streams through the
+ordinary ABI with nonzero input/output pointer tags and an idle guest worker. Each
+call checked the decoded size and Adler-32; output digests matched QEMU. Times are
+main-thread CPU time after warmup, alternating order.
+
+| Stream | Stock median | New median | Median paired change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Backreferences, 160 inflates | 92.10 ms | 85.35 ms | −7.66% | 14/15 |
+| Backreferences, 300 inflates | 174.81 ms | 160.32 ms | −8.75% | 11/11 |
+| Dynamic literal-heavy, 160 inflates | 86.93 ms | 87.71 ms | +0.36% | 6/15 |
+| Fixed literal-heavy, 1,100 inflates | 213.24 ms | 213.98 ms | −0.47% | 8/15 |
+| Dynamic literal-heavy, one guest thread | 79.74 ms | 79.82 ms | +0.60% | 7/15 |
+
+A longer dynamic-literal control was +1.67% in 11 pairs (middle half −1.71% to +2.17%).
+With 12 trials in balanced three-way order, removing duplicate stores but withholding
+the copied registers was −0.38% paired (6/12). The full change was −6.93% against
+stock and −5.87% against cleanup alone, both 12/12. Other streams did not show
+clear changes. Register passing accounts for the backreference result.
+
+The separate NDK r30 mixed integer/FP/NEON workload was −0.94% paired (10/16,
+middle half −1.75% to +1.35%; all four seeds matched QEMU). This is not a
+measured mixed-workload gain. No launch or gameplay frame time was measured.
+
+The backreference stream's hot `inflate_fast` block at guest 0x11648 shrank from
+838 to 794 host code bytes, removing four duplicate guest register stores on each
+edge to 0x11690 and 0x12188. A live MT jump cell for 0x11674 moved from the ordinary
+entry to the one after two loads: x12 in R13 and x30 in R14. The literal-heavy
+version of the loop shrank from 824 to 759 bytes; fewer duplicate exit writes did
+not give a repeatable timing gain. An early trial restricted to unconditional loops
+matched the short compiled scanner but did not reach this zlib path: its terminal
+guest instruction at 0x116c8 is `b.cc`.
+
+Both versions compiled the same four hot-header variants on the backreference input.
+Across 15 matched timed compiles the final header's median increased from 20.83 to
+21.52 µs, a paired +0.70 µs; all header invocations together were +0.36 µs paired.
+The literal-stream controls showed no clear increase in total header compile time.
+A separate compiled three-exit scanner's 8-record run improved 2.18% in 10/12
+pairs; longer scans showed no clear change.
+
+Verified with 119 differential fixtures and 19 threaded oracles. The hot region
+tests additionally check 256 precise fault exits, ordinary and side exits, direct
+entries into the middle, and 64 revoke/remap rounds. Differential replay itself
+does not select these MT regions.
+
 ## Keep the LDADD result in a register (2026-12-14)
 
 A successful native `LDADD` with a fault exit can pass the old value directly

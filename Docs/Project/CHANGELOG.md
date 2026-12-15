@@ -59,6 +59,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - Carry keeps registers live through selected hot loops and proven direct calls and returns. It skips
   intermediate writes when the next block replaces them, while retaining the state needed at faults and
   other exits. Some loop branches and vector selections no longer leave the compiled path.
+- Short, hot Carry loops can pass registers on side branches without writing the same guest value twice.
+  [One Android decompression workload](../archive/JIT-history.md#pass-registers-from-hot-carry-side-exits-2026-12-14)
+  used 8–9% less CPU time. Literal-heavy inputs showed no clear gain; gameplay wasn't measured.
 - Loads and stores with constant offsets use fewer host instructions, and unchecked accesses no longer
   need a scratch register for the offset. Tagged memory loops keep the common path short. Eligible
   integer and vector pair accesses share checks, and adjacent 128-bit accesses can reuse the address

@@ -220,7 +220,7 @@ void FrostJIT::emit_call_stop_guard() {
 // translated, so the loop-back edge of a hot conditional loop skips the
 // C++ dispatcher entirely (the dispatcher only chained the fall-through
 // edge before this).
-void FrostJIT::emit_taken_path_epilogue() {
+void FrostJIT::emit_taken_path_epilogue(uint64_t canonical_layout) {
     // Write back dirty cached vectors first (see BRCOND_ZERO above).
     // clear_flags=false: this is the TAKEN-path exit, but the FALL-THROUGH
     // (main) epilogue is emitted LATER in codegen and must ALSO get the
@@ -277,7 +277,9 @@ void FrostJIT::emit_taken_path_epilogue() {
     // call relies on the callee's taken-path chain, so that silent failure
     // surfaced as the callee returning after its entry block.
     if (chain_skip_enabled()) {
-        rp_taken_layout_ = rp_fixup_exit(taken_chain_target_pc_);  // its fix-ups go in front of the slot
+        // A promoted loop's side edge already planned its canonical
+        // copies from the branch snapshot, after the NZCV/scratch clobbers.
+        rp_taken_layout_ = canonical_layout ? canonical_layout : rp_fixup_exit(taken_chain_target_pc_);
         taken_chain_patch_off_ = code_buf_used_;
         has_taken_chain_slot_ = true;
         if (mt) emit_mt_chain_slot(taken_chain_target_pc_);

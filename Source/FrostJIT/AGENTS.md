@@ -100,9 +100,12 @@ A new history section can make an older "not measured" or "next section" line wr
   `chain_target_for`, which requires the slot's layout to cover the entry layout exactly (guest register and host register), at every patch
   site (`try_chain_block`, `chain_back_references`, `refresh_mt_edges`). A copy must stay equal to memory: anything that writes a guest register's
   memory without going through `STORE_REG`, `store_reg_to_vreg`, `set_vreg_reg` or `alloc_reg_for` on that register, or that may change one behind
-  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`; a block that is a loop (pins own their registers), compiles
-  for the persistent cache, runs under `BIFROST_JIT_VERIFY` or starts a native libc routine has no copies and no register entry, and the block
-  trace stays in front of an entry that would skip it. Everything after the entry loads (the pc store of a block that calls out, the statistics
+  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`. A loop's pins own its entry; it has no register entry.
+  A short, promoted scalar Carry loop in MT can pass clean copies from its **normal side exits only** (`rp_carry_side_layout`). Commit dirty
+  registers and pins once from that branch's snapshot, then capture the survivors after packing flags. The MT slot must not clobber any
+  advertised host register; a stopped, empty, or revoked link still observes complete canonical state. The fault and repeat paths don't use
+  the side layout. Recording, `BIFROST_JIT_VERIFY` and native libc entry paths have no copies or register entry. The block trace stays in
+  front of an entry that would skip it. Everything after the entry loads (the pc store of a block that calls out, the statistics
   count, the vector loads) runs on both entries. A partial-entry stub (`rp_emit_stubs`, compile time only: patch sites do not emit code) loads
   entry registers from memory and jumps to the register entry, so the entry layout must list every register the block's exit layout may carry
   that the block did not map itself. A register loaded only to be handed on (`BIFROST_REG_PASS_THROUGH=1`) must be one the block never touches

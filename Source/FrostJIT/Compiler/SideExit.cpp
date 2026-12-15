@@ -251,8 +251,17 @@ void FrostJIT::flush_deferred_side_exits() {
         emit_carry_writes(exit.state.op_index);
         if (exit.need_cmc) emit_byte(0xF5);  // CF back to ARM's meaning, as the host flags still hold the inverted one
         // A mapped register that is clean already matches cpu.regs[]; only a loop pin is clean in the allocator's books and ahead of memory.
-        for (int v = 0; v < 32; ++v)
-            if (vreg_home_[v] >= 0 && (vreg_dirty_[v] || arch_pin_[v] >= 0)) emit_store_arm(v, vreg_home_[v]);
+        for (int v = 0; v < 32; ++v) {
+            const int host = vreg_home_[v];
+            if (host < 0 || (!vreg_dirty_[v] && arch_pin_[v] < 0)) continue;
+            emit_store_arm(v, host);
+            if (carry_loop_side_reg_pass_) {
+                // This branch's snapshot now agrees with cpu.regs[]. Don't
+                // publish it twice in the flag pack or taken epilogue.
+                vreg_dirty_[v] = false;
+                dirty_host_regs_ &= ~(1u << host);
+            }
+        }
         // Only this exit's snapshot is live. Mark the vectors we publish clean so
         // emit_taken_path_epilogue won't store them again. swap_guard_state
         // restores the main path's dirty bits; loop-carried pins still flush here.
@@ -288,7 +297,8 @@ void FrostJIT::flush_deferred_side_exits() {
             }
         }
         taken_chain_target_pc_ = exit.target;
-        emit_taken_path_epilogue();
+        const uint64_t layout = carry_loop_side_reg_pass_ ? rp_carry_side_layout(exit.target) : 0;
+        emit_taken_path_epilogue(layout);
         compiled_side_exits_.push_back({exit.target, taken_chain_patch_off_, rp_taken_layout_});
         swap_guard_state(state);
     }

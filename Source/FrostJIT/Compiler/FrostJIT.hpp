@@ -1062,6 +1062,7 @@ private:
     std::unordered_map<uint64_t, std::vector<SideExitSlot>> side_exit_table_;  // block pc -> its exits, until published
     std::unordered_map<uint64_t, std::vector<uint64_t>> side_stubs_;      // block pc -> the stub keys in blocks_
     bool block_has_side_exit_ = false;
+    bool carry_loop_side_reg_pass_ = false;  // expose only canonical copies at a promoted MT region's normal side edges
     // ── Following the hot side of a mid-block exit (BIFROST_CARRY; Carry/HotSide.cpp) ──────────────────────────
     // A block with exits Carry formed starts with a profile: a budget of passes (entries, and back edges of a block that loops to itself) and
     // a count of taken exits per exit. When the budget runs out the block leaves for the dispatcher before running (carry_trip), the branch
@@ -1699,7 +1700,7 @@ private:
     // then `ret` + 4 NOPs as a SECOND chain slot (taken-path chaining).
     // Records the slot offset in taken_chain_patch_off_ and sets
     // has_taken_chain_slot_. The caller sets taken_chain_target_pc_ first.
-    void emit_taken_path_epilogue();
+    void emit_taken_path_epilogue(uint64_t canonical_layout = 0);
     void emit_call_stop_guard();
     void emit_call_depth_guard();
     void emit_call_depth_leave();
@@ -1928,7 +1929,8 @@ private:
     void rp_unbind_temp(int temp);
     void rp_unbind_all();
     void rp_release(int temp);
-    uint64_t rp_capture_layout() const;
+    uint64_t rp_capture_layout(bool canonical_side_exit = false) const;
+    uint64_t rp_carry_side_layout(uint64_t target_pc);
     // The entry a chain slot of `source` at code offset `slot` should jump to in `target`.
     const uint8_t* chain_target_for(const BlockEntry& source, size_t slot, const BlockEntry& target) const;
     const uint8_t* chain_target_for(uint64_t layout, const BlockEntry& target) const;  // `layout`: what the slot leaves

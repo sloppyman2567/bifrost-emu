@@ -477,8 +477,8 @@ uint64_t FrostJIT::rp_fixup_exit(uint64_t target_pc) {
 
 // The clean copies of guest registers in host registers a chain slot emitted now would leave to its target. RAX (the next pc) and
 // R11 (the MT cell jump) are not in RP_HOSTS; nothing else runs between the capture and the slot.
-uint64_t FrostJIT::rp_capture_layout() const {
-    if (!rp_mirrors_) return 0;
+uint64_t FrostJIT::rp_capture_layout(bool canonical_side_exit) const {
+    if (!rp_mirrors_ && !canonical_side_exit) return 0;
     uint64_t layout = 0;
     for (int guest = 0; guest <= 30; guest++) {
         const int host = vreg_home_[guest];
@@ -486,6 +486,30 @@ uint64_t FrostJIT::rp_capture_layout() const {
         layout = rp_layout_add(layout, guest, host);
     }
     return layout;
+}
+
+// A hot loop's side edge lands here with just this branch's layout
+// installed. It has already committed each ahead-of-memory GPR. Preserve the
+// actual copies even for a target not seen yet; normal MT publication matches
+// the final entry or falls back to the canonical one. If already translated,
+// reconcile only with register moves, never with extra register-file loads.
+uint64_t FrostJIT::rp_carry_side_layout(uint64_t target_pc) {
+    const uint64_t have = rp_capture_layout(true);
+    if (!have || !core_->block_starts_.may_contain(target_pc)) return have;
+    uint64_t want = 0;
+    with_table([&](const FrostJIT& table) {
+        const auto found = table.blocks_.find(target_pc);
+        if (found == table.blocks_.end()) return;
+        const RegPass* info = table.reg_pass_of(found->second);
+        if (info && info->regs_entry_off) want = info->entry_layout;
+    });
+    const RpFixupPlan plan = rp_plan_fixup(have, want);
+    if (!plan.apply) return have;
+    for (int i = 0; i < plan.count; ++i)
+        if (plan.steps[i].from < 0) return have;
+    for (int i = 0; i < plan.count; ++i)
+        emit_mov_reg(RP_HOSTS[plan.steps[i].host], RP_HOSTS[plan.steps[i].from]);
+    return plan.layout;
 }
 
 // The entry of `target` a chain slot of `source` at code offset `slot` should jump to: its register entry when the layout the slot

@@ -152,6 +152,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     selfloop_target_off_ = 0;
     selfloop_reconcile_after_ = false;
     block_has_side_exit_ = false;
+    carry_loop_side_reg_pass_ = false;
     carry_exits_.clear();
     carry_profile_ = nullptr;
     lean_budget_ = nullptr;
@@ -1135,6 +1136,23 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             pinned_host_regs_ = 1u << PIN_REGS[0];
             keep_store_dest_ = true;
         }
+    }
+    // A repeat owns its pinned layout. Only the side edges which publish
+    // canonical GPRs may advertise that edge's surviving host copies.
+    const bool eligible_side_pass = loop_block && keep_store_dest_ && chain_skip_enabled() &&
+        !dbg().no_reg_pass && !recording_ && !record_oracle_ && !carry_profile_;
+    if (eligible_side_pass) {
+        // The conditional class already repeats with pins. It receives no
+        // new region formation: only its existing, promoted and short
+        // scalar loops with ordinary side exits can pass those copies.
+        const bool hot_conditional_loop = carry_hot && carry_formation && mt_active() &&
+            block_has_side_exit_ && instr_count <= 40 && !block_stats_ &&
+            !dbg().need_store_pc() && !dbg().jit_slow_stores &&
+            ir_block.insts.back().op != IROp::BRCOND_FALLTHRU &&
+            !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+            (dbg().no_native_libc || emu.native_libc().find(start_pc) == NativeLibcKind::None) &&
+            loop_allows_extra_pins(ir_block.insts);
+        carry_loop_side_reg_pass_ = (repeat_selected && repeat_candidate) || hot_conditional_loop;
     }
     rp_mirrors_ = rp_possible && !keep_store_dest_;
     if (!rp_mirrors_) rp_clear_hints();
