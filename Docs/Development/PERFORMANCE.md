@@ -46,6 +46,14 @@ reference used the same optimization level and iteration count.
 | Dynarmic (fastmem) | 9,805 | 25.40% |
 | ARMeilleure (HostMapped) | 6,828 | 17.69% |
 
+A [December 15 rerun](../archive/perf/linux-coremark-2026-12-15.md) of FrostJIT and native, at 400,000
+iterations (Dynarmic and ARMeilleure weren't rerun):
+
+| Guest build | Native x86-64 | FrostJIT | Native throughput |
+|---|---:|---:|---:|
+| `-O2` (`coremark-o2.elf`) | 38,338 | 22,463 | 58.59% |
+| `-O3` (`coremark.elf`) | 38,741 | 23,931 | 61.77% |
+
 The release-candidate results below used a different guest build and can't
 show how much faster FrostJIT became at matched flags.
 
@@ -93,7 +101,7 @@ Dynarmic and ARMeilleure used custom Linux harnesses. Compare medians across a r
 
 | Test | FrostJIT | Dynarmic | ARMeilleure | Native x86-64 |
 |---|---:|---:|---:|---:|
-| [CoreMark](../archive/perf/coremark-2026-12-14.md), iterations/s (higher is better) | 22,330 | 9,848 | 5,433 | — |
+| [CoreMark](../archive/perf/coremark-2026-12-14.md), `-O3` build, iterations/s (higher is better) | 22,330 | 9,848 | 5,433 | — |
 | [64×64 matrix](../archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 214.67 | 280.48 | 232.11 | 88.87 |
 | [128×128 matrix](../archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 171.68 | 303.80 | 357.74 | 95.06 |
 | [Mixed integer and FP](../archive/perf/fp-mixed-2026-12-14.md#mixed-integer-memory-and-floating-point-work), ms (lower is better) | 146.09 | 328.00 | 239.95 | 43.68 |

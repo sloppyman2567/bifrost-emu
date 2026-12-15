@@ -147,6 +147,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - In a [December 15 rerun](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid),
   FrostJIT scored about 3% above Waydroid's libndk on Android CoreMark and took 43 to 54% less time on
   three smaller loops. libndk was still faster on independent FP32 multiply-adds and 128×128 matrix products.
+- In a [December 15 rerun](../Development/PERFORMANCE.md#linux-coremark-at--o2-one-thread), FrostJIT ran Linux
+  CoreMark at 58.6% of native on the `-O2` build and 61.8% on the `-O3` build. The `-O2` build was 58.7% on December 14.
 
 #### Runtime, builds and tests
 

@@ -37,7 +37,7 @@ Start with [current performance results](../Development/PERFORMANCE.md). These r
 
 - [Reported CPU vendor in a controlled Android VM](perf/android-cpu-vendor-2026-12-14.md)
 - [Fresh-boot Linux and Android comparisons](perf/fresh-2026-12-14.md)
-- [Matched `-O2` Linux CoreMark](perf/coremark-2026-12-14.md)
+- [Matched `-O2` Linux CoreMark](perf/coremark-2026-12-14.md) and [the December 15 rerun with `-O2` and `-O3` builds](perf/linux-coremark-2026-12-15.md)
 - [Floating-point, NEON and mixed workloads](perf/fp-mixed-2026-12-14.md)
 - [Waydroid libndk and native Android CoreMark](perf/waydroid-2026-12-14.md) and [the December 15 rerun](perf/android-frostjit-waydroid-2026-12-15.md)
 - [Android CoreMark: cache off, recording and replay](perf/android-coremark-cache-2026-12-15.md)
