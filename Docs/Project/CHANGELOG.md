@@ -53,6 +53,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Full-width NEON byte `ST3` uses fewer shuffle masks and constant-building instructions
+  to interleave three channels. [RGB decoding tests](../archive/perf/jpeg-st3-2026-12-15.md)
+  used 1–2% less CPU; a compiled pixel interleave loop used 31% less.
 - Halfword widening multiplies by a selected NEON lane can now keep values in host registers.
   [Compiled JPEG RGB decode tests](../archive/perf/jpeg-indexed-widening-2026-12-15.md)
   used 4–6% less thread CPU. Grayscale results were mixed.

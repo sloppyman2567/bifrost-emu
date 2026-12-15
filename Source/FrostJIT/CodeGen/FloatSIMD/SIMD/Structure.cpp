@@ -272,6 +272,25 @@ bool FrostJIT::compile_simd_structure_(const IRInst& inst) {
                 shuffle(15, 0); shuffle(13, 0);
             }
             chunk_access(15, 0, true); chunk_access(13, 1, true);
+        } else if (n == 3 && q && e == 1) {
+            // ST3 .16b: chunk s starts in channel s, at lane 5*s.
+            // This one mask places lanes 5*s..5*s+5 at bytes 0,3,...,15.
+            // Shifting that sparse result by (j-s) bytes puts channel j
+            // in its own positions, dropping the extra lane at either edge.
+            for (int s = 0; s < 3; ++s) {
+                scatter_mask(3, 1, true, s, s, mask);
+                load_mask(14, 15, mask);
+                movdqa(12, SRC[s]); shuffle(12, 14);
+                for (int j = 0; j < 3; ++j) {
+                    const int delta = j - s;
+                    if (!delta) continue;
+                    movdqa(13, SRC[j]); shuffle(13, 14);
+                    sse2_imm(0x73, 13, delta > 0 ? 7 : 3,
+                             static_cast<uint8_t>(delta > 0 ? delta : -delta));
+                    sse2_op(0xEB, 12, 13);  // por
+                }
+                chunk_access(12, s, true);
+            }
         } else {
             for (int s = 0; s < chunks; s++) {
                 bool started = false;

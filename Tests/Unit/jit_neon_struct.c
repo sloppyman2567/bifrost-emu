@@ -514,7 +514,23 @@ static void lane_edge_cases(void) {
     munmap(edge_pages, 8192);
 }
 
+static void st3_byte_q_shared_masks(void) {
+    uint8_t planes[3][16], memory[50], expected[48];
+    memset(memory, 0xa5, sizeof memory);
+    for (unsigned i = 0; i < 16; ++i)
+        for (unsigned c = 0; c < 3; ++c)
+            expected[3 * i + c] = planes[c][i] = (uint8_t)(32 * c + i);
+    uint8_t *address = memory + 1;
+    __asm__ volatile ("ld1 {v31.16b,v0.16b,v1.16b}, [%[src]]\n"
+                      "st3 {v31.16b,v0.16b,v1.16b}, [%[dst]], #48"
+                      : [dst]"+&r"(address) : [src]"r"(planes) : "v31", "v0", "v1", "memory");
+    CHECK(!memcmp(memory + 1, expected, sizeof expected), "ST3 .16b shared mask chunk boundaries");
+    CHECK(memory[0] == 0xa5 && memory[49] == 0xa5, "ST3 .16b does not write outside the span");
+    CHECK(address == memory + 49, "ST3 .16b wrapped register list writes back 48 bytes");
+}
+
 int main(int argc, char **argv) {
+    st3_byte_q_shared_masks();
     // "no-fault": skip the section that faults on purpose, which BIFROST_JIT_VERIFY replay cannot follow.
     const int faults = !(argc > 1 && !strcmp(argv[1], "no-fault"));
     code = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
