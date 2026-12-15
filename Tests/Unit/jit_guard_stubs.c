@@ -104,7 +104,7 @@ __attribute__((noinline)) static uint64_t access_at(int level, int kind, uint64_
 
 static sigjmp_buf resume;
 static volatile int caught_signo, caught_code;
-static volatile uint64_t caught_addr, caught_x8, caught_x9, caught_x10, caught_pc;
+static volatile uint64_t caught_addr, caught_x8, caught_x9, caught_x10, caught_pc, caught_nzcv;
 
 static void on_fault(int signo, siginfo_t *info, void *raw) {
     const ucontext_t *uc = raw;
@@ -115,7 +115,27 @@ static void on_fault(int signo, siginfo_t *info, void *raw) {
     caught_x9 = uc->uc_mcontext.regs[9];
     caught_x10 = uc->uc_mcontext.regs[10];
     caught_pc = uc->uc_mcontext.pc;
+    caught_nzcv = (uc->uc_mcontext.pstate >> 28) & 15;
     siglongjmp(resume, 1);
+}
+
+// The indexed address dies at the load. On failure the destination must
+// still contain the tagged base and the comparison must be visible.
+extern uint64_t indexed_load(uint64_t base, uint64_t offset);
+extern char indexed_load_pc[];
+__asm__(".text\n.balign 4\n.global indexed_load\n"
+        "indexed_load: cmp x1,#8\n mov x9,x0\n"
+        ".global indexed_load_pc\nindexed_load_pc: ldr x9,[x9,x1]\n mov x0,x9\n ret\n");
+
+static void expect_indexed_fault(uint64_t base, uint64_t address, int signo, int code) {
+    if (sigsetjmp(resume, 1) == 0) {
+        indexed_load(base, 8);
+        CHECK(0);
+        return;
+    }
+    CHECK(caught_signo == signo && caught_code == code && caught_addr == address);
+    CHECK(caught_pc == (uint64_t)indexed_load_pc);
+    CHECK(caught_x9 == base && caught_nzcv == 6);
 }
 
 static inline uint64_t low_bytes(uint64_t v, int width) {
@@ -409,6 +429,9 @@ int main(void) {
             CHECK(pair_at(8, at - 4, 0) == 4);
         }
         const uint64_t end = (uint64_t)(base + 2 * PAGE);
+        memcpy(base + PAGE, &PATTERN, sizeof PATTERN);
+        CHECK(indexed_load(at - 8, 8) == PATTERN);
+        expect_indexed_fault((tag | end) - 8, end, SIGSEGV, SEGV_ACCERR);
         expect_pair_fault(13, (tag | end) - 512, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(14, (tag | end) - 512, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(11, (tag | end) - 16, SIGSEGV, SEGV_ACCERR, end, 0);
@@ -417,6 +440,7 @@ int main(void) {
         expect_pair_fault(9, (tag | end) + 8, SIGSEGV, SEGV_ACCERR, end, 0);
         if (closed) {
             const uint64_t m = (uint64_t)missing;
+            expect_indexed_fault((tag | m) - 8, m, SIGBUS, BUS_ADRERR);
             expect_pair_fault(13, (tag | m) - 512, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(14, (tag | m) - 512, SIGBUS, BUS_ADRERR, m, 0);
             expect_pair_fault(11, (tag | m) - 16, SIGBUS, BUS_ADRERR, m, 0);

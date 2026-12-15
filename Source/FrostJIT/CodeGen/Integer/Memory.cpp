@@ -139,7 +139,19 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     // pointer still needs the addition before removing the top byte.
     const bool fold_offset = covered && !data_tbi();
     const int32_t disp = prior >= 0 ? mp.width : fold_offset ? static_cast<int32_t>(offset) : 0;
-    if (prior < 0 && !fold_offset && (mp.offset || data_tbi())) {
+    // A dying address temporary is already a private copy. Retire its
+    // owner before masking it in place, keeping the host pinned until
+    // after the load. Never change an architectural or passable value,
+    // or an implicit input to a fault snapshot.
+    const bool consume = load && !mp.offset && data_tbi() && !bzhi && defer_guards_ &&
+        !decoded.is_vec && decoded.cls != InstClass::LDP && decoded.cls != InstClass::LDAR &&
+        !rp_mirrors_ && carry_writes_.empty() && !(saved_pins & (1u << address)) &&
+        inst.src1 > 32 && inst.src1 != inst.dest && reg_vreg_[address] == inst.src1 &&
+        vreg_last_use_this_op(inst.src1);
+    if (consume) {
+        kill_vreg(inst.src1);
+        emit_untag_data_address(effective, true);
+    } else if (prior < 0 && !fold_offset && (mp.offset || data_tbi())) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         // WIN_REG holds the window base here: the bound compare below reads its header page too.

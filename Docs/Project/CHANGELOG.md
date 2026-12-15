@@ -62,6 +62,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - Short, hot Carry loops can pass registers on side branches without writing the same guest value twice.
   [One Android decompression workload](../archive/JIT-history.md#pass-registers-from-hot-carry-side-exits-2026-12-14)
   used 8–9% less CPU time. Literal-heavy inputs showed no clear gain; gameplay wasn't measured.
+- Tagged scalar loads can mask a temporary address in place when it has no further uses.
+  [Cached Android table lookups](../archive/perf/tagged-scalar-addresses-2026-12-14.md) took about
+  1–2% less CPU time for long inputs across code placements. Short inputs were mixed.
 - Loads and stores with constant offsets use fewer host instructions, and unchecked accesses no longer
   need a scratch register for the offset. Tagged memory loops keep the common path short. Eligible
   integer and vector pair accesses share checks, and adjacent 128-bit accesses can reuse the address
