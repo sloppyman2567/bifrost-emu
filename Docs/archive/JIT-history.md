@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Drop the redundant mask before NEON word narrowing (2026-12-15)
+
+Plain 32-to-16-bit XTN and XTN2 already discard the upper bits with a
+left shift before sign extension and packing. Skip the four host
+instructions that built and applied a mask. Saturating variants and
+FPSR.QC are unchanged.
+
+On the Ryzen 7 5800X3D (CPU 3), the fixed-input Android narrowing kernel
+used 13.02% less thread CPU by paired median (20/20). Its compiled block
+went from 414 to 391 bytes. The 1080p RGB565 pipeline also emitted 23
+fewer bytes in its encoder block but showed no repeatable end-to-end
+change (+0.75% paired CPU, 10/20); the unaffected 16-to-8-bit control
+was flat. Fixed input and output agreed with native and QEMU. A mismatch
+in the original generated-input setup was present in both emulator builds
+and was not used for timing.
+
+The focused narrowing oracle passed 48 forms, including aliases and
+saturation controls. The selected suite passed 116 differential fixtures,
+15 threaded runs and one active-optimization run.
+
 ## Reuse a pinned address across tagged NEON memory operations (2026-12-15)
 
 Some single-threaded self-loops load and store a Q register at the same guest

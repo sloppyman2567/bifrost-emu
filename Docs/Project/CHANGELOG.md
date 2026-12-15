@@ -117,6 +117,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - Mixed scalar and vector arithmetic can now write a scalar FP32 result and clear the upper lanes in one instruction.
   Together, these changes cut the compiled Android mixed benchmark from 165.13 to 146.71 ms in 16 matched
   pairs. This is a benchmark result, not a measured improvement in game frame times.
+- Plain NEON 32-to-16-bit narrowing no longer builds a redundant mask. The
+  [Android narrowing kernel](../archive/JIT-history.md#drop-the-redundant-mask-before-neon-word-narrowing-2026-12-15)
+  used 13% less CPU; the full RGB565 pipeline showed no clear change.
 - Cached NEON byte and halfword unzip uses fewer host instructions without building shuffle masks.
   Broadcasting a cached 32- or 64-bit NEON lane also skips two register copies.
 - Vector exits avoid duplicate writes. Adjacent fused multiply-adds can share NaN checks, including

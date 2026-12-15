@@ -446,8 +446,7 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
                         sse2_op(0xDB, 0, 1);      // pand 0x00FF
                         sse2_op(0x67, 0, 0);      // packuswb
                     } else if (esize == 4) {
-                        emit_mask(1, 0x0000FFFF0000FFFFULL);
-                        sse2_op(0xDB, 0, 1);      // pand 0x0000FFFF
+                        // The left shift already drops the high 16 bits.
                         sse2_imm(0x72, 0, 6, 16); // pslld xmm0, 16
                         sse2_imm(0x72, 0, 4, 16); // psrad xmm0, 16 (sign-extend)
                         sse2_op(0x6B, 0, 0);      // packssdw
