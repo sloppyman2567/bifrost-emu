@@ -20,6 +20,28 @@
 #include <string>
 #include <vector>
 namespace arm64emu {
+// Return a one-based visible pixel index, or zero if transparent. Count all
+// visible pixels in the high word only for the first-show diagnostic. After
+// a blank frame only the damaged rectangle can have become visible.
+static int64_t popup_visibility(const uint32_t *rows, int w, int h, int stride, frost::PixelBox dirty,
+                                int64_t previous, bool count) {
+    if (!count && previous > 0 && previous <= w * h) {
+        const int at = previous - 1;
+        if (rows[(at / w) * stride + at % w] >> 24) return previous;
+    }
+    if (previous) dirty = frost::PixelBox::of(0, 0, w, h);
+    int64_t first = 0, total = 0;
+    for (int y = dirty.y0; y < dirty.y1; ++y) {
+        for (int x = dirty.x0; x < dirty.x1; ++x) {
+            if (!(rows[y * stride + x] >> 24)) continue;
+            if (!first) first = y * w + x + 1;
+            if (!count) return first;
+            ++total;
+        }
+    }
+    return (total << 32) | first;
+}
+
 int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
     switch (num) {
         case 0x100E: { // Native APK launcher event/input-queue adapter.
@@ -175,37 +197,37 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 8) { // Managed audio: started host output streams.
                 ret_host(static_cast<int64_t>(emu.audio().active_streams()));
             }
-            else if (cpu.regs[0] == 9) { // Framework popup window: id, x, y, w, h, ARGB rows; x2: changed x, y, w, h or 0.
+            else if (cpu.regs[0] == 9 || cpu.regs[0] == 34) {
+                // 9: packed straight ARGB (dim layers and old launchers). 34: a locked
+                // premultiplied RGBA Image plane, with a row stride in pixels.
+                const bool image = cpu.regs[0] == 34;
                 try {
-                    int64_t record[6];
-                    emu.mem().read(cpu.regs[1], record, sizeof(record));
-                    const int64_t w = record[3], h = record[4];
-                    if (record[0] < 0 || record[0] > UINT32_MAX || w <= 0 || h <= 0 ||
-                        w > 8192 || h > 8192 || std::abs(record[1]) > 65536 || std::abs(record[2]) > 65536) {
+                    int64_t record[7]{}, changed[6]{};
+                    emu.mem().read(cpu.regs[1], record, (image ? 7 : 6) * sizeof(int64_t));
+                    const int64_t w = record[3], h = record[4], stride = image ? record[6] : w;
+                    if (record[0] < 0 || record[0] > UINT32_MAX || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
+                        record[1] < -65536 || record[1] > 65536 || record[2] < -65536 || record[2] > 65536 ||
+                        stride < w || stride > 16384 || (image && (!cpu.regs[2] || (record[5] & 3)))) {
                         ret_host(-EINVAL); return 0;
                     }
-                    // The rows are the guest's own memory: hand the popup the host address of
-                    // that range instead of copying a whole frame out of it first.
-                    const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
-                    const uint8_t *rows = emu.mem().guest_to_host_ptr(
-                            static_cast<uint64_t>(record[5]), Memory::GUEST_PROT_READ, bytes);
+                    if (cpu.regs[2]) emu.mem().read(cpu.regs[2], changed, (image ? 6 : 4) * sizeof(int64_t));
+                    // Image.Plane need not include padding after its last row.
+                    const size_t bytes = ((h - 1) * stride + w) * 4;
+                    const auto *rows = reinterpret_cast<const uint32_t *>(emu.mem().guest_to_host_ptr(
+                            static_cast<uint64_t>(record[5]), Memory::GUEST_PROT_READ, bytes));
                     if (!rows) { ret_host(-EFAULT); return 0; }
-                    // Only that part of the rows changed since this popup's last show; 0 (older
-                    // callers, dim layers) means all of them. The layer clips it to w x h.
-                    if (cpu.regs[2]) {
-                        int64_t changed[4];
-                        emu.mem().read(cpu.regs[2], changed, sizeof(changed));
-                        const frost::PixelBox box = frost::PixelBox::of(changed[0], changed[1], changed[2], changed[3]).clipped(
-                                int32_t(w), int32_t(h));
-                        ret_host(manager.update_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
-                                                      int32_t(record[2]), int32_t(w), int32_t(h),
-                                                      reinterpret_cast<const uint32_t *>(rows),
-                                                      box.x0, box.y0, box.width(), box.height()));
-                    } else {
-                        ret_host(manager.show_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
-                                                    int32_t(record[2]), int32_t(w), int32_t(h),
-                                                    reinterpret_cast<const uint32_t *>(rows)));
+                    const uint32_t id = record[0];
+                    const int32_t x = record[1], y = record[2];
+                    if (!cpu.regs[2]) { ret_host(manager.show_popup(id, x, y, w, h, rows)); return 0; }
+                    const auto box = frost::PixelBox::of(changed[0], changed[1], changed[2], changed[3]).clipped(w, h);
+                    int64_t visible = 0;
+                    if (image) {
+                        visible = popup_visibility(rows, w, h, stride, box, changed[4], changed[5] != 0);
+                        if (!visible) { ret_host(0); return 0; }
                     }
+                    const int result = manager.update_popup(id, x, y, w, h, rows, box.x0, box.y0,
+                                                            box.width(), box.height(), image ? stride : 0);
+                    ret_host(result ? result : visible);
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 10) { // Framework popup window removed.

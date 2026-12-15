@@ -271,7 +271,7 @@ int android_key(SDL_Scancode key) {
 }
 #endif
 #if defined(BIFROST_USE_SDL3)
-// Popup layers receive straight-alpha 0xAARRGGBB rows from the guest renderer.
+// Legacy popups, solid dim layers and host overlays supply straight-alpha ARGB.
 inline uint32_t premultiply(uint32_t p) {
   const uint32_t a = p >> 24;
   if (a == 255) return p;
@@ -352,8 +352,18 @@ inline void premultiply_rows(uint32_t *out, const uint32_t *in, size_t n) {
 class PixelLayer {
 public:
   virtual ~PixelLayer() = default;
+  // Android RGBA is already premultiplied. Only exchange R and B for an ARGB destination.
+  static void copy_row(uint32_t *out, const uint32_t *in, size_t n, bool rgba) {
+    if (!rgba) return premultiply_rows(out, in, n);
+    for (size_t i = 0; i < n; ++i) {
+      const uint32_t p = in[i];
+      out[i] = (p & 0xff00ff00u) | ((p & 255) << 16) | ((p >> 16) & 255);
+    }
+  }
+
   // `changed` is the part of argb that differs from the last show (null: all of it).
-  virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed) = 0;
+  virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
+                   int32_t rgba_stride = 0) = 0;
   virtual uintptr_t native_layer() const = 0;
 };
 // A desynchronized subsurface with shared-memory buffers. Its empty input
@@ -455,7 +465,8 @@ public:
   }
 
   // Only what the target buffer lacks is copied: the change, and what changed while the other buffer was shown.
-  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed) override {
+  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
+           int32_t rgba_stride = 0) override {
     wl_display_dispatch_queue_pending(display_, queue_);  // buffer releases
     Buffer *target = nullptr;
     for (auto &buffer : buffers_)
@@ -469,7 +480,8 @@ public:
     copy.unite(change);
     auto *out = static_cast<uint32_t *>(target->data);
     for (int32_t row = copy.y0; row < copy.y1; ++row)
-      premultiply_rows(out + size_t(row) * w + copy.x0, argb + size_t(row) * w + copy.x0, size_t(copy.width()));
+      copy_row(out + size_t(row) * w + copy.x0, argb + size_t(row) * (rgba_stride ? rgba_stride : w) + copy.x0,
+               size_t(copy.width()), rgba_stride != 0);
     target->stale = {};
     for (auto &buffer : buffers_)
       if (&buffer != target) buffer.stale.unite(change);
@@ -649,7 +661,8 @@ public:
     if (shown) XMapWindow(display_, window_); else XUnmapWindow(display_, window_);
     XFlush(display_);
   }
-  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *) override {
+  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *,
+           int32_t rgba_stride = 0) override {
     if (!window_) {
       XSetWindowAttributes settings{};
       settings.colormap = colormap_;
@@ -668,7 +681,10 @@ public:
     if (!argb) { XFlush(display_); return 0; }
     pixels_.resize(size_t(w) * h);
     const uint32_t keep = alpha_ ? 0xffffffffu : 0xffffffu;
-    for (size_t i = 0; i < pixels_.size(); ++i) pixels_[i] = premultiply(argb[i]) & keep;
+    for (int row = 0; row < h; ++row)
+      copy_row(pixels_.data() + size_t(row) * w, argb + size_t(row) * (rgba_stride ? rgba_stride : w),
+               w, rgba_stride != 0);
+    if (!alpha_) for (auto &pixel : pixels_) pixel &= keep;
     XImage *image = XCreateImage(display_, visual_, unsigned(depth_), ZPixmap, 0,
                                  reinterpret_cast<char *>(pixels_.data()), unsigned(w), unsigned(h), 32, w * 4);
     if (!image) return -ENOMEM;
@@ -1207,12 +1223,12 @@ public:
     return popup_layer_show(id, x, y, w, h, argb, nullptr);
   }
   int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
-                   int32_t cx, int32_t cy, int32_t cw, int32_t ch) override {
+                   int32_t cx, int32_t cy, int32_t cw, int32_t ch, int32_t rgba_stride) override {
     const PixelBox changed = PixelBox::of(cx, cy, cw, ch);
-    return popup_layer_show(id, x, y, w, h, argb, &changed);
+    return popup_layer_show(id, x, y, w, h, argb, &changed, rgba_stride);
   }
   int popup_layer_show(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
-                       const PixelBox *changed) {
+                       const PixelBox *changed, int32_t rgba_stride = 0) {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return -ENODEV;
     auto &layer = popups_[id];
@@ -1236,9 +1252,9 @@ public:
       }
       if (!layer) { popups_.erase(id); return -ENOTSUP; }
     }
-    return layer->show(x, y, w, h, argb, changed);
+    return layer->show(x, y, w, h, argb, changed, rgba_stride);
 #else
-    (void)id; (void)x; (void)y; (void)w; (void)h; (void)argb; (void)changed;
+    (void)id; (void)x; (void)y; (void)w; (void)h; (void)argb; (void)changed; (void)rgba_stride;
     return -ENOTSUP;
 #endif
   }

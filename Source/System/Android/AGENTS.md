@@ -433,8 +433,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   surfaces. Never mirror app `ANativeWindow` references to it, because HWUI
   releases its windows through libnativewindow. A window that has a renderer (dialogs and popup menus
   included) draws on the GPU, never in software: a software canvas refuses hardware bitmaps. A GPU window's dim is its own layer created just below it (`Popup.dimLayer`), never the software
-  dim layer, which stacks above every GPU layer. Unaccelerated windows and toasts stay software popup layers above every
-  surface. A software window draws only for `mDirty` or `mFullRedrawNeeded` (`takeDirty`, `takeFullRedraw`), as
+  dim layer, which stacks above every GPU layer. Unaccelerated windows stay software popup layers above every
+  surface. A toast can have its own renderer. Software windows use Surface.lockCanvas on the owner and present
+  the acquired premultiplied RGBA plane on main (op 34). Keep row padding, damage expansion, EAGAIN retries and
+  the straight-ARGB plugin contract covered. Op 9 still handles software dim layers and older launchers.
+  A software window draws only for `mDirty` or `mFullRedrawNeeded` (`takeDirty`, `takeFullRedraw`), as
   `ViewRootImpl.draw` does, never for `View.isDirty()` alone: Unity's activity window is unaccelerated and window-sized. Only a window's
   `ViewRootImpl.mThread` may touch its views: windows owned by other threads
   (Unity's `UnityMain` dialogs) draw, take input and get SurfaceHolder

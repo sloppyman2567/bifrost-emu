@@ -53,8 +53,8 @@ Android runs each window's traversals, drawing and input on the Looper of
 the thread that created its ViewRootImpl (`mThread`). `FrameworkWindows` now
 does the same for windows that thread owns:
 - Their software draw (`drawForeign`) is posted to `ViewRootImpl.mHandler`.
-  The main-thread compositor shows the pixels once that draw finishes; a
-  volatile `drawing` flag hands the bitmap over between the threads.
+  The volatile `drawing` flag tells the main thread when it can present
+  the acquired image and close it.
 - Touches, keys and `forceWmRelayout` are posted to that thread too.
   `windowFocusChanged` already posts to the owner itself.
 - `remove()` marks the window removed under the window lock, so no host
@@ -140,31 +140,26 @@ Firebase gate reported. With microG it returns `SUCCESS` with apk version
 
 ### GPU-rendered Activity windows (2026-10-17)
 
-Full-window WebView ads skipped about 3,500 frames a minute: each dirty frame,
-the launcher's main thread drew the whole 2560x1384 view tree in software
-(Chromium's software draw included), copied every pixel and scanned it for
-alpha. Two changes address this:
+The window's renderer determines how the view tree reaches the host.
 
-- Software popups draw as `ViewRootImpl.draw` does: only when its accumulated
-  `mDirty` region is non-empty (that region) or `mFullRedrawNeeded` is set (all
-  of it), both taken and cleared here because ViewRootImpl never draws without a
-  valid Surface, and never just because a view is flagged dirty. They stop at
-  the first visible pixel instead of counting all of them. Redrawing for a dirty
-  flag alone repainted and scanned Unity's whole transparent Activity window
-  (unaccelerated, 2460x1384) every frame: in Solar Smash `FrameworkWindows.anyVisible`
-  was 29-48% of the main thread's samples, named through ART's perf map
-  (2026-11-29). With the AOSP rule the main thread fell from 42-53% to 29.5% of a
-  core in one run.
-- Only the redrawn rectangle reaches the host. Op 9's third argument points to it;
-  0 means the whole window, which dim layers send. A Wayland layer has two buffers,
-  and each gets only what it is missing: the new rectangle and whatever changed while
-  the other buffer was on screen (`Window/PixelBox.hpp`). It damages just that area
-  with `wl_surface.damage_buffer`, which needs `wl_compositor` v4. Older compositors
-  and X11 layers copy and damage everything. The visibility check first tries the
-  pixel it found visible last time, and scans a window that was blank only where it
-  changed. Before this, an animated ad banner made Unity's fullscreen window scan and
-  send every pixel on each animation step: `anyVisible` was 44-55% of Solar Smash's
-  main thread, and afterwards it was no longer among its hottest blocks (2026-11-30).
+- A software window draws on its own Looper into an RGBA Surface backed by an
+  ImageReader. The launcher takes and clears ViewRootImpl's dirty region and
+  full redraw flag. A dirty view alone doesn't trigger a redraw. The owner
+  redraws the rectangle returned by `Surface.lockCanvas`, which can be larger
+  than the one requested. It posts the canvas and acquires the image.
+- The main Looper lends the image plane to the host for one synchronous call
+  (op 34). The host checks the row stride and reads premultiplied RGBA. It
+  tries the last visible pixel first. If the window was blank, only the damaged
+  area needs scanning. A blank window has no popup layer.
+- Each Wayland buffer receives its outstanding changes plus the new damage.
+  X11 copies the whole image. Plugins still receive packed straight ARGB.
+  A busy host leaves the image pending for retry. A newer draw can replace it
+  and carries forward its damage. Hiding or removing a window releases its
+  queue once drawing finishes. Resizing creates a new queue.
+- The queue needs graphics buffers of its own. Chromium also allocates shared
+  memory for software WebView drawing. Its canvas can span the entire window
+  even for a small banner. If an ad SDK retains a detached WebView, changing
+  the window backing does not release that WebView or its compositor.
 - Activity windows whose ViewRootImpl created a `ThreadedRenderer`
   (`FLAG_HARDWARE_ACCELERATED`) get an ImageReader-backed Surface bound to
   their own host layer. The compositor calls `ThreadedRenderer.initialize`,
@@ -209,8 +204,8 @@ the C++-linkage `eglBeginFrame` every frame; the EGL adapter now exports it.
 `egl_set_cache_filename` and `egl_get_init_count` still resolve to the real
 libEGL.
 
-Limits: a window without a ThreadedRenderer (unaccelerated, or owned by another thread) and a toast remain software
-layers above all surfaces, so such a dialog under a later Activity would cover it. Dialogs and popup menus whose
+Windows without a ThreadedRenderer and windows owned by another thread use software
+layers above all surfaces. Such a dialog can cover a later Activity. A toast can have its own renderer. Dialogs and popup menus whose
 ViewRootImpl has a renderer draw on the GPU like Activity windows (2026-10-28: a software canvas throws "Software
 rendering doesn't support hardware bitmaps" for the bitmaps an image loader hands out, which ended YouTube when it opened
 a popup menu). A GPU window with `FLAG_DIM_BEHIND` keeps its dim in a display-sized layer created just before its own
@@ -2465,14 +2460,12 @@ in WindowManagerService (a dialog shown from `onResume` is added first).
   current configuration, so no configuration change is invented.
 - `remove` drops the host layer and returns focus.
 
-Android composes these windows in SurfaceFlinger. Here each view tree is
-drawn in software when it is dirty, on the UI loop or on the Looper of the
-thread that owns the window (see
-[windows owned by other threads](#windows-owned-by-other-threads-2026-10-17)),
-and the UI loop sends the pixels, with the rectangle that changed, through private
-op 9 to a host layer above every surface (op 10 removes it); see
-[window plugins](ANDROID_WINDOW_PLUGINS.md). A fully transparent window gets
-no host layer. Host layers stack in creation order, so when a window or dim
+Android composes these windows in SurfaceFlinger. Here accelerated windows
+use ThreadedRenderer. Software windows draw on the
+[owning Looper](#windows-owned-by-other-threads-2026-10-17). The main Looper
+presents their Surface images above the other layers (op 34). Solid software
+dim layers use op 9. Op 10 removes either kind of popup. See
+[window plugins](ANDROID_WINDOW_PLUGINS.md). Host layers stack in creation order, so when a window or dim
 layer appears below existing ones, the layers above it are recreated in
 window order. `FLAG_DIM_BEHIND` adds a translucent full-display layer below
 its window. Input follows InputDispatcher: touches go to the topmost window
@@ -2545,10 +2538,7 @@ launcher now calls the hidden `ViewConfiguration.resetCacheForTesting()`
 after `updateResourcesForActivity` on each resize, so the next lookup uses
 the new bounds.
 
-Limits: windows draw only through software `View.draw` (no hardware layers or
-`TextureView`), SurfaceView surfaces are not positioned or clipped (see the
-launcher limits below), window animations are not played, and system windows
-(toasts, system alerts) are not composited. On
+Window animations are not played. On
 X11 without a 32-bit ARGB visual, translucent edges blend on black; a parent
 that never redraws (no rendering SurfaceView) can keep stale dialog pixels
 after removal.
@@ -3644,10 +3634,9 @@ each 1.5 to 3.7 s. By cause:
   and 1.5 s each in `Uri.decode` through ICU's charset converter and in
   `org.json` building and parsing a very large JSON value (the ad SDK). Guest code
   running slowly: JIT throughput and first-time translation.
-- **Our own compositor, twice**: `Bitmap.getPixels` in `FrameworkWindows.drawSoftware`
-  (1.5 s, copying a software window's pixels to the host layer) and
-  `HardwareRenderer.syncAndDrawFrame` in `drawHardware` (1.6 s, an ad's frame).
-  The first is conversion work that could move to the host.
+- The older compositor spent 1.5 s copying a software window with
+  `Bitmap.getPixels`. Software windows now present the Surface image directly.
+  A separate 1.6 s stall in `HardwareRenderer.syncAndDrawFrame` was on the GPU path.
 - Reports that end in `nativePollOnce` are the sample landing just after the stall:
   the loop runs again within a few milliseconds (`APP_MAIN_STALL_END`).
 

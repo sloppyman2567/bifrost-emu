@@ -274,9 +274,22 @@ JNIEXPORT void JNICALL Java_ActivityProbe_releaseSurface(JNIEnv *env, jclass typ
     release_surface((void *)(uintptr_t)window);
 }
 
-// Framework popup windows (dialogs, popup menus): ops 9/10 copy straight-alpha
-// ARGB rows drawn by FrameworkWindows into a host layer above every surface.
-// Only the changed rectangle differs from the popup's last show.
+// The Image owns the direct RGBA plane for the duration of this synchronous call.
+// Return a negative errno or the visible pixel hint and optional count (op 34).
+JNIEXPORT jlong JNICALL Java_FrameworkWindows_showImage(JNIEnv *env, jclass type, jint id, jint x, jint y,
+        jint width, jint height, jobject plane, jint row_bytes, jint left, jint top, jint w, jint h,
+        jint previous, jboolean count) {
+    (void)type;
+    if (!plane || width <= 0 || height <= 0 || row_bytes < 4LL * width || row_bytes % 4) return -22;
+    void *pixels = (*env)->GetDirectBufferAddress(env, plane);
+    if (!pixels || (*env)->GetDirectBufferCapacity(env, plane) < (height - 1LL) * row_bytes + 4LL * width)
+        return -22;
+    int64_t record[7] = {id, x, y, width, height, (int64_t)(uintptr_t)pixels, row_bytes / 4};
+    int64_t changed[6] = {left, top, w, h, previous, count};
+    return bifrost_window(34, (long)record, (long)changed);
+}
+
+// Solid dim layers still use straight-alpha ARGB rows (op 9).
 JNIEXPORT jint JNICALL Java_FrameworkWindows_showPopup(JNIEnv *env, jclass type, jint id, jint x,
         jint y, jint width, jint height, jintArray pixels, jint changed_x, jint changed_y,
         jint changed_width, jint changed_height) {

@@ -35,6 +35,7 @@ struct State {
   std::vector<uint32_t> popup_ids;
   int popup_x = 0, popup_y = 0, popup_w = 0, popup_h = 0;
   bool popup_translucent = false;
+  std::vector<uint32_t> popup_2x2;
   std::vector<uint32_t> presented;  // the last present_pixels, in ARGB
   std::vector<frost::AndroidWindowGamepad> pads;  // payloads of BIFROST_WINDOW_GAMEPAD events, in order
 };
@@ -91,6 +92,7 @@ public:
     if (state_->popups_unsupported) return -ENOTSUP;
     state_->popup_ids.push_back(id);
     state_->popup_x = x; state_->popup_y = y; state_->popup_w = w; state_->popup_h = h;
+    if (w == 2 && h == 2) state_->popup_2x2.assign(argb, argb + 4);
     state_->popup_translucent = false;
     for (int32_t i = 0; i < w * h; ++i) state_->popup_translucent |= (argb[i] >> 24) > 0 && (argb[i] >> 24) < 255;
     return 0;
@@ -305,6 +307,12 @@ int main() {
     const uint32_t pixels[4] = {0xff000000u, 0, 0, 0};
     CHECK(manager.update_popup(7, 3, 4, 2, 2, pixels, 0, 0, 1, 1) == 0);
     CHECK(state->popup_ids.size() == 2 && state->popup_ids.back() == 7 && state->popup_w == 2 && state->popup_x == 3);
+    // Surface rows have premultiplied RGBA bytes, padding, and no trailing padding on the last row.
+    // A straight-ARGB plugin must see the full image even for a one-pixel change.
+    const uint32_t rgba[] = {0x80004080u, 0xffff0000u, 0xdeadbeefu, 0, 0xff0000ffu};
+    CHECK(manager.update_popup(7, 3, 4, 2, 2, rgba, 1, 1, 1, 1, 3) == 0);
+    CHECK(state->popup_2x2 == std::vector<uint32_t>({0x80ff8000u, 0xff0000ffu, 0, 0xffff0000u}));
+    state->popup_ids.pop_back();
     manager.remove_popup(7);
     state->popup_ids.pop_back();
   }

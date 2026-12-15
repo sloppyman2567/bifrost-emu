@@ -5869,17 +5869,22 @@ class PackageTests(unittest.TestCase):
         resumed = [match.start() for match in re.finditer("MANAGED_DIALOG_ROOT_RESUMED", text)]
         self.assertEqual(len(resumed), 2, text[-30000:])
         self.assertGreater(text.index("MANAGED_DIALOG_ENGINE_SURFACE_CREATED stopped"), resumed[1], text[-30000:])
-        # Windows whose ViewRootImpl has a ThreadedRenderer draw on the GPU, as on Android (a software canvas refuses the
-        # hardware bitmaps an image loader hands out): the Activity window, the dialog, the PopupWindow and the stacking
-        # test's dialog and PopupWindow, at framework-computed frames. The toast and the unaccelerated Engine Activity and its dialogs reached the host as
-        # software layers. All but the leaked window, which dies asynchronously at exit, were removed.
-        self.assertEqual(text.count("APP_WINDOW_GPU"), 5, text[-30000:])
+        # The toast can get its own ThreadedRenderer. Check it independently so it
+        # cannot mask a missing software image from the unaccelerated Engine activity.
+        gpu = re.findall(r"^APP_WINDOW_GPU (\d+) ", text, re.M)
+        software = re.findall(r"^APP_POPUP_SHOWN (\d+) .* visible=[1-9]\d*", text, re.M)
+        self.assertEqual((gpu + software).count(toast), 1, text[-30000:])
+        before, after = text.split("MANAGED_DIALOG_ENGINE_START", 1)
+        def windows(log):
+            return re.findall(r"^APP_POPUP_ADDED (\d+) type=(?:1|2|1000) ", log, re.M)
+        self.assertEqual(len(windows(before)), 5, text[-30000:])
+        self.assertEqual(len(windows(after)), 4, text[-30000:])
+        self.assertCountEqual([i for i in gpu if i != toast], windows(before))
+        self.assertCountEqual([i for i in software if i != toast], windows(after))
         self.assertRegex(text, r"APP_WINDOW_GPU \d+ \[40,60\]\[280,140\] opaque=\w+ text=Popup window")
         # The dialog dims what is behind it in a layer of its own directly below its window: the software dim layer
         # stacks above every GPU layer and would dim the dialog itself.
         self.assertRegex(text, r"APP_WINDOW_GPU \d+ \[\d+,\d+\]\[\d+,\d+\] opaque=\w+ dim=[1-9]\d* text=Bifrost dialog")
-        shown = [line.split()[1:] for line in text.splitlines() if line.startswith("APP_POPUP_SHOWN")]
-        self.assertEqual(len(shown), 5, text[-30000:])
         self.assertIn("type=2005 title=Toast", text)
         self.assertNotIn("APP_TOAST_FAILED", text)
         removed = {line.split()[1] for line in text.splitlines() if line.startswith("APP_POPUP_REMOVED")}

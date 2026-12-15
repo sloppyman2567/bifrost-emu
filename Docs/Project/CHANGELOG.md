@@ -152,6 +152,10 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Runtime, builds and tests
 
+- Software Android windows draw into a Surface. The host reads its image directly,
+  so each window no longer needs a separate bitmap and Java pixel array.
+  Hardware-accelerated windows still use Android's GPU renderer.
+
 - Programs such as `zstd` can now read piped or file-redirected standard input without mistaking it
   for a terminal. Real terminals and the existing stdout and stderr buffering behavior are unchanged.
 - Play Games sign-in no longer pauses the game to open a screen that Asgard will deny. If the app’s Google account

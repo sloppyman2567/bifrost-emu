@@ -1,9 +1,11 @@
 #pragma once
 #include "Bifrost/AndroidWindowPlugin.h"
 #include "System/Graphics/Display/WindowStats.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <memory>
 #include <string>
+#include <vector>
 namespace frost {
 // How a gamepad drives a pointer for touch-only apps (PadCursor), for windows opened from now on: 0 auto (Start and Select
 // together turn it on and off), 1 gamepad (never), 2 cursor (on from the start). Unset, a window reads
@@ -51,12 +53,22 @@ public:
   virtual int show_popup(uint32_t, int32_t, int32_t, int32_t, int32_t, const uint32_t *) {
     return -ENOTSUP;
   }
-  // show_popup when only the cx, cy, cw x ch rectangle of the pixels differs from the last call for this id (empty:
-  // none of them). A backend that cannot update part of a layer shows all of it.
-  virtual int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
-                           int32_t cx, int32_t cy, int32_t cw, int32_t ch) {
+  // A nonzero stride in pixels means Android's premultiplied RGBA, otherwise packed straight ARGB.
+  // Plugins only accept a whole straight ARGB image. Native backends read the plane directly.
+  virtual int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *pixels,
+                           int32_t cx, int32_t cy, int32_t cw, int32_t ch, int32_t rgba_stride) {
     (void)cx; (void)cy; (void)cw; (void)ch;
-    return show_popup(id, x, y, w, h, argb);
+    if (!rgba_stride) return show_popup(id, x, y, w, h, pixels);
+    std::vector<uint32_t> argb(size_t(w) * h);
+    for (int row = 0; row < h; ++row) {
+      for (int col = 0; col < w; ++col) {
+        const uint32_t p = pixels[size_t(row) * rgba_stride + col], a = p >> 24;
+        if (!a) continue;
+        auto straight = [a](uint32_t c) { return std::min(255u, ((c & 255) * 255 + a / 2) / a); };
+        argb[size_t(row) * w + col] = (a << 24) | (straight(p) << 16) | (straight(p >> 8) << 8) | straight(p >> 16);
+      }
+    }
+    return show_popup(id, x, y, w, h, argb.data());
   }
   virtual void remove_popup(uint32_t) {}
   // The desktop's text input for the focused editor: while active the backend
