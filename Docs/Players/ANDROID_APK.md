@@ -68,6 +68,7 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
 
 Sign-in is experimental. Choose **Google account… → Sign in with Google…**, then enable
 **Let this app use your Google account** in each game you trust. New apps start without access.
+If access is off, a Play Games sign-in request can be cancelled without opening a window or pausing the game.
 Asgard stores the sign-in unencrypted. Keep your Android data folder private.
 
 ## Compatibility status

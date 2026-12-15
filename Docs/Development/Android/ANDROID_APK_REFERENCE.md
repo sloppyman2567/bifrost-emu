@@ -637,7 +637,9 @@ asgard config APP google_account on
 ```
 
 An app that already had your sign-in keeps it. New apps start without it, and Google windows they ask for are refused;
-the library says so. Switching an app off removes the sign-in and microG's data from its folder, at once if the app
+the library says so. For managed apps with access off, the Play Games SDK's local sign-in request returns
+`RESULT_CANCELED` before opening an activity or pausing the caller. Requests with access on keep the normal
+sign-in path. Switching an app off removes the sign-in and microG's data from its folder, at once if the app
 isn't running. The maintainer reports that Google sign-in works in Arknights,
 Azur Lane and Zenless Zone Zero; Hungry Shark World also signs in to Play Games (2026-11-25), but another
 game's own Play Games sign-in can still fail. See the

@@ -66,10 +66,14 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   fewer register moves or spills.
 - Eligible BMI2 left shifts keep ARM condition flags live instead of saving and reloading them around the shift.
   Immediate shifts that do save flags no longer evict host registers they don't use.
+  [Android CoreMark tests](../archive/JIT-history.md#keep-allocated-registers-across-immediate-shifts-2026-12-14)
+  saw gains in two matched pairs; the Linux control showed no clear change.
 - Some integer range checks now use one comparison instead of loading a constant, adding it
-  and flipping the carry flag around the branch.
+  and flipping the carry flag around the branch. [Android CoreMark](../archive/JIT-history.md#fold-positive-cmn-constants-into-a-compare-2026-12-14)
+  retired 1.49% fewer host instructions in all four pairs; throughput varied.
 - Some single-thread integer loops now branch on their countdown without saving and reloading ARM flags every pass.
-  Memory checks stay in place. Android CoreMark ran 2.6% faster across six matched pairs.
+  Memory checks stay in place. [Android CoreMark](../archive/JIT-history.md#keep-single-thread-countdown-flags-out-of-memory-2026-12-14)
+  ran 2.6% faster across six matched pairs.
 - Mixed scalar and vector arithmetic can now write a scalar FP32 result and clear the upper lanes in one instruction.
   Together, these changes cut the compiled Android mixed benchmark from 165.13 to 146.71 ms in 16 matched
   pairs. This is a benchmark result, not a measured improvement in game frame times.
