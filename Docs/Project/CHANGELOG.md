@@ -53,6 +53,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Widening absolute differences of unsigned low-half NEON bytes can stay in host registers.
+  [Two Paeth-filtered PNG decodes](../archive/perf/png-unsigned-byte-widen-2026-12-15.md)
+  used 2–3% less CPU; Sub and unfiltered controls showed no clear change.
 - Full-width NEON byte `ST3` uses fewer shuffle masks and constant-building instructions
   to interleave three channels. [RGB decoding tests](../archive/perf/jpeg-st3-2026-12-15.md)
   used 1–2% less CPU; a compiled pixel interleave loop used 31% less.

@@ -111,6 +111,11 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 (kind == NativeSimdKind::HalfFp && !(w & 0x1000)))) read(w & 31);
             return true;
         }
+        case IROp::SIMD_ABDL: {
+            const auto p = inst.abdl_params();
+            if (p.esize != 1 || p.subop != 1 || p.q || !has_sse41()) return false;
+            read(inst.src1); read(inst.src2); write(inst.dest); return true;
+        }
         case IROp::SIMD_MUL_ELEM: {
             const auto p = inst.mul_elem_params();
             // Widening halfword multiply with an indexed lane uses XMM0-2

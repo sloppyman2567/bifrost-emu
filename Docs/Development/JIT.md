@@ -419,6 +419,8 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   and 32-bit `MLA`, `MLS` and `MUL` work straight on them with three-operand AVX instructions.
   The halfword indexed widening multiply and accumulate/subtract forms also stay in the full-vector cache;
   the existing SSE arithmetic uses reserved scratch registers, including when the destination aliases a source.
+  Low-half unsigned byte-to-halfword `UABDL` can remain cached, using byte max/min and subtraction before widening.
+  The high-half, signed and accumulating forms are unchanged.
 - `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.
   Full-width byte `ST3` shares a shuffle mask across the three channels of each 16-byte output chunk.
   Byte shifts align the channels; the guard and the three stores are unchanged.
