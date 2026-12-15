@@ -5078,6 +5078,12 @@ class PackageTests(unittest.TestCase):
             # As Unity's player Activity declares it.
             component += (f'<activity android:name="{activity}$Engine" android:exported="false" '
                           'android:hardwareAccelerated="false"/>')
+        if managed == "ManagedGoogleActivity$ResolutionCaller" and not split:
+            fixture = "org.bifrost.fixture.ManagedGoogleActivity$Resolution"
+            resolution = "com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity"
+            component += (f'<activity android:name="{fixture}" android:exported="false"/>'
+                          f'<activity-alias android:name="{resolution}" android:targetActivity="{fixture}"'
+                          ' android:exported="false"/>')
         if managed == "ManagedGoogleActivity" and not split:
             component += f'<service android:name="{activity}$Sender" android:process=":sender" android:exported="false"/>'
             component += f'<service android:name="{activity}$Late" android:process=":late" android:exported="false"/>'
@@ -6199,6 +6205,28 @@ class PackageTests(unittest.TestCase):
         self.assertIn("MANAGED_ACCOUNTS_SECRETS_DENIED\n", text)
         self.assertIn("MANAGED_ACCOUNTS_MEDIA_KEY_OK\n", text, text[-30000:])
         self.assertIn("MANAGED_ACCOUNTS_OK\n", text, text[-30000:])
+
+    def test_play_games_resolution_cancels_without_pausing_when_google_off(self):
+        state = self.work / "games-resolution-state"
+        bundle = self.work / "games-resolution.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("games-resolution", managed="ManagedGoogleActivity$ResolutionCaller"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        app = state / "org.bifrost.fixture"
+        for allowed, expected in ((False, 0), (True, -1)):
+            with self.subTest(allowed=allowed):
+                android_settings.save(app, {"google_account": allowed})
+                status = package.launch(app.name, state, ARGS.emu.resolve(), timeout=60)
+                text = (app / "managed/last-run.log").read_text()
+                self.assertEqual(status, 0, text[-8000:])
+                self.assertNotIn("FATAL EXCEPTION", text)
+                result = f"MANAGED_GOOGLE_RESOLUTION_RESULT 17 {expected}\n"
+                self.assertEqual(text.count("MANAGED_GOOGLE_RESOLUTION_RESULT "), 1, text[-8000:])
+                self.assertIn(result, text)
+                self.assertEqual("MANAGED_GOOGLE_RESOLUTION_LAUNCHED" in text, allowed, text[-8000:])
+                self.assertEqual("MANAGED_GOOGLE_RESOLUTION_CALLER_PAUSE" in text.split(result)[0], allowed)
+                self.assertEqual("APP_ACTIVITY_GOOGLE_CANCELED " in text, not allowed)
 
     def test_managed_google_activity_window(self):
         # Activities of Play services started by an app run in a window of

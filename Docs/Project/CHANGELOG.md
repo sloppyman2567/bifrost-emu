@@ -95,6 +95,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Runtime, builds and tests
 
+- Play Games sign-in no longer pauses the game to open a screen that Asgard will deny. If the app’s Google account
+  access is off, the Play Games sign-in screen returns a cancellation without opening.
 - The built-in Linux dynamic linker is deprecated. Use `--guest-ld` to run the program with its own linker.
   The default is unchanged for now, and Android already uses its own linker.
 - The shared Binder broker now releases its bookkeeping after a successful thread exit. This fixes

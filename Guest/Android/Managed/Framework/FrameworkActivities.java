@@ -373,6 +373,15 @@ final class FrameworkActivities {
     private void launch(ActivityInfo info, Intent intent, IBinder resultTo, String resultWho,
             int requestCode) throws Exception {
         Record caller = resultTo != null && requestCode >= 0 ? find(resultTo) : null;
+        // The SDK's local resolution Activity pauses the game before requesting the remote
+        // Google window. That request is already denied for this session; return its
+        // canceled result without pausing the caller or starting a doomed Activity.
+        if ("com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity".equals(info.name)
+                && "0".equals(System.getenv("BIFROST_ANDROID_GOOGLE_ACCOUNT"))) {
+            System.out.println("APP_ACTIVITY_GOOGLE_CANCELED " + info.name);
+            if (caller != null) deliverRemote(resultTo, resultWho, requestCode, Activity.RESULT_CANCELED, null);
+            return;
+        }
         Record below = top();
         // The caller pauses before the new Activity is created.
         if (below != null && resumedState(below.activity)) pause(below.activity);

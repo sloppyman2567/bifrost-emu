@@ -1504,6 +1504,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
     # The Google accounts signed in on this device, with microG's registration for them, for microG's own app and an
     # app switched on to use them; any other app's root has them taken out.
     shares_google = android_google.prepare_session(app, root, bool(metadata.get("system")))
+    guest_env["BIFROST_ANDROID_GOOGLE_ACCOUNT"] = "1" if shares_google else "0"
     # An app's request for one of microG's Activities (this session is the system app's) or none.
     request = metadata.get("request") if metadata.get("system") else None
     if metadata.get("system"): android_google.stage_request(root, request)
