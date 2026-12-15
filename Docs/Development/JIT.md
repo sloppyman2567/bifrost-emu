@@ -82,6 +82,10 @@ and needs only the verdict. A pinned single-thread countdown can move an indepen
 The back edge uses host flags directly. A loop-header fault uses the incoming flags on the first trip and reconstructs the previous
 subtraction's flags on later trips. Exits still publish all four flags. Test: `jit_countdown`.
 
+A flags-only `cmn` with a foldable constant from 1 through `INT32_MAX` becomes an x86 compare
+against its negative. This gives branches and selects the inverted carry they expect. Zero uses
+addition because a compare with zero would give the wrong carry. Test: `jit_imm_flags_zext`.
+
 **PC.** `cpu.pc` is right at the dispatcher, at exits and wherever C++ might read it. Inside chained code it's out of date. A block that calls C++ stores its own address
 when it's entered.
 

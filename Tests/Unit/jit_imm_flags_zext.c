@@ -1,8 +1,6 @@
-// jit_imm_flags_zext.c — flag-setting instructions with an immediate operand and zero-extension of 32-bit
-// results. SUBS/ADDS/CMP/CMN/TST/ANDS with immediates of both widths (including 12-bit shifted forms and logical
-// immediates) fold the constant into the x86 instruction; W results and 32-bit loads must reach the 64-bit
-// register zero-extended even when the source registers hold garbage in bits 63:32. Every result, NZCV after
-// the instruction and the branch taken on the flags is hashed; the hash is QEMU's.
+// Test SUBS/ADDS/CMP/CMN/TST/ANDS at both widths, including shifted and logical immediates.
+// W results and 32-bit loads must zero-extend even with garbage in source bits 63:32.
+// Hash the results, NZCV and branch decisions against QEMU.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +25,25 @@ static uint64_t nz(void) { uint64_t s; __asm__ volatile("mrs %0, nzcv" : "=r"(s)
 #define ANDSI(w, imm) for (unsigned i = 0; i < NV; ++i) { uint64_t r, s; \
     __asm__ volatile("ands %" w "0, %" w "2, #" imm "\n mrs %1, nzcv" : "=&r"(r), "=&r"(s) : "r"(vals[i]) : "cc"); mix(r); mix(s >> 28); }
 
+// Exercise a direct unsigned branch before reading NZCV. The values include
+// both neighbors of -k and the signed overflow boundary. -128 fits imm8; -129 does not.
+#define CMN_LS(w, k) for (unsigned i = 0; i < NV; ++i) { \
+    const uint64_t x = vals[i] - (k); \
+    uint64_t s, br; \
+    __asm__ volatile("cmn %" w "2, #" #k "\n b.ls 1f\n mov %1, #0\n b 2f\n 1: mov %1, #1\n 2: mrs %0, nzcv" \
+        : "=&r"(s), "=&r"(br) : "r"(x) : "cc"); \
+    mix(s >> 28); mix(br); \
+}
+
 static void immediates(void) {
+    CMN_LS("w", 0)
+    CMN_LS("w", 11)
+    CMN_LS("w", 128)
+    CMN_LS("w", 129)
+    CMN_LS("x", 0)
+    CMN_LS("x", 11)
+    CMN_LS("x", 128)
+    CMN_LS("x", 129)
     ARITH(subs, "x", "0")
     ARITH(subs, "x", "1")
     ARITH(subs, "x", "7")
@@ -170,7 +186,7 @@ int main(void) {
     immediates();
     zero_extension();
     const int bad = constants();
-    static const uint64_t want = 0x68b2df78cbaec314ull;
+    static const uint64_t want = 0xd8ace90d0ff21cceull;
     if (h != want) { printf("NG hash %016llx want %016llx\n", (unsigned long long)h, (unsigned long long)want); }
     printf("jit_imm_flags_zext: %s\n", h == want && !bad ? "ALL PASS" : "FAILED");
     return h != want || bad;

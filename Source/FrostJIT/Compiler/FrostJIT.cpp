@@ -31,6 +31,7 @@
 //   - CpuFeatures.cpp      — host CPU feature detection
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/Emulator.hpp"
 #include "FrostJIT/IR/IR.hpp"
@@ -614,7 +615,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // A constant second operand (CMP/SUBS/ADDS with an immediate) folds
             // into the instruction: no register, no `mov r, imm`. The 32-bit
             // form takes the low 32 bits as they are; the 64-bit form needs the
-            // value to survive imm32 sign extension. CMN keeps the generic path.
+            // value to survive imm32 sign extension. A folded CMN compares with -k.
             {
                 const bool imm_sub = inst.op == IROp::SUBS;
                 const bool imm_32 = inst.addsub_params().bits == 32;
@@ -622,16 +623,17 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                     (inst.dest > 32 && inst.dest < vreg_last_use_op_.size() &&
                      cur_op_index_ < kill_ops_ &&
                      vreg_last_use_op_[inst.dest] <= static_cast<int>(cur_op_index_));
+                const bool cmn = !imm_sub && imm_discard;
                 auto cit = jit_consts_.find(inst.src2);
                 if (cit != jit_consts_.end() && inst.src1 != inst.src2 && inst.dest != inst.src2 &&
-                    (imm_sub || !imm_discard) && vreg_last_use_this_op(inst.src2)) {
+                    (!cmn || jit_analysis::can_fold_cmn(cit->second)) && vreg_last_use_this_op(inst.src2)) {
                     const int64_t c = static_cast<int64_t>(cit->second);
                     if (imm_32 || static_cast<int64_t>(static_cast<int32_t>(c)) == c) {
-                        const int32_t imm = static_cast<int32_t>(c);
+                        const int32_t imm = static_cast<int32_t>(cmn ? -c : c);
                         kill_vreg(inst.src2);
                         const int s1 = ensure_vreg(inst.src1);
                         int d = s1;
-                        if (!(imm_sub && imm_discard)) {
+                        if (!imm_discard) {
                             if (inst.dest == inst.src1) d = s1;
                             else if (inst.src1 > 32 && vreg_last_use_this_op(inst.src1) &&
                                      !(pinned_host_regs_ & (1u << s1))) d = s1;
@@ -640,7 +642,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                             if (d != s1) emit_mov_reg(d, s1);
                         }
                         if (const uint8_t prefix = rex(!imm_32, false, false, d >= 8); prefix != 0x40) emit_byte(prefix);
-                        const int kind = (imm_sub && imm_discard) ? 7 : imm_sub ? 5 : 0;  // cmp / sub / add
+                        const int kind = imm_discard ? 7 : imm_sub ? 5 : 0;  // cmp / sub / add
                         if (imm >= -128 && imm <= 127) {
                             emit_byte(0x83); emit_byte(modrm(3, kind, d & 7)); emit_byte(static_cast<uint8_t>(imm));
                         } else {
@@ -648,8 +650,8 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                         }
                         flags_in_host_ = true;
                         flags_match_pstate_ = false;
-                        flags_from_sub_ = imm_sub;
-                        if (!(imm_sub && imm_discard)) set_vreg_reg(inst.dest, d);
+                        flags_from_sub_ = imm_sub || cmn;
+                        if (!imm_discard) set_vreg_reg(inst.dest, d);
                         return false;
                     }
                 }

@@ -5,6 +5,10 @@ namespace arm64emu {
 class Emulator;
 struct DecodedInst;
 namespace jit_analysis {
+// CMN x,k can use CMP x,-k with subtraction carry polarity. Zero would
+// change carry; keeping k in 1..INT32_MAX also excludes W signed minimum
+// and makes -k an exact sign-extended imm32 in either width.
+constexpr bool can_fold_cmn(uint64_t k) { return k > 0 && k <= INT32_MAX; }
 struct LeafScanResult {
     int size = 0;            // non-RET instructions before the RET (0 = no)
     bool has_branch = false;

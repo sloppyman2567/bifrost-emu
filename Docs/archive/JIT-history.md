@@ -2,6 +2,28 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Fold positive CMN constants into a compare (2026-12-14)
+
+When only the flags of `ADDS` survive, `cmp x,-k` gives the same N, Z and V as adding k and
+sets x86 carry to the inverse of ARM carry. The emitter and fold-ahead scan both require
+`1 <= k <= INT32_MAX`. This excludes zero (wrong carry) and the W signed minimum (wrong
+overflow), and keeps the negative representable as a sign-extended imm32. The fault recipe
+still uses the original ARM addition. A live sum still needs an add.
+
+In Android CoreMark's state parser, `cmn w11,#11; b.ls` at 0x3b48 went from
+`mov eax,11; add r15d,eax; cmc; jbe` to `cmp r15d,-11; jbe`. Both exit paths lost two
+more carry flips. Counting both tails, the observed 0x39b4 and 0x3aa8 translations shrank
+from 386 to 377 and 331 to 322 bytes. The two previously measured CRC blocks kept their size.
+
+Against e6f9c51c on Ryzen 7 5800X3D, CPU 3, four alternating pairs of the Android r30 Clang 21
+`-O3` ELF (245,000 iterations, disk cache off) retired 1.49% fewer host instructions in every
+pair. Median throughput was 18,707 vs 19,126 iterations/s. Paired throughput changes were
+−0.55%, +2.38%, +2.10% and +1.05%; median paired cycles fell 0.67%. All five CRCs matched.
+The instruction reduction was consistent; the timings don't establish a general speedup.
+
+`jit_imm_flags_zext` checks a direct unsigned branch followed by a flag read with both widths,
+including zero and the imm8 boundary. `jit_nzcv_fault` covers recovery after a CMN.
+
 ## Keep allocated registers across immediate shifts (2026-12-14)
 
 The immediate shift path used the same flag helper as the variable-count fallback. That
