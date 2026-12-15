@@ -734,11 +734,35 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // rewrites all of NZCV: held host flags are dead (see ADDS/SUBS).
             flags_in_host_ = false;
             if (cur_op_index_ > 0 && fold_ands_imm(cur_op_index_ - 1)) return false;
-            int s1, s2;
-            ensure_two_vregs(inst.src1, inst.src2, &s1, &s2);
-            emit_byte(rex(tp.sf, s2 >= 8, false, s1 >= 8));
-            emit_byte(0x85);
-            emit_byte(modrm(3, s2 & 7, s1 & 7));
+            auto cit = jit_consts_.find(inst.src2);
+            const uint64_t mask = cit == jit_consts_.end() ? 0 : cit->second;
+            const auto c = static_cast<int64_t>(mask);
+            if (cit != jit_consts_.end() && inst.src1 != inst.src2 &&
+                vreg_last_use_this_op(inst.src2) &&
+                (!tp.sf || static_cast<int64_t>(static_cast<int32_t>(c)) == c)) {
+                kill_vreg(inst.src2);
+                const int src = ensure_vreg(inst.src1);
+                const uint32_t imm = static_cast<uint32_t>(mask);
+                // The byte result has the same Z and cannot set N only if
+                // the mask excludes bit 7 as well as all higher bits.
+                if (imm <= 0x7f) {
+                    if (src >= 4) emit_byte(rex(false, false, false, src >= 8));
+                    emit_byte(src == RAX ? 0xA8 : 0xF6);
+                    if (src != RAX) emit_byte(modrm(3, 0, src & 7));
+                    emit_byte(static_cast<uint8_t>(imm));
+                } else {
+                    if (tp.sf || src >= 8) emit_byte(rex(tp.sf, false, false, src >= 8));
+                    emit_byte(src == RAX ? 0xA9 : 0xF7);
+                    if (src != RAX) emit_byte(modrm(3, 0, src & 7));
+                    emit_u32(imm);
+                }
+            } else {
+                int s1, s2;
+                ensure_two_vregs(inst.src1, inst.src2, &s1, &s2);
+                emit_byte(rex(tp.sf, s2 >= 8, false, s1 >= 8));
+                emit_byte(0x85);
+                emit_byte(modrm(3, s2 & 7, s1 & 7));
+            }
             flags_in_host_ = true;
             flags_match_pstate_ = false;
             flags_from_sub_ = false;

@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Fold single-use immediate TST masks (2026-12-15)
+
+A materialized mask used only by TST can become the host instruction's
+immediate. Masks below 128 use byte TEST (no false sign bit). W tests
+use the low 32 bits; X tests require the exact sign-extended imm32. The
+register form and guest NZCV bookkeeping are unchanged otherwise.
+
+In the unchanged Android r30 CoreMark guest, the published `crcu16` block
+at image offset `0x3f64` shrank from 648 to 585 bytes and 179 to 169 decoded
+x86 instructions. The only instruction changes were ten constant loads
+and register tests replaced by ten byte-immediate tests. A static wrapper
+around those exact guest `crcu16` bytes used 61.015 vs 60.636 ms thread CPU
+for 3.5 million calls; median paired change −0.64%, faster in 18 of 20 pairs
+(Ryzen 7 5800X3D, CPU 3, disk cache off; QEMU and a scalar model agreed).
+A second 20-pair wrapper run repeated the paired median reduction (−0.69%,
+13/20 faster). The 245,000-iteration whole CoreMark run had +1.93% median
+paired throughput (3/6 wins), then +2.47% in four repeats (4/4, −2.47%
+paired process CPU), all five CRCs checked. The spread is too wide to
+promise a whole-program gain. A 24 MB zstd documentation corpus used
+0.84% less paired process CPU (7/10, equal compressed bytes), and the
+wrapper's full-process compile timer was flat (6.155 vs 6.185 ms,
+1,172 blocks each).
+
+The independent W/X NZCV corpus and the JIT differential, threaded and
+persistent-cache suites passed. The cache relocation and countdown
+fault-frame checks were included.
+
 ## Skip dead flag saves in recorded arithmetic (2026-12-15)
 
 Use the existing dead-NZCV scan when recording and checking a shifted block, but stop at

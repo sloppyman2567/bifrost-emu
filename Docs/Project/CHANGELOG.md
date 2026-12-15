@@ -101,6 +101,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   Immediate shifts that do save flags no longer evict host registers they don't use.
   [Android CoreMark tests](../archive/JIT-history.md#keep-allocated-registers-across-immediate-shifts-2026-12-14)
   saw gains in two matched pairs; the Linux control showed no clear change.
+- Small integer bit tests no longer need a separate constant load. The
+  [compiled CRC example](../archive/JIT-history.md#fold-single-use-immediate-tst-masks-2026-12-15)
+  emits ten fewer x86 instructions, with no general speedup claimed.
 - Some integer range checks now use one comparison instead of loading a constant, adding it
   and flipping the carry flag around the branch. [Android CoreMark](../archive/JIT-history.md#fold-positive-cmn-constants-into-a-compare-2026-12-14)
   retired 1.49% fewer host instructions in all four pairs; throughput varied.
