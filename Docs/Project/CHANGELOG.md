@@ -45,6 +45,12 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   Historical game reports and benchmark evidence are still available. The roadmap separates measured results
   from planned work, including the still-pending glibc 2.44 guest rootfs.
 
+#### Program startup
+
+- Bifrost no longer scans thousands of earlier graphics functions whenever it registers
+  another one. [Short programs](../archive/perf/graphics-startup-2026-12-15.md) started
+  and finished about 5 ms faster in tests, with or without the JIT disk cache.
+
 #### FrostJIT and the disk cache
 
 - With the experimental disk cache on, some single-thread loops now branch directly on

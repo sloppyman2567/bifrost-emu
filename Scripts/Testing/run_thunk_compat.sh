@@ -25,3 +25,21 @@ for engine in jit interp; do
         timeout 30 "$emu" "${options[@]}" "$tmp_dir/guest.elf" vk
     echo "thunk compatibility: $engine passed"
 done
+
+# Two SDL performance counters occur twice in the spec. Looking up the first
+# address alone wouldn't catch a duplicate trampoline shifting later IDs.
+env -u BIFROST_NO_THUNK_GRAPHICS BIFROST_NO_THUNK_AUDIO=1 BIFROST_NO_THUNK_DISPLAY=1 \
+    BIFROST_THUNK_TRACE=1 SDL_VIDEODRIVER=dummy timeout 30 "$emu" "$tmp_dir/guest.elf" sdl \
+    2>"$tmp_dir/registry.log" || { tail -20 "$tmp_dir/registry.log" >&2; exit 1; }
+awk '
+    /^\[thunk\] registered / {
+        if (++seen[$3] > 1) { print "duplicate trampoline:", $3; failed = 1 }
+    }
+    END {
+        if (!seen["libSDL2.so:SDL_GetPerformanceCounter"] || !seen["libSDL2-2.0.so.0:SDL_GetPerformanceCounter"] ||
+            !seen["libSDL2.so:SDL_GetPerformanceFrequency"] || !seen["libSDL2-2.0.so.0:SDL_GetPerformanceFrequency"]) {
+            print "missing SDL performance counter alias"; failed = 1
+        }
+        exit failed
+    }
+' "$tmp_dir/registry.log"
