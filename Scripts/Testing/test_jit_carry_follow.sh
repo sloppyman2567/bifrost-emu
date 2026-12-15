@@ -85,5 +85,16 @@ for phase in seed learn replay; do
         check "Carry history $phase: no prior hint" 0 "$hints"
     fi
 done
+# Guard-only blocks can use the same straight-line replay prefix.
+MODE=(load)
+cache_load="$cache/load"
+for phase in record reuse; do
+    out=$(run BIFROST_JIT_DISK_CACHE_DIR="$cache_load" BIFROST_JIT_DISK_CACHE=1 BIFROST_CARRY=1 BIFROST_CARRY_AFTER=5120)
+    check "disk load $phase: correct result" 1 "$(grep -c 'jit_carry_follow load: PASS' <<<"$out" || true)"
+    if [[ $phase == reuse ]]; then
+        check "disk load reuse: proven hits" 1 "$(grep -Ec 'disk cache: hits=[1-9].*verify_mismatches=0' <<<"$out" || true)"
+        check "disk load reuse: promoted" 1 "$(awk -v n="$(promoted "$out")" 'BEGIN { print (n+0 >= 1) }')"
+    fi
+done
 [[ $fail -eq 0 ]] && echo "jit_carry_follow: ALL PASS"
 exit $fail

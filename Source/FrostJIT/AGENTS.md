@@ -582,7 +582,10 @@ A new history section can make an older "not measured" or "next section" line wr
   older block's PC. Code that needs it current must not assume the block start: an exit or helper call site sets it
   itself, and a block that calls out of generated code publishes a chain entry that stores its start PC first
   (`chain_entry_pc_off_`). `emit_call_abs` and `emit_call_rel32_placeholder` set `block_calls_out_`; a new way of
-  calling out (a raw `call`, a tail jump to C++) must set it too. The op list at the chain entry only chooses between the
+  calling out (a raw `call`, a tail jump to C++) must set it too. One recording exception: a recoverable fault exit
+  writes its relocated instruction PC before `jit_fault_step` and always leaves the frame. Without an inline entry PC
+  store it restores the previous `block_calls_out_`, never cancelling another helper's requirement.
+  The op list at the chain entry only chooses between the
   inline store and the stub after the block. Anything emitted between an exit's `mov eax, pc` and its frame return must
   keep RAX: it is the block function's return value. A new chain target that reads `cpu.pc` stores its own PC first.
 - A pinned register's update runs in its pin only for the exact adjacent shape `scan_pin_inplace` accepts (OP, an optional fused

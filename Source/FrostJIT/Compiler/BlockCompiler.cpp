@@ -936,8 +936,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // Only blocks expected to call out get it inline: these ops' emitters
     // stay inside generated code (guarded accesses reach helpers only through
     // exits that set cpu.pc themselves). The list is a size prediction, not
-    // the contract: a block that calls out without the inline store gets the
-    // same store in a stub after its code (see block_calls_out_ below).
+    // the contract: a call needing the entry PC still gets a stub. A recorded
+    // fault exit stores its own PC (see emit_memory_fault_exit).
     chain_entry_pc_off_ = SIZE_MAX;
     // Register passing (BIFROST_CARRY, RegisterPassing.cpp): a block that is not a loop (a loop's pins own their registers) and whose entry runs
     // nothing a register entry would skip (the block trace, a native libc diversion) loads the guest registers it

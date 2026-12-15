@@ -171,7 +171,23 @@ static void run_all(unsigned rounds) {
 }
 static void *worker(void *arg) { (void)arg; run_all(2); return NULL; }
 
+// Only the load/CBZ block is a hot forward branch. Its cold memory exit
+// writes the faulting PC itself; a redundant chain-entry PC stub would keep
+// the disk hit from ever earning Carry.
+extern uint64_t load_loop(const uint32_t *p, uint64_t n);
+__asm__(".global load_loop\n.type load_loop,%function\nload_loop:\n"
+        " mov x2, #0\n"
+        "1: ldr w3, [x0]\n cbz w3, 2f\n"
+        " add x2, x2, x3\n subs x1, x1, #1\n b.ne 1b\n"
+        "2: mov x0, x2\n ret\n.size load_loop,.-load_loop\n");
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "load") == 0) {
+        const uint32_t v = 7, zero = 0;
+        if (load_loop(&v, 20000) != 140000 || load_loop(&zero, 20000) != 0) return 1;
+        puts("jit_carry_follow load: PASS");
+        return 0;
+    }
     if (argc > 1 && strcmp(argv[1], "loop") == 0) return run_close(0);
     if (argc > 1 && strcmp(argv[1], "loop-mt") == 0) return run_close(1);
     if (argc > 1 && strcmp(argv[1], "jump") == 0) return run_jump(0);

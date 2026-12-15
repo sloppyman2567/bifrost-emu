@@ -10,7 +10,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
-### Updates to the 2.0.0 source tree through December 14
+### Updates to the 2.0.0 source tree through December 15
 
 These changes are in the source tree after the original 2.0.0 build. They aren't in the original release downloads.
 
@@ -96,13 +96,15 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   a potentially trapping floating-point instruction. Flag lookahead now checks the successor code or
   loop instructions it relied on. A fault after a compare now also preserves the original flags when an
   intervening instruction overwrites one of the compare's inputs.
-- The optional disk cache reads and verifies records with less work and retains more warm translations
+- The optional, experimental disk cache reads and verifies records with less work and retains more warm translations
   as it fills. Code with guest instruction counting no longer shares records with ordinary runs. Warm launches can read several adjacent
   records at once. Background merges also batch their writes.
 - The first run with disk caching compiles more blocks just once, including eligible blocks that
   calculate a PC-relative address or end in a call. Other blocks still get a second emission to check relocation. When disk caching and Carry are both enabled, sustained
   hits can become Carry code in memory after 5,120 entries by default. A limited number of blocks that
   already earned Carry can promote earlier on the next launch. The disk copy stays Lean.
+  Guarded loads and stores no longer prevent an otherwise eligible block from earning Carry just because
+  the fault handler needs the address of the instruction that failed.
 - The multithreaded JIT retires old code and rebuilds its tables in short slices on a worker, so the requesting
   thread can get back to guest execution. Shared caches of at least 128 MiB remember more retired addresses so
   a short delay is less likely to flush unrelated thread-local entries. A compiler starting during a table

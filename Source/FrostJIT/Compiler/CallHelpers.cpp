@@ -227,7 +227,12 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
         // push aligns the call, and the epilogue's `mov rsp, rbp` drops it.
         if (dbg().fault_trace) emit_mov_imm64(RDX, current_start_pc_);
         emit_push(RAX);
+        // Recorded guards store the relocated fault PC above and always leave
+        // the frame. They need no chain-entry PC stub of their own: that stub
+        // would also hide the common entry from cached Carry budgeting.
+        const bool calls_out_before = block_calls_out_;
         emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
+        if (recording_ && chain_entry_pc_off_ == SIZE_MAX) block_calls_out_ = calls_out_before;
     } else {
         if (dbg().fault_trace) {
             emit_mov_imm64(RDX, current_start_pc_);

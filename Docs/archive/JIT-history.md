@@ -2,6 +2,65 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep guarded disk hits eligible for Carry (2026-12-15)
+
+A cached ARM64 block with two word loads, a compare and a forward branch had
+a 22-byte stub at the end of its 453 bytes. A chained entry wrote the block PC
+there and jumped back to byte 40. The two fault exits already wrote the actual
+instruction PC (block start and start + 4) before calling `jit_fault_step`.
+The extra stub prevented the replay installer from counting entries at byte 40.
+
+When recording a guard with no inline entry PC store, keep the prior call-out
+requirement across that one helper. The recorded block now has 431 bytes. A
+different helper can still require the PC stub. No change to page checks,
+registered fault sites, the guest PC relocation, thresholds or cache format.
+Keeping the inline case unchanged matters: an earlier trial bypassed an existing
+common entry and lost 140 eligible records on the compare workload below.
+The final change lost none, and touched none of the 91 records containing
+both this fault helper and another helper call (5,962 matched records).
+
+### Warm replay, not cache-off performance
+
+Compared against b4c4350a on a Ryzen 7 5800X3D, CPU 3, alternating build order,
+separate experimental disk caches enabled with Carry and default thresholds.
+One short recording per build before timing. No game or frame-time measurement.
+Percentages are medians of the paired changes, not ratios of rounded medians.
+
+* Android NDK r30 Clang 21 `-O3` CoreMark, same ARM64 ELF (`3f225922e78c`),
+  220,000 iterations, four pairs in AB, BA, BA, AB order: **14,485 → 17,415
+  iterations/s**, +19.18% (+13.49, +22.90, +26.55, +15.46%). All five CRCs
+  matched in every timed run. A separate short diagnostic saw 1,055 → 2,072
+  budgeted blocks and 41 → 73 promotions. The 3,000-iteration recording
+  and diagnostics were too short for scores and are excluded.
+* Compiled C byte-table scan, 137 bits, eight pairs: `-Oz` has a guarded byte
+  load and forward exit before an unconditional back edge, 49.02 → 24.19 ns
+  per call (−52.09%, 8/8). With promotion deferred beyond the run, the
+  reduction was 9.16%. A separate 256-function `-Oz` bank with outlined
+  calls took 44.66% less time (10/10). The `-Os` form was nearly flat
+  (25.31 → 25.05 ns); the shapes are not interchangeable.
+* Across 128 distinct compiled comparison bodies, equal and unequal keys
+  took 17.33% and 15.19% less time; mixed keys took 13.87% less (12/12
+  each). With every call checking a fallback token, 5.14% less (11/12).
+  A different mixed integer/FP workload across four seeds matched QEMU
+  and was flat (cache hits +0.26% time, cache off −0.17%, 12 pairs each).
+
+### Cost and verification
+
+A short 128-function list workload, about 6,050 translated blocks, 12 pairs:
+median aggregate compilation time while recording 51.34 → 51.215 ms, files
+2.62% smaller. Replay installation took **9.705 → 10.33 ms** (+4.20% paired,
+slower in 10/12); first call per function 7.99 → 8.36 µs. Roughly 1,336 →
+2,481 blocks got a counter but only two promoted in either build. Short
+workloads can pay this cost without seeing a throughput gain.
+
+The new load case in `jit_carry_follow` distinguishes a proven replay hit from
+a promotion. Tested both load PCs and saved registers/flags across the
+single- to multithread transition, software checks and native fault recovery,
+including file-backed SIGBUS. The disk suite checked shifted proofs and
+relocation across 4 GiB. Old and new builds used distinct fingerprints in
+one cache directory. Carry, publication, invalidation, pressure and generation
+tests passed, as did 119 differential fixtures and 19 threaded oracle runs.
+
 ## Pass registers from hot Carry side exits (2026-12-14)
 
 A hot scalar loop still writes its full architectural state when a side branch leaves it.

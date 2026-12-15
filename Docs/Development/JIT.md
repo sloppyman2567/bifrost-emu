@@ -86,8 +86,8 @@ A flags-only `cmn` with a foldable constant from 1 through `INT32_MAX` becomes a
 against its negative. This gives branches and selects the inverted carry they expect. Zero uses
 addition because a compare with zero would give the wrong carry. Test: `jit_imm_flags_zext`.
 
-**PC.** `cpu.pc` is right at the dispatcher, at exits and wherever C++ might read it. Inside chained code it's out of date. A block that calls C++ stores its own address
-when it's entered.
+**PC.** `cpu.pc` is right at the dispatcher, at exits and wherever C++ might read it. Inside chained code it's out of date. A block normally stores its own address
+on entry if it calls C++. A fault exit supplies the exact instruction PC itself before calling its helper.
 
 ## Blocks
 
@@ -510,7 +510,11 @@ An eligible Lean block reused from disk becomes Carry **in memory** on its 5,120
 translation to justify recompiling an inexpensive hit during startup. A positive `BIFROST_CARRY_AFTER` overrides both
 thresholds. The installer counts entries to
 forward conditional blocks with a fall-through slot and a shared entry just after the cold setup. This requires Carry,
-chaining, chain-skip and side exits. Calls, services and self-loops are excluded. Both direct edges and dispatcher entries
+chaining, chain-skip and side exits. Calls, services and self-loops are excluded.
+A recoverable memory guard writes the exact instruction PC before calling
+its fault helper. When recording a block with no inline entry PC store, that helper alone needs no extra
+entry stub, so a replay can count the common entry. Other helpers keep their normal PC entry.
+Both direct edges and dispatcher entries
 spend the same budget. At the threshold the ordinary Carry path retires the entry and retranslates it from guest memory.
 The promoted code is never saved. A later process starts again with Lean. If a cached block previously earned Carry at
 the default threshold, up to 128 such hits per launch can instead promote on entry 256. History is a hint, not code: the

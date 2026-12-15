@@ -2585,8 +2585,8 @@ private:
     size_t  chain_entry_off_ = 0;        // offset of chain-skip entry point
     // Deferred PC store (defer_pc_store): a static chain-skip exit stores
     // cpu.pc after its slot, so a patched edge skips it and cpu.pc is stale
-    // inside the successor. A block that calls out of generated code (a C++
-    // helper may read cpu.pc: slow memory paths raise guest signals with it)
+    // inside the successor. A block with a call that needs the entry PC
+    // (unlike a recorded fault exit that writes its own instruction PC)
     // publishes chain_entry_pc_off_ instead, which stores its own start pc
     // first; the others publish chain_entry_off_. The store is inline before
     // chain_entry_off_ when the block's ops predict a call, else in a stub
