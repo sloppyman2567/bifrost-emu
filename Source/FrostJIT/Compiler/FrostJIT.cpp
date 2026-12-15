@@ -733,6 +733,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // TEST reads its operands without modifying either mapping and
             // rewrites all of NZCV: held host flags are dead (see ADDS/SUBS).
             flags_in_host_ = false;
+            if (cur_op_index_ > 0 && fold_ands_imm(cur_op_index_ - 1)) return false;
             int s1, s2;
             ensure_two_vregs(inst.src1, inst.src2, &s1, &s2);
             emit_byte(rex(tp.sf, s2 >= 8, false, s1 >= 8));

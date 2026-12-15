@@ -1460,9 +1460,9 @@ private:
     struct FlagDepScratch { uint64_t pc; std::vector<uint32_t> words; };
     std::vector<FlagDepScratch> flag_deps_scratch_;
     bool flag_scan_active_ = false;   // public Lean compiles only
-    // The host flags were loaded from cpu.pstate and nothing has changed them
-    // since, so storing them back would rewrite what pstate already holds.
-    // Set by a BRCOND that loads its flags; cleared by every flag setter.
+    // Host flags and cpu.pstate agree. A branch can load these flags from
+    // memory, or a flag-neutral native load can keep them after publishing.
+    // Every flag setter clears this.
     bool flags_match_pstate_ = false;
     bool host_flags_match_pstate() const {
         return flags_in_host_ && flags_match_pstate_ && flag_scan_active_;
@@ -2359,6 +2359,7 @@ private:
     //   Memory.cpp    — LOAD_MEM/STORE_MEM/LOAD_REG/STORE_REG
     //   Branch.cpp — BRCOND_ZERO/BRCOND_BIT/BRCOND/
     //                            BRCOND_FALLTHRU/CALL_INTERP/SVC
+    const IRInst* fold_ands_imm(size_t imm_op) const;
     int compile_ir_alu(const IRInst& inst);
     int compile_ir_mem(const IRInst& inst);
     int compile_ir_branch(const IRInst& inst);

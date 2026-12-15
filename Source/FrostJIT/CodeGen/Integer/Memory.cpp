@@ -98,7 +98,32 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
     memory_fault_stub_ = 0;
-    clobber_flags(false, /*preserve_gprs=*/true);
+    // Keep an already-published NZCV through a direct integer MOV/MOVZX
+    // into the adjacent B.cond. There is no returning software gate on the
+    // unguarded path, and the registered fault still reads NZCV from CPU.
+    bool keep_host_nzcv = false;
+    if (unguarded && load && fp_xmm < 0 && flags_in_host_ && !fp_raw_flags_live() &&
+        !nzcv_lazy_.active && flag_scan_active_ && skip_fixups_.empty() &&
+        !decoded.is_vec && !decoded.writeback && !decoded.pc_relative && decoded.opc_ls == 1 &&
+        (decoded.cls == InstClass::LDR_IMM || decoded.cls == InstClass::LDR_UNS ||
+         decoded.cls == InstClass::LDR_REG) &&
+        cur_insts_ && cur_op_index_ + 2 < cur_insts_->size() && !sext_load_requested(inst)) {
+        const auto& write = (*cur_insts_)[cur_op_index_ + 1];
+        const auto& branch = (*cur_insts_)[cur_op_index_ + 2];
+        keep_host_nzcv = write.op == IROp::STORE_REG && !write.is_fp_store() &&
+            write.src1 == inst.dest && write.arm_pc == inst.arm_pc &&
+            branch.op == IROp::BRCOND;
+    }
+    if (keep_host_nzcv) {
+        if (!host_flags_match_pstate()) {
+            emit_materialize_flags(flags_from_sub_, rax_holds_next_pc_ || reg_vreg_[RAX] >= 0);
+            // The pack leaves host CF in the saved (inverted ARM C) form.
+            flags_from_sub_ = true;
+            flags_match_pstate_ = true;
+        }
+    } else {
+        clobber_flags(false, /*preserve_gprs=*/true);
+    }
     const uint16_t saved_pins = pinned_host_regs_;
     int address, value = -1;
     if (prior >= 0) {

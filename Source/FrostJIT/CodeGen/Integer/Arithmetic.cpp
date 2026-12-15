@@ -76,6 +76,24 @@ void FrostJIT::materialize_scaled() {
     vreg_dirty_[v] = true;
     dirty_host_regs_ |= (1u << r);
 }
+// One AArch64 ANDS (immediate), split by the translator into three
+// adjacent operations. Fold IMM/TST only if the AND's existing x86
+// immediate path must consume it, so no vreg can be left unreadable.
+const IRInst* FrostJIT::fold_ands_imm(size_t i) const {
+    if (!cur_insts_ || i + 2 >= kill_ops_ || !skip_fixups_.empty()) return nullptr;
+    const auto& im = (*cur_insts_)[i];
+    const auto& tst = (*cur_insts_)[i + 1];
+    const auto& alu = (*cur_insts_)[i + 2];
+    if (im.op != IROp::IMM || tst.op != IROp::TST || alu.op != IROp::AND ||
+        !im.arm_pc || im.arm_pc != tst.arm_pc || tst.arm_pc != alu.arm_pc ||
+        im.dest <= 32 || im.dest > vreg_last_use_high_ || im.dest != tst.src2 || tst.src2 != alu.src2 ||
+        tst.src1 != alu.src1 || alu.src1 == alu.src2 || alu.dest == alu.src2 ||
+        vreg_last_use_op_[im.dest] != static_cast<int>(i + 2))
+        return nullptr;
+    const uint64_t mask = im.imm_value();
+    if (mask > INT32_MAX || wide_guest_pc(mask)) return nullptr;
+    return &tst;
+}
 int FrostJIT::compile_ir_alu(const IRInst& inst) {
     // Reuse a consumed scratch value instead of allocating, spilling and
     // copying it. Architectural values and pinned loop state stay live.
@@ -137,6 +155,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 const bool wide = wide_guest_pc(inst.imm_value());
                 if (inst.dest > 32 && inst.dest < 4096 && !wide)
                     jit_consts_.set(inst.dest, inst.imm_value());
+                if (!wide && fold_ands_imm(cur_op_index_)) return 0;
                 // Fold lookahead: when the immediately-following op folds
                 // this constant into an x86 immediate form (dead src2), the
                 // mov we'd emit here is dead code — skip it. The pre-scan
@@ -191,7 +210,10 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // Negating INT32_MIN does not fit LEA's signed displacement.
             // W-form fusion (zext32_fused_): 32-bit encodings; the next ZEXT
             // 32 then needs no instruction.
-            const bool w32 = cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_];
+            const auto* folded_tst = inst.op == IROp::AND && cur_op_index_ >= 2 ?
+                fold_ands_imm(cur_op_index_ - 2) : nullptr;
+            const bool w32 = (folded_tst && !folded_tst->tst_params().sf) ||
+                (cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_]);
             // A shift left for this op to scale (scaled_add_): any other
             // consumer gets the shifted value first.
             const bool scaled = scaled_vreg_ >= 0 && inst.op == IROp::ADD &&
@@ -255,6 +277,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                             } else emit_alu_imm(d, kind, imm);
                         } else emit_alu_imm(d, kind, imm);
                         alu_w32_ = false;
+                        if (folded_tst) {
+                            // AND and TEST in the same width set the same
+                            // N/Z and clear V/C. Publish as for TST.
+                            flags_in_host_ = true;
+                            flags_match_pstate_ = false;
+                            flags_from_sub_ = false;
+                        }
                         if (inst.dest == inst.src1) {
                             vreg_dirty_[inst.dest] = true;
                             dirty_host_regs_ |= (1u << d);

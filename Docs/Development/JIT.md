@@ -84,6 +84,11 @@ subtraction's flags on later trips. Exits still publish all four flags. Recordin
 proof apply the same rule: the entry snapshot uses a frame slot, not a guest address. Tests:
 `jit_countdown` for both arithmetic paths and `test_jit_disk_cache.sh` for first and later load faults.
 
+An immediate `ands` that writes a result can use one host AND for both the value and NZCV. If an
+untagged scalar load already runs without a software check and feeds an adjacent `b.cond`, it can leave
+the same flags in the host for that branch. NZCV is still saved before the load for the fault exit.
+Tagged and software-checked loads keep their normal path. Test: `jit_nzcv_fault`.
+
 A flags-only `cmn` with a foldable constant from 1 through `INT32_MAX` becomes an x86 compare
 against its negative. This gives branches and selects the inverted carry they expect. Zero uses
 addition because a compare with zero would give the wrong carry. Test: `jit_imm_flags_zext`.

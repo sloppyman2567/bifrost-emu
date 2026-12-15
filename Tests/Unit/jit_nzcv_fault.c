@@ -1,7 +1,7 @@
 // NZCV at a fault the JIT reaches before it stores the flags (Source/FrostJIT/Compiler/Flags.cpp, nzcv_lazy_). Each probe sets the flags
 // with cmp, cmn or tst, faults on a guarded access, and sets them again: the JIT keeps the flags out of memory between the two setters
 // and its fault exit recomputes them from the compare's inputs. The handler checks the NZCV and registers the signal frame shows and
-// skips the access. Forms: 64 and 32 bits, register and immediate operands, all four flags, a load that overwrites a compare input,
+// skips the access. A second set checks carry and overflow at a branch after a native load. Forms: 64 and 32 bits, register and immediate operands, all four flags, a load that overwrites a compare input,
 // a store, a fault on the second access, and a control whose input is rewritten before the access. QEMU is an oracle.
 #define _GNU_SOURCE
 #include <signal.h>
@@ -150,6 +150,45 @@ static void illegal_successor(void) {
     if (faults != before + 1) ++bad;
 }
 
+// Here B.cond immediately follows an ordinary LDRH. Read the real branch
+// result as well as NZCV after the join, including for skipped faulting loads.
+#define LOAD_BRANCH(SETTER, COND, INPUT, OUT19, NZCV, TAKEN, FAILING) do { \
+    const int before = faults; \
+    uint16_t bytes[] = {0, 0x5137}; \
+    const void *addr = (FAILING) ? (void *)page : bytes; \
+    expected_x19 = (OUT19); expected_nzcv = (NZCV); \
+    uint64_t x19_out, load_out, pstate, taken; \
+    __asm__ volatile( \
+        "adr x9, 1f\n\tstr x9, [%[epc]]\n\tmov x19, %[input]\n\tmov x20, #77\n\t" \
+        "mov x9, #0xb0000000\n\tmsr nzcv, x9\n\tb 2f\n\t2: " SETTER "\n\t" \
+        "1: ldrh w20, [%[addr], #2]\n\tb." COND " 3f\n\tmov %[taken], #0\n\tb 4f\n\t" \
+        "3: mov %[taken], #1\n\t4: mrs %[pstate], nzcv\n\tmov %[x19out], x19\n\tmov %[value], x20" \
+        : [taken] "=&r"(taken), [pstate] "=&r"(pstate), [x19out] "=&r"(x19_out), [value] "=&r"(load_out) \
+        : [epc] "r"(&expected_pc), [input] "r"((uint64_t)(INPUT)), [addr] "r"(addr) \
+        : "x9", "x12", "x19", "x20", "cc", "memory"); \
+    if (faults != before + (FAILING) || x19_out != expected_x19 || pstate != expected_nzcv || \
+        taken != (TAKEN) || load_out != ((FAILING) ? 77u : 0x5137u)) ++bad; \
+} while (0)
+
+static void native_load_branch(int key) {
+    const uint64_t masked = key & 15u, word = UINT64_C(0xfedcba9880000000) + key;
+    const uint64_t masked64 = (word << 8) & 0xff00u;
+    const uint32_t c = flags_of(SUB, 1, key, 8);
+    const uint64_t sum_arg = key < 8 ? (uint64_t)key : UINT64_MAX;
+    const uint32_t add = flags_of(ADD, 1, sum_arg, 1);
+    const uint64_t signed_arg = key < 8 ? (uint64_t)key : INT64_MAX;
+    const uint32_t overflow = flags_of(ADD, 1, signed_arg, 1);
+    for (int fail = 0; fail <= 1; ++fail) {
+        LOAD_BRANCH("ands w19, w19, #0xf", "eq", word, masked,
+                    masked ? 0 : 0x40000000u, !masked, fail);
+        LOAD_BRANCH("ands x19, x19, #0xff00", "cc", word << 8, masked64,
+                    masked64 ? 0 : 0x40000000u, 1, fail);
+        LOAD_BRANCH("cmp x19, #8", "hi", key, (uint64_t)key, c, key > 8, fail);
+        LOAD_BRANCH("adds x19, x19, #1", "hs", sum_arg, sum_arg + 1, add, key >= 8, fail);
+        LOAD_BRANCH("adds x19, x19, #1", "vs", signed_arg, signed_arg + 1, overflow, key >= 8, fail);
+    }
+}
+
 static void round_of_probes(void) {
     const uint64_t big = 0x8000000000000000ull, max = 0x7fffffffffffffffull;
     PROBE("cmp x19, x20", "", "ldr x10, [%[addr]]", SUB, 1, 0x1357, 0x2468, 0x1357);
@@ -209,12 +248,14 @@ int main(void) {
     illegal_successor();
     // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
     for (int i = 0; i < 3000 && !bad; ++i) { round_of_probes(); scan_fault(); }
+    for (int i = 0; i < 1600 && !bad; ++i) native_load_branch(i % 16);
     const uint64_t keys[] = {1, 7, 8, 4, 6};
     for (int i = 0; i < 1000 && !bad; ++i) header_fault(keys[i % 5]);
     // Exercise the separate tagged-address guard layout as well as plain
     // loads. Enabling TBI retires prior translations of these four loops.
     if (prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0L, 0L, 0L)) return 3;
     for (int i = 0; i < 100 && !bad; ++i) { scan_fault(); header_fault(keys[i % 5]); }
+    for (int i = 0; i < 32 && !bad; ++i) native_load_branch(i % 16);
     printf("jit_nzcv_fault: %d faults\n", (int)faults);
     if (bad) { printf("jit_nzcv_fault: %d FAIL\n", bad); return 1; }
     printf("jit_nzcv_fault: ALL PASS\n");

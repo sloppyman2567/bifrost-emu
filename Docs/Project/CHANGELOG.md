@@ -53,6 +53,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- FrostJIT can use one host AND for the result and flags, then retain the saved flags for the branch after
+  an eligible scalar load. [Two DEFLATE workloads](../archive/perf/deflate-branch-flags-2026-12-15.md)
+  used about 1–2% less CPU; a highly repetitive decode showed no clear change.
 - Widening absolute differences of unsigned low-half NEON bytes can stay in host registers.
   [Two Paeth-filtered PNG decodes](../archive/perf/png-unsigned-byte-widen-2026-12-15.md)
   used 2–3% less CPU; Sub and unfiltered controls showed no clear change.
