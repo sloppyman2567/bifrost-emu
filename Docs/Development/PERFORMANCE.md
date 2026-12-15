@@ -122,6 +122,14 @@ Each benchmark with the interpreter and with the JIT in rc.2, pinned to one core
 You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2 and PCLMULQDQ when the CPU
 has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](../Apps/doom3.md).
 
+## Melon Sandbox startup
+
+In [three matched launch pairs](../archive/perf/melon-startup-2026-12-14.md),
+the median first frame arrived in 16.75 s with an empty JIT disk cache and
+13.33 s with a populated one. A separate profile found zlib decompression
+was the busiest individual routine in the wait after the window opened.
+This measures first presentation, not menu readiness or gameplay stutter.
+
 ## Game-style kernels
 
 Nine kernels rebuilt from engine shapes (hash, a VM loop, an audio mixer, collision, particles, culling, animation blending,
