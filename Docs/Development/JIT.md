@@ -279,6 +279,9 @@ A W-form shift using BMI2 or a W-form NOT can supply its own zero extension when
 extension is the only reader. If a shift folds to a count of zero, an explicit 32-bit move
 still clears the upper half.
 Variable rotates, older hosts and `BIFROST_NO_BMI2_SHIFT=1` use CL for variable counts.
+Same-source `EXTR` with a nonzero immediate uses the existing rotate operation;
+distinct inputs still use shifts and OR, and a zero count reads the low input directly.
+W-form results still zero-extend. See `jit_bfext`.
 Immediate shifts keep allocated GPRs in place when saving flags because they don't need CL.
 A 64-bit left shift by 4–63 can also use SHLX to preserve live host flags when its input is a
 consumed temporary and a register is free for the count. Otherwise it keeps the immediate shift.

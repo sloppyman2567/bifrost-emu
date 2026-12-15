@@ -53,6 +53,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Immediate integer rotates now use the host rotate instead of two shifts and a merge.
+  [Compiled hash tests](../archive/perf/zstd-rotate-2026-12-15.md) took 14–25% less CPU time;
+  whole zstd runs changed by less than 1% in the paired medians.
 - The experimental disk cache skips saving flags that arithmetic overwrites before use.
   [CRC tests](../archive/JIT-history.md#skip-dead-flag-saves-in-recorded-arithmetic-2026-12-15)
   got smaller and faster; one fixed 9×9 matrix test slowed down about 1.5%.
