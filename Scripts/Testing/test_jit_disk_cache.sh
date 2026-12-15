@@ -14,7 +14,8 @@ emu=${BIFROST_EMU:-$repo/bifrost-emu}
 fixture="$repo/Tests/Unit/jit_dispatch_cache_growth.elf"
 if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
 relocated="$repo/Tests/Unit/jit_disk_cache_relocated.elf"
-for f in "$fixture" "$relocated"; do
+countdown="$repo/Tests/Unit/jit_countdown.elf"
+for f in "$fixture" "$relocated" "$countdown"; do
     if [[ ! -f "$f" ]]; then echo "Missing $(basename "$f"); build with make setup-tests" >&2; exit 1; fi
     if [[ "${f%.elf}.c" -nt "$f" ]]; then echo "Stale $(basename "$f"); rebuild with make setup-tests" >&2; exit 1; fi
 done
@@ -121,6 +122,14 @@ relocated_run() {  # relocated_run LOG ADDRESS [ENV...]: the code page mapped at
 relocated_run relocated_low 0x10000000 BIFROST_JIT_DISK_CACHE=verify
 relocated_run relocated_high 0x7000000000 BIFROST_JIT_DISK_CACHE=verify
 relocated_run relocated_reuse 0x7000000000 BIFROST_JIT_DISK_CACHE=1
+# The first fault sees incoming flags. Later trips see the preceding SUBS.
+for phase in record replay verify; do
+    mode=1
+    if [[ $phase == verify ]]; then mode=verify; fi
+    env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE_DIR="$work/countdown-cache" \
+        BIFROST_JIT_DISK_CACHE="$mode" timeout -s KILL 15 "$emu" --verbose "$countdown" fault \
+        > "$work/countdown-$phase.log" 2>&1
+done
 mkdir -m 0775 "$work/shared"
 env -u BIFROST_ROOT BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$work/shared" \
     timeout -s KILL 60 "$emu" --verbose "$fixture" > "$work/shared.log" 2>&1
@@ -181,6 +190,11 @@ assert low['recorded']>100 and high['verify_mismatches']==0 and high['hits']>100
 assert 'differs from a fresh compile' not in (work/'relocated_high.log').read_text()
 assert again['hits']>100 and again['misses']<=10,again
 print(f"code moved from 0x10000000 to 0x7000000000: {high['hits']} records equal to fresh compiles, {again['hits']} reused")
+first,second,proof=(stats('countdown-'+phase,'jit_countdown: fault frames PASS')
+                    for phase in ('record','replay','verify'))
+assert first['recorded']>0 and second['hits']>0 and proof['hits']>0,(first,second,proof)
+assert proof['typed_mismatches']==proof['verify_mismatches']==0,proof
+print('pinned countdown: both load sites, first and later signal frames correct')
 shared=(work/'shared.log').read_text()
 assert 'jit_dispatch_cache_growth: ALL PASS' in shared and 'disk cache: off' in shared,shared[-2000:]
 assert not list((work/'shared').rglob('*.bin')),'cache written to a group-writable directory'

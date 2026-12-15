@@ -80,7 +80,9 @@ checks those inputs from the setter through the last possible fault, including w
 The exit scan records only the prefix through that flag overwrite as a code dependency. A loop uses the same scan on its own words
 and needs only the verdict. A pinned single-thread countdown can move an independent `subs xN, xN, #1` to the final `b.ne`.
 The back edge uses host flags directly. A loop-header fault uses the incoming flags on the first trip and reconstructs the previous
-subtraction's flags on later trips. Exits still publish all four flags. Test: `jit_countdown`.
+subtraction's flags on later trips. Exits still publish all four flags. Recording and the shifted-address
+proof apply the same rule: the entry snapshot uses a frame slot, not a guest address. Tests:
+`jit_countdown` for both arithmetic paths and `test_jit_disk_cache.sh` for first and later load faults.
 
 A flags-only `cmn` with a foldable constant from 1 through `INT32_MAX` becomes an x86 compare
 against its negative. This gives branches and selects the inverted carry they expect. Zero uses

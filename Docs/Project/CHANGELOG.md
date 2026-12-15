@@ -47,6 +47,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- With the experimental disk cache on, some single-thread loops now branch directly on
+  their countdown instead of saving and rereading flags each pass. See the
+  [Android matrix results](../archive/JIT-history.md#reuse-the-pinned-countdown-in-disk-records-2026-12-15).
 - Adjacent independent full-width NEON multiplications can share one NaN check. The
   [compiled Android mixed workload](../archive/perf/fp-mixed-2026-12-14.md#share-a-nan-check-across-packed-products-2026-12-15)
   took 1.6% less time across 30 paired runs. The matrix controls showed no clear change.

@@ -2,6 +2,32 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Reuse the pinned countdown in disk records (2026-12-15)
+
+The experimental disk cache used to restore the per-trip NZCV store and zero-bit test in
+[the two Android matrix loops](#keep-single-thread-countdown-flags-out-of-memory-2026-12-14).
+Apply the same single-thread scheduling rule when recording and checking a shifted address.
+Each recorded loop keeps both load guards. The hot path loses four instructions per trip;
+the complete blocks grow by 91 bytes each, including entry and fault handling. No change
+to cache-off code generation, the record format or Carry thresholds.
+
+Ryzen 7 5800X3D, CPU 3, Android NDK r30 Clang 21 `-O3`, separate warm caches.
+Against 29ad1843, six counterbalanced CoreMark pairs at 220,000 iterations went from
+17,179 to 17,711 median iterations/s. Median paired gain: 2.25% (six wins, 0.85–3.74%).
+All five CRCs matched. Whole-process CPU time fell 1.53% in the median pair (four wins).
+
+On 0fcba53b, isolated `matrix_test` batches used the same seven- and ten-instruction
+inner loops as that binary. After 1,000 warmups, the 9×9, 16×16 and 32×32 batches
+(18,000, 5,000 and 600 calls) took 12.6%, 15.8% and 23.2% less thread CPU time
+by paired median. All 12 pairs per size improved; result hashes matched a native control.
+For short 9×9 processes (1,000 warmups and one more call), median process CPU time
+was 89.66 vs 89.65 ms on first record and 60.15 vs 59.83 ms on replay. No clear
+startup change. These measurements do not cover games.
+
+`jit_countdown fault` checks both loads on trips one through four, including the guest PC,
+fault address, registers and NZCV. The disk-cache suite exercises recording, reuse and
+comparison with fresh code. The separate moved-address test still passes.
+
 ## Keep guarded disk hits eligible for Carry (2026-12-15)
 
 A cached ARM64 block with two word loads, a compare and a forward branch had
