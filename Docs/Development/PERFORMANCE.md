@@ -27,7 +27,8 @@ runs changed by less than 1% in either direction. No game frame times were measu
 In [the December 14 comparison](../archive/perf/fresh-2026-12-14.md), FrostJIT led the three Linux JITs
 on both matrix sizes and the mixed integer and floating-point loop. On Android, Waydroid's
 ARM translator finished the 128×128 matrix batch in **157 ms** versus FrostJIT's **232 ms**.
-FrostJIT finished the mixed batch in **172 ms** versus Waydroid's **310 ms**.
+FrostJIT finished the mixed batch in **172 ms** versus Waydroid's **310 ms**. A newer build
+changed some of the Android results: see [the December 15 rerun](#android-binaries-on-bifrost-and-waydroid).
 
 The report includes native x86-64 controls, run ranges and CoreMark results. The older
 measurements below are separate sessions.
@@ -104,18 +105,26 @@ for where the results changed and where ARMeilleure led.
 
 ## Android binaries on Bifrost and Waydroid
 
-In [four interleaved rounds on December 14](../archive/perf/waydroid-2026-12-14.md), native x86-64
-Android CoreMark in Waydroid reached 32,925 iterations/s. FrostJIT reached **17,034 (51.74% of native)**
-and Waydroid's `libndk_translation` reached **18,540 (56.31%)**. Both translators ran the same
-dynamic ARM64 binary. The native build used the same source and compiler settings for x86-64.
+In [four interleaved rounds on December 15](../archive/perf/android-frostjit-waydroid-2026-12-15.md),
+native x86-64 Android CoreMark in Waydroid reached 33,701 iterations/s. FrostJIT reached
+**19,622 (58.2% of native)** and Waydroid's `libndk_translation` reached **19,015 (56.4%)**.
+FrostJIT was ahead in every round. Both translators ran the same dynamic ARM64 binary, and the native
+build used the same source and compiler settings for x86-64. The two translators use different
+loaders and Bionic libraries, so this doesn't isolate the JIT.
+
+The same run timed smaller loops. FrostJIT took 43 to 54% less time than libndk on the Doom loop, the
+4×4 tile and the mixed integer and floating-point loop. libndk was still faster on independent FP32
+fused multiply-adds (FrostJIT took 52% longer) and on 128×128 matrix products (37% longer).
+On independent NEON operations and 64×64 products FrostJIT took about 4% longer.
+
+On [December 14](../archive/perf/waydroid-2026-12-14.md), with an older build, FrostJIT reached
+17,034 (51.74% of native) against libndk's 18,540 (56.31%), and libndk was 1.74 times as fast on
+independent NEON operations.
 
 In a [separate December 15 comparison](../archive/perf/android-coremark-cache-2026-12-15.md),
 using a fresh offline native Bionic control each round, FrostJIT reached **19,031 iter/s** with the disk
 cache off, **13,799** while recording and **17,990** on replay. Replay was 5.21% slower than cache-off
 by paired median. This measures sustained CoreMark throughput, not launch time or game FPS.
-
-In separate Android tests, libndk was 1.74× as fast on independent NEON operations.
-FrostJIT was 1.80× as fast on the mixed integer and floating-point loop.
 
 ## Translating code
 

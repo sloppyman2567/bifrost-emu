@@ -49,6 +49,9 @@
   the first frame took about 17 seconds with an empty disk cache and 13 with a populated one.
   The cache has a cost too. In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">Android CoreMark</a>,
   replay ran about 5% slower than leaving it off.</p>
+  <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">December 15 comparison</a>,
+  FrostJIT scored about 3% above Waydroid's ARM translator on Android CoreMark. It was faster on three smaller loops,
+  and Waydroid was still well ahead on two floating-point ones. The two use different loaders, so this isn't a pure JIT comparison.</p>
   <p>For a matched <code>-O2</code> comparison, see the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#linux-coremark-at--o2-one-thread">Linux results</a>.
   In an earlier CoreMark comparison on $host ($measured), the development build ran
   <strong>$vs_qemu times</strong> as many iterations per second as QEMU's user-mode emulator, and <strong>$vs_native%</strong> of what

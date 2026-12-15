@@ -144,6 +144,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   now compare FrostJIT, Dynarmic, ARMeilleure and, on Android, Waydroid's libndk against native controls.
   The page separates compiler-generated workloads from hand-written diagnostics. A faster replay
   or compiler pass does not establish smoother gameplay.
+- In a [December 15 rerun](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid),
+  FrostJIT scored about 3% above Waydroid's libndk on Android CoreMark and took 43 to 54% less time on
+  three smaller loops. libndk was still faster on independent FP32 multiply-adds and 128×128 matrix products.
 
 #### Runtime, builds and tests
 
