@@ -31,25 +31,13 @@ int StdioNode::fstat(struct stat* st) {
     int r = ::fstat(fd_, st);
     return r < 0 ? -errno : 0;
 }
-// StdioNode::ioctl — same set as HostNode (terminal + FIONREAD).
-// Forward to the underlying host fd (0/1/2) via the shared helper.
-//
-// redirected to a file or pipe), TCGETS ioctl fails on the host,
-// causing glibc's isatty() to return 0. glibc then fully buffers
-// stdout, and on exit the buffer is lost (our exit_group doesn't
-// run fini_array/atexit handlers). By intercepting TCGETS and
-// returning a fake termios struct, we make glibc think stdout is a
-// TTY, so it line-buffers (flushes on every \n). This makes printf
-// output appear immediately without needing exit() to flush.
-//
-// Set BIFROST_NO_FAKE_TTY=1 to disable this (e.g., for testing
-// fully-buffered behavior).
+// Preserve line buffering for redirected stdout/stderr unless explicitly disabled.
+// Never synthesize a terminal for stdin: filters such as zstd refuse console input.
+// Real input terminals use the shared ioctl path, including TCGETS2.
 int StdioNode::ioctl(uint32_t request, uint64_t argp, Memory& mem) {
-    // Check if this is a TCGETS request and the host fd is not a TTY.
-    // If so, return a fake termios struct so isatty() returns 1.
     static const bool fake_tty = (getenv("BIFROST_NO_FAKE_TTY") == nullptr);
     const bool termios2 = request == ioctl_num::REQ_TCGETS2;
-    if (fake_tty && (request == ioctl_num::REQ_TCGETS || termios2)) {
+    if (fd_ != STDIN_FILENO && fake_tty && (request == ioctl_num::REQ_TCGETS || termios2)) {
         // First try the real ioctl. If it succeeds, the host fd IS a
         // TTY — return the real termios.
         KernelTermios t{};

@@ -137,6 +137,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Runtime, builds and tests
 
+- Programs such as `zstd` can now read piped or file-redirected standard input without mistaking it
+  for a terminal. Real terminals and the existing stdout and stderr buffering behavior are unchanged.
 - Play Games sign-in no longer pauses the game to open a screen that Asgard will deny. If the app’s Google account
   access is off, the Play Games sign-in screen returns a cancellation without opening.
 - The built-in Linux dynamic linker is deprecated. Use `--guest-ld` to run the program with its own linker.

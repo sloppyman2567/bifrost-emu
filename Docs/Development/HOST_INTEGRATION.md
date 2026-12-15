@@ -87,7 +87,7 @@ The user-facing switches are listed above and in [Build, configure and contribut
 | `BIFROST_TRAP_CORRUPT` | Raise a host SIGTRAP at the first corrupt Vulkan command-buffer handle (an odd, byte-shifted value), with the guest pc and lr still in place. |
 | `BIFROST_ANDROID_TIMEOUT_SECS=N` | End an Android app's process after N seconds (tests). |
 | `BIFROST_GUEST_ENV='A=1;B=2'` | Extra environment variables for the guest, split on `;`. |
-| `BIFROST_NO_FAKE_TTY` | Do not answer `TCGETS` as a terminal when the host descriptor is not one (by default `isatty()` returns true for guest stdio). |
+| `BIFROST_NO_FAKE_TTY` | Disable synthetic `TCGETS` and `TCGETS2` replies on redirected stdout and stderr. These replies preserve line buffering by default. Inherited stdin always reports its actual terminal status. |
 
 ### Tracing and watches
 
