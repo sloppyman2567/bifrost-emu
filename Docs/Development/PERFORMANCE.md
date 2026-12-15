@@ -89,6 +89,11 @@ Android CoreMark in Waydroid reached 32,925 iterations/s. FrostJIT reached **17,
 and Waydroid's `libndk_translation` reached **18,540 (56.31%)**. Both translators ran the same
 dynamic ARM64 binary. The native build used the same source and compiler settings for x86-64.
 
+In a [separate December 15 comparison](../archive/perf/android-coremark-cache-2026-12-15.md),
+using a fresh offline native Bionic control each round, FrostJIT reached **19,031 iter/s** with the disk
+cache off, **13,799** while recording and **17,990** on replay. Replay was 5.21% slower than cache-off
+by paired median. This measures sustained CoreMark throughput, not launch time or game FPS.
+
 In separate Android tests, libndk was 1.74× as fast on independent NEON operations.
 FrostJIT was 1.80× as fast on the mixed integer and floating-point loop.
 
