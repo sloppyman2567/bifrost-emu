@@ -52,6 +52,16 @@ int main(void) {
                 : "=&r"(count), "=&r"(taken) : "r"(a), "r"(b), "r"(c), "r"(d) : "cc");
             CHECK(count == (a == b), "cinc from first cmp", a, b);
             CHECK(taken == (c != d ? 2 : 1), "branch from second cmp", c, d);
+            // 5. Pure arithmetic can clobber host flags before another guest setter, not before a reader.
+            uint64_t chosen, mixed, observed;
+            __asm__ volatile("tst %3, #1\n csel %0, %3, %4, eq\n eor %1, %0, %4, lsr #3\n cmp %1, %5\n mrs %2, nzcv"
+                : "=&r"(chosen), "=&r"(mixed), "=&r"(state) : "r"(a), "r"(b), "r"(c) : "cc");
+            uint64_t pick = (a & 1) ? b : a;
+            CHECK(chosen == pick && mixed == (pick ^ (b >> 3)), "select and mix", a, b);
+            CHECK((state & 0xf0000000) == nzcv_sub(mixed, c), "cmp after mix", c, d);
+            __asm__ volatile("cmp %2, %3\n eor %0, %2, %3, lsr #3\n cset %1, lo\n tst %0, %3"
+                : "=&r"(mixed), "=&r"(observed) : "r"(a), "r"(b) : "cc");
+            CHECK(observed == (a < b), "carry survives mix before reader", a, b);
         }
     printf("jit_flags_overwrite: %s\n", fails ? "FAILED" : "ALL PASS");
     return fails != 0;

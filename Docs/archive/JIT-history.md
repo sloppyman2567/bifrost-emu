@@ -2,6 +2,28 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Skip dead flag saves in recorded arithmetic (2026-12-15)
+
+Use the existing dead-NZCV scan when recording and checking a shifted block, but stop at
+any memory access. In the [Android r30](perf/android-coremark-cache-2026-12-15.md)
+`crcu16` body, `TST; CSEL` often leads through only shifts and XORs to another `TST`.
+The three records together need 5 flag packs instead of 16, 1,227 bytes instead of
+1,370. No change to the uncached path, fault recipes, limits or record format.
+
+Ryzen 7 5800X3D, CPU 3, Clang 21 `-O3`, separate populated caches against `a8a059f1`.
+A 3.5-million-call loop around the same compiled `crcu32` used 3.89% less thread CPU
+(8/8 pairs). A second build varying code placement with 16 different C preambles
+kept the gain (median 3.39%, both run orders per preamble). Calling the unmodified
+`core_bench_state` 50,000 times used 2.63% and 5.19% less CPU on 32- and 128-byte
+inputs (12/12 each), but was flat at 666 bytes. All digests matched the native control.
+
+The fixed 9×9 matrix caller slowed 1.51% (18/24 slower on repeat); 32×32 improved
+3.54%. Both inner loops were unchanged apart from relocated addresses. Across
+16 preambles both differences fell within 0.1% by median. The fixed regression
+still matters. Whole 220k Android CoreMark was inconclusive (+0.57% paired,
+4/6 faster). In 32 additional diagnostic pairs, first-record compile time was
+45.97 vs 45.99 ms and replay 9.65 vs 9.50 ms. No general speedup claimed.
+
 ## Reuse the pinned countdown in disk records (2026-12-15)
 
 The experimental disk cache used to restore the per-trip NZCV store and zero-bit test in

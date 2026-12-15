@@ -53,6 +53,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- The experimental disk cache skips saving flags that arithmetic overwrites before use.
+  [CRC tests](../archive/JIT-history.md#skip-dead-flag-saves-in-recorded-arithmetic-2026-12-15)
+  got smaller and faster; one fixed 9×9 matrix test slowed down about 1.5%.
 - With the experimental disk cache on, some single-thread loops now branch directly on
   their countdown instead of saving and rereading flags each pass. See the
   [Android matrix results](../archive/JIT-history.md#reuse-the-pinned-countdown-in-disk-records-2026-12-15).

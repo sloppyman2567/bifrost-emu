@@ -117,7 +117,7 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
 }
 
 bool FrostJIT::nzcv_flags_dead_ahead() {
-    if (!nzcv_scan_ok_ || !cur_insts_ || !defer_guards_ || recording_ || record_oracle_ || nzcv_lazy_.active) return false;
+    if (!nzcv_scan_ok_ || !cur_insts_ || !defer_guards_ || nzcv_lazy_.active) return false;
     const std::vector<IRInst>& insts = *cur_insts_;
     const size_t at = cur_op_index_;
     NzcvRecompute r;
@@ -134,6 +134,9 @@ bool FrostJIT::nzcv_flags_dead_ahead() {
         }
         if (!nzcv_lazy_safe_op(x)) return false;
         if (x.op == IROp::LOAD_MEM || x.op == IROp::STORE_MEM) {
+            // A cached block may omit a dead pack between pure operations.
+            // Keep all memory guards and their shifted proof on the eager path.
+            if (recording_ || record_oracle_) return false;
             // Check through the first fault site: an op that clobbers host flags
             // can also overwrite a setter input before the access.
             if (!tried) { tried = true; have = nzcv_recipe(insts, i, r); }

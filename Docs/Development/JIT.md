@@ -511,6 +511,10 @@ Blocks with mid-block exits aren't saved. Recording costs extra time on the firs
 checks the guest instructions and dependencies before installing the translation. The cache is private to your user: a CRC32C
 detects damaged records, not malicious changes. Older formats are ignored.
 
+Recording and the shifted check use the same within-block flag liveness scan.
+This scan skips a save only if a full NZCV setter comes before any reader,
+memory access or exit. Neither path uses fault-time flag recomputation.
+
 After consecutive requests for adjacent records, the reader fetches up to 8 KiB at a time into a thread-local buffer.
 It still validates each hit separately. A merge keeps records of the same age in input order and sorts the lookup index by key.
 
