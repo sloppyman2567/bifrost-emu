@@ -351,7 +351,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // ── Fast path: direct window ──
             emit_add_reg(RAX, WIN_REG);  // RAX = window_base + addr
             // Load operand → RCX. For CAS, src2 = desired (rt). For others,
-            // src2 = operand (rs). CAS loads expected from cpu.regs[imm].
+            // src2 = operand (rs). CAS also reads the current mapping of Rs.
             load_vreg_to_reg(RCX, inst.src2);  // RCX = desired (CAS) or operand
             // Helper: emit REX + opcode + modrm for a lock instruction.
             // reg = the register operand, base = RAX (host address).
@@ -371,9 +371,12 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 // CAS: lock cmpxchg [R9], RCX
                 // x86 cmpxchg: if RAX == [mem], [mem]=RCX; else RAX = old.
                 // ARM CAS: old=[Xn]; if old==Ws, [Xn]=Wt; Ws=old.
-                // Map: RAX=Ws(expected from cpu.regs[imm]), [mem]=Wt(RCX=desired).
+                // Map: RAX=Ws(expected from the current guest mapping), [mem]=Wt(RCX=desired).
                 emit_mov_reg(R9, RAX);              // R9 = host addr
-                emit_load_arm(RAX, static_cast<int>(ap.reg_idx));  // RAX = expected
+                // A self-loop may have rewritten Rs in a pin without updating cpu.regs.
+                // In this operand position register 31 is XZR, not SP.
+                if (ap.reg_idx == 31) emit_mov_imm32(RAX, 0);
+                else load_vreg_to_reg(RAX, ap.reg_idx);
                 // lock cmpxchg [R9], RCX
                 register_memory_fault_site();
                 emit_byte(0xF0);                    // LOCK

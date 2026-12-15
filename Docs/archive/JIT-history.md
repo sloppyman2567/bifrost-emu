@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Read the current expected value for CAS (2026-12-14)
+
+On 3f48e0fe, a retry loop copied the value it loaded into X1, then ran
+`CASAL X1,X4,[X5]`. The copy updated R12, but the emitter loaded the expected
+value from the stale X1 slot in memory. The host comparison failed and returned
+the old value. The guest compared that result with its original load, saw a
+match and left the loop without incrementing the counter.
+
+The reduced case in `test_lse_inline` starts X1 at 5 and memory at 41. Before
+the fix the old value was 41 and memory stayed at 41. Reading the current
+mapping instead gave 41 and 42, matching QEMU. A separate `CAS XZR` check
+compares against zero rather than SP. Both checks failed on the original
+build and passed with the fix.
+
+In `test_atomic_stress` built with AArch64 GCC `-O2 -march=armv8.1-a+lse`,
+eight threads each incremented a shared counter 3,000 times. One original
+run ended at 10,579. Disabling either self-loops or in-place pin writes
+restored the expected count. The fixed build reached 24,000 in all four
+runs with both optimizations on.
+
 ## Broadcast cached NEON lanes directly (2026-12-14)
 
 In the compiled Android mixed loop at 0x86c, `dup v23.4s, v18.s[0]` went from

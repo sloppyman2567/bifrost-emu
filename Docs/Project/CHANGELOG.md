@@ -47,6 +47,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Fixed two cases where an atomic compare-and-swap could skip a valid update: a retry loop
+  had a newer expected value in a register, or the instruction compared against zero using XZR.
 - Cold translation skips register scans for newly allocated registers, passes with no candidates, and
   vector planning in integer-only blocks. It also does less register-lifetime and scratch-stack bookkeeping.
   Frame and cache planning are separate from machine-code emission.

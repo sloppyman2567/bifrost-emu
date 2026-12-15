@@ -276,10 +276,8 @@ static bool fold_unop(IROp op, uint64_t a, uint64_t width, uint64_t& out) {
 void optimize_ir(IRBlock& block) {
     if (block.insts.empty()) return;
     // Blocks with an ATOMIC (LSE) op skip the arm_reg_cache load-forwarding
-    // (FWD) for the ENTIRE block: CAS reads its expected value from
-    // cpu.regs[imm] directly (bypassing vregs) and writes the old value
-    // there, and the op writes memory, so the FWD optimizer cannot model
-    // it. FWD is a ~5.6% speedup on compute loops; atomics are rare there.
+    // (FWD) for the ENTIRE block: CAS has an implicit input Rs in imm,
+    // not a regular IR source. Keep its architectural value current. FWD is a ~5.6% speedup on compute loops; atomics are rare there.
     // LDXR/STXR/STLR_FAST take and return vregs, and SIMD_NATIVE_STRUCT /
     // SIMD_NATIVE_EXTRA / CALL_INTERP / SVC are barriers inside the pass
     // (they clear the caches and the pending dead stores), so those blocks
@@ -328,8 +326,8 @@ void optimize_ir(IRBlock& block) {
     // the same R (no intervening LOAD_REG of R, CALL_INTERP/SVC, ATOMIC,
     // or LL/SC op), the first is dead. NOP it out.
     //
-    // ATOMIC reads cpu.regs[imm] directly (e.g., CAS reads expected from
-    // Ws=imm), so a preceding STORE_REG to that ARM reg must be preserved.
+    // CAS reads expected from Rs=imm, so a preceding STORE_REG to
+    // that ARM register must be preserved.
     // LL/SC ops (LDXR_FAST/STXR_FAST/STLR_FAST) read/write ARM regs and
     // memory — clear all pending store info to be safe.
     //
@@ -566,9 +564,8 @@ void optimize_ir(IRBlock& block) {
             case IROp::ATOMIC:
                 // Side-effecting (writes memory) — skip constant folding
                 // even if dest is unused.
-                // side effects (reads cpu.regs[imm] directly, writes old
-                // value to an ARM reg via subsequent STORE_REG, and does
-                // a memory RMW). Clear the entire arm_reg_cache to be
+                // CAS reads an implicit Rs, and the old value reaches the
+                // guest register via STORE_REG. Clear the entire arm_reg_cache to be
                 // safe — ATOMICs are rare enough (not in tight compute
                 // loops) that this doesn't hurt performance. Without this,
                 // the FWD cache can forward stale values for ARM regs that

@@ -83,6 +83,35 @@ static void* lock_worker(void* arg) {
 int main(void) {
     int failures = 0;
 
+    // A retry loop writes Rs in a pin; the CPU slot still has the earlier 5.
+    // Using the stale expected value would skip the store but report 41 as
+    // the old value, fooling the following comparison into accepting it.
+    {
+        uint64_t val = 41, old;
+        __asm__ volatile(
+            "mov x1, #5\n"
+            "b 1f\n"
+            "1: ldr x0, [%1]\n"
+            "add x4, x0, #1\n"
+            "mov x1, x0\n"
+            "casal x1, x4, [%1]\n"
+            "cmp x1, x0\n"
+            "b.ne 1b\n"
+            "mov %0, x1"
+            : "=&r"(old) : "r"(&val) : "x0", "x1", "x4", "cc", "memory");
+        if (old != 41 || val != 42) {
+            printf("CASAL retry: old=%llu val=%llu FAIL\n",
+                   (unsigned long long)old, (unsigned long long)val);
+            failures++;
+        }
+        val = 0;
+        __asm__ volatile("cas xzr, %1, [%0]" : : "r"(&val), "r"(old) : "memory");
+        if (val != 41) {
+            printf("CAS XZR: val=%llu FAIL\n", (unsigned long long)val);
+            failures++;
+        }
+    }
+
     {
         pthread_t t[LOCK_THREADS];
         for (int i = 0; i < LOCK_THREADS; i++) pthread_create(&t[i], NULL, lock_worker, NULL);
