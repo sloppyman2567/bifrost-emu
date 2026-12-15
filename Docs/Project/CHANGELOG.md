@@ -64,6 +64,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - Mixed scalar and vector arithmetic can now write a scalar FP32 result and clear the upper lanes in one instruction.
   Together, these changes cut the compiled Android mixed benchmark from 165.13 to 146.71 ms in 16 matched
   pairs. This is a benchmark result, not a measured improvement in game frame times.
+- Cached NEON byte and halfword unzip uses fewer host instructions without building shuffle masks.
 - Vector exits avoid duplicate writes. Adjacent fused multiply-adds can share NaN checks, including
   independent indexed pairs and eligible Carry blocks. Some FP32 countdown loops can skip register
   copies and repeated checks after a guarded first trip. Cases that fail the guard still use the checked path.

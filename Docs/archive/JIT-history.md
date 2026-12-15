@@ -2,6 +2,28 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Use shifts and packs for cached NEON unzip (2026-12-14)
+
+Cached `UZP1`/`UZP2` on full-width byte or halfword vectors sign-extends the selected
+halves and packs them in source order. The selected values already fit the destination
+lanes, so the pack cannot saturate. The two sources are read before the destination is
+written, including when they alias. This replaces mask building and shuffles with five
+XMM instructions for `UZP1` or three for `UZP2`, down from eleven. Narrow and uncached
+forms are unchanged. The separate table-lookup candidate is not in this change.
+
+On Ryzen 7 5800X3D, CPU 3, sixteen counterbalanced pairs against 81797813 measured
+guest thread CPU time on plain C fade, quantization and alpha compositing kernels.
+The median paired reductions were 34.54%, 46.43% and 22.67% for GCC 16.2, and
+36.92%, 52.18% and 10.83% for Clang 23.1.5, both at `-O3`. The unchanged
+table-lookup control was effectively flat. One Clang intrinsic loop uses `ADDP`
+after the unzip where GCC uses `ADD`; the former took 0.51–2.08% longer across
+four loop placements. These are cache-resident kernels, not game frame times.
+
+The checkout binary matched the benchmarked trial byte for byte. The unzip
+alias and QC regression matched QEMU with default, immediate Carry, Carry-off
+and vector-cache-off settings. Eight focused checks, 119 differential fixtures
+and 19 threaded oracle runs passed.
+
 ## Keep single-thread countdown flags out of memory (2026-12-14)
 
 Android NDK r30 CoreMark's two hot integer matrix loops (`0x2eb4`, `0x2f7c`) saved NZCV after

@@ -377,6 +377,8 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   lane and clear the other three. Both inputs are the scratch register, so the old destination cannot stall the write.
   Scalar-only blocks keep `xorps; movss`. `jit_fp_ldst_cache` checks the upper lanes and signed zero.
 - Vector shifts by a constant work on the whole register with 128-bit instructions.
+- Cached 128-bit byte and halfword `UZP1`/`UZP2` use shifts and a pack instead of building shuffle masks. The selected lanes
+  already fit in the packed width, so none saturate. Narrow and uncached forms keep their old paths.
 - With cached registers, `EXT`, the bit selects (`BSL`, `BIT`, `BIF`), widening shifts, widening add, subtract and multiply, and 16-
   and 32-bit `MLA`, `MLS` and `MUL` work straight on them with three-operand AVX instructions.
 - `LD1` to `LD4` and `ST1` to `ST4` are native, the single-lane forms included, and so is `LD1R`. If one faults, no register has changed.

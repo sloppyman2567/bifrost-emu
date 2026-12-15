@@ -54,10 +54,9 @@ static void build_permute_masks(uint8_t opc6, int esize, bool q,
     }
 }
 // A ZIP/UZP/TRN between pinned XMMs (vector cache). A form whose result is one
-// x86 unpack or shufps gets that; UZP/TRN of bytes and halfwords take pshufb
-// with the memory path's masks, built in XMM1/XMM2 through RAX (XMM0-2 are the
-// cache's scratch). xd may be xa or xb: each instruction reads its sources
-// before it writes, and the two-step TRN goes through XMM0.
+// x86 unpack or shufps gets that. Full-width byte/halfword UZP uses shifts
+// and a pack. Other byte/halfword permutations use pshufb masks built in
+// XMM1/XMM2 through RAX. XMM0-2 are scratch, so xd may alias either input.
 void FrostJIT::emit_permute_cached(uint8_t opc6, int esize, bool q, int xd, int xa, int xb,
                                    const uint8_t maskA[16], const uint8_t maskB[16]) {
     const bool part = opc6 == 0x16 || opc6 == 0x1A || opc6 == 0x1E;  // the *2 forms
@@ -98,7 +97,25 @@ void FrostJIT::emit_permute_cached(uint8_t opc6, int esize, bool q, int xd, int 
         }
         return;
     }
-    // UZP/TRN of bytes and halfwords. Bytes past a 64-bit result are 0x80 in both masks, so they come out zero.
+    if (uzp && q && (esize == 1 || esize == 2)) {
+        // Sign-extend the selected field within each word/dword, then concatenate.
+        // Every lane is already representable, so the signed pack never saturates.
+        auto isolate = [&](int dst, int src) {
+            const uint8_t shift = esize == 1 ? 0x71 : 0x72;
+            if (!part) {
+                emit_vex3(1, false, dst, 1, 6, src, true, shift); // vpsllw/d
+                emit_byte(8 * esize);
+                src = dst;
+            }
+            emit_vex3(1, false, dst, 1, 4, src, true, shift);     // vpsraw/d
+            emit_byte(8 * esize);
+        };
+        isolate(0, xa);
+        isolate(1, xb);
+        emit_vex3(1, false, 0, 1, xd, 1, true, esize == 1 ? 0x63 : 0x6B); // vpacksswb/dw
+        return;
+    }
+    // Remaining byte or halfword permutations. Bytes past a 64-bit result are 0x80 in both masks, so they come out zero.
     flush_invalidate_host_regs(1u << RAX);
     auto mask_into = [&](int xmm, const uint8_t m[16]) {
         uint64_t lo, hi;
@@ -636,7 +653,7 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
         // (0x06 UZP1, 0x0A TRN1, 0x0E ZIP1, 0x16 UZP2, 0x1A TRN2, 0x1E
         // ZIP2). A cached op (vec_inst_operands): with the vector cache on
         // it works between the pinned XMMs (unpack/shufps forms, else
-        // pshufb with masks built in XMM1/XMM2). Without it, the memory
+        // a shift and pack or pshufb masks in XMM1/XMM2). Without it, the memory
         // path reads cpu.v_lo/v_hi, so all XMM regs are free scratch;
         // it needs SSSE3 (pshufb): the two 16-byte control masks select
         // bytes from each source (0x80 elsewhere -> 0) and the masked
