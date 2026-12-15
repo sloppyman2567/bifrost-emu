@@ -408,6 +408,13 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         case NativeSimdKind::Dup: {
             const unsigned imm5 = (w >> 16) & 31, shift = __builtin_ctz(imm5);
             const unsigned lane = imm5 >> (shift + 1);
+            if (held && (shift == 2 || shift == 3)) {
+                // VPSHUFD reads the whole source before replacing Vd,
+                // including aliases. Repeat one dword or one dword pair.
+                vex(1, 0x70, xd, 0, xn);
+                emit_byte(shift == 3 ? (lane ? 0xEE : 0x44) : static_cast<uint8_t>(lane * 0x55));
+                return held_result(q);
+            }
             load_vec(0, rn);
             if (shift == 3) {
                 sse2_op(0x70, 0, 0); emit_byte(lane ? 0xEE : 0x44);      // pshufd: qword

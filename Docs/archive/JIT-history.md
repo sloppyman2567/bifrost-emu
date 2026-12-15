@@ -2,6 +2,24 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Broadcast cached NEON lanes directly (2026-12-14)
+
+In the compiled Android mixed loop at 0x86c, `dup v23.4s, v18.s[0]` went from
+`movdqa xmm0,xmm6; pshufd xmm0,xmm0,0; movdqa xmm12,xmm0` (14 bytes) to
+`vpshufd xmm12,xmm6,0` (6 bytes). The shuffle reads the source before writing the
+destination. The two-lane 32-bit form still clears the upper half, and byte, halfword
+and uncached forms are unchanged.
+
+Against 0b151b1b on Ryzen 7 5800X3D, CPU 3, disk cache off, the median paired change
+in guest thread CPU time was −0.54% (11 of 16 faster). Across four separate counter
+runs per build, median retired host instructions fell 0.89% and cycles fell 0.14% for
+the whole process. This is a code-size reduction, not a demonstrated speedup.
+
+The checkout build matched the timed binary byte for byte. All four mixed seeds matched
+QEMU outside the timestamps. The generated native SIMD and alias tests and a separate
+check of every affected lane with equal and distinct registers matched QEMU, including
+with the vector cache disabled.
+
 ## Fold positive CMN constants into a compare (2026-12-14)
 
 When only the flags of `ADDS` survive, `cmp x,-k` gives the same N, Z and V as adding k and
