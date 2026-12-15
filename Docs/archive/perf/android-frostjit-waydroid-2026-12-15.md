@@ -67,9 +67,7 @@ references byte for byte, as on December 14.
 
 ## FrostJIT since December 14
 
-FrostJIT medians against the December 14 table, same loops. Waydroid's medians
-moved by less than 4% on every loop except the independent FP32 one (114.7 ms
-now, 128.7 ms then).
+FrostJIT medians against the December 14 table, same loops, in milliseconds per batch.
 
 | Work per iteration or batch | December 14 | Now | Change |
 |---|---:|---:|---:|

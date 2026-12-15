@@ -112,10 +112,18 @@ FrostJIT was ahead in every round. Both translators ran the same dynamic ARM64 b
 build used the same source and compiler settings for x86-64. The two translators use different
 loaders and Bionic libraries, so this doesn't isolate the JIT.
 
-The same run timed smaller loops. FrostJIT took 43 to 54% less time than libndk on the Doom loop, the
-4×4 tile and the mixed integer and floating-point loop. libndk was still faster on independent FP32
-fused multiply-adds (FrostJIT took 52% longer) and on 128×128 matrix products (37% longer).
-On independent NEON operations and 64×64 products FrostJIT took about 4% longer.
+The same run timed smaller loops, in median milliseconds per batch (lower is better):
+
+| Work per iteration or batch | FrostJIT | libndk | FrostJIT time vs libndk |
+|---|---:|---:|---:|
+| Four dependent FP64 fused multiply-adds | 429.6 | 431.8 | −0.5% |
+| Eight independent FP32 fused multiply-adds | 174.2 | 114.7 | +52.0% |
+| Eight independent four-lane FP32 NEON FMLAs | 65.1 | 62.9 | +3.5% |
+| Doom loop: indexed vector multiply and negate twice | 132.1 | 267.8 | −50.7% |
+| 4×4 FP32 tile: 16 indexed vector FMAs | 266.3 | 470.2 | −43.4% |
+| 4,096 complete 64×64 FP32 products | 239.4 | 231.1 | +3.6% |
+| 512 complete 128×128 FP32 products | 219.8 | 160.5 | +36.9% |
+| Mixed C: hash, memory, scalar FP and NEON | 144.3 | 313.5 | −54.0% |
 
 On [December 14](../archive/perf/waydroid-2026-12-14.md), with an older build, FrostJIT reached
 17,034 (51.74% of native) against libndk's 18,540 (56.31%), and libndk was 1.74 times as fast on
