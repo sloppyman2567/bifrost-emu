@@ -1188,6 +1188,88 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // Record the block body start offset (after prologue). Used for
     // self-loop chaining: the selfloop slot is patched to jmp here.
     block_body_start_off_ = code_buf_used_;
+    // Borrow a pinned, unchanged tagged guest base across a Q load / FP /
+    // Q store. Keep both normalization operations and both memory guards;
+    // only avoid copying the same base into a scratch vreg that can spill.
+    if (loop_block && keep_store_dest_ && data_tbi() && !mt_active() &&
+        !rp_entry_ && !rp_mirrors_ && !recording_ && !record_oracle_ &&
+        !dbg().jit_verify && !dbg().jit_slow_stores && !has_brcond_skip &&
+        inlined_ranges_.empty() && carry_exits_.empty()) {
+        auto& ops = ir_block.insts;
+        for (size_t i = 0; i + 2 < ops.size(); ++i) {
+            auto& seed = ops[i];
+            auto& load = ops[i + 1];
+            const uint16_t addr = seed.dest, arch = seed.src1;
+            if (seed.op != IROp::LOAD_REG || seed.is_fp_load() || addr <= 32 ||
+                arch >= 31 || arch_pin_[arch] < 0 || load.op != IROp::SIMD_LD16 ||
+                load.src1 != addr || load.arm_pc != seed.arm_pc ||
+                load.ld16_params().count > 1 || load.ld16_params().offset) continue;
+
+            bool has_fp = false;
+            size_t j = i + 2;
+            const auto in_between = [&](const IRInst& op) {
+                // These ops cannot update the base or enter the interval from
+                // elsewhere. FP's semantic fallback keeps the guest pin layout.
+                switch (op.op) {
+                    case IROp::NOP:
+                        return true;
+                    case IROp::IMM: case IROp::ADD: case IROp::SUB:
+                        return op.dest > 32;
+                    case IROp::SUBS: case IROp::ADDS:
+                        // Here zero is the discarded compare result, not a
+                        // plain arithmetic write to architectural x0.
+                        return op.dest == 0 || op.dest > 32;
+                    case IROp::LOAD_REG:
+                        return !op.is_fp_load() && op.dest > 32;
+                    case IROp::STORE_REG:
+                        return !op.is_fp_store() && op.dest != arch;
+                    case IROp::SIMD_LOGICAL:
+                        return true;
+                    case IROp::SIMD_FP_ARITH: case IROp::SIMD_FP_FMA:
+                        has_fp = true;
+                        return true;
+                    default:
+                        return false;
+                }
+            };
+            // Bound compile work; beyond this short window leave the original
+            // vreg and its allocator decisions alone.
+            while (j < ops.size() && j - i <= 16 && in_between(ops[j])) ++j;
+            if (!has_fp || j >= ops.size() || j - i > 16) continue;
+            auto& store = ops[j];
+            if (store.op != IROp::SIMD_ST16 || store.src1 != addr ||
+                store.st16_params().count > 1 || store.st16_params().offset) continue;
+
+            // Clang can emit this same store with or without a writeback.
+            size_t update = SIZE_MAX;
+            if (j + 3 < ops.size()) {
+                const auto& step = ops[j + 1];
+                const auto& add = ops[j + 2];
+                const auto& write = ops[j + 3];
+                if (step.op == IROp::IMM && step.imm_value() == 16 &&
+                    add.op == IROp::ADD && add.src1 == addr && add.src2 == step.dest &&
+                    write.op == IROp::STORE_REG && !write.is_fp_store() &&
+                    write.dest == arch && write.src1 == add.dest &&
+                    step.arm_pc == store.arm_pc && add.arm_pc == store.arm_pc &&
+                    write.arm_pc == store.arm_pc)
+                    update = j + 2;
+            }
+
+            // Track actual scratch operands (including nonstandard operand
+            // fields), not just src1/src2, before liveness is built.
+            bool only_known_readers = true;
+            visit_scratch_reads(ops, [&](uint16_t v, size_t k) {
+                if (v == addr && k != i + 1 && k != j && k != update)
+                    only_known_readers = false;
+            });
+            for (size_t k = 0; k < ops.size(); ++k)
+                if (k != i && ops[k].dest == addr) only_known_readers = false;
+            if (!only_known_readers) continue;
+            load.src1 = store.src1 = arch;
+            if (update != SIZE_MAX) ops[update].src1 = arch;
+            seed = IRInst::make(IROp::NOP, 0, 0, 0, 0, seed.arm_pc);
+        }
+    }
     // ── Compute liveness: for each vreg, find the last op that uses it ──
     // This lets us free host regs of dead vregs immediately after their
     // last use, instead of keeping them cached until eviction. Without

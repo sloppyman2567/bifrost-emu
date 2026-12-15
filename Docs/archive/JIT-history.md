@@ -2,6 +2,28 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Reuse a pinned address across tagged NEON memory operations (2026-12-15)
+
+Some single-threaded self-loops load and store a Q register at the same guest
+base, with FP work in between. Reusing a live, unchanged base avoids spilling
+the temporary. Both memory instructions still normalize and check the address
+and retain their original fault sites and recovery.
+
+On a Ryzen 7 5800X3D (CPU 3, performance governor), a compiled Android
+add/FMA kernel used 8.60% less thread CPU by paired median in 16 runs, winning
+14 pairs. Its add and FMA bodies each lost three executed host instructions
+and 13 bytes. A separately compiled affine workload did not improve clearly
+(1.93% less CPU, 9/16 wins); the out-of-place control was effectively flat.
+These are kernel timings, not a game or application speedup. Outputs matched
+QEMU and, for finite cases, native XMM-only references.
+
+The focused independent check matched 450 ordinary executions against QEMU.
+The final predicate kept all measured hot bytes identical and passed
+116 differential fixtures, 15 threaded checks and one active-optimization
+check. The selected regression run excluded seven explicit fault or
+invalid-access fixtures; the independent review checked emitted recovery
+paths, not runtime faults. Original memory guards were unchanged.
+
 ## Fold single-use immediate TST masks (2026-12-15)
 
 A materialized mask used only by TST can become the host instruction's

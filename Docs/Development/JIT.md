@@ -173,6 +173,8 @@ A Linux program skips the check altogether until it turns tagged addresses on or
 
 When an access needs neither a check nor tag removal, the scalar and single-Q emitters put the constant offset directly in the x86 memory operand. The fault site still points at the load or store. A checked access forms the full address first, as does a tagged access before it clears the top byte. A scalar store or a load into a pin or XMM only reserves a page-check register when it can reach the page checks.
 
+In an eligible single-threaded tagged NEON self-loop, a Q load and Q store can borrow the same unchanged guest base from its existing host register. The compiler checks all uses of the address temporary and keeps the original code when it cannot prove the base stays live and unchanged. This avoids copying or spilling the raw address through FP work. Both accesses still normalize the address, perform their own checks and keep separate fault sites.
+
 ### Registered native memory faults
 
 The signal handler accepts a fault only from a known instruction, inside a `FaultScope` and with the right memory base. A SIGSEGV at such a site is taken at any address, since an unchecked access can fault outside guest memory; a SIGBUS must still name an address in the window. It then jumps to that instruction's recovery code, which puts the guest state back and runs the instruction in the interpreter. Each 256 KiB chunk of code has its own sorted list of these instructions. The lists are a sparse reservation and opt out of transparent huge pages (`HostPagePolicy.hpp`), so one fault site does not commit 2 MiB.
