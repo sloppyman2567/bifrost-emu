@@ -57,6 +57,10 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- On multithreaded guests, FrostJIT groups the target addresses of direct jumps and calls so
+  the CPU can read them without fetching each jump's bookkeeping. An
+  [Android SQLite workload](../archive/JIT-history.md#group-static-branch-targets-in-multithreaded-code-2026-12-15)
+  used less CPU time at the cost of extra metadata.
 - FrostJIT keeps more JPEG and PNG filter calculations in vector registers and reuses shuffle masks when
   writing RGB pixels. RGB JPEG and Paeth-filtered PNG images used less CPU time to decode. Other filters
   and grayscale images saw little or inconsistent benefit.

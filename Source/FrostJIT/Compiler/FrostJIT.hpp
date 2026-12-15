@@ -646,19 +646,20 @@ public:
     // empty cell instead, so its generated code can `jmp [cell]` with no emptiness test (the cold exit
     // follows the jump); every writer and reader still sees 0 for "empty".
     struct MtCell {
-        std::atomic<uint64_t> word{0};
+        using Word = std::atomic<uint64_t>;
+        std::shared_ptr<Word> word;  // aliases a slot retained by this edge
         uint64_t cold = 0;  // set while the edge is emitted, before it is published
-        void store(uint64_t v, std::memory_order order = std::memory_order_seq_cst) { word.store(v ? v : cold, order); }
+        void store(uint64_t v, std::memory_order order = std::memory_order_seq_cst) { word->store(v ? v : cold, order); }
         uint64_t exchange(uint64_t v, std::memory_order order = std::memory_order_seq_cst) {
-            const uint64_t old = word.exchange(v ? v : cold, order);
+            const uint64_t old = word->exchange(v ? v : cold, order);
             return old == cold ? 0 : old;
         }
         uint64_t load(std::memory_order order = std::memory_order_seq_cst) const {
-            const uint64_t v = word.load(order);
+            const uint64_t v = word->load(order);
             return v == cold ? 0 : v;
         }
     };
-    static_assert(offsetof(MtCell, word) == 0);
+    static_assert(MtCell::Word::is_always_lock_free && sizeof(MtCell::Word) == sizeof(uint64_t));
     struct EdgeTarget;
     struct MtEdge {
         MtCell target;
@@ -690,6 +691,23 @@ public:
         bool reclaimed = false;  // its source's chunk was reused: the next compaction frees it (under lease_mutex_)
     };
     void retire_blocks_locked(const std::vector<uint64_t>& victims);
+    // A branch reads just one word. Group these on their own cache lines rather
+    // than fetching the incoming/outgoing links and the rest of the edge too.
+    // Only the compiler writing this code lease allocates from its slab. Copies
+    // of the aliasing owner follow the usual staged -> published -> reclaimed
+    // lifetime; moving entries or sealing a chunk cannot move a live word.
+    // A slow-to-drain edge keeps only the words, never other edge records.
+    struct MtEdgeSlab {
+        static constexpr size_t kSize = 16;
+        alignas(64) MtCell::Word words[kSize]{};
+        std::atomic<size_t>& count;
+        explicit MtEdgeSlab(std::atomic<size_t>& n) : count(n) { count.fetch_add(1, std::memory_order_relaxed); }
+        ~MtEdgeSlab() { count.fetch_sub(1, std::memory_order_relaxed); }
+    };
+    std::atomic<size_t> mt_edge_slabs_{0};  // on the core; outlives the slabs and its compilers
+    std::shared_ptr<MtEdgeSlab> mt_edge_slab_;
+    size_t mt_edge_next_ = 0;
+    std::unique_ptr<MtEdge> new_mt_edge();
     SegmentedArray<std::unique_ptr<MtEdge>> mt_edges_;
     // A guest pc as a target of multithreaded edges: the edges of published blocks to it, and its translation in blocks_. A
     // compile finds the records it needs (or makes them) before it locks the table, so that publication follows pointers.

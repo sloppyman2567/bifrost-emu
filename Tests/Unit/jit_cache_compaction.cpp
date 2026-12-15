@@ -88,12 +88,25 @@ int main() {
 
     // Run the real path twice. Only drained edge cells can go away, and a surviving cell's raw
     // address must not change even if its owning slot moved into a hole in an earlier slice.
-    for (int i = 0; i < 8193; ++i) {
-        auto edge = std::make_unique<J::MtEdge>();
-        edge->reclaimed = i < 8192;
+    j.mt_edge_slab_.reset();
+    const size_t initial_slabs = j.mt_edge_slabs_.load();
+    // Keep the last word in a full slab, not the lone word in the final slab.
+    // Its siblings must release their individual records without moving this word.
+    constexpr size_t survivor = 8191;
+    for (size_t i = 0; i < 8193; ++i) {
+        auto edge = j.new_mt_edge();
+        if (i % J::MtEdgeSlab::kSize)
+            assert(edge->target.word.get() == j.mt_edges_[i - 1]->target.word.get() + 1);
+        edge->reclaimed = i != survivor;
         j.mt_edges_.push_back(std::move(edge));
     }
-    auto* live = j.mt_edges_[8192].get();
+    auto* live = j.mt_edges_[survivor].get();
+    live->target.cold = 123;
+    live->target.store(456);
+    auto* word = live->target.word.get();
+    j.mt_edge_slab_.reset();  // as on lease change: only edge owners retain their slabs
+    assert(live->target.word.use_count() == J::MtEdgeSlab::kSize);
+    assert(j.mt_edge_slabs_.load() == initial_slabs + 8192 / J::MtEdgeSlab::kSize + 1);
     j.has_reclaimed_edges_ = true;
     for (unsigned round = 1; round <= 2; ++round) {
         while (!j.side_tables_due_locked()) j.code_words_.push_back(0);
@@ -107,8 +120,16 @@ int main() {
         assert(j.reg_pass_.size() == 2 && j.reg_stubs_.size() == 2);
         assert(j.mt_edges_.size() == 1 && j.mt_edges_[0].get() == live);
         assert(j.mt_edges_.capacity() == j.mt_edges_.kMaxRun);
+        assert(j.mt_edge_slabs_.load() == initial_slabs + 1);
+        assert(live->target.word.use_count() == 1);
+        assert(live->target.word.get() == word && word->load() == 456);
+        assert(live->target.exchange(0) == 456 && word->load() == 123);
+        assert(live->target.load() == 0);
+        live->target.store(456);
         check(first, 96);
         check(next, 64);
     }
+    j.mt_edges_.clear();
+    assert(j.mt_edge_slabs_.load() == initial_slabs);
     std::puts("jit_cache_compaction: generation change, staged publication, invalidation and edge ownership PASS");
 }

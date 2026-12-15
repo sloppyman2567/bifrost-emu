@@ -371,10 +371,18 @@ void FrostJIT::emit_preempt_compare(int cpu_reg, int scratch) {
     emit_byte(0x3B); emit_byte(static_cast<uint8_t>(0x80 | ((scratch & 7) << 3) | (cpu_reg & 7)));
     emit_u32(offsetof(CPU, jit_epoch_seen));                                                // cmp s32,[cpu+seen]
 }
-// Emit an immutable load/test/jump edge. The dispatcher supplies a bounded
-// lease; expiry or a host callback sentinel returns through the cold tail.
+std::unique_ptr<FrostJIT::MtEdge> FrostJIT::new_mt_edge() {
+    if (!mt_edge_slab_ || mt_edge_next_ == MtEdgeSlab::kSize) {
+        mt_edge_slab_ = std::make_shared<MtEdgeSlab>(core_->mt_edge_slabs_);
+        mt_edge_next_ = 0;
+    }
+    const size_t i = mt_edge_next_++;
+    auto edge = std::make_unique<MtEdge>();
+    edge->target.word = {mt_edge_slab_, &mt_edge_slab_->words[i]};
+    return edge;
+}
 FrostJIT::MtEdge* FrostJIT::create_chain_edge(uint64_t target_pc, bool cold_entry, size_t off) {
-    auto cell = std::make_unique<MtEdge>();
+    auto cell = new_mt_edge();
     cell->source_pc = current_start_pc_;
     cell->cold_entry = cold_entry;
     cell->target_pc = target_pc;
@@ -403,6 +411,8 @@ void FrostJIT::collect_edges(BlockEntry& entry) {
         entry.edges = &edge;
     }
 }
+// Emit an immutable load/test/jump edge. The dispatcher supplies a bounded
+// lease; expiry or a host callback sentinel returns through the cold tail.
 size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu_reg) {
     const size_t off = code_buf_used_;
     if (!target_pc || dbg().no_chain) return off;
@@ -428,13 +438,13 @@ size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu
             cold.push_back(emit_jcc_rel32_placeholder(0x6));
         }
     }
-    emit_mov_imm64(R11, reinterpret_cast<uint64_t>(&edge->target));
+    emit_mov_imm64(R11, reinterpret_cast<uint64_t>(edge->target.word.get()));
     note_host_reloc(HostReloc::Edge, static_cast<uint32_t>(mt_edges_.size() - 1 - record_edge_mark_));
     emit_byte(0x41); emit_byte(0xFF); emit_byte(0x23); // jmp qword [r11]
     for (size_t p : cold)
         patch_jcc_rel32(p, static_cast<int32_t>(code_buf_used_ - (p + 6)));
     edge->target.cold = reinterpret_cast<uint64_t>(code_buf_ + code_buf_used_);
-    edge->target.word.store(edge->target.cold, std::memory_order_relaxed);
+    edge->target.word->store(edge->target.cold, std::memory_order_relaxed);
     return off;
 }
 // Indirect-branch fast path for a chain-skip BR/BLR/RET exit. Entered with

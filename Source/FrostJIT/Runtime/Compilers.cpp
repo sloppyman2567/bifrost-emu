@@ -106,6 +106,9 @@ bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end, bool* waitin
     return true;
 }
 bool FrostJIT::take_code_lease() {
+    // Even a failed lease seals the previous chunk. Keep independently
+    // recycled leases on separate slabs; already-issued edges retain theirs.
+    mt_edge_slab_.reset();
     size_t start = 0;
     if (!core_->lease_code_chunk(start, code_lease_end_, &lease_waiting_)) {
         // Even a failed request sealed the previous chunk. A smaller subsequent block

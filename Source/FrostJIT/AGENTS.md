@@ -525,7 +525,8 @@ A new history section can make an older "not measured" or "next section" line wr
     including staged copies and ST side-exit stubs. A new reference to those tables must not survive an unlock without a fresh lookup.
     Restart a shard if its bucket count changes; skip current entries, including a replacement published between slices.
     `jit_mt_publication` checks rehash, bank transitions, invalidation, partial entries and edge lifetime.
-  - Only drained edge cells can be destroyed. Generated code names a cell, never its slot in `mt_edges_`. Check `reclaimed` under
+  - Only drained edge cells can be destroyed. Generated code names the edge's atomic target word, never its slot in `mt_edges_`.
+    Each edge independently owns its bookkeeping and retains its word's slab; sealing a lease drops only the compiler's owner. Check `reclaimed` under
     the lease lock; a concurrent lease can leave another sweep pending. A compaction also empties `retired_pcs_` (the recompile count
     can miss older retirements). `finish_compaction` sweeps dead `mt_targets_` outside the table lock, then prunes `code_index_`
     by `kPruneSlicePages` per hold. A new per-pc table that outlives its blocks needs a prune, not an unbounded exclusive walk.

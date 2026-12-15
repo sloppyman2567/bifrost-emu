@@ -1184,7 +1184,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 MtEdge* call_edge = nullptr;
                 if (mt_active()) {
                     call_edge = create_chain_edge(bp.target, true, call_slot);
-                    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&call_edge->target));
+                    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(call_edge->target.word.get()));
                     note_host_reloc(HostReloc::Edge, static_cast<uint32_t>(mt_edges_.size() - 1 - record_edge_mark_));
                     emit_byte(0xFF); emit_byte(0x10);  // call qword [rax]
                 } else {
@@ -1219,7 +1219,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 });
                 if (call_edge) {
                     call_edge->target.cold = reinterpret_cast<uint64_t>(code_buf_ + slow_off);
-                    call_edge->target.word.store(call_edge->target.cold, std::memory_order_relaxed);
+                    call_edge->target.word->store(call_edge->target.cold, std::memory_order_relaxed);
                     if (tfn) call_edge->target.store(reinterpret_cast<uint64_t>(tfn), std::memory_order_relaxed);
                 } else {
                     patch_call_rel32(call_slot, code_buf_ + slow_off);

@@ -242,7 +242,7 @@ void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t bloc
         if (f.offset < block_start || f.offset + 8 > code_buf_used_) continue;
         // An edge field must hold the cell of the edge it names.
         if (f.kind == HostReloc::Edge && (record_edge_mark_ + f.edge >= mt_edges_.size() ||
-            f.value != reinterpret_cast<uint64_t>(&mt_edges_[record_edge_mark_ + f.edge]->target)))
+            f.value != reinterpret_cast<uint64_t>(mt_edges_[record_edge_mark_ + f.edge]->target.word.get())))
             c.ok = false;
         c.fields.push_back({static_cast<uint32_t>(f.offset - block_start), f.value, f.kind, f.edge});
     }
@@ -770,7 +770,7 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         EdgeRecord e; memcpy(&e, edges + i * sizeof e, sizeof e);
         MtEdge* edge = create_chain_edge(start_pc + uint64_t(e.target_rel), e.cold_entry != 0, block_start + e.slot_off);
         edge->target.cold = reinterpret_cast<uint64_t>(dst + e.cold_off);
-        edge->target.word.store(edge->target.cold, std::memory_order_relaxed);
+        edge->target.word->store(edge->target.cold, std::memory_order_relaxed);
         created.push_back(edge);
     }
     const Image& image = own_image();
@@ -789,7 +789,7 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
             case Reloc::PageFlags: v = reinterpret_cast<uint64_t>(guest_memory_->direct_page_flags()) + uint64_t(r.value); break;
             case Reloc::Edge:
                 if (r.edge >= created.size()) { ok = false; break; }
-                v = reinterpret_cast<uint64_t>(&created[r.edge]->target);
+                v = reinterpret_cast<uint64_t>(created[r.edge]->target.word.get());
                 break;
             default: ok = false;
         }

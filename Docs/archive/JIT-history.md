@@ -2,6 +2,51 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Group static branch targets in multithreaded code (2026-12-15)
+
+Generated direct jumps and calls still load a single atomic target. A code lease now allocates
+the words in groups of 16, so eight fit on one 64-byte cache line. The indirect branch table,
+single-thread jumps, preemption checks and publication rules did not change.
+
+The comparison used the same ARM64 SQLite 3.44.3 binary (Android NDK r30, Clang `-O2`, API 21)
+on a Ryzen 7 5800X3D, pinned to CPU 3, disk cache off. An in-memory 192-row inventory ran
+updates, grouped and window queries, a join, sorting, deletion and rollback. One sleeping
+thread enabled the multithreaded JIT path; this was not a contention benchmark. After 16
+warm-ups, the harness measured thread CPU for 430 batches. Each batch had to match the native
+control’s row digest (`8f68d4fc4c9c223f`). Baseline and candidate alternated
+order in fresh processes. Percentages are medians of paired changes, not ratios of medians.
+
+| Guest thread CPU | Before | After | Paired change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| SQLite, multithreaded path | 662.57 ms | 609.50 ms | -7.89% | 9/10 |
+| Same workload with performance counters | 702.47 ms | 673.22 ms | -5.04% | 8/10 |
+| SQLite, single-thread control (170 batches) | 239.05 ms | 232.78 ms | +0.12% | 3/6 |
+
+Whole-process user cycles fell 4.53% in the counter run (9/10 pairs); retired user
+instructions changed by +0.04%. In separate AMD IBS runs of 500 batches, 486 of 1,808
+sampled loads branching between translated blocks missed L1 data cache before the change,
+compared with 287 of 1,882 after it. These samples include indirect branches; they are
+not percentages of time. An Android zlib mixed-input control was inconclusive: 6/8
+faster pairs, with the middle half of paired changes spanning -13.39% to +5.99%.
+
+The JIT compile timer in eight separate 100-batch SQLite pairs went from 133.68 to
+139.06 ms (paired +2.80%, 4/8 faster, middle half -6.40% to +9.90%). This did not
+resolve a compile-time change. A 24-pair repeat was +0.49% paired (116.945 vs 117.040 ms,
+10/24 faster, middle half -2.55% to +4.30%). With about 24,100 edges, estimated JIT metadata grew
+from 6.3 to 7.0 MiB, including 2.0 to 2.8 MiB of edge storage. Median emitted code
+was 4.67 versus 4.68 MB; both builds reported zero fallbacks.
+The extra storage covers shared ownership, alignment and partially filled groups. In a
+separate 1 MiB code-cache stress test, the median observed peak for edge storage across
+three runs of `jit_cache_generations` rose from 0.5 to 0.6 MiB. Both finished at a median
+of 0.3 MiB. For `jit_cache_pressure`, the median sampled peak rose from 0.4 to 0.7 MiB
+and the exit estimate from 0.2 to 0.4 MiB. These are 10 ms samples and rounded allocator
+estimates, not hard limits or process RSS.
+
+The compaction test retains one target while removing the other 15 edge records in its
+group. The target keeps its address, value and cold exit until the final owner releases it.
+Publication, fork, small-budget recycling, disk replay and shifted verification passed.
+This measures a compiled database workload, not game startup or frame rate.
+
 ## Drop the redundant mask before NEON word narrowing (2026-12-15)
 
 Plain 32-to-16-bit XTN and XTN2 already discard the upper bits with a
