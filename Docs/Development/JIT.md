@@ -380,6 +380,12 @@ where they always did. Stripped libraries have no names, so it doesn't work for 
   multiplicands, missing pins, disk recording and verification use the individual guards. Carry can group instructions
   with register passing when no temporary is released and no delayed guest write crosses the group. That keeps the
   captured register layout valid for every instruction on replay. Test: `jit_simd_fp_nan`.
+- Two adjacent full-width NEON FMULs of the same element width can also share a NaN check.
+  The second must not use the first result. The vector allocator protects both operations' sources
+  and old destinations, with at most one reload before the check. The unordered check covers both
+  results, and if needed the cold code replays the original multiplications in guest order. Register
+  mirrors, narrower or indexed products, disk recording and verification keep the individual paths.
+  Test: `jit_simd_fp_indexed` (ordinary run).
 - A register-only `SUBS Xn, Xn, #1; B.NE` countdown loop with 4–16 full-width FP32 FMLA/FMLS operations can update its accumulator pins directly.
   Each entry runs the first trip with ordinary NaN guards. If any guard replays, all remaining trips stay guarded.
   Otherwise each accumulator lane either adds only exact finite products or has already settled at an infinity of fixed

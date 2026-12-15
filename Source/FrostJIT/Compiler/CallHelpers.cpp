@@ -295,12 +295,12 @@ void FrostJIT::flush_deferred_fp_steps() {
         if (step.extra) patch_jcc_rel32(step.extra, static_cast<int32_t>(code_buf_used_ - (step.extra + 6)));
         const size_t first = step.state.op_index;
         swap_guard_state(step.state);
-        if (step.fma_count) {
-            // All source pins still hold their pre-group values. Re-emit the
+        if (step.replay_count) {
+            // All protected operands still hold pre-group values. Re-emit the
             // original per-op guard and commit, including its PC check, so a
             // finite neighbour never takes a spurious interpreter step.
             defer_guards_ = false;
-            for (unsigned j = 0; j < step.fma_count; ++j)
+            for (unsigned j = 0; j < step.replay_count; ++j)
                 compile_simd_floating_point_((*cur_insts_)[first + j]);
             defer_guards_ = true;
         } else emit_fp_interp_step(step.inst);

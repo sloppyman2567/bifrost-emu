@@ -47,6 +47,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Adjacent independent full-width NEON multiplications can share one NaN check. The
+  [compiled Android mixed workload](../archive/perf/fp-mixed-2026-12-14.md#share-a-nan-check-across-packed-products-2026-12-15)
+  took 1.6% less time across 30 paired runs. The matrix controls showed no clear change.
 - Fixed atomic compare-and-swap sometimes skipping an update. FrostJIT now uses the current
   expected value in a retry loop and correctly reads zero when the instruction names XZR.
 - Atomic fetch-add can keep the old value in a register instead of writing it to the stack and

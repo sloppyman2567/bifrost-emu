@@ -1041,7 +1041,7 @@ private:
         size_t branch, resume;
         GuardState state;
         size_t extra = 0;  // a second branch to the same step (scalar min/max), 0 when unused
-        unsigned fma_count = 0; // replay the original guarded sequence on an exceptional result
+        unsigned replay_count = 0; // replay the original guarded sequence on an exceptional result
     };
     std::vector<DeferredFpStep> deferred_fp_steps_;
     // A conditional exit out of the middle of a block (CBZ/CBNZ whose IR `aux` is 1): the test and a jcc stay in the hot path, and the
@@ -2293,7 +2293,7 @@ private:
     // SIMD op families (CodeGen/FloatSIMD/SIMD/*.cpp); each returns false for ops it does not own.
     bool compile_simd_arithmetic_(const IRInst& inst);
     unsigned compile_fma_loop();
-    unsigned compile_fma_group();
+    unsigned compile_packed_fp_group();
     bool compile_simd_floating_point_(const IRInst& inst);
     bool compile_simd_moves_(const IRInst& inst);
     bool compile_simd_memory_(const IRInst& inst);
