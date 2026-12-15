@@ -47,10 +47,12 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
-- Fixed two cases where an atomic compare-and-swap could skip a valid update: a retry loop
-  had a newer expected value in a register, or the instruction compared against zero using XZR.
-- Removed a stack round trip from atomic fetch-add. [Counter tests](../archive/JIT-history.md#keep-the-ldadd-result-in-a-register-2026-12-14)
-  ran faster under contention, but a tight single-thread sum slowed by 1.7%.
+- Fixed atomic compare-and-swap sometimes skipping an update. FrostJIT now uses the current
+  expected value in a retry loop and correctly reads zero when the instruction names XZR.
+- Atomic fetch-add can keep the old value in a register instead of writing it to the stack and
+  reading it back. In [compiled counter tests](../archive/JIT-history.md#keep-the-ldadd-result-in-a-register-2026-12-14),
+  throughput was 8–22% higher when four or eight threads shared a counter. One tight single-thread
+  test was 1.7% slower, or 0.2% slower across matched code placements. Game performance was not measured.
 - Cold translation skips register scans for newly allocated registers, passes with no candidates, and
   vector planning in integer-only blocks. It also does less register-lifetime and scratch-stack bookkeeping.
   Frame and cache planning are separate from machine-code emission.
