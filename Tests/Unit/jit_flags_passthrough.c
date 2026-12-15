@@ -34,7 +34,8 @@ __asm__(
 ".text\n.align 4\n.global arithmetic_flags\n.type arithmetic_flags,%function\n"
 "arithmetic_flags:\n cmp x0,x1\n add x4,x0,x1\n add x0,x0,x1\n"
 "add x1,x0,x1\n add x4,x4,x4\n add x5,x4,#4095\n sub x5,x5,#4095\n"
-"add w6,w0,w1\n cset x7,lt\n cset x8,cs\n mrs x9,nzcv\n"
+"add w6,w0,w1\n eor x5,x5,x4,lsr #5\n eor w6,w6,w4,ror #7\n"
+"cset x7,lt\n cset x8,cs\n mrs x9,nzcv\n"
 "stp x0,x1,[x2]\n stp x4,x5,[x2,#16]\n stp x6,x7,[x2,#32]\n"
 "stp x8,x9,[x2,#48]\n ret\n.size arithmetic_flags,.-arithmetic_flags\n"
 ".text\n.align 4\n.global branch_loop\n.type branch_loop,%function\n"
@@ -87,8 +88,11 @@ int main(void) {
             uint64_t a = values[i], b = values[j], diff = a - b;
             unsigned n = diff >> 63, z = diff == 0, c = a >= b;
             unsigned v = ((a ^ b) & (a ^ diff)) >> 63;
-            const uint64_t want[] = {a + b, a + b + b, 2 * (a + b),
-                2 * (a + b), (uint32_t)(2 * a + 3 * b), n ^ v, c,
+            const uint64_t doubled = 2 * (a + b);
+            const uint32_t word = (uint32_t)doubled;
+            const uint32_t rotate = (word >> 7) | (word << 25);
+            const uint64_t want[] = {a + b, a + b + b, doubled,
+                doubled ^ (doubled >> 5), (uint32_t)(2 * a + 3 * b) ^ rotate, n ^ v, c,
                 (uint64_t)(n << 3 | z << 2 | c << 1 | v) << 28};
             uint64_t got[8];
             arithmetic_flags(a, b, got);

@@ -2,6 +2,22 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep allocated registers across immediate shifts (2026-12-14)
+
+The immediate shift path used the same flag helper as the variable-count fallback. That
+evicted RAX, RCX and RDX, although the encoded count needs no fixed register. Use the
+register-preserving flag helper for immediate counts only. NZCV still gets saved when
+live, and the variable-count path is unchanged. The GCC 16.2 `-O2` and Clang 23.1.5
+`-O3` select-and-shift fixtures each lost two stack spills and two reloads. Two hot
+`crcu16` translations lost 26 static frame references between them.
+
+On Ryzen 7 5800X3D, CPU 3, two counterbalanced pairs of the same NDK r30 Clang 21
+`-O3` Android CoreMark ELF (245,000 iterations, disk cache off) went from 17,478 to
+19,052 median iterations/s against 60be965c (+9.01% median paired). Retired instructions
+fell 0.83% and cycles 7.72%. All five CRCs matched in every run. Two earlier pairs without
+the unzip change also won (+5.49% and +9.94%). The Linux GCC `-O2` control did not show a
+clear gain; its hot guest translations were unchanged. No game performance claim.
+
 ## Use shifts and packs for cached NEON unzip (2026-12-14)
 
 Cached `UZP1`/`UZP2` on full-width byte or halfword vectors sign-extends the selected

@@ -425,7 +425,6 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     }
                 }
             }
-            clobber_flags();
             // ── Constant-count immediate shift ──
             // If src2 is a block-local IMM constant (dead after this op and
             // not the dest), emit `shl/shr/sar/ror r, imm8` and skip the
@@ -435,6 +434,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 auto cit = jit_consts_.find(inst.src2);
                 if (cit != jit_consts_.end() && vreg_last_use_this_op(inst.src2)) {
                     uint64_t cnt = cit->second;
+                    // The immediate form uses only allocated registers, not fixed CL.
+                    clobber_flags(false, /*preserve_gprs=*/true);
                     kill_vreg(inst.src2);
                     int s1 = ensure_vreg(inst.src1);
                     int d;
@@ -469,6 +470,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     return 0;
                 }
             }
+            clobber_flags();
             // BMI2 takes the count directly from a register and masks it to
             // five or six bits according to width. ROR still needs CL.
             if (inst.op != IROp::ROR && has_bmi2() && !dbg().no_bmi2_shift) {
