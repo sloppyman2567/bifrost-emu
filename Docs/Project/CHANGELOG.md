@@ -70,6 +70,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   integer and vector pair accesses share checks, and adjacent 128-bit accesses can reuse the address
   with its tag stripped while still checking each access. Some BMI2 shifts and high-half multiplies use
   fewer register moves or spills.
+- Some 32-bit shifts and bitwise NOT operations now clear the upper bits without a separate move.
+  The [lookup example](../archive/perf/w-shift-extension-2026-12-14.md) saves two instructions per call.
 - Eligible BMI2 left shifts keep ARM condition flags live instead of saving and reloading them around the shift.
   Immediate shifts that do save flags no longer evict host registers they don't use.
   [Android CoreMark tests](../archive/JIT-history.md#keep-allocated-registers-across-immediate-shifts-2026-12-14)

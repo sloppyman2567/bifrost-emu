@@ -18,6 +18,43 @@ static __attribute__((noinline)) U high(U a, U b) {
     return hi;
 }
 
+// Check full X results, including a W shift whose count masks to zero.
+// MVN must clear bits 63:32, even when it consumes its own destination.
+static __attribute__((noinline)) int check_w_shift(U a, U b) {
+    U l, r, inv, selected;
+    __asm__ volatile(
+        "cmp %4, %5\n"
+        "lsl %w0, %w4, %w5\n"
+        "asr %w1, %w4, %w5\n"
+        "mov %2, %5\n"
+        "lsl %w2, %w4, %w2\n"
+        "mvn %w2, %w2\n"
+        "csel %3, %4, %5, lo"
+        : "=&r"(l), "=&r"(r), "=&r"(inv), "=&r"(selected)
+        : "r"(a), "r"(b) : "cc");
+    uint32_t shifted = (uint32_t)a << (b & 31);
+    return l == shifted && r == (uint32_t)((int32_t)a >> (b & 31)) &&
+           inv == (uint32_t)~shifted && selected == (a < b ? a : b);
+}
+
+// A folded count of 32 skips the host shift, not the W write. Force
+// dirty high halves on every trip and read all three results as X values.
+static __attribute__((noinline)) int check_masked_zero(U a) {
+    U l = a, r = a, s = a, n = 16384;
+    __asm__ volatile(
+        "1: subs %3, %3, #1\n"
+        "orr %0, %0, #0xffffffff00000000\n"
+        "orr %1, %1, #0xffffffff00000000\n"
+        "orr %2, %2, #0xffffffff00000000\n"
+        "mov w7, #32\n"
+        "lsl %w0, %w0, w7\n"
+        "lsr %w1, %w1, w7\n"
+        "asr %w2, %w2, w7\n"
+        "b.ne 1b"
+        : "+&r"(l), "+&r"(r), "+&r"(s), "+&r"(n) : : "x7", "cc");
+    return l == (uint32_t)a && r == (uint32_t)a && s == (uint32_t)a;
+}
+
 static int check(U a, U b) {
     U u, s, square, selected, w, x, y;
     __asm__ volatile(
@@ -38,7 +75,7 @@ static int check(U a, U b) {
         : "r"(a), "r"(b) : "cc");
     U h = high(a, b);
     U sh = h - (a >> 63 ? b : 0) - (b >> 63 ? a : 0);
-    return u == h && s == sh && square == high(a, a) &&
+    return check_w_shift(a, b) && u == h && s == sh && square == high(a, a) &&
            selected == (a < b ? a : b) && w == ((uint32_t)a >> (b & 31)) &&
            x == (a << (b & 63)) && y == (U)((int64_t)b >> (b & 63));
 }
@@ -97,6 +134,7 @@ static __attribute__((noinline)) int pressure(U a, U b) {
 }
 
 int main(void) {
+    if (!check_masked_zero(0xc001d00d)) return 1;
     U edge[] = {0, 1, UINT32_MAX, UINT64_MAX, UINT64_C(1) << 63, INT64_MAX};
     for (unsigned i = 0; i < sizeof(edge)/sizeof(*edge); ++i)
         for (unsigned j = 0; j < sizeof(edge)/sizeof(*edge); ++j)

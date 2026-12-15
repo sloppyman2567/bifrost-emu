@@ -429,7 +429,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // If src2 is a block-local IMM constant (dead after this op and
             // not the dest), emit `shl/shr/sar/ror r, imm8` and skip the
             // RCX/CL dance entirely. Counts are masked mod 64 (mod 32 for
-            // 32-bit ROR) exactly as the CL-variable path does.
+            // all W-form shifts and rotates) exactly as the CL path does.
             if (inst.dest != inst.src2 && inst.src1 != inst.src2) {
                 auto cit = jit_consts_.find(inst.src2);
                 if (cit != jit_consts_.end() && vreg_last_use_this_op(inst.src2)) {
@@ -456,6 +456,10 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                         if (c) {  // shl/shr/sar/ror r32d, imm8
                             if (d >= 8) emit_byte(0x41);
                             emit_byte(0xC1); emit_byte(modrm(3, kind, d & 7)); emit_byte(c);
+                        } else if (cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_]) {
+                            // A skipped shift still owes its fused zero extension.
+                            if (d >= 8) emit_byte(0x45);
+                            emit_byte(0x89); emit_byte(modrm(3, d & 7, d & 7));
                         }
                     } else {
                         emit_shift_imm8(d, kind, static_cast<uint8_t>(cnt & 0x3F));
@@ -548,7 +552,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             int s = ensure_vreg(inst.src1);
             int d = result_reg(inst.src1, s);
             if (d != s) emit_mov_reg(d, s);
+            alu_w32_ = cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_];
             emit_not_reg(d);
+            alu_w32_ = false;
             set_vreg_reg(inst.dest, d);
             return 0;
         }

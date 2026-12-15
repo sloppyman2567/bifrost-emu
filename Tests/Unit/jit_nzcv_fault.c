@@ -187,6 +187,12 @@ static void round_of_probes(void) {
     PROBE("subs x19, x19, #3", "mov x19, #29", "ldr x10, [%[addr]]", SUB, 1, 3, 3, 29);
     // Control: x19 is rewritten before the access, so the flags must be stored first.
     PROBE("cmp x19, x20", "mov x19, #77", "ldr x10, [%[addr]]", SUB, 1, 4, 8, 77);
+    // The signal frame sees the W result, not the old high half, even if
+    // a constant count of 32 folds away the arithmetic shift.
+    PROBE("cmp x19, x20", "mov w11, #32\n\tasr w19, w19, w11",
+          "ldr x10, [%[addr]]", SUB, 1, 0xffffffff80000001ull, 1, 0x80000001u);
+    PROBE("cmp x19, x20", "lsl w19, w19, w20\n\tmvn w19, w19",
+          "ldr x10, [%[addr]]", SUB, 1, 0xffffffff80000001ull, 1, 0xfffffffdu);
 }
 
 int main(void) {

@@ -304,7 +304,7 @@ void FrostJIT::emit_shift_imm8(int dst, int kind, uint8_t cnt) {
     emit_byte(rex(true,false,false,dst>=8)); emit_byte(0xC1); emit_byte(modrm(3,kind,dst&7)); emit_byte(cnt);
 }
 void FrostJIT::emit_not_reg(int dst) {
-    emit_byte(rex(true,false,false,dst>=8)); emit_byte(0xF7); emit_byte(modrm(3,2,dst&7));
+    emit_alu_rex(false,false,dst>=8); emit_byte(0xF7); emit_byte(modrm(3,2,dst&7));
 }
 void FrostJIT::emit_neg_reg(int dst) {
     emit_byte(rex(true,false,false,dst>=8)); emit_byte(0xF7); emit_byte(modrm(3,3,dst&7));

@@ -75,13 +75,19 @@ void FrostJIT::scan_w32_and_sext_loads(const std::vector<IRInst>& insts) {
     // W-form fusion: the translator follows each 32-bit ALU result with
     // ZEXT 32. When that ZEXT is the result's only reader, the op can
     // write the 32-bit x86 form instead (low 32 bits are identical for
-    // ADD/SUB/AND/OR/XOR/IMUL, and the 32-bit write clears bits 63:32).
+    // ADD/SUB/AND/OR/XOR/IMUL/NOT, and the 32-bit write clears bits 63:32).
     zext32_fused_.assign(n, 0);
     for (size_t i = 0; i + 1 < n; i++) {
         const IRInst& op = insts[i];
         switch (op.op) {
             case IROp::ADD: case IROp::SUB: case IROp::AND:
-            case IROp::OR:  case IROp::XOR: case IROp::MUL: break;
+            case IROp::OR:  case IROp::XOR: case IROp::MUL:
+            case IROp::NOT: break;
+            // W-form BMI2 shifts write 32 bits even when the masked count is
+            // zero. The immediate path emits the zero extension in that case.
+            case IROp::SHL: case IROp::SHR: case IROp::SAR:
+                if (op.gpr_shift_params().width != 32 || !has_bmi2() || dbg().no_bmi2_shift) continue;
+                break;
             // CMOV r32 clears bits 63:32 even when it does not move; the
             // CSET form's movzx always does.
             case IROp::CSEL: break;

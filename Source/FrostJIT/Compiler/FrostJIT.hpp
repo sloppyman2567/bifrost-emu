@@ -1669,7 +1669,7 @@ private:
     void emit_or_reg(int dst, int src);
     void emit_xor_reg(int dst, int src);
     void emit_imul_reg(int dst, int src);
-    // ADD/SUB/AND/OR/XOR/IMUL reg and emit_alu_imm use REX.W unless
+    // ADD/SUB/AND/OR/XOR/IMUL/NOT reg and emit_alu_imm use REX.W unless
     // alu_w32_ is set (W-form op fused with its ZEXT 32; see zext32_fused_).
     void emit_alu_rex(bool r, bool x, bool b);
     bool alu_w32_ = false;

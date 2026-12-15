@@ -273,6 +273,9 @@ instructions to fold together, and the code generator checks the same conditions
 
 High-half multiply keeps one operand in its allocated register. Only RAX and RDX need evacuation.
 On BMI2 hosts, variable left, right and arithmetic right shifts take the count from its current register.
+A W-form shift using BMI2 or a W-form NOT can supply its own zero extension when that
+extension is the only reader. If a shift folds to a count of zero, an explicit 32-bit move
+still clears the upper half.
 Variable rotates, older hosts and `BIFROST_NO_BMI2_SHIFT=1` use CL for variable counts.
 Immediate shifts keep allocated GPRs in place when saving flags because they don't need CL.
 A 64-bit left shift by 4–63 can also use SHLX to preserve live host flags when its input is a
