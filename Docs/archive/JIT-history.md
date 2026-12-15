@@ -2,6 +2,48 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep the LDADD result in a register (2026-12-14)
+
+A successful native `LDADD` with a fault exit can pass the old value directly
+from RCX. For example, after `lock xadd [rax],ecx` the compiled sum loop now
+uses `mov r14,rcx` instead of a stack store, reload and copy. The access checks,
+fault site, locked operation and subword extensions are unchanged. Subtracting
+user-mode instruction counts at 1 and 101 million updates gave 28.00 versus
+26.00 host instructions per iteration.
+
+These are synthetic counter tests, not game timings. Both builds included
+the CAS correction on top of 3f48e0fe. Clang compiled the same C atomic
+fetch-add loops with `-O3 -fno-unroll-loops -march=armv8-a+lse`. Both used
+`LDADDAL`, even when the C code discarded the old value. Workers ran on
+separate physical cores of a Ryzen 7 5800X3D, starting with CPU 3. The JIT disk
+cache was off. Timings cover the loop after warm-up, not process startup.
+Each run checked final values and, where used, the sum of all old values.
+
+Median paired throughput changes, with alternating order:
+
+| Counter | Workers | Sum old values | Discard old values | Pairs per loop |
+| --- | ---: | ---: | ---: | ---: |
+| Shared | 4 | +21.68% | +11.03% | 10 |
+| Shared | 8 | +12.33% | +8.11% | 10 |
+| Private | 1 | −1.66% | +1.39% | 12 |
+| Private | 4 | +0.87% | +3.20% | 12 |
+
+The shared loops won all 40 pairs. The private single-thread sum was slower
+in 11 of 12 longer pairs; the middle half ranged from −2.08% to −0.86%.
+
+A separate control placed both versions of the single-thread sum at the
+same 17 loop offsets modulo 64, six pairs per offset. Padding ran only
+before the loop, not on the back edge. Across 102 pairs the median was
+−0.21% (41 faster); per-offset medians ranged from −1.57% to +0.52%.
+Placement affects the result but doesn't rule out a small private-counter
+slowdown. The release adds no padding.
+
+Adding eight rounds of independent xorshift work per update left one-thread
+throughput flat but roughly doubled shared throughput at four and eight
+workers in eight more pairs each. This sensitivity to the work between
+updates rules out a single speedup estimate. The combined CAS and LDADD
+build passed 119 differential fixtures and 19 threaded checks.
+
 ## Read the current expected value for CAS (2026-12-14)
 
 On 3f48e0fe, a retry loop copied the value it loaded into X1, then ran

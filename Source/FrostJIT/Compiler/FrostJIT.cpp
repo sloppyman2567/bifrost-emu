@@ -405,7 +405,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                     emit_byte(0x0F); emit_byte(is_8 ? 0xC0 : 0xC1);  // xadd r/m, r
                     emit_byte(modrm(0, RCX & 7, RAX & 7));
                     emit_zero_extend_rcx();
-                    store_reg_to_vreg(inst.dest, RCX);
+                    if (!memory_fault_stub_) store_reg_to_vreg(inst.dest, RCX);
                 } else {
                     // STADD: lock add [RAX], RCX
                     emit_lock_op(0x01, RCX);
@@ -543,6 +543,9 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 patch_jmp_rel32(jmp_past, end_rel);
             }
             invalidate_host_regs(MEM_CLOBBER);
+            // Recovery leaves the frame. Only a successful XADD reaches this point,
+            // so the next guest write can consume the zero-extended old value in RCX.
+            if (memory_fault_stub_ && atom_op == 0 && is_load) set_vreg_reg(inst.dest, RCX);
             return false;
         }
         case IROp::LDXR_FAST: {

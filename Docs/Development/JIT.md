@@ -333,6 +333,9 @@ show that. A thread can pass the check just before another thread empties the pa
 LSE atomics are native. For `CAS`, the expected value comes from the current mapping of Rs. In a self-loop
 the pin can be newer than the saved register. Rs = 31 means zero, not the stack pointer. Test: `test_lse_inline`.
 
+On success, a fault-recoverable `LDADD` keeps the old value from `lock xadd` in RCX for the next guest register
+write. An inline interpreter fallback still uses a spill slot so both paths agree. Test: `jit_lse_widths`.
+
 `LDXR` and `STXR` follow one protocol everywhere (`ExclusiveMonitor.hpp`), and the pair versions run in the interpreter. A store must reach memory
 exactly once. A store whose reservation is already stale fails before it takes the bucket. The translated store takes the bucket with one compare-exchange
 that needs it unlocked and still at the reservation's version, so a bucket another thread holds fails the store at once instead of making it wait (the

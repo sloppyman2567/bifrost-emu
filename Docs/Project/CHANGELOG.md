@@ -49,6 +49,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 - Fixed two cases where an atomic compare-and-swap could skip a valid update: a retry loop
   had a newer expected value in a register, or the instruction compared against zero using XZR.
+- Removed a stack round trip from atomic fetch-add. [Counter tests](../archive/JIT-history.md#keep-the-ldadd-result-in-a-register-2026-12-14)
+  ran faster under contention, but a tight single-thread sum slowed by 1.7%.
 - Cold translation skips register scans for newly allocated registers, passes with no candidates, and
   vector planning in integer-only blocks. It also does less register-lifetime and scratch-stack bookkeeping.
   Frame and cache planning are separate from machine-code emission.
