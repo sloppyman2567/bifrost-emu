@@ -588,6 +588,18 @@ process start to its first GPU frame. The median moved from
 -1.78%). A separate verbose restart gave 128 blocks shorter entry
 budgets. These are launch measurements, not gameplay frame timings.
 
+## Reuse normalized addresses for adjacent Q accesses (2026-12-14)
+
+In six held-out Android pairs against the pair-only build, this cut 128×128 matrix time by 5.82% and 64×64 time by 1.12%; the mixed loop was flat. The 128×128 loop went from nine masks to four and kept all nine gates. Tag-off hot code was byte-identical in both checked loops.
+
+## Share tagged vector pair address guards (2026-12-14)
+
+On the Ryzen 7 5800X3D, 10 matched pairs with compiler-generated NDK r30 workloads cut median paired time by 4.4% for the Android mixed loop and 6.0% for the 64×64 matrix. The 128×128 matrix loop had no eligible Q pairs and was unchanged in disassembly. These are kernel timings on the then-current local build, not game FPS.
+
+## Keep registers live in selected Carry loops (2026-12-14)
+
+In an isolated replay of the 14-instruction Melon Sandbox IL2CPP probe loop at RVA `0x4750000`, median paired thread CPU time changed by **+0.44%, +0.66%, −9.98%, −18.97%** at 40%, 70%, 85% and 95% synthetic table occupancy respectively (16 alternating pairs per case versus the pre-change build, QEMU-checked results). These are lookup costs, not game frame times. The lighter two cases kept the ordinary path after profiling. Profiling adds a translation even on rejection. Across 24 paired runs, median total translation CPU time for this header went from 27.1 to 40.4 µs at 40% occupancy and from 27.6 to 43.0 µs at 85% occupancy.
+
 ## Record eligible Lean blocks from one emission (2026-12-13)
 
 On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,
