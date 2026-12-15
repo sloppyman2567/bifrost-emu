@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep single-thread countdown flags out of memory (2026-12-14)
+
+Android NDK r30 CoreMark's two hot integer matrix loops (`0x2eb4`, `0x2f7c`) saved NZCV after
+`SUBS` and tested the saved zero bit at `B.NE`. Lean now moves the pinned decrement past the
+independent integer arithmetic so x86 can branch directly. The disassembly loses four instructions
+and 21 bytes in each hot loop. Both load guards stay in place. The cold guard keeps incoming flags on
+the first pass or reconstructs the previous subtraction's exact flags on later passes. Multithreaded
+blocks, Carry side exits and disk recording keep the original lowering.
+
+Compared with 0e463807 on a Ryzen 7 5800X3D, CPU 3, six counterbalanced pairs of the same dynamic
+Android binary at 245,000 iterations went from 17,595 to 18,043 median iterations/s. The median paired
+gain was 2.56% (six wins, +0.47% to +4.07%). All five CRCs matched. A separate cycle-sampling comparison
+put the two blocks at 14.1% of baseline samples and 10.4% with the change. AMD IBS found few
+data-cache misses in either version. Neither measurement is a claim about game frame times.
+
+`jit_countdown` matches the two original AArch64 loops and checks the sum, indices, counter and
+published NZCV for 36 cases. It passed under QEMU, the interpreter and both JIT builds, including
+with self-loop chaining disabled. The integrated build passed 12 focused runs, 119 differential
+fixtures and 19 threaded oracle runs.
+
 ## Clear upper lanes on mixed FP writes (2026-12-14)
 
 The compiler-generated Android mixed integer/FP/NEON loop replaced six pairs of `xorps; movss`

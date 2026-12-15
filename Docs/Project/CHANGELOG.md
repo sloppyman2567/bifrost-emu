@@ -59,6 +59,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   with its tag stripped while still checking each access. Some BMI2 shifts and high-half multiplies use
   fewer register moves or spills.
 - Eligible BMI2 left shifts keep ARM condition flags live instead of saving and reloading them around the shift.
+- Some single-thread integer loops now branch on their countdown without saving and reloading ARM flags every pass.
+  Memory checks stay in place. Android CoreMark ran 2.6% faster across six matched pairs.
 - Mixed scalar and vector arithmetic can now write a scalar FP32 result and clear the upper lanes in one instruction.
   Together, these changes cut the compiled Android mixed benchmark from 165.13 to 146.71 ms in 16 matched
   pairs. This is a benchmark result, not a measured improvement in game frame times.

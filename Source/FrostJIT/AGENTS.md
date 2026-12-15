@@ -370,6 +370,9 @@ A new history section can make an older "not measured" or "next section" line wr
   loop block, including writes after the call that carry into the next iteration.
 - A back edge may skip the NZCV store only when nothing in the loop can observe the previous iteration's flags before the first setter; a mid-block
   `cbz`/`tbz` exit can (`flags_loop_carried_`). A new kind of mid-block exit belongs in that scan. `jit_side_exit` covers it.
+  The single-thread pinned countdown is an exception: its load guards preserve entry NZCV on the first trip and reconstruct the preceding
+  subtraction's flags on repeat trips. Keep the entry counter snapshot outside the internal back edge. Don't admit flag readers or faultable
+  instructions between the moved subtraction and its branch. `jit_countdown` covers both arithmetic paths and their exit flags.
 - An exit may omit its NZCV store only through `exit_flags_dead` (public Lean
   compiles): the successor's first words must overwrite all four flags
   (`ADDS`/`SUBS`/`ANDS`/`FCMP`) after nothing but flag-neutral, fault-free, non-branching

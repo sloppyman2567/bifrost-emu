@@ -27,8 +27,8 @@
 namespace arm64emu {
 // Keep the current frame and cached loop state. ST patches the slot; MT code
 // stays immutable and leaves through the preemption epoch (any invalidation
-// advances it). Flags must be committed before entering this helper: its
-// sentinel/epoch checks overwrite host RFLAGS.
+// advances it). The helper can clobber host RFLAGS. Callers must commit flags
+// first unless they're dead or every observable exit reconstructs them.
 bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     static const bool no_selfloop = dbg().no_selfloop;
     if (target_pc != current_start_pc_ || no_selfloop ||
@@ -549,7 +549,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // rewrite all four flags before anything can observe them
             // (exit_flags_dead): the store is then dead.
             const bool clean = host_flags_match_pstate();  // loaded above, unchanged
-            const bool fall_dead = clean || exit_flags_dead(inst.arm_pc + 4);
+            const bool fall_dead = countdown_pin_ < 0 && (clean || exit_flags_dead(inst.arm_pc + 4));
             auto emit_fall = [&]() {
                 if (need_cmc_for_hi_ls && !fall_dead) emit_byte(0xF5);
                 // JCC has consumed the host flags. Only architectural NZCV must
@@ -582,7 +582,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // code shares this: its epoch/sentinel exits resume at the same
             // head, which rewrites the flags before reading them.
             bool skip_taken_materialize =
-                is_selfloop && !no_selfloop_ && !flags_loop_carried_ && !multi_latch;
+                countdown_pin_ >= 0 || (is_selfloop && !no_selfloop_ && !flags_loop_carried_ && !multi_latch);
             // Otherwise the taken target may itself overwrite the flags first.
             if (!skip_taken_materialize && (clean || (!multi_latch && exit_flags_dead(bp.target))))
                 skip_taken_materialize = true;
@@ -612,6 +612,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // Disable with BIFROST_NO_SELFLOOP=1 for debugging.
             emit_selfloop_backedge(bp.target);
             note_selfloop_jcc(jcc_patch, taken_label);
+            if (countdown_pin_ >= 0) emit_countdown_flags(false);
             if (has_selfloop_slot_) emit_mov_imm_to_rax(bp.target);  // else emit_taken_path_epilogue
             rax_holds_next_pc_ = true;
             //

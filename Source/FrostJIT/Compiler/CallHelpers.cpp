@@ -175,6 +175,23 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
         patch_jcc_rel32(bypass_pages, static_cast<int32_t>(code_buf_used_ - (bypass_pages + 6)));
     if (!recoverable) { emit_pop(RDX); emit_pop(RCX); emit_pop(RAX); }
 }
+// Only the first trip can equal the saved count: a -1 loop exits at zero
+// before revisiting any value, even when entered at zero. Preserve incoming
+// NZCV on first-trip faults. Later trips reconstruct all four bits, including
+// overflow and borrow, from the preceding subtraction. RAX is dead here.
+void FrostJIT::emit_countdown_flags(bool guard) {
+    size_t first = 0;
+    if (guard) {
+        emit_load(RAX, RBP, countdown_slot_);
+        emit_cmp_reg(RAX, countdown_pin_);
+        first = emit_jcc_rel32_placeholder(4);
+    }
+    emit_mov_reg(RAX, countdown_pin_);
+    emit_alu_imm(RAX, 0, 1);
+    emit_alu_imm(RAX, 5, 1);
+    emit_materialize_flags(true, false);
+    if (guard) patch_jcc_rel32(first, static_cast<int32_t>(code_buf_used_ - (first + 6)));
+}
 // Emit only the cold exit. Keep compiler mappings intact so the hot path
 // retains its registers. All mapped inputs must still hold their original
 // values when entering this stub, including after a redirected host fault.
@@ -189,6 +206,7 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
         if (vreg_home_[v] >= 0) emit_store_arm(v, vreg_home_[v]);
     // NZCV the hot path left out of memory (nzcv_lazy_): every guest register is in cpu.regs now, so recompute it from there.
     if (nzcv_lazy_.active) emit_nzcv_recompute(true);
+    if (countdown_pin_ >= 0) emit_countdown_flags(true);
     // Include loop-carried vector writes, preserving compile-time dirtiness
     // so the normal epilogue still emits its own writeback.
     vec_cache_writeback_all_pinned(false);

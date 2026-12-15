@@ -78,7 +78,9 @@ checks those inputs from the setter through the last possible fault, including w
 `jit_nzcv_fault`. In C++, use `nzcv()` and `set_nzcv()`.
 
 The exit scan records only the prefix through that flag overwrite as a code dependency. A loop uses the same scan on its own words
-and needs only the verdict.
+and needs only the verdict. A pinned single-thread countdown can move an independent `subs xN, xN, #1` to the final `b.ne`.
+The back edge uses host flags directly. A loop-header fault uses the incoming flags on the first trip and reconstructs the previous
+subtraction's flags on later trips. Exits still publish all four flags. Test: `jit_countdown`.
 
 **PC.** `cpu.pc` is right at the dispatcher, at exits and wherever C++ might read it. Inside chained code it's out of date. A block that calls C++ stores its own address
 when it's entered.

@@ -146,6 +146,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     indirect_exit_ = false;
     has_selfloop_slot_ = false;
     selfloop_stop_hoisted_ = false;
+    countdown_pin_ = -1;
     selfloop_patch_off_ = 0;
     selfloop_jcc_off_ = 0;
     selfloop_target_off_ = 0;
@@ -1156,6 +1157,10 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             if (a > max_vreg_) max_vreg_ = a;
         }
     }
+    if (loop_block && keep_store_dest_ && !mt_active() && !rp_entry_ && !carry_profile_ &&
+        !recording_ && !record_oracle_ && inlined_ranges_.empty() && carry_exits_.empty() &&
+        !dbg().jit_slow_stores && !dbg().no_chain && cold_stubs_ready_)
+        schedule_countdown(ir_block.insts);
     // A published MT self-loop checks the callback sentinel once per entry here, past the pin preloads and before
     // the body start the back edge jumps to, so an iteration pays no compare for it.
     if (loop_block && mt_active() && !dbg().no_selfloop && !dbg().no_chain) {

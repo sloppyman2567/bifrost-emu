@@ -2390,6 +2390,10 @@ private:
     // stale pstate is never consumed before the next flag-setter
     // re-establishes host flags. (Branch.cpp BRCOND case.)
     bool flags_loop_carried_ = false;
+    int countdown_pin_ = -1;
+    int32_t countdown_slot_ = 0;
+    void schedule_countdown(std::vector<IRInst>& ops);
+    void emit_countdown_flags(bool guard);
     // ── Liveness-based register freeing ─────────────────────────────
     // Register mirrors need an ordered list of values to release at each
     // op. A side-exit observer can extend liveness beyond the last named
