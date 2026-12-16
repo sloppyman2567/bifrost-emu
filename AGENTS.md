@@ -40,6 +40,8 @@ graphics/audio adapters.
   `Source/System/Core/DebugFlags.hpp`, not in repeated `getenv` calls.
 - Name files after what they implement, never "misc", "common" or "core".
 - A new script with a shebang needs `git update-index --chmod=+x PATH` (`core.fileMode` is false here).
+- Rewriting a file can drop its executable bit on disk and git won't report it. Install steps (`install.sh`, the
+  Makefile, `install-rootfs.sh`) run scripts as `bash` or `python3 PATH`; keep new steps that way.
 - Write pages for people (README, guides, roadmap, changelog, site) the way a person would say it: short plain sentences, contractions are
   fine, no slogans, no padding, no stacked clauses. Evidence, dates of checks and test counts go to `Docs/archive/`, commit messages and AGENTS.md.
 - The README is a short page for people: what it is, quick start, a few screenshots and links. Long lists, tables and developer

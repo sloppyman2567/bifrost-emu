@@ -45,7 +45,8 @@ The PATH line works in this terminal. Add it to your shell's startup file to kee
 
 ### Only running Linux programs?
 
-From the source folder, run `sh install.sh` **instead of** `make bootstrap`. Choose **1** for Bifrost alone.
+From the source folder, run `sh install.sh` **instead of** `make bootstrap`. Press Enter for Bifrost alone
+(choice **1**). The menu then offers the Linux rootfs, whether you chose **1** or **2**.
 Run `bifrost-emu ./program-arm64`. Static programs need no rootfs. Dynamic Linux programs use
 their own ARM64 linker and libraries: if you don't have those installed yet, run:
 

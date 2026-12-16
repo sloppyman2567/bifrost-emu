@@ -6,7 +6,7 @@
 #   sh install.sh --emulator              # the emulator only
 #   sh install.sh --asgard                # the emulator and Asgard (Android)
 #   sh install.sh --reuse-build           # install existing emulator + Asgard, no builds or downloads
-#   sh install.sh --rootfs | --no-rootfs  # a Linux rootfs for the emulator (default: asked)
+#   sh install.sh --rootfs | --no-rootfs  # a Linux rootfs for the emulator (default: asked, except with --asgard)
 #   sh install.sh --prefix DIR            # install under DIR instead of ~/.local
 #   sh install.sh --skip-deps             # use the host packages already installed
 #   sh install.sh --dry-run               # print the plan and change nothing
@@ -165,18 +165,20 @@ if is_immutable && ! in_container; then
 fi
 
 # ── What to install ────────────────────────────────────────────────────
+ASKED=0
 if [ -z "$MODE" ] && [ "$REUSE_BUILD" = 0 ]; then
+    ASKED=1
     say ""
     say "${BOLD}What would you like to install?${RESET}"
     say "Everything goes under $PREFIX."
-    say "  1) bifrost-emu              run ARM64 Linux programs"
+    say "  1) bifrost-emu              run ARM64 Linux programs (default)"
     say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.3 GB of downloads)"
     say "  3) reuse existing build   install Bifrost + Asgard without building or downloading"
     while :; do
-        printf 'Choice [1/2/3]: '
+        printf 'Choice [1/2/3, Enter = 1]: '
         read -r answer || die "no answer; run again with --emulator or --asgard"
         case "$answer" in
-            1) MODE=emulator; break ;;
+            1|'') MODE=emulator; break ;;
             2) MODE=asgard; break ;;
             3) MODE=asgard; REUSE_BUILD=1; break ;;
             *) say "Please type 1, 2 or 3." ;;
@@ -190,7 +192,8 @@ if [ "$REUSE_BUILD" = 1 ]; then
     WANT_ROOTFS=0
 fi
 
-if [ "$MODE" = emulator ] && [ -z "$WANT_ROOTFS" ]; then
+# The menu sets up the plain emulator the same way with or without Android. --asgard alone stays unattended.
+if [ -z "$WANT_ROOTFS" ] && { [ "$MODE" = emulator ] || [ "$ASKED" = 1 ]; }; then
     say ""
     say "${BOLD}A Linux rootfs?${RESET}"
     say "Dynamically linked ARM64 programs need one (about 4 MB for guest glibc and musl)."
@@ -221,15 +224,15 @@ else
     note "${DISTRO:-this distribution}${MANAGER:+, using $MANAGER when something is missing}"
     if [ "$DRY_RUN" = 1 ]; then
         if [ "$MODE" = asgard ]; then
-            run Scripts/Setup/install-deps.sh --dry-run
+            run bash Scripts/Setup/install-deps.sh --dry-run
         else
-            run Scripts/Setup/install-deps.sh --no-asgard --dry-run
+            run bash Scripts/Setup/install-deps.sh --no-asgard --dry-run
         fi || die "could not work out the missing packages"
     else
         if [ "$MODE" = asgard ]; then
-            run Scripts/Setup/install-deps.sh --yes
+            run bash Scripts/Setup/install-deps.sh --yes
         else
-            run Scripts/Setup/install-deps.sh --no-asgard --yes
+            run bash Scripts/Setup/install-deps.sh --no-asgard --yes
         fi || die "installing the host packages failed"
     fi
 fi
@@ -296,7 +299,7 @@ fi
 if [ "$WANT_ROOTFS" = 1 ]; then
     step "Installing the Linux rootfs"
     note "about 4 MB of pinned guest libraries; reruns keep verified downloads"
-    run Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" || die "the rootfs setup failed; run this again to resume"
+    run bash Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" || die "the rootfs setup failed; run this again to resume"
 fi
 
 fi  # fresh setup
@@ -345,12 +348,11 @@ say ""
 show_path_selection bifrost-emu
 [ "$MODE" != asgard ] || show_path_selection asgard
 emulator_command=$(quote_path "$PREFIX/bin/bifrost-emu")
+say "  $emulator_command ./program-arm64  # run a Linux ARM64 program"
+[ "$WANT_ROOTFS" = 1 ] || say "  $emulator_command --setup-rootfs  # add Linux guest libraries later"
 if [ "$MODE" = asgard ]; then
     say "  $emulator_command game.apk  # install and run an Android app"
     say "  $(quote_path "$PREFIX/bin/asgard") launcher  # open the app library"
-else
-    say "  $emulator_command ./program-arm64  # run a Linux ARM64 program"
-    [ "$WANT_ROOTFS" = 1 ] || say "  $emulator_command --setup-rootfs  # add Linux guest libraries later"
 fi
 if in_container; then
     say ""

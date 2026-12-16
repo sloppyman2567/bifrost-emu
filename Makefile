@@ -629,14 +629,14 @@ BOOTSTRAP_PREFIX = $(if $(filter file undefined,$(origin PREFIX)),$(HOME)/.local
 install-local:
 	sh ./install.sh --reuse-build --prefix "$(BOOTSTRAP_PREFIX)"
 deps:
-	Scripts/Setup/install-deps.sh
+	bash Scripts/Setup/install-deps.sh
 
 bootstrap:
 	@if [ "$$(id -u)" = 0 ] && [ "$(origin PREFIX)" = file ]; then \
 		echo "error: run make bootstrap as your own user, or give a PREFIX" >&2; exit 1; \
 	fi
-	Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(BOOTSTRAP_PREFIX)" --check-prefix
-	Scripts/Setup/install-deps.sh
+	python3 Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(BOOTSTRAP_PREFIX)" --check-prefix
+	bash Scripts/Setup/install-deps.sh
 	python3 Tools/Fetch/fetch-sdl3.py || echo "warning: SDL3 could not be built; Android apps will have no host window"
 	$(MAKE) -j$$(nproc) install PREFIX="$(BOOTSTRAP_PREFIX)"
 	$(MAKE) provision-asgard PREFIX="$(BOOTSTRAP_PREFIX)"
@@ -644,12 +644,12 @@ bootstrap:
 		*) echo "Add $(BOOTSTRAP_PREFIX)/bin to PATH to run bifrost-emu and asgard by name." ;; esac
 
 provision-asgard:
-	Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)" --check-prefix
+	python3 Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)" --check-prefix
 	$(MAKE) android-provision
-	Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)"
+	python3 Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)"
 
 android-provision:
-	Scripts/Setup/find-host-tools.sh $(ASGARD_TOOLS)
+	bash Scripts/Setup/find-host-tools.sh $(ASGARD_TOOLS)
 	python3 Tools/Android/fetch-android-runtime.py
 	python3 Tools/Android/fetch-aapt2.py
 	python3 Tools/Android/fetch-android-package-tools.py
@@ -663,14 +663,14 @@ install-asgard:
 	python3 Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)" $(if $(filter 1,$(ASGARD_OFFLINE)),--offline)
 
 uninstall-asgard:
-	Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)" --uninstall
+	python3 Scripts/Setup/install-asgard.py --prefix "$(DESTDIR)$(PREFIX)" --uninstall
 
 .PHONY: install-rootfs uninstall-rootfs
 install-rootfs:
-	Scripts/Setup/install-rootfs.sh --prefix "$(DESTDIR)$(PREFIX)" --no-fetch
+	bash Scripts/Setup/install-rootfs.sh --prefix "$(DESTDIR)$(PREFIX)" --no-fetch
 
 uninstall-rootfs:
-	Scripts/Setup/install-rootfs.sh --prefix "$(DESTDIR)$(PREFIX)" --uninstall
+	bash Scripts/Setup/install-rootfs.sh --prefix "$(DESTDIR)$(PREFIX)" --uninstall
 
 # Remove only the source install under /usr/local, even if PREFIX is set.
 .PHONY: uninstall-global

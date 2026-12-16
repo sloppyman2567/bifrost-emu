@@ -134,8 +134,8 @@ if [ "$UPDATE" = 0 ] && [ "$PINNED_RUNTIME" = 0 ] && { [ ! -d Tools/aarch64-linu
         echo "  or ./Tools/Fetch/fetch-glibc-toolchain.sh and ./Tools/Fetch/fetch-musl-toolchain.sh." >&2
         exit 1
     fi
-    [ -d Tools/aarch64-linux-gnu-cross ] || ./Tools/Fetch/fetch-glibc-toolchain.sh
-    [ -d Tools/aarch64-linux-musl-cross ] || ./Tools/Fetch/fetch-musl-toolchain.sh
+    [ -d Tools/aarch64-linux-gnu-cross ] || bash ./Tools/Fetch/fetch-glibc-toolchain.sh
+    [ -d Tools/aarch64-linux-musl-cross ] || bash ./Tools/Fetch/fetch-musl-toolchain.sh
 fi
 
 PARENT="$(dirname "$DEST")"
@@ -162,9 +162,9 @@ else
         download_options=()
         [ "$FETCH" = 1 ] || download_options+=(--no-fetch)
         python3 -I Scripts/Setup/fetch-rootfs-runtime.py "$STAGE" "${download_options[@]}"
-        BIFROST_ROOTFS_INSTALLER=1 ./Scripts/Setup/setup-rootfs.sh "$STAGE" --runtime-ready
+        BIFROST_ROOTFS_INSTALLER=1 bash ./Scripts/Setup/setup-rootfs.sh "$STAGE" --runtime-ready
     else
-        BIFROST_ROOTFS_INSTALLER=1 ./Scripts/Setup/setup-rootfs.sh "$STAGE"
+        BIFROST_ROOTFS_INSTALLER=1 bash ./Scripts/Setup/setup-rootfs.sh "$STAGE"
     fi
     # setup-rootfs.sh also supports single-toolchain development trees. A
     # standard install, however, promises both runtimes. Never publish a
@@ -179,7 +179,7 @@ fi
 if [ "$FULL" = 1 ]; then
     # Optional extras: a mirror problem must not cost the rootfs that was just built.
     for fetcher in fetch-realworld-libs.sh fetch-curl-deps.sh; do
-        if ! ./Scripts/Setup/"$fetcher" "$STAGE"; then
+        if ! bash ./Scripts/Setup/"$fetcher" "$STAGE"; then
             echo "warning: $fetcher failed (reason above); continuing without those optional libraries." >&2
             echo "  Run install-rootfs.sh --full again later to add them." >&2
         fi

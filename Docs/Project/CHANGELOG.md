@@ -18,6 +18,12 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 - Scrolling over the black bars around a game no longer zooms or pans the game.
 
+- `sh install.sh` and the `make` install targets no longer stop with "Permission denied" when a copy of the
+  source has lost its executable bits.
+
+- In `sh install.sh`, pressing Enter now installs plain `bifrost-emu`, and choosing Asgard from the menu also
+  offers the Linux rootfs.
+
 - Installing an app now saves its icon, so shortcuts and System Monitor can show it. If an app installed from the
   command line is still missing its icon, run `asgard refresh-icons`.
 

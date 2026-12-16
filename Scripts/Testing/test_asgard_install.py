@@ -918,6 +918,33 @@ class SourceInstallerPathTests(unittest.TestCase):
         self.assertNotIn("bifrost-emu on PATH", output)
         self.assertIn("./program-arm64  #", output)
 
+    def test_the_menu_installs_from_a_checkout_that_lost_its_executable_bits(self):
+        # A copy or an editor can drop the mode, and git says nothing where core.fileMode is off.
+        calls = self.work / "calls"
+        for name in ("install-deps", "install-rootfs"):
+            (self.checkout / f"Scripts/Setup/{name}.sh").write_text(
+                f"#!/usr/bin/env bash\nprintf '%s\\n' \"{name} $*\" >> '{calls}'\n")
+        for name, body in (("make", f"printf '%s\\n' \"make $*\" >> '{calls}'"), ("nproc", "echo 2"),
+                           ("pkg-config", "exit 0")):
+            (self.tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (self.tools / name).chmod(0o755)
+        (self.tools / "bash").symlink_to(shutil.which("bash"))
+        build = ["make -j2", f"make install PREFIX={self.prefix}"]
+        emulator = ["install-deps --no-asgard --yes", *build]
+        android = ["install-deps --yes", *build, f"make provision-asgard PREFIX={self.prefix}"]
+        rootfs = [f"install-rootfs --prefix {self.prefix}"]
+        # Enter takes the plain emulator; both menu choices offer its rootfs; --asgard asks nothing.
+        for options, answers, steps in (((), "\n\n", emulator + rootfs), ((), "2\n\n", android + rootfs),
+                                        (("--asgard",), "", android)):
+            with self.subTest(options=options, answers=answers):
+                calls.write_text("")
+                result = subprocess.run(
+                    [shutil.which("sh"), self.checkout / "install.sh", *options, "--prefix", self.prefix],
+                    cwd=self.work, input=answers, capture_output=True, text=True,
+                    env={**os.environ, "container": "test", "PATH": str(self.tools)})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(calls.read_text().splitlines(), steps)
+
     def test_reports_missing_command_and_prints_absolute_rootfs_setup(self):
         output = self.install_plan()
         self.assertIn("bifrost-emu is not on PATH", output)
