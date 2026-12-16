@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -241,6 +242,75 @@ def control(app, operation="status"):
     except (OSError, KeyError, ValueError):
         # Never signal a PID from a stale file: it may now belong to another app.
         return dict(saved, state="interrupted", socket=None, token=None)
+
+
+def update_session_blocker(state):
+    """Check the supervisors and their package locks, including hidden system apps and unfinished installs."""
+    idle = ("stopped", "exited", "closed", "failed", "timed_out")
+    active = ("preparing", "starting", "running", "stopping")
+    problem = "Couldn't confirm which Android apps are running. Close them and try again."
+    try:
+        packages = list(Path(state).iterdir())
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return problem
+    try:
+        for app in packages:
+            if app.name.startswith("."):
+                continue
+            try:
+                path = app / "managed/session.json"
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    return problem
+                with path.open("rb") as stream:
+                    record = stream.read(65537)
+                if len(record) > 65536:
+                    return problem
+                saved = json.loads(record)
+            except (FileNotFoundError, NotADirectoryError):
+                saved = {"state": "stopped"}
+            if not isinstance(saved, dict):
+                return problem
+            phase = saved.get("state")
+            if phase in active:
+                supervisor, worker = saved.get("supervisor_pid"), saved.get("pid")
+                if type(supervisor) is not int or supervisor <= 0 or (
+                        worker is not None and (type(worker) is not int or worker <= 0)):
+                    return problem
+                if worker is None and phase in ("running", "stopping"):
+                    return problem
+                # A hard-killed supervisor may leave an old active record. Allow it only if both recorded
+                # processes are gone. Do not send any signal or treat a broken status socket as idle.
+                Path("/proc/self").stat()
+                for pid in (supervisor, worker):
+                    if pid is None:
+                        continue
+                    try:
+                        Path(f"/proc/{pid}").stat()
+                    except FileNotFoundError:
+                        continue
+                    return "Close running Android apps, including any Google sign-in or settings window, before updating."
+            elif phase not in idle:
+                return problem
+            # Session.run marks the activity finished before its supervisor releases the package lock
+            # (Google/trace cleanup and profile optimization). The same lock covers installing APKs too.
+            # Probe an existing lock without creating it; this is a snapshot, not a global updater lock.
+            try:
+                fd = os.open(app / ".install.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return problem
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "Wait for Android app installation or cleanup to finish before updating."
+            finally:
+                os.close(fd)
+    except (OSError, ValueError):
+        return problem
+    return None
 
 
 class Session:

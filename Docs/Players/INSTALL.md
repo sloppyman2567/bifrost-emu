@@ -69,7 +69,18 @@ Not every distribution has been tested, and the full bootstrap hasn't been confi
 
 ## Update
 
-In your source folder, run `git pull` once, then use the method you installed with:
+Open **Updates…** in Asgard (or **Check for updates…** in the gamepad menu). It checks the official GitHub
+release tags, not unreleased commits. Stable installs skip previews. An AppImage preview install also sees
+newer previews and stable releases.
+
+For an AppImage install under your home folder, choose **Download…** when a newer installer is available
+for your machine. Asgard checks it against GitHub's SHA-256, then lets you open the installer at the same
+prefix. Asgard waits while the installer is open, and you still choose whether to install. GitHub's checksum
+verifies the download, not a publisher signature. Close games, Google windows and APK installs before updating,
+and leave them closed until the installer finishes. Asgard won't replace a source or system install, change your checkout, or ask for sudo.
+
+For a source install, check for local changes first. In your own source folder, run `git pull`, then use
+the method you installed with:
 
 - **Default:** `make bootstrap`.
 - **Interactive installer:** `sh install.sh`. Choose **1** for Linux only or **2** for Android.

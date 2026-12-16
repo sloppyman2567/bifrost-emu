@@ -109,6 +109,9 @@ sh install.sh</code></pre>
 
 <section id="update" aria-labelledby="update-title">
   <h2 id="update-title">Updating and removing</h2>
+  <p>Use <strong>Updates…</strong> in Asgard to check the official GitHub releases. A per-user AppImage install
+  lets you check the installer against GitHub’s SHA-256 and open it at the same prefix. For source and system installs,
+  Asgard shows manual steps and never asks for an administrator password.</p>
   <p>For a local source install, run <code>git pull</code> in the checkout, then <code>make bootstrap</code>.
   For Linux only, choose option 1 in <code>sh install.sh</code>. Option 3 copies an existing build and won’t compile updates.</p>
   <p>For a system-wide source install, run <code>git pull</code> and <code>make</code> as yourself,

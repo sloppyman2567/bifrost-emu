@@ -1679,6 +1679,7 @@ def build(state, application, settings=None, pads=None):
             self.state = state
             self.jobs, self.pending, self.cards = set(), {}, {}
             self.refreshing, self.apps, self.columns = False, [], 0
+            self.checking_updates = False
             self.icons_scanned = None
             self.warned = ""   # the last warning Asgard printed before its output, shown once
             self.selected, self.drawer_package, self.drawer_stamp, self.drawer_scanned = None, None, None, 0
@@ -1719,9 +1720,11 @@ def build(state, application, settings=None, pads=None):
             self.google_button = QPushButton(glyph("person", "text"), "Google account")
             self.google_button.setObjectName("ghost"); self.google_button.setToolTip("Google account (experimental)…")
             self.google_button.setIconSize(QSize(ICON, ICON)); self.google_button.clicked.connect(self.google_account)
+            self.updates_button = QPushButton("Updates…"); self.updates_button.setObjectName("ghost")
+            self.updates_button.clicked.connect(self.check_updates)
             self.search.setMinimumWidth(140); self.search.setMaximumWidth(380)
             heading.addWidget(self.search); heading.addWidget(self.sort_button)
-            heading.addWidget(self.google_button); heading.addWidget(self.install_button)
+            heading.addWidget(self.updates_button); heading.addWidget(self.google_button); heading.addWidget(self.install_button)
             self.clock = scaled(QLabel(), 1.4, True); self.clock.hide(); heading.addWidget(self.clock)   # the gamepad layout's
             outer.addLayout(heading)
             self.progress = QFrame(); self.progress.setObjectName("progress")
@@ -2064,11 +2067,42 @@ def build(state, application, settings=None, pads=None):
             self.show_sheet("Library", [
                 *([("Set up Asgard…", self.setup_asgard, True, "")] if setup else []),
                 ("Install APK…", self.install, True, ""), ("Google account…", self.google_account, True, ""),
+                ("Check for updates…", self.check_updates, True, ""),
                 ("Sort by " + ("recently played" if self.sort_mode == "name" else "name"), lambda: self.pad_action("sort"), True, ""),
                 ("Desktop layout" if self.big else "Gamepad layout", lambda: self.choose_layout(not self.big), True, ""),
                 ("Leave full screen" if self.isFullScreen() else "Full screen",
                  lambda: self.set_fullscreen(not self.isFullScreen()), True, ""),
                 ("Quit the library", self.close, True, "danger")])
+
+        def update_blocker(self):
+            if self.setting_up:
+                return "Let Asgard finish setting up before updating."
+            if self.install_batch or self.pending or any(job.property("blocksUpdate") for job in self.jobs):
+                return "Wait for app installation and launch commands to finish before updating."
+            from android_sessions import update_session_blocker
+            try:
+                states = dict.fromkeys((self.state, android_paths.state_root().resolve()))
+            except (OSError, RuntimeError):
+                return "Couldn't confirm which Android apps are running. Close them and try again."
+            for state in states:
+                if detail := update_session_blocker(state):
+                    return detail
+            return None
+
+        def check_updates(self):
+            if self.checking_updates:
+                return
+            import android_updates
+            self.checking_updates = True
+            try:
+                updated = android_updates.dialog(self, ROOT, self.update_blocker)
+            finally:
+                self.checking_updates = False
+            if updated:
+                self.close()  # the installer updated the files; a new launcher loads the new code
+            else:
+                self.refresh()
+
 
         def set_fullscreen(self, on):
             self.fullscreen_wanted = on
@@ -2141,6 +2175,8 @@ def build(state, application, settings=None, pads=None):
         def command(self, args, done=None, env=None, progress=None):
             """Run an asgard command. `progress(line)` gets each line of its output as it arrives; `done(code, output)` ends it."""
             process = QProcess(self)
+            process.setProperty("blocksUpdate", args[0] not in ("list", "status")
+                                and args[:2] not in (["setup", "--check"], ["google", "accounts"]))
             label, routine, began = command_label(args), args[0] in ROUTINE, time.monotonic()
             if not routine: log.info("run: %s", label)
             process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -2181,11 +2217,12 @@ def build(state, application, settings=None, pads=None):
             process.start(sys.executable, [str(ROOT / "Scripts/Android/asgard.py"), "--state-root", str(self.state), *args])
 
         def refresh(self):
-            if self.refreshing: return
+            if self.refreshing or self.checking_updates: return
             self.refreshing, self.polled = True, time.monotonic()
             requested_state = self.state
             def loaded(code, output):
                 self.refreshing = False
+                if self.checking_updates: return  # no icon refresh or app activity while the installer can replace files
                 if requested_state != self.state: self.refresh(); return
                 try:
                     if code: raise ValueError(short_error(output))

@@ -16,6 +16,10 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Installing and using Asgard
 
+- Asgard can check the official GitHub releases for updates. For per-user AppImage installs it can download
+  and check the installer, then open it at the same prefix. System and source installs show manual steps
+  instead.
+
 - Already built Bifrost and set up the Android runtime? Choose **3** in `sh install.sh`, run
   `sh install.sh --reuse-build`, or use `make install-local`. This copies the existing build to `~/.local`
   by default. It does not rebuild or download anything and tells you if a file is missing.

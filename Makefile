@@ -938,6 +938,7 @@ test-android-package: $(TARGET) android-window-plugin android-runtime-adapters
 	python3 Scripts/Android/test_android_gamepad.py
 	python3 Scripts/Android/test_android_provisioning.py
 	python3 Scripts/Android/test_android_pairing.py
+	python3 Scripts/Android/test_android_updates.py
 
 android-window-plugin: $(ANDROID_WINDOW_PLUGIN)
 
