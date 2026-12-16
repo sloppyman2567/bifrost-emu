@@ -1,6 +1,6 @@
 # Roadmap
 
-Current version: **2.0.0** (December 9, 2026).
+Source version: **2.0.0**.
 
 This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
@@ -20,29 +20,18 @@ with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
 
 ## Next release priorities
 
-In this order.
+### 1. FrostJIT: first pass complete
 
-### 1. Less overhead in translated code
+FrostJIT now keeps more values in host registers across loop iterations and branches, skips redundant flag saves
+and reuses address registers in some NEON loops without skipping memory checks. See [what got faster](../Development/PERFORMANCE.md).
 
-Translated code does a lot of extra work around the game's own instructions: loading and storing guest registers, copying vectors, saving flags and
-checking memory addresses. In Zenless Zone Zero and Umamusume, loading and storing guest state alone was about a quarter of the translated code's work
-([numbers](../archive/JIT-history.md#game-profiles-zenless-zone-zero-and-umamusume-2026-11-23)).
-
-- **Flags:** eligible pinned single-thread countdowns no longer save flags every pass. Extend this to other loop shapes without losing
-  the flags a fault or exit must report.
-- **Loops:** stop reloading values that don't change and storing ones that get overwritten, and align loop bodies. Loops with floating point, vectors
-  or calls still keep only four registers. Simple integer loops can now keep up to nine, including three read-only values.
-- **Between blocks:** merge blocks that only have one way in, and make jumps and returns cheaper.
-- **Vectors:** extracts, bit selects, widening math and multiply-add now work on cached registers in place. Narrowing, saturating,
-  rounding and pairwise integer forms, float compares and integer-to-float conversions still copy through scratch registers.
-- **Memory checks:** Linux programs skip them now. Android still checks every access, because ART's garbage collector registers pages with userfaultfd;
-  protecting those pages on the host instead would let Android skip them too.
-- **Interpreter fallbacks:** `ldxp`/`stxp`, `smov`, some narrowing shifts, and whatever else shows up while Android starts.
-- **Carry regions.** Measure register passing on hot side exits and across direct calls and returns in games before extending it to nested calls ([plan](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
-
-It's done when CoreMark, the game-style tests and a real game all run fewer host instructions, with no new bugs and no slower Android start.
+Before [extending register passing](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)
+to nested calls, find a game where saving and reloading those registers causes a repeatable slowdown.
+Compare CPU time, startup and frame times in the same scene before and after the change.
 
 ### 2. Smoother games
+
+Use these measurements to decide which changes are worth making.
 
 - **Frame times.** [Frame tracing](../Development/PROFILING.md) is available. Measure time to first frame, then p50/p95/p99 during comparable gameplay.
   Keep menu transitions, playable ads and steady play separate. Average FPS can hide a hitch.
@@ -51,51 +40,55 @@ It's done when CoreMark, the game-style tests and a real game all run fewer host
   and investigate the [Android CoreMark replay cost](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid).
   Keep the cache experimental until repeated game runs show where it helps.
 - **Recycling costs.** The JIT recycles old chunks and lets other threads publish code between batches. Rebuilding the tables still makes them wait.
-  Check whether assigning tables to their code chunks can remove that work.
+  Measure how long the other threads wait before changing the table layout.
 - **Ads and shaders.** Measure a gameplay session before, during and after an ad. Track shader work separately from guest CPU stalls.
-- **Textures and Vulkan.** Improve ASTC-to-BC7 conversion and test a texture cache that survives restarts. Where Vulkan presentation
-  goes through a CPU copy, measure buffer sharing with the GPU before changing the path.
+- **Textures and Vulkan.** Measure ASTC-to-BC7 conversion time and how often the same textures need converting after a restart.
+  Where Vulkan presentation goes through a CPU copy, measure what the copy costs.
 - **Fast monitors.** Without a matching display rate, 30 or 60 FPS can alternate between different numbers of refreshes at 165 Hz.
   Check the game's supported rates and test at both 60 Hz and the monitor's faster rate.
 
-It's done when the same scenes load faster or hitch less over repeated runs, with no new failures or slower startup elsewhere.
-
 ### 3. A glibc 2.44 rootfs
 
-The default guest rootfs and the `games` profile still use glibc 2.42. A 2.44 host or a passing static guest test
-doesn't update the guest libraries. The built-in Linux linker is deprecated; `--guest-ld` uses the rootfs's own linker,
-but the default hasn't switched. Android already uses its own linker.
+Move the default Linux guest and the `games` profile from glibc 2.42 to 2.44. This is a guest library update,
+not a new host requirement. Android already uses its own linker.
 
+- Let people [set up the rootfs](../Development/ROOTFS.md) in one step without downloading two whole toolchains.
+  Show progress, verify the download and keep the working rootfs if an update fails.
 - Pin a reproducible AArch64 glibc 2.44 source and verify the download. Try the unmodified release before adding any compatibility patches.
 - Check dynamic loading, threads, TLS, the library cache and the `games` profile. Keep test results for fresh installs and upgrades separate.
-- Retest both Linux linkers while the built-in linker is still available. Switch the default only after the guest-linker tests
+- Retest both the deprecated built-in Linux linker and `--guest-ld`. Switch the default only after the guest-linker tests
   and representative Linux games pass. Keep the existing linker during the transition.
 
 ### 4. Setup and the app library
 
 - Try the whole setup on a fresh machine, including Debian 13.
-- Fix the black screen in Game Mode on the Steam Deck, and add a shortcut that starts a game directly.
+- Detect SteamOS and offer to guide players through **Add to Steam** in Steam's desktop UI, for Asgard
+  or an individual game. Leave shortcut creation to Steam.
+- Plan an Asgard update check against published releases. For AppImage installs, verify the download
+  and open the installer on request. Show manual update steps for system or source installs.
+- Separately, fix the [Steam Deck Game Mode black screen](../Players/SUPPORT.md). Check that games launched
+  from Steam can still access the Android library.
 - Start the right build of the emulator, and don't let a headless test build replace it.
 - Test install, play, settings, stop and start again, with longer sessions and several apps at once.
 
 ### 5. Ads, WebView and windows
 
-- Compare [Solar Smash banner cleanup](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15)
-  with stock Android. Match the game and WebView versions, window size and ad network. Check whether the ad sessions
-  end when a banner is replaced and whether the renderer releases its buffers after returning to the menu.
-- Clicks, scrolling and text input inside WebView pages, and links that return from the browser to the app.
-- SpongeBob's ad that gets stuck, and rewarded ads with the SDKs' own test ads.
-- YouTube keeps its landscape layout when the window gets narrow.
-- Check that a minimised game really pauses on KWin and other Wayland desktops.
-- Check rotation in Umamusume, and opening maximised in Geometry Dash Lite and Family Island.
-- A paused video scrolled out of view comes back blank until you press play. One scrolled partly off keeps its old size.
-- A video layer more than 4096 pixels wide or tall, as full screen on a 5K display, isn't shown. It used to close the app. Showing it needs the host to convert
-  and present larger regions.
-- WebView processes use 350 to 450 MiB each and sometimes don't stop when they should (Battle Cats).
+The [Solar Smash banner trace](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15)
+found that the ad SDK held on to detached WebViews. The maintainer reports the SDK issue is fixed;
+no follow-up run has confirmed it.
+
+- Use the SDKs' test ads to check banner replacement, rewarded ads and the return to gameplay.
+- Check clicks, scrolling, text input and links that return from the browser to the app.
+- On a live KDE Wayland desktop, change the display scale and check that game layers still line up.
+  Check that games pause when minimised, rotate correctly and open maximised without shifting.
+- Check software Canvas redraws after a resize separately from GPU-rendered games.
+- Retest narrow YouTube windows and paused videos scrolled partly or fully out of view.
+- Check video layers above the 4096-pixel limit on a 5K display. Bifrost currently skips those layers.
 
 ### 6. More games
 
-- Azur Lane's login screen is slow to react.
+- Retest the [old Azur Lane login report](../Apps/azur-lane.md#remaining-work) before treating it as a current bug.
+  The later gameplay report didn't say whether login still stuttered.
 - Zenless Zone Zero's models are very low resolution.
 - Firefox opens but loads no pages. It hasn't been tried since the Binder fix of November 1.
 - Try more engines, with sound, saves, resizing and pausing.
