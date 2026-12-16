@@ -47,6 +47,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   app gets window stats; the game's own saved size and stats settings are unchanged.
 - The installer reports recent download speed instead of the average since the start. It updates during
   slowdowns and fits the progress line to the terminal width.
+- The source installer prints full commands for the copy it just installed and warns when a different
+  Bifrost or Asgard comes first on PATH. It does not edit your shell settings.
 - Wayland game layers update their scale when the desktop scale changes without changing the window's pixel size.
   The game keeps its current display size.
 - With window stats on, Asgard can show temperature and whole-GPU VRAM for the verified NVIDIA GPU behind

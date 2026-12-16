@@ -124,7 +124,7 @@ starts, but keeps the original group if it can't verify the local systemd user b
 |---|---|
 | No Make or Python | Run `bash Scripts/Setup/install-deps.sh` in the source folder first. Check `python3 --version`: some distributions ship Python older than 3.12. |
 | Download stopped | Run the same installer again in the same folder to resume. |
-| `asgard` or `bifrost-emu` not found | Run the PATH line above. Check `command -v bifrost-emu` and `command -v asgard`. If you chose Linux only, run `make bootstrap` to add Asgard. |
+| A command is missing or runs an older install | Use the full commands printed by `sh install.sh`. Check `command -v bifrost-emu` and `command -v asgard` to see what your shell finds. If you chose Linux only, run `make bootstrap` to add Asgard. |
 | Library won't open | It needs PyQt6 or PySide6. `make deps` installs PyQt6. The APK command works without Qt. |
 | A game won't open | [Check the game's last session](ANDROID_APK.md#if-a-game-wont-start). |
 | Asgard says the builds don't match | [Update both](#update) under the same prefix. Check that you're not mixing `/usr/local` and `~/.local`. |

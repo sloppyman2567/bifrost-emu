@@ -83,6 +83,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || die "cannot find this scrip
 if [ ! -f "$ROOT/Makefile" ] || [ ! -d "$ROOT/Scripts/Setup" ]; then
     die "run this from a bifrost-emu clone: git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu && sh install.sh"
 fi
+INVOKED_FROM=$(pwd -P) || die "cannot find the directory where this installer was started"
 cd "$ROOT" || die "cannot enter $ROOT"
 
 case "$PREFIX" in
@@ -307,21 +308,49 @@ if [ "$DRY_RUN" = 1 ]; then
 else
     say "Installed under $PREFIX"
 fi
-case ":$PATH:" in
-    *":$PREFIX/bin:"*) ;;
-    *)
-        say ""
-        say "Add it to your PATH (once), then open a new terminal:"
-        say "  echo 'export PATH=\"$PREFIX/bin:\$PATH\"' >> ~/.profile"
-        ;;
-esac
+# Quote one path as a copyable command word in POSIX shells and fish.
+quote_path() {
+    printf "'"
+    remainder=$1
+    while :; do
+        plain=${remainder%%[\'\\]*}
+        printf '%s' "$plain"
+        remainder=${remainder#"$plain"}
+        case "$remainder" in
+            \'*) printf '%s' "'\\''"; remainder=${remainder#?} ;;
+            \\*) printf '%s' "'\\\\'"; remainder=${remainder#?} ;;
+            *) printf "'"; return ;;
+        esac
+    done
+}
+
+show_path_selection() {
+    expected=$PREFIX/bin/$1
+    # Relative PATH entries are relative to the caller, not the source folder.
+    selected=$(CDPATH= cd -- "$INVOKED_FROM" && command -v "$1") || selected=
+    if [ -z "$selected" ]; then
+        say "$1 is not on PATH. Use the full path below."
+        return
+    fi
+    case "$selected" in
+        /*) ;;
+        *) selected=$INVOKED_FROM/$selected ;;
+    esac
+    if [ "$selected" != "$expected" ] && ! [ "$selected" -ef "$expected" ]; then
+        say "$1 on PATH currently points to $(quote_path "$selected"). Use the full path below."
+    fi
+}
+
 say ""
+show_path_selection bifrost-emu
+[ "$MODE" != asgard ] || show_path_selection asgard
+emulator_command=$(quote_path "$PREFIX/bin/bifrost-emu")
 if [ "$MODE" = asgard ]; then
-    say "  bifrost-emu game.apk        install and run an Android app"
-    say "  asgard launcher             a library of the apps you installed"
+    say "  $emulator_command game.apk  # install and run an Android app"
+    say "  $(quote_path "$PREFIX/bin/asgard") launcher  # open the app library"
 else
-    say "  bifrost-emu ./program-arm64  run a Linux ARM64 program"
-    [ "$WANT_ROOTFS" = 1 ] || say "  bifrost-emu --setup-rootfs   later, if a program needs shared libraries"
+    say "  $emulator_command ./program-arm64  # run a Linux ARM64 program"
+    [ "$WANT_ROOTFS" = 1 ] || say "  $emulator_command --setup-rootfs  # add Linux guest libraries later"
 fi
 if in_container; then
     say ""

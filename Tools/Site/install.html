@@ -77,9 +77,9 @@ export PATH="$$HOME/.local/bin:$$PATH"</code></pre>
 
 <section class="guide" id="trouble">
   <h2>Troubleshooting</h2>
-  <details><summary>Command not found</summary>
-    <p>Run the PATH command in <a href="#bootstrap">the build steps</a>, then try <code>asgard launcher</code> again.
-    If that fails, check the last error from <code>make bootstrap</code>.</p></details>
+  <details><summary>Command not found or still opens an older install</summary>
+    <p>If you ran <code>sh install.sh</code>, use the full commands it printed. If you ran <code>make bootstrap</code>,
+    check the PATH command in <a href="#bootstrap">the build steps</a> and the last error from the build.</p></details>
   <details><summary>Black screen or crash</summary>
     <p>Check the <a href="${url}games/">compatibility list</a> for your edition and any required settings.
     Open Last session in the app’s menu and note the last screen you reached.</p></details>

@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -865,6 +866,64 @@ class AsgardInstallTests(unittest.TestCase):
         self.run_installer(expect=1)
         self.run_installer("--uninstall", expect=1)
         self.assertTrue((self.checkout / "Scripts/Android/asgard.py").exists())
+
+
+class SourceInstallerPathTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="bifrost-install-path.")
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.checkout = self.work / "source"
+        (self.checkout / "Scripts/Setup").mkdir(parents=True)
+        (self.checkout / "Makefile").touch()
+        shutil.copyfile(REPOSITORY / "install.sh", self.checkout / "install.sh")
+        self.tools = self.work / "tools"
+        self.tools.mkdir()
+        for tool in ("dirname", "id", "uname", "grep"):
+            (self.tools / tool).symlink_to(shutil.which(tool))
+        self.prefix = self.work / r"new install's \folder"
+
+    @staticmethod
+    def executable(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\nexit 97\n")
+        path.chmod(0o755)
+
+    def install_plan(self, *path, mode="--emulator"):
+        result = subprocess.run([shutil.which("sh"), self.checkout / "install.sh", mode, "--reuse-build",
+                                 "--dry-run", "--prefix", self.prefix],
+                                cwd=self.work, capture_output=True, text=True,
+                                env={**os.environ, "container": "test", "PATH": os.pathsep.join(map(str, (*path, self.tools)))})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_uses_full_paths_and_reports_both_shadowed_commands(self):
+        shadow = self.work / "old install's bin"
+        for name in ("bifrost-emu", "asgard"):
+            self.executable(shadow / name)
+        output = self.install_plan(shadow.name, self.prefix / "bin", mode="--asgard")
+        for name, argument in (("bifrost-emu", "game.apk"), ("asgard", "launcher")):
+            warning = next(line for line in output.splitlines() if line.startswith(f"{name} on PATH"))
+            self.assertEqual(shlex.split(warning)[6], f"{shadow / name}.")
+            first_step = next(line for line in output.splitlines() if line.startswith("  '") and f" {argument}  #" in line)
+            self.assertEqual(shlex.split(first_step, comments=True), [str(self.prefix / "bin" / name), argument])
+        self.assertFalse(self.prefix.exists())
+
+    def test_does_not_mistake_an_alias_to_the_install_for_an_older_copy(self):
+        emulator = self.prefix / "bin/bifrost-emu"
+        self.executable(emulator)
+        alias = self.work / "alias"
+        alias.symlink_to(emulator.parent, target_is_directory=True)
+        output = self.install_plan(alias, emulator.parent)
+        self.assertNotIn("bifrost-emu on PATH", output)
+        self.assertIn("./program-arm64  #", output)
+
+    def test_reports_missing_command_and_prints_absolute_rootfs_setup(self):
+        output = self.install_plan()
+        self.assertIn("bifrost-emu is not on PATH", output)
+        step = next(line for line in output.splitlines() if line.startswith("  '") and " --setup-rootfs  #" in line)
+        self.assertEqual(shlex.split(step, comments=True), [str(self.prefix / "bin/bifrost-emu"), "--setup-rootfs"])
+        self.assertFalse(self.prefix.exists())
 
 
 if __name__ == "__main__":
