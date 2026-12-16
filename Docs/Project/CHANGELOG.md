@@ -40,7 +40,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 - Already built Bifrost and set up the Android runtime? Choose **3** in `sh install.sh`, run
   `sh install.sh --reuse-build`, or use `make install-local`. This copies the existing build to `~/.local`
-  by default. It does not rebuild or download anything and tells you if a file is missing.
+  by default. It doesn't rebuild the emulator, and asks before building or downloading any Android files.
   It warns before copying if the build doesn't match the checkout or can't be verified, even when the version is unchanged.
 - Run `sudo make uninstall-global` from the checkout to remove the source-installed Bifrost, Asgard and
   default Linux rootfs under `/usr/local`. It leaves per-user installs, named rootfs profiles, game saves and
