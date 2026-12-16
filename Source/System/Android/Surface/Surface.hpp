@@ -173,7 +173,7 @@ public:
     void release(uint64_t handle);
     void register_egl_surface(uint64_t egl_surface, uint64_t handle);
     void destroy_egl_surface(uint64_t egl_surface);
-    bool present_egl_surface(uint64_t egl_surface);
+    bool present_egl_surface(uint64_t egl_surface, uint64_t egl_display = 0);
     // When this EGL surface's frame may reach the host (CLOCK_MONOTONIC ns),
     // or 0 for now (present_slot; swap interval 0 is unpaced).
     int64_t present_deadline(uint64_t egl_surface, int swap_interval);

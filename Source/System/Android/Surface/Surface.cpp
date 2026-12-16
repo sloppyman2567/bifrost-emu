@@ -323,10 +323,10 @@ void AndroidSurfaceManager::register_egl_surface(uint64_t egl_surface, uint64_t 
     if (it != surfaces_.end() && egl_surfaces_.emplace(egl_surface, handle).second)
         ++it->second.refs;
 }
-bool AndroidSurfaceManager::present_egl_surface(uint64_t egl_surface) {
+bool AndroidSurfaceManager::present_egl_surface(uint64_t egl_surface, uint64_t egl_display) {
     std::lock_guard<std::mutex> lock(surface_mu_);
     if (!window_open_ || !egl_surfaces_.count(egl_surface)) return false;
-    arm64emu::window_stats::note_present(window_backend_.get(), "Android EGL");
+    arm64emu::window_stats::note_present(window_backend_.get(), "Android EGL", reinterpret_cast<void *>(egl_display));
     return true;
 }
 int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_interval) {

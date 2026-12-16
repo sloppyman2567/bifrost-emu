@@ -1,17 +1,43 @@
 #include "System/Graphics/Display/HostSensors.hpp"
 #include <algorithm>
+#include <charconv>
+#include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <functional>
 #include <set>
 #include <vector>
 #include <sstream>
+#include <thread>
 #include <unistd.h>
 
 namespace arm64emu::window_stats {
 namespace detail {
+std::string pci_bus_id(uint32_t domain, uint32_t bus, uint32_t slot, uint32_t function) {
+  if (bus > 255 || slot > 31 || function > 7) return {};
+  char id[20];
+  snprintf(id, sizeof(id), "%08x:%02x:%02x.%x", domain, bus, slot, function);
+  return id;
+}
+std::string canonical_pci_bus_id(const std::string &id) {
+  if (id.size() != 12 && id.size() != 16) return {};
+  const size_t domain_size = id.size() - 8;
+  if (id[domain_size] != ':' || id[domain_size + 3] != ':' || id[domain_size + 6] != '.') return {};
+  const char *p = id.data();
+  const auto number = [p](size_t offset, size_t count, uint32_t &out) {
+    const char *end = p + offset + count;
+    const auto result = std::from_chars(p + offset, end, out, 16);
+    return result.ec == std::errc() && result.ptr == end;
+  };
+  uint32_t domain, bus, slot, function;
+  return number(0, domain_size, domain) && number(domain_size + 1, 2, bus) &&
+         number(domain_size + 4, 2, slot) && number(domain_size + 7, 1, function)
+         ? pci_bus_id(domain, bus, slot, function) : std::string{};
+}
 bool parse_cpu_stat(const std::string &text, CpuTimes &times) {
   std::istringstream input(text);
   std::string label;
@@ -90,6 +116,132 @@ static std::string trimmed(std::string text) {
   return text;
 }
 static bool has_prefix(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
+
+void NvmlSensors::initialise() {
+  tried_ = true;
+  owner_pid_ = getpid();
+  handle_ = dlopen(library_.c_str(), RTLD_LAZY | RTLD_LOCAL);
+  if (!handle_) return;
+  const auto init = reinterpret_cast<int (*)()>(dlsym(handle_, "nvmlInit_v2"));
+  shutdown_ = reinterpret_cast<decltype(shutdown_)>(dlsym(handle_, "nvmlShutdown"));
+  device_by_pci_ = reinterpret_cast<decltype(device_by_pci_)>(dlsym(handle_, "nvmlDeviceGetHandleByPciBusId_v2"));
+  temperature_ = reinterpret_cast<decltype(temperature_)>(dlsym(handle_, "nvmlDeviceGetTemperature"));
+  memory_ = reinterpret_cast<decltype(memory_)>(dlsym(handle_, "nvmlDeviceGetMemoryInfo"));
+  initialised_ = init && shutdown_ && device_by_pci_ && (temperature_ || memory_) && init() == 0;
+}
+NvmlSensors::~NvmlSensors() {
+  if (owner_pid_ != getpid()) return;
+  if (initialised_) shutdown_();
+  if (handle_) dlclose(handle_);
+}
+NvidiaReading NvmlSensors::sample(uint64_t now_ns, const std::string &pci) {
+  // An unavailable/ambiguous renderer must not even load the library.
+  if (pci.empty()) return {};
+  const auto id = detail::canonical_pci_bus_id(pci);
+  if (id.empty()) return {};
+  if (!tried_) initialise();
+  // Do not call back into an inherited driver library from a guest fork.
+  if (!initialised_ || owner_pid_ != getpid()) return {};
+  auto &device = devices_[id];
+  if (device.sampled && now_ns - device.at < 1000000000ULL) return device.reading;
+  device.at = now_ns;
+  device.sampled = true;
+  device.reading = {};
+  if (!device.device) {
+    Device *matched = nullptr;
+    if (device_by_pci_(id.c_str(), &matched) != 0 || !matched) return {};
+    device.device = matched;
+  }
+  unsigned temp = 0;
+  Memory memory{};
+  const bool got_temp = temperature_ && temperature_(device.device, 0 /* NVML_TEMPERATURE_GPU */, &temp) == 0;
+  const bool got_memory = memory_ && memory_(device.device, &memory) == 0;
+  if (got_temp) detail::plausible_temperature(static_cast<long long>(temp) * 1000, device.reading.temperature);
+  if (got_memory && memory.total && memory.used <= memory.total && memory.free == memory.total - memory.used) {
+    device.reading.vram_used = memory.used;
+    device.reading.vram_total = memory.total;
+    device.reading.vram_known = true;
+  }
+  // Handle loss or removal: retry this GPU by the same PCI ID at the next sample, never use another one.
+  if (!got_temp && !got_memory) device.device = nullptr;
+  return device.reading;
+}
+
+struct NvmlSampler::State {
+  struct Request {
+    uint64_t serial = 0, at = 0;
+    std::string pci;
+  };
+  std::mutex mutex;
+  std::condition_variable wake;
+  Request latest;
+  bool pending = false, stopping = false;
+  Request completed;
+  NvidiaReading reading;
+};
+
+NvmlSampler::NvmlSampler(const char *library) : state_(std::make_shared<State>()), owner_pid_(getpid()) {
+  // Like the session-RAM sampler: host workers and driver threads inherit a blocked guest signal mask.
+  sigset_t all, previous;
+  sigfillset(&all);
+  if (pthread_sigmask(SIG_SETMASK, &all, &previous) != 0) { state_.reset(); return; }
+  try {
+    std::thread([state = state_, name = std::string(library)] {
+      NvmlSensors driver(name.c_str());
+      for (;;) {
+        State::Request work;
+        {
+          std::unique_lock lock(state->mutex);
+          state->wake.wait(lock, [&] { return state->pending || state->stopping; });
+          if (state->stopping) break;
+          work = state->latest;
+          state->pending = false;
+        }
+        // Loading/initialising NVML and all driver calls stay outside the snapshot lock.
+        const auto reading = driver.sample(work.at, work.pci);
+        {
+          std::lock_guard lock(state->mutex);
+          if (state->latest.serial == work.serial) {
+            state->completed = std::move(work);
+            state->reading = reading;
+          }
+        }
+      }
+    }).detach();
+  } catch (const std::system_error &) {
+    state_.reset();  // Stats are optional even if the host cannot start a worker.
+  }
+  pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+}
+
+NvmlSampler::~NvmlSampler() {
+  if (!state_ || owner_pid_ != getpid()) return;
+  {
+    std::lock_guard lock(state_->mutex);
+    state_->stopping = true;
+  }
+  state_->wake.notify_one();
+  // The worker owns its state and driver. Never join it: an ioctl in NVIDIA's library could be stuck.
+}
+
+NvidiaReading NvmlSampler::snapshot(uint64_t now_ns, const std::string &pci) {
+  if (!state_ || owner_pid_ != getpid() || pci.empty()) return {};
+  std::unique_lock lock(state_->mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return {};
+  const auto &last = state_->latest;
+  const bool changed = last.pci != pci;
+  if (changed || !last.serial || now_ns - last.at >= 1000000000ULL) {
+    state_->latest = {last.serial + 1, now_ns, pci};
+    state_->pending = true;  // supersedes, rather than enqueueing behind, any unclaimed request
+  }
+  const auto &done = state_->completed;
+  const auto reading = done.serial && done.pci == pci && now_ns - done.at <= 2000000000ULL
+                       ? state_->reading : NvidiaReading{};
+  const bool wake = state_->pending;
+  lock.unlock();
+  if (wake) state_->wake.notify_one();
+  return reading;
+}
 
 HostSensors::HostSensors(std::string proc_root, std::string sys_root)
     : proc_(std::move(proc_root)), sys_(std::move(sys_root)) {}

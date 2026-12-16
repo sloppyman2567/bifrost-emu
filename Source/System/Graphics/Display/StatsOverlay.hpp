@@ -23,7 +23,7 @@ struct OverlayStats {
   SensorReading sensors;
   uint64_t emulator_ram = 0;
   uint64_t vram_used = 0, vram_total = 0;
-  bool vram_known = false;
+  bool vram_known = false, nvidia_vram = false;
   std::vector<float> frame_ms;  // time between the last presented frames, oldest first
 };
 // One cell of a table row. The first column is a left-aligned label; in the others the text is a figure, aligned on

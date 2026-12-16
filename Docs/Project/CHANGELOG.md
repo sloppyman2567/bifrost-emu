@@ -38,6 +38,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   slowdowns and fits the progress line to the terminal width.
 - Wayland game layers update their scale when the desktop scale changes without changing the window's pixel size.
   The game keeps its current display size.
+- With window stats on, Asgard can show temperature and whole-GPU VRAM for the verified NVIDIA GPU behind
+  an Android EGL/OpenGL ES window. Readings come from the host's optional NVML library in the background;
+  unavailable readings stay blank. Vulkan, software-presented windows and AMD use their existing paths.
 - The bundled SDL3 build skips opening devices that its controller and sensor filters can already rule out.
   Hotplug and system SDL builds are unchanged.
 - The AppImage build installs Git in its Ubuntu container so it can apply the bundled SDL3 patches.

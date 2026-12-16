@@ -470,7 +470,7 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   rows.push_back(table_row({{"CPU", "", kCpuLabel, "", ""}, figure(r.cpu_percent, "%", load_color(r.cpu_percent), "100"),
                             figure(r.cpu_temp, degrees.c_str(), heat_color(r.cpu_temp), "100")}));
   const bool vram = s.vram_known && s.vram_total;
-  rows.push_back(table_row({{"VRAM", "", kVramLabel, "", ""},
+  rows.push_back(table_row({{s.nvidia_vram ? "VRAM (GPU)" : "VRAM", "", kVramLabel, "", ""},
                             memory(vram, s.vram_used, fraction_percent(s.vram_used, s.vram_total)),
                             total_memory(vram, s.vram_total)}));
   rows.push_back(table_row({{"RAM", "", kRamLabel, "", ""},

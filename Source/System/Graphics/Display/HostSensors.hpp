@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 
 namespace arm64emu::window_stats {
@@ -16,12 +17,57 @@ struct SensorReading {
   double gpu_temp = unavailable;
   uint64_t ram_used = 0, ram_total = 0;  // bytes; used = MemTotal - MemAvailable
   bool ram_known = false;
-  // The GPU's own memory counters (amdgpu: mem_info_vram_*), for the whole machine rather than this process.
+  // The GPU's own memory counters (amdgpu: mem_info_vram_*), for the whole GPU rather than this process.
   uint64_t vram_used = 0, vram_total = 0;
   bool vram_known = false;
   std::string gpu_driver;  // kernel driver of the GPU device ("amdgpu", "i915", ...), empty when unknown
 };
+// Optional driver counters. A PCI ID must come from the renderer, never from an NVML ordinal.
+struct NvidiaReading {
+  double temperature = SensorReading::unavailable;
+  uint64_t vram_used = 0, vram_total = 0;
+  bool vram_known = false;
+};
+class NvmlSensors {
+public:
+  explicit NvmlSensors(const char *library = "libnvidia-ml.so.1") : library_(library) {}
+  ~NvmlSensors();
+  NvmlSensors(const NvmlSensors &) = delete;
+  NvmlSensors &operator=(const NvmlSensors &) = delete;
+  NvidiaReading sample(uint64_t now_ns, const std::string &pci);
+private:
+  void initialise();
+  // Types defined by NVIDIA's public NVML C ABI. Deliberately link no CUDA/NVIDIA library or headers.
+  struct Device;
+  struct Memory { unsigned long long total, free, used; };
+  struct Cached { Device *device = nullptr; uint64_t at = 0; bool sampled = false; NvidiaReading reading; };
+  std::string library_;
+  bool tried_ = false, initialised_ = false;
+  int owner_pid_ = -1;
+  void *handle_ = nullptr;
+  int (*shutdown_)() = nullptr;
+  int (*device_by_pci_)(const char *, Device **) = nullptr;
+  int (*temperature_)(Device *, int, unsigned *) = nullptr;
+  int (*memory_)(Device *, Memory *) = nullptr;
+  std::map<std::string, Cached> devices_;
+};
+// Owns one host-only driver worker. A frame only tries to hand over the latest PCI ID or read a snapshot.
+class NvmlSampler {
+public:
+  explicit NvmlSampler(const char *library = "libnvidia-ml.so.1");
+  ~NvmlSampler();
+  NvmlSampler(const NvmlSampler &) = delete;
+  NvmlSampler &operator=(const NvmlSampler &) = delete;
+  NvidiaReading snapshot(uint64_t now_ns, const std::string &pci);
+private:
+  struct State;
+  std::shared_ptr<State> state_;
+  int owner_pid_;
+};
 namespace detail {
+// NVML accepts the canonical PCI domain:bus:device.function, including a full eight-digit domain.
+std::string pci_bus_id(uint32_t domain, uint32_t bus, uint32_t slot, uint32_t function);
+std::string canonical_pci_bus_id(const std::string &id);
 struct CpuTimes {
   uint64_t busy = 0, total = 0;
 };
@@ -58,6 +104,7 @@ public:
   // Readings at most once per second. `gpu_device` is the rendering GPU's sysfs
   // device directory (empty when unknown, which leaves the GPU readings unavailable).
   const SensorReading &sample(uint64_t now_ns, const std::string &gpu_device);
+  bool sample_is_for(const std::string &gpu_device) const { return gpu_for_ == gpu_device; }
 
 private:
   std::string read(const std::string &path) const;

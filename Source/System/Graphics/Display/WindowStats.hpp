@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <istream>
 #include <string>
+#include <sys/types.h>
 #include <vector>
 
 namespace arm64emu::window_stats {
@@ -20,6 +21,14 @@ std::string vram_text(uint64_t used, uint64_t total, bool known);
 // The GPU this process renders with, from the DRM clients it holds open: the sysfs device with the most
 // resident memory (the only one when there is a single). Empty when it holds none.
 std::string pick_gpu_device(const std::vector<DrmClient> &clients);
+// Exact renderer identity, separately from the approximate generic sensor choice.
+struct NvidiaTarget {
+  bool nvidia = false;
+  std::string pci, name;
+};
+using DrmDevicePath = std::string (*)(dev_t);
+NvidiaTarget nvidia_egl_target(void *egl, void *gl, void *display, DrmDevicePath sysfs_device);
+std::string nvidia_drm_pci(const std::string &sysfs_device);
 }
 // Monotonic presentation clock, independent of guest time and instruction rate.
 struct Clock {
@@ -43,7 +52,7 @@ struct WindowInfo {
   bool visible = false;
   uint64_t xwindow = 0;
 };
-void note_present(void *key, const char *backend);
+void note_present(void *key, const char *backend, void *egl_display = nullptr);
 std::string update_native(void *key, const WindowInfo &info);
 // The stats panel for a native window when the overlay is enabled: true when `image` is newer than the
 // last one handed out (it changes at most four times a second). The window owner draws it in the window.

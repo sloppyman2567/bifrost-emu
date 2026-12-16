@@ -65,8 +65,8 @@ reported only if the process has a single identifiable DRM device. Unsupported
 usage counters display `unavailable/total MB`; shared integrated-GPU memory or
 unknown capacity displays `unavailable/shared`. These values are discovered at
 runtime, without assumptions about CPU/GPU vendor or installed capacity. GPU
-names and capacity currently require a presenting GL context; Vulkan-only paths
-retain the presentation counters but may show hardware as unavailable.
+names and memory may be unavailable when the rendering device cannot be identified.
+Android EGL/OpenGL ES windows with a verified NVIDIA renderer can get whole-GPU VRAM from NVML.
 
 Each display has its own enable and disable switch, which overrides what the mode implies:
 
@@ -134,7 +134,7 @@ their ASCII forms, and other characters as `?`. A title or GPU name too long for
 with nothing the font can show (all CJK, say) is left out. The panel keeps one width whatever the readings are. Values that
 cannot be read show `--`. A window plugin without popup layers logs once and keeps the title statistics.
 
-Readings come from generic Linux interfaces, sampled once a second, with no vendor tools or libraries:
+Generic readings come from Linux interfaces, sampled once a second. NVIDIA temperature and VRAM can also use NVML:
 
 - CPU usage: `/proc/stat`; the process share: `/proc/self/stat`, divided by the online CPU count.
 - CPU temperature: the hwmon package sensor by driver (`k10temp`, `zenpower`, `coretemp`, `cpu_thermal`,
@@ -154,8 +154,22 @@ Driver support, honestly: on AMD (amdgpu, an RX 7600) everything was checked aga
 `/proc/meminfo`, and the engine-time path against `gpu_busy_percent` (a running game read about 20 percent by engine
 time while the GPU reported 23 to 24). Other drivers are covered by fixture trees and the documented formats only:
 Intel (i915, xe) and others should give usage through fdinfo, nouveau, radeon and xe a hwmon temperature; an
-integrated GPU usually has no temperature of its own. NVIDIA's proprietary driver exposes neither DRM statistics nor
-hwmon, so it shows `--` (reading it needs NVML, which is not implemented). Software renderers have no GPU device.
+integrated GPU usually has no temperature of its own. Software renderers have no GPU device.
+
+On NVIDIA's proprietary Linux driver, an Android EGL/OpenGL ES window can read GPU temperature and
+used/total VRAM from the host's `libnvidia-ml.so.1` (NVML) when window stats are on. VRAM is labelled
+`VRAM (GPU)` in the overlay and `VRAM (whole GPU)` in the title: it includes memory used by other
+applications and by the driver. NVML does not supply utilization, power, clocks or per-process memory here.
+
+NVML uses the PCI address of the DRM device backing the current NVIDIA EGL display. It never guesses
+GPU 0 or uses a device merely because the process opened it. If the address, library or reading is
+unavailable, the NVML reading stays blank. Vulkan and software-presented Android windows use the
+existing stats path; there is no NVML attribution from a generic pixel upload. The emulator does not
+ship NVML or require the CUDA toolkit.
+
+Identity checks are rate-limited. A single host worker samples NVML up to once per second per selected
+GPU and keeps only the latest pending request. The window reads a recent snapshot without waiting for
+the driver. The NVIDIA path has offline fixture coverage but has not been checked on NVIDIA hardware.
 
 **Other windows** (SDL, GLFW, Vulkan and framebuffer windows of Linux guests) do not get the embedded panel. For
 them `--window-stats-overlay` is a desktop HUD in a separate process that shows the same panel, positioned over
@@ -196,11 +210,13 @@ recreation, hardware field formatting and explicit disable switches, plus
 The SDL probes open real windows unless `SDL_VIDEODRIVER=offscreen` is set. DRM fixtures cover duplicate
 clients, multiple devices/regions, legacy aliases, invalid units and overflow,
 and zero versus unsupported usage. Optional UI placement and click-through
-require a real X11 desktop.
-
+require a real X11 desktop. Fake EGL and NVML libraries verify multi-GPU matching, unsupported readings, software-frame
+attribution and a stalled driver without proprietary libraries or GPU hardware.
 
 Hardware discovery follows [EGL_EXT_device_query](https://registry.khronos.org/EGL/extensions/EXT/EGL_EXT_device_query.txt)
 and Vulkan's [physical-device DRM properties](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceDrmPropertiesEXT.html).
+The NVIDIA path uses [EGL_EXT_device_drm_render_node](https://registry.khronos.org/EGL/extensions/EXT/EGL_EXT_device_drm_render_node.txt)
+and NVIDIA's [NVML device queries](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html).
 VRAM accounting follows Linux's [DRM client usage statistics](https://kernel.org/doc/html/next/gpu/drm-usage-stats.html),
 including device/client deduplication, resident regions, and byte/KiB/MiB input
 units. Display units are always decimal MB, matching system RAM.

@@ -2134,7 +2134,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     if (entry.sym == Sym::eglSwapInterval && ret) egl_swap_interval = std::max(0, static_cast<int>(args[1]));
     if (entry.sym == Sym::eglSwapBuffers || entry.sym == Sym::SDL_GL_SwapWindow) BIFROST_FRAME();
     if (entry.sym == Sym::eglSwapBuffers && ret &&
-        !frost::AndroidSurfaceManager::instance().present_egl_surface(args[1])) {
+        !frost::AndroidSurfaceManager::instance().present_egl_surface(args[1], args[0])) {
 #if defined(BIFROST_THUNK_HAVE_SDL2)
         window_stats::sdl_present(impl_->sdl_window,"EGL");
 #endif
