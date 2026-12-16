@@ -159,6 +159,7 @@ struct AltStack {
 };
 class SignalTable {
 public:
+    std::mutex& mutex_for_fork() { return mu_; }
     SignalTable() = default;
     // Install a handler for `signo` from a guest-side struct k_sigaction
     // at address `act_addr`. If `old_act_addr` is non-zero, write the

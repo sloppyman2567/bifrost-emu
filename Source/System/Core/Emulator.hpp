@@ -37,10 +37,12 @@ namespace arm64emu {
 #include <memory>
 #include <mutex>
 #include <pthread.h>
+#include <signal.h>
 #include <string>
 #include <sys/types.h>  // mode_t
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 // Forward-declare FrostJIT: code outside Source/FrostJIT holds it by pointer and uses it
 // through FrostJIT/Runtime/EmulatorBridge.hpp, never FrostJIT.hpp.
@@ -249,6 +251,12 @@ public:
     // Claims `signo` from the process-wide set; false if another thread did. `info` receives the siginfo a
     // rt_sigqueueinfo left with it (caller_siginfo set), or SI_USER without details.
     bool take_shared_signal(int signo, CPU::PendingSig* info = nullptr);
+    // Linux guest child policy, without changing the host process's SIGCHLD disposition.
+    int install_guest_sigaction(int signo, uint64_t action, uint64_t old_action);
+    bool finish_linux_child_wait(pid_t pid, bool reaped);
+    bool linux_child_wait_preserves_output(pid_t pid);
+    void begin_linux_child_observation(pid_t pid);
+    void end_linux_child_observation(pid_t pid);
     // Install host signal handlers for forwarding to the guest.
     void install_host_signal_handlers();
     // Helper for blocking syscalls that returned -EINTR. Delivers pending
@@ -778,18 +786,17 @@ private:
     struct HostSignalQueue {
         struct Cell {
             std::atomic<size_t> seq;
-            int sig;
+            CPU::PendingSig signal{};
         };
         Cell cells[HOST_SIGNAL_QUEUE_CAP];
         HostSignalQueue() {
             for (size_t i = 0; i < HOST_SIGNAL_QUEUE_CAP; i++) {
                 cells[i].seq.store(i, std::memory_order_relaxed);
-                cells[i].sig = 0;
             }
         }
         // Enqueue from a signal handler. Returns false if the queue is
         // full (signal dropped — POSIX allows loss on overflow).
-        bool push(int signo) {
+        bool push(const CPU::PendingSig& signal) {
             size_t pos = tail_.load(std::memory_order_relaxed);
             for (;;) {
                 Cell& c = cells[pos & (HOST_SIGNAL_QUEUE_CAP - 1)];
@@ -798,7 +805,7 @@ private:
                 if (diff == 0) {
                     if (tail_.compare_exchange_weak(pos, pos + 1,
                             std::memory_order_relaxed)) {
-                        c.sig = signo;
+                        c.signal = signal;
                         c.seq.store(pos + 1, std::memory_order_release);
                         return true;
                     }
@@ -810,7 +817,7 @@ private:
             }
         }
         // Dequeue one signal. Returns false if empty.
-        bool pop(int& out) {
+        bool pop(CPU::PendingSig& out) {
             size_t pos = head_.load(std::memory_order_relaxed);
             for (;;) {
                 Cell& c = cells[pos & (HOST_SIGNAL_QUEUE_CAP - 1)];
@@ -820,7 +827,7 @@ private:
                 if (diff == 0) {
                     if (head_.compare_exchange_weak(pos, pos + 1,
                             std::memory_order_relaxed)) {
-                        out = c.sig;
+                        out = c.signal;
                         c.seq.store(pos + HOST_SIGNAL_QUEUE_CAP,
                                     std::memory_order_release);
                         return true;
@@ -844,7 +851,25 @@ private:
     uint64_t shared_siginfo_valid_ = 0;
     static Emulator* g_active_emu_;  // for host signal handler (single active emu)
     static void host_signal_handler(int signo);
-    void queue_host_signal(int signo);
+    static void host_child_signal_handler(int signo, siginfo_t* info, void*);
+    void queue_host_signal(const CPU::PendingSig& signal);
+    // Only actual Linux guest forks belong to this map. true preserves a zombie that
+    // was already waitable before changing the current guest SIGCHLD action.
+    std::mutex linux_children_mu_;
+    std::unordered_map<pid_t, bool> linux_children_;
+    struct RetiredLinuxChild { pid_t pid = 0; bool discarded = false; };
+    std::array<RetiredLinuxChild, HOST_SIGNAL_QUEUE_CAP> recently_reaped_linux_children_{};
+    // WNOWAIT can see an exit just before another waiter or a SIGCHLD drain
+    // retires it. Keep matching discarded outcomes for in-flight observers.
+    std::unordered_map<pid_t, size_t> linux_child_observers_;
+    std::unordered_set<pid_t> observed_discarded_linux_children_;
+    size_t recently_reaped_linux_child_ = 0;
+    std::atomic<bool> linux_child_exit_pending_{false};
+    void sweep_linux_children_locked(bool autoreap);
+    bool linux_autoreaps_children() const;
+    bool is_linux_guest_child(pid_t pid);
+    void retire_linux_child_locked(pid_t pid, bool discarded);
+    bool linux_child_discarded_locked(pid_t pid) const;
     // Internal host signal used ONLY to interrupt a vCPU blocked in a host
     // syscall (read/nanosleep/poll/wait/…) so it can observe
     // cpu.running==false and exit at shutdown. It is never forwarded to the

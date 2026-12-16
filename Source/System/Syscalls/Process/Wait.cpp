@@ -21,9 +21,19 @@
 namespace arm64emu {
 static pid_t guest_wait4(Emulator& emu, CPU& cpu, pid_t pid, int* status,
                          int options, struct rusage* usage) {
-    if (!emu.debugger().wait_polling()) return ::wait4(pid, status, options, usage);
+    auto wait = [&](int flags) {
+        for (;;) {
+            pid_t result = ::wait4(pid, status, flags, usage);
+            if (result <= 0 || !(WIFEXITED(*status) || WIFSIGNALED(*status)) ||
+                emu.finish_linux_child_wait(result, true)) return result;
+            // Do not carry a silently discarded exit into any subsequent no-event/error result.
+            *status = 0;
+            if (usage) memset(usage, 0, sizeof(*usage));
+        }
+    };
+    if (!emu.debugger().wait_polling()) return wait(options);
     for (;;) {
-        pid_t result = ::wait4(pid, status, options | WNOHANG, usage);
+        pid_t result = wait(options | WNOHANG);
         if (result > 0) {
             if (WIFEXITED(*status) || WIFSIGNALED(*status)) emu.debugger().reaped(result);
             return result;
@@ -44,11 +54,29 @@ static pid_t guest_wait4(Emulator& emu, CPU& cpu, pid_t pid, int* status,
 }
 static int guest_waitid(Emulator& emu, CPU& cpu, idtype_t type, id_t id,
                         siginfo_t* info, int options) {
-    if (type != P_ALL && type != P_PID && type != P_PGID) return ::waitid(type, id, info, options);
+    auto wait = [&](int flags) {
+        for (;;) {
+            // The kernel can return a snapshot while another vCPU reaps the
+            // same child. Pin this observer's discard records until classification.
+            struct Observer {
+                Emulator* emu;
+                pid_t pid;
+                ~Observer() { if (emu) emu->end_linux_child_observation(pid); }
+            } observer{(flags & WNOWAIT) && !emu.android_runtime() ? &emu : nullptr,
+                       type == P_PID ? static_cast<pid_t>(id) : 0};
+            if (observer.emu) observer.emu->begin_linux_child_observation(observer.pid);
+            int result = ::waitid(type, id, info, flags);
+            if (result < 0 || !info->si_pid ||
+                (info->si_code != CLD_EXITED && info->si_code != CLD_KILLED && info->si_code != CLD_DUMPED) ||
+                emu.finish_linux_child_wait(info->si_pid, !(flags & WNOWAIT))) return result;
+            memset(info, 0, sizeof(*info));
+        }
+    };
+    if (type != P_ALL && type != P_PID && type != P_PGID) return wait(options);
     int selector = type == P_ALL ? -1 : type == P_PID ? static_cast<int>(id) : -static_cast<int>(id);
-    if (!emu.debugger().wait_polling()) return ::waitid(type, id, info, options);
+    if (!emu.debugger().wait_polling()) return wait(options);
     for (;;) {
-        int result = ::waitid(type, id, info, options | WNOHANG);
+        int result = wait(options | WNOHANG);
         if (result == 0 && info->si_pid) {
             if (!(options & WNOWAIT) && (info->si_code == CLD_EXITED || info->si_code == CLD_KILLED || info->si_code == CLD_DUMPED))
                 emu.debugger().reaped(info->si_pid);
@@ -108,6 +136,9 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
                 break;  // no signal delivered, return -EINTR
             }
+            if (r < 0 && errno == ECHILD && emu.linux_child_wait_preserves_output(static_cast<pid_t>(a0))) {
+                ret_err(ECHILD); return 0;
+            }
             if (a1) {
                 try { mem_.store<uint32_t>(a1, static_cast<uint32_t>(status)); }
                 catch (...) {}
@@ -134,8 +165,12 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
                 break;  // no signal delivered, return -EINTR
             }
-            // ALWAYS write wstatus and rusage to guest memory, even on
-            // error, so the guest never sees uninitialized stack data.
+            // An automatically reaped child has no guest result. Keep the
+            // caller's outputs unchanged, as native Linux does.
+            if (r < 0 && errno == ECHILD && emu.linux_child_wait_preserves_output(pid)) {
+                ret_err(ECHILD); return 0;
+            }
+            // Other errors keep the existing zero-output convention.
             if (a1) {
                 try { mem_.store<uint32_t>(a1, static_cast<uint32_t>(status)); }
                 catch (...) {}

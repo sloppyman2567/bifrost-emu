@@ -885,7 +885,7 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
         CPU::PendingSig info;
         if (!emu.take_shared_signal(signo, &info)) continue;  // another thread took it
         const CPU::PendingSig* previous = cpu.active_siginfo;
-        if (info.caller_siginfo) cpu.active_siginfo = &info;
+        if (info.caller_siginfo || info.sender_pid) cpu.active_siginfo = &info;
         const bool delivered = deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
         cpu.active_siginfo = previous;
         if (delivered) return 1;
@@ -919,16 +919,30 @@ void Emulator::host_signal_handler(int signo) {
     // — not async-signal-safe). Instead enqueue the signal number in the
     // lock-free MPMC queue; every vCPU's run loop drains it.
     if (g_active_emu_) {
-        g_active_emu_->queue_host_signal(signo);
+        g_active_emu_->queue_host_signal(CPU::PendingSig{signo, SI_USER_EMU, 0});
     }
 }
-void Emulator::queue_host_signal(int signo) {
+void Emulator::host_child_signal_handler(int signo, siginfo_t* info, void*) {
+    if (!g_active_emu_) return;
+    const int saved_errno = errno;
+    CPU::PendingSig signal{signo, SI_USER_EMU, 0};
+    if (info) {
+        signal.si_code = info->si_code;
+        signal.sender_pid = info->si_pid;
+        signal.sender_uid = info->si_uid;
+        signal.child_status = info->si_code > 0 ? info->si_status : 0;
+    }
+    g_active_emu_->linux_child_exit_pending_.store(true, std::memory_order_release);
+    g_active_emu_->queue_host_signal(signal);
+    errno = saved_errno;
+}
+void Emulator::queue_host_signal(const CPU::PendingSig& signal) {
     // Lock-free MPMC enqueue (async-signal-safe: atomics only, no locks).
     // Every vCPU's host thread can be in a forwarded-signal handler at
     // once; the queue's per-slot sequence numbers make each producer claim
     // a unique slot and publish it only after the write is complete, so a
     // consumer can never observe a torn or unwritten slot.
-    if (!host_signal_queue_.push(signo)) {
+    if (!host_signal_queue_.push(signal)) {
         // Queue full — drop. POSIX allows signal loss when the queue is
         // full. Only log if tracing is on (write() is async-signal-safe).
         if (signal_trace_enabled()) {
@@ -1065,7 +1079,16 @@ void Emulator::install_host_signal_handlers() {
         48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
     };
     for (int sig : forwarded) {
-        ::sigaction(sig, &sa, nullptr);
+        if (sig == BIFROST_SIGCHLD && !android_runtime_) {
+            // Keep the usual host disposition: neither SIG_IGN nor SA_NOCLDWAIT may
+            // change how native libraries' own children are collected.
+            struct sigaction child = sa;
+            child.sa_sigaction = &Emulator::host_child_signal_handler;
+            child.sa_flags = SA_SIGINFO;
+            ::sigaction(sig, &child, nullptr);
+        } else {
+            ::sigaction(sig, &sa, nullptr);
+        }
     }
     // Internal kick: a no-op handler whose only job is to make a host
     // syscall blocked on this thread return EINTR, so kill_other_threads /
@@ -1135,8 +1158,13 @@ bool Emulator::drain_host_signals(CPU& cpu) {
     // load-then-store on head allowed exactly that).
     const bool trace = signal_trace_enabled();
     bool any_delivered = false;
-    int sig;
-    while (host_signal_queue_.pop(sig)) {
+    if (linux_child_exit_pending_.exchange(false, std::memory_order_acq_rel)) {
+        std::lock_guard<std::mutex> lk(linux_children_mu_);
+        if (linux_autoreaps_children()) sweep_linux_children_locked(true);
+    }
+    CPU::PendingSig signal{};
+    while (host_signal_queue_.pop(signal)) {
+        const int sig = signal.signo;
         if (trace) {
             // fprintf is safe here — we're in the run loop, not a signal handler.
             fprintf(stderr, "[signal] drain_host_signals: sig=%d\n", sig);
@@ -1145,7 +1173,15 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         // default (SIGCHLD, SIGURG, SIGWINCH, SIGCONT). This matches
         // the kernel behavior of "ignore by default" for these.
         const std::optional<SigAction> act = signals_.lookup(sig);
-        if (!act && (sig == BIFROST_SIGCHLD || sig == BIFROST_SIGURG ||
+        const bool linux_child = sig == BIFROST_SIGCHLD && !android_runtime_;
+        if (linux_child && signal.si_code > 0) {
+            if (!is_linux_guest_child(signal.sender_pid) || (act && act->handler == 1))
+                continue;
+            if (act && (act->flags & SA_NOCLDSTOP_EMU) &&
+                (signal.si_code == CLD_STOPPED || signal.si_code == CLD_CONTINUED))
+                continue;
+        }
+        if (!act && ((sig == BIFROST_SIGCHLD && !linux_child) || sig == BIFROST_SIGURG ||
                      sig == BIFROST_SIGWINCH || sig == BIFROST_SIGCONT)) {
             continue;
         }
@@ -1159,7 +1195,7 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         }
         // A host kill is process-directed: the draining thread may block
         // it while another thread, or a sigwait, should receive it.
-        if (send_process_signal(cpu, sig)) {
+        if (send_process_signal(cpu, sig, linux_child ? &signal : nullptr)) {
             any_delivered = true;
             // Handler frame set up, pc changed — stop here and let the
             // handler run. Further queued signals wait for the next

@@ -64,6 +64,10 @@
   PID, including after execve.
   `setsid` is real for a host-fork child of a plain run (forkpty, daemons: `getsid`, `/proc` and the pty's `TIOCGSID` then agree); the PID-1 model
   answers 1, and the Android runtime keeps EPERM because its supervisor owns the session its helpers share.
+- Linux guest forks are registered in `GuestChildren.cpp`. Explicit `SIGCHLD` ignore and
+  `SA_NOCLDWAIT` discard statuses for those children, never for native host subprocesses.
+  Default disposition keeps statuses waitable. `SA_NOCLDWAIT` still delivers Linux's child
+  notification with the real PID, exit status and code. The scoped registry is reset after fork.
 - Host-forwarded signals and `kill` of the own process are process-directed:
   route them through `Emulator::send_process_signal` (Linux
   `complete_signal`), never to whichever thread drained them. A signal every

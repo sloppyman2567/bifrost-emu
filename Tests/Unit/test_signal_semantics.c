@@ -22,6 +22,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/syscall.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <stdio.h>
 #include <string.h>
@@ -475,6 +476,84 @@ static int test_kill_zero(void) {
     return bad;
 }
 
+static volatile sig_atomic_t child_notification_pid, child_notification_status;
+static void note_child(int sig, siginfo_t *info, void *context) {
+    (void)context;
+    if (sig == SIGCHLD && info->si_code == CLD_EXITED) {
+        child_notification_pid = info->si_pid;
+        child_notification_status = info->si_status;
+    }
+}
+
+static int test_child_reaping(void) {
+    struct sigaction act = {0}, previous;
+    sigemptyset(&act.sa_mask);
+    if (sigaction(SIGCHLD, NULL, &previous)) return 1;
+    for (int i = 0; i < 3; ++i) {
+        if (i == 2) {
+            act.sa_sigaction = note_child;
+            act.sa_flags = SA_NOCLDWAIT | SA_SIGINFO;
+        } else {
+            act.sa_handler = i ? SIG_IGN : SIG_DFL;
+            act.sa_flags = 0;
+        }
+        if (sigaction(SIGCHLD, &act, NULL)) return 2;
+        int gate[2];
+        if (pipe(gate)) return 3;
+        child_notification_pid = child_notification_status = 0;
+        pid_t child = fork();
+        if (child < 0) return 4;
+        if (!child) {
+            char byte;
+            close(gate[1]);
+            _exit(read(gate[0], &byte, 1) == 1 ? 25 : 99);
+        }
+        close(gate[0]);
+        int status = 0;
+        if (waitpid(child, &status, WNOHANG) != 0) return 5;
+        if (write(gate[1], "x", 1) != 1 || close(gate[1])) return 6;
+        if (!i) {
+            siginfo_t info = {0};
+            int r;
+            do { r = waitid(P_PID, child, &info, WEXITED | WNOWAIT); } while (r < 0 && errno == EINTR);
+            if (r || info.si_pid != child || info.si_status != 25 || info.si_code != CLD_EXITED ||
+                waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 25)
+                return 7;
+            continue;
+        }
+        // The kernel discards the status without waiting on it: Android and
+        // host subprocesses are separate from this guest action.
+        int tries;
+        for (tries = 0; tries < 200 && kill(child, 0) == 0; ++tries) usleep(1000);
+        if (tries == 200 || errno != ESRCH) return 8;
+        errno = 0;
+        if (i == 1) {
+            if (waitpid(child, &status, 0) != -1 || errno != ECHILD) return 9;
+        } else {
+            siginfo_t info = {0};
+            if (waitid(P_PID, child, &info, WEXITED) != -1 || errno != ECHILD) return 10;
+            if (child_notification_pid != child || child_notification_status != 25) return 11;
+        }
+    }
+    // Test a blocking wait racing the child's exit, not just a poll after
+    // auto-reap. Neither status nor rusage may contain a hidden result.
+    act.sa_handler = SIG_IGN;
+    act.sa_flags = 0;
+    if (sigaction(SIGCHLD, &act, NULL)) return 12;
+    pid_t child = fork();
+    if (child < 0) return 13;
+    if (!child) { usleep(15000); _exit(9); }
+    int status = 0x2468;
+    struct rusage usage, unchanged;
+    memset(&usage, 0xa5, sizeof(usage));
+    unchanged = usage;
+    pid_t waited;
+    do { waited = wait4(child, &status, 0, &usage); } while (waited < 0 && errno == EINTR);
+    if (waited != -1 || errno != ECHILD || status != 0x2468 || memcmp(&usage, &unchanged, sizeof(usage)))
+        return 14;
+    return sigaction(SIGCHLD, &previous, NULL) != 0;
+}
+
 int main(void) {
     alarm(15);
     setvbuf(stdout, NULL, _IONBF, 0);   // progress visible even if we hang
@@ -503,9 +582,11 @@ int main(void) {
     printf("self-directed signals: %s\n", r10 == 0 ? "ok" : "bad");
     int r11 = test_kill_zero();
     printf("kill(pid, 0) existence check: %s\n", r11 == 0 ? "ok" : "bad");
-    if (r0 || r1 || r2 || r3 || r4 || r5 || r6 || r7 || r8 || r9 || r10 || r11 || r12) {
-        printf("FAIL (r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d r7=%d r8=%d r9=%d r10=%d r11=%d r12=%d)\n",
-               r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12);
+    int r13 = test_child_reaping();
+    printf("SIGCHLD child reaping and notification: %s (%d)\n", r13 == 0 ? "ok" : "bad", r13);
+    if (r0 || r1 || r2 || r3 || r4 || r5 || r6 || r7 || r8 || r9 || r10 || r11 || r12 || r13) {
+        printf("FAIL (r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d r7=%d r8=%d r9=%d r10=%d r11=%d r12=%d r13=%d)\n",
+               r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13);
         return 1;
     }
     printf("signal semantics: ALL PASS\n");

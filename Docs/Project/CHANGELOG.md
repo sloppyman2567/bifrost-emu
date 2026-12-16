@@ -74,6 +74,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   path available for troubleshooting, and `--guest-ld` still selects the default. Static Linux and Android keep
   their own startup paths.
 
+- Linux programs that explicitly ignore `SIGCHLD` or use `SA_NOCLDWAIT` no longer leave exited children
+  behind. The default remains waitable. A `SA_NOCLDWAIT` handler still receives the child's PID and status.
+
 - Bifrost no longer scans thousands of earlier graphics functions whenever it registers
   another one. [Short programs](../archive/perf/graphics-startup-2026-12-15.md) started
   and finished about 5 ms faster in tests, with or without the JIT disk cache.

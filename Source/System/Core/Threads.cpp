@@ -900,6 +900,8 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     // descriptor table, the JIT list and the guest memory index. Try them all and release on any failure, so no lock is waited
     // for while another is held and threads that nest them in a different order cannot deadlock with the fork.
     std::unique_lock<std::mutex> comm_lock(comm_mu_, std::defer_lock);
+    std::unique_lock<std::mutex> linux_children_lock(linux_children_mu_, std::defer_lock);
+    std::unique_lock<std::mutex> signal_lock(signals_.mutex_for_fork(), std::defer_lock);
     std::array<std::unique_lock<std::mutex>, FUTEX_SHARDS> futex_locks;
     for (size_t i = 0; i < FUTEX_SHARDS; ++i)
         futex_locks[i] = std::unique_lock<std::mutex>(futex_shards_[i].mu, std::defer_lock);
@@ -932,12 +934,12 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     const auto release_all = [&] {
         unlock_jits();
         for (auto* lock : {&memory_lock}) if (lock->owns_lock()) lock->unlock();
-        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &sdl_threads_lock, &threads_lock, &comm_lock})
+        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &sdl_threads_lock, &threads_lock, &comm_lock, &signal_lock, &linux_children_lock})
             if (lock->owns_lock()) lock->unlock();
         for (auto& lock : futex_locks) if (lock.owns_lock()) lock.unlock();
     };
     const auto try_all = [&] {
-        bool held = comm_lock.try_lock();
+        bool held = linux_children_lock.try_lock() && signal_lock.try_lock() && comm_lock.try_lock();
         for (size_t i = 0; held && i < FUTEX_SHARDS; ++i) held = futex_locks[i].try_lock();
         held = held && threads_lock.try_lock() && sdl_threads_lock.try_lock() && descriptors_lock.try_lock() &&
                timers_lock.try_lock() && jit_list_lock.try_lock() && memory_lock.try_lock() && lock_jits();
@@ -952,6 +954,8 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
             if (std::chrono::steady_clock::now() >= deadline) {
                 // Never worse than before: the locks that were always taken, and a child that may inherit the rest.
                 fprintf(stderr, "[fork] could not quiesce all locks within 3 s; forking without them\n");
+                linux_children_lock.lock();
+                signal_lock.lock();
                 comm_lock.lock();
                 for (auto& lock : futex_locks) lock.lock();
                 break;
@@ -966,6 +970,17 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     if (child_pid < 0) {
         return -1;
     }
+    if (child_pid > 0 && !android_runtime_) linux_children_.insert_or_assign(child_pid, false);
+    if (child_pid == 0) {
+        linux_children_.clear();
+        recently_reaped_linux_children_.fill({});
+        linux_child_observers_.clear();
+        observed_discarded_linux_children_.clear();
+        recently_reaped_linux_child_ = 0;
+        linux_child_exit_pending_.store(false, std::memory_order_relaxed);
+    }
+    signal_lock.unlock();
+    linux_children_lock.unlock();
     if (child_pid == 0) {
         tracy_fork_child();
         host_fork_child_ = true;
