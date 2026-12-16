@@ -6,6 +6,9 @@ Automatic writes are restricted to the default state root. ASGARD_DESKTOP_ENTRIE
 an explicit `asgard desktop` or `asgard desktop --remove` still works.
 """
 from contextlib import contextmanager
+import ctypes
+import errno
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -157,19 +160,70 @@ def icon_file(app, state):
     return str(target)
 
 
+class DesktopEntry(ctypes.Structure):
+    # Private versioned ABI, Source/System/Graphics/Display/DesktopRegistry.hpp.
+    _fields_ = [(key, ctypes.c_char_p) for key in
+                ("identity", "name", "command", "icon", "comment", "categories", "package", "state")]
+    _fields_.append(("visible", ctypes.c_int))
+
+
+@lru_cache(maxsize=1)
+def _load_registry(path):
+    library = ctypes.CDLL(str(path))
+    library.bifrost_desktop_render_v1.argtypes = (ctypes.POINTER(DesktopEntry), ctypes.c_void_p, ctypes.c_size_t)
+    library.bifrost_desktop_render_v1.restype = ctypes.c_int
+    library.bifrost_desktop_publish_v1.argtypes = (ctypes.c_char_p, ctypes.POINTER(DesktopEntry))
+    library.bifrost_desktop_publish_v1.restype = ctypes.c_int
+    return library
+
+
+def registry():
+    # Never load from PATH or the current directory. Both installed Asgard and
+    # bifrost-app come from this prefix; source usage pairs with the root build.
+    tree = Path(__file__).resolve().parents[2]
+    candidates = [tree / "libbifrost-desktop.so"]
+    if tree.parts[-3:-1] == ("share", "bifrost") and tree.name in ("asgard", "setup"):
+        candidates.insert(0, tree.parents[2] / "lib/bifrost/libbifrost-desktop.so")
+    for path in candidates:
+        try:
+            return _load_registry(path)
+        except (OSError, AttributeError):
+            continue
+    return None
+
+
+def entry_fields(identity, name, command, *, icon=None, visible=True, comment=None, categories=None,
+                 package=None, state=None):
+    values = (identity, name, command, icon, comment, categories, package, state)
+    return DesktopEntry(*(v.encode("utf-8") if v is not None else None for v in values), int(visible))
+
+
+def render_entry(fields):
+    library = registry()
+    if library is None:
+        raise OSError(errno.ENOENT, "Bifrost desktop registry library is not available")
+    length = library.bifrost_desktop_render_v1(ctypes.byref(fields), None, 0)
+    if length < 0:
+        raise OSError(-length, os.strerror(-length))
+    output = ctypes.create_string_buffer(length + 1)
+    if library.bifrost_desktop_render_v1(ctypes.byref(fields), output, len(output)) != length:
+        raise OSError(errno.EIO, "Bifrost desktop entry changed while rendering")
+    return output.raw[:length].decode("utf-8")
+
+
+def android_fields(app, state, icon, visible):
+    # Preserve the Android record's label, optional APK icon, owned root and
+    # launch command; the same host renderer also handles Linux entries.
+    return entry_fields(
+        desktop_id(app["package"]), app["label"], exec_line(app["package"], state),
+        icon=str(Path(icon).absolute()) if icon else None, visible=visible,
+        comment="Android app running on Bifrost", categories="Game;",
+        package=app["package"], state=str(Path(state).resolve()),
+    )
+
+
 def entry_text(app, state, icon, *, visible=True):
-    lines = ["[Desktop Entry]", "Type=Application", "Version=1.5", "Name=" + escape_value(app["label"]),
-             "Comment=Android app running on Bifrost", "Exec=" + exec_line(app["package"], state), "Terminal=false",
-             # Without a category KDE lists the entry under "Lost & Found". Installed apps carry no Android app category,
-             # and what Bifrost runs is mostly games, so all of them go under Games.
-             "Categories=Game;", "StartupWMClass=" + desktop_id(app["package"])]
-    if not visible:
-        # Hidden=true would remove the service from KDE's lookup as well as the menu.
-        lines.append("NoDisplay=true")
-    if icon:
-        lines.append("Icon=" + escape_value(str(Path(icon).absolute())))
-    lines += ["X-Asgard-Package=" + app["package"], "X-Asgard-State=" + escape_value(str(Path(state).resolve()))]
-    return "\n".join(lines) + "\n"
+    return render_entry(android_fields(app, state, icon, visible))
 
 
 def launchable(app):
@@ -191,21 +245,24 @@ def made_here(path, state):
 
 
 def write_entry(app, state, *, visible=True):
+    library = registry()
+    if library is None:
+        return None
     path = entry_path(app["package"])
     if path.is_symlink() or (path.exists() and not made_here(path, state)):
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = entry_text(app, state, icon_file(app, state), visible=visible)
-    if path.is_file() and path.read_text(encoding="utf-8") == text:
-        return path
-    with staging_file(path) as temporary:
-        temporary.write_text(text, encoding="utf-8")
-        temporary.replace(path)
-    return path
+    fields = android_fields(app, state, icon_file(app, state), visible)
+    status = library.bifrost_desktop_publish_v1(os.fsencode(path.parent), ctypes.byref(fields))
+    if status < 0:
+        raise OSError(-status, os.strerror(-status), str(path))
+    return path if status == 1 else None
 
 
 def sync(state, apps, only=None):
     """Register all launchable apps. Report visible menu entries and obsolete registrations removed."""
+    if registry() is None:
+        return [], []
     keep = {app["package"]: app for app in apps if launchable(app)}
     written, removed = [], []
     for package, app in keep.items():

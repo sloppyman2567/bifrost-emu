@@ -1243,6 +1243,9 @@ def main():
             return 0
         if args.command == "desktop":
             import android_desktop
+            if not args.remove and android_desktop.registry() is None:
+                raise ValueError("Bifrost desktop metadata support is missing. Build Bifrost with make, or reinstall "
+                                 "the matching Bifrost and Asgard packages in the same prefix.")
             if args.default:
                 android_desktop.set_default(args.state_root, args.default == "on")
             if args.remove:

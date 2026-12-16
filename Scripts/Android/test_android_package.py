@@ -2893,6 +2893,16 @@ class DesktopEntryTests(unittest.TestCase):
             args.key = "network"; args.value = "offline"; package.configure(args)
             self.assertEqual(self.menu_entries(), [])
 
+    def test_manual_desktop_request_explains_a_missing_shared_core_without_changing_default(self):
+        with patch.object(self.desktop, "registry", return_value=None), \
+                patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch.object(sys, "argv", ["asgard", "desktop", "--default", "on"]), \
+                patch("sys.stderr") as stderr:
+            self.assertEqual(package.main(), 1)
+            self.assertFalse((self.state / self.desktop.DEFAULT_FILE).exists())
+            self.assertTrue(any("desktop metadata support is missing" in "".join(call.args)
+                                for call in stderr.write.call_args_list))
+
     def test_icon_refresh_respects_the_opt_out_and_writes_once(self):
         with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
                 patch.object(package, "installed_apps", return_value=[self.app()]), \

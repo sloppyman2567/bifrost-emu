@@ -3,6 +3,7 @@
 #include <algorithm>
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
 #include "System/Graphics/Thunks/ThunkCallRecord.hpp"
+#include "System/Graphics/Display/LinuxDesktopEvent.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ExtensionFilter.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ShaderIndexConversion.hpp"
@@ -1902,6 +1903,13 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // Write bounced pointer args back into guest memory (clamped to the
     // enclosing live allocation — see safe_writeback_all above).
     safe_writeback_all();
+
+#if defined(BIFROST_THUNK_HAVE_SDL2)
+    if ((entry.sym == Sym::SDL_CreateWindow && ret && !(args[5] & SDL_WINDOW_HIDDEN)) ||
+        (entry.sym == Sym::SDL_CreateWindowAndRenderer && !ret && !(args[2] & SDL_WINDOW_HIDDEN)) ||
+        (entry.sym == Sym::SDL_ShowWindow && (SDL_GetWindowFlags(reinterpret_cast<SDL_Window*>(args[0])) & SDL_WINDOW_SHOWN)))
+        linux_desktop_window_opened(SDL_GetCurrentVideoDriver());
+#endif
 
     static int gui_dbg_n_ = -1;
     if (gui_dbg_n_ < 0) gui_dbg_n_ = getenv("BIFROST_GUI_DBG") ? 4000 : 0;

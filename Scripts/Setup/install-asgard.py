@@ -63,6 +63,7 @@ FILES = [
     ("build/android-managed-launcher", ()),
     ("build/microg", ("tmp*",)),  # tmp*: what a killed download leaves behind
 ]
+DESKTOP_REGISTRY = Path("libbifrost-desktop.so")  # optional source-build companion
 BIONIC_PROFILE = Path("build/android-bionic-time")  # optional; never fetched automatically
 MICROG = "build/microg"
 # How to create what is missing from an unprovisioned checkout.
@@ -112,7 +113,7 @@ def scan(base, patterns):
                     yield Path(child.name) / relative, child_info
 
 
-def source_plan(pending=None):
+def source_plan(pending=None, *, desktop_companion=False):
     """{relative path: lstat} of every file, link and directory that belongs in the install.
     `pending` ({name: (size, why)}) adds the microG APKs a real run would download first."""
     plan = {}
@@ -134,6 +135,15 @@ def source_plan(pending=None):
         if (ROOT / name).exists():
             for relative, info in scan(ROOT / name, patterns):
                 plan[Path(name) / relative] = info
+    if desktop_companion:
+        emulator = ROOT / "bifrost-emu"
+        candidate = ROOT / DESKTOP_REGISTRY
+        named = os.environ.get("BIFROST_BUILT_EMULATOR")
+        paired = ROOT / named if named else emulator
+        if (emulator.is_file() and candidate.is_file() and not candidate.is_symlink()
+                and paired.is_file() and (paired.resolve() == emulator.resolve()
+                or sha256(paired) == sha256(emulator))):
+            plan[DESKTOP_REGISTRY] = candidate.lstat()
     if pending:
         plan.setdefault(Path(MICROG), SimpleNamespace(st_mode=stat.S_IFDIR | 0o755))
         for name, (size, _) in pending.items():
@@ -529,7 +539,11 @@ def install(prefix, verify, dry_run, build=True, offline=False):
     if not dry_run:
         tree.mkdir(parents=True, exist_ok=True)
         write_marker(tree, complete=False)
-    changed, removed = sync(tree, source_plan(pending), verify, dry_run)
+    # An ordinary Bifrost install already supplies the same companion in
+    # lib/bifrost. A standalone Asgard install can pair with the checkout build
+    # via its own managed tree rather than modifying that other install.
+    companion = not (prefix / "lib/bifrost" / DESKTOP_REGISTRY).is_file()
+    changed, removed = sync(tree, source_plan(pending, desktop_companion=companion), verify, dry_run)
     if dry_run:
         return
     try:  # only a label: absent without git or outside a checkout (an installed package's setup tree)

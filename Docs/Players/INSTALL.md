@@ -61,7 +61,23 @@ then `bifrost-emu --rootfs-profile games ./program-arm64` to use them.
 
 #### Give a Linux app its own desktop identity
 
-Pick a unique ID for the app. Run it like this:
+When a Linux guest uses Bifrost’s SDL window backend on Wayland or X11, it can get a separate
+desktop identity. Bifrost uses the executable's filename as the label
+and keeps the window title and any icon supplied by the app. The desktop uses
+its usual fallback if there's no app icon.
+
+This makes one hidden desktop record for the executable in your user
+applications directory. It doesn't add a menu shortcut, change a process name,
+or move it to a separate group in System Monitor. Records contain no executable
+paths or arguments. Bifrost never replaces an existing record with an automatic
+one and stops adding new ones when the directory has 128 automatic records.
+You can remove unwanted `org.bifrostemu.Bare.*.desktop` entries marked
+`X-Bifrost-BareIdentity=1`. Set `ASGARD_DESKTOP_ENTRIES=0` to turn off automatic
+registration. Programs that don't use this window backend don't write an entry.
+Linux runs confined with `--rootfs` or `BIFROST_ROOT` keep their usual window
+identity. Android continues to use Asgard's own desktop records.
+
+For a custom name, icon or shortcut, pick a unique ID and run:
 
 ```sh
 bifrost-app run --id org.bifrostemu.Linux.MyApp -- ./program-arm64

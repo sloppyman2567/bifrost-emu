@@ -47,6 +47,7 @@ make -j"$(nproc)" USE_SDL2=1 USE_THUNK_GL=1 USE_MEDIA=0 all >>"$OUT"/build.log 2
 
 mkdir -p "$OUT"/bin "$OUT"/lib/bifrost "$OUT"/tools/bin "$OUT"/tools/lib "$OUT"/licenses
 install -m 755 bifrost-emu "$OUT"/bin/
+install -m 644 libbifrost-desktop.so "$OUT"/lib/bifrost/
 cp -a Tools/sdl3/lib/libSDL3.so* "$OUT"/lib/bifrost/
 # SDL2 from its release, not Ubuntu's: Ubuntu's links ALSA, PulseAudio, libsamplerate, X11, Wayland and libdecor
 # directly, so a desktop without one of them could not start the emulator. SDL's own build loads them when present.

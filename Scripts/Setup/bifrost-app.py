@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS / "Android"))
 # Use the same desktop-entry escaping and cgroup rules as Asgard. No Android
 # state or app metadata is read by these helpers.
-from android_desktop import escape_value, exec_argument
+from android_desktop import entry_fields, exec_argument, render_entry
 from android_sessions import app_scope_name, enter_app_scope, own_cgroup, unit_escape
 
 # Source checkouts run this file directly. An installed launcher lives in
@@ -96,15 +96,8 @@ def entry_text(app_id, name, icon, no_display, emulator, cwd, command):
     if cwd:
         args.extend(("--cwd", cwd))
     args.extend(("--", *command))
-    lines = ["[Desktop Entry]", "Type=Application", "Version=1.5",
-             "Name=" + escape_value(name),
-             "Exec=" + " ".join(exec_argument(arg) for arg in args),
-             "StartupWMClass=" + app_id, "Terminal=false"]
-    if icon:
-        lines.append("Icon=" + escape_value(icon))
-    if no_display:
-        lines.append("NoDisplay=true")
-    return "\n".join(lines) + "\n"
+    return render_entry(entry_fields(app_id, name, " ".join(exec_argument(arg) for arg in args),
+                                     icon=icon, visible=not no_display))
 
 
 def main(argv=None):
@@ -128,8 +121,11 @@ def main(argv=None):
     if config.action == "desktop":
         if any(ord(char) < 32 or ord(char) == 127 for arg in command for char in arg):
             parser.error("desktop entry arguments cannot contain control characters")
-        print(entry_text(config.id, config.name, config.icon, config.no_display,
-                         config.emulator, config.cwd, command), end="")
+        try:
+            print(entry_text(config.id, config.name, config.icon, config.no_display,
+                             config.emulator, config.cwd, command), end="")
+        except OSError as error:
+            parser.exit(1, f"could not render desktop entry: {error}\n")
         return 0
     try:
         if not os.path.isfile(config.emulator) or not os.access(config.emulator, os.X_OK):

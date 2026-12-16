@@ -74,6 +74,7 @@ TARGET   ?= $(BUILD_DIR)/bifrost-emu
 # The emulator build that install-asgard.py records as the one an installed Asgard belongs with (Scripts/Android/android_pairing.py).
 export BIFROST_BUILT_EMULATOR := $(TARGET)
 LIB      := $(OBJDIR)/libbifrost.a
+DESKTOP_LIB := $(OBJDIR)/libbifrost-desktop.so
 CONFIG_STAMP := $(OBJDIR)/.build-config
 SOURCE_STAMP := $(OBJDIR)/.source-list
 MUSL_CC ?= Tools/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc
@@ -155,12 +156,13 @@ endif
 
 .PHONY: all spirvgen spirvgen-check opgen opgen-check nativegen nativegen-check nativegen-expect opgen-thunk opgen-thunk-check proxy-check wlgen wlgen-check wlviewporter wlviewporter-check vkmarshal vkmarshal-check vkcoverage vkcoverage-check vkxml-check glxml-check glcoverage-check egl-check opgen-fpfixed opgen-fpfixed-check test clean install uninstall lib debug setup setup-tests check-all test-capi test-nb generated-check ci FORCE
 
-all: $(TARGET)
+all: $(TARGET) $(DESKTOP_LIB)
 ifeq ($(BUILD_PROFILE),release)
 ifeq ($(TARGET),$(BUILD_DIR)/bifrost-emu)
 ifneq ($(USE_TRACY),1)
 	# Rename over the root copy: a running broker holds it open and cp fails with ETXTBSY.
 	cp $(TARGET) bifrost-emu.new && mv -f bifrost-emu.new bifrost-emu
+	cp $(DESKTOP_LIB) libbifrost-desktop.so.new && mv -f libbifrost-desktop.so.new libbifrost-desktop.so
 endif
 endif
 endif
@@ -344,7 +346,12 @@ $(FPFIX_OUTS): $(FPFIX_SPECS) $(FPFIX_GEN)
 opgen-fpfixed-check:
 	python3 Tools/CodeGen/fpgen.py --check $(FPFIX_SPECS) $(FPFIX_OUTS)
 
-$(TARGET): $(OBJECTS) $(SOURCE_STAMP)
+# Asgard uses the same metadata implementation without starting a child before its app scope.
+$(DESKTOP_LIB): Source/System/Graphics/Display/DesktopRegistry.cpp Source/System/Graphics/Display/DesktopRegistry.hpp $(CONFIG_STAMP)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -shared $< -o $@
+
+$(TARGET): $(OBJECTS) $(SOURCE_STAMP) | $(DESKTOP_LIB)
 	$(CXX) $(CXXFLAGS) $(OBJECTS) -o $@ $(LDFLAGS)
 
 # If flags change without changing a source timestamp, rebuild objects.
@@ -527,6 +534,9 @@ install-linux-app:
 install: $(if $(filter 1,$(INSTALL_EXISTING)),install-check,$(if $(and $(filter 0,$(INSTALL_UID)),$(filter-out 0,$(CHECKOUT_UID)),$(if $(filter 1,$(ALLOW_ROOT_BUILD)),,yes)),install-check,$(TARGET)))
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 "$(TARGET)" "$(DESTDIR)$(PREFIX)/bin/"
+	@if [ -f "$(DESKTOP_LIB)" ]; then \
+		install -D -m 644 "$(DESKTOP_LIB)" "$(DESTDIR)$(PREFIX)/lib/bifrost/libbifrost-desktop.so"; \
+	else echo "The reused build has no shared desktop metadata library."; fi
 	$(MAKE) install-rootfs-setup install-linux-app
 	@set -e; if [ -e Tools/sdl3/lib/libSDL3.so.0 ]; then \
 		install -d "$(DESTDIR)$(PREFIX)/lib/bifrost"; \
@@ -544,6 +554,7 @@ install-check:
 	@if [ ! -x "$(TARGET)" ]; then \
 		echo "error: $(TARGET) is not built. Run make as your user first (so root owns no build files), then sudo make install." >&2; exit 1; \
 	fi
+	@test "$(INSTALL_EXISTING)" = 1 || test -f "$(DESKTOP_LIB)" || { echo "error: $(DESKTOP_LIB) is not built. Run make first." >&2; exit 1; }
 	@[ "$(INSTALL_EXISTING)" = 1 ] || { newer=$$(find Source Include Plugins -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.inc' \) -newer "$(TARGET)" -print -quit 2>/dev/null); \
 	if [ -n "$$newer" ]; then \
 		echo "error: $(TARGET) is older than $$newer. Run make as your user first (so root owns no build files), then sudo make install." >&2; exit 1; \
@@ -554,7 +565,7 @@ uninstall:
 	  for h in "$$HOME" "$$(getent passwd "$$SUDO_USER" 2>/dev/null | cut -d: -f6)"; do \
 	    [ -n "$$h" ] && [ -e "$$h/.local/bin/bifrost-emu" ] && echo "  there is one in $$h/.local: run make uninstall PREFIX=$$h/.local (as yourself, without sudo)"; \
 	  done; true; }
-	rm -f "$(DESTDIR)$(PREFIX)/bin/bifrost-emu" "$(LINUX_APP_BIN_DIR)/bifrost-app"
+	rm -f "$(DESTDIR)$(PREFIX)/bin/bifrost-emu" "$(LINUX_APP_BIN_DIR)/bifrost-app" "$(DESTDIR)$(PREFIX)/lib/bifrost/libbifrost-desktop.so"
 	@set -e; for f in "$(DESTDIR)$(PREFIX)/lib/bifrost/"libSDL3.so*; do \
 		[[ $${f##*/} =~ $(SDL_LIBRARY_RE) ]] || continue; \
 		rm -f "$$f"; \
@@ -651,7 +662,7 @@ uninstall-global:
 	$(MAKE) PREFIX=/usr/local uninstall-asgard uninstall uninstall-rootfs
 
 clean:
-	rm -rf build bifrost-emu bifrost-emu-dbg *.o *.d libbifrost.a
+	rm -rf build bifrost-emu bifrost-emu-dbg *.o *.d libbifrost.a libbifrost-desktop.so
 
 # ── One-click setup ───────────────────────────────────────────────────
 # `make setup` runs the bundled bootstrap script: builds the emulator,

@@ -152,6 +152,31 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("share/bifrost/asgard/Scripts/Android/asgard.py", wrapper.read_text())
         self.assertFalse(list(self.prefix.rglob(".*.new.*")))                     # no temporary files left
 
+    def test_standalone_install_can_pair_the_checkout_desktop_core_without_another_copy(self):
+        (self.checkout / "bifrost-emu").write_bytes(b"checkout build")
+        name = "libbifrost-desktop.so"
+        companion = self.checkout / name
+        companion.write_bytes(b"paired desktop core")
+        self.run_installer(env={"BIFROST_BUILT_EMULATOR": None})
+        self.assertEqual((self.tree / name).read_bytes(), companion.read_bytes())
+        self.prefix = self.work / "paired-prefix"
+        self.tree = self.prefix / "share/bifrost/asgard"
+        installed = self.prefix / "lib/bifrost" / name
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(b"installed emulator core")
+        self.run_installer(env={"BIFROST_BUILT_EMULATOR": None})
+        self.assertFalse((self.tree / name).exists())
+        self.assertEqual(installed.read_bytes(), b"installed emulator core")
+
+    def test_explicitly_different_emulator_does_not_copy_checkout_desktop_core(self):
+        (self.checkout / "bifrost-emu").write_bytes(b"checkout build")
+        name = "libbifrost-desktop.so"
+        (self.checkout / name).write_bytes(b"paired desktop core")
+        emulator = self.work / "not-the-checkout-build"
+        emulator.write_bytes(b"another emulator build")
+        self.run_installer(env={"BIFROST_BUILT_EMULATOR": str(emulator)})
+        self.assertFalse((self.tree / name).exists())
+
     def test_the_wrapper_prefers_the_python_the_appimage_installed(self):
         self.run_installer()
         wrapper = self.prefix / "bin/asgard"

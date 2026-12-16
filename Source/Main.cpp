@@ -52,6 +52,7 @@
 #include "Bifrost/Config.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Graphics/Display/WindowStats.hpp"
+#include "System/Graphics/Display/LinuxDesktopEvent.hpp"
 #include "System/Android/Package/PackageLauncher.hpp"
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Window/WindowBackend.hpp"
@@ -787,6 +788,12 @@ int main(int argc, char** argv) {
     if (android_zygote && (!android_runtime || android_app_id_set)) {
         fprintf(stderr, "bifrost-emu: --android-zygote requires --android-runtime and no fixed app UID\n"); return 2;
     }
+#if defined(BIFROST_THUNK_HAVE_SDL2)
+    const char* scoped_root = getenv("BIFROST_ROOT");
+    if (!android_runtime && !android_services && android_binder_broker.empty() &&
+        android_window_plugin.empty() && (!scoped_root || !*scoped_root))
+        arm64emu::prepare_linux_desktop_event(host_elf);
+#endif
     Emulator emu(android_binder_broker.empty() ? Memory::WINDOW_SIZE_MAX : Memory::BINDER_REALM_WINDOW_SIZE);
     emu.set_android_runtime(android_runtime);
     emu.set_guest_linker(guest_ld);

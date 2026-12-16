@@ -27,6 +27,15 @@ class IdentityTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(APP.argparse.ArgumentTypeError):
                 APP.desktop_id(value)
 
+    def test_renderer_accepts_the_same_dotted_id_edges_as_the_frontend(self):
+        for value in ("_local.Browser", "_local._24", "org.example.foo-bar", "x." + "a" * 198,
+                      "foo.a" + "-" * 48 + "bar"):
+            with self.subTest(value=value), redirect_stdout(io.StringIO()) as written:
+                self.assertEqual(APP.desktop_id(value), value)
+                result = APP.main(["desktop", "--id", value, "--name", "App", "--", "/example/guest"])
+                self.assertEqual(result, 0)
+                self.assertIn("StartupWMClass=" + value + "\n", written.getvalue())
+
     def test_env_is_app_local_and_preserves_overrides(self):
         base = {"SDL_VIDEO_WAYLAND_WMCLASS": "org.example.Existing", "PATH": "/usr/bin",
                 "SDL_VIDEO_X11_WMCLASS": ""}
@@ -98,6 +107,9 @@ class IdentityTest(unittest.TestCase):
             subprocess.run(["make", "-s", "install-linux-app", "USE_SDL2=0", "USE_THUNK_GL=0",
                             f"ROOTFS_SETUP_DIR={setup}", f"LINUX_APP_BIN_DIR={bindir}"],
                            cwd=SCRIPT.parents[2], check=True)
+            library = prefix / "lib/bifrost/libbifrost-desktop.so"
+            library.parent.mkdir(parents=True)
+            shutil.copyfile(SCRIPT.parents[2] / library.name, library)
             command = bindir / "bifrost-app"
             emulator = bindir / "bifrost-emu"
             emulator.write_text('#!/bin/sh\nprintf "%s\\n" "$SDL_APP_ID" "$@"\n')
