@@ -1839,10 +1839,12 @@ private:
       pending_.insert(pending_.end(), gesture_out_.begin(), gesture_out_.end());
       return used;
     };
-    auto view = [&](float x, float y, float &ax, float &ay) {
+    auto view = [&](float x, float y, float &ax, float &ay, bool require_inside = false) {
       int pixel_w = 0, pixel_h = 0;
       if (!app_point(x, y, ax, ay, pixel_w, pixel_h)) return false;
-      gestures_.set_view(fixed_w_ ? fixed_w_ : pixel_w, fixed_w_ ? fixed_h_ : pixel_h);
+      const int app_w = fixed_w_ ? fixed_w_ : pixel_w, app_h = fixed_w_ ? fixed_h_ : pixel_h;
+      if (require_inside && !(ax >= 0 && ay >= 0 && ax < app_w && ay < app_h)) return false;
+      gestures_.set_view(app_w, app_h);
       return true;
     };
     float ax = 0, ay = 0;
@@ -1873,8 +1875,10 @@ private:
       else gestures_.drag_move(cursor_x_, cursor_y_, now, gesture_out_);
       return queue_and_return(true);
     case SDL_EVENT_MOUSE_WHEEL: {
+      // A wheel step over a letterbox bar must not be clamped onto the panel. Ignore it rather than touching
+      // the active pair's positions or idle deadline; those fingers still lift normally.
       if (e.wheel.windowID != id || e.wheel.which == SDL_TOUCH_MOUSEID || mouse_fingers_ ||
-          !view(e.wheel.mouse_x, e.wheel.mouse_y, ax, ay)) return true;
+          !view(e.wheel.mouse_x, e.wheel.mouse_y, ax, ay, /*require_inside=*/true)) return true;
       cursor_x_ = ax; cursor_y_ = ay;
       const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;  // up is positive
       const float dx = e.wheel.x * flip, dy = e.wheel.y * flip;

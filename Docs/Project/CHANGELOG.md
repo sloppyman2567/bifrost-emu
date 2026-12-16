@@ -10,11 +10,13 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
 
-### Updates to the 2.0.0 source tree through December 15
+### Updates to the 2.0.0 source tree through December 16
 
 These changes are in the source tree after the original 2.0.0 build. They aren't in the original release downloads.
 
 #### Installing and using Asgard
+
+- Scrolling over the black bars around a game no longer zooms or pans the game.
 
 - Added an experimental one-file **Save As** option for Android apps that use Create Document. Asgard asks you for a
   new Linux filename, never overwrites an existing file, and does not expose other host files to the app. See

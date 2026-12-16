@@ -370,6 +370,9 @@ bool SDL_PollEvent(SDL_Event *event) {
             event->type = SDL_EVENT_MOUSE_WHEEL; event->wheel.windowID = 1;
             event->wheel.mouse_x = 400; event->wheel.mouse_y = 300;
             event->wheel.y = (float)atof(strchr(what, ':') + 1);
+            if (!strncmp(what, "wheel-at:", 9) &&
+                sscanf(what + 9, "%f,%f,%f,%f", &event->wheel.mouse_x, &event->wheel.mouse_y,
+                       &event->wheel.x, &event->wheel.y) != 4) return false;
             if (strstr(what, "flipped")) event->wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
         } else if (!strncmp(what, "middle-down", 11) || !strncmp(what, "middle-up", 9)) {
             event->type = what[7] == 'd' ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;

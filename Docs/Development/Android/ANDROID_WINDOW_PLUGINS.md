@@ -108,6 +108,8 @@ is bounded per pump. Invalid statuses, types, geometry, actions and nonfinite
 pointer values become `-EPROTO`; error/empty outputs discard poisoned data.
 Mouse back/forward buttons become `KEYCODE_BACK`/`KEYCODE_FORWARD` key events,
 as Android's InputReader synthesizes them.
+The SDL backend ignores wheel steps outside the fitted app panel. This does
+not move, cancel or delay the release of an existing gesture.
 
 V2 descriptors may append optional `show_popup`/`remove_popup` callbacks.
 The required size is `BIFROST_ANDROID_WINDOW_PLUGIN_V2_MIN_SIZE`, the original

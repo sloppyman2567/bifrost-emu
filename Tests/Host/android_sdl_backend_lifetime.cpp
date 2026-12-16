@@ -228,6 +228,32 @@ int main() {
   unsetenv("BIFROST_TEST_SDL_ASPECT_FAIL");
   CHECK(first->set_orientation(0) == 0);
   first.reset();
+  // Wheel anchors in the black bars are not clipped into the app. The 2x window is 1600x1200 pixels;
+  // the 600x1200 portrait panel fills x in [250,550) in desktop units.
+  first = frost::make_sdl_android_window_backend();
+  CHECK(first->open("letterboxed wheel", 800, 600) == 0 && first->set_fixed_size(600, 1200) == 0);
+  CHECK(next("gesture-wheel-at:249,300,0,1") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:550,300,1,0") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:400,300,0,1") == 1 && event.pointer_id == kA && event.action == 0);
+  CHECK(step(kB, 0, 360, 600) && step(kA, 2, 232.8f, 600) && step(kB, 2, 367.2f, 600));
+  // Going over the bar neither moves the existing pair nor skips its normal idle releases.
+  CHECK(next("gesture-wheel-at:0,300,0,1") == 0 && event.type == 0);
+  usleep(250000);
+  CHECK(step(kB, 1, 367.2f, 600) && step(kA, 1, 232.8f, 600) && first->poll(event) == 0);
+  CHECK(next("gesture-wheel-at:250,300,0,1") == 1 && event.pointer_id == kA && event.action == 0);
+  first.reset();
+  // A 1600x600 landscape panel has upper and lower bars instead, at a different desktop scale.
+  first = frost::make_sdl_android_window_backend();
+  CHECK(first->open("letterboxed shift wheel", 800, 600) == 0 && first->set_fixed_size(1600, 600) == 0);
+  CHECK(next("once:scale1#9") == 0 && first->pixel_density() == 1.0);
+  setenv("BIFROST_TEST_SDL_SHIFT", "1", 1);
+  CHECK(next("gesture-wheel-at:800,299,0,1") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:800,900,0,1") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:800,600,0,1") == 1 && event.pointer_id == kA && event.action == 0);
+  CHECK(step(kB, 0, 860, 300) && step(kA, 2, 740, 330) && step(kB, 2, 860, 330));
+  unsetenv("BIFROST_TEST_SDL_SHIFT");
+  unsetenv("BIFROST_TEST_SDL_EVENT");
+  first.reset();
   // A resizable app that asks for an orientation still keeps its window in that shape, and an error setting the lock fails
   // the request and leaves the window as it was.
   std::ofstream(log, std::ios::trunc).close();

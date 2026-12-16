@@ -35,6 +35,7 @@ Press **F11** in the game to enter or leave fullscreen. For other changes, open 
 in Asgard, save and restart the game. Try one change at a time.
 
 - **Stretched image:** set **Window** to **Keep the app's shape**. Black bars can appear when the shapes differ.
+  Move the pointer onto the picture to zoom or pan with the mouse wheel. Scrolling over the black bars does nothing.
 - **Slow at fullscreen:** try a lower **Resolution**. This changes how much the game draws, not the size of your window.
 - **Uneven motion:** try **Frame rate → 60 Hz**. This changes the refresh rate the game sees,
   not your monitor's settings. Switch back to **Match the display** to undo it.
