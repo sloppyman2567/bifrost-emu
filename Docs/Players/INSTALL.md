@@ -103,10 +103,15 @@ use `python3 Scripts/Setup/bifrost-app.py` instead.
 
 SDL windows can share this ID on Wayland and X11 while keeping their own window titles. Existing
 SDL identity overrides take precedence; direct Wayland clients can choose their own IDs.
-On systems with a systemd user manager, launching from another desktop app's scope lets KDE
-System Monitor group the guest under its own entry. Custom scopes that set resource limits stay
-in place. Containers with a separate PID namespace also keep their current group. The individual process still runs as `bifrost-emu`, and opening extra windows does not
-start another emulator.
+For a separate entry in KDE System Monitor, leave out `--no-display` and open the saved shortcut
+from KDE's application menu. When KDE uses its systemd launcher, Bifrost and any processes the
+guest creates share the app's own group. Look for the app name and icon in **Applications**.
+Individual rows in **Processes** can still say `bifrost-emu`. Opening extra windows does not start
+another emulator.
+
+Running a command in a terminal is different. The automatic SDL taskbar identity does not move
+the process tree. The explicit launcher can use the shared Asgard grouping before the guest
+starts, but keeps the original group if it can't verify the local systemd user bus.
 
 ## If something goes wrong
 
