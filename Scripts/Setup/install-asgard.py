@@ -6,7 +6,7 @@ Usage:
   ./Scripts/Setup/install-asgard.py --prefix DIR    # DIR/share/bifrost/asgard and DIR/bin/asgard
   ./Scripts/Setup/install-asgard.py --system        # /usr/local (needs root)
   ./Scripts/Setup/install-asgard.py --dry-run       # list what would be built and what would change, write nothing
-  ./Scripts/Setup/install-asgard.py --no-build      # install only what is already built; stop if anything is missing
+  ./Scripts/Setup/install-asgard.py --no-build      # install only what is already built; stop if any is missing or old
   ./Scripts/Setup/install-asgard.py --verify        # also compare file contents, not just size and time
   ./Scripts/Setup/install-asgard.py --check-prefix  # only check that the prefix can be installed to
   ./Scripts/Setup/install-asgard.py --uninstall     # remove it from the chosen prefix
@@ -15,6 +15,7 @@ In a checkout, the install first builds what the checkout lacks or has out of da
 Java changed, the adapters after theirs, a framework tree older than its scripts, anything not yet downloaded:
 `make android-provision`, which keeps what is current), so updating is `git pull` and this. That runs as the
 checkout's owner when this runs as root, so `sudo make install-asgard` leaves no root-owned files in build/.
+--no-build and --offline build nothing, and stop before writing when a built part is out of date.
 The pinned microG APKs are downloaded here when they are missing or the wrong size; --dry-run only reports
 them. The marker also records the emulator build this install belongs with (BIFROST_BUILT_EMULATOR, which the Makefile
 exports, or the checkout's bifrost-emu), so that `asgard` can warn when another build runs it. The install is a self-contained copy of what Asgard reads (about 1 GiB: scripts, signing/dex tools,
@@ -407,12 +408,30 @@ def owner_options():
             "extra_groups": os.getgrouplist(owner.pw_name, info.st_gid)}
 
 
+def provisioning_script():
+    """This checkout's android_provisioning.py, or None in a setup tree that has nothing to build from."""
+    script = ROOT / "Scripts/Android/android_provisioning.py"
+    return script if script.is_file() and (ROOT / "Makefile").is_file() else None
+
+
+def stale_provisioning():
+    """[(problem, how to fix it)] for built parts that no longer match their sources, for the installs that don't build
+    first. Such a part passes missing_provisioning() and then stops every app at launch."""
+    script = provisioning_script()
+    if script is None:
+        return []
+    result = subprocess.run([sys.executable, "-B", str(script), "--check", "--json"], cwd=ROOT,
+                            stdout=subprocess.PIPE, text=True, check=True, **owner_options())
+    return [(f"{step['title']} is out of date", step["command"])
+            for step in json.loads(result.stdout)["missing"] if step["state"] == "out of date"]
+
+
 def build_missing(dry_run):
     """Build what this checkout lacks or has out of date, with Scripts/Android/android_provisioning.py: the same steps
     as `make android-provision` and `asgard setup`, each of which keeps what is current. An installed copy's setup tree
     has no sources and no Makefile, and is left to the check in missing_provisioning()."""
-    script = ROOT / "Scripts/Android/android_provisioning.py"
-    if not script.is_file() or not (ROOT / "Makefile").is_file():
+    script = provisioning_script()
+    if script is None:
         return
     command = [sys.executable, "-B", str(script)] + (["--check"] if dry_run else [])
     sys.stdout.flush()
@@ -420,7 +439,7 @@ def build_missing(dry_run):
     if result.returncode and not dry_run:
         sys.exit("error: could not build what this checkout needs for Android (the reason is above); nothing was "
                  "installed.\n  Fix that and run this again: steps already done are kept, and an interrupted "
-                 "download resumes.\n  --no-build installs what is built and stops at what is missing.")
+                 "download resumes.\n  --no-build installs what is built and stops at what is missing or out of date.")
 
 
 def paired_emulator():
@@ -542,11 +561,15 @@ def install(prefix, verify, dry_run, build=True, offline=False):
     if build:
         build_missing(dry_run)
     missing = missing_provisioning()
+    advice = "make provision-asgard runs every step"
+    if not missing and not build:
+        missing = stale_provisioning()
+        advice = "make android-provision rebuilds them; then install again"
     if missing:
         print("error: this checkout is not fully provisioned for Android:", file=sys.stderr)
         for problem, how in missing:
             print(f"  {problem}" + (f"  ->  {how}" if how else ""), file=sys.stderr)
-        print("  (make provision-asgard runs every step)", file=sys.stderr)
+        print(f"  ({advice})", file=sys.stderr)
         sys.exit(1)
     check_prefix(prefix, writing=not dry_run)
     tree = prefix / "share/bifrost/asgard"
@@ -636,7 +659,7 @@ def main():
     where.add_argument("--prefix", type=Path, help="install under DIR/share/bifrost and DIR/bin")
     parser.add_argument("--dry-run", action="store_true", help="list what would change and write nothing")
     parser.add_argument("--no-build", action="store_true",
-                        help="do not build what is missing or out of date first; stop at what is missing")
+                        help="do not build first; stop if anything is missing or out of date")
     parser.add_argument("--offline", action="store_true", help="use existing files only; never build or download")
     parser.add_argument("--verify", action="store_true", help="compare contents as well as size and time")
     parser.add_argument("--check-prefix", action="store_true",

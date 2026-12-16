@@ -211,7 +211,8 @@ if [ "$REUSE_BUILD" = 1 ]; then
     step "Installing the existing build to $PREFIX"
     run make install-check INSTALL_EXISTING=1
     if [ "$MODE" = asgard ]; then
-        run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install-asgard PREFIX="$PREFIX" ASGARD_OFFLINE=1
+        run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install-asgard PREFIX="$PREFIX" ASGARD_OFFLINE=1 \
+            || die "nothing was installed (the reason is above); 'make android-provision' brings the Android files up to date"
     fi
     run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install PREFIX="$PREFIX" INSTALL_EXISTING=1
 else

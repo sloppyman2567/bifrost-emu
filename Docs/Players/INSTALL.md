@@ -12,6 +12,8 @@ an older build. The warning doesn't start a build. Run `make` yourself, then rep
 Local C/C++ build files count too; unrelated files and documentation don't. The check is an advisory, not a
 reproducible-build guarantee. If Make says it has nothing to do but the warning remains (for example,
 after restoring old timestamps), run `make -B` to rebuild.
+If an Android part is out of date (for example after `git pull`), the install stops before copying
+anything: run `make android-provision`, then repeat the install command.
 If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
 with `type -a bifrost-emu asgard`.
 

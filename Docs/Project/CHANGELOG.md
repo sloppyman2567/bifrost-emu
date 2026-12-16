@@ -24,6 +24,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - In `sh install.sh`, pressing Enter now installs plain `bifrost-emu`, and choosing Asgard from the menu also
   offers the Linux rootfs.
 
+- `make install-local` and menu choice 3 now stop when the Android files are out of date, instead of installing
+  a copy where no game starts. Run `make android-provision`, then install again.
+
 - Installing an app now saves its icon, so shortcuts and System Monitor can show it. If an app installed from the
   command line is still missing its icon, run `asgard refresh-icons`.
 

@@ -663,13 +663,18 @@ class AsgardInstallTests(unittest.TestCase):
         named = self.make("-f", "Makefile", "-f", str(include), "show", "TARGET=elsewhere/bifrost-emu")
         self.assertIn("[elsewhere/bifrost-emu]", named.stdout)
 
-    def provisioning_stub(self, status=0, makefile=True):
-        """A checkout (it has a Makefile) whose android_provisioning.py records how it was run and exits with `status`."""
+    def provisioning_stub(self, status=0, makefile=True, stale=()):
+        """A checkout (it has a Makefile) whose android_provisioning.py records how it was run and exits with `status`.
+        Asked with --check --json, it reports the `stale` titles as out of date."""
         ran = self.work / "provisioning-ran"
         if makefile:
             (self.checkout / "Makefile").write_text("")
         (self.checkout / "Scripts/Android/android_provisioning.py").write_text(
-            f"import sys\nopen({str(ran)!r}, 'a').write(' '.join(sys.argv[1:]) + '|')\nsys.exit({status})\n")
+            f"import json, sys\nopen({str(ran)!r}, 'a').write(' '.join(sys.argv[1:]) + '|')\n"
+            f"if '--json' in sys.argv:\n"
+            f"    print(json.dumps({{'missing': [{{'title': t, 'command': 'rebuild', 'state': 'out of date'}}"
+            f" for t in {list(stale)!r}]}}))\n    sys.exit(0)\n"
+            f"sys.exit({status})\n")
         return ran
 
     def test_a_checkout_is_built_before_it_is_installed(self):
@@ -699,8 +704,16 @@ class AsgardInstallTests(unittest.TestCase):
     def test_no_build_installs_what_is_built_and_runs_no_build(self):
         ran = self.provisioning_stub(status=3)
         self.run_installer("--no-build")
-        self.assertFalse(ran.exists())
+        self.assertEqual(ran.read_text(), "--check --json|")                    # asked what is stale, built nothing
         self.assertTrue(self.tree.is_dir())
+
+    def test_an_install_that_does_not_build_refuses_an_out_of_date_part(self):
+        self.provisioning_stub(stale=["App launcher"])
+        for option in ("--no-build", "--offline"):
+            with self.subTest(option=option):
+                output = self.run_installer(option, expect=1)
+                self.assertIn("App launcher is out of date  ->  rebuild", output)
+                self.assertFalse(self.prefix.exists())                          # stopped before anything was written
 
     def test_a_setup_tree_without_a_makefile_has_nothing_to_build_from(self):
         ran = self.provisioning_stub(status=3, makefile=False)
