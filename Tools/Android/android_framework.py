@@ -60,8 +60,7 @@ SHARED_LIBRARIES = {
 # runtime. The daemon aborts without its seccomp policy, read from the media APEX; the image's /system/etc copies are
 # byte-identical to it. Bifrost's prctl(PR_SET_SECCOMP) accepts the filter without applying it, so it never reaches the host.
 # The pinned LineageOS image ships no /system/bin/mediaserver (that daemon is part of the AOSP SDK system image), so
-# media.player and media.resource_manager have no program to run: CodecServices still names the path, so those two
-# services cannot start on this base.
+# bifrost-media-resource starts media.player and media.resource_manager there instead (media_resource.c).
 # android.media.SoundPool, audiofx.AudioEffect and android.renderscript load their JNI libraries by name, and RenderScript
 # dlopens its CPU driver, so no DT_NEEDED graph reaches them; they ride here for the same pinned upgrade of an existing tree.
 # install path -> (image path, sha256, executable).

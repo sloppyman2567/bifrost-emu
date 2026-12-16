@@ -83,9 +83,9 @@ def install(root, system, work):
     # "software" store, decoded in emulated ARM64 rather than on the host GPU,
     # so video stays available without any Google-only partition.
     host_bridge = vendor.is_file()
-    dump(system, "/system/lib64/libresourcemanagerservice.so",
-         root / "system/lib64/libresourcemanagerservice.so")
-    # Resolve the resource manager in the app/system scope before adding the
+    for name in ("libresourcemanagerservice.so", "libmediaplayerservice.so"):
+        dump(system, "/system/lib64/" + name, root / "system/lib64" / name)
+    # Resolve the media server's libraries in the app/system scope before adding the
     # private codec APEX. Its libstagefright_foundation ABI is different.
     graph, _ = android_art.native_dependencies(root, system, limit=1024)
     android_art.unpack_apex(system, "media.swcodec", "capex", work, root)
@@ -131,6 +131,7 @@ def install(root, system, work):
                        "-Wl,--allow-shlib-undefined", str(ROOT / "Tests/Unit/android_bionic_start.S"),
                        str(source / "media_resource.c"),
                        str(root / "system/lib64/libresourcemanagerservice.so"),
+                       str(root / "system/lib64/libmediaplayerservice.so"),
                        str(root / "system/lib64/libbinder_ndk.so"), str(bionic / "libc.so"),
                        "-o", str(root / "system/bin/bifrost-media-resource")], check=True)
     if host_bridge:

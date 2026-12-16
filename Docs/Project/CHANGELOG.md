@@ -231,6 +231,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Runtime, builds and tests
 
+- Videos that games play through Android's media player, such as Goat Simulator's intro, open again.
+
 - A game that crashed no longer sits frozen forever when its crash reporter fails: the reporter's process now ends,
   so the game can close.
 

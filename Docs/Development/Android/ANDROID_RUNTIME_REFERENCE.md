@@ -1008,7 +1008,8 @@ the whole path through `ContentResolver`, and `test_android_framework.py` checks
 
 The broker runs the image's real `/system/bin/mediaserver` as UID 1013 in the slot that ran `bifrost-media-resource`
 (`CodecServices`), so it provides `media.player` as well as `media.resource_manager`. An image without `mediaserver` (the
-LineageOS GSI) runs `bifrost-media-resource` in that slot, which provides `media.resource_manager` only. `MediaMetadataRetriever` and
+LineageOS GSI) runs `bifrost-media-resource` in that slot, which starts `MediaPlayerService` and the resource manager from
+the image's libraries, as `main_mediaserver.cpp` does. `MediaMetadataRetriever` and
 `MediaPlayer` reach the real `MediaPlayerService`, NuPlayer and the Codec2 stack. Its binary and four libraries are pinned in
 `MEDIA_EXTRACTOR` (`android_framework.py`) and added in place, as is `libsoundpool.so`, which `android.media.SoundPool` loads by
 name. Checked: FNAF Mobile Port (libGDX, Catrobat) runs with picture and sound, by eye. `make test-android-goldfish-media` and
@@ -1021,8 +1022,8 @@ Apps use Android's real MediaCodec/Codec2 stack; there are no Java or JNI
 codec substitutes. The LineageOS base image has no vendor partition, so
 compressed packets decode with its own `c2.android.*` soft decoders on the
 emulated CPU instead of the host: video stays available, and is slower.
-`media.extractor` is the image's real daemon; `media.player` would need
-`/system/bin/mediaserver`, which this image does not ship (see below).
+`media.extractor` is the image's real daemon. The image ships no
+`/system/bin/mediaserver`, so `bifrost-media-resource` provides `media.player` (see above).
 
 - **Provisioning.** Framework schema 9 (`Tools/Android/android_codecs.py`)
   extracts the image's real media.swcodec APEX, ResourceManagerService and

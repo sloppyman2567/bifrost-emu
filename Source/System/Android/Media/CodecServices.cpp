@@ -32,8 +32,8 @@ struct CodecServices::Impl {
         Clock::time_point started{}, retry{};
     };
     std::array<Service, 4> services{{
-        // mediaserver also publishes media.player; an image without it (the LineageOS GSI) gets the resource
-        // manager alone through bifrost-media-resource (Guest/Android/Launchers/media_resource.c).
+        // mediaserver also publishes media.player; for an image without it (the LineageOS GSI) bifrost-media-resource
+        // starts the same two services (Guest/Android/Launchers/media_resource.c).
         {"resource", "media.resource_manager", "1013", "/system/bin/mediaserver"},
         {"extractor", "media.extractor", "1040", "/system/bin/mediaextractor"},
         {"host", "android.hardware.media.c2.IComponentStore/default", "1046", "/apex/com.android.media.swcodec/bin/mediaswcodec"},
