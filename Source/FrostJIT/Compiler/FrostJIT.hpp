@@ -1556,9 +1556,9 @@ private:
     // block at guest PCs shifted by compile_pc_bias_ proves which fields
     // depend on the guest address. Normal compiles emit the same bytes as
     // without the cache.
-    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc };
+    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc, SelfloopPc32 };
     struct Imm64Field {
-        uint32_t offset;   // code-buffer offset of the 8 immediate bytes
+        uint32_t offset;   // code-buffer offset of the immediate (4 bytes only for SelfloopPc32)
         uint64_t value;
         HostReloc kind;
         uint32_t edge;     // index among this compile's edges (HostReloc::Edge)

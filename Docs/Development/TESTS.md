@@ -266,7 +266,9 @@ run (over 90 % hits), verify mode (no mismatch), damaged `main.bin` and truncate
 correct), a 1 MiB budget (file bytes on disk stay within it), two concurrent writers and their merge, a codegen
 switch (separate fingerprint), `Tests/Unit/jit_disk_cache_relocated.elf` mapping one code page from a file at
 0x10000000 and then 0x7000000000 (verify finds the record equal to a fresh compile, the high mapping reuses it;
-the previous distance-based immediate rule failed this), a fourth build whose budget holds about two of the three existing directories
+the previous distance-based immediate rule failed this). It also runs that fixture with a parked thread:
+its exact loop must record a typed stop-PC relocation, then pass verification and replay at the
+second address. The script checks a fourth build whose budget holds about two of the three existing directories
 (older ones pruned, nothing it records dropped) and a group-writable cache directory (cache off, program
 unaffected). It passed 10 runs in a row when it was written. It does not cover Android apps, code-cache renewals in a game or
 network filesystems; [JIT.md](JIT.md#persistent-translation-cache)

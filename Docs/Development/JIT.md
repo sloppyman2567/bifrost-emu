@@ -237,6 +237,8 @@ With a code cache budget of at least 128 MiB, the shared JIT keeps the last 16,3
 
 `g_jit_preempt_epoch` changes every millisecond, whenever a block is retired, and whenever code or mappings are invalidated. Backward jumps and indirect branches compare it and return to the dispatcher if it changed. Single-threaded code counts 256 jumps instead. A published multithreaded self-loop checks `cpu.jit_stop_pc` once on entry; single-threaded loops compare it at each back edge, and the dispatcher checks it at every entry.
 
+An eligible multithreaded self-loop records the low 32 bits of its entry stop PC as a relocation. An independent shifted compile still checks the entire block. For this check, replay rewrites only that immediate. A match on the low bits can only cause an early return for the dispatcher to check the full address. Back edges and the epoch poll are unchanged.
+
 ### Several compilers at once
 
 Several threads can translate at the same time (`Runtime/Compilers.cpp`). The **core** is the main `FrostJIT` object, which owns the code buffer and tables. A **compiler** is another `FrostJIT` object that uses them. A thread takes a compiler, translates without a lock, and publishes the result under the table lock (`adopt_staged`). There is one compiler per CPU, at most 16, and never more than the cache can give eight 256 KiB chunks each; a thread gets the one it had last if it's free.

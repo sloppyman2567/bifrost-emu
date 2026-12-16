@@ -567,8 +567,10 @@ A new history section can make an older "not measured" or "next section" line wr
   each native call's stack.
 - The persistent cache (`Runtime/CacheRecording.cpp`) reuses Lean bytes in later processes. An emitter
   that embeds a host address emits it as imm64 and calls `note_host_reloc` right after; a guest PC goes
-  through the imm64 form when `wide_guest_pc` says so; compile-time guest reads use `fetch_address`
-  (the proof compile shifts PCs). Undeclared host addresses make blocks unrecordable (they are caught,
+  through the imm64 form when `wide_guest_pc` says so. The MT self-loop entry check is the sole
+  four-byte guest PC field; keep its independent shifted proof and exact entry-compare encoding.
+  Replay may substitute only the block's own low PC bits. Compile-time guest reads use
+  `fetch_address` (the proof compile shifts PCs). Undeclared host addresses make blocks unrecordable (they are caught,
   not reused), so a missing declaration shows as `host-address` in `[JIT] disk cache unrecordable:`.
   Only extend `typed_shape` when neither instruction selection nor unlabelled bytes depend on the shifted
   PC or code base. Label guest PC fields at their emitters, never by value alone. Unknowns must retain

@@ -3,9 +3,10 @@
 //
 // A recording compile (recording_) is an ordinary public Lean compile of
 // code mapped from a file. Its 64-bit immediates are logged, the sites that
-// embed host addresses name them (note_host_reloc) and every constant a
-// 32-bit form could hold takes its imm64 form (wide_guest_pc). A closed
-// set of blocks can label every relocation directly. For all others and
+// embed host addresses name them (note_host_reloc) and constants take the
+// imm64 form (wide_guest_pc). The MT self-loop entry stop check explicitly
+// labels its low 32-bit guest PC instead. A closed set of blocks can label
+// every relocation directly. For all others and
 // in verify mode compile again with a page-aligned PC bias (record_oracle_:
 // fetches subtract the bias, nothing is published, everything it appended
 // is removed again). Outside the logged fields both compiles must emit the
@@ -47,7 +48,7 @@ enum RecordFailure : int {
     kRecordOk = -1, kFailCapture = 0, kFailSpan, kFailBias, kFailShape, kFailField, kFailHostAddress,
     kFailBytes, kFailEdges, kFailFaults, kFailDeps, kFailEntry, kFailOther,
 };
-enum class Reloc : uint8_t { GuestPc = 1, CodeAbs, Image, JitObject, Window, PageFlags, Edge };
+enum class Reloc : uint8_t { GuestPc = 1, CodeAbs, Image, JitObject, Window, PageFlags, Edge, SelfloopPc32 };
 
 struct NativeBody {
     uint32_t code_bytes, reloc_count, edge_count, fault_count, word_count, dep_count, dep_words;
@@ -57,6 +58,21 @@ struct NativeBody {
     int64_t chain_target_rel, taken_target_rel;
 };
 struct RelocRecord { uint32_t offset; uint8_t kind, pad[3]; uint32_t edge, pad2; int64_t value; };
+// The only relocatable 32-bit field is cmp dword [rbx+jit_stop_pc],imm32
+// followed by the entry's JNE. Require the full instruction context: this
+// relocation may not write to an arbitrary four-byte span of native code.
+static bool valid_selfloop_pc32(const uint8_t* code, size_t bytes, size_t off) {
+    if (off < 6 || off > bytes || bytes - off < 10 ||
+        code[off - 6] != 0x81 || code[off - 5] != 0xbb ||
+        code[off + 4] != 0x0f || code[off + 5] != 0x85)
+        return false;
+    uint32_t disp;
+    memcpy(&disp, code + off - 4, sizeof disp);
+    return disp == offsetof(CPU, jit_stop_pc);
+}
+static size_t reloc_width(Reloc kind) {
+    return kind == Reloc::SelfloopPc32 ? sizeof(uint32_t) : sizeof(uint64_t);
+}
 struct EdgeRecord { uint32_t slot_off, cold_off; int64_t target_rel; uint8_t cold_entry, pad[7]; };
 struct FaultRecord { uint32_t site_off, stub_off; };
 struct DepRecord { int64_t pc_rel; uint32_t count, pad; };
@@ -239,7 +255,8 @@ void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t bloc
     c.fields.clear();
     c.fields.reserve(imm64_fields_.size());
     for (const Imm64Field& f : imm64_fields_) {
-        if (f.offset < block_start || f.offset + 8 > code_buf_used_) continue;
+        const size_t width = f.kind == HostReloc::SelfloopPc32 ? 4 : 8;
+        if (f.offset < block_start || f.offset + width > code_buf_used_) continue;
         // An edge field must hold the cell of the edge it names.
         if (f.kind == HostReloc::Edge && (record_edge_mark_ + f.edge >= mt_edges_.size() ||
             f.value != reinterpret_cast<uint64_t>(mt_edges_[record_edge_mark_ + f.edge]->target.word.get())))
@@ -348,7 +365,7 @@ bool FrostJIT::typed_shape(const CompileCapture& a) const {
     for (const auto& edge : a.edges) if (!target(edge.target_pc)) return false;
     for (const auto& dep : a.deps) if (!target(dep.first)) return false;
     for (const auto& f : a.fields) {
-        if (f.kind == HostReloc::None) return false;
+        if (f.kind == HostReloc::None || f.kind == HostReloc::SelfloopPc32) return false;
         if (f.kind == HostReloc::GuestPc && !target(f.value) &&
             (f.value < a.start_pc || f.value >= end || (f.value & 3)) &&
             std::find(address_values.begin(), address_values.end(), f.value) == address_values.end()) return false;
@@ -392,6 +409,20 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
         RelocRecord r{};
         r.offset = fa.offset;
         switch (fa.kind) {
+            case HostReloc::SelfloopPc32: {
+                if (!other || fa.value != a.start_pc || other->value != proof->start_pc ||
+                    !valid_selfloop_pc32(a.code.data(), a.code.size(), fa.offset) ||
+                    !valid_selfloop_pc32(proof->code.data(), proof->code.size(), other->offset))
+                    return kFailField;
+                uint32_t first, shifted;
+                memcpy(&first, a.code.data() + fa.offset, sizeof first);
+                memcpy(&shifted, proof->code.data() + other->offset, sizeof shifted);
+                if (first != uint32_t(a.start_pc) || shifted != uint32_t(proof->start_pc) ||
+                    uint32_t(shifted - first) != uint32_t(bias))
+                    return kFailField;
+                r.kind = uint8_t(Reloc::SelfloopPc32);  // always this block, not a caller-selected address
+                break;
+            }
             case HostReloc::GuestPc:
                 if (!other) {
                     r.kind = uint8_t(Reloc::GuestPc);
@@ -449,13 +480,14 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
         relocs.push_back(r);
     }
     // Relocations are in emission order. Compare every byte outside the
-    // proven imm64 fields, including constant immediates, in whole spans.
+    // proven address fields, including constant immediates, in whole spans.
     size_t cursor = 0;
     for (const auto& r : relocs) {
         const size_t at = r.offset;
-        if (at < cursor || at + 8 > a.code.size()) return kFailField;
+        const size_t width = reloc_width(Reloc(r.kind));
+        if (at < cursor || at + width > a.code.size()) return kFailField;
         if (proof && at > cursor && memcmp(a.code.data() + cursor, proof->code.data() + cursor, at - cursor)) return kFailBytes;
-        cursor = at + 8;
+        cursor = at + width;
     }
     if (proof && cursor < a.code.size() && memcmp(a.code.data() + cursor, proof->code.data() + cursor, a.code.size() - cursor))
         return kFailBytes;
@@ -543,7 +575,7 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
     out.insert(out.end(), a.code.begin(), a.code.end());
     // Canonical code: relocated fields hold no process-specific value.
     uint8_t* code_out = out.data() + out.size() - a.code.size();
-    for (const auto& r : relocs) memset(code_out + r.offset, 0, 8);
+    for (const auto& r : relocs) memset(code_out + r.offset, 0, reloc_width(Reloc(r.kind)));
     while (out.size() % 8) out.push_back(0);
     return kRecordOk;
 }
@@ -777,7 +809,13 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
     for (uint32_t i = 0; i < body.reloc_count; ++i) {
         RelocRecord r; memcpy(&r, relocs + i * sizeof r, sizeof r);
         uint64_t v = 0;
-        switch (Reloc(r.kind)) {
+        const Reloc kind = Reloc(r.kind);
+        switch (kind) {
+            case Reloc::SelfloopPc32:
+                if (!mt_active() || !(body.flags & kHasSelfloop) || count || r.value ||
+                    !valid_selfloop_pc32(code, body.code_bytes, r.offset)) { ok = false; break; }
+                v = uint32_t(start_pc);
+                break;
             case Reloc::GuestPc: v = start_pc + uint64_t(r.value); break;
             case Reloc::CodeAbs:
                 if (count && r.value < prefix) { ok = false; break; }
@@ -793,9 +831,10 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
                 break;
             default: ok = false;
         }
-        if (!ok || size_t(r.offset) + 8 > body.code_bytes || (i && r.offset < prefix)) { ok = false; break; }
+        const size_t width = reloc_width(kind);
+        if (!ok || size_t(r.offset) + width > body.code_bytes || (i && r.offset < prefix)) { ok = false; break; }
         uint8_t* const base = i ? dst : code_buf_ + entry_start;
-        memcpy(base + r.offset, &v, 8);
+        memcpy(base + r.offset, &v, width);
     }
     for (uint32_t i = 0; ok && i < body.fault_count; ++i) {
         FaultRecord f; memcpy(&f, faults + i * sizeof f, sizeof f);

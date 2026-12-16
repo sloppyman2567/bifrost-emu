@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Relocate the multithreaded self-loop stop PC (2026-12-15)
+
+A multithreaded self-loop compares its own guest PC with a callback sentinel on
+entry. The recording proof used to reject that block because the shifted compile
+changed the embedded low 32 bits. The emitter now labels that four-byte field.
+The proof checks both instructions and all other bytes; the installer checks the
+compare's encoding and fills in the new block's own PC. Untyped fields still
+need the existing proof. Normal JIT emission and the epoch poll are unchanged.
+
+In the file-backed fixture, the five-instruction guest loop installed a 269-byte
+translation at `0x1000000c` and `0x700000000c`. The previous byte comparison
+rejected it at both addresses. The fixture checks the loop result and confirms
+the loop's own relocation record instead of relying on cache hits from libc.
+The disk-cache suite and JIT verifier passed.
+
+On the Ryzen 7 5800X3D (CPU 3), paired warm-cache Android SQLite and zlib
+controls did not resolve a timing change. SQLite (26 pairs) was +1.17% guest
+thread CPU and +0.76% wall by paired median; zlib was -0.76% CPU and -1.00%
+wall. This restores cache coverage; it is not a measured startup win.
+
 ## Group static branch targets in multithreaded code (2026-12-15)
 
 Generated direct jumps and calls still load a single atomic target. A code lease now allocates

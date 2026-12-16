@@ -122,6 +122,17 @@ relocated_run() {  # relocated_run LOG ADDRESS [ENV...]: the code page mapped at
 relocated_run relocated_low 0x10000000 BIFROST_JIT_DISK_CACHE=verify
 relocated_run relocated_high 0x7000000000 BIFROST_JIT_DISK_CACHE=verify
 relocated_run relocated_reuse 0x7000000000 BIFROST_JIT_DISK_CACHE=1
+# Same threaded loop at placements whose low 32 bits differ.
+for step in low high replay; do
+    address=0x10000000
+    mode=verify
+    if [[ $step != low ]]; then address=0x7000000000; fi
+    if [[ $step == replay ]]; then mode=1; fi
+    env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE_DIR="$work/relocated-mt-cache" \
+        BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=0 BIFROST_JIT_DISK_CACHE="$mode" \
+        timeout -s KILL 60 "$emu" --verbose "$relocated" "$address" "$work/kernel-mt.bin" mt \
+        > "$work/relocated-mt-$step.log" 2>&1
+done
 # The first fault sees incoming flags. Later trips see the preceding SUBS.
 for phase in record replay verify; do
     mode=1
@@ -134,7 +145,7 @@ mkdir -m 0775 "$work/shared"
 env -u BIFROST_ROOT BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$work/shared" \
     timeout -s KILL 60 "$emu" --verbose "$fixture" > "$work/shared.log" 2>&1
 python3 - "$work" "$budget_bytes" "$fingerprints_after_prune" "$pruned_bytes" "$prune_mb" <<'PY'
-import pathlib,re,sys
+import pathlib,re,struct,sys
 work=pathlib.Path(sys.argv[1])
 def stats(name,passed='jit_dispatch_cache_growth: ALL PASS'):
     log=(work/f'{name}.log').read_text()
@@ -190,6 +201,29 @@ assert low['recorded']>100 and high['verify_mismatches']==0 and high['hits']>100
 assert 'differs from a fresh compile' not in (work/'relocated_high.log').read_text()
 assert again['hits']>100 and again['misses']<=10,again
 print(f"code moved from 0x10000000 to 0x7000000000: {high['hits']} records equal to fresh compiles, {again['hits']} reused")
+mt_low,mt_proof,mt_reused=map(moved,('relocated-mt-low','relocated-mt-high','relocated-mt-replay'))
+assert mt_low['recorded'] and mt_proof['hits'] and mt_reused['hits'], (mt_low,mt_proof,mt_reused)
+assert mt_proof['typed_mismatches']==mt_proof['verify_mismatches']==0,mt_proof
+# Aggregate cache hits can all come from libc. Confirm the file-backed
+# five-instruction target loop itself has an MT record with a typed
+# entry-stop immediate; it must now survive the shifted proof.
+loop_words=struct.pack('<5I',0xca030042,0x8b000042,0x93c21c42,0xf1000400,0x54ffff81)
+found=False
+for main in (work/'relocated-mt-cache').glob('*/*/main.bin'):
+    data=main.read_bytes()
+    index,count=struct.unpack_from('<2Q',data,32)
+    for at in range(index,index+count*24,24):
+        _,start,_,_=struct.unpack_from('<QQII',data,at)
+        if data[start+40]!=1 or data[start+41]!=0: continue
+        if struct.unpack_from('<Q',data,start+16)[0]!=12: continue
+        component=struct.unpack_from('<7I',data,start+48)
+        _,nr,ne,nf,nw,_,_=component
+        roff=start+48+80
+        words=roff+24*(nr+ne)+8*nf
+        if nw!=5 or data[words:words+20]!=loop_words: continue
+        found |= any(data[roff+24*j+4]==8 for j in range(nr))
+assert found,'no MT self-loop record with a typed stop PC'
+print('MT self-loop: cache records survive changing the guest stop-PC address')
 first,second,proof=(stats('countdown-'+phase,'jit_countdown: fault frames PASS')
                     for phase in ('record','replay','verify'))
 assert first['recorded']>0 and second['hits']>0 and proof['hits']>0,(first,second,proof)

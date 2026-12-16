@@ -57,6 +57,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- The experimental disk cache can reuse eligible multithreaded loops after they move to a
+  different guest address. Callback and preemption checks are unchanged.
+
 - On multithreaded guests, FrostJIT groups the target addresses of direct jumps and calls so
   the CPU can read them without fetching each jump's bookkeeping. An
   [Android SQLite workload](../archive/JIT-history.md#group-static-branch-targets-in-multithreaded-code-2026-12-15)

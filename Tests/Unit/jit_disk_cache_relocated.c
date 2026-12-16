@@ -6,6 +6,7 @@
  * compile at the other. The result is checked against the same loop in C. */
 #include <fcntl.h>
 #include <stdint.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,8 +36,19 @@ static uint64_t reference(uint64_t n) {
     return acc;
 }
 
+static int park_pipe[2];
+static void* park(void* unused) {
+    (void)unused;
+    char value;
+    if (read(park_pipe[0], &value, 1) != 1) abort();
+    return NULL;
+}
+
 int main(int argc, char** argv) {
-    if (argc != 3) { fprintf(stderr, "usage: %s ADDRESS FILE\n", argv[0]); return 2; }
+    const int mt = argc == 4 && !strcmp(argv[3], "mt");
+    if (argc != 3 && !mt) { fprintf(stderr, "usage: %s ADDRESS FILE [mt]\n", argv[0]); return 2; }
+    pthread_t parked;
+    if (mt && (pipe(park_pipe) || pthread_create(&parked, NULL, park, NULL))) return 2;
     const uintptr_t at = strtoull(argv[1], NULL, 0);
     const int fd = open(argv[2], O_RDWR | O_CREAT | O_TRUNC, 0600);
     const size_t size = 8192;
@@ -107,6 +119,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     close(fd);
+    if (mt && (write(park_pipe[1], "x", 1) != 1 || pthread_join(parked, NULL))) return 2;
     printf("jit_disk_cache_relocated: ALL PASS at %#lx\n", (unsigned long)at);
     return 0;
 }

@@ -125,7 +125,20 @@ size_t FrostJIT::emit_selfloop_stop_compare(uint64_t target_pc, uint8_t conditio
 // CPU's lease half the epoch range away, so that back edge's poll fails and takes the same exit.
 void FrostJIT::emit_selfloop_stop_entry_check(uint64_t start_pc) {
     // Not equal (the common case) jumps over the poisoning, so an entry costs a compare and a taken jump.
-    const size_t differs = emit_selfloop_stop_compare(start_pc, 0x5);
+    size_t differs;
+    if (recording_ || record_oracle_) {
+        // Keep the compact low-32-bit stop comparison. This field has
+        // a single provenance: the current block's own guest address.
+        // Use the same dword encoding at both proof placements.
+        emit_byte(0x81); emit_byte(0xbb); emit_u32(offsetof(CPU, jit_stop_pc));
+        imm64_fields_.push_back({static_cast<uint32_t>(code_buf_used_), start_pc,
+                                 HostReloc::SelfloopPc32, 0});
+        emit_u32(static_cast<uint32_t>(start_pc));
+        record_needs_proof_ = true;
+        differs = emit_jcc_rel32_placeholder(0x5);
+    } else {
+        differs = emit_selfloop_stop_compare(start_pc, 0x5);
+    }
     // RAX is free here, as at every entry: seen = epoch + 2^30 (a tick cannot make them equal within a loop run).
     emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&g_jit_preempt_epoch));
     note_host_reloc(HostReloc::Image);
