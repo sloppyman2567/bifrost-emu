@@ -310,6 +310,19 @@ bool SDL_PollEvent(SDL_Event *event) {
     if (!strncmp(mode, "once:", 5)) {
         if (!strcmp(mode, delivered_mode)) return false;
         snprintf(delivered_mode, sizeof(delivered_mode), "%s", mode);
+        /* Keep the buffer size while changing the desktop units and pixel density. */
+        if ((!strncmp(mode + 5, "scale1", 6) || !strncmp(mode + 5, "scale2", 6)) && windows[0]) {
+            struct fake_window *w = windows[0];
+            int scale = mode[10] - '0';
+            w->width = w->width * w->scale / scale; w->height = w->height * w->scale / scale;
+            w->scale = scale;
+            event->type = scale == 1 ? SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED : SDL_EVENT_WINDOW_RESIZED;
+            event->window.windowID = 1;
+            if (event->type == SDL_EVENT_WINDOW_RESIZED) {
+                event->window.data1 = w->width; event->window.data2 = w->height;
+            }
+            return true;
+        }
         const bool up = !strncmp(mode + 5, "f11-up", 6);
         if (sscanf(mode + 5, "pixels:%dx%d", &event->window.data1, &event->window.data2) == 2) {
             event->type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED; event->window.windowID = 1;

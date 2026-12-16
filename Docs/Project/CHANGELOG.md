@@ -30,6 +30,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   app gets window stats; the game's own saved size and stats settings are unchanged.
 - The installer reports recent download speed instead of the average since the start. It updates during
   slowdowns and fits the progress line to the terminal width.
+- Wayland game layers update their scale when the desktop scale changes without changing the window's pixel size.
+  The game keeps its current display size.
 - The bundled SDL3 build skips opening devices that its controller and sensor filters can already rule out.
   Hotplug and system SDL builds are unchanged.
 - The project site shows the Asgard app library, keeps content centered with the sidebar open or closed,

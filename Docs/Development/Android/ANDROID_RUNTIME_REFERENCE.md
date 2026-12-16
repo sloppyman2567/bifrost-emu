@@ -3017,9 +3017,10 @@ as `ActivityThread.handleConfigurationChanged` does. The Activity and window-con
 override configurations carry the density and the screen size in dp, rounded
 like Android 15's `TaskFragment.computeConfigResourceOverrides`
 (`(int) (px / density + 0.5f)`). Later host resizes, including a move to a
-display with another scale, change the pixel size; the density stays at its
-startup value, since a density change would need an Activity configuration
-change, which is not implemented. Loadable window plugins keep 160 dpi.
+display with another scale, can change the pixel size. A Wayland window can also change its desktop size or scale
+without changing its pixel size. The host updates the existing layers' scale without sending a resize to Android.
+Fractional layer scaling still needs the Wayland viewporter. The guest density stays at its startup value. Changing
+it would require an Activity configuration change, which is not implemented. Loadable window plugins keep 160 dpi.
 `BIFROST_ANDROID_LOGICAL_PIXELS=1` is an A/B control that opens the window at
 its desktop size and 160 dpi (compositor-upscaled), as before this change.
 An app's `ANativeWindow_setBuffersGeometry` never resizes the window: on a SurfaceView it sizes the buffer stretched to

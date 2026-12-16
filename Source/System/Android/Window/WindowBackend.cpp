@@ -17,6 +17,7 @@
 #include <deque>
 #include <dlfcn.h>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #if defined(__SSE2__)
@@ -141,6 +142,9 @@ AppFit g_fit;
 class WaylandPixels;
 // Every live layer, so a changed fit repositions them without waiting for the app to redraw.
 std::vector<WaylandPixels *> g_layers;
+// A scale event can refit a layer while the renderer updates or releases it. Guard the list and its
+// layers' geometry, but never hold this across an SDL poll, EGL call or Wayland roundtrip.
+std::mutex g_layer_geometry_mu;
 // Maps a layer's pixel-sized buffers onto the parent window's desktop
 // coordinates, as SDL does for the primary surface. wp_viewporter scales by
 // any (fractional) ratio; without it, an integer ratio uses the core buffer
@@ -399,13 +403,19 @@ public:
     subsurface_ = wl_subcompositor_get_subsurface(subcompositor_, surface_, parent_);
     wl_subsurface_set_desync(subsurface_);
     scale_.attach(surface_, compositor_version_);
-    g_layers.push_back(this);
+    {
+      std::lock_guard lock(g_layer_geometry_mu);
+      g_layers.push_back(this);
+    }
     wl_region *none = wl_compositor_create_region(compositor_);
     wl_surface_set_input_region(surface_, none);
     wl_region_destroy(none);
   }
   ~WaylandPixels() override {
-    g_layers.erase(std::remove(g_layers.begin(), g_layers.end(), this), g_layers.end());
+    {
+      std::lock_guard lock(g_layer_geometry_mu);
+      g_layers.erase(std::remove(g_layers.begin(), g_layers.end(), this), g_layers.end());
+    }
     for (auto &buffer : buffers_) release(buffer);
     scale_.reset();
     if (subsurface_) wl_subsurface_destroy(subsurface_);
@@ -420,44 +430,36 @@ public:
   }
   bool ready() const { return surface_ != nullptr; }
   wl_surface* surface() const { return surface_; }
-  void buffer_transform(int32_t transform) { scale_.buffer_transform(transform); }
+  void buffer_transform(int32_t transform) {
+    std::lock_guard lock(g_layer_geometry_mu);
+    scale_.buffer_transform(transform);
+  }
   uintptr_t native_layer() const override { return reinterpret_cast<uintptr_t>(surface_); }
   void below(uintptr_t sibling) {
     if (sibling) { wl_subsurface_place_below(subsurface_, reinterpret_cast<wl_surface*>(sibling)); wl_surface_commit(parent_); }
   }
   // The last geometry again, after the window's fit changed.
-  void refit() {
-    if (surface_ && last_w_ > 0) {
-      geometry(last_x_, last_y_, last_w_, last_h_, last_scaled_);
+  void refit_locked(const PixelRatio &owner) {
+    if (ratio_ == owner && surface_ && last_w_ > 0) {
+      geometry_locked(last_x_, last_y_, last_w_, last_h_, last_scaled_);
       wl_surface_commit(surface_); wl_display_flush(display_);
     }
   }
   // A frame of w x h app pixels at (x, y); `scaled` when the buffer behind it has another size (EGL layers only).
   void geometry(int32_t x, int32_t y, int32_t w, int32_t h, bool scaled = false) {
-    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h; last_scaled_ = scaled;
-    // Desktop units per app pixel: the window's pixel ratio divided by the fit scale.
-    const double fit = g_fit.scale.load();
-    const double ratio = ratio_->load() / fit;
-    // Held pixels of another size are stretched to the frame, which needs a destination at a ratio of 1 too.
-    const bool stretched = holds_shape(w, h) && (w != held_w_ || h != held_h_);
-    scale_.apply(w, h, ratio, scaled || stretched);
-    const double window_ratio = ratio_->load();
-    const int32_t dx = int32_t(std::lround((x * fit + g_fit.x.load()) / window_ratio));
-    const int32_t dy = int32_t(std::lround((y * fit + g_fit.y.load()) / window_ratio));
-    if (dx != x_ || dy != y_) {
-      wl_subsurface_set_position(subsurface_, dx, dy);
-      wl_surface_commit(parent_);
-      x_ = dx; y_ = dy;
-    }
+    std::lock_guard lock(g_layer_geometry_mu);
+    geometry_locked(x, y, w, h, scaled);
   }
   // Only show() commits a surface it drew, and a paused video sends it no next frame: apply a new size to the pixels
   // held, stretched until one comes. Not to another cut of the frame (a layer scrolled partly off), which stretching
   // would distort, nor to a native window's surface, which is EGL's to commit.
   void apply_to_held(int32_t w, int32_t h) {
+    std::lock_guard lock(g_layer_geometry_mu);
     if (!holds_shape(w, h)) return;
     wl_surface_commit(surface_); wl_display_flush(display_);
   }
   void hide() {
+    std::lock_guard lock(g_layer_geometry_mu);
     if (!surface_) return;
     held_w_ = held_h_ = 0;
     wl_surface_attach(surface_, nullptr, 0, 0);
@@ -486,8 +488,9 @@ public:
     for (auto &buffer : buffers_)
       if (&buffer != target) buffer.stale.unite(change);
     target->busy = true;
+    std::lock_guard lock(g_layer_geometry_mu);
     held_w_ = w; held_h_ = h;
-    geometry(x, y, w, h);
+    geometry_locked(x, y, w, h);
     wl_surface_attach(surface_, target->buffer, 0, 0);
     // Damage says what differs from the buffer shown before, which held everything but `change`.
     if (compositor_version_ >= 4) {
@@ -500,6 +503,24 @@ public:
     return 0;
   }
 private:
+  // The caller holds g_layer_geometry_mu while referring to the last frame or submitting its geometry.
+  void geometry_locked(int32_t x, int32_t y, int32_t w, int32_t h, bool scaled = false) {
+    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h; last_scaled_ = scaled;
+    // Desktop units per app pixel: the window's pixel ratio divided by the fit scale.
+    const double fit = g_fit.scale.load();
+    const double ratio = ratio_->load() / fit;
+    // Held pixels of another size are stretched to the frame, which needs a destination at a ratio of 1 too.
+    const bool stretched = holds_shape(w, h) && (w != held_w_ || h != held_h_);
+    scale_.apply(w, h, ratio, scaled || stretched);
+    const double window_ratio = ratio_->load();
+    const int32_t dx = int32_t(std::lround((x * fit + g_fit.x.load()) / window_ratio));
+    const int32_t dy = int32_t(std::lround((y * fit + g_fit.y.load()) / window_ratio));
+    if (dx != x_ || dy != y_) {
+      wl_subsurface_set_position(subsurface_, dx, dy);
+      wl_surface_commit(parent_);
+      x_ = dx; y_ = dy;
+    }
+  }
   // Whether the pixels held have a w x h frame's shape, to within 1% (a resized layer rounds each side).
   bool holds_shape(int32_t w, int32_t h) const {
     const int64_t a = int64_t(w) * held_h_, b = int64_t(h) * held_w_;
@@ -1411,6 +1432,13 @@ private:
         out = {};
         return 0;
       }
+      // A new scale or desktop size need not change the pixel size. Refit the existing surfaces without an app resize.
+      if ((e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) &&
+          e.window.windowID == id) {
+        int32_t pixel_w, pixel_h;
+        update_ratio(pixel_w, pixel_h);
+        continue;
+      }
       // Also sent when the window moves to a display with another scale.
       if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && e.window.windowID == id) {
         if (e.window.data1 <= 0 || e.window.data2 <= 0) continue;
@@ -1962,15 +1990,20 @@ private:
         !sdl_.GetWindowSize(window_, &logical_w, &logical_h) ||
         pixel_w <= 0 || pixel_h <= 0 || logical_w <= 0 || logical_h <= 0)
       return false;
-    ratio_->store(double(pixel_w) / logical_w);
+    std::lock_guard lock(g_layer_geometry_mu);
+    const double density = double(pixel_w) / logical_w;
+    const bool changed = ratio_->exchange(density) != density;
+    bool refit = changed && width_ == pixel_w && height_ == pixel_h;
     if (fixed_w_) {
       // Uniform scale into the window, centered when the compositor ignores the aspect hint.
       const double fit = std::min(double(pixel_w) / fixed_w_, double(pixel_h) / fixed_h_);
+      const double x = (pixel_w - fixed_w_ * fit) / 2, y = (pixel_h - fixed_h_ * fit) / 2;
+      refit = changed || g_fit.scale.load() != fit || g_fit.x.load() != x || g_fit.y.load() != y;
       g_fit.scale.store(fit);
-      g_fit.x.store((pixel_w - fixed_w_ * fit) / 2);
-      g_fit.y.store((pixel_h - fixed_h_ * fit) / 2);
-      for (WaylandPixels *layer : g_layers) layer->refit();
+      g_fit.x.store(x);
+      g_fit.y.store(y);
     }
+    if (refit) for (WaylandPixels *layer : g_layers) layer->refit_locked(ratio_);
     return true;
   }
   void clear_binding() noexcept {

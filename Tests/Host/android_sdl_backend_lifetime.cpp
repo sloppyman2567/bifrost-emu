@@ -628,6 +628,21 @@ int main() {
     unlink((state + ".tmp").c_str());
     rmdir(directory);
   }
+  // A new desktop scale at the same pixel size must not invent a guest resize.
+  for (const bool keep : {false, true}) {
+    auto win = frost::make_sdl_android_window_backend();
+    CHECK(win->open("scale", 800, 600) == 0);
+    if (keep) CHECK(win->set_fixed_size(1280, 720) == 0);
+    CHECK(win->pixel_density() == 2.0);
+    setenv("BIFROST_TEST_SDL_EVENT", "once:scale1", 1);
+    CHECK(win->poll(event) == 0 && win->pixel_density() == 1.0);
+    setenv("BIFROST_TEST_SDL_EVENT", "once:scale2", 1);
+    CHECK(win->poll(event) == 0 && win->pixel_density() == 2.0);
+    unsetenv("BIFROST_TEST_SDL_EVENT");
+    CHECK(win->pixel_size(pixel_w, pixel_h));
+    CHECK(pixel_w == (keep ? 1280 : 1600) && pixel_h == (keep ? 720 : 1200));
+    win->close();
+  }
   for (int i = 0; i < 256; ++i) {
     first = frost::make_sdl_android_window_backend();
     CHECK(first->open("stress", 800, 600) == 0 && first->binding().window);
