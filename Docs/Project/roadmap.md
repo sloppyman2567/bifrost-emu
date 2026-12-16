@@ -49,15 +49,12 @@ Use these measurements to decide which changes are worth making.
 
 ### 3. A glibc 2.44 rootfs
 
-Move the default Linux guest and the `games` profile from glibc 2.42 to 2.44. This is a guest library update,
-not a new host requirement. Android already uses its own linker.
+The [glibc 2.44 profiles](../Development/ROOTFS.md#installing-one) use small, pinned Debian runtime packages.
+The default rootfs and the original `games` profile are unchanged. The built-in Linux linker is deprecated;
+use `--guest-ld` to run the linkers from the new profiles. Android already uses its own linker.
 
-- Let people [set up the rootfs](../Development/ROOTFS.md) in one step without downloading two whole toolchains.
-  Show progress, verify the download and keep the working rootfs if an update fails.
-- Pin a reproducible AArch64 glibc 2.44 source and verify the download. Try the unmodified release before adding any compatibility patches.
-- Check dynamic loading, threads, TLS, the library cache and the `games` profile. Keep test results for fresh installs and upgrades separate.
-- Retest both the deprecated built-in Linux linker and `--guest-ld`. Switch the default only after the guest-linker tests
-  and representative Linux games pass. Keep the existing linker during the transition.
+- Before changing the default, check representative Linux games with the 2.44 profile and retest both linkers.
+  Keep the old rootfs available during the transition.
 
 ### 4. Setup and the app library
 

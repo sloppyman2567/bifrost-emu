@@ -59,6 +59,7 @@ is a small stub, which is why Linux games need the `games` profile below.
 
 ```sh
 ./bifrost-emu --setup-rootfs                 # same as install-rootfs.sh below, with its options
+./bifrost-emu --setup-rootfs --glibc-2.44     # pinned runtime only; profile glibc-2.44
 ./Scripts/Setup/install-rootfs.sh            # for your user (~/.local/share/bifrost/rootfs)
 ./Scripts/Setup/install-rootfs.sh --full     # also the real-world and curl libraries
 ./Scripts/Setup/install-rootfs.sh --profile NAME   # a named rootfs: <data>/rootfs.d/NAME
@@ -74,9 +75,23 @@ sudo make uninstall-rootfs                                   # the system-wide o
 its status. It finds the script beside the executable (a checkout or `build/<config>/`) or under the prefix installed by `make install` or the Debian package, in
 `<prefix>/share/bifrost/setup`, which it first copies to `$XDG_CACHE_HOME/bifrost/setup` (default `~/.cache/bifrost/setup`)
 because the scripts download and build next to themselves; downloaded toolchains stay there between runs. An executable
-with neither exits 127 and says so.
+with neither exits 127 and says so. The installer AppImage does not bundle the Linux setup scripts.
+If you installed only through that AppImage, run `bash Scripts/Setup/install-rootfs.sh --glibc-2.44` from an
+up-to-date source checkout instead. Then use your installed emulator to launch the program. You do not need
+to build another emulator.
 
-`install-rootfs.sh` downloads the glibc and musl toolchains into `Tools/` (about
+For a small glibc 2.44 setup, run `bifrost-emu --setup-rootfs --glibc-2.44`. Then use
+`bifrost-emu --guest-ld --rootfs-profile glibc-2.44 ./program-arm64`. The profile downloads about 4 MB of
+AArch64 glibc, GCC runtime libraries, and musl from an official Debian snapshot. It checks every package
+against its pinned SHA-256 before copying any libraries; it does not run the packages' install scripts.
+Use `--no-fetch` to rebuild from that checked cache without downloading the runtimes.
+
+The new profile needs no sudo by default and does not replace your default rootfs, host libc or Asgard data.
+Add `--games` for the extra game libraries in a separate `games-glibc-2.44` profile (a larger download).
+Use `--profile NAME` to select another destination; if you reuse a profile name, the installer replaces
+that profile. Run `bifrost-emu --setup-rootfs --glibc-2.44 --uninstall` to remove just the base 2.44 profile.
+
+Without `--glibc-2.44`, `install-rootfs.sh` downloads the glibc and musl toolchains into `Tools/` (about
 235 MB) when they are missing, builds the rootfs with `setup-rootfs.sh` in a
 staging directory beside the destination and checks both loaders and glibc before
 replacing an existing rootfs. It won't replace a nonempty directory without an

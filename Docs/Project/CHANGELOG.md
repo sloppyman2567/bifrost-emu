@@ -55,6 +55,11 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Startup and loading
 
+- Install a [glibc 2.44 Linux rootfs](../Development/ROOTFS.md#installing-one) with
+  `bifrost-emu --setup-rootfs --glibc-2.44` from source or a Debian package. AppImage-only installs use
+  the setup script from a source checkout. The download is about 4 MB and does not replace the default
+  rootfs or touch Android data.
+
 - Bifrost no longer scans thousands of earlier graphics functions whenever it registers
   another one. [Short programs](../archive/perf/graphics-startup-2026-12-15.md) started
   and finished about 5 ms faster in tests, with or without the JIT disk cache.

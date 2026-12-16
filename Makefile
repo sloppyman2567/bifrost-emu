@@ -502,7 +502,7 @@ ROOTFS_SETUP_DIR := $(DESTDIR)$(PREFIX)/share/bifrost/setup
 # Match the SDL symlinks and numeric versions, not adjacent backups or notes.
 SDL_LIBRARY_RE := ^libSDL3[.]so([.][0-9]+)*$$
 ROOTFS_SETUP_FILES := Scripts/Setup/install-rootfs.sh Scripts/Setup/setup-rootfs.sh \
-    Scripts/Setup/make-ld-cache.py Scripts/Setup/fetch-game-libs.py \
+    Scripts/Setup/make-ld-cache.py Scripts/Setup/fetch-game-libs.py Scripts/Setup/fetch-rootfs-runtime.py \
     Scripts/Setup/fetch-realworld-libs.sh Scripts/Setup/fetch-curl-deps.sh \
     Scripts/Setup/debian-arm64-index.sh Tools/Fetch/fetch-glibc-toolchain.sh \
     Tools/Fetch/fetch-musl-toolchain.sh Tests/Apps/toybox

@@ -4,20 +4,22 @@
 #
 # Usage:
 #   ./Scripts/Setup/install-rootfs.sh                # per user: ~/.local/share/bifrost/rootfs
+#   ./Scripts/Setup/install-rootfs.sh --glibc-2.44  # small, pinned 2.44 runtime; keeps the default rootfs
 #   ./Scripts/Setup/install-rootfs.sh --system       # /usr/local/share/bifrost/rootfs (needs root)
 #   ./Scripts/Setup/install-rootfs.sh --prefix DIR   # DIR/share/bifrost/rootfs
 #   ./Scripts/Setup/install-rootfs.sh --full         # also real-world and curl libraries
 #   ./Scripts/Setup/install-rootfs.sh --profile NAME # a named rootfs: <data>/rootfs.d/NAME (bifrost-emu --rootfs-profile NAME)
 #   ./Scripts/Setup/install-rootfs.sh --games        # also Linux game libraries (OpenAL, SDL2_ttf, Vorbis, ...); profile "games"
 #   ./Scripts/Setup/install-rootfs.sh --rebuild      # with --games: rebuild from scratch instead of updating an existing install
-#   ./Scripts/Setup/install-rootfs.sh --no-fetch     # use toolchains already in Tools/; optional libraries may still download
+#   ./Scripts/Setup/install-rootfs.sh --no-fetch     # use cached runtime archives or local toolchains; extras may still download
 #   ./Scripts/Setup/install-rootfs.sh --uninstall    # remove the rootfs at the chosen location
 #   ./Scripts/Setup/install-rootfs.sh --help
 #
 # The rootfs is built next to its destination and renamed into place. If publication
 # fails, the installer tries to restore the previous tree. If restoration also fails,
 # it keeps the backup and prints its path. Run setup as your own user.
-# --no-fetch skips glibc and musl toolchain downloads; --full and --games can still fetch libraries.
+# --glibc-2.44 defaults to profile glibc-2.44 (or games-glibc-2.44 with --games). It does not change host libc.
+# --no-fetch skips the base runtime downloads; --full and --games can still fetch libraries.
 # --games gets the game libraries from Debian (fetch-game-libs.py). When the
 # destination already is a rootfs, --games checks its game libraries against the Debian index, exits if they are
 # current, and otherwise updates a copy of it in place of rebuilding (no toolchains needed); --rebuild forces a rebuild.
@@ -33,6 +35,7 @@ FULL=0
 FETCH=1
 REBUILD=0
 UNINSTALL=0
+GLIBC_244=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --user)      BASE="${XDG_DATA_HOME:-${HOME:?HOME is not set}/.local/share}/bifrost" ;;
@@ -42,6 +45,7 @@ while [ $# -gt 0 ]; do
         --profile)   [ $# -ge 2 ] || { echo "--profile needs a name" >&2; exit 2; }
                      PROFILE="$2"; shift ;;
         --games)     GAMES=1 ;;
+        --glibc-2.44) GLIBC_244=1 ;;
         --full)      FULL=1 ;;
         --rebuild)   REBUILD=1 ;;
         --no-fetch)  FETCH=0 ;;
@@ -51,8 +55,15 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-# The default rootfs is <base>/rootfs; a named profile is <base>/rootfs.d/NAME. --games alone means "games".
-[ "$GAMES" = 1 ] && [ -z "$PROFILE" ] && PROFILE=games
+# The new runtime is a separate profile; the existing default and games rootfs are unchanged.
+if [ -z "$PROFILE" ]; then
+    if [ "$GLIBC_244" = 1 ]; then
+        PROFILE=glibc-2.44
+        [ "$GAMES" = 0 ] || PROFILE=games-glibc-2.44
+    elif [ "$GAMES" = 1 ]; then
+        PROFILE=games
+    fi
+fi
 if [ -n "$PROFILE" ] && ! [[ "$PROFILE" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$ ]]; then
     echo "error: invalid profile name '$PROFILE' (letters, digits, '.', '_', '-'; max 64)" >&2; exit 2
 fi
@@ -91,9 +102,15 @@ if [ "$UNINSTALL" = 1 ]; then
     exit 0
 fi
 
-# --games on an existing rootfs: refresh only the game libraries.
+# --games on a matching rootfs: refresh only the game libraries. An explicit 2.44 request on an
+# older custom profile rebuilds that profile with 2.44 rather than leaving its old base in place.
+if [ "$GLIBC_244" = 1 ] && [ -n "${AARCH64_SYSROOT:-}" ]; then
+    echo 'error: --glibc-2.44 uses a pinned runtime; unset AARCH64_SYSROOT before running it.' >&2
+    exit 2
+fi
 UPDATE=0
-if [ "$GAMES" = 1 ] && [ "$FULL" = 0 ] && [ "$REBUILD" = 0 ] && has_loader "$DEST"; then
+if [ "$GAMES" = 1 ] && [ "$FULL" = 0 ] && [ "$REBUILD" = 0 ] && has_loader "$DEST" &&
+   { [ "$GLIBC_244" = 0 ] || python3 -I Scripts/Setup/fetch-rootfs-runtime.py "$DEST" --matches; }; then
     if python3 -I Scripts/Setup/fetch-game-libs.py "$DEST" --check; then
         echo "$DEST is up to date."
         exit 0
@@ -101,7 +118,7 @@ if [ "$GAMES" = 1 ] && [ "$FULL" = 0 ] && [ "$REBUILD" = 0 ] && has_loader "$DES
     UPDATE=1
 fi
 
-if [ "$UPDATE" = 0 ] && { [ ! -d Tools/aarch64-linux-gnu-cross ] || [ ! -d Tools/aarch64-linux-musl-cross ]; }; then
+if [ "$UPDATE" = 0 ] && [ "$GLIBC_244" = 0 ] && { [ ! -d Tools/aarch64-linux-gnu-cross ] || [ ! -d Tools/aarch64-linux-musl-cross ]; }; then
     if [ "$FETCH" = 0 ]; then
         echo "error: the glibc/musl toolchains are missing from Tools/." >&2
         echo "  Run ./Scripts/Setup/install-rootfs.sh as your own user first (it downloads them)," >&2
@@ -132,7 +149,14 @@ if [ "$UPDATE" = 1 ]; then
     cp -a -- "$DEST/." "$STAGE/"
 else
     echo "Building rootfs in $STAGE"
-    BIFROST_ROOTFS_INSTALLER=1 ./Scripts/Setup/setup-rootfs.sh "$STAGE"
+    if [ "$GLIBC_244" = 1 ]; then
+        download_options=()
+        [ "$FETCH" = 1 ] || download_options+=(--no-fetch)
+        python3 -I Scripts/Setup/fetch-rootfs-runtime.py "$STAGE" "${download_options[@]}"
+        BIFROST_ROOTFS_INSTALLER=1 ./Scripts/Setup/setup-rootfs.sh "$STAGE" --runtime-ready
+    else
+        BIFROST_ROOTFS_INSTALLER=1 ./Scripts/Setup/setup-rootfs.sh "$STAGE"
+    fi
     # setup-rootfs.sh also supports single-toolchain development trees. A
     # standard install, however, promises both runtimes. Never publish a
     # partial rebuild over an existing installation if a toolchain is damaged.
@@ -182,7 +206,9 @@ if ! mv -T -- "$STAGE" "$DEST"; then
 fi
 [ -z "$OLD" ] || rm -rf -- "$OLD"
 echo "Installed rootfs: $DEST"
-if [ -n "$PROFILE" ]; then
+if [ "$GLIBC_244" = 1 ]; then
+    echo "Use it with: bifrost-emu --guest-ld --rootfs-profile $PROFILE PROGRAM"
+elif [ -n "$PROFILE" ]; then
     echo "Use it with: bifrost-emu --rootfs-profile $PROFILE PROGRAM  (see bifrost-emu --rootfs-list)"
 else
     echo "bifrost-emu finds it automatically (see Docs/Development/ROOTFS.md for the search order)."

@@ -4,14 +4,17 @@
 Offline: a fake `curl` earlier on PATH serves a small mirror from a temporary directory, or fails
 the way the real one does. It logs its arguments, so the download limits can be checked too."""
 import gzip
+import hashlib
 import io
 import os
+import runpy
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 FAKE_CURL = r'''#!/bin/bash
@@ -133,7 +136,7 @@ class RootfsLibraryFetchTests(unittest.TestCase):
         checkout = self.work / "checkout"
         setup = checkout / "Scripts/Setup"
         setup.mkdir(parents=True)
-        for name in ("install-rootfs.sh", "fetch-curl-deps.sh", "fetch-realworld-libs.sh", "debian-arm64-index.sh"):
+        for name in ("install-rootfs.sh", "fetch-curl-deps.sh", "fetch-realworld-libs.sh", "debian-arm64-index.sh", "fetch-rootfs-runtime.py"):
             shutil.copy2(REPOSITORY / "Scripts/Setup" / name, setup / name)
         (setup / "setup-rootfs.sh").write_text(
             '#!/bin/bash\nmkdir -p "$1/lib"\n'
@@ -225,6 +228,42 @@ class RootfsLibraryFetchTests(unittest.TestCase):
                     self.assertEqual(os.readlink(saved), target.name)
                 self.assertEqual((saved / "lib/ld-linux-aarch64.so.1").read_bytes(), b"previous")
                 self.assertIn(str(saved), result.stderr)
+
+    def test_pinned_runtime_accepts_only_verified_cache_bytes(self):
+        helper = runpy.run_path(str(REPOSITORY / "Scripts/Setup/fetch-rootfs-runtime.py"))
+        load = helper["load_package"]
+        content = b"fixture: these are the expected bytes"
+        sha = hashlib.sha256(content).hexdigest()
+        relative = "pool/libc6_arm64.deb"
+        file = self.work / Path(relative).name
+        file.write_bytes(content)
+        with patch.dict(load.__globals__, {"urlopen": Mock(side_effect=AssertionError("unexpected download"))}):
+            self.assertEqual(load(self.work, relative, len(content), sha, True), content)
+            file.write_bytes(content[::-1])
+            with self.assertRaisesRegex(ValueError, "missing or damaged"):
+                load(self.work, relative, len(content), sha, True)
+        with patch.dict(load.__globals__, {"urlopen": lambda *_, **__: io.BytesIO(content[::-1])}):
+            with self.assertRaisesRegex(ValueError, "pinned size and SHA-256"):
+                load(self.work, relative, len(content), sha, False)
+        self.assertEqual(file.read_bytes(), content[::-1])
+
+    def test_missing_244_download_keeps_existing_profile_and_default(self):
+        checkout = self.fake_checkout()
+        prefix = self.work / "prefix"
+        base = prefix / "share/bifrost"
+        profile = base / "rootfs.d/glibc-2.44"
+        (profile / "lib").mkdir(parents=True)
+        (profile / "lib/ld-linux-aarch64.so.1").write_bytes(b"previous")
+        (base / "rootfs").mkdir()
+        (base / "rootfs/keep").touch()
+        self.environment["XDG_CACHE_HOME"] = str(self.work / "empty-cache")
+        self.environment.pop("AARCH64_SYSROOT", None)
+        result = self.run_script("install-rootfs.sh", "--prefix", str(prefix), "--glibc-2.44", "--no-fetch", cwd=checkout)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("missing or damaged", result.stderr)
+        self.assertEqual((profile / "lib/ld-linux-aarch64.so.1").read_bytes(), b"previous")
+        self.assertTrue((base / "rootfs/keep").is_file())
+        self.assertFalse(list(profile.parent.glob(".rootfs-*")))
 
     def test_full_rootfs_survives_a_mirror_failure(self):
         prefix = self.work / "prefix"

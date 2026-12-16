@@ -40,7 +40,8 @@ The PATH line works in this terminal. Add it to your shell's startup file to kee
 ### Only running Linux programs?
 
 From the source folder, run `sh install.sh` **instead of** `make bootstrap`. Choose **1** for Bifrost alone.
-If your ARM64 program uses shared libraries, accept the Linux rootfs (about 235 MB). Android doesn't use it.
+If your ARM64 program uses shared libraries, accept the default Linux rootfs (about 235 MB) or skip it
+and use the smaller setup below. Android doesn't use either.
 Run the PATH line above, then choose the command that matches your program:
 
 - **Static:** `bifrost-emu ./program-arm64`
@@ -48,7 +49,19 @@ Run the PATH line above, then choose the command that matches your program:
   Without the flag, Bifrost still uses its [deprecated built-in Linux linker](../Development/ROOTFS.md#choose-the-linux-dynamic-linker).
   Android already uses its own linker.
 
-If you skipped the libraries, run `bifrost-emu --setup-rootfs` once. For Linux games that need
+If you skipped the libraries, run `bifrost-emu --setup-rootfs` once. Or use the smaller glibc 2.44
+download (about 4 MB, no sudo with the default settings):
+
+```sh
+bifrost-emu --setup-rootfs --glibc-2.44
+bifrost-emu --guest-ld --rootfs-profile glibc-2.44 ./program-arm64
+```
+
+This keeps your default rootfs. If you installed only through the AppImage, skip the first command above.
+Run `bash Scripts/Setup/install-rootfs.sh --glibc-2.44` from an up-to-date source checkout, then use your
+installed emulator with the second command above. You do not need to rebuild the emulator.
+
+For Linux games that need
 [extra libraries](../Development/ROOTFS.md#game-libraries), run `bifrost-emu --setup-rootfs --games` once,
 then `bifrost-emu --guest-ld --rootfs-profile games ./program-arm64` to use them.
 
