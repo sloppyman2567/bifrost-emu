@@ -324,6 +324,11 @@ A new history section can make an older "not measured" or "next section" line wr
 - Scalar arithmetic, compares, `fsqrt`/`fabs`/`fneg`, `fcvt` and `frint` (not FRINTA) read cached operands in place
   (`fp_resolve_operand`, `emit_fp_scalar`, `emit_fp_ucomis`). A VEX form is emitted only when an operand is a pin (XMM3-15,
   so FMA3 and AVX are there); the scratch result then holds that operand's upper bits, which the width rule below covers.
+- Scalar `FRINTI`/`FRINTX` use the nearest-even instruction only when guest FPCR.RMode and FZ
+  admit it. Guard failure and NaNs share the usual FP cold step; the guard can only skip scratch
+  work before the result write. `FRINTX` compares against the original lane and adds IXC to FPSR,
+  while `FRINTI` does not. The vector helper uses the same guest semantics as the interpreter.
+  `jit_fp_frint_current` checks results and status across rounding modes, FPCR controls and aliases.
 - `fp_load_operand` copies a pinned operand into scratch XMM0-2 with a full `movaps`. A merging `movss`/`movsd` waits for the
   scratch's previous value, which chains every scalar op of a block into one dependency (anim kernel +27% cycles once the
   zero store's `pxor xmm0` no longer broke the chain; that `pxor` is also why `mov qword` once looked 30% slower). Nothing may

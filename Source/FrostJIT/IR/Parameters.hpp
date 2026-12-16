@@ -271,7 +271,7 @@ struct FpFixedParams {
 };
 struct FpFrintParams {
     uint8_t bits = 32;  // 32 or 64 BITS, not bytes (width)
-    uint8_t mode = 0;   // 0=N,1=P,2=M,3=Z,4=I,5=X (imm)
+    uint8_t mode = 0;   // 0=N,1=P,2=M,3=Z,4=I,5=X,6=A (imm)
 };
 // Fused multiply-add family (FMADD/FMSUB/FNMADD/FNMSUB): width=32/64
 // BITS, imm=accumulator FP-reg index (Va). The opcode selects the form.

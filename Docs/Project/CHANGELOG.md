@@ -199,6 +199,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   copies and repeated checks after a guarded first trip. Cases that fail the guard still use the checked path.
 - A matching 32-bit load-exclusive/store-exclusive retry can reuse the address of its monitor bucket.
   The reservation, version and memory-ordering checks remain.
+- ARM floating-point rounding now respects the guest's rounding mode in scalar and vector `FRINTI` and `FRINTX`.
+  `FRINTX` also sets the inexact flag when rounding discards a fraction.
 - Fixed cases where compiled code could lose ARM condition flags on a loop-header memory fault or
   a potentially trapping floating-point instruction. Flag lookahead now checks the successor code or
   loop instructions it relied on. A fault after a compare now also preserves the original flags when an

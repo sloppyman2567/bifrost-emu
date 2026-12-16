@@ -2,6 +2,27 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Respect guest rounding in FRINTI and FRINTX (2026-12-16)
+
+Both engines rounded these instructions to nearest-even even after a guest
+changed FPCR.RMode. FRINTX also missed FPSR.IXC. The scalar JIT now keeps
+nearest-even inline when FPCR permits it, with the exact step for other modes,
+flush-to-zero and NaNs. The interpreter and the vector helper share the guest
+rounding, signed zero and cumulative flag handling.
+
+Comparing the interpreter alone would miss the bug. QEMU matched both engines
+in the original 720-case check, the 3,520-case regression (including aliases),
+and 7,680 generated cases with randomized signs, exponents and fractions.
+All 2,520 loop fixtures matched too, including 13 JIT mode checks per fixture.
+The new binary did not reuse the old disk records and replayed 3,075 new records
+with identical output.
+
+An unconditional scalar interpreter step was over 13× slower in a tight
+round-and-add loop. The guarded candidate kept the default mode close to
+baseline: median thread CPU over ten matched pairs was 53.72→54.61 ms for
+FRINTI, 53.18→53.25 ms for FRINTX and 53.27→52.60 ms for the FRINTN control.
+Non-default scalar rounding takes the exact step. No game timing was measured.
+
 ## Translate Linux SDL audio callbacks (2026-12-16)
 
 The dedicated Linux SDL audio worker used the interpreter even when the game

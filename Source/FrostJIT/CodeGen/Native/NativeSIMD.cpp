@@ -130,9 +130,13 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
     } else if constexpr(K==NativeSimdKind::RoundFp) {
         unsigned esize=(w&(1u<<22))?8:4;
         const int mode=arm_frint_vector_mode(w); const bool dn=(cpu->fpcr>>25)&1;
+        const auto round = [&](auto a) {
+            return mode == 3 || mode == 5 ? arm_frint_current(*cpu, a, mode == 3)
+                                          : arm_frint(mode, a, dn);
+        };
         for(unsigned i=0;i<bytes/esize;i++) {
-            if(esize==8) put_fp(out,i,arm_frint(mode,fp<double>(n,i),dn));
-            else put_fp(out,i,arm_frint(mode,fp<float>(n,i),dn));
+            if(esize==8) put_fp(out,i,round(fp<double>(n,i)));
+            else put_fp(out,i,round(fp<float>(n,i)));
         }
     } else if constexpr(K==NativeSimdKind::Convert64) {
         bool to_int=(w&(1u<<23))!=0;

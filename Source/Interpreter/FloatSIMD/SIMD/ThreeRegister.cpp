@@ -171,6 +171,10 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
             throw DecodeError(cpu.pc, op);
         }
         const bool dn = (cpu.fpcr >> 25) & 1;
+        const auto round = [&](auto a) {
+            return frmode == 3 || frmode == 5 ? arm_frint_current(cpu, a, frmode == 3)
+                                              : arm_frint(frmode, a, dn);
+        };
         const int fesz = frdbl ? 8 : 4;
         const int felems = (Q ? 16 : 8) / fesz;
         uint8_t fbuf[16];
@@ -179,11 +183,11 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
         for (int i = 0; i < felems; i++) {
             if (!frdbl) {
                 float a; memcpy(&a, fbuf + i * 4, 4);
-                const float r = arm_frint(frmode, a, dn);
+                const float r = round(a);
                 memcpy(fbuf + i * 4, &r, 4);
             } else {
                 double a; memcpy(&a, fbuf + i * 8, 8);
-                const double r = arm_frint(frmode, a, dn);
+                const double r = round(a);
                 memcpy(fbuf + i * 8, &r, 8);
             }
         }
