@@ -59,6 +59,36 @@ For Linux games that need
 [extra libraries](../Development/ROOTFS.md#game-libraries), run `bifrost-emu --setup-rootfs --games` once,
 then `bifrost-emu --rootfs-profile games ./program-arm64` to use them.
 
+#### Give a Linux app its own desktop identity
+
+Pick a unique ID for the app. Run it like this:
+
+```sh
+bifrost-app run --id org.bifrostemu.Linux.MyApp -- ./program-arm64
+```
+
+For a desktop label and icon, generate a matching entry:
+
+```sh
+bifrost-app desktop --id org.bifrostemu.Linux.MyApp \
+    --name 'My App' --icon applications-games -- /absolute/path/to/program-arm64
+```
+
+Save the printed text as `org.bifrostemu.Linux.MyApp.desktop` in your user applications directory
+(`$XDG_DATA_HOME/applications`, normally `~/.local/share/applications`). Use `--no-display` to keep
+the identity without a menu shortcut. `--icon` accepts a theme icon name or an absolute image path.
+Use `--emulator` for a different Bifrost build, and `--cwd` if the app needs a specific working directory.
+The command does not install an entry or replace one.
+The command comes with the emulator, including emulator-only installs. From a checkout you can
+use `python3 Scripts/Setup/bifrost-app.py` instead.
+
+SDL windows can share this ID on Wayland and X11 while keeping their own window titles. Existing
+SDL identity overrides take precedence; direct Wayland clients can choose their own IDs.
+On systems with a systemd user manager, launching from another desktop app's scope lets KDE
+System Monitor group the guest under its own entry. Custom scopes that set resource limits stay
+in place. Containers with a separate PID namespace also keep their current group. The individual process still runs as `bifrost-emu`, and opening extra windows does not
+start another emulator.
+
 ## If something goes wrong
 
 | Problem | What to try |

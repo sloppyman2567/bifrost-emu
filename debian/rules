@@ -42,6 +42,7 @@ override_dh_auto_install:
 	install -m 0755 Scripts/Setup/*.sh Scripts/Setup/*.py $(SETUP)/Scripts/Setup/
 	install -m 0755 Tools/Fetch/fetch-glibc-toolchain.sh Tools/Fetch/fetch-musl-toolchain.sh $(SETUP)/Tools/Fetch/
 	install -m 0755 Tests/Apps/toybox $(SETUP)/Tests/Apps/toybox
+	$(MAKE) install-linux-app ROOTFS_SETUP_DIR=$(SETUP) LINUX_APP_BIN_DIR=debian/bifrost-emu/usr/bin
 	# bifrost-emu-asgard: what "asgard-setup" needs to provision and install Asgard (see Scripts/Setup/install-asgard.py).
 	install -D -m 0755 debian/asgard-setup debian/bifrost-emu-asgard/usr/bin/asgard-setup
 	for d in Scripts/Android Tools/Android Tools/CodeGen Guest/Android Include ThirdParty/GLRegistry; do \

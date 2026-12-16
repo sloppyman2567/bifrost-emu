@@ -499,6 +499,10 @@ CHECKOUT_UID ?= $(shell stat -c %u . 2>/dev/null || echo 0)
 # --setup-rootfs copies these files to a writable per-user cache. Keep the
 # list explicit: uninstall must leave other packages and user rootfses alone.
 ROOTFS_SETUP_DIR := $(DESTDIR)$(PREFIX)/share/bifrost/setup
+LINUX_APP_BIN_DIR := $(DESTDIR)$(PREFIX)/bin
+# Only the launcher and the existing pure-Python desktop/scope helpers it imports.
+LINUX_APP_FILES := Scripts/Setup/bifrost-app.py Scripts/Android/android_desktop.py \
+    Scripts/Android/android_paths.py Scripts/Android/android_sessions.py Scripts/Android/android_settings.py
 # Match the SDL symlinks and numeric versions, not adjacent backups or notes.
 SDL_LIBRARY_RE := ^libSDL3[.]so([.][0-9]+)*$$
 ROOTFS_SETUP_FILES := Scripts/Setup/install-rootfs.sh Scripts/Setup/setup-rootfs.sh \
@@ -513,10 +517,17 @@ install-rootfs-setup:
 		install -D -m 755 "$$f" "$(ROOTFS_SETUP_DIR)/$$f"; \
 	done
 
+.PHONY: install-linux-app
+install-linux-app:
+	install -D -m 755 Scripts/Setup/bifrost-app "$(LINUX_APP_BIN_DIR)/bifrost-app"
+	@set -e; for f in $(LINUX_APP_FILES); do \
+		install -D -m 644 "$$f" "$(ROOTFS_SETUP_DIR)/$$f"; \
+	done
+
 install: $(if $(filter 1,$(INSTALL_EXISTING)),install-check,$(if $(and $(filter 0,$(INSTALL_UID)),$(filter-out 0,$(CHECKOUT_UID)),$(if $(filter 1,$(ALLOW_ROOT_BUILD)),,yes)),install-check,$(TARGET)))
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 "$(TARGET)" "$(DESTDIR)$(PREFIX)/bin/"
-	$(MAKE) install-rootfs-setup
+	$(MAKE) install-rootfs-setup install-linux-app
 	@set -e; if [ -e Tools/sdl3/lib/libSDL3.so.0 ]; then \
 		install -d "$(DESTDIR)$(PREFIX)/lib/bifrost"; \
 		for f in Tools/sdl3/lib/libSDL3.so*; do \
@@ -543,14 +554,14 @@ uninstall:
 	  for h in "$$HOME" "$$(getent passwd "$$SUDO_USER" 2>/dev/null | cut -d: -f6)"; do \
 	    [ -n "$$h" ] && [ -e "$$h/.local/bin/bifrost-emu" ] && echo "  there is one in $$h/.local: run make uninstall PREFIX=$$h/.local (as yourself, without sudo)"; \
 	  done; true; }
-	rm -f "$(DESTDIR)$(PREFIX)/bin/bifrost-emu"
+	rm -f "$(DESTDIR)$(PREFIX)/bin/bifrost-emu" "$(LINUX_APP_BIN_DIR)/bifrost-app"
 	@set -e; for f in "$(DESTDIR)$(PREFIX)/lib/bifrost/"libSDL3.so*; do \
 		[[ $${f##*/} =~ $(SDL_LIBRARY_RE) ]] || continue; \
 		rm -f "$$f"; \
 	done
 	@rmdir "$(DESTDIR)$(PREFIX)/lib/bifrost" 2>/dev/null || :
-	@set -e; for f in $(ROOTFS_SETUP_FILES); do rm -f "$(ROOTFS_SETUP_DIR)/$$f"; done
-	@for d in Scripts/Setup Scripts Tools/Fetch Tools Tests/Apps Tests ""; do \
+	@set -e; for f in $(ROOTFS_SETUP_FILES) $(LINUX_APP_FILES); do rm -f "$(ROOTFS_SETUP_DIR)/$$f"; done
+	@for d in Scripts/Setup Scripts/Android Scripts Tools/Fetch Tools Tests/Apps Tests ""; do \
 		rmdir "$(ROOTFS_SETUP_DIR)/$$d" 2>/dev/null || :; \
 	done
 

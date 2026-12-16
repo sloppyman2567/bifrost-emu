@@ -37,6 +37,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - On SteamOS, Asgard can prepare a shortcut for the library or a game. Add it yourself from Steam Desktop
   in the account you want. The shortcut does not fix Game Mode graphics.
 - On KDE, running games use their app name and icon in System Monitor without adding a menu shortcut.
+- Use `bifrost-app` to give a Linux SDL app its own desktop name and icon. It can print a matching menu entry.
   Shortcut creation is still optional, and the raw Processes view may still show the underlying process name.
 - microG settings and sign-in windows are resizable but open at the default size next time. Only the main
   app gets window stats; the game's own saved size and stats settings are unchanged.

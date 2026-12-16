@@ -276,12 +276,13 @@ class Installer:
     def install_emulator(self):
         self.log(f"Installing bifrost-emu {VERSION} in {self.prefix / 'bin'}")
         replace_file(PAYLOAD / "bin/bifrost-emu", self.prefix / "bin/bifrost-emu", 0o755)
+        replace_file(PAYLOAD / "bin/bifrost-app", self.prefix / "bin/bifrost-app", 0o755)
         for library in sorted((PAYLOAD / "lib/bifrost").iterdir()):
             replace_file(library, self.prefix / "lib/bifrost" / library.name)
         setup = PAYLOAD / "linux-setup"
         target = self.prefix / "share/bifrost/setup"
         for file in sorted(p for p in setup.rglob("*") if p.is_file()):
-            replace_file(file, target / file.relative_to(setup), 0o755)
+            replace_file(file, target / file.relative_to(setup))
 
     def install_runtime(self):
         record = load_json(self.prefix / RECORD, {})
@@ -376,7 +377,8 @@ class Installer:
         if tree.exists():
             self.run(RUNTIME / "python/bin/python3", PAYLOAD / "asgard/Scripts/Setup/install-asgard.py",
                      "--prefix", self.prefix, "--uninstall", cwd=PAYLOAD / "asgard")
-        for path in (self.prefix / "bin/bifrost-emu", data_home() / "applications" / ENTRY, self.prefix / RECORD,
+        for path in (self.prefix / "bin/bifrost-emu", self.prefix / "bin/bifrost-app",
+                     data_home() / "applications" / ENTRY, self.prefix / RECORD,
                      self.prefix / "share/icons/hicolor/scalable/apps/bifrost-emu.svg"):
             path.unlink(missing_ok=True)
         for library in (PAYLOAD / "lib/bifrost").iterdir():
