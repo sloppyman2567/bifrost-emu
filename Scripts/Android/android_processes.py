@@ -240,10 +240,11 @@ class ZygoteChild:
 class ProcessHost:
     def __init__(self, root, emu, emu_args, environment, dex, logs, art_options=(), media_mask=None,
                  activities=None, task_session=None, state=None, activity_finished=None, zygote=False,
-                 media_destination=None, settings=None, notifier=None):
+                 media_destination=None, settings=None, notifier=None, document_export=None):
         self.root, self.emu = Path(root), str(emu)
         # Shows the app's notifications on the desktop (android_notify.Notifier); None, for a system app's session, refuses them.
         self.notifier = notifier
+        self.document_export = document_export
         # The app's settings directory (android_settings): notification_consent reads and saves its Notifications choice.
         # None, for a system app's session, refuses it.
         self.settings = None if settings is None else Path(settings)
@@ -257,6 +258,9 @@ class ProcessHost:
         self.home_active = False
         self.last_url = [-SAME_LINK_WINDOW, None]
         self.environment = dict(environment)  # returned to the main app
+        if document_export is not None:
+            self.environment['BIFROST_GUEST_ENV'] = (self.environment.get('BIFROST_GUEST_ENV', '')
+                                                     + ';ASGARD_DOCUMENT_EXPORT=1').lstrip(';')
         self.emu_args = android_settings.auxiliary_arguments(emu_args)
         self.dex, self.logs = dex, Path(logs)
         self.art_options = list(art_options)
@@ -318,7 +322,7 @@ class ProcessHost:
         environment = android_settings.auxiliary_environment(self.environment)
         environment['BIFROST_GUEST_ENV'] = ';'.join(
             item for item in environment.get('BIFROST_GUEST_ENV', '').split(';')
-            if item and not item.startswith('ASGARD_PROCESS_TOKEN='))
+            if item and not item.startswith(('ASGARD_PROCESS_TOKEN=', 'ASGARD_DOCUMENT_EXPORT=')))
         return environment
 
     def start_zygote(self):
@@ -549,6 +553,7 @@ class ProcessHost:
 
     def serve(self, client):
         client.settimeout(5)
+        descriptor = None
         try:
             peer = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             if peer[1] != os.getuid():
@@ -575,6 +580,31 @@ class ProcessHost:
                 if self.media_destination is None:
                     raise ValueError('Saving pictures to the host is unavailable')
                 response = publish_media(self.root, request['path'], self.media_destination)
+            elif request['operation'] in ('document_begin', 'document_poll', 'document_abandon',
+                                           'document_open', 'document_commit', 'document_poll_commit',
+                                           'document_cancel_commit', 'document_cancel'):
+                export = getattr(self, 'document_export', None)
+                if export is None:
+                    raise PermissionError('Document export is unavailable')
+                operation, key, pid = request['operation'], request.get('id'), peer[0]
+                if operation == 'document_begin':
+                    response = export.begin(pid, request.get('name'), request.get('mime'))
+                elif operation == 'document_poll':
+                    response = export.poll(pid, key)
+                else:
+                    response = {}
+                    if operation == 'document_abandon':
+                        export.cancel_selection(pid, key)
+                    elif operation == 'document_open':
+                        descriptor = export.start(pid, key)
+                    elif operation == 'document_commit':
+                        response = export.submit_commit(pid, key)
+                    elif operation == 'document_poll_commit':
+                        response = export.poll_commit(pid, key)
+                    elif operation == 'document_cancel_commit':
+                        response = export.cancel_commit(pid, key)
+                    else:
+                        export.cancel(pid, key)
             elif request['operation'] == 'notification_consent':
                 response = self.notification_consent(request.get('value'))
             elif request['operation'] == 'notify':
@@ -606,7 +636,16 @@ class ProcessHost:
         except (ValueError, KeyError, TypeError, OSError, RuntimeError, EOFError) as error:
             response = dict(error=str(error))
         data = json.dumps(response).encode()
-        client.sendall(struct.pack('!I', len(data)) + data)
+        packet = struct.pack('!I', len(data)) + data
+        if descriptor is None:
+            client.sendall(packet)
+        else:
+            try:
+                sent = client.sendmsg([packet],
+                                      [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [descriptor]))])
+                client.sendall(packet[sent:])
+            finally:
+                os.close(descriptor)
 
     def loop(self):
         while not self.stopped.is_set():
@@ -625,6 +664,8 @@ class ProcessHost:
 
     def close(self):
         self.stopped.set()
+        if self.document_export is not None:
+            self.document_export.close()
         if self.notifier is not None:
             self.notifier.close()
         if self.activities is not None:

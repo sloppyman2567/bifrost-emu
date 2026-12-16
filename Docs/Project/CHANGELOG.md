@@ -16,6 +16,10 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Installing and using Asgard
 
+- Added an experimental one-file **Save As** option for Android apps that use Create Document. Asgard asks you for a
+  new Linux filename, never overwrites an existing file, and does not expose other host files to the app. See
+  [Export a document](../Players/Saves.md#export-a-document-to-linux-experimental).
+
 - Asgard can check the official GitHub releases for updates. For per-user AppImage installs it can download
   and check the installer, then open it at the same prefix. System and source installs show manual steps
   instead.

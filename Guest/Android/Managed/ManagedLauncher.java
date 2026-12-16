@@ -1115,6 +1115,20 @@ public final class ManagedLauncher {
         holderType.getField("provider").set(mediaHolder,
                 services.local("bifrost.media", "android.content.IContentProvider", new FrameworkMediaStore()));
         holderType.getField("noReleaseNeeded").setBoolean(mediaHolder, true);
+        Object documentHolder = null;
+        if (FrameworkDocuments.enabled()) {
+            ProviderInfo info = new ProviderInfo();
+            info.authority = FrameworkDocuments.AUTHORITY;
+            info.name = "BifrostDocumentExport";
+            info.packageName = "android";
+            info.applicationInfo = new ApplicationInfo();
+            info.applicationInfo.packageName = "android";
+            documentHolder = holderType.getConstructor(ProviderInfo.class).newInstance(info);
+            holderType.getField("provider").set(documentHolder, services.local("bifrost.documents",
+                    "android.content.IContentProvider", new FrameworkDocuments()));
+            holderType.getField("noReleaseNeeded").setBoolean(documentHolder, true);
+        }
+        final Object documents = documentHolder;
         services.register("activity", "android.app.IActivityManager", (method, a) -> {
             if (pendingIntents.handles(method)) return pendingIntents.invoke(method, a);
             switch (method) {
@@ -1185,6 +1199,8 @@ public final class ManagedLauncher {
                 return holder;
             if (method.equals("getContentProvider") && FrameworkMediaStore.AUTHORITY.equals(a[2]))
                 return mediaHolder;
+            if (method.equals("getContentProvider") && FrameworkDocuments.AUTHORITY.equals(a[2]) && documents != null)
+                return documents;
             if (method.equals("getContentProvider")) {
                 String authority = (String) a[2];
                 Object local = content.publishedProvider(authority, (String) a[1], (Integer) a[3]);

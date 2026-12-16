@@ -27,6 +27,19 @@ install and check where the update came from.
 The copy can include unencrypted sign-in data. Don't upload it with a bug report.
 Some games keep progress on their servers. A local copy can't recover a lost account.
 
+## Export a document to Linux (experimental)
+
+Start the app with `BIFROST_ANDROID_FILE_EXPORT=1 asgard run com.example.game`, replacing the package with your
+app's package name. In the app, use its **Save As** or **Export** button if it opens Android's **Create Document**
+picker. Choose a **new** local filename in Asgard's Linux dialog. Cancel leaves nothing on Linux, and Asgard will
+not overwrite an existing file.
+
+This exports one file up to 8 MiB, once, if the app successfully closes the write stream. Use a local filesystem
+that supports unnamed temporary files; if it doesn't, the export fails without replacing anything. Asgard can cancel
+before Asgard starts publishing the final filename. If Linux is still finishing that write, check the selected folder instead
+of assuming it was canceled. This does not let the app browse or read your Linux files. It does not export private progress automatically, import anything, or change where
+games keep their normal saves and screenshots. Apps that use their own picker or require a reusable handle may not work.
+
 ## My library looks empty
 
 Check the search box in the desktop layout first. If you just switched between a source checkout

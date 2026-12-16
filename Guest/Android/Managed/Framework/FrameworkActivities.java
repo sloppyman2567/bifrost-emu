@@ -93,6 +93,7 @@ final class FrameworkActivities {
     private Instrumentation instrumentation;
     private Application application;
     private volatile boolean background;
+    private final java.util.concurrent.atomic.AtomicBoolean choosingDocument = new java.util.concurrent.atomic.AtomicBoolean();
     private long nextTaskPoll;
     boolean isBackground() { return background; }
 
@@ -219,6 +220,20 @@ final class FrameworkActivities {
             if (main == null) throw new UnsupportedOperationException("activity_task.startActivity");
         }
         ComponentName component = intent.getComponent();
+        if (FrameworkDocuments.requested(intent) && requestCode >= 0 && resultTo != null) {
+            if (background || resumedTop() == null || find(resultTo) != top()
+                    || android.os.SystemClock.elapsedRealtime() - lastInput > BROWSER_INPUT_WINDOW_MS)
+                return START_INTENT_NOT_RESOLVED;
+            if (!choosingDocument.compareAndSet(false, true)) {
+                documentResult(resultTo, resultWho, requestCode, null);
+            } else {
+                Thread worker = new Thread(() -> chooseDocument(intent, resultTo, resultWho, requestCode),
+                        "AsgardDocumentPicker");
+                worker.setDaemon(true);
+                worker.start();
+            }
+            return START_SUCCESS;
+        }
         if (homeIntent(intent)) {
             FrameworkProcessRuntime.host(new org.json.JSONObject().put("operation", "home"));
             return START_SUCCESS;
@@ -284,6 +299,40 @@ final class FrameworkActivities {
             }
         });
         return START_SUCCESS;
+    }
+
+    // Waiting for a desktop save dialog must not occupy either Android's UI thread or the host supervisor.
+    private void chooseDocument(Intent intent, IBinder token, String who, int request) {
+        Intent result = null;
+        try {
+            result = FrameworkDocuments.select(intent, () -> {
+                Record caller = find(token);
+                return caller != null && caller == top() && !caller.activity.isFinishing();
+            });
+        } catch (Exception refused) {
+            System.out.println("APP_DOCUMENT_EXPORT_UNAVAILABLE");
+        } finally {
+            choosingDocument.set(false);
+        }
+        documentResult(token, who, request, result);
+    }
+
+    private void documentResult(IBinder token, String who, int request, Intent chosen) {
+        main.post(() -> {
+            Record caller = find(token);
+            if (caller == null || caller != top() || caller.activity.isFinishing()) {
+                if (chosen != null) FrameworkDocuments.abandon(chosen);
+                return;
+            }
+            try {
+                method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
+                        Intent.class, String.class).invoke(caller.activity, who, request,
+                        chosen == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, chosen, "bifrost");
+            } catch (Exception error) {
+                if (chosen != null) FrameworkDocuments.abandon(chosen);
+                throw new RuntimeException("Unable to deliver document result", error);
+            }
+        });
     }
 
     // The web page an ACTION_VIEW Intent asks for, or null: an http(s) URL for

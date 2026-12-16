@@ -52,7 +52,7 @@ LAUNCHER_SOURCES = ("ManagedLauncher.java", "ManagedZygote.java", "ActivityProbe
                     "Framework/FrameworkAppOps.java", "Framework/FrameworkSurfaces.java",
                     "Framework/FrameworkAudio.java", "Framework/FrameworkNotifications.java",
                     "Framework/FrameworkPower.java", "Framework/FrameworkWifi.java", "Framework/FrameworkNsd.java", "Framework/FrameworkAudioTracks.java", "Framework/FrameworkToasts.java",
-                    "Framework/FrameworkMediaStore.java",
+                    "Framework/FrameworkMediaStore.java", "Framework/FrameworkDocuments.java",
                     "Framework/FrameworkPermissions.java", "Framework/FrameworkUiMode.java",
                     "Framework/FrameworkBattery.java", "Framework/FrameworkVibrator.java",
                     "Framework/FrameworkKeyguard.java", "Framework/FrameworkClipboard.java",
@@ -1471,6 +1471,22 @@ def managed_window(metadata, emu_args, environment):
     return android_settings.auxiliary_arguments(emu_args), env
 
 
+def managed_document_export(metadata, session, environment):
+    """Prototype opt-in for a real managed app session, never a system app or a headless launcher."""
+    variable = environment.pop("BIFROST_ANDROID_FILE_EXPORT", None)
+    if (variable != "1" or metadata.get("system") or metadata["package"] == android_google.GMS
+            or not (environment.get("DISPLAY") or environment.get("WAYLAND_DISPLAY"))):
+        return None
+    from android_document_picker import QtSaveFile
+    from android_documents import AsyncDocumentExport
+
+    def active_main(pid):
+        snapshot = session.snapshot()
+        return snapshot.get("state") == "running" and snapshot.get("pid") == pid and not session.stop.is_set()
+
+    return AsyncDocumentExport(QtSaveFile(metadata["package"], environment=environment), allowed_pid=active_main)
+
+
 def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                    window_plugin=None, emu_args=(), timeout=0, trace_apk=None, trace_after=0, trace_duration=15,
                    process_session=None):
@@ -1526,6 +1542,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                     "ManagedLauncher", *installed_arguments(metadata, code)]
         environment = dict(launch_env, **READONLY_ENVIRONMENT)
         environment.pop("BIFROST_ROOT", None)
+        document_export = managed_document_export(metadata, process_session, environment)
         # The persistent JIT cache (BIFROST_JIT_DISK_CACHE) keeps one directory and
         # budget per app, shared by the session's helper processes.
         environment.setdefault("BIFROST_JIT_CACHE_APP", metadata["package"])
@@ -1570,7 +1587,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 activity_finished=completion, zygote=True,
                 media_destination=pictures_directory() / "Bifrost"
                     / media_folder(metadata.get("label"), metadata["package"]),
-                settings=None if metadata.get("system") else app, notifier=notifier)))
+                settings=None if metadata.get("system") else app, notifier=notifier, document_export=document_export)))
             process_session.task_control = process_host.task
             environment = process_host.environment
             command[1:1] = ["--android-binder-broker", process_host.socket]
