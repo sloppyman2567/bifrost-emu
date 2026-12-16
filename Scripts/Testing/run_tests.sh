@@ -326,6 +326,7 @@ UNIT_TESTS=(
     "exec_jit|Scripts/Testing/test_exec_jit.sh||60|PASS the pipeline still computes the right answer|HOST_JIT"
     "fallback_profile|Scripts/Testing/test_fallback_profile.sh||60|fallback_profile: ALL PASS|HOST_JIT"
     "guest_cwd|Scripts/Testing/test_guest_cwd.sh||60|PASS an absolute cd back out works|HOST_JIT"
+    "stdio_offsets|Scripts/Testing/test_stdio_offsets.sh||60|stdio_offsets: ALL PASS|HOST_JIT"
     "jit_profiler|Scripts/Testing/test_jit_profiler.sh||60|jit_profiler: ALL PASS|HOST_JIT"
     # BIFROST_PROF's per-thread waiting report charges sleeping, futex, poll, io and computing threads to the right column.
     "wait_profile|Scripts/Testing/test_wait_profile.sh||60|wait_profile: ALL PASS|HOST_JIT"

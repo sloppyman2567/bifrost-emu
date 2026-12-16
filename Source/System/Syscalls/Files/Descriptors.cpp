@@ -15,6 +15,7 @@
 #include "System/VFS/VFS.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/Nodes/Node.hpp"
+#include "System/VFS/Nodes/StdioNode.hpp"
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -371,9 +372,12 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         case 67: { // pread64(fd, buf, count, offset) — AArch64 67
             // pread64 (67) reads into a single buffer (preadv64 is the iovec form). Resolved via FdTable so
             // virtual fds (memfd-backed /proc/*, /dev/fb0) work.
+            // A negative explicit offset is invalid, including the Node's -1 sequential I/O sentinel.
+            if (static_cast<int64_t>(a3) < 0) { ret_err(EINVAL); return 0; }
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            if (a2 == 0) { ret_host(0); return 0; }
+            // Check the inherited fd even for a zero-length call; preserve the no-op on other VFS nodes.
+            if (a2 == 0 && !dynamic_cast<const yggdrasil::StdioNode*>(node.get())) { ret_host(0); return 0; }
             // Sanity-check the buffer size (same as read/write).
             if (a2 > static_cast<uint64_t>(SSIZE_MAX)) {
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EFAULT));
@@ -486,11 +490,14 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 68: { // pwrite64(fd, buf, count, offset) — AArch64 68
             // Resolved via FdTable so virtual fds work.
+            // A negative explicit offset is invalid, including the Node's -1 sequential I/O sentinel.
+            if (static_cast<int64_t>(a3) < 0) { ret_err(EINVAL); return 0; }
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            if (a2 == 0) { ret_host(0); return 0; }
+            // Check the inherited fd even for a zero-length call; preserve the no-op on other VFS nodes.
+            if (a2 == 0 && !dynamic_cast<const yggdrasil::StdioNode*>(node.get())) { ret_host(0); return 0; }
             std::vector<uint8_t> buf(a2);
-            try { mem_.read(a1, buf.data(), a2); } catch (...) {
+            try { if (a2) mem_.read(a1, buf.data(), a2); } catch (...) {
                 ret_err(EFAULT); return 0;
             }
             ssize_t r = node->write(static_cast<uint64_t>(a3), buf.data(), a2);

@@ -89,6 +89,11 @@ The user-facing switches are listed above and in [Build, configure and contribut
 | `BIFROST_GUEST_ENV='A=1;B=2'` | Extra environment variables for the guest, split on `;`. |
 | `BIFROST_NO_FAKE_TTY` | Disable synthetic `TCGETS` and `TCGETS2` replies on redirected stdout and stderr. These replies preserve line buffering by default. Inherited stdin always reports its actual terminal status. |
 
+Inherited standard streams follow the underlying Linux file. Redirected regular files are seekable,
+and positional reads and writes preserve the current offset. Pipes and terminals reject positional
+I/O with `ESPIPE` rather than using the current position. This is independent of the synthetic
+terminal replies used for line buffering.
+
 ### Tracing and watches
 
 | Switch | What it does |

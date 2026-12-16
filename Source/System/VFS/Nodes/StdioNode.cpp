@@ -16,16 +16,17 @@
 #include <termios.h>
 #include <unistd.h>
 namespace arm64emu::yggdrasil {
-ssize_t StdioNode::read(uint64_t /*off*/, void* buf, size_t n) {
-    ssize_t r = ::read(fd_, buf, n);
+ssize_t StdioNode::read(uint64_t off, void* buf, size_t n) {
+    ssize_t r = off == UINT64_MAX ? ::read(fd_, buf, n) : ::pread(fd_, buf, n, static_cast<off_t>(off));
     return r < 0 ? -errno : r;
 }
-ssize_t StdioNode::write(uint64_t /*off*/, const void* buf, size_t n) {
-    ssize_t r = ::write(fd_, buf, n);
+ssize_t StdioNode::write(uint64_t off, const void* buf, size_t n) {
+    ssize_t r = off == UINT64_MAX ? ::write(fd_, buf, n) : ::pwrite(fd_, buf, n, static_cast<off_t>(off));
     return r < 0 ? -errno : r;
 }
-ssize_t StdioNode::lseek(int64_t /*off*/, int /*whence*/) {
-    return -ESPIPE;  // not seekable
+ssize_t StdioNode::lseek(int64_t off, int whence) {
+    off_t r = ::lseek(fd_, off, whence);
+    return r < 0 ? -errno : r;
 }
 int StdioNode::fstat(struct stat* st) {
     int r = ::fstat(fd_, st);
