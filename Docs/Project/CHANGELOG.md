@@ -71,6 +71,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - The project site shows the Asgard app library, keeps content centered with the sidebar open or closed,
   and lets readers search and filter the game list. Solar Smash is listed as playable: the maintainer reports
   fewer early crashes, but maximizing the window while pressing Play can still freeze the game.
+- The project site has short release notes for players, with a link back to this full changelog.
 
 ### Documentation
 

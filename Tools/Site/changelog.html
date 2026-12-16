@@ -1,0 +1,50 @@
+<div class="page-head">
+  <h1>Changelog</h1>
+  <p class="lead">What changed in each Bifrost release, in plain language.</p>
+  <nav class="actions" aria-label="Release notes">
+    <a href="#v2-0-0">2.0.0</a>
+    <a href="#release-candidates">Release candidates</a>
+    <a href="$repo/releases">Published releases</a>
+    <a href="$repo/blob/main/Docs/Project/CHANGELOG.md">Full technical changelog</a>
+  </nav>
+</div>
+
+<section id="v2-0-0" aria-labelledby="v2-0-0-title">
+  <h2 id="v2-0-0-title">2.0.0: A new Asgard and a faster FrostJIT</h2>
+  <p class="lead">A redesigned Android game library, less work for the CPU, and better support for ARM64 Linux apps.</p>
+  <ul class="needs">
+    <li><strong>A new Asgard library.</strong> Use a mouse or gamepad, adjust display and controls per game, and choose
+    which apps can use your Google account. Updating a game now shows its name in the progress panel.</li>
+    <li><strong>Easier installs and updates.</strong> Asgard checks GitHub for updates and can download the installer
+    for per-user AppImage installs. On SteamOS it can prepare shortcuts to add in Steam Desktop.</li>
+    <li><strong>Faster translated code.</strong> FrostJIT does less work in hot loops and on the first run. Its optional
+    disk cache can reuse more translated code on later runs. See the <a href="${url}jit/">FrostJIT benchmarks</a>.</li>
+    <li><strong>Texture conversion on the GPU.</strong> On supported Vulkan setups, the GPU can convert Android ASTC
+    textures instead of leaving that work to the CPU.</li>
+    <li><strong>Better ARM64 Linux compatibility.</strong> The setup command offers a small glibc 2.44 and musl rootfs,
+    and dynamically linked Linux programs now use their own guest linker by default.</li>
+  </ul>
+  <p class="small">Performance varies by game and hardware. See the <a href="${url}games/">compatibility list</a>
+  for what has actually been tested.</p>
+</section>
+
+<section class="guide" id="release-candidates" aria-labelledby="release-candidates-title">
+  <h2 id="release-candidates-title">Earlier 2.0.0 release candidates</h2>
+  <details>
+    <summary>2.0.0-rc.3 · Android 15 base and installer</summary>
+    <p>Asgard switched to LineageOS 22.2. Its AppImage installer showed each step as it happened and could resume
+    a stopped download.</p>
+  </details>
+  <details>
+    <summary>2.0.0-rc.2 · Faster loops and fewer exit hangs</summary>
+    <p>FrostJIT ran floating-point and loop code faster, Android apps freed memory more cheaply, and a thread
+    waiting at exit no longer made some programs hang.</p>
+  </details>
+  <details>
+    <summary>2.0.0-rc.1 · Parallel translation and better window sizing</summary>
+    <p>FrostJIT let several threads translate code at once, and Android windows gained a mode that keeps the
+    game’s original shape when resized.</p>
+  </details>
+  <p class="small">Looking for the beta releases or 1.x? They’re linked from the
+  <a href="$repo/blob/main/Docs/Project/CHANGELOG.md">full technical changelog</a>.</p>
+</section>

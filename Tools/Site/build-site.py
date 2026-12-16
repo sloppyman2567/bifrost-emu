@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build the project site (GitHub Pages: home, install, games, screenshots and JIT pages) from files in the repository.
+"""Build the project site (GitHub Pages: home, install, games, screenshots, changelog and JIT pages) from files in the repository.
 
 The pages take the version from Include/Bifrost/Version.hpp, the summary and table of programs from
 Docs/Players/COMPATIBILITY.md, the screenshots from Docs/Players/SCREENSHOTS.md and the CoreMark and bench_* tables from
 Docs/Development/PERFORMANCE.md; the plain-language copy of each page is its own
-file here (home.html, install.html, games.html, screenshots.html, jit.html) and layout.html holds the sidebar.
+file here (home.html, install.html, games.html, screenshots.html, changelog.html, jit.html) and layout.html holds the sidebar.
 Each table row's status is checked against Scripts/Android/compatibility.json, and the build fails
 rather than publish a page that disagrees with it. Writes one index.html per page, sitemap.xml
 (submitted in Search Console: a project page's robots.txt is not read, only the domain root's) and
@@ -284,7 +284,8 @@ def main():
     panel = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
              'stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/>'
              '<path d="M9.5 4v16"/></svg>')
-    pages = (("", "Home"), ("install/", "Install"), ("games/", "Games"), ("screenshots/", "Screenshots"))
+    pages = (("", "Home"), ("install/", "Install"), ("games/", "Games"), ("screenshots/", "Screenshots"),
+             ("changelog/", "Changelog"))
     technical = (("jit/", "How it works"),)  # in the sidebar beside the project links, not among the pages a player looks for
 
     def render(name, title, path, description, structured, **values):
@@ -307,6 +308,9 @@ def main():
                            "Ubuntu and Bazzite steps to run Android APKs and ARM64 apps.")
     render("install.html", "Install bifrost-emu: Android APK Emulator for Linux", "install/", install_description,
            page_ld("WebPage", "Install bifrost-emu", "install/", install_description))
+    changelog_description = "What changed in bifrost-emu: short release notes for Asgard, FrostJIT, and ARM64 Linux apps."
+    render("changelog.html", "Bifrost Release Notes | bifrost-emu", "changelog/", changelog_description,
+           page_ld("CollectionPage", "bifrost-emu release notes", "changelog/", changelog_description))
     shots_description = ("Screenshots of Android games and Linux apps running on bifrost-emu, an ARM64 emulator for "
                          "x86_64 Linux, captured from real sessions.")
     render("screenshots.html", "bifrost-emu Screenshots: Android Games on Linux", "screenshots/", shots_description,
