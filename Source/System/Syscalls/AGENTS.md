@@ -68,6 +68,13 @@
   `SA_NOCLDWAIT` discard statuses for those children, never for native host subprocesses.
   Default disposition keeps statuses waitable. `SA_NOCLDWAIT` still delivers Linux's child
   notification with the real PID, exit status and code. The scoped registry is reset after fork.
+- Linux `signalfd4` reads the same task and shared pending sets as `rt_sigtimedwait`. Its pipe
+  is readiness only, not another signal queue. A child after fork uses a new wake pipe; a descriptor
+  watched by several tasks can wake a peer that cannot consume another task's directed signal.
+  The Linux descriptor wait paths bound their internal sleep and recheck the
+  guest queue; a host signal may interrupt another thread or arrive just before sleeping.
+  Ordinary duplicate signals coalesce; the bounded Linux realtime pending queue
+  keeps separate payloads in order. Host SIGINFO provides the sender's PID.
 - Host-forwarded signals and `kill` of the own process are process-directed:
   route them through `Emulator::send_process_signal` (Linux
   `complete_signal`), never to whichever thread drained them. A signal every

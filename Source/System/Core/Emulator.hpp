@@ -57,6 +57,7 @@ namespace arm64emu {
     int64_t syscall_exit(Emulator&, CPU&, uint64_t);
 }
 namespace arm64emu {
+namespace yggdrasil { class SignalFdNode; }
 // ── ELF loader (definition lives in Source/System/Loader/ElfLoader.cpp) ──────
 class ElfLoader {
 public:
@@ -251,6 +252,10 @@ public:
     // Claims `signo` from the process-wide set; false if another thread did. `info` receives the siginfo a
     // rt_sigqueueinfo left with it (caller_siginfo set), or SI_USER without details.
     bool take_shared_signal(int signo, CPU::PendingSig* info = nullptr);
+    bool has_linux_signalfds() const { return linux_signalfds_active_.load(std::memory_order_acquire); }
+    void register_signalfd(const std::shared_ptr<yggdrasil::SignalFdNode>& node);
+    void refresh_signalfds();
+    bool take_signalfd_signal(CPU& cpu, uint64_t mask, CPU::PendingSig& out);
     // Linux guest child policy, without changing the host process's SIGCHLD disposition.
     int install_guest_sigaction(int signo, uint64_t action, uint64_t old_action);
     bool finish_linux_child_wait(pid_t pid, bool reaped);
@@ -845,13 +850,18 @@ private:
     };
     HostSignalQueue host_signal_queue_;
     std::atomic<uint64_t> shared_sigpending_{0};
+    std::vector<std::weak_ptr<yggdrasil::SignalFdNode>> linux_signalfds_;  // guarded by threads_mu_
+    std::atomic<bool> linux_signalfds_active_{false};
     // The siginfo of a process-wide pending rt_sigqueueinfo signal, by signo; a bit in shared_siginfo_valid_
     // is set only with the same bit in shared_sigpending_. Both guarded by threads_mu_ (already in the fork set).
+    // Ordinary signals coalesce by number. Realtime arrivals with metadata retain
+    // separate entries in FIFO order per number; the same mask covers both forms.
+    std::vector<CPU::PendingSig> shared_linux_realtime_;
     CPU::PendingSig shared_siginfo_[65] = {};
     uint64_t shared_siginfo_valid_ = 0;
     static Emulator* g_active_emu_;  // for host signal handler (single active emu)
     static void host_signal_handler(int signo);
-    static void host_child_signal_handler(int signo, siginfo_t* info, void*);
+    static void host_linux_signal_handler(int signo, siginfo_t* info, void*);
     void queue_host_signal(const CPU::PendingSig& signal);
     // Only actual Linux guest forks belong to this map. true preserves a zombie that
     // was already waitable before changing the current guest SIGCHLD action.

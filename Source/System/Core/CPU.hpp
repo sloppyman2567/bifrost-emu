@@ -273,19 +273,18 @@ public:
     // bit in sigpending so the signal isn't completely lost).
     bool push_pending(int signo, int si_code, uint64_t fault_addr,
                       int sender_pid = 0, uint32_t sender_uid = 0, int child_status = 0) {
+        return push_pending(PendingSig{signo, si_code, fault_addr, sender_pid, sender_uid, child_status});
+    }
+    bool push_pending(const PendingSig& signal, bool coalesce_standard = false) {
         std::lock_guard<std::mutex> lock(pending_mu);
         const size_t t = pending_tail.load(std::memory_order_relaxed);
         const size_t h = pending_head.load(std::memory_order_acquire);
-        const size_t used = t - h;  // wraparound-safe
-        if (used >= PENDING_QUEUE_CAP) return false;
-        pending_queue[t % PENDING_QUEUE_CAP] = PendingSig{signo, si_code, fault_addr, sender_pid, sender_uid, child_status};
-        pending_tail.store(t + 1, std::memory_order_release);
-        return true;
-    }
-    bool push_pending(const PendingSig& signal) {
-        std::lock_guard<std::mutex> lock(pending_mu);
-        const size_t t = pending_tail.load(std::memory_order_relaxed);
-        if (t - pending_head.load(std::memory_order_acquire) >= PENDING_QUEUE_CAP) return false;
+        if (coalesce_standard && signal.signo > 0 && signal.signo < 32) {
+            if (sigpending.load() & (1ULL << (signal.signo - 1))) return true;
+            for (size_t i = h; i != t; ++i)
+                if (pending_queue[i % PENDING_QUEUE_CAP].signo == signal.signo) return true;
+        }
+        if (t - h >= PENDING_QUEUE_CAP) return false;
         pending_queue[t % PENDING_QUEUE_CAP] = signal;
         pending_tail.store(t + 1, std::memory_order_release);
         return true;
@@ -307,12 +306,12 @@ public:
     // Consumer (this CPU's run loop) — pops one deliverable signal.
     // A synchronous sigwait consumer may also dequeue blocked members
     // of its wait set, without making them eligible for handler delivery.
-    bool pop_pending(PendingSig& out, uint64_t wait_set = 0) {
+    bool pop_pending(PendingSig& out, uint64_t wait_set = 0, bool only_wait_set = false) {
         std::lock_guard<std::mutex> lock(pending_mu);
         const size_t h = pending_head.load(std::memory_order_relaxed);
         const size_t t = pending_tail.load(std::memory_order_acquire);
         if (h == t) return false;
-        const uint64_t blocked = sigmask.load() & ~wait_set;
+        const uint64_t blocked = only_wait_set ? ~wait_set : sigmask.load() & ~wait_set;
         size_t selected = h;
         while (selected != t &&
                (blocked & (1ULL << (pending_queue[selected % PENDING_QUEUE_CAP].signo - 1))))
@@ -324,6 +323,15 @@ public:
             pending_queue[i % PENDING_QUEUE_CAP] = pending_queue[(i - 1) % PENDING_QUEUE_CAP];
         pending_head.store(h + 1, std::memory_order_release);
         return true;
+    }
+    uint64_t pending_signal_mask() {
+        uint64_t bits = sigpending.load();
+        if (!has_pending_signals()) return bits;
+        std::lock_guard<std::mutex> lock(pending_mu);
+        const size_t end = pending_tail.load(std::memory_order_acquire);
+        for (size_t i = pending_head.load(std::memory_order_relaxed); i != end; ++i)
+            bits |= 1ULL << (pending_queue[i % PENDING_QUEUE_CAP].signo - 1);
+        return bits;
     }
     bool has_unblocked_pending_signals() {
         std::lock_guard<std::mutex> lock(pending_mu);

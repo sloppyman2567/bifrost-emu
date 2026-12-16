@@ -12,6 +12,7 @@
 // This file is a friend of Emulator (see core/emulator.h) so it can
 // access private state: threads_, threads_mu_, next_tid_, alive_threads_.
 #include "System/Core/Emulator.hpp"
+#include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "System/Core/CrashReport.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/DebugFlags.hpp"
@@ -1061,6 +1062,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         parent_cpu.pending_head.store(parent_cpu.pending_tail.load());
         shared_sigpending_.store(0);
         shared_siginfo_valid_ = 0;
+        shared_linux_realtime_.clear();
         vfs_.set_self_pid(child_tid, fork_parent_pid_);
         mem_.uffd_drop_registrations();
         if ((flags & BIFROST_CLONE_CHILD_SETTID) && ctid_ptr) {
@@ -1101,6 +1103,8 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         // threads_mu_ and sdl_threads_mu_ are still held from before the fork (unlocked here), or, after the
         // fallback above, locked here as they always were.
         if (!threads_lock.owns_lock()) threads_lock.lock();
+        for (auto& fd : linux_signalfds_)
+            if (auto node = fd.lock()) node->after_fork_child();
         (void)new std::vector<std::shared_ptr<GuestThread>>(std::move(threads_));
         threads_lock.unlock();
         if (!sdl_threads_lock.owns_lock()) sdl_threads_lock.lock();

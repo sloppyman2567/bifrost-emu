@@ -205,8 +205,23 @@ int Emulator::send_timer_signal(const GuestTimers::Event& event, int id, int ove
         }
     }
     if (!target) {
-        // Every thread blocks it: the process-wide set is one bit per signal, so its timer details are not kept.
-        shared_sigpending_.fetch_or(1ULL << (signo - 1), std::memory_order_acq_rel);
+        if (android_runtime_) {
+            shared_sigpending_.fetch_or(1ULL << (signo - 1), std::memory_order_acq_rel);
+            return overrun;
+        }
+        {
+            const auto bit = 1ULL << (signo - 1);
+            std::lock_guard<std::mutex> lock(threads_mu_);
+            if (!(shared_sigpending() & bit)) {
+                CPU::PendingSig signal{signo, SI_TIMER_EMU, event.value};
+                signal.timer_id = id;
+                signal.timer_overrun = overrun;
+                shared_siginfo_[signo] = signal;
+                shared_siginfo_valid_ |= bit;
+                shared_sigpending_.fetch_or(bit, std::memory_order_acq_rel);
+            }
+        }
+        refresh_signalfds();
         return overrun;
     }
     const int merged = target->merge_timer_overrun(id, overrun);
@@ -215,6 +230,7 @@ int Emulator::send_timer_signal(const GuestTimers::Event& event, int id, int ove
     signal.timer_id = id;
     signal.timer_overrun = overrun;
     if (!target->push_pending(signal)) target->sigpending.fetch_or(1ULL << (signo - 1));
+    refresh_signalfds();
     if (!SignalTable::is_blocked(*target, signo)) kick_cpu_wait(*target);
     return overrun;
 }
