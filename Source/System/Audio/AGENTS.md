@@ -7,6 +7,12 @@
   AAudio callbacks run on the Bionic adapter's own pthread, preserving Bionic TLS;
   the host pump skips streams claimed by that guest thread. Bounded callback
   waits must allow group exit to complete.
+- Only the dedicated Linux SDL worker can opt into FrostJIT dispatch. It uses
+  the callback return sentinel on its own guest CPU and restores its dispatch
+  state. Never give this path to inline calls that borrow an active guest CPU.
+  Keep the stream marked active through completion or cancellation; a
+  cancelled or incomplete callback must not queue its PCM. `linux_audio`
+  checks callback buffer size, lock and pause in both engines.
 - The mixer output is always 48 kHz stereo float (`Audio::kOutputRate`): no guest stream may choose or change it (the
   first stream used to, and a mono 8 kHz sound then silenced the right side of everything after it). Each push converts
   to stereo (`StereoDownmix.hpp`, Android's `ChannelMix.h` gains) and then to 48 kHz (`StreamResampler.hpp`, windowed

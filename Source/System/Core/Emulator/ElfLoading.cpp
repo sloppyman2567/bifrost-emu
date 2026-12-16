@@ -614,7 +614,7 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
             // also consult the other thunks. (See set_thunk_resolver
             // extension below.)
             if (auto* athunk = graphics_.audio_thunk()) {
-                if (athunk->enabled()) { athunk->init(mem_); wire_thunk_audio_runner_(); }
+                if (athunk->enabled()) { athunk->init(mem_); wire_thunk_audio_runner_(true); }
             }
             if (auto* dthunk = graphics_.display_thunk()) {
                 if (dthunk->enabled()) {
@@ -1122,7 +1122,7 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
             }
         }
         if (auto* athunk = graphics_.audio_thunk()) {
-            if (athunk->enabled()) { athunk->init(mem_); wire_thunk_audio_runner_(); }
+            if (athunk->enabled()) { athunk->init(mem_); wire_thunk_audio_runner_(true); }
         }
         if (auto* dthunk = graphics_.display_thunk()) {
             if (dthunk->enabled()) {

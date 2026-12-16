@@ -239,6 +239,11 @@ With a code cache budget of at least 128 MiB, the shared JIT keeps the last 16,3
 
 An eligible multithreaded self-loop records the low 32 bits of its entry stop PC as a relocation. An independent shifted compile still checks the entire block. For this check, replay rewrites only that immediate. A match on the low bits can only cause an early return for the dispatcher to check the full address. Back edges and the epoch poll are unchanged.
 
+The dedicated Linux SDL audio worker uses this dispatcher and the callback return
+address. Inline SDL callbacks, Android audio, and other borrowed callbacks still
+interpret. If the worker stops or a CPU-bound callback misses its outer execution
+budget, the worker drops that buffer. The budget does not interrupt a blocking syscall.
+
 ### Several compilers at once
 
 Several threads can translate at the same time (`Runtime/Compilers.cpp`). The **core** is the main `FrostJIT` object, which owns the code buffer and tables. A **compiler** is another `FrostJIT` object that uses them. A thread takes a compiler, translates without a lock, and publishes the result under the table lock (`adopt_staged`). There is one compiler per CPU, at most 16, and never more than the cache can give eight 256 KiB chunks each; a thread gets the one it had last if it's free.

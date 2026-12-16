@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Translate Linux SDL audio callbacks (2026-12-16)
+
+The dedicated Linux SDL audio worker used the interpreter even when the game
+used FrostJIT. A private run showed about 90% of callback CPU time in Vorbis
+decoding. While a callback decoded audio, the game could wait at `SDL_LockAudio`
+before it ever reached the graphics swap. The worker now uses FrostJIT's
+multithreaded dispatcher with the callback return address and a bounded check
+between dispatches. Locking and the ownership of the callback buffer did not
+change. The inline path, Android audio, and `--no-jit` still interpret.
+
+An offline SDL fixture, not a game launch, decoded the same music and coin
+files on the Ryzen 7 5800X3D using glibc 2.44 and the dummy audio device. Each of
+four alternating pairs started a fresh process and compared 32 buffers of 2,048
+frames. The guest and mixer ingress matched all 262,144 bytes every time.
+
+| Callback wall time | Interpreter worker | FrostJIT worker |
+| --- | ---: | ---: |
+| First callback, range | 133.07–136.49 ms | 15.25–15.91 ms |
+| Later callbacks, median | 17.30 ms | 0.368 ms |
+| Later callbacks, p95 | 27.13 ms | 0.749 ms |
+| Later callbacks, maximum | 35.41 ms | 1.012 ms |
+| Maximum sampled audio lock, range | 82.98–86.38 ms | 0.020–0.028 ms |
+
+None of the 124 later callbacks in either build exceeded the 46.44 ms buffer
+period in this fixture. The revised worker wasn't run in Neverball, so these
+numbers don't establish a gameplay or FPS gain.
+
 ## Relocate the multithreaded self-loop stop PC (2026-12-15)
 
 A multithreaded self-loop compares its own guest PC with a callback sentinel on

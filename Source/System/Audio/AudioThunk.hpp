@@ -19,6 +19,7 @@
 // The thunk is on by default; BIFROST_NO_THUNK_AUDIO=1 disables it, and
 // then resolve() returns 0 and dispatch() is a no-op.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -34,6 +35,10 @@ class Audio;
 using AudioCbRunner = std::function<uint64_t(CPU&, uint64_t fn,
                                              const int64_t* iargs, size_t n)>;
 using AudioCbCpuFactory = std::function<std::unique_ptr<CPU>()>;
+// Dedicated Linux SDL worker only. False means the callback did not finish,
+// so the worker must not queue the partly-written PCM.
+using SdlAudioWorkerRunner = std::function<bool(CPU&, uint64_t fn,
+    const int64_t* iargs, size_t n, const std::atomic<bool>& running)>;
 // Forward-declare the pimpl.
 struct AudioThunkImpl;
 class AudioThunk {
@@ -59,7 +64,8 @@ public:
     // (owned by Emulator); an empty runner/factory leaves callbacks on the
     // inline fallback path.
     void wire(Audio* engine, AudioCbRunner runner,
-              AudioCbCpuFactory cpu_factory = {});
+              AudioCbCpuFactory cpu_factory = {},
+              SdlAudioWorkerRunner sdl_worker_runner = {});
     // Start the callback worker once an SDL/AAudio callback stream exists.
     // Wiring may call this before any stream is open; that call is a no-op.
     // The worker uses a separate CPU with its own guest TLS block, while

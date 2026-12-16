@@ -205,9 +205,23 @@ void Emulator::wire_thunk_android_runner_() {
     });
 }
 // ── wire_thunk_audio_runner_ — AudioEngine + guest-callback runner ─────
-void Emulator::wire_thunk_audio_runner_() {
+void Emulator::wire_thunk_audio_runner_(bool linux_elf) {
     auto* athunk = graphics_.audio_thunk();
     if (!athunk || !athunk->enabled()) return;
+    SdlAudioWorkerRunner sdl_worker_runner;
+    // Chain-skip hands loops back to the dispatch boundary on the MT
+    // lease. The diagnostic call-within-block layout may stay in a
+    // nested dispatcher instead, so keep those runs interpreted.
+    if (linux_elf && !android_runtime_ && jit_enabled_ && !trace_ && !dbg().no_chain_skip) {
+        sdl_worker_runner = [this](CPU& cpu, uint64_t fn,
+                                  const int64_t* args, size_t n,
+                                  const std::atomic<bool>& running) {
+            bool completed = false;
+            call_guest_function_impl(cpu, fn, args, n, nullptr, 0, nullptr,
+                                     &running, &completed);
+            return completed;
+        };
+    }
     athunk->wire(&audio_,
                  [this](CPU& cpu, uint64_t fn, const int64_t* iargs,
                         size_t n) -> uint64_t {
@@ -230,7 +244,7 @@ void Emulator::wire_thunk_audio_runner_() {
                      // fast paths. Store exactly the exported char byte.
                      mark_guest_multithreaded_();
                      return cpu;
-                 });
+                 }, std::move(sdl_worker_runner));
     // Probe after installing the runner and TLS-aware guest CPU factory.
     // start_pump() waits until a callback stream is open, so guests that do
     // not use callback audio keep the single-vCPU JIT path.
@@ -372,7 +386,19 @@ uint64_t Emulator::call_guest_function(CPU& cpu, uint64_t fn,
                                        const int64_t* iargs, size_t n_iargs,
                                        const double* fargs, size_t n_fargs,
                                        double* fp_result) {
+    return call_guest_function_impl(cpu, fn, iargs, n_iargs, fargs, n_fargs,
+                                    fp_result, nullptr, nullptr);
+}
+uint64_t Emulator::call_guest_function_impl(CPU& cpu, uint64_t fn,
+                                            const int64_t* iargs, size_t n_iargs,
+                                            const double* fargs, size_t n_fargs,
+                                            double* fp_result,
+                                            const std::atomic<bool>* sdl_running,
+                                            bool* completed) {
     if (fn == 0) return 0;
+    const uint64_t saved_stop = cpu.jit_stop_pc;
+    const uint64_t saved_svc = cpu.jit_svc_pc;
+    const bool saved_dispatch = cpu.jit_dispatch_requested;
     struct SavedState {
         uint64_t regs[32];
         uint64_t sp, pc;
@@ -406,6 +432,11 @@ uint64_t Emulator::call_guest_function(CPU& cpu, uint64_t fn,
         cpu.tpidrro_el0 = saved.tpidrro_el0;
         cpu.sigmask = saved.sigmask;
         cpu.running = saved.running;
+        if (sdl_running) {
+            cpu.jit_stop_pc = saved_stop;
+            cpu.jit_svc_pc = saved_svc;
+            cpu.jit_dispatch_requested = saved_dispatch;
+        }
     };
     if (dyn_linker_ && dyn_linker_->static_tls_size() > 0 &&
         cpu.tpidr_el0 == 0) {
@@ -471,9 +502,29 @@ uint64_t Emulator::call_guest_function(CPU& cpu, uint64_t fn,
     uint64_t steps = 0;
     uint64_t result = 0;
     try {
-        while (cpu.running && cpu.pc != SENTINEL_LR && steps < CALL_LIMIT) {
-            step(cpu);
-            steps++;
+        if (sdl_running) {
+            // The pump already owns a separate guest CPU/TLS and entered MT
+            // mode before starting. Never translate an inline borrowed CPU.
+            cpu.jit_stop_pc = SENTINEL_LR;
+            cpu.jit_svc_pc = 0;
+            cpu.jit_dispatch_requested = false;
+            using Clock = std::chrono::steady_clock;
+            const auto deadline = Clock::now() + std::chrono::seconds(2);
+            // Native leases bound the interval between checks in busy guest
+            // code. This, like CALL_LIMIT, cannot interrupt a blocking syscall.
+            while (cpu.running && cpu.pc != SENTINEL_LR &&
+                   sdl_running->load(std::memory_order_acquire) &&
+                   !group_exit_requested() && Clock::now() < deadline) {
+                if (auto* jit = jit_.get()) frost_run_block(*jit, cpu, *this);
+                else step(cpu);
+            }
+            *completed = cpu.running && cpu.pc == SENTINEL_LR &&
+                sdl_running->load(std::memory_order_acquire) && !group_exit_requested();
+        } else {
+            while (cpu.running && cpu.pc != SENTINEL_LR && steps < CALL_LIMIT) {
+                step(cpu);
+                steps++;
+            }
         }
         result = cpu.regs[0];
         if (fp_result) {

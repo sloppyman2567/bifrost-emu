@@ -1020,7 +1020,13 @@ private:
     void wire_thunk_wl_fd_publisher_();
     void wire_thunk_android_runner_();
     // AudioThunk engine + borrow-CPU callback runner wiring.
-    void wire_thunk_audio_runner_();
+    void wire_thunk_audio_runner_(bool linux_elf = false);
+    uint64_t call_guest_function_impl(CPU& cpu, uint64_t fn,
+                                     const int64_t* iargs, size_t n_iargs,
+                                     const double* fargs, size_t n_fargs,
+                                     double* fp_result,
+                                     const std::atomic<bool>* sdl_running,
+                                     bool* completed);
     void ensure_thunk_linker_();
     uint64_t android_on_create_ = 0;
     std::unique_ptr<GuestDebugger> debugger_;

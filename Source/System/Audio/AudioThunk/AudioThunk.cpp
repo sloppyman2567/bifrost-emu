@@ -38,10 +38,12 @@ bool AudioThunk::init(Memory& mem) {
     return true;
 }
 void AudioThunk::wire(Audio* engine, AudioCbRunner runner,
-                      AudioCbCpuFactory cpu_factory) {
+                      AudioCbCpuFactory cpu_factory,
+                      SdlAudioWorkerRunner sdl_worker_runner) {
     impl_->engine = engine;
     impl_->runner = std::move(runner);
     impl_->cpu_factory = std::move(cpu_factory);
+    impl_->sdl_worker_runner = std::move(sdl_worker_runner);
 }
 // ── guest-TLS callback worker ──────────────────────────────────────────
 void AudioThunk::start_pump() {
@@ -180,10 +182,16 @@ void AudioThunk::start_pump() {
                 continue;
             }
             uint64_t cb_result = 0;
+            bool completed = true;
+            const bool translated_sdl = !aa && static_cast<bool>(I.sdl_worker_runner);
             try {
-                cb_result = I.runner(*I.pump_cpu, fn, args, nargs);
+                if (translated_sdl)
+                    completed = I.sdl_worker_runner(*I.pump_cpu, fn, args, nargs, I.pump_go);
+                else
+                    cb_result = I.runner(*I.pump_cpu, fn, args, nargs);
             } catch (...) {
-                cb_result = 1;  // fail closed for AAudio; SDL emits silence.
+                cb_result = 1;  // fail closed for AAudio
+                if (translated_sdl) completed = false;
             }
             std::lock_guard<std::mutex> lock(I.pump_mu);
             auto si = I.sdl_devs_.find(h);
@@ -214,7 +222,7 @@ void AudioThunk::start_pump() {
                 I.wake_pump();
                 continue;
             }
-            if (stream && I.engine) {
+            if (completed && stream && I.engine) {
                 try {
                     std::vector<uint8_t> data(bytes);
                     I.mem->read(bounce, data.data(), bytes);

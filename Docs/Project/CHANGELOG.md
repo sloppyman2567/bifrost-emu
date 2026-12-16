@@ -90,6 +90,10 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Linux SDL audio callbacks on the dedicated audio worker now use FrostJIT, so
+  a slow audio decoder is less likely to hold up the game thread. Android audio,
+  inline callbacks, and `--no-jit` keep their existing paths.
+
 - The experimental disk cache can reuse eligible multithreaded loops after they move to a
   different guest address. Callback and preemption checks are unchanged.
 

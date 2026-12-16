@@ -2,7 +2,7 @@
  *
  * Front doors covered (all funnel into the shared AudioEngine ring):
  *   1. ALSA subset: snd_pcm_open → hw_params setters → writei → drain/close
- *   2. SDL2 queue path: SDL_OpenAudioDevice → SDL_QueueAudio → GetQueuedAudioSize
+ *   2. SDL2 queue and legacy callback paths, including lock and pause
  *   3. /dev/dsp OSS path via the VFS node
  *   4. PulseAudio simple API
  *
@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <unistd.h>
 
 static int checks = 0, fails = 0;
@@ -42,6 +43,70 @@ static uint64_t bifrost_dlsym(uint64_t h, const char* sym) {
 }
 #define DL(lib) bifrost_dlopen(lib, 2 /*RTLD_NOW*/)
 #define SYM(h, n) bifrost_dlsym(h, n)
+
+/* Guest SDL_AudioSpec, including the 64-bit callback and userdata. */
+struct SdlSpec {
+    int32_t freq;
+    uint16_t format;
+    uint8_t channels, silence;
+    uint16_t samples, padding;
+    uint32_t size;
+    void (*callback)(void*, uint8_t*, int);
+    void* userdata;
+};
+enum { CALLBACK_FRAMES = 256 };
+struct SdlCallbackState {
+    atomic_uint calls;
+    atomic_int bad_size;
+};
+static void sdl_callback(void* data, uint8_t* out, int len) {
+    struct SdlCallbackState* state = data;
+    if (len != CALLBACK_FRAMES * 4) {
+        atomic_store(&state->bad_size, len ? len : -1);
+        return;
+    }
+    unsigned calls = atomic_load(&state->calls);
+    for (int i = 0; i < len; ++i) out[i] = (uint8_t)(i + calls);
+    atomic_fetch_add(&state->calls, 1);
+}
+static void test_sdl_callback(uint64_t hs) {
+    int (*open_audio)(struct SdlSpec*, struct SdlSpec*) =
+        (void*)SYM(hs, "SDL_OpenAudio");
+    void (*pause_audio)(int) = (void*)SYM(hs, "SDL_PauseAudio");
+    void (*lock)(void) = (void*)SYM(hs, "SDL_LockAudio");
+    void (*unlock)(void) = (void*)SYM(hs, "SDL_UnlockAudio");
+    void (*close_audio)(void) = (void*)SYM(hs, "SDL_CloseAudio");
+    CHECK(open_audio && pause_audio && lock && unlock && close_audio,
+          "legacy SDL audio callback symbols resolve");
+    if (!open_audio || !pause_audio || !lock || !unlock || !close_audio) return;
+    struct SdlCallbackState state = {0};
+    struct SdlSpec want = {
+        .freq = 44100, .format = 0x8010, .channels = 2,
+        .samples = CALLBACK_FRAMES, .callback = sdl_callback, .userdata = &state,
+    };
+    int result = open_audio(&want, NULL);
+    CHECK(result == 0, "open legacy SDL callback audio");
+    if (result != 0) return;
+    pause_audio(0);
+    // The lock/unlock calls also let the inline fallback fire a due callback.
+    for (int i = 0; i < 100 && atomic_load(&state.calls) < 2; ++i) {
+        usleep(10000);
+        lock();
+        unlock();
+    }
+    CHECK(atomic_load(&state.calls) >= 2 && !atomic_load(&state.bad_size),
+          "legacy SDL callback runs with the requested buffer size");
+    lock();
+    unsigned calls = atomic_load(&state.calls);
+    usleep(25000);
+    CHECK(atomic_load(&state.calls) == calls, "SDL holds callbacks while audio is locked");
+    unlock();
+    pause_audio(1);
+    calls = atomic_load(&state.calls);
+    usleep(25000);
+    CHECK(atomic_load(&state.calls) == calls, "SDL stops callbacks when paused");
+    close_audio();
+}
 
 int main(void) {
     /* ── 16-bit stereo sine burst ─────────────────────────────────── */
@@ -108,12 +173,7 @@ int main(void) {
     if (!hs) hs = DL("libSDL2.so");
     CHECK(hs != 0, "libSDL2 resolves");
     if (hs) {
-        struct Spec {   /* guest SDL_AudioSpec layout */
-            int32_t freq; uint16_t format; uint8_t channels;
-            uint8_t silence; uint16_t samples; uint16_t padding;
-            uint32_t size; void* callback; void* userdata;
-        };
-        typedef void* (*opendev_t)(const char*, int, struct Spec*, struct Spec*, int);
+        typedef void* (*opendev_t)(const char*, int, struct SdlSpec*, struct SdlSpec*, int);
         typedef int (*queue_t)(void*, const void*, uint32_t);
         typedef uint32_t (*qsize_t)(void*);
         opendev_t od = (opendev_t)SYM(hs, "SDL_OpenAudioDevice");
@@ -121,20 +181,20 @@ int main(void) {
         qsize_t qs = (qsize_t)SYM(hs, "SDL_GetQueuedAudioSize");
         CHECK(od && qa && qs, "SDL audio symbols resolve");
         if (od && qa && qs) {
-            struct Spec want;
+            struct SdlSpec want;
             memset(&want, 0, sizeof(want));
             want.freq = 22050;
             want.format = 0x8010;   /* AUDIO_S16LSB */
             want.channels = 2;
             want.samples = 1024;
-            void* got = NULL;
-            void* dev = od(NULL, 0, &want, (struct Spec*)&got, 0);
+            void* dev = od(NULL, 0, &want, NULL, 0);
             CHECK(dev != NULL, "SDL_OpenAudioDevice returns handle");
             int rc = qa(dev, buf, sizeof(buf));
             CHECK(rc == 0, "SDL_QueueAudio succeeds");
             uint32_t sz = qs(dev);
             (void)sz;   /* drained asynchronously by the device thread */
         }
+        test_sdl_callback(hs);
     }
 
     /* ── 3. Pulse simple ──────────────────────────────────────────── */

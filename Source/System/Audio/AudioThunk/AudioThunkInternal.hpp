@@ -29,6 +29,7 @@ struct AudioThunkImpl {
     Audio*  engine = nullptr;          // borrowed (owned by Emulator)
     AudioCbRunner runner;              // may be empty → callbacks dropped
     AudioCbCpuFactory cpu_factory;
+    SdlAudioWorkerRunner sdl_worker_runner;
     uint64_t trampoline_base = 0;
     static constexpr uint64_t TRAMPOLINE_PAGE_SIZE =
         AudioThunk::TRAMPOLINE_SIZE * AudioThunk::MAX_SYMBOLS;  // 16 KiB
