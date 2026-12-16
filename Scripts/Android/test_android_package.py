@@ -2557,6 +2557,53 @@ class LauncherLibraryTests(unittest.TestCase):
                     except ProcessLookupError: pass
 
 
+class InstallIconTests(unittest.TestCase):
+    """install() saves the icon files its record names. The toolchain, signature and manifest checks are stand-ins."""
+
+    PNG = b"\x89PNG\r\n\x1a\n"
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="bifrost-install-icons-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "runtime").mkdir()
+        (self.root / "runtime/NOTICE.html.gz").write_bytes(b"")
+
+    def install(self, version, adaptive):
+        apk = self.root / f"{version}.apk"
+        with zipfile.ZipFile(apk, "w") as archive:
+            archive.writestr("AndroidManifest.xml", version)
+            for name in ("bitmap", "foreground", "background"):
+                archive.writestr(f"res/{name}.png", self.PNG + name.encode())
+        report = {"split": None, "version_code": version, "version_name": version, "min_sdk": None, "abis": [],
+                  "arm64_libraries": [], "split_required": False, "label": "Game", "icon": "res/bitmap.png",
+                  "launcher": {"kind": "managed_activity"}}
+        layers = lambda paths, aapt2: {name: (paths[0], f"res/{name}.png") for name in adaptive} or None
+        runtime = SimpleNamespace(FILES=[], FILE_HASHES={})
+        with patch.object(package, "require_toolchain"), patch.object(package, "verify_runtime", return_value=runtime), \
+                patch.object(package, "verify_adapters", return_value={"files": {}}), \
+                patch.object(package, "signers", return_value=["certificate"]), \
+                patch.object(package, "manifest_contract", return_value=([], False)), \
+                patch.object(package.preflight, "inspect_apk", return_value=report), \
+                patch.object(package.preflight, "summarize", return_value={"package": "org.example.game"}), \
+                patch.object(package.preflight, "require_arm64"), \
+                patch.object(package.preflight, "adaptive_icon_layers", layers):
+            package.install(apk, self.root / "state", self.root / "runtime", self.root, "aapt2", "apksigner")
+        app = self.root / "state/org.example.game"
+        return json.loads((app / "package.json").read_text()), {
+            path.name: path.read_bytes() for path in app.glob("icon*")}
+
+    def test_an_install_and_an_update_leave_exactly_the_icon_files_the_record_names(self):
+        record, files = self.install("1", ("foreground", "background"))
+        self.assertEqual(record["adaptive_icon"], {"foreground": "icon-foreground.png",
+                                                   "background": "icon-background.png"})
+        self.assertEqual(files, {"icon-foreground.png": self.PNG + b"foreground",
+                                 "icon-background.png": self.PNG + b"background"})
+        record, files = self.install("2", ())
+        self.assertEqual((record["icon"], record["adaptive_icon"]), ("icon.png", None))
+        self.assertEqual(files, {"icon.png": self.PNG + b"bitmap"})
+
+
 class IconRepairTests(unittest.TestCase):
     """refresh-icons restores an adaptive icon whose layer file is missing (Battle Cats: installed with the record only)."""
 

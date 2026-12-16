@@ -18,6 +18,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 - Scrolling over the black bars around a game no longer zooms or pans the game.
 
+- Installing an app now saves its icon, so shortcuts and System Monitor can show it. If an app installed from the
+  command line is still missing its icon, run `asgard refresh-icons`.
+
 - Added an experimental one-file **Save As** option for Android apps that use Create Document. Asgard asks you for a
   new Linux filename, never overwrites an existing file, and does not expose other host files to the app. See
   [Export a document](../Players/Saves.md#export-a-document-to-linux-experimental).

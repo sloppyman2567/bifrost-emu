@@ -505,11 +505,15 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                         path.chmod(0o555 if path.is_dir() else 0o444)
                     code.rename(destination)
                     destination.chmod(0o555)
-                for old in app.glob("icon.*"):
-                    if old.name != (icon.name if icon else None):
+                # The record names the bitmap or the adaptive layer files: they move in, an earlier version's go.
+                images = [icon] if icon else [staging / value for value in (adaptive or {}).values()
+                                              if isinstance(value, str) and ICON_LAYER_FILE.fullmatch(value)]
+                names = {image.name for image in images}
+                for old in (*app.glob("icon.*"), *app.glob("icon-*")):
+                    if old.name not in names:
                         old.unlink()
-                if icon:
-                    icon.replace(app / icon.name)
+                for image in images:
+                    image.replace(app / image.name)
                 metadata = {
                     "schema_version": 1,
                     "package": name,
@@ -566,8 +570,8 @@ ICON_LAYER_FILE = re.compile(r"icon-(?:background|foreground)\.(?:png|jpg|webp)"
 
 
 def missing_icon_layers(app, metadata):
-    """Whether the metadata names an adaptive-icon layer file that is not in the app's directory (an install that wrote the
-    record but not the file); the library could not draw such an icon."""
+    """Whether the metadata names an adaptive-icon layer file that is not in the app's directory (installs before
+    2026-12-16 wrote the record but not the files); the library could not draw such an icon."""
     adaptive = metadata.get("adaptive_icon")
     return isinstance(adaptive, dict) and any(
         isinstance(value, str) and ICON_LAYER_FILE.fullmatch(value) and not (app / value).is_file()
