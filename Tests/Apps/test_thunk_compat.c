@@ -333,6 +333,28 @@ static int sdl_test(void) {
         CHECK(s && s->format->amask==0xff000000 && s->pixels==pixels);
         free_surface(s);
     }
+    /* A right/bottom sprite crop borrows its parent's pitch, not bytes
+     * after the final pixel. Exercise both constructors and read/write sync. */
+    for (int mask_format=0;mask_format<2;mask_format++) {
+        uint32_t *atlas=high_pixels+1024-32;
+        for (uint32_t i=0;i<32;i++) atlas[i]=0xff000000u | i;
+        uint32_t *crop=atlas+20;
+        Surface *view=mask_format
+            ? from_masks(crop,4,2,32,32,0xff0000,0xff00,0xff,0xff000000)
+            : from(crop,4,2,32,32,0x16362004);
+        CHECK(view && view->pixels==crop && view->pitch==32 && view->w==4 && view->h==2);
+        crop[11]=0xff012345;
+        Surface *copy=duplicate(view); CHECK(copy);
+        CHECK(((uint32_t*)copy->pixels)[0]==0xff000014);
+        CHECK(((uint32_t*)((uint8_t*)copy->pixels+copy->pitch))[3]==0xff012345);
+        free_surface(copy);
+        CHECK(fill(view,NULL,0xff765432)==0);
+        free_surface(view);
+        for (uint32_t i=0;i<32;i++) {
+            uint32_t expected=((i>=20 && i<24) || i>=28) ? 0xff765432u : (0xff000000u | i);
+            CHECK(atlas[i]==expected);
+        }
+    }
     CHECK(munmap(high_pixels,4096)==0);
     int (*init)(uint32_t)=sym(lib,"SDL_Init");
     void (*quit)(void)=sym(lib,"SDL_Quit");
