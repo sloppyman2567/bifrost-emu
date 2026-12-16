@@ -71,6 +71,15 @@ namespace arm64emu {
 // one guest process per host process.
 Emulator* Emulator::g_active_emu_ = nullptr;
 namespace {
+// One outstanding interrupt on this worker's C++ stack. Only delivery on
+// the interrupted CPU may use it. No restart state survives into guest code.
+struct InterruptedSyscall {
+    const CPU& cpu;
+    uint64_t return_pc;
+    uint64_t arg0;
+};
+thread_local const InterruptedSyscall* interrupted_syscall = nullptr;
+
 // ── Trace helper ───────────────────────────────────────────────────────
 // Signal tracing is opt-in via the BIFROST_SIGNAL_TRACE env var. Stored
 // in a std::atomic<bool> so it's safe to read from a host signal handler
@@ -427,7 +436,8 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
 //          +8  fpsr (4) + fpcr (4)
 //          +16 vregs[32] (512 = 32 × 16)
 uint64_t build_ucontext(Memory& mem, uint64_t uc_addr, CPU& cpu,
-                        uint64_t saved_mask, uint64_t fault_addr) {
+                        uint64_t saved_mask, uint64_t fault_addr,
+                        uint64_t saved_x0, uint64_t saved_pc) {
     if (uc_addr == 0) return 0;
     uint8_t buf[UCONTEXT_SIZE] = {0};
     // uc_stack as Linux's __save_altstack writes it: ss_flags from the interrupted SP.
@@ -444,8 +454,9 @@ uint64_t build_ucontext(Memory& mem, uint64_t uc_addr, CPU& cpu,
     // extra regs[31] slot, which would overlap the saved stack pointer.
     constexpr size_t REGS_BYTES = 31 * sizeof(uint64_t);  // 248
     memcpy(buf + 184, cpu.regs, REGS_BYTES);
+    memcpy(buf + 184, &saved_x0,   8);
     memcpy(buf + 432, &cpu.sp,     8);
-    memcpy(buf + 440, &cpu.pc,     8);
+    memcpy(buf + 440, &saved_pc,   8);
     const uint64_t pstate = cpu.nzcv();
     memcpy(buf + 448, &pstate, 8);
     // The reserved FPSIMD context is also 16-byte aligned.
@@ -765,10 +776,17 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     const uint64_t saved_mask = cpu.sigsuspend_active
                                     ? cpu.sigsuspend_saved_mask
                                     : cpu.sigmask.load();
+    // Linux arm64 restarts eligible syscalls by saving the SVC PC and its
+    // original X0. The handler may edit that state or leave via siglongjmp.
+    const auto* interrupted = interrupted_syscall;
+    const bool restart = (act_flags & SA_RESTART_EMU) && interrupted &&
+                         &interrupted->cpu == &cpu && interrupted->return_pc == cpu.pc;
+    const uint64_t saved_x0 = restart ? interrupted->arg0 : cpu.regs[0];
+    const uint64_t saved_pc = restart ? cpu.pc - 4 : cpu.pc;
     // Build the guest-visible siginfo_t and ucontext_t.
     build_siginfo(emu.mem(), info_addr, signo, si_code, fault_addr, cpu.active_siginfo);
     try {
-        build_ucontext(emu.mem(), uc_addr, cpu, saved_mask, fault_addr);
+        build_ucontext(emu.mem(), uc_addr, cpu, saved_mask, fault_addr, saved_x0, saved_pc);
     } catch (const UnmappedMemory&) {
         emu.signal_exit(cpu, BIFROST_SIGSEGV);  // Linux force_sigsegv
         return false;
@@ -779,8 +797,9 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     // mask is captured in this frame.
     cpu.sigsuspend_active = false;
     memcpy(frame.regs, cpu.regs, sizeof(frame.regs));
+    frame.regs[0]     = saved_x0;
     frame.sp          = cpu.sp;
-    frame.pc          = cpu.pc;
+    frame.pc          = saved_pc;
     frame.pstate      = cpu.nzcv();
     frame.saved_mask  = saved_mask;
     frame.fault_addr  = fault_addr;
@@ -1216,6 +1235,18 @@ bool Emulator::handle_eintr(CPU& cpu) {
     if (!cpu.running) return true;
     debugger_poll(cpu);
     return drain_host_signals(cpu) || drain_pending_signals(cpu);
+}
+
+bool Emulator::handle_restartable_eintr(CPU& cpu, uint64_t original_arg0) {
+    cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
+    if (android_runtime_ || cpu.pc < 4) return handle_eintr(cpu);
+    const InterruptedSyscall interrupted{cpu, cpu.pc, original_arg0};
+    struct Restore {
+        const InterruptedSyscall* previous;
+        ~Restore() { interrupted_syscall = previous; }
+    } restore{interrupted_syscall};
+    interrupted_syscall = &interrupted;
+    return handle_eintr(cpu);
 }
 // ── drain_pending_signals ─────────────────────────────────────────────
 // Drains per-CPU pending signals queued by cross-thread tgkill/tkill/kill

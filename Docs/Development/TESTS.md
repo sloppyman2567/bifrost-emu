@@ -110,6 +110,13 @@ what the descriptor is), only five lines for a call site that stalls nine times 
 for calls under a second. It fails on a build without the lines, and without the busy-thread rule. Its threads spin in CPU time and the waiters are timed from a
 handshake, so it gives the same result on one core as on sixteen. It does not cover a real game.
 
+### Restarting interrupted Linux calls
+
+`test_sig_restart` checks that a caught `SA_RESTART` signal resumes `waitpid`, `waitid` and a blocked pipe read.
+It also checks ordinary `EINTR`, a non-restarted `poll`, a short read, a handler that changes the fd in its saved context,
+and a handler that leaves with `siglongjmp`. The same fixture runs natively and through QEMU.
+Bifrost leaves Android signal restart behavior unchanged.
+
 ### Guest identity (2026-11-23)
 
 `Tests/Unit/test_uname_consistency.c` (`run_tests.sh` entry `uname_consistency`) checks that `uname`, `gethostname()`,

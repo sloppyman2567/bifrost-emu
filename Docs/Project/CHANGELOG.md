@@ -213,6 +213,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   Melon Sandbox, Solar Smash and Subway Surfers request it by default. **Compatibility → Time conversion → Stock**
   overrides that choice. If the matching component is absent or unusable, the app runs with Stock. Stock
   and Fast matched in the local time-conversion checks; no game speedup or full AppImage test was established.
+- Linux child waits and blocked pipe reads resume after a signal handler that requested `SA_RESTART`.
+  Calls without that flag still report `EINTR`, and polling and Android behavior are unchanged.
 - A private futex wake does less work and does not allocate a slot for an address that has never had a waiter.
 - Moving a file-backed mapping batches adjacent pages with equal permissions. If the host rejects
   a batch, Bifrost retries page by page and keeps the source mapping if the move cannot finish.

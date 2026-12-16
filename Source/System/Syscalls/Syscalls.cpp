@@ -274,8 +274,9 @@ void Emulator::syscall(CPU& cpu) try {
     // has not executed yet, the handler must save the SVC address and its
     // original arguments. Otherwise sigreturn skips the call and exposes
     // its first argument as the result (mmap(NULL, ...) "returns" NULL).
-    // This is delivery before SVC, independent of SA_RESTART; blocking
-    // syscalls interrupted after entry still save SVC+4 and -EINTR.
+    // This is delivery before SVC, independent of SA_RESTART. A blocking
+    // syscall interrupted after entry saves SVC+4 and -EINTR unless its
+    // Linux EINTR path and the guest signal action both allow restart.
     const uint64_t return_pc = cpu.pc;
     cpu.pc = return_pc - 4;
     if (drain_host_signals(cpu)) return;

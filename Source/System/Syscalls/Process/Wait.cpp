@@ -105,8 +105,7 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
             while (true) {
                 r = guest_wait4(emu, cpu, (pid_t)a0, &status, static_cast<int>(a2), nullptr);
                 if (r >= 0 || errno != EINTR) break;
-                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-                if (emu.handle_eintr(cpu)) return 0;  // handler will run
+                if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
                 break;  // no signal delivered, return -EINTR
             }
             if (a1) {
@@ -132,8 +131,7 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
             while (true) {
                 r = guest_wait4(emu, cpu, pid, &status, options, a3 ? &ru : nullptr);
                 if (r >= 0 || errno != EINTR) break;
-                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-                if (emu.handle_eintr(cpu)) return 0;  // handler will run
+                if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
                 break;  // no signal delivered, return -EINTR
             }
             // ALWAYS write wstatus and rusage to guest memory, even on
@@ -175,8 +173,7 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
             while (true) {
                 r = guest_waitid(emu, cpu, static_cast<idtype_t>(a0), static_cast<id_t>(a1), &si, static_cast<int>(a3));
                 if (r >= 0 || errno != EINTR) break;
-                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-                if (emu.handle_eintr(cpu)) return 0;  // handler will run
+                if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
                 break;  // no signal delivered, return -EINTR
             }
             // ALWAYS write siginfo to guest, even on error.

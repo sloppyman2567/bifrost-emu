@@ -27,6 +27,10 @@
 - A blocking call that waits again after an EINTR with no guest handler (`ppoll`, `pselect6`) must leave when
   `Emulator::handle_eintr` returns true, which it also does for a CPU told to stop: otherwise the thread swallows
   group_exit's kick and joining it keeps the process alive. `test_exit_waits` (and its `worker` form) covers it.
+- An interrupted Linux child wait or pipe read may use `handle_restartable_eintr`. Only a caught
+  `SA_RESTART` handler saves the SVC address and its original X0 in the guest context. The handler can edit
+  it or leave with `siglongjmp`; do not retry in the host syscall loop or keep a restart flag across guest
+  execution. Leave Android, non-restartable interfaces and partial I/O alone. `test_sig_restart` covers these boundaries.
 - `exit_group` uses Emulator::group_exit, waking blocked CPUs and preserving
   the successful exit code through native JIT callers. kill/tkill/tgkill
   default-fatal signals use Emulator::signal_exit, never `group_exit(128+n)`

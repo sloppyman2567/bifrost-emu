@@ -256,6 +256,9 @@ public:
     // to stop, and the caller must then return at once (Signals.cpp has
     // the contract).
     bool handle_eintr(CPU& cpu);
+    // For Linux wait and interrupted pipe reads: a caught SA_RESTART handler
+    // saves the original syscall in its guest signal frame, not a hidden retry.
+    bool handle_restartable_eintr(CPU& cpu, uint64_t original_arg0);
     // ── Configuration (public) ────────────────────────────────────────
     void set_verbose(bool v);
     void set_trace(bool v)   { trace_  = v; }

@@ -267,7 +267,8 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
 // Returns the address just past the ucontext_t (for the caller to use
 // as the next signal frame's stack pointer if needed).
 uint64_t build_ucontext(Memory& mem, uint64_t uc_addr, CPU& cpu,
-                        uint64_t saved_mask, uint64_t fault_addr);
+                        uint64_t saved_mask, uint64_t fault_addr,
+                        uint64_t saved_x0, uint64_t saved_pc);
 // Restore a guest ucontext after validating its FP/SIMD context records.
 // Returns false for an unreadable or malformed context, without changing CPU.
 bool restore_ucontext(Memory& mem, CPU& cpu, uint64_t uc_addr);

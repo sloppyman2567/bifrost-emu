@@ -65,16 +65,17 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             while (true) {
                 r = node->read(UINT64_MAX, tmp.data(), a2);
                 if (r != -EINTR) break;
-                // Pre-set cpu.regs[0] = -EINTR so the signal frame (if a
-                // signal is delivered) saves -EINTR. After sigreturn,
-                // cpu.regs[0] will be restored to -EINTR.
-                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-                // Drain signals. If a signal was delivered to a real
-                // handler, return immediately (the handler is set up to
-                // run; cpu.regs[0] = signo). Otherwise, check if SIGINT
-                // was ignored — if so, inject a newline so the shell
-                // prints a new prompt (mimicking bash/dash behavior).
-                if (emu.handle_eintr(cpu)) return 0;  // handler will run
+                // Only an interrupted Linux pipe/FIFO read can restart here.
+                // Do not classify nodes on successful reads, or replay bytes
+                // already transferred. Other descriptors keep their behavior.
+                struct stat st;
+                if (!emu.android_runtime() && node->fstat(&st) == 0 && S_ISFIFO(st.st_mode)) {
+                    if (emu.handle_restartable_eintr(cpu, a0)) return 0;
+                } else {
+                    cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
+                    if (emu.handle_eintr(cpu)) return 0;
+                }
+                // No handler was set up. Keep the interactive SIGINT policy.
                 if (cpu.sigint_ignored) {
                     // SIGINT was received but the guest has it set to
                     // SIG_IGN (e.g., toybox sh in interactive mode).
