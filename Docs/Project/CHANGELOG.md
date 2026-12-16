@@ -8,13 +8,9 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-09)
+## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-16)
 
-### Updates to the 2.0.0 source tree through December 16
-
-These changes are in the source tree after the original 2.0.0 build. They aren't in the original release downloads.
-
-#### Installing and using Asgard
+### Installing and using Asgard
 
 - Scrolling over the black bars around a game no longer zooms or pans the game.
 
@@ -74,7 +70,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   and lets readers search and filter the game list. Solar Smash is listed as playable: the maintainer reports
   fewer early crashes, but maximizing the window while pressing Play can still freeze the game.
 
-#### Documentation
+### Documentation
 
 - [Start at the docs index](../README.md). Player guides, developer references and project notes now have separate
   folders. The short Asgard guide covers installing and playing an APK; the detailed commands and settings are
@@ -83,7 +79,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   Historical game reports and benchmark evidence are still available. The roadmap separates measured results
   from planned work.
 
-#### Startup and loading
+### Startup and loading
 
 - Linux SDL apps can find their executable directory through SDL_GetBasePath and use SDL_ceil.
 - Linux SDL2 apps can read and seek custom streams without sending their guest callbacks to host SDL.
@@ -113,7 +109,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   In [Android CoreMark](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid),
   recording and replay both ran slower than leaving the cache off. The experimental cache stays off by default.
 
-#### FrostJIT and the disk cache
+### FrostJIT and the disk cache
 
 - Fixed a JIT bug where some loops doing vector math never ended.
 
@@ -234,7 +230,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - In a [December 15 rerun](../Development/PERFORMANCE.md#linux-coremark-at--o2-one-thread), FrostJIT ran Linux
   CoreMark at 58.6% of native on the `-O2` build and 61.8% on the `-O3` build. The `-O2` build was 58.7% on December 14.
 
-#### Runtime, builds and tests
+### Runtime, builds and tests
 
 - Videos that games play through Android's media player, such as Goat Simulator's intro, open again.
 
@@ -271,7 +267,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   no-LTO settings before compiler flags are expanded.
 - Android smoke tests now report failures rather than hiding them in the test output.
 
-### Original 2.0.0 release and early fixes
+### Other fixes and changes
 
 - Some integer loops now load values that stay constant just once on entry.
 - Fixed a race that could leave a thread using an old translation when another thread cleared a lot of code at once.
