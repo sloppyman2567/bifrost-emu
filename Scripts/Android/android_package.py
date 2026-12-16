@@ -283,7 +283,8 @@ def close_state_to_others(state):
             close_to_others(accounts)
 
 
-def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None, *, allow_downgrade=False):
+def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None, *, allow_downgrade=False,
+            progress=None):
     require_toolchain(runtime, adapters, aapt2, apksigner)
     runtime_module = verify_runtime(runtime)
     adapter_metadata = verify_adapters(adapters, runtime_module)
@@ -350,6 +351,8 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                 raise ValueError(
                     "Package attempts to replace a reserved runtime/adapter library"
                 )
+            if progress is not None:
+                progress(name, base.get("label"))
             hashes = [digest(path) for _, path in packages]
             identity = hashlib.sha256("\n".join(sorted(hashes)).encode()).hexdigest()[
                 :24
@@ -1139,6 +1142,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     installer = commands.add_parser("install", help="install an .apk, .apkm, .apks or .xapk")
     installer.add_argument("input", type=Path)
+    installer.add_argument("--launcher-progress", action="store_true", help=argparse.SUPPRESS)
     installer.add_argument("-d", "--allow-downgrade", action="store_true",
                            help="allow an older signed version, preserving app data and settings")
     installer.add_argument(
@@ -1307,6 +1311,15 @@ def main():
             print(f"{'Uninstalled' if removing else 'Cleared the data of'} {args.package}")
             return 0
         if args.command == "install":
+            def progress(package, label):
+                # Report the signed package identity before unpacking; never guess from its filename.
+                existing = next((app for app in installed_apps(args.state_root, only=package, sessions=False)
+                                 if not app.get("error")), None)
+                print("APK progress: " + json.dumps({
+                    "updating": existing is not None,
+                    "label": (existing["label"] if existing else label) or package,
+                }), flush=True)
+
             value = install(
                 args.input,
                 args.state_root,
@@ -1316,6 +1329,7 @@ def main():
                 args.apksigner,
                 args.media_root,
                 allow_downgrade=args.allow_downgrade,
+                progress=progress if args.launcher_progress else None,
             )
             print(
                 f"Installed {value['package']} version {value['version_code']}: {value['apk_count']} signed APKs, {value['arm64_library_count']} ARM64 libraries"

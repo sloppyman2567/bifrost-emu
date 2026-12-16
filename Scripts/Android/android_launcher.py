@@ -1738,7 +1738,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             outer.addLayout(heading)
             self.progress = QFrame(); self.progress.setObjectName("progress")
             row = QHBoxLayout(self.progress); row.setContentsMargins(12, 8, 12, 8)
-            self.progress_text = QLabel(); bar = QProgressBar(); bar.setRange(0, 0); bar.setMaximumWidth(220)
+            self.progress_text = QLabel(); self.progress_text.setTextFormat(Qt.TextFormat.PlainText)
+            bar = QProgressBar(); bar.setRange(0, 0); bar.setMaximumWidth(220)
             row.addWidget(self.progress_text, 1); row.addWidget(bar)
             self.progress.hide(); outer.addWidget(self.progress)
             self.notice = QFrame(); self.notice.setObjectName("notice")
@@ -2765,10 +2766,23 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             batch = self.install_batch
             if not self.install_queue: return self.install_finished()
             path = self.install_queue.pop(0); name = Path(path).name; started = time.monotonic()
+            title, phase = f"Checking {name}", "verifying signatures"
             def tick():
                 position = f" ({batch['done'] + 1} of {batch['total']})" if batch["total"] > 1 else ""
-                self.progress_text.setText(f"Installing {name}{position}… verifying signatures and unpacking "
-                                           f"({span(time.monotonic() - started)})")
+                self.progress_text.setText(f"{title}{position}… {phase} ({span(time.monotonic() - started)})")
+            def progress(line):
+                nonlocal title, phase
+                prefix = "APK progress: "
+                if not line.startswith(prefix): return
+                try: value = json.loads(line[len(prefix):])
+                except ValueError: return
+                if not isinstance(value, dict) or not isinstance(value.get("label"), str) \
+                        or type(value.get("updating")) is not bool:
+                    return
+                label = (" ".join(value["label"].split()) or name)[:120]
+                title = f"{'Updating' if value['updating'] else 'Installing'} {label}"
+                phase = "unpacking"
+                tick()
             ticker = QTimer(self); ticker.timeout.connect(tick); ticker.start(1000); tick(); self.progress.show()
             def installed(code, output):
                 ticker.stop(); ticker.deleteLater()
@@ -2779,7 +2793,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                     match = re.search(r"^Installed (\S+) ", output, re.M)
                     if match: batch["announce"] = match[1]
                 self.install_next()
-            self.command(["install", path], installed)
+            self.command(["install", path, "--launcher-progress"], installed, progress=progress)
 
         def install_finished(self):
             batch, self.install_batch = self.install_batch, None

@@ -42,7 +42,8 @@ Run `asgard list` to see installed games, then `asgard run "My Game"` with the g
 - **If the game includes native libraries**, choose the `arm64-v8a` version. Builds with only 32-bit ARM or x86 native libraries won't run.
 
 **Updating a game?** Stop it and install the newer file over it. The package and signer must match.
-Updates keep app data and settings. Don't uninstall first.
+Asgard shows **Updating [game name]** once it identifies the package. Updates keep app data and settings.
+Don't uninstall first.
 
 <a name="desktop-library"></a>
 <a name="gamepad"></a>

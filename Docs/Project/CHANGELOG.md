@@ -12,6 +12,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Installing and using Asgard
 
+- Asgard shows the app name and distinguishes updates from first-time installs in its progress panel.
+
 - Scrolling over the black bars around a game no longer zooms or pans the game.
 
 - `sh install.sh` and the `make` install targets no longer stop with "Permission denied" when a copy of the

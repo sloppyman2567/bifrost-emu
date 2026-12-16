@@ -2226,14 +2226,22 @@ class LauncherLibraryTests(unittest.TestCase):
         from android_launcher import installable
         self.assertEqual(installable(files + [str(self.root / "missing.apk"), str(self.root)]), files[:3])
         started = []
-        self.window.command = lambda args, done=None, env=None: started.append((args, done))
+        self.window.command = lambda args, done=None, env=None, progress=None: started.append((args, done, progress))
         self.window.install_files(files)
         self.assertEqual([a[0][1] for a in started], [files[0]])          # one at a time
         self.window.install_files([files[0]])                             # added while busy: queued, not started
         self.assertEqual(len(started), 1)
-        self.assertIn("(1 of 3)", self.window.progress_text.text())     # the label counts what was queued when it began
+        self.assertIn("Checking one.apk (1 of 3)", self.window.progress_text.text())
+        self.assertIn("--launcher-progress", started[-1][0])
+        started[-1][2]("APK progress: invalid JSON")
+        self.assertTrue(self.window.progress_text.text().startswith("Checking one.apk"))
+        started[-1][2]('APK progress: {"label": "Azur Lane", "updating": true}')
+        self.assertTrue(self.window.progress_text.text().startswith("Updating Azur Lane (1 of 4)…"))
         started[-1][1](0, "Installed org.one 1.0\n")                      # one.apk done; two.xapk starts
         self.assertEqual([a[0][1] for a in started], files[:2])
+        self.assertTrue(self.window.progress_text.text().startswith("Checking two.xapk"))
+        started[-1][2]('APK progress: {"label": "New Game", "updating": false}')
+        self.assertTrue(self.window.progress_text.text().startswith("Installing New Game (2 of 4)…"))
         started[-1][1](1, "Android package: signature mismatch\n")        # two.xapk fails; three.apks starts
         started[-1][1](0, "Installed org.three 3.0\n")                    # three.apks done; the queued one.apk starts
         self.assertEqual([a[0][1] for a in started], [files[0], files[1], files[2], files[0]])
