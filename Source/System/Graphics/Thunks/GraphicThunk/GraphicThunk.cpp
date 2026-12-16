@@ -267,6 +267,9 @@ void GraphicThunk::set_sdl_thread_runner(SdlThreadRunner runner) {
     if (!impl_) return;
     impl_->sdl_thread_runner_ = std::move(runner);
 }
+void GraphicThunk::set_guest_executable_path(const std::string& path) {
+    impl_->guest_executable_path = &path;
+}
 // ── wake_sdl_semaphores — release SDL worker threads at guest exit ─────
 void GraphicThunk::wake_sdl_semaphores() {
     if (!impl_ || !impl_->sdl_sem_post_fn_) return;

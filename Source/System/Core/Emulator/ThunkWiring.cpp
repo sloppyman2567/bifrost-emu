@@ -547,6 +547,7 @@ uint64_t Emulator::call_guest_function_impl(CPU& cpu, uint64_t fn,
 void Emulator::wire_thunk_sdl_thread_runner_() {
     auto* thunk = graphics_.thunk();
     if (!thunk || !thunk->enabled()) return;
+    if (!android_runtime_) thunk->set_guest_executable_path(vfs_.elf_path());
     thunk->set_sdl_thread_runner(
         [this](CPU& cpu, uint32_t op, uint64_t a0, uint64_t a1,
                uint64_t a2) -> uint64_t {

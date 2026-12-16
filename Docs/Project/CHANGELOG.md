@@ -69,6 +69,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Startup and loading
 
+- Linux SDL apps can find their executable directory through SDL_GetBasePath and use SDL_ceil.
+
 - Linux SDL apps can use SDL2's stateful text conversion functions. This removes one startup error in SuperTux.
 
 - `bifrost-emu --setup-rootfs` installs [glibc 2.44 and musl](../Development/ROOTFS.md#installing-one)

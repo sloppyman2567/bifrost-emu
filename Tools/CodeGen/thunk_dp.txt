@@ -573,6 +573,7 @@ SDL_GetPerformanceCounter SDL    -             -     -              -
 SDL_GetPerformanceFrequency SDL  -             -     -              -
 SDL_Delay                 SDL    i             -     -              -
 SDL_GetError              SDL    -             str   -              -
+SDL_GetBasePath           SDL    -             -     -              -   # guest executable directory, hand arm
 SDL_ClearError            SDL    -             -     -              -
 SDL_BuildAudioCVT         SDL    piiiiii       -     -              -   # arg0: SDL_AudioCVT* in/out
 SDL_ConvertAudio          SDL    p             -     -              -   # arg0: SDL_AudioCVT*
@@ -1260,6 +1261,7 @@ glTexGeni                  GL     iii           -     -              -
 SDL_acosf                          SDL    f             f     -                  -
 SDL_atan2f                         SDL    ff            f     -                  -
 SDL_ceilf                          SDL    f             f     -                  -
+SDL_ceil                           SDL    d             d     -                  -
 SDL_cosf                           SDL    f             f     -                  -
 SDL_fabs                           SDL    d             d     -                  -
 SDL_fabsf                          SDL    f             f     -                  -

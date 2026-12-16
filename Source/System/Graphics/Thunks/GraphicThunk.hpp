@@ -188,6 +188,8 @@ public:
     using SdlThreadRunner = std::function<uint64_t(
         CPU& cpu, uint32_t op, uint64_t a0, uint64_t a1, uint64_t a2)>;
     void set_sdl_thread_runner(SdlThreadRunner runner);
+    // Borrow the current guest-visible executable path for SDL_GetBasePath.
+    void set_guest_executable_path(const std::string& path);
     // ── SDL shutdown wakeup ────────────────────────────────────────────
     // SDL_CreateThread spawns REAL host threads that run the
     // guest thread function. When the guest calls exit_group, only the

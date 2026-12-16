@@ -1,10 +1,12 @@
 /* Guest-visible SDL structs/FP returns and GL/Vulkan pointer marshalling.
  * Scripts/Testing/run_thunk_compat.sh supplies small host probes for GL/Vulkan. */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 static uint64_t thunk_dlopen(const char *path) {
     register uint64_t x0 __asm__("x0") = (uintptr_t)path;
@@ -144,9 +146,38 @@ static int sdl_iconv_test(uint64_t lib) {
     return 0;
 }
 
+static int sdl_base_path_and_ceil_test(uint64_t lib) {
+    char *(*base_path)(void) = sym(lib, "SDL_GetBasePath");
+    void (*free_path)(void*) = sym(lib, "SDL_free");
+    double (*round_up)(double) = sym(lib, "SDL_ceil");
+    char executable[4096];
+    ssize_t n = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+    CHECK(n > 0 && (size_t)n < sizeof(executable) - 1);
+    executable[n] = '\0';
+    char *separator = strrchr(executable, '/');
+    CHECK(separator && executable[0] == '/');
+    separator[1] = '\0';
+
+    char *a = base_path(), *b = base_path();
+    CHECK(a && b && a != b && !strcmp(a, executable) && !strcmp(b, executable));
+    a[0] = '!';
+    free_path(a);
+    CHECK(!strcmp(b, executable));
+    free_path(b);
+
+    CHECK(round_up(3.25) == 4.0 && round_up(-3.25) == -3.0);
+    CHECK(round_up(0x1.00000001p+0) == 2.0);
+    double minus_zero = round_up(-0.25);
+    CHECK(minus_zero == 0.0 && signbit(minus_zero));
+    CHECK(isinf(round_up(INFINITY)) && isnan(round_up(NAN)));
+    puts("SDL guest base path and double ceil regression passed");
+    return 0;
+}
+
 static int sdl_test(void) {
     uint64_t lib=thunk_dlopen("libSDL2.so"); CHECK(lib);
     CHECK(sdl_iconv_test(lib)==0);
+    CHECK(sdl_base_path_and_ceil_test(lib)==0);
     Surface *(*create)(uint32_t,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormat");
     Surface *(*from)(void*,int,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormatFrom");
     Surface *(*from_masks)(void*,int,int,int,int,uint32_t,uint32_t,uint32_t,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceFrom");

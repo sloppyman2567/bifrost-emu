@@ -270,6 +270,7 @@ struct GraphicThunkImpl {
     // Borrow-CPU / thread-spawn runner installed by the Emulator for
     // SDL_CreateThread/SDL_WaitThread (see GraphicThunk::SdlThreadRunner).
     GraphicThunk::SdlThreadRunner sdl_thread_runner_;
+    const std::string* guest_executable_path = nullptr;
     // Host SDL_sem* objects the guest created via SDL_CreateSemaphore.
     // On exit_group the SDL worker threads may be blocked inside host
     // SDL_SemWait; wake_sdl_semaphores() posts each so the blocked host
