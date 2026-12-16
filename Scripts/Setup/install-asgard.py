@@ -44,6 +44,14 @@ from types import SimpleNamespace
 
 sys.dont_write_bytecode = True  # importing android_microg must not write into the checkout
 
+try:
+    # The AppImage payload carries only this script, not the checkout helper.
+    if sys.version_info < (3, 11) or not Path(__file__).with_name("checkout_build.py").is_file():
+        raise ImportError
+    from checkout_build import freshness
+except ImportError:
+    freshness = None
+
 ROOT = Path(__file__).resolve().parents[2]
 MARKER = ".asgard-install"
 WRAPPER_TAG = "# installed by install-asgard.py"
@@ -420,13 +428,17 @@ def paired_emulator():
     its build target; the package's wrapper names /usr/bin/bifrost-emu) or else the checkout's own bifrost-emu. It is the
     build `make install` copies, not whatever is installed now, so that updating only Asgard is noticed too (see
     Scripts/Android/android_pairing.py)."""
-    named = os.environ.get("BIFROST_BUILT_EMULATOR")
-    path = (ROOT / named) if named else ROOT / "bifrost-emu"  # an absolute `named` keeps itself
+    path = paired_emulator_path()
     try:
         with path.open("rb") as stream:
             return path, hashlib.file_digest(stream, "sha256").hexdigest()
     except OSError:
         return None
+
+
+def paired_emulator_path():
+    named = os.environ.get("BIFROST_BUILT_EMULATOR")
+    return (ROOT / named) if named else ROOT / "bifrost-emu"  # an absolute name stays absolute
 
 
 SOURCE_SUFFIXES = (".cpp", ".hpp", ".h", ".c", ".inc")
@@ -441,6 +453,27 @@ def newer_source(emulator):
                 if name.endswith(SOURCE_SUFFIXES) and (Path(directory) / name).stat().st_mtime_ns > limit:
                     return Path(directory) / name
     return None
+
+
+def warn_about_paired_build():
+    if not (ROOT / "Makefile").is_file() or os.environ.get("BIFROST_INSTALL_PREFLIGHT_DONE") == "1":
+        return
+    executable = paired_emulator_path()
+    if not executable.is_file():
+        return
+    if freshness and (ROOT / ".git").exists() and not executable.resolve().is_relative_to(ROOT):
+        return  # an explicitly named installed binary is not this checkout's build
+    result = freshness(ROOT, executable) if freshness else None
+    if result is None:
+        # Preserve the older timestamp note for a source archive. Staged
+        # release installers without a Makefile never enter this branch.
+        newer = newer_source(executable)
+        message = f"is older than {newer.relative_to(ROOT)}" if newer else ""
+    else:
+        message, _ = result
+    if message:
+        print(f"note: {executable} {message.rstrip('.')}. Run make first, then update Bifrost and "
+              "repeat the Asgard install in the same prefix.", file=sys.stderr)
 
 
 def microg_tool():
@@ -505,6 +538,7 @@ def qt_widgets():
 
 
 def install(prefix, verify, dry_run, build=True, offline=False):
+    warn_about_paired_build()
     if build:
         build_missing(dry_run)
     missing = missing_provisioning()
@@ -552,10 +586,6 @@ def install(prefix, verify, dry_run, build=True, offline=False):
     except OSError:
         revision = ""
     pair = paired_emulator()
-    newer = newer_source(pair[0]) if pair and (ROOT / "Makefile").is_file() else None
-    if newer:
-        print(f"note: {pair[0]} is older than {newer.relative_to(ROOT)}. Run make first, then install again, so that the "
-              "emulator and Asgard come from the same sources.", file=sys.stderr)
     emulator = {"sha256": pair[1], "path": str(pair[0])} if pair else None
     write_marker(tree, complete=True, source_revision=revision or None, updated_at=int(time.time()), emulator=emulator)
     if changed or removed:

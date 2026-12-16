@@ -162,6 +162,10 @@ ifeq ($(TARGET),$(BUILD_DIR)/bifrost-emu)
 ifneq ($(USE_TRACY),1)
 	# Rename over the root copy: a running broker holds it open and cp fails with ETXTBSY.
 	cp $(TARGET) bifrost-emu.new && mv -f bifrost-emu.new bifrost-emu
+	@if [ -f "$(TARGET).build-info.json" ]; then \
+		cp "$(TARGET).build-info.json" bifrost-emu.build-info.json.new && \
+		mv -f bifrost-emu.build-info.json.new bifrost-emu.build-info.json; \
+	else rm -f bifrost-emu.build-info.json; fi
 	cp $(DESKTOP_LIB) libbifrost-desktop.so.new && mv -f libbifrost-desktop.so.new libbifrost-desktop.so
 endif
 endif
@@ -352,7 +356,13 @@ $(DESKTOP_LIB): Source/System/Graphics/Display/DesktopRegistry.cpp Source/System
 	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -shared $< -o $@
 
 $(TARGET): $(OBJECTS) $(SOURCE_STAMP) | $(DESKTOP_LIB)
-	$(CXX) $(CXXFLAGS) $(OBJECTS) -o $@ $(LDFLAGS)
+	@rm -f "$@.new.build-info.json"
+	$(CXX) $(CXXFLAGS) $(OBJECTS) -o "$@.new" $(LDFLAGS)
+	@if command -v python3 >/dev/null; then \
+		python3 -B Scripts/Setup/checkout_build.py stamp "$@.new" "$@" $(OBJECTS) || :; fi
+	mv -f "$@.new" "$@"
+	@if [ -f "$@.new.build-info.json" ]; then mv -f "$@.new.build-info.json" "$@.build-info.json"; \
+	else rm -f "$@.build-info.json"; fi
 
 # If flags change without changing a source timestamp, rebuild objects.
 FORCE:
@@ -497,8 +507,8 @@ cross:
 #
 # `make && sudo make install` is the way to update. Run as root in a checkout another user owns, install does not
 # compile: after an update that would leave root-owned objects in build/ and a root-owned bifrost-emu beside the
-# sources, which the next plain `make` cannot replace. It installs a build that is current (no C or C++ source or header
-# under Source/, Include/ or Plugins/ is newer than it) and stops with the command to run otherwise. ALLOW_ROOT_BUILD=1
+# sources, which the next plain `make` cannot replace. It checks the linked build's recorded sources (or
+# source timestamps on older builds) and stops with the command to run if they differ. ALLOW_ROOT_BUILD=1
 # builds as root anyway. INSTALL_UID and CHECKOUT_UID exist so that this can be tested without root.
 PREFIX ?= /usr/local
 INSTALL_UID ?= $(shell id -u)
@@ -555,7 +565,13 @@ install-check:
 		echo "error: $(TARGET) is not built. Run make as your user first (so root owns no build files), then sudo make install." >&2; exit 1; \
 	fi
 	@test "$(INSTALL_EXISTING)" = 1 || test -f "$(DESKTOP_LIB)" || { echo "error: $(DESKTOP_LIB) is not built. Run make first." >&2; exit 1; }
-	@[ "$(INSTALL_EXISTING)" = 1 ] || { newer=$$(find Source Include Plugins -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.inc' \) -newer "$(TARGET)" -print -quit 2>/dev/null); \
+	@if [ "$(INSTALL_EXISTING)" = 1 ] && [ "$$BIFROST_INSTALL_PREFLIGHT_DONE" = 1 ]; then exit 0; fi; \
+	status=2; if command -v python3 >/dev/null; then \
+		status=0; python3 -B Scripts/Setup/checkout_build.py check "$(TARGET)" \
+			$(if $(filter 1,$(INSTALL_EXISTING)),,--strict) || status=$$?; \
+	fi; \
+	case "$$status" in 0) exit 0 ;; 3) exit 1 ;; esac; \
+	[ "$(INSTALL_EXISTING)" = 1 ] || { newer=$$(find Source Include Plugins -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.inc' \) -newer "$(TARGET)" -print -quit 2>/dev/null); \
 	if [ -n "$$newer" ]; then \
 		echo "error: $(TARGET) is older than $$newer. Run make as your user first (so root owns no build files), then sudo make install." >&2; exit 1; \
 	fi; }

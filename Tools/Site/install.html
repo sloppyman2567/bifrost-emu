@@ -26,7 +26,8 @@
   <h2 id="bootstrap-title">2. Build and install</h2>
   <p><strong>Already built?</strong> In a provisioned checkout, run <code>make install-local</code>
   (equivalent to <code>sh install.sh --reuse-build</code> or option <strong>3</strong>). It installs the existing Bifrost and Asgard files
-  in <code>~/.local</code> without building or downloading anything.</p>
+  in <code>~/.local</code> without building or downloading anything. If it warns that the checkout
+  build is stale or unverified, run <code>make</code> first, then repeat the install command.</p>
   <p class="lead">From a fresh clone this installs the host packages (apt, dnf, zypper or pacman; it asks for
   <code>sudo</code> only if some are missing), builds the emulator, then downloads and installs the Android runtime (Asgard)
   under <code>~/.local</code>:</p>

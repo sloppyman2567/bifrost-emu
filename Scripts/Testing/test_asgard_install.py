@@ -50,6 +50,8 @@ class AsgardInstallTests(unittest.TestCase):
         self.addCleanup(lambda: (self.checkout / "build/android-art/rootfs/apex").chmod(0o755))
         (self.checkout / "Scripts/Setup").mkdir(parents=True)
         shutil.copy2(INSTALLER, self.checkout / "Scripts/Setup/install-asgard.py")
+        helper = INSTALLER.with_name("checkout_build.py")
+        shutil.copy2(helper, self.checkout / "Scripts/Setup" / helper.name)
         self.prefix = self.work / "prefix"
         self.tree = self.prefix / "share/bifrost/asgard"
         self.microg = self.checkout / "build/microg"
@@ -605,6 +607,52 @@ class AsgardInstallTests(unittest.TestCase):
         os.utime(source, (946684800, 946684800))
         os.utime(emulator, None)                                                         # now newer than every source
         self.assertNotIn("is older than", self.run_installer(env={"BIFROST_BUILT_EMULATOR": str(emulator)}))
+
+    @unittest.skipUnless(shutil.which("git"), "Git is needed for a checkout")
+    def test_checkout_advisory_uses_linked_binary_contents_before_dry_run(self):
+        source = self.checkout / "Source/Part.cpp"
+        source.parent.mkdir()
+        source.write_text("int original = 1;\n")
+        (self.checkout / "Makefile").write_text("")
+        docs = self.checkout / "README.md"
+        docs.write_text("Read me.\n")
+        built = self.checkout / "bifrost-emu"
+        built.write_bytes(b"existing compiled payload")
+        work = self.checkout
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                            "-c", "commit.gpgsign=false", *args], cwd=work, capture_output=True, check=True)
+        def stamp():
+            # Emulate the first complete link with an object newer than its source.
+            obj = work / "Part.o"
+            obj.write_bytes(b"compiled part")
+            subprocess.run([sys.executable, "-B", "Scripts/Setup/checkout_build.py", "stamp",
+                            "bifrost-emu", "no-previous-link", "Part.o"], cwd=work, check=True)
+        git("init")
+        git("add", "Source/Part.cpp", "Makefile", "README.md")
+        git("commit", "-m", "original")
+        stamp()
+        docs.write_text("Docs update.\n")
+        git("commit", "-am", "docs only")
+        (self.checkout / "personal.txt").write_text("not a build input")
+        self.assertNotIn("different recorded source files", self.run_installer("--dry-run"))
+        source.write_text("int original = 2;\n")
+        os.utime(source, ns=(built.stat().st_mtime_ns, built.stat().st_mtime_ns))
+        git("commit", "-am", "same version source update")
+        before = self.snapshot()
+        output = self.run_installer("--dry-run")
+        self.assertIn("has different recorded source files", output)
+        self.assertIn("Run make first", output)
+        self.assertEqual(self.snapshot(), before)
+        source.write_text("int original = 3;\n")
+        stamp()  # a dirty build: committing the same bytes does not make it stale
+        git("commit", "-am", "same source as dirty build")
+        self.assertNotIn("different recorded source files", self.run_installer("--dry-run"))
+        built.write_bytes(b"replaced binary")
+        os.utime(built, None)
+        output = self.run_installer("--dry-run")
+        self.assertIn("could not be verified", output)
+        self.assertNotIn("different recorded source files", output)
 
     def test_the_makefile_exports_its_build_target_as_the_built_emulator(self):
         include = self.work / "show.mk"

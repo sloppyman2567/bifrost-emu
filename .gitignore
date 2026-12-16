@@ -1,5 +1,7 @@
 # Build artifacts
 bifrost-emu
+/bifrost-emu.build-info.json
+/bifrost-emu.build-info.json.new
 bifrost-emu-dbg
 *.o
 *.d

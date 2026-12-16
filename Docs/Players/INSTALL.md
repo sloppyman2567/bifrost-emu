@@ -7,7 +7,12 @@ Already installed? [Play an Android game](ANDROID_APK.md) Â· [Update](#update) Â
 **Already built?** Run `make install-local` (equivalent to `sh install.sh --reuse-build` or option **3**) to
 install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads.
 Use `sh install.sh --reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
-missing. If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
+missing. From a Git checkout it also warns if the build's recorded source files differ, or it can't verify
+an older build. The warning doesn't start a build. Run `make` yourself, then repeat the install command.
+Local C/C++ build files count too; unrelated files and documentation don't. The check is an advisory, not a
+reproducible-build guarantee. If Make says it has nothing to do but the warning remains (for example,
+after restoring old timestamps), run `make -B` to rebuild.
+If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
 with `type -a bifrost-emu asgard`.
 
 For Android games, use an x86_64 Linux desktop with working graphics drivers, Git, Make and Python 3.12+.
