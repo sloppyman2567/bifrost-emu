@@ -13,7 +13,7 @@ export DEBIAN_FRONTEND=noninteractive
 . /etc/os-release
 [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] ||
     { echo "error: the AppImage is built in Ubuntu 24.04, not $PRETTY_NAME" >&2; exit 1; }
-PACKAGES="build-essential pkg-config python3 curl ca-certificates xz-utils file patchelf
+PACKAGES="build-essential pkg-config python3 git curl ca-certificates xz-utils file patchelf
     libegl-dev libffi-dev libgl-dev libsdl2-dev libwayland-dev libx11-dev
     cmake ninja-build libxkbcommon-dev wayland-protocols libwayland-bin libxext-dev libxcursor-dev libxi-dev
     libxrandr-dev libxfixes-dev libdrm-dev libgbm-dev libudev-dev libxss-dev libxtst-dev libdecor-0-dev

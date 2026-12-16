@@ -44,7 +44,8 @@ Tools/AppImage/build-appimage.sh    # writes build/appimage/Bifrost-Installer-<v
 ```
 
 It needs Docker and `appimagetool`, plus what `make android-provision` needs. The emulator, SDL3, a small Java runtime,
-`debugfs` and `readelf` are built in an Ubuntu 24.04 container. The AppImage still runs on glibc 2.38 with GCC 13's C++
+`debugfs` and `readelf` are built in an Ubuntu 24.04 container. The container uses Git to apply Bifrost's bundled SDL3
+patches; people who run the installer do not need Git. The AppImage still runs on glibc 2.38 with GCC 13's C++
 library (Fedora 39, Ubuntu 24.04, Debian 13 and later): the build stops if anything it carries needs newer versions, or if
 the emulator came out without its SDL3 window code. The emulator is built with `USE_MEDIA=0`: the LineageOS image decodes video itself, and
 FFmpeg's libraries are named differently on each distribution. The launcher and the Android adapters are built on your

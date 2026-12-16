@@ -34,6 +34,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   The game keeps its current display size.
 - The bundled SDL3 build skips opening devices that its controller and sensor filters can already rule out.
   Hotplug and system SDL builds are unchanged.
+- The AppImage build installs Git in its Ubuntu container so it can apply the bundled SDL3 patches.
+  The installer itself does not need Git.
 - The project site shows the Asgard app library, keeps content centered with the sidebar open or closed,
   and lets readers search and filter the game list. Solar Smash is listed as playable: the maintainer reports
   fewer early crashes, but maximizing the window while pressing Play can still freeze the game.
