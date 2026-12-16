@@ -266,9 +266,9 @@ static bool fold_unop(IROp op, uint64_t a, uint64_t width, uint64_t& out) {
         // NOTE: RBIT/REV16/REV32 have no constant folds here — the
         // translator never emits those IROps (they are SWAR-decomposed
         // in BitReverseLowering.cpp before optimization ever sees them); only
-        // REV64 is emitted directly.
+        // REV64 is emitted directly. It is also the 32-bit `rev w`, told apart by width.
         case IROp::REV64:
-            out = __builtin_bswap64(a); return true;
+            out = width == 32 ? __builtin_bswap32(static_cast<uint32_t>(a)) : __builtin_bswap64(a); return true;
         default: return false;
     }
 }
