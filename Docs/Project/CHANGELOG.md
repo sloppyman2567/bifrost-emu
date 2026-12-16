@@ -254,8 +254,6 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   for a terminal. Real terminals and the existing stdout and stderr buffering behavior are unchanged.
 - Play Games sign-in no longer pauses the game to open a screen that Asgard will deny. If the app’s Google account
   access is off, the Play Games sign-in screen returns a cancellation without opening.
-- The built-in Linux dynamic linker is deprecated. Use `--guest-ld` to run the program with its own linker.
-  The default is unchanged for now, and Android already uses its own linker.
 - The shared Binder broker now releases its bookkeeping after a successful thread exit. This fixes
   `EFAULT` from accumulating slots for exited workers; it does not explain the separate Subway Surfers
   `BAD_VALUE` crash. The regression runs more than 1,024 sequential workers in both engines.
