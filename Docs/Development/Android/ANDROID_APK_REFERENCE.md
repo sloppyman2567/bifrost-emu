@@ -964,6 +964,16 @@ rejected two stale fixtures;
 after rebuilding, both cases passed in each mode. Aggregate coverage then was
 273 passing JIT runs and 266 passing interpreter runs with seven JIT-only skips.
 
+### Steam shortcuts
+
+`asgard steam-target [PACKAGE]` prepares an executable under Asgard's XDG data directory. The launcher offers
+the action when the host distribution has `ID=steamos`. The terminal command is also available on other Linux
+hosts. The file keeps the selected library, this Asgard installation and its configured emulator; a game uses
+`asgard run` in the foreground. Repeating the command reuses its exact file. Asgard does not read or edit Steam
+profiles, and does not start Steam. Asgard refuses symlinked or shared writable paths for launch targets.
+See [adding the shortcut in Steam Desktop](../../Players/ANDROID_APK.md#steam-shortcuts).
+
+
 ### HOME and returning to a running app
 
 A managed app's MAIN/HOME Intent, or supported `am start` HOME command, opens

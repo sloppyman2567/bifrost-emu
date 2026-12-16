@@ -498,7 +498,7 @@ def install_for_run(script, state, arguments):
     return arguments[:index] + [match[1]] + arguments[index + 1:]
 
 
-# One line per command for `asgard --help`. android_package.py implements all but `realm`; a test checks the two agree.
+# One line per command for `asgard --help`. android_package.py implements all but `realm` and `setup`; tests check the list.
 COMMANDS = {
     "install": "install an .apk, .apkm, .apks or .xapk",
     "run": "run an app in the foreground (an APK file is installed first)",
@@ -515,6 +515,7 @@ COMMANDS = {
     "setup": "download and build what Asgard needs or has out of date, in a source checkout (--check lists it)",
     "launcher": "open the desktop app library",
     "desktop": "put installed apps in the desktop's application menu, or take them out",
+    "steam-target": "prepare a launch target to add manually as a non-Steam game",
     "refresh-icons": "read icons of apps installed by an older version",
     "compat": "what is known to work, from the compatibility records",
     "google": "sign in to Google (microG) and manage accounts",
@@ -597,6 +598,9 @@ def main():
             command += ["--binder-broker", broker["socket"]]
         if session or args.command == "probe":
             command += ["--emu", str(args.emu.resolve())]
+        elif args.command in ("launcher", "steam-target"):
+            # Keep a configured symlink: the subsequent launch resolves the emulator after an update.
+            command += ["--emu", os.path.abspath(args.emu)]
         # Replace this process: a wrapper that stayed as the parent would leave the real command running when it
         # alone was signalled or killed (a library window closing, `kill`, a test's terminate()).
         sys.stdout.flush(); sys.stderr.flush()

@@ -1185,6 +1185,7 @@ def main():
         command.add_argument("package")
         command.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     launcher = commands.add_parser("launcher", help="open the desktop app library")
+    launcher.add_argument("--emu", type=Path, default=android_paths.emulator())
     launcher.add_argument("--fullscreen", action="store_true",
                           help="open full screen, also in the desktop layout (the gamepad layout and Steam's Game Mode "
                                "open full screen anyway)")
@@ -1193,6 +1194,9 @@ def main():
     desktop.add_argument("--remove", action="store_true", help="remove every entry this state root made")
     desktop.add_argument("--default", choices=("on", "off"),
                          help="whether apps without a menu_entry setting get an entry (saved); then write the entries")
+    steam = commands.add_parser("steam-target", help="prepare a launch target to add manually as a non-Steam game")
+    steam.add_argument("package", nargs="?", help="installed game: omit to prepare the Asgard library")
+    steam.add_argument("--emu", type=Path, default=android_paths.emulator())
     google = commands.add_parser("google", help="sign in to Google (microG) and manage the device's Google accounts")
     actions = google.add_subparsers(dest="action", required=True)
     for name, text in (("sign-in", "add a Google account in microG's sign-in window"),
@@ -1222,7 +1226,16 @@ def main():
             args.packages = [resolve_package(args.state_root, name, fuzzy) for name in args.packages]
         if args.command == "launcher":
             from android_launcher import show
-            return show(args.state_root.resolve(), args.fullscreen)
+            return show(args.state_root.resolve(), args.fullscreen, emu=args.emu)
+        if args.command == "steam-target":
+            from android_steam import instructions, prepare_target
+            app = None
+            if args.package is not None:
+                package = resolve_package(args.state_root, args.package)
+                app = next(iter(installed_apps(args.state_root, only=package, sessions=False)), None)
+                if app is None: raise ValueError("Choose an installed, launchable game.")
+            print(instructions(prepare_target(args.state_root, args.emu, app)))
+            return 0
         if args.command == "refresh-icons":
             refresh_icons(args.state_root, ROOT / "Tools/android-tools/aapt2")
             # The desktop record may still point at the previous bitmap. Respect the opt-out and scratch roots.

@@ -31,7 +31,8 @@ asgard launcher
 
 **Drop your game into the library**, select it and choose **Play**. Or run
 `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
-See [APK files, updates and settings](ANDROID_APK.md).
+See [APK files, updates and settings](ANDROID_APK.md). On SteamOS, Asgard can prepare a file you can
+[add to Steam yourself](ANDROID_APK.md#steam-shortcuts).
 
 The build asks for `sudo` if packages are missing, then installs Bifrost and Asgard under `~/.local`.
 The PATH line works in this terminal. Add it to your shell's startup file to keep it.

@@ -64,6 +64,26 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
 
 [All settings and defaults](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings) · [Gamepad controls](../Development/Android/ANDROID_APK_REFERENCE.md#gamepad) · [Desktop shortcuts](../Development/Android/ANDROID_APK_REFERENCE.md#menu-entries-2026-11-04)
 
+## Steam shortcuts
+
+On SteamOS, select **Steam shortcut…** in the library toolbar (or open the
+**Library** menu with Start in the gamepad layout) to prepare a shortcut for
+Asgard itself, or in a game's menu to prepare one for that game. In a terminal on
+Linux you can also run `asgard steam-target` or `asgard steam-target "Game name"`.
+This creates an Asgard launch file. It doesn't change a Steam account or start Steam.
+
+1. On SteamOS, choose **Steam → Power → Switch to Desktop** if you're in Game Mode.
+2. Open Steam in the account you want. Choose **Games → Add a Non-Steam Game to My Library**.
+3. Browse to the launch file Asgard shows, then choose **Add Selected Programs**.
+   If you've already added that file, keep using the existing shortcut.
+
+See [Valve's instructions for adding a shortcut](https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC).
+This doesn't install the APK through Steam or fix the [Game Mode black screen](SUPPORT.md#current-support-matrix).
+Try Asgard directly in Desktop mode if a game doesn't draw when launched through Steam.
+Asgard only prepares targets in data directories without symlinks or shared writable parents.
+Remove old shortcuts in Steam. If you move Asgard, prepare a new shortcut.
+If you choose a different Bifrost executable, close any open Asgard library window before opening the shortcut.
+
 ## Google account
 
 Sign-in is experimental. Choose **Google account… → Sign in with Google…**, then enable

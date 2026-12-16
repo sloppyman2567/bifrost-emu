@@ -916,7 +916,7 @@ def settings_dialog(window, app, settings):
     return Settings()
 
 
-def build(state, application, settings=None, pads=None):
+def build(state, application, settings=None, pads=None, *, emu=None):
     """The library window without its single-instance socket or event loop (show() adds both).
 
     `pads` is the gamepad backend (see android_gamepad): None opens SDL3's, False leaves gamepads out."""
@@ -1677,6 +1677,9 @@ def build(state, application, settings=None, pads=None):
         def __init__(self):
             super().__init__()
             self.state = state
+            self.emu = Path(os.path.abspath(emu if emu is not None else android_paths.emulator()))
+            from android_steam import is_steamos
+            self.steamos = is_steamos()
             self.jobs, self.pending, self.cards = set(), {}, {}
             self.refreshing, self.apps, self.columns = False, [], 0
             self.checking_updates = False
@@ -1725,6 +1728,12 @@ def build(state, application, settings=None, pads=None):
             self.search.setMinimumWidth(140); self.search.setMaximumWidth(380)
             heading.addWidget(self.search); heading.addWidget(self.sort_button)
             heading.addWidget(self.updates_button); heading.addWidget(self.google_button); heading.addWidget(self.install_button)
+            self.steam_button = None
+            if self.steamos:
+                self.steam_button = QPushButton("Steam shortcut…"); self.steam_button.setObjectName("ghost")
+                self.steam_button.setToolTip("Prepare a Steam shortcut for the library")
+                self.steam_button.clicked.connect(lambda: self.prepare_steam())
+                heading.addWidget(self.steam_button)
             self.clock = scaled(QLabel(), 1.4, True); self.clock.hide(); heading.addWidget(self.clock)   # the gamepad layout's
             outer.addLayout(heading)
             self.progress = QFrame(); self.progress.setObjectName("progress")
@@ -1959,6 +1968,7 @@ def build(state, application, settings=None, pads=None):
             application.setFont(font)
             for widget in (self.search, self.sort_button, self.google_button, self.install_button, self.developer_box):
                 widget.setVisible(not on)
+            if self.steam_button is not None: self.steam_button.setVisible(not on)
             self.hints.setVisible(on); self.clock.setVisible(on); self.heading.setText("Asgard" if on else "App library")
             self.clock.setText(time_of_day(time.localtime()))
             for card in self.cards.values():             # a grid's cards or a row's tiles: the other layout builds its own
@@ -2068,6 +2078,7 @@ def build(state, application, settings=None, pads=None):
                 *([("Set up Asgard…", self.setup_asgard, True, "")] if setup else []),
                 ("Install APK…", self.install, True, ""), ("Google account…", self.google_account, True, ""),
                 ("Check for updates…", self.check_updates, True, ""),
+                *([("Steam shortcut…", self.prepare_steam, True, "")] if self.steamos else []),
                 ("Sort by " + ("recently played" if self.sort_mode == "name" else "name"), lambda: self.pad_action("sort"), True, ""),
                 ("Desktop layout" if self.big else "Gamepad layout", lambda: self.choose_layout(not self.big), True, ""),
                 ("Leave full screen" if self.isFullScreen() else "Full screen",
@@ -2103,6 +2114,20 @@ def build(state, application, settings=None, pads=None):
             else:
                 self.refresh()
 
+        def prepare_steam(self, app=None):
+            import html
+            from android_steam import instructions, prepare_target
+            try:
+                target = prepare_target(self.state, self.emu, app)
+                details = instructions(target, steamos=self.steamos)
+            except (OSError, ValueError) as error:
+                self.show_sheet("Couldn't prepare the Steam shortcut", [("Close", None, True, "")],
+                                "<qt>" + html.escape(str(error)) + "</qt>")
+                return
+            self.show_sheet("Add to the Steam library", [
+                ("Copy launch target path", lambda: application.clipboard().setText(str(target)), True, ""),
+                ("Close", None, True, "")],
+                "<qt>" + html.escape(details).replace("\n", "<br>") + "</qt>")
 
         def set_fullscreen(self, on):
             self.fullscreen_wanted = on
@@ -2214,7 +2239,8 @@ def build(state, application, settings=None, pads=None):
                     self.show_notice("Couldn't run Asgard: " + process.errorString(), error=True)
                     if done: done(1, process.errorString())
             process.errorOccurred.connect(failed)
-            process.start(sys.executable, [str(ROOT / "Scripts/Android/asgard.py"), "--state-root", str(self.state), *args])
+            process.start(sys.executable, [str(ROOT / "Scripts/Android/asgard.py"), "--state-root", str(self.state),
+                                           "--emu", str(self.emu), *args])
 
         def refresh(self):
             if self.refreshing or self.checking_updates: return
@@ -2417,6 +2443,10 @@ def build(state, application, settings=None, pads=None):
             menu.addAction("App settings…").triggered.connect(lambda: self.configure(app))
             session = menu.addAction("Last session"); session.triggered.connect(lambda: self.open_drawer(app["package"]))
             session.setEnabled(bool(app["session"].get("session_id") or app.get("error")))
+            if self.steamos:
+                from android_desktop import launchable
+                if launchable(app):
+                    menu.addAction("Steam shortcut…").triggered.connect(lambda: self.prepare_steam(app))
             menu.addSeparator()
             running = app["session"].get("state") in ACTIVE
             for text, command in (("Clear data…", "clear-data"), ("Uninstall…", "uninstall")):
@@ -2428,10 +2458,13 @@ def build(state, application, settings=None, pads=None):
         def menu_entries(self, app):
             """The card menu as sheet entries: (text, run, enabled, tone)."""
             rule = card_state(app, self.pending.get(app["package"])); running = app["session"].get("state") in ACTIVE
+            from android_desktop import launchable
             return [(rule["text"], lambda: self.act(app), rule["enabled"], ""),
                     ("App settings…", lambda: self.configure(app), True, ""),
                     ("Last session", lambda: self.open_drawer(app["package"]),
                      bool(app["session"].get("session_id") or app.get("error")), ""),
+                    *([("Steam shortcut…", lambda: self.prepare_steam(app), True, "")]
+                      if self.steamos and launchable(app) else []),
                     ("Clear data…", lambda: self.remove_app(app, "clear-data"), not running, ""),
                     ("Uninstall…", lambda: self.remove_app(app, "uninstall"), not running, "danger")]
 
@@ -2773,7 +2806,7 @@ def build(state, application, settings=None, pads=None):
     return window
 
 
-def show(state, fullscreen=False):
+def show(state, fullscreen=False, *, emu=None):
     import fcntl
     state = Path(state).resolve()
     try:
@@ -2805,7 +2838,7 @@ def show(state, fullscreen=False):
                 raise ValueError('Refusing to replace foreign launcher socket')
             path.unlink()
         if not server.listen(str(path)): raise RuntimeError(server.errorString())
-    window = build(state, application)
+    window = build(state, application, emu=emu)
     # Full screen in the gamepad layout (the default), when asked for, and in Steam's Game Mode, where a pad is all there is.
     window.fullscreen_wanted = fullscreen or window.big or android_gamepad.in_game_mode()
     window.present()
