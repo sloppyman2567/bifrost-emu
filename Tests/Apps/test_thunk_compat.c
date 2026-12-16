@@ -174,10 +174,76 @@ static int sdl_base_path_and_ceil_test(uint64_t lib) {
     return 0;
 }
 
+/* SDL2 Linux LP64 public callback prefix. The state after type is
+ * deliberately owned by the guest instead of an SDL-created host stream. */
+typedef struct Stream Stream;
+struct Stream {
+    int64_t (*size)(Stream*);
+    int64_t (*seek)(Stream*,int64_t,int);
+    size_t (*read)(Stream*,void*,size_t,size_t);
+    size_t (*write)(Stream*,const void*,size_t,size_t);
+    int (*close)(Stream*);
+    uint32_t type;
+    unsigned char bytes[8];
+    int64_t length, position;
+};
+static int64_t (*guest_rw_size)(Stream*);
+static unsigned rw_closed;
+static int64_t rw_size_callback(Stream *s) { return s->length; }
+static int64_t rw_seek_callback(Stream *s,int64_t off,int whence) {
+    // A nested ordinary SDL call requires separate guest callback frames.
+    const int64_t anchor=whence==SEEK_CUR ? s->position :
+                         whence==SEEK_END ? guest_rw_size(s) : 0;
+    if(off < -anchor || off > s->length - anchor) return -1;
+    return s->position=anchor+off;
+}
+static size_t rw_read_callback(Stream *s,void *out,size_t size,size_t count) {
+    if(!size) return 0;
+    size_t available=(size_t)(s->length-s->position)/size;
+    if(count>available) count=available;
+    if(count) memcpy(out,s->bytes+s->position,size*count);
+    s->position+=size*count;
+    return count;
+}
+static size_t rw_write_callback(Stream *s,const void *in,size_t size,size_t count) {
+    if(!size) return 0;
+    size_t available=(size_t)(s->length-s->position)/size;
+    if(count>available) count=available;
+    if(count) memcpy(s->bytes+s->position,in,size*count);
+    s->position+=size*count;
+    return count;
+}
+static int rw_close_callback(Stream *s) { ++rw_closed; free(s); return 0; }
+static int sdl_rwops_test(uint64_t lib) {
+    guest_rw_size=sym(lib,"SDL_RWsize");
+    int64_t (*seek)(Stream*,int64_t,int)=sym(lib,"SDL_RWseek");
+    int64_t (*tell)(Stream*)=sym(lib,"SDL_RWtell");
+    size_t (*read)(Stream*,void*,size_t,size_t)=sym(lib,"SDL_RWread");
+    size_t (*write)(Stream*,const void*,size_t,size_t)=sym(lib,"SDL_RWwrite");
+    int (*close)(Stream*)=sym(lib,"SDL_RWclose");
+    uint16_t (*le16)(Stream*)=sym(lib,"SDL_ReadLE16");
+    uint32_t (*le32)(Stream*)=sym(lib,"SDL_ReadLE32");
+    uint32_t (*be32)(Stream*)=sym(lib,"SDL_ReadBE32");
+    Stream *s=calloc(1,sizeof(*s)); CHECK(s);
+    *s=(Stream){rw_size_callback,rw_seek_callback,rw_read_callback,rw_write_callback,
+        rw_close_callback,0,{0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88},8,0};
+    CHECK(guest_rw_size(s)==8 && le16(s)==0x2211 && tell(s)==2);
+    CHECK(seek(s,0,SEEK_SET)==0 && le32(s)==0x44332211 && tell(s)==4);
+    CHECK(be32(s)==0x55667788 && le16(s)==0 && tell(s)==8);
+    CHECK(seek(s,-4,SEEK_END)==4);
+    unsigned char out[8]={0};
+    CHECK(read(s,out,2,2)==2 && !memcmp(out,"\x55\x66\x77\x88",4));
+    CHECK(seek(s,-1,SEEK_CUR)==7 && write(s,"ab",1,2)==1 && s->bytes[7]=='a');
+    CHECK(close(s)==0 && rw_closed==1);
+    puts("SDL custom RWops and endian reads regression passed");
+    return 0;
+}
+
 static int sdl_test(void) {
     uint64_t lib=thunk_dlopen("libSDL2.so"); CHECK(lib);
     CHECK(sdl_iconv_test(lib)==0);
     CHECK(sdl_base_path_and_ceil_test(lib)==0);
+    CHECK(sdl_rwops_test(lib)==0);
     Surface *(*create)(uint32_t,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormat");
     Surface *(*from)(void*,int,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormatFrom");
     Surface *(*from_masks)(void*,int,int,int,int,uint32_t,uint32_t,uint32_t,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceFrom");

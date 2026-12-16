@@ -70,6 +70,7 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 #### Startup and loading
 
 - Linux SDL apps can find their executable directory through SDL_GetBasePath and use SDL_ceil.
+- Linux SDL2 apps can read and seek custom streams without sending their guest callbacks to host SDL.
 
 - Linux SDL apps can use SDL2's stateful text conversion functions. This removes one startup error in SuperTux.
 

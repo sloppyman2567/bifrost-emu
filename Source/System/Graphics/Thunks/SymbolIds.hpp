@@ -30,7 +30,9 @@ namespace arm64emu {
  X(glGetError) X(SDL_CalculateGammaRamp) X(SDL_RenderSetScale) X(SDL_RenderCopyEx) X(glSampleCoverage) \
  X(SDL_GetKeyboardState) X(SDL_GetBasePath) X(SDL_ThreadID) X(SDL_SetEventFilter) X(eglSwapInterval) \
  X(SDL_CreateWindow) X(SDL_CreateWindowAndRenderer) X(SDL_ShowWindow) \
- X(SDL_iconv_open) X(SDL_iconv) X(SDL_iconv_close)
+ X(SDL_iconv_open) X(SDL_iconv) X(SDL_iconv_close) \
+ X(SDL_RWsize) X(SDL_RWseek) X(SDL_RWtell) X(SDL_RWread) X(SDL_RWwrite) X(SDL_RWclose) \
+ X(SDL_ReadLE16) X(SDL_ReadLE32) X(SDL_ReadBE32)
 enum class Sym : uint8_t {
     None = 0,
 #define X(name) name,

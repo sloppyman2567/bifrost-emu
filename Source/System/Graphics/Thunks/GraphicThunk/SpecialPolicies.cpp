@@ -3,6 +3,17 @@
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
 namespace arm64emu {
 std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const SymbolEntry& entry) {
+    switch (entry.sym) {
+    case Sym::SDL_RWsize: case Sym::SDL_RWseek: case Sym::SDL_RWtell:
+    case Sym::SDL_RWread: case Sym::SDL_RWwrite: case Sym::SDL_RWclose:
+    case Sym::SDL_ReadLE16: case Sym::SDL_ReadLE32: case Sym::SDL_ReadBE32:
+        if (auto result = call_guest_rwops_(cpu, entry)) {
+            cpu.regs[0] = *result;
+            return 0;
+        }
+        break;  // SDL-owned stream: the existing host path handles it.
+    default: break;
+    }
     if (entry.sym == Sym::SDL_GetBasePath) {
         // Native SDL would return the host emulator's directory. Match
         // the guest's /proc/self/exe view, including a virtual root.

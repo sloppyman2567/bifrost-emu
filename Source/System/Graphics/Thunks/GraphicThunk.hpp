@@ -247,6 +247,7 @@ private:
     // it from dispatch()", nullopt continues to the next stage
     // (GraphicThunk/SpecialPolicies.cpp, Callbacks.cpp, FloatABI.cpp).
     std::optional<int64_t> dispatch_special_policies_(CPU& cpu, const SymbolEntry& entry);
+    std::optional<uint64_t> call_guest_rwops_(CPU& cpu, const SymbolEntry& entry);
     std::optional<int64_t> dispatch_guest_callbacks_(CPU& cpu, const SymbolEntry& entry);
     std::optional<int64_t> dispatch_float_abi_(CPU& cpu, const SymbolEntry& entry);
     // Per-library registration helpers (GraphicThunk/GraphicThunk.cpp).
