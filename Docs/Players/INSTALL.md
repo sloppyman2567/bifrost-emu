@@ -5,15 +5,16 @@ Already installed? [Play an Android game](ANDROID_APK.md) Â· [Update](#update) Â
 ## Install
 
 **Already built?** Run `make install-local` (equivalent to `sh install.sh --reuse-build` or option **3**) to
-install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads.
+install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads, unless an
+Android part is missing or out of date: then it lists them and asks whether to build them.
 Use `sh install.sh --reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
 missing. From a Git checkout it also warns if the build's recorded source files differ, or it can't verify
 an older build. The warning doesn't start a build. Run `make` yourself, then repeat the install command.
 Local C/C++ build files count too; unrelated files and documentation don't. The check is an advisory, not a
 reproducible-build guarantee. If Make says it has nothing to do but the warning remains (for example,
 after restoring old timestamps), run `make -B` to rebuild.
-If an Android part is out of date (for example after `git pull`), the install stops before copying
-anything: run `make android-provision`, then repeat the install command.
+Without a terminal to ask on, it stops before copying anything: run `make android-provision`, then
+repeat the install command.
 If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
 with `type -a bifrost-emu asgard`.
 
@@ -153,7 +154,7 @@ the method you installed with:
 
 - **Default:** `make bootstrap`.
 - **Interactive installer:** `sh install.sh`. Choose **1** for Linux only or **2** for Android.
-  Option **3** and `make install-local` copy an existing build, so they won't rebuild pulled changes.
+  Option **3** and `make install-local` copy an existing build, so they won't rebuild a pulled emulator.
 - **System-wide:** `make`, then `sudo make install`. If you use Asgard, run `sudo make install-asgard` too.
 - **Debian packages:** rebuild and install the new packages [as below](#debian-and-ubuntu-packages), including `asgard-setup` for Android.
 - **AppImage:** skip Git. Run the newer installer.

@@ -958,6 +958,29 @@ class SourceInstallerPathTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), steps)
 
+    def test_choice_3_offers_to_build_android_files_that_are_out_of_date(self):
+        calls = self.work / "calls"
+        (self.tools / "make").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{calls}'\n")
+        (self.tools / "make").chmod(0o755)
+        (self.tools / "env").symlink_to(shutil.which("env"))
+        check, copy = "install-check INSTALL_EXISTING=1", f"install PREFIX={self.prefix} INSTALL_EXISTING=1"
+        asgard = f"install-asgard PREFIX={self.prefix} ASGARD_OFFLINE="
+        # The stand-in for the setup check exits 1 when something is out of date.
+        for stale, answers, status, steps in ((0, "3\n", 0, [check, asgard + "1", copy]),
+                                              (1, "3\n\n", 0, [check, asgard + "0", copy]),
+                                              (1, "3\nn\n", 1, [check])):
+            with self.subTest(stale=stale, answers=answers):
+                (self.tools / "python3").write_text(f"#!/bin/sh\necho 'App launcher (out of date)'\nexit {stale}\n")
+                (self.tools / "python3").chmod(0o755)
+                calls.write_text("")
+                result = subprocess.run(
+                    [shutil.which("sh"), self.checkout / "install.sh", "--prefix", self.prefix],
+                    cwd=self.work, input=answers, capture_output=True, text=True,
+                    env={**os.environ, "container": "test", "PATH": str(self.tools)})
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual(calls.read_text().splitlines(), steps)
+                self.assertEqual("Build them now?" in result.stdout, bool(stale))
+
     def test_reports_missing_command_and_prints_absolute_rootfs_setup(self):
         output = self.install_plan()
         self.assertIn("bifrost-emu is not on PATH", output)

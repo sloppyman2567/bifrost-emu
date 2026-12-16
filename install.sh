@@ -5,7 +5,7 @@
 #   sh install.sh                         # asks what to install
 #   sh install.sh --emulator              # the emulator only
 #   sh install.sh --asgard                # the emulator and Asgard (Android)
-#   sh install.sh --reuse-build           # install existing emulator + Asgard, no builds or downloads
+#   sh install.sh --reuse-build           # install existing emulator + Asgard; asks before building anything
 #   sh install.sh --rootfs | --no-rootfs  # a Linux rootfs for the emulator (default: asked, except with --asgard)
 #   sh install.sh --prefix DIR            # install under DIR instead of ~/.local
 #   sh install.sh --skip-deps             # use the host packages already installed
@@ -173,7 +173,7 @@ if [ -z "$MODE" ] && [ "$REUSE_BUILD" = 0 ]; then
     say "Everything goes under $PREFIX."
     say "  1) bifrost-emu              run ARM64 Linux programs (default)"
     say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.3 GB of downloads)"
-    say "  3) reuse existing build   install Bifrost + Asgard without building or downloading"
+    say "  3) reuse existing build   install Bifrost + Asgard from what is already built"
     while :; do
         printf 'Choice [1/2/3, Enter = 1]: '
         read -r answer || die "no answer; run again with --emulator or --asgard"
@@ -211,7 +211,21 @@ if [ "$REUSE_BUILD" = 1 ]; then
     step "Installing the existing build to $PREFIX"
     run make install-check INSTALL_EXISTING=1
     if [ "$MODE" = asgard ]; then
-        run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install-asgard PREFIX="$PREFIX" ASGARD_OFFLINE=1 \
+        # An offline install refuses Android files that are missing or out of date. Someone at the keyboard can have
+        # them built instead: without --offline, install-asgard builds those first.
+        OFFLINE=1
+        if [ "$DRY_RUN" = 0 ] && { [ "$ASKED" = 1 ] || [ -t 0 ]; } \
+            && ! report=$(python3 -B Scripts/Android/android_provisioning.py --check); then
+            say ""
+            printf '%s\n' "$report" | grep -v '^Run: ' || true
+            printf 'Build them now? This may download files. [Y/n]: '
+            read -r answer || die "nothing was installed"
+            case "$answer" in
+                n|N|no|NO) die "nothing was installed" ;;
+                *)         OFFLINE=0 ;;
+            esac
+        fi
+        run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install-asgard PREFIX="$PREFIX" ASGARD_OFFLINE="$OFFLINE" \
             || die "nothing was installed (the reason is above); 'make android-provision' brings the Android files up to date"
     fi
     run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install PREFIX="$PREFIX" INSTALL_EXISTING=1
