@@ -94,6 +94,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   Missing interpreters fail without silently choosing another linker. `--native-ld` keeps the old built-in startup
   path available for troubleshooting, and `--guest-ld` still selects the default. Static Linux and Android keep
   their own startup paths.
+- Linux executables and interpreters no longer fail to load when GNU ld puts an empty file segment
+  past the end of the file. Its uninitialized memory still starts at zero.
 
 - Linux programs that explicitly ignore `SIGCHLD` or use `SA_NOCLDWAIT` no longer leave exited children
   behind. The default remains waitable. A `SA_NOCLDWAIT` handler still receives the child's PID and status.

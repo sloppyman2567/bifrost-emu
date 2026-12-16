@@ -1102,8 +1102,9 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                     memcpy(&p_filesz, pp + 32, 8);
                     memcpy(&p_memsz, pp + 40, 8);
                     if (p_type != 1) continue;  // PT_LOAD
-                    if (p_filesz > p_memsz || p_offset > idata.size() ||
-                        p_filesz > idata.size() - p_offset)
+                    // As in ElfLoader::load, a pure BSS segment has no file range.
+                    if (p_filesz > p_memsz ||
+                        (p_filesz && (p_offset > idata.size() || p_filesz > idata.size() - p_offset)))
                         throw EmuError("interpreter: invalid PT_LOAD file range");
                     if (p_vaddr > UINT64_MAX - interp_base ||
                         p_memsz > UINT64_MAX - interp_base - p_vaddr)

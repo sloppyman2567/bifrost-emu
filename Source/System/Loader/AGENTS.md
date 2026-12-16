@@ -10,10 +10,13 @@
   talk to). A copy reached through the parent's RUNPATH/RPATH or `LD_LIBRARY_PATH`, and
   anything under `/system`, `/vendor`, `/apex`, keeps loading. `--guest-ld` is separate:
   there a real rootfs file wins (below).
-- Every ELF file the loader reads is untrusted: a PT_LOAD or program-header range is checked against the file size, and
+- Every ELF file the loader reads is untrusted: a non-empty PT_LOAD file range or program-header range
+  is checked against the file size, and
   address arithmetic against overflow, before any byte is copied. `ElfLoader::load` does this for programs and
   `--guest-ld` interpreters; the native-linker interpreter copy in `Emulator::load_elf_file` repeats the same checks and
-  throws `interpreter: ...`. Keep the two in step. `test_interp_elf_validation.sh` covers the interpreter case.
+  throws `interpreter: ...`. A pure BSS segment has no bytes to copy; GNU ld can put its nominal aligned offset past
+  EOF. Keep the two in step. `test_elf_bss_only.sh` covers GNU ld output in both paths;
+  `test_interp_elf_validation.sh` checks that the legacy path still rejects invalid file-backed segments.
 - `/proc/self/maps` must contain non-overlapping real ELF/interpreter extents.
   Loading the interpreter does not extend the main ELF's end address; Bionic
   and glibc use the mapping containing SP to find the main stack. Every loader

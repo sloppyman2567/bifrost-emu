@@ -74,8 +74,10 @@ LoadPlan inspect(const std::vector<uint8_t>& data) {
     for (const auto& h : phdrs) {
         if (h.p_type != 1) continue;
         has_load = true;
-        if (h.p_filesz > h.p_memsz || h.p_offset > data.size() ||
-            h.p_filesz > data.size() - h.p_offset)
+        // GNU ld can put a pure BSS segment's aligned offset past EOF.
+        // Its memory still has to be mapped, but there are no file bytes to read.
+        if (h.p_filesz > h.p_memsz ||
+            (h.p_filesz && (h.p_offset > data.size() || h.p_filesz > data.size() - h.p_offset)))
             throw EmuError("ELF: invalid PT_LOAD file range");
         if (h.p_vaddr > UINT64_MAX - h.p_memsz ||
             h.p_vaddr + h.p_memsz > UINT64_MAX - Memory::PAGE_MASK)

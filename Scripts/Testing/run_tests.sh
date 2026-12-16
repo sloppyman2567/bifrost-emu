@@ -310,6 +310,7 @@ UNIT_TESTS=(
     "fork_stuck_report|Scripts/Testing/test_fork_stuck_report.sh||60|fork_stuck_report: ALL PASS|HOST_JIT"
     # A malformed PT_INTERP file ends the launch with an "interpreter:" error instead of a host fault.
     "interp_elf_validation|Scripts/Testing/test_interp_elf_validation.sh||60|interp_elf_validation: ALL PASS|HOST_JIT"
+    "elf_bss_only|Scripts/Testing/test_elf_bss_only.sh||60|elf_bss_only: ALL PASS|HOST_JIT"
     "jit_cache|Scripts/Testing/test_jit_cache.sh||65|jit_cache: ALL PASS|HOST_JIT"
     # A full code cache recycles its chunks (or is replaced) while threads sleep in syscalls, nest calls, rewrite code and take signals.
     "jit_generations|Scripts/Testing/test_jit_generations.sh||120|jit_generations: ALL PASS|HOST_JIT"
