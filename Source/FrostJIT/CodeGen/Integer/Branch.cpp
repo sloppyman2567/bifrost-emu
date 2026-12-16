@@ -29,9 +29,16 @@ namespace arm64emu {
 // stays immutable and leaves through the preemption epoch (any invalidation
 // advances it). The helper can clobber host RFLAGS. Callers must commit flags
 // first unless they're dead or every observable exit reconstructs them.
+bool FrostJIT::selfloop_pins_in_place() const {
+    for (int v = 0; v < 31; ++v)
+        if (arch_pin_[v] >= 0 && vreg_home_[v] != arch_pin_[v]) return false;
+    return true;
+}
 bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     static const bool no_selfloop = dbg().no_selfloop;
-    if (target_pc != current_start_pc_ || no_selfloop ||
+    // The body expects every pin in its register. A helper or interpreter call may have dropped one, and the ops after it
+    // then worked on cpu.regs[]: jumping to the body would write the stale host register back. Leave through the exit.
+    if (target_pc != current_start_pc_ || no_selfloop || !selfloop_pins_in_place() ||
         (mt_active() && dbg().no_chain)) return false;
     has_selfloop_slot_ = true;
     // Count the iteration: the back edge jumps to the body, past the prologue's stats counter. The caller has committed
@@ -547,6 +554,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                     }
             }
             const bool invert = !multi_latch && bp.target == current_start_pc_ && mt_active() && data_tbi() &&
+                selfloop_pins_in_place() &&
                 !dbg().no_chain && !dbg().no_selfloop && !flags_loop_carried_ && !fp_raw &&
                 !vec_allocator_active_ && selfloop_stop_hoisted_ &&
                 !recording_ && !record_oracle_;
@@ -587,7 +595,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 patch_jcc_rel32(parity_patch, static_cast<int32_t>(code_buf_used_ - (parity_patch + 6)));  // NE, unordered
             static bool no_selfloop_ = dbg().no_selfloop;
             bool is_selfloop = (bp.target == current_start_pc_) &&
-                (!mt_active() || !dbg().no_chain);
+                (!mt_active() || !dbg().no_chain) && selfloop_pins_in_place();
             // On a self-loop back-edge, skip the pstate materialization
             // entirely when the block never reads loop-carried flags
             // (flags_loop_carried_, precomputed in translate_block): the

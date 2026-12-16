@@ -115,6 +115,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### FrostJIT and the disk cache
 
+- Fixed a JIT bug where some loops doing vector math never ended.
+
 - Fixed a JIT bug where reversing the bytes of a known 32-bit number gave 0. It crashed Goat Simulator shortly
   after its intro.
 

@@ -2158,6 +2158,7 @@ private:
     void flush_all_vregs_exit();
     void flush_arch_vregs_keep();
     void store_dirty_unpinned_arch_regs();  // self-loop back-edge writeback
+    bool selfloop_pins_in_place() const;    // false: the body cannot be re-entered from here
     void flush_all_vregs_but_pins();        // before a two-path conditional branch
     void invalidate_all_vregs();
     // ── Targeted flush/invalidate ───────────────────

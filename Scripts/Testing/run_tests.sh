@@ -541,6 +541,7 @@ UNIT_TESTS=(
     "test_exit_waits_worker|Tests/Unit/test_exit_waits.elf worker||15|exit_waits: ALL PASS"
     "test_fork_fatal_exit|Tests/Unit/test_fork_fatal_exit.elf||15|fork_fatal_exit: ALL PASS"
     "test_jit_const_rev|Tests/Unit/test_jit_const_rev.elf||15|jit_const_rev: ALL PASS"
+    "test_jit_loop_pin|Tests/Unit/test_jit_loop_pin.elf||30|jit_loop_pin: ALL PASS"
     "test_memory_permissions|Tests/Unit/test_memory_permissions.elf||30|ALL PASS"
     "jit_host_fault|Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
     "jit_nzcv_fault|Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
