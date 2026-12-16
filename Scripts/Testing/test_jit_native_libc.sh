@@ -50,10 +50,11 @@ run interpreter no "$single" -- --no-jit
 run verify no "$single" BIFROST_JIT_VERIFY=1 BIFROST_NO_DIRECT_CALL=1
 run threads yes "$threads"
 run threads-off no "$threads" BIFROST_NO_NATIVE_LIBC=1
-# The dynamic glibc binary needs the rootfs (its libc); the guest's memcpy and memset are ifuncs there.
+# This check needs the built-in linker's IFUNC-resolved memcpy/memset symbols.
+# The normal dynamic-linking suite still exercises the default guest linker.
 if [[ -f "$repo/$glibc" && -d "$repo/rootfs/lib" ]]; then
-    run glibc yes "$glibc" BIFROST_ROOT="$repo/rootfs"
-    run glibc-off no "$glibc" BIFROST_ROOT="$repo/rootfs" BIFROST_NO_NATIVE_LIBC=1
+    run glibc yes "$glibc" BIFROST_ROOT="$repo/rootfs" -- --native-ld
+    run glibc-off no "$glibc" BIFROST_ROOT="$repo/rootfs" BIFROST_NO_NATIVE_LIBC=1 -- --native-ld
 else
     echo "glibc: skipped (no Tests/Unit/jit_native_libc_glibc.elf or rootfs)"
 fi
