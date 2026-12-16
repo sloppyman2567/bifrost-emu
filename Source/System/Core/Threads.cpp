@@ -22,6 +22,7 @@
 #include "System/Loader/DynamicLinker.hpp"  // allocate_thread_tls (SDL threads)
 #include "System/Loader/GuestLibcSymbol.hpp"
 #include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/PersistentCache.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"    // GraphicThunk::wake_sdl_semaphores (stop_sdl_threads)
 #include "System/Audio/AudioThunk.hpp"
@@ -307,6 +308,14 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
     cpu.rseq_registered = false;
     cpu.rseq_addr = 0;
     cpu.rseq_sig = 0;
+    // A host-fork child has no main() below a worker's host thread: after a group exit, returning would end only this
+    // thread, and the emulator's own threads (each child starts a debugger service) would keep the dead process alive,
+    // so the parent's wait never returns. End it as the guest ended: by its fatal signal, else with its code.
+    if (emu->host_fork_child() && emu->group_exit_requested()) {
+        PersistentCache::flush_all();  // _exit skips the atexit flush
+        Emulator::exit_by_guest_signal();  // returns when no signal killed the guest
+        ::_exit(emu->group_exit_code_.load(std::memory_order_acquire));
+    }
     emu->decrement_alive_threads();
     // Final action: mark reapable, then return. Must be the LAST statement
     // (reap_finished_threads may join and drop the last shared_ptr).

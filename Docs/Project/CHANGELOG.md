@@ -231,6 +231,9 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 
 #### Runtime, builds and tests
 
+- A game that crashed no longer sits frozen forever when its crash reporter fails: the reporter's process now ends,
+  so the game can close.
+
 - Software Android windows draw into a Surface. The host reads its image directly,
   so each window no longer needs a separate bitmap and Java pixel array.
   Hardware-accelerated windows still use Android's GPU renderer. In Solar Smash, refreshing banner ads
