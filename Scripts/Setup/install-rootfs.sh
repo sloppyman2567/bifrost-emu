@@ -4,7 +4,8 @@
 #
 # Usage:
 #   ./Scripts/Setup/install-rootfs.sh                # per user: ~/.local/share/bifrost/rootfs
-#   ./Scripts/Setup/install-rootfs.sh --glibc-2.44  # small, pinned 2.44 runtime; keeps the default rootfs
+#   ./Scripts/Setup/install-rootfs.sh --glibc-2.44  # same runtime in a separate versioned profile
+#   ./Scripts/Setup/install-rootfs.sh --toolchain-runtime # use the older SDK-based setup instead
 #   ./Scripts/Setup/install-rootfs.sh --system       # /usr/local/share/bifrost/rootfs (needs root)
 #   ./Scripts/Setup/install-rootfs.sh --prefix DIR   # DIR/share/bifrost/rootfs
 #   ./Scripts/Setup/install-rootfs.sh --full         # also real-world and curl libraries
@@ -18,7 +19,9 @@
 # The rootfs is built next to its destination and renamed into place. If publication
 # fails, the installer tries to restore the previous tree. If restoration also fails,
 # it keeps the backup and prints its path. Run setup as your own user.
-# --glibc-2.44 defaults to profile glibc-2.44 (or games-glibc-2.44 with --games). It does not change host libc.
+# By default this downloads about 4 MB for pinned guest glibc 2.44 and musl; it does not change host libc.
+# --glibc-2.44 selects the older named destination glibc-2.44 (or games-glibc-2.44 with --games).
+# --toolchain-runtime or AARCH64_SYSROOT selects setup from a local or downloaded AArch64 SDK.
 # --no-fetch skips the base runtime downloads; --full and --games can still fetch libraries.
 # --games gets the game libraries from Debian (fetch-game-libs.py). When the
 # destination already is a rootfs, --games checks its game libraries against the Debian index, exits if they are
@@ -35,7 +38,8 @@ FULL=0
 FETCH=1
 REBUILD=0
 UNINSTALL=0
-GLIBC_244=0
+NAMED_244=0
+TOOLCHAIN_RUNTIME=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --user)      BASE="${XDG_DATA_HOME:-${HOME:?HOME is not set}/.local/share}/bifrost" ;;
@@ -45,7 +49,8 @@ while [ $# -gt 0 ]; do
         --profile)   [ $# -ge 2 ] || { echo "--profile needs a name" >&2; exit 2; }
                      PROFILE="$2"; shift ;;
         --games)     GAMES=1 ;;
-        --glibc-2.44) GLIBC_244=1 ;;
+        --glibc-2.44) NAMED_244=1 ;;
+        --toolchain-runtime) TOOLCHAIN_RUNTIME=1 ;;
         --full)      FULL=1 ;;
         --rebuild)   REBUILD=1 ;;
         --no-fetch)  FETCH=0 ;;
@@ -55,9 +60,9 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-# The new runtime is a separate profile; the existing default and games rootfs are unchanged.
+# Preserve the existing versioned destination of --glibc-2.44.
 if [ -z "$PROFILE" ]; then
-    if [ "$GLIBC_244" = 1 ]; then
+    if [ "$NAMED_244" = 1 ]; then
         PROFILE=glibc-2.44
         [ "$GAMES" = 0 ] || PROFILE=games-glibc-2.44
     elif [ "$GAMES" = 1 ]; then
@@ -104,13 +109,17 @@ fi
 
 # --games on a matching rootfs: refresh only the game libraries. An explicit 2.44 request on an
 # older custom profile rebuilds that profile with 2.44 rather than leaving its old base in place.
-if [ "$GLIBC_244" = 1 ] && [ -n "${AARCH64_SYSROOT:-}" ]; then
-    echo 'error: --glibc-2.44 uses a pinned runtime; unset AARCH64_SYSROOT before running it.' >&2
+if [ "$NAMED_244" = 1 ] && { [ "$TOOLCHAIN_RUNTIME" = 1 ] || [ -n "${AARCH64_SYSROOT:-}" ]; }; then
+    echo 'error: --glibc-2.44 cannot be combined with --toolchain-runtime or AARCH64_SYSROOT.' >&2
     exit 2
+fi
+PINNED_RUNTIME=1
+if [ "$TOOLCHAIN_RUNTIME" = 1 ] || [ -n "${AARCH64_SYSROOT:-}" ]; then
+    PINNED_RUNTIME=0
 fi
 UPDATE=0
 if [ "$GAMES" = 1 ] && [ "$FULL" = 0 ] && [ "$REBUILD" = 0 ] && has_loader "$DEST" &&
-   { [ "$GLIBC_244" = 0 ] || python3 -I Scripts/Setup/fetch-rootfs-runtime.py "$DEST" --matches; }; then
+   { [ "$NAMED_244" = 0 ] || python3 -I Scripts/Setup/fetch-rootfs-runtime.py "$DEST" --matches; }; then
     if python3 -I Scripts/Setup/fetch-game-libs.py "$DEST" --check; then
         echo "$DEST is up to date."
         exit 0
@@ -118,10 +127,10 @@ if [ "$GAMES" = 1 ] && [ "$FULL" = 0 ] && [ "$REBUILD" = 0 ] && has_loader "$DES
     UPDATE=1
 fi
 
-if [ "$UPDATE" = 0 ] && [ "$GLIBC_244" = 0 ] && { [ ! -d Tools/aarch64-linux-gnu-cross ] || [ ! -d Tools/aarch64-linux-musl-cross ]; }; then
+if [ "$UPDATE" = 0 ] && [ "$PINNED_RUNTIME" = 0 ] && { [ ! -d Tools/aarch64-linux-gnu-cross ] || [ ! -d Tools/aarch64-linux-musl-cross ]; }; then
     if [ "$FETCH" = 0 ]; then
         echo "error: the glibc/musl toolchains are missing from Tools/." >&2
-        echo "  Run ./Scripts/Setup/install-rootfs.sh as your own user first (it downloads them)," >&2
+        echo "  Run ./Scripts/Setup/install-rootfs.sh --toolchain-runtime as your own user first," >&2
         echo "  or ./Tools/Fetch/fetch-glibc-toolchain.sh and ./Tools/Fetch/fetch-musl-toolchain.sh." >&2
         exit 1
     fi
@@ -149,7 +158,7 @@ if [ "$UPDATE" = 1 ]; then
     cp -a -- "$DEST/." "$STAGE/"
 else
     echo "Building rootfs in $STAGE"
-    if [ "$GLIBC_244" = 1 ]; then
+    if [ "$PINNED_RUNTIME" = 1 ]; then
         download_options=()
         [ "$FETCH" = 1 ] || download_options+=(--no-fetch)
         python3 -I Scripts/Setup/fetch-rootfs-runtime.py "$STAGE" "${download_options[@]}"
@@ -162,7 +171,7 @@ else
     # partial rebuild over an existing installation if a toolchain is damaged.
     for lib in ld-linux-aarch64.so.1 libc.so.6 ld-musl-aarch64.so.1; do
         if [ ! -f "$STAGE/lib/$lib" ] || [ ! -s "$STAGE/lib/$lib" ]; then
-            echo "error: incomplete rootfs: missing or empty /lib/$lib; check the toolchains in $PROJECT_ROOT/Tools" >&2
+            echo "error: incomplete rootfs: missing or empty /lib/$lib" >&2
             exit 1
         fi
     done
@@ -206,9 +215,7 @@ if ! mv -T -- "$STAGE" "$DEST"; then
 fi
 [ -z "$OLD" ] || rm -rf -- "$OLD"
 echo "Installed rootfs: $DEST"
-if [ "$GLIBC_244" = 1 ]; then
-    echo "Use it with: bifrost-emu --guest-ld --rootfs-profile $PROFILE PROGRAM"
-elif [ -n "$PROFILE" ]; then
+if [ -n "$PROFILE" ]; then
     echo "Use it with: bifrost-emu --rootfs-profile $PROFILE PROGRAM  (see bifrost-emu --rootfs-list)"
 else
     echo "bifrost-emu finds it automatically (see Docs/Development/ROOTFS.md for the search order)."

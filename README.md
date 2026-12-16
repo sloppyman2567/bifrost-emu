@@ -48,7 +48,7 @@ To install and play directly, run `bifrost-emu "$HOME/Downloads/My Game.apk"` wi
 
 **Only running ARM64 Linux programs?** Use `sh install.sh` instead of `make bootstrap` and choose **1**.
 Use the same PATH line. For a static binary, run `bifrost-emu ./program-arm64`. For a dynamically linked
-program, accept the Linux libraries during setup and run `bifrost-emu --guest-ld ./program-arm64`.
+program, use `bifrost-emu --setup-rootfs` (about 4 MB) if you need the Linux libraries, then run `bifrost-emu ./program-arm64`.
 
 ## Does my game run?
 

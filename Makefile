@@ -507,12 +507,16 @@ ROOTFS_SETUP_FILES := Scripts/Setup/install-rootfs.sh Scripts/Setup/setup-rootfs
     Scripts/Setup/debian-arm64-index.sh Tools/Fetch/fetch-glibc-toolchain.sh \
     Tools/Fetch/fetch-musl-toolchain.sh Tests/Apps/toybox
 
-install: $(if $(filter 1,$(INSTALL_EXISTING)),install-check,$(if $(and $(filter 0,$(INSTALL_UID)),$(filter-out 0,$(CHECKOUT_UID)),$(if $(filter 1,$(ALLOW_ROOT_BUILD)),,yes)),install-check,$(TARGET)))
-	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 755 "$(TARGET)" "$(DESTDIR)$(PREFIX)/bin/"
+.PHONY: install-rootfs-setup
+install-rootfs-setup:
 	@set -e; for f in $(ROOTFS_SETUP_FILES); do \
 		install -D -m 755 "$$f" "$(ROOTFS_SETUP_DIR)/$$f"; \
 	done
+
+install: $(if $(filter 1,$(INSTALL_EXISTING)),install-check,$(if $(and $(filter 0,$(INSTALL_UID)),$(filter-out 0,$(CHECKOUT_UID)),$(if $(filter 1,$(ALLOW_ROOT_BUILD)),,yes)),install-check,$(TARGET)))
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 755 "$(TARGET)" "$(DESTDIR)$(PREFIX)/bin/"
+	$(MAKE) install-rootfs-setup
 	@set -e; if [ -e Tools/sdl3/lib/libSDL3.so.0 ]; then \
 		install -d "$(DESTDIR)$(PREFIX)/lib/bifrost"; \
 		for f in Tools/sdl3/lib/libSDL3.so*; do \
@@ -557,10 +561,9 @@ deb:
 	dpkg-buildpackage -us -uc -b -j$$(nproc)
 
 # The guest rootfs lives in $(PREFIX)/share/bifrost/rootfs, where bifrost-emu
-# looks for it. It is built from the toolchains already in Tools/ and never
-# downloads, so `sudo make install-rootfs` does not fetch as root: run
-# Scripts/Setup/install-rootfs.sh once as your user first (or fetch the
-# toolchains yourself).
+# looks for it. This target uses already-cached pinned runtime packages
+# (or existing SDKs with AARCH64_SYSROOT) and never downloads as root.
+# A per-user install is simpler: run bifrost-emu --setup-rootfs.
 # Asgard (the Android layer) goes to $(PREFIX)/share/bifrost/asgard with a `asgard`
 # command in $(PREFIX)/bin. install-asgard first builds what the checkout lacks or has out of date
 # (the app launcher after its Java changed, the adapters after theirs, a framework tree older than its

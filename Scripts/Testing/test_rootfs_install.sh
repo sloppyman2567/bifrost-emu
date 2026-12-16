@@ -34,7 +34,7 @@ run_hello() {
 }
 
 CHECK_NAME="install-rootfs builds a rootfs under PREFIX/share"
-check quiet ./Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" --no-fetch
+check quiet ./Scripts/Setup/install-rootfs.sh --toolchain-runtime --prefix "$PREFIX" --no-fetch
 CHECK_NAME="installed rootfs has both loaders, ld.so.cache and /etc"
 check test -e "$ROOTFS/lib/ld-linux-aarch64.so.1" -a -e "$ROOTFS/lib/ld-musl-aarch64.so.1" \
         -a -s "$ROOTFS/etc/ld.so.cache" -a -e "$ROOTFS/etc/passwd"
@@ -50,7 +50,7 @@ done
 # not replace a working rootfs with one missing a loader.
 setup() {
     env -u AARCH64_SYSROOT XDG_CACHE_HOME="$WORK/cache" \
-        "$PREFIX/bin/bifrost-emu" --setup-rootfs --prefix "$PREFIX" --no-fetch
+        "$PREFIX/bin/bifrost-emu" --setup-rootfs --toolchain-runtime --prefix "$PREFIX" --no-fetch
 }
 tools="$WORK/cache/bifrost/setup/Tools"
 mkdir -p "$tools/aarch64-linux-musl-cross"
@@ -71,10 +71,23 @@ for libc in musl glibc; do
     check run_hello Tests/Apps/hello_dyn_$libc.elf
 done
 
+# The new default must choose pinned archives even when SDKs are available.
+# An offline miss must not fetch packages or replace the previous installation.
+touch "$ROOTFS/keep-pinned-miss"
+CHECK_NAME="default uses the pinned cache and leaves a working rootfs alone on an offline miss"
+if env -u AARCH64_SYSROOT XDG_CACHE_HOME="$WORK/no-runtime-cache" \
+        ./Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" --no-fetch >"$WORK/pinned-miss.log" 2>&1 ||
+        ! grep -q 'is missing or damaged' "$WORK/pinned-miss.log" || [[ ! -e $ROOTFS/keep-pinned-miss ]]; then
+    cat "$WORK/pinned-miss.log"
+    echo "FAIL $CHECK_NAME"; fail=1
+else
+    echo "PASS $CHECK_NAME"
+fi
+
 # Reinstalling replaces the previous rootfs and keeps working.
 touch "$ROOTFS/stale-marker"
 CHECK_NAME="reinstall replaces the old rootfs"
-check quiet ./Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" --no-fetch
+check quiet ./Scripts/Setup/install-rootfs.sh --toolchain-runtime --prefix "$PREFIX" --no-fetch
 CHECK_NAME="reinstalled rootfs drops files from the old one"
 check test ! -e "$ROOTFS/stale-marker"
 CHECK_NAME="reinstalled rootfs still runs programs"

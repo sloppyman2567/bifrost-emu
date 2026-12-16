@@ -192,7 +192,7 @@ fi
 if [ "$MODE" = emulator ] && [ -z "$WANT_ROOTFS" ]; then
     say ""
     say "${BOLD}A Linux rootfs?${RESET}"
-    say "Dynamically linked ARM64 programs need one (about 235 MB, toolchains and libraries)."
+    say "Dynamically linked ARM64 programs need one (about 4 MB for guest glibc and musl)."
     say "Android apps do not use it; you can install it later with: bifrost-emu --setup-rootfs"
     printf 'Install it now? [Y/n]: '
     read -r answer || die "no answer; pass --rootfs or --no-rootfs"
@@ -294,7 +294,7 @@ fi
 # ── Linux rootfs ───────────────────────────────────────────────────────
 if [ "$WANT_ROOTFS" = 1 ]; then
     step "Installing the Linux rootfs"
-    note "about 235 MB of guest toolchains, then the libraries; an interrupted run resumes"
+    note "about 4 MB of pinned guest libraries; reruns keep verified downloads"
     run Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" || die "the rootfs setup failed; run this again to resume"
 fi
 

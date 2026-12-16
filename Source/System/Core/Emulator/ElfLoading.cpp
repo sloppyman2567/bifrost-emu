@@ -174,6 +174,43 @@ void Emulator::record_executable_host_file(const std::string& backing_path, cons
     }
     vfs_.set_elf_path(elf_path_, backing_path);
 }
+// Use the same confined guest path lookup for the kernel-style interpreter and its later library opens.
+int Emulator::read_linux_interpreter(const std::string& path, std::vector<uint8_t>& data) {
+    int error = 0;
+    auto file = vfs_.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0, &error);
+    if (!file) return error < 0 ? -error : (error ? error : ENOENT);
+    const int fd = file->host_fd();
+    struct stat st{};
+    if (fd < 0) return ELIBBAD;
+    if (::fstat(fd, &st) != 0) return errno;
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0) return ELIBBAD;
+    const std::string fd_path = "/proc/self/fd/" + std::to_string(fd);
+    if (::faccessat(AT_FDCWD, fd_path.c_str(), X_OK, AT_EACCESS) != 0) return errno;
+    data.resize(static_cast<size_t>(st.st_size));
+    size_t offset = 0;
+    while (offset < data.size()) {
+        const ssize_t n = ::pread(fd, data.data() + offset, data.size() - offset, static_cast<off_t>(offset));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return n < 0 ? errno : EIO;
+        offset += static_cast<size_t>(n);
+    }
+    try {
+        ElfLoader::validate_interpreter(data);
+    } catch (const EmuError&) {
+        return ELIBBAD;
+    }
+    return 0;
+}
+
+ElfLoader::Loaded Emulator::load_linux_interpreter(const std::string& path, const std::vector<uint8_t>& data) {
+    ElfLoader::Options options;
+    options.apply_relocations = false;
+    options.reserve_image = true;
+    auto loaded = ElfLoader::load(mem_, data, options);
+    name_elf_segments(loaded, path);
+    return loaded;
+}
+
 void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& argv) {
     if (dbg().tracy) {  // BIFROST_PROF=tracy[:TARGET]: this program, or an Android app's `--app PACKAGE`, may be the target
         std::string text = path;
@@ -437,8 +474,9 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
     }
     ElfLoader::Options load_options;
     load_options.apply_relocations = !android_runtime_;
-    load_options.defer_relocations_to_interp = guest_linker_;
+    load_options.defer_relocations_to_interp = !android_runtime_ && prefer_guest_linker_;
     auto info = ElfLoader::load(mem_, data, load_options);
+    guest_linker_ = load_options.defer_relocations_to_interp && !info.interp.empty();
     name_elf_segments(info, path);
     // An unstripped static executable defines its own memcpy/memmove/memset; record them for the host-native path.
     if (!android_runtime_) register_symtab_routines(native_libc_, data, info.base_addr);
@@ -450,18 +488,8 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
     phent_ = info.phent;
     has_lse_ = info.has_lse;
     interp_base_ = 0;
-    // If the binary has a PT_INTERP (dynamic linker), load it.
-    // The dynamic linker's entry point becomes the real entry point;
-    // the binary's entry is passed via AT_ENTRY in auxv.
-    //
-    // Two paths are supported:
-    //   (a) Default: our own DynamicLinker processes DT_NEEDED, applies
-    //       relocations, and resolves symbols — no guest-side ld.so
-    //       needed. Faster and works even when the host doesn't have the
-    //       exact aarch64 ld.so.
-    //   (b) With BIFROST_NO_NATIVE_DYNLINK=1, load the guest-side dynamic
-    //       linker (ld-musl / ld-linux) and let it run its own code
-    //       (debug path).
+    // Linux normally starts the ELF's interpreter. The built-in linker is an explicit
+    // compatibility override. Android keeps its dedicated, confined Bionic path.
     uint64_t interp_base = 0;
     if (android_runtime_) {
         if (!info.interp.empty() && info.interp != "/system/bin/linker64" &&
@@ -520,42 +548,24 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
         // the libc it loads) relocates the program and its libraries, and
         // sets up TLS and the pthread descriptor. The program entry reaches
         // it through AT_ENTRY; AT_BASE is the interpreter's load address.
-        const std::string host_interp = yggdrasil::Yggdrasil::remap_path(info.interp);
         std::vector<uint8_t> interpreter;
-        // Confined under BIFROST_ROOT, or found in the default rootfs (library overlay).
-        const int interpreter_fd = yggdrasil::Yggdrasil::open_host_fd(info.interp, O_RDONLY | O_CLOEXEC);
-        if (FILE* ifile = interpreter_fd >= 0 ? fdopen(interpreter_fd, "rb") : nullptr) {
-            fseek(ifile, 0, SEEK_END);
-            const long isz = ftell(ifile);
-            fseek(ifile, 0, SEEK_SET);
-            if (isz > 0) {
-                interpreter.resize(isz);
-                if (fread(interpreter.data(), 1, isz, ifile) != static_cast<size_t>(isz))
-                    interpreter.clear();
-            }
-            fclose(ifile);
+        if (const int error = read_linux_interpreter(info.interp, interpreter)) {
+            std::string message = "cannot read guest interpreter '" + info.interp + "' for '" + path +
+                                  "': " + strerror(error);
+            if (error == ENOENT)
+                message += "; run bifrost-emu --setup-rootfs or select a rootfs with the matching interpreter";
+            throw EmuError(message);
         }
-        if (interpreter.empty())
-            throw EmuError("cannot read interpreter " + host_interp + " for " + path);
-        ElfLoader::Options interpreter_options;
-        interpreter_options.apply_relocations = false;
-        interpreter_options.reserve_image = true;
-        auto loaded = ElfLoader::load(mem_, interpreter, interpreter_options);
-        if (!loaded.interp.empty())
-            throw EmuError("guest linker " + info.interp + " must not itself require PT_INTERP");
-        name_elf_segments(loaded, info.interp);
+        auto loaded = load_linux_interpreter(info.interp, interpreter);
         entry_ = loaded.entry;
         interp_base_ = loaded.base_addr;
         has_lse_ = has_lse_ || loaded.has_lse;
         // dyn_linker_ stays null here; the block after this chain gives the
         // process the thunk/dlopen plumbing it gives static programs.
     } else if (!info.interp.empty()) {
-        // Preserve the current default and the older environment override
-        // during the transition. Prefer --guest-ld for new Linux launches.
-        bool native_dynlink = (getenv("BIFROST_NO_NATIVE_DYNLINK") == nullptr);
-        if (native_dynlink) {
+        {
             fprintf(stderr, "bifrost-emu: the built-in Linux dynamic linker is deprecated; "
-                            "use --guest-ld to run the guest's own linker.\n");
+                            "omit --native-ld to run the guest's own linker.\n");
             dyn_linker_ = std::make_unique<DynamicLinker>(mem_);
             dyn_linker_->set_native_libc(&native_libc_);
             // ── Wire GraphicThunk into the dynamic linker ──
@@ -1057,9 +1067,8 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
                 interp_file.inode = interp_stat.st_ino;
             }
             if (idata.size() >= 64 && idata[0] == 0x7f && idata[1] == 'E') {
-                uint64_t i_entry, i_phoff;
+                uint64_t i_phoff;
                 uint16_t i_phnum, i_phentsize;
-                memcpy(&i_entry, idata.data() + 24, 8);
                 memcpy(&i_phoff, idata.data() + 32, 8);
                 memcpy(&i_phentsize, idata.data() + 54, 2);
                 memcpy(&i_phnum, idata.data() + 56, 2);
@@ -1095,12 +1104,6 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
                         mem_.write(addr, idata.data() + p_offset, p_filesz);
                         mem_.name_image(addr, p_filesz, p_offset, interp_file);
                     }
-                }
-                // The entry point is the interpreter's entry (relative to interp_base).
-                // Skip this if we used native dynlink — we run the main
-                // binary's entry directly.
-                if (!native_dynlink || !dyn_linker_) {
-                    entry_ = interp_base + i_entry;
                 }
             }
         }

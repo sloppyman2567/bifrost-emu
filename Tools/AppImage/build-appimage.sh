@@ -85,6 +85,9 @@ echo "== The payload"
 mkdir -p "$app/payload/bin" "$app/payload/lib" "$app/payload/asgard/Scripts/Setup" "$app/payload/asgard/Tests/Unit" \
          "$app/payload/asgard/build" "$app/runtime/tools" "$app/licenses"
 cp "$out/bin/bifrost-emu" "$app/payload/bin/"
+# Ship the same allowlist as source and Debian installs, from the same commit as the executable.
+# This only stages setup files. No Linux rootfs is bundled or installed by the AppImage.
+make -C "$WORK/src" install-rootfs-setup ROOTFS_SETUP_DIR="$app/payload/linux-setup" USE_SDL2=0 USE_THUNK_GL=0
 cp -a "$out/lib/bifrost" "$app/payload/lib/"
 cp -a "$out/java" "$app/runtime/java"
 cp -a "$out/tools/bin" "$out/tools/lib" "$app/runtime/tools/"

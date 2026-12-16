@@ -62,14 +62,17 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   in the [developer reference](../Development/Android/ANDROID_APK_REFERENCE.md).
 - Added guides for [controller and display settings](../Players/Controls.md) and [keeping saves](../Players/Saves.md).
   Historical game reports and benchmark evidence are still available. The roadmap separates measured results
-  from planned work, including the still-pending glibc 2.44 guest rootfs.
+  from planned work.
 
 #### Startup and loading
 
-- Install a [glibc 2.44 Linux rootfs](../Development/ROOTFS.md#installing-one) with
-  `bifrost-emu --setup-rootfs --glibc-2.44` from source or a Debian package. AppImage-only installs use
-  the setup script from a source checkout. The download is about 4 MB and does not replace the default
-  rootfs or touch Android data.
+- `bifrost-emu --setup-rootfs` installs [glibc 2.44 and musl](../Development/ROOTFS.md#installing-one)
+  from about 4 MB of pinned archives. Source, Debian and newly built AppImage installs include the setup tools.
+  Existing rootfs profiles and Android data stay unchanged unless you explicitly reinstall the chosen Linux rootfs.
+- Dynamic Linux ELFs use their guest interpreter by default, including when a guest runs another dynamic program.
+  Missing interpreters fail without silently choosing another linker. `--native-ld` keeps the old built-in startup
+  path available for troubleshooting, and `--guest-ld` still selects the default. Static Linux and Android keep
+  their own startup paths.
 
 - Bifrost no longer scans thousands of earlier graphics functions whenever it registers
   another one. [Short programs](../archive/perf/graphics-startup-2026-12-15.md) started

@@ -298,13 +298,14 @@ uint64_t Emulator::place_argument_strings(uint64_t stack_top,
 // ── Initial stack: argc, argv[], NULL, envp[], NULL, auxv[], NULL ─────
 uint64_t Emulator::build_initial_stack(uint64_t stack_top,
                                        std::vector<std::string>& argv,
-                                       ElfLoader::Loaded& info) {
+                                       ElfLoader::Loaded& info,
+                                       const std::vector<std::string>* exec_env) {
     (void)info;  // reserved for future use (AT_PHDR, etc.)
     // If guest_env_ was not set via set_guest_env(), build a default
     // environment that propagates locale/timezone-related host env vars
     // (TZ, LANG, LC_*, etc.) so programs like `toybox uptime`, `date`,
     // `ls` display correct local time and language conventions.
-    if (guest_env_.empty()) {
+    if (!exec_env && guest_env_.empty()) {
         guest_env_ = build_default_guest_env();
         // A guest ld.so honors LD_LIBRARY_PATH (read in guest paths). The
         // native linker ignores it, so the default environment omits it.
@@ -320,7 +321,8 @@ uint64_t Emulator::build_initial_stack(uint64_t stack_top,
             return entry.rfind("TZ=", 0) == 0;
         }), guest_env_.end());
     std::vector<uint64_t> argv_addrs, envp_addrs;
-    uint64_t sp = place_argument_strings(stack_top, argv, guest_env_, argv_addrs, envp_addrs);
+    const auto& env = exec_env ? *exec_env : guest_env_;
+    uint64_t sp = place_argument_strings(stack_top, argv, env, argv_addrs, envp_addrs);
     // AT_RANDOM — 16 random bytes used by glibc for stack canary init and
     // pointer guard. MUST be high-quality random; never fall back to rand()
     // (which is unseeded by default → predictable canary → stack-overflow

@@ -259,6 +259,26 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     }
     if (new_argv.empty()) new_argv.push_back(path);
     drop_dashdash_for_toybox_sh(elf_data, new_argv);
+    std::string linux_interp;
+    std::vector<uint8_t> interpreter;
+    if (!emu.android_runtime_) {
+        try {
+            linux_interp = ElfLoader::interpreter(elf_data);
+        } catch (const EmuError&) {
+            ret_err(ENOEXEC);
+            return 0;
+        }
+        if (!linux_interp.empty()) {
+            // The deprecated linker is only a launch-time override; it has never linked execve
+            // replacements. Do not silently switch linkers or enter an unrelocated executable.
+            if (!emu.prefer_guest_linker_) { ret_err(ENOEXEC); return 0; }
+            if (const int load_error = emu.read_linux_interpreter(linux_interp, interpreter)) {
+                ret_err(load_error);
+                return 0;
+            }
+        }
+    }
+    const bool linux_dynamic = !linux_interp.empty();
     // fork(), the child is executing INSIDE the JIT code buffer
     // (the fork/execve syscall was JIT'd, and jit_interp_step()
     // was called from JIT code). flush_cache() resets
@@ -288,7 +308,6 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     // nodes reject RPC from a fork child (owner PID), so clearing its
     // local alias cannot unmap the parent's receive arena.
     emu.fds().invalidate_device_mappings(0, mem_.window_size());
-    mem_.reset_allocator_cursors();
     // simulate execve's memory image replacement. On real Linux,
     // execve() removes ALL old mappings (heap, mmap, etc.) and
     // only the new binary's PT_LOAD segments + stack remain.
@@ -318,16 +337,47 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
             }
         }
     }
+    if (!emu.android_runtime_ && emu.brk_ > emu.brk_start_) {
+        // brk is usually below the mmap arena and was not discarded above.
+        // Leave it genuinely free so the new libc can grow its own heap.
+        const uint64_t size = emu.brk_ - emu.brk_start_;
+        mem_.madvise_dontneed(emu.brk_start_, size);
+        mem_.untrack_allocation(emu.brk_start_, size);
+    }
+    mem_.reset_allocator_cursors(!emu.android_runtime_);
     // Reload the ELF into the existing Memory. The ElfLoader will
     // map new PT_LOAD segments. Old mappings remain but are
     // overwritten by the new binary's segments.
     ElfLoader::Options options;
     options.apply_relocations = !emu.android_runtime_;
+    options.defer_relocations_to_interp = linux_dynamic;
     // The old image's routines are gone; the new one's (static, unstripped) are recorded for the host-native path.
     emu.native_libc().clear();
     auto info = ElfLoader::load(mem_, elf_data, options);
     if (!emu.android_runtime_) register_symtab_routines(emu.native_libc(), elf_data, info.base_addr);
     uint64_t exec_entry = info.entry;
+    if (!emu.android_runtime_) {
+        // An exec changes the effective linker, not the launch policy. No cached ld.so/libc
+        // addresses from the old image can be used for threads in the new one.
+        emu.guest_linker_ = linux_dynamic;
+        emu.guest_dl_allocate_tls_looked_up_ = emu.ctype_init_looked_up_ = false;
+        emu.guest_dl_allocate_tls_ = emu.ctype_init_ = emu.libc_single_threaded_addr_ = 0;
+        emu.libc_single_threaded_looked_up_.store(false, std::memory_order_relaxed);
+        emu.interp_base_ = 0;
+        emu.prog_entry_ = info.entry;
+        emu.entry_ = info.entry;
+        emu.end_addr_ = info.end_addr;
+        emu.phdr_addr_ = info.phdr_addr;
+        emu.phnum_ = info.phnum;
+        emu.phent_ = info.phent;
+        emu.has_lse_ = info.has_lse;
+        if (linux_dynamic) {
+            auto loaded = emu.load_linux_interpreter(linux_interp, interpreter);
+            emu.entry_ = exec_entry = loaded.entry;
+            emu.interp_base_ = loaded.base_addr;
+            emu.has_lse_ = emu.has_lse_ || loaded.has_lse;
+        }
+    }
     emu.timers().clear();  // execve destroys the POSIX timers
     if (!emu.android_runtime_) {
         // The point of no return: descriptors marked FD_CLOEXEC close, and /proc/self/exe and
@@ -403,6 +453,10 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
         emu.vdso_base_ = emu.vdso_size_ = 0;
         emu.load_vdso();
         sp = emu.build_initial_stack(STACK_TOP, new_argv, info);
+    } else if (linux_dynamic) {
+        emu.vdso_base_ = emu.vdso_size_ = 0;
+        emu.load_vdso();
+        sp = emu.build_initial_stack(STACK_TOP, new_argv, info, &new_env);
     } else {
         // Exactly the environment the caller passed to execve (NULL means empty), as on Linux.
         const auto& envs = new_env;
@@ -475,8 +529,8 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
                 static_cast<unsigned long long>(cpu.sp),
                 cpu.tid);
     }
-    if (emu.android_runtime_) {
-        // Bionic's interpreter establishes the new process TLS itself.
+    if (emu.android_runtime_ || linux_dynamic) {
+        // An ELF interpreter establishes the new process TLS itself.
         cpu.tpidr_el0 = cpu.tpidrro_el0 = 0;
     } else {
         const uint64_t TLS_SCRATCH_SIZE = 65536;

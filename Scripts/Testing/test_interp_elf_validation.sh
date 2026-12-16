@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A PT_INTERP file is untrusted input: a malformed interpreter must end the launch with an "interpreter:" error,
+# Test the legacy built-in linker reading a PT_INTERP file: a malformed interpreter must end the launch with an "interpreter:" error,
 # never a host fault (the loader once copied PT_LOAD bytes from past the end of the file). Each case pairs a valid
 # AArch64 program with one interpreter built by the generator below; a valid interpreter is the control.
 set -euo pipefail
@@ -40,7 +40,7 @@ for name, data in cases.items():
 PY
 chmod +x "$work"/*.elf
 fail=0
-run() { env -u BIFROST_ROOT timeout -s KILL 30 "$emu" "$work/$1.elf" 2>&1 || echo "exit=$?"; }
+run() { env -u BIFROST_ROOT timeout -s KILL 30 "$emu" --native-ld "$work/$1.elf" 2>&1 || echo "exit=$?"; }
 for name in file_range filesz_gt_memsz vaddr_overflow phnum_past_file phoff_past_file not_aarch64; do
     log=$(run "$name")
     if grep -q 'interpreter: ' <<<"$log" && ! grep -q -E 'host-fault|exit=(124|137|139)' <<<"$log"; then

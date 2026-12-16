@@ -106,8 +106,8 @@ Large host adapters are divided by the APIs or protocols they implement:
   `DisplayProxy` class and share its state; splitting does not create separate
   display instances.
 - `Core/Emulator/ElfLoading.cpp` selects the linker. Dynamic Android programs use Bionic's
-  `linker64`. For dynamic Linux programs, [`--guest-ld`](ROOTFS.md#choose-the-linux-dynamic-linker)
-  runs the interpreter named by `PT_INTERP` from the guest rootfs. The deprecated built-in
+  `linker64`. Dynamic Linux programs [run their ELF interpreter by default](ROOTFS.md#choose-the-linux-dynamic-linker),
+  using the `PT_INTERP` path from the guest rootfs. The deprecated built-in
   linker is still the Linux default.
 - `Loader/DynamicLinker/`: parsing, library search/loading, symbol lookup,
   relocations, linking, dlopen, stubs that name missing functions, glibc patches,

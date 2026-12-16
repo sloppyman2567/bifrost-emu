@@ -8,7 +8,7 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$REPO_ROOT"
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
 [[ -e "$EMU" ]] || { echo "missing: $EMU" >&2; exit 2; }
-# install-rootfs.sh --no-fetch copies its libraries from these fetched toolchains.
+# install-rootfs.sh --toolchain-runtime --no-fetch copies its libraries from these fetched toolchains.
 for need in Tests/Apps/hello_dyn_glibc.elf Tools/aarch64-linux-gnu-cross Tools/aarch64-linux-musl-cross; do
     [[ -e "$need" ]] || { echo "rootfs_profile: skipped, $need is not provisioned"; exit 77; }
 done
@@ -24,7 +24,7 @@ check() { # name, expected, actual
 run() { env -u BIFROST_ROOT -u BIFROST_ROOTFS_PROFILE -u LD_LIBRARY_PATH HOME="$WORK/home" XDG_DATA_HOME= "$PREFIX/bin/bifrost-emu" "$@" 2>&1 || true; }
 HELLO=Tests/Apps/hello_dyn_glibc.elf
 
-./Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" --profile demo --no-fetch >"$WORK/install.log" 2>&1 && rc=0 || rc=$?
+./Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" --profile demo --toolchain-runtime --no-fetch >"$WORK/install.log" 2>&1 && rc=0 || rc=$?
 check "install --profile exits 0" 0 "$rc"
 check "the profile lands in rootfs.d/NAME" yes "$([[ -e $PREFIX/share/bifrost/rootfs.d/demo/lib/ld-linux-aarch64.so.1 ]] && echo yes || echo no)"
 check "the default rootfs is not touched" no "$([[ -e $PREFIX/share/bifrost/rootfs ]] && echo yes || echo no)"

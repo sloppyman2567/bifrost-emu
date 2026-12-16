@@ -49,12 +49,11 @@ Use these measurements to decide which changes are worth making.
 
 ### 3. A glibc 2.44 rootfs
 
-The [glibc 2.44 profiles](../Development/ROOTFS.md#installing-one) use small, pinned Debian runtime packages.
-The default rootfs and the original `games` profile are unchanged. The built-in Linux linker is deprecated;
-use `--guest-ld` to run the linkers from the new profiles. Android already uses its own linker.
+New [Linux rootfs installs](../Development/ROOTFS.md#installing-one) default to small, pinned glibc 2.44 and musl packages.
+Linux dynamic binaries run their own linker by default; `--native-ld` remains a troubleshooting override.
+Existing named rootfs profiles and Android are unchanged.
 
-- Before changing the default, check representative Linux games with the 2.44 profile and retest both linkers.
-  Keep the old rootfs available during the transition.
+- Check representative Linux games on the new default and continue testing the built-in fallback while supported.
 
 ### 4. Setup and the app library
 

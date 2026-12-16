@@ -218,10 +218,12 @@ public:
     // and return the freed ranges to free_ranges_ for reuse.
     void untrack_allocation(uint64_t addr, uint64_t size);
     // Reset the allocation cursors after execve: the old image's heap is
-    // gone (its ranges are in free_ranges_), so new mmaps start from a
-    // fresh-process layout instead of the previous high-water mark.
-    void reset_allocator_cursors() {
+    // gone, so new mmaps start from a fresh-process layout instead of the previous high-water mark.
+    // Linux also drops old free-range hints: previously freed heap pages must not
+    // be handed to the interpreter immediately next to the new image's brk.
+    void reset_allocator_cursors(bool forget_free_ranges = false) {
         std::unique_lock<std::shared_mutex> g(mu_);
+        if (forget_free_ranges) free_ranges_.clear();
         mmap_next_ = MMAP_BASE_MIN;
         high_next_ = LOW_REGION_SIZE;
     }

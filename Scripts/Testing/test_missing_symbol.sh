@@ -41,7 +41,7 @@ build_library "$WORK/libhave.so"
 
 run() {  # engine flag, mode; sets status
     status=0
-    env -u BIFROST_ROOT timeout -s KILL 20 "$EMU" $1 "$WORK/prog" "$2" "$WORK/libplugin.so" > "$WORK/out.log" 2>&1 || status=$?
+    env -u BIFROST_ROOT timeout -s KILL 20 "$EMU" --native-ld $1 "$WORK/prog" "$2" "$WORK/libplugin.so" > "$WORK/out.log" 2>&1 || status=$?
 }
 run "" idle
 if grep -q 'cannot find the C library' "$WORK/out.log"; then

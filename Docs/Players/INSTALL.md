@@ -41,30 +41,23 @@ The PATH line works in this terminal. Add it to your shell's startup file to kee
 ### Only running Linux programs?
 
 From the source folder, run `sh install.sh` **instead of** `make bootstrap`. Choose **1** for Bifrost alone.
-If your ARM64 program uses shared libraries, accept the default Linux rootfs (about 235 MB) or skip it
-and use the smaller setup below. Android doesn't use either.
-Run the PATH line above, then choose the command that matches your program:
-
-- **Static:** `bifrost-emu ./program-arm64`
-- **Dynamic:** `bifrost-emu --guest-ld ./program-arm64`. This uses the linker from your ARM64 rootfs.
-  Without the flag, Bifrost still uses its [deprecated built-in Linux linker](../Development/ROOTFS.md#choose-the-linux-dynamic-linker).
-  Android already uses its own linker.
-
-If you skipped the libraries, run `bifrost-emu --setup-rootfs` once. Or use the smaller glibc 2.44
-download (about 4 MB, no sudo with the default settings):
+Run `bifrost-emu ./program-arm64`. Static programs need no rootfs. Dynamic Linux programs use
+their own ARM64 linker and libraries: if you don't have those installed yet, run:
 
 ```sh
-bifrost-emu --setup-rootfs --glibc-2.44
-bifrost-emu --guest-ld --rootfs-profile glibc-2.44 ./program-arm64
+bifrost-emu --setup-rootfs
+bifrost-emu ./program-arm64
 ```
 
-This keeps your default rootfs. If you installed only through the AppImage, skip the first command above.
-Run `bash Scripts/Setup/install-rootfs.sh --glibc-2.44` from an up-to-date source checkout, then use your
-installed emulator with the second command above. You do not need to rebuild the emulator.
+The first command installs pinned guest glibc 2.44 and musl (about 4 MB, no sudo). It does not
+touch Android, your host libc, or existing named profiles. Add `--glibc-2.44` if you want it in a
+separate profile without replacing your default rootfs; launch with `--rootfs-profile glibc-2.44`.
+An older AppImage installation may not include the setup command: run
+`bash Scripts/Setup/install-rootfs.sh` from an up-to-date checkout in that case, without rebuilding.
 
 For Linux games that need
 [extra libraries](../Development/ROOTFS.md#game-libraries), run `bifrost-emu --setup-rootfs --games` once,
-then `bifrost-emu --guest-ld --rootfs-profile games ./program-arm64` to use them.
+then `bifrost-emu --rootfs-profile games ./program-arm64` to use them.
 
 ## If something goes wrong
 

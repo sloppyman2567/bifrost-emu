@@ -21,8 +21,10 @@ synthesized at run time.
    that its library directories resolve in the rootfs (library overlay, below).
 
 `<prefix>/bin/bifrost-emu` therefore finds `<prefix>/share/bifrost/rootfs`
-whatever the prefix. With none found, a program whose libc is missing stops with
-a message listing these places.
+whatever the prefix. A rootfs next to the executable or under its prefix can take
+precedence over a new per-user rootfs. To select 2.44 explicitly, install it with
+`--glibc-2.44` and use `--rootfs-profile glibc-2.44`. Missing interpreters are
+reported without falling back to the built-in linker.
 
 ### Profiles
 
@@ -42,7 +44,7 @@ the guest to an absolute path under `/lib`, `/lib64`, `/usr/lib`, `/usr/lib64` o
 `/etc/ld.so.cache` (open, stat, access, readlink) is answered by the rootfs and by
 nothing else: a missing file is `ENOENT`, never the host's x86-64 file at that path.
 Resolution is confined inside the rootfs, so its absolute symlinks stay in it. This is
-what lets a guest `ld.so` (`--guest-ld`) find its libraries. Every other path, and every
+what lets the default guest `ld.so` find its libraries. Every other path, and every
 write, goes to the host as before; with `--rootfs` the whole sandbox applies instead.
 
 ### Host-backed libraries
@@ -51,58 +53,47 @@ Under the built-in linker, a rootfs may hold real AArch64 Mesa (`libEGL.so.1`, `
 `libwayland-*`, `libgbm`, `libvulkan`), but those sonames still bind to the host GL/display thunks, so graphical
 programs behave the same with or without a rootfs that has them. A copy the program brings itself (its
 RUNPATH/RPATH, `LD_LIBRARY_PATH`) is loaded as guest code, and so is `libX11` (the X11 wire-protocol test needs the
-real one). Audio libraries load their real copy when the rootfs has one. Under `--guest-ld` a real rootfs file is
-always used, as with the native linker. A rootfs without the real library falls back to the thunk; the thunk's OpenAL
+real one). Audio libraries load their real copy when the rootfs has one. With the guest linker (the default), an
+available real library is used before a host-backed stub. A rootfs without the real library falls back to the thunk; the thunk's OpenAL
 is a small stub, which is why Linux games need the `games` profile below.
 
 ## Installing one
 
 ```sh
-./bifrost-emu --setup-rootfs                 # same as install-rootfs.sh below, with its options
-./bifrost-emu --setup-rootfs --glibc-2.44     # pinned runtime only; profile glibc-2.44
-./Scripts/Setup/install-rootfs.sh            # for your user (~/.local/share/bifrost/rootfs)
-./Scripts/Setup/install-rootfs.sh --full     # also the real-world and curl libraries
-./Scripts/Setup/install-rootfs.sh --profile NAME   # a named rootfs: <data>/rootfs.d/NAME
-./Scripts/Setup/install-rootfs.sh --games    # profile "games": plus OpenAL, SDL2_ttf/image/mixer, Vorbis, libsndfile, libpng, libjpeg, libcurl, ...
-./Scripts/Setup/install-rootfs.sh --games --rebuild   # rebuild the profile from scratch instead of updating it
-make && sudo make install install-rootfs    # system-wide, in $(PREFIX)/share/bifrost/rootfs (build as yourself first)
-./Scripts/Setup/install-rootfs.sh --uninstall                # remove your user's rootfs
-./Scripts/Setup/install-rootfs.sh --uninstall --profile games   # a profile is removed on its own
-sudo make uninstall-rootfs                                   # the system-wide one in /usr/local (PREFIX=DIR for another)
+bifrost-emu --setup-rootfs                      # default user rootfs: glibc 2.44 and musl (~4 MB download)
+bifrost-emu --setup-rootfs --glibc-2.44         # same runtime, separate glibc-2.44 profile
+bifrost-emu --setup-rootfs --games              # profile games with extra shared libraries
+bifrost-emu --setup-rootfs --games --rebuild    # replace the games profile, including its base runtime
+bifrost-emu --setup-rootfs --toolchain-runtime --profile old-linux  # older SDK-based setup, kept separate
+bifrost-emu --setup-rootfs --full               # optional real-world and curl libraries
+bifrost-emu --setup-rootfs --uninstall          # remove the user rootfs (add --profile NAME to target a profile)
 ```
 
-`bifrost-emu --setup-rootfs [OPTIONS]` runs `Scripts/Setup/install-rootfs.sh` with the same options and exits with
-its status. It finds the script beside the executable (a checkout or `build/<config>/`) or under the prefix installed by `make install` or the Debian package, in
-`<prefix>/share/bifrost/setup`, which it first copies to `$XDG_CACHE_HOME/bifrost/setup` (default `~/.cache/bifrost/setup`)
-because the scripts download and build next to themselves; downloaded toolchains stay there between runs. An executable
-with neither exits 127 and says so. The installer AppImage does not bundle the Linux setup scripts.
-If you installed only through that AppImage, run `bash Scripts/Setup/install-rootfs.sh --glibc-2.44` from an
-up-to-date source checkout instead. Then use your installed emulator to launch the program. You do not need
-to build another emulator.
+Setup is explicit: launching a Linux program never downloads or upgrades a rootfs. Static Linux programs
+don't need one, and Android apps use Asgard's own runtime. The default setup downloads pinned packages
+from a Debian snapshot (~4 MB): AArch64 glibc 2.44, GCC runtime libraries and musl. It verifies each size
+and SHA-256 before unpacking, never runs the packages' install scripts, and makes no changes to the host libc.
+`--no-fetch` requires the checked runtime archives in your `$XDG_CACHE_HOME/bifrost/linux-runtime`
+(default `~/.cache/bifrost/linux-runtime`).
 
-For a small glibc 2.44 setup, run `bifrost-emu --setup-rootfs --glibc-2.44`. Then use
-`bifrost-emu --guest-ld --rootfs-profile glibc-2.44 ./program-arm64`. The profile downloads about 4 MB of
-AArch64 glibc, GCC runtime libraries, and musl from an official Debian snapshot. It checks every package
-against its pinned SHA-256 before copying any libraries; it does not run the packages' install scripts.
-Use `--no-fetch` to rebuild from that checked cache without downloading the runtimes.
+The command works from a source build and from installs that include the scripts (`make install`, Debian,
+and newly built AppImage installers). The Linux setup command uses the host's Bash and Python 3.9 or newer.
+Packages put the scripts at `<prefix>/share/bifrost/setup`; the command
+copies them to a writable per-user cache before running. If an older AppImage or standalone binary doesn't
+include them, run `bash Scripts/Setup/install-rootfs.sh` from an up-to-date source checkout. No rebuild is required.
 
-The new profile needs no sudo by default and does not replace your default rootfs, host libc or Asgard data.
-Add `--games` for the extra game libraries in a separate `games-glibc-2.44` profile (a larger download).
-Use `--profile NAME` to select another destination; if you reuse a profile name, the installer replaces
-that profile. Run `bifrost-emu --setup-rootfs --glibc-2.44 --uninstall` to remove just the base 2.44 profile.
+By default the install is per user. Use `--prefix DIR` or `--system` for another location; the system path
+requires write permission. `make install-rootfs` is offline and uses the invoking user's cached packages.
+Prefer the per-user command unless you specifically need a shared installation. The SDK path
+(`--toolchain-runtime` or `AARCH64_SYSROOT`) keeps the earlier behavior, including downloading the SDKs
+if needed (~235 MB without a cache).
 
-Without `--glibc-2.44`, `install-rootfs.sh` downloads the glibc and musl toolchains into `Tools/` (about
-235 MB) when they are missing, builds the rootfs with `setup-rootfs.sh` in a
-staging directory beside the destination and checks both loaders and glibc before
-replacing an existing rootfs. It won't replace a nonempty directory without an
-AArch64 loader. If the rootfs is a symlink to a valid installation, a reinstall
-or game library update replaces the link with a directory and leaves its target
-alone. If the final rename fails, the installer tries to restore the old tree
-or link. If that also fails, it prints the backup path so you can recover it.
-`make uninstall` removes the setup tools, not the rootfs or cached toolchains.
-The `make install-rootfs` target never downloads: run the
-script once as your user before `sudo make install-rootfs`. `DESTDIR` and
-`PREFIX` work as for `make install`. The installed base rootfs is about 70 MB.
+An explicit setup at an existing destination replaces that rootfs after staging and checking both loaders;
+it will not replace a nonempty directory that is not a rootfs. To leave your existing default rootfs alone,
+add `--profile NAME` or `--glibc-2.44` and select it with `--rootfs-profile NAME` when running a program.
+Existing named profiles and saved selections are unchanged. Reinstalling a valid symlinked rootfs replaces
+only the link, not its target. A failed final rename restores the old tree or reports the backup location
+if rollback also fails. Uninstalling the emulator does not remove rootfs data or downloaded packages.
 
 The libraries `--full` adds are optional: if the Debian mirror fails, the script shows curl's error and a warning and still
 installs the rootfs without them. Run `--full` again later to add them. Package versions come from the Debian index.
@@ -126,18 +117,21 @@ If `libcurl.so.4` is missing, check that the games profile is installed and sele
 
 ```sh
 bifrost-emu --setup-rootfs --games
-bifrost-emu --guest-ld --rootfs-profile games ./game
+bifrost-emu --rootfs-profile games ./game
 ```
 
 ### Choose the Linux dynamic linker
 
-The built-in Linux linker is deprecated, but stays the default for now so existing commands keep working. Use
-`bifrost-emu --guest-ld ./program` for new launches. It runs dynamic programs under the rootfs's own `ld.so`, as the
-kernel would. Static Linux programs and Android are unchanged.
+For a dynamic Linux program, `bifrost-emu ./program` runs the exact ELF interpreter named in
+`PT_INTERP`, including after guest `execve`. It reads the matching libraries from the guest rootfs,
+whether automatically found or selected with `--rootfs` or `--rootfs-profile`. If the interpreter is
+missing or invalid, Bifrost reports the failure rather than switching linkers. Static Linux programs
+keep the same startup path, and Asgard still uses Android's Bionic linker.
 
-The guest linker uses the `ld.so.cache` written by rootfs setup. It works with an automatically found rootfs or
-an explicit `--rootfs`. If the guest library is absent, Bifrost can provide an in-memory stub for a
-[host-backed library](#host-backed-libraries).
+`--guest-ld` still explicitly selects the default. `--native-ld` runs the initial image with the
+deprecated built-in linker for troubleshooting; it does not support executing a new dynamic image
+through guest `execve`. Omitting the switch restores the default. A missing guest library can still
+use an in-memory [host-backed stub](#host-backed-libraries) where supported.
 
 With the games profile, dhewm3 ran for two minutes under each linker without input. Neverball ran in an earlier test,
 but the later `--rootfs-profile games` run lacked `libudev.so.1` for `libopenhmd`. vkQuake crashed at

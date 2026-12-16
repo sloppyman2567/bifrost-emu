@@ -131,7 +131,8 @@ static void print_start_page() {
            "    --rootfs-list           list the installed Linux libraries\n"
            "    --rootfs-profile NAME   use other Linux libraries for this run, e.g. games\n"
            "    --rootfs-default NAME   always use them\n"
-           "    --guest-ld              use the guest's own Linux linker (recommended)\n"
+           "    --guest-ld              use the ELF's Linux interpreter (default)\n"
+           "    --native-ld             use the deprecated built-in Linux linker\n"
            "    --window-stats          show FPS and load in the window\n"
            "    --no-jit                interpreter only, for debugging\n"
            "\n  bifrost-emu --help shows every option.\n\n");
@@ -185,7 +186,8 @@ static void print_help(bool all) {
            "                            (\"default\" goes back to the normal rootfs)\n"
            "    --rootfs-list           list installed rootfs profiles and exit\n"
            "    --rootfs PATH           guest root for libraries and paths (BIFROST_ROOT)\n"
-           "    --guest-ld              use the guest's own Linux linker (recommended)\n"
+           "    --guest-ld              use the ELF's Linux interpreter (default)\n"
+           "    --native-ld             use the deprecated built-in Linux linker\n"
            "                            the built-in Linux linker is deprecated\n"
            "\n  Execution\n"
            "    --no-jit                use the interpreter only (the JIT is on by default)\n"
@@ -402,7 +404,7 @@ int main(int argc, char** argv) {
     // or for debugging.
     bool use_jit = true;
     bool android_runtime = false;
-    bool guest_ld = false;
+    bool guest_ld = true;
     bool android_services = false;
     uint32_t android_app_id = 10000;
     bool android_app_id_set = false;
@@ -523,6 +525,7 @@ int main(int argc, char** argv) {
         }
         if (a == "--no-jit")                { use_jit = false; arg_i++; continue; }
         if (a == "--android-runtime")       { android_runtime = true; arg_i++; continue; }
+        if (a == "--native-ld")            { guest_ld = false; arg_i++; continue; }
         if (a == "--guest-ld")              { guest_ld = true; arg_i++; continue; }
         if (a == "--android-services")      { android_services = true; arg_i++; continue; }
         if (a == "--android-zygote")        { android_zygote = true; arg_i++; continue; }

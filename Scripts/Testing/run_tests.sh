@@ -14,7 +14,7 @@
 #   ./Scripts/Testing/run_tests.sh --unit       # only unit tests (Tests/Unit/)
 #   ./Scripts/Testing/run_tests.sh --toybox     # only toybox integration tests
 #   ./Scripts/Testing/run_tests.sh --no-jit     # run under interpreter
-#   ./Scripts/Testing/run_tests.sh --guest-ld   # dynamic programs use their guest ld.so
+#   ./Scripts/Testing/run_tests.sh --native-ld  # compare dynamic programs using the old built-in linker
 #   ./Scripts/Testing/run_tests.sh --fwd        # run with BIFROST_ENABLE_FWD=1
 #   ./Scripts/Testing/run_tests.sh --no-chain-skip # run with BIFROST_NO_CHAIN_SKIP=1
 #   ./Scripts/Testing/run_tests.sh --verbose    # show full output of each test
@@ -107,6 +107,7 @@ while [ $# -gt 0 ]; do
         --bench)        RUN_BENCH=1; RUN_ALL=0 ;;
         --no-jit)       EMU_FLAGS+=(--no-jit) ;;
         --guest-ld)     EMU_FLAGS+=(--guest-ld) ;;
+        --native-ld)    EMU_FLAGS+=(--native-ld) ;;
         --fwd)          RUN_ENV+=(BIFROST_ENABLE_FWD=1) ;;
         --no-chain-skip) RUN_ENV+=(BIFROST_NO_CHAIN_SKIP=1) ;;
         --verbose|-v)   VERBOSE=1 ;;
@@ -350,6 +351,7 @@ UNIT_TESTS=(
     "late_tls|Scripts/Testing/test_late_tls.sh||60|late TLS regression: PASS|HOST_JIT"
     "missing_symbol|Scripts/Testing/test_missing_symbol.sh||120|missing_symbol: ALL PASS|HOST_JIT"
     "rootfs_profile|Scripts/Testing/test_rootfs_profile.sh||60|PASS uninstall removes the profile|HOST_JIT"
+    "linux_exec_linker|Scripts/Testing/test_linux_exec_linker.sh||90|linux_exec_linker: ALL PASS|HOST_JIT"
     "sdl_surface_format|Scripts/Testing/test_sdl_surface_format.sh||60|ALL PASS: copied SDL surface formats and palettes|HOST_JIT"
     "window_stats|Scripts/Testing/test_window_stats.sh||150|window_stats regression: ALL PASS|HOST_JIT"
     "jit_emitter_slow_paths|Scripts/Testing/test_jit_emitter_slow_paths.sh||90|jit_emitter_slow_paths: ALL PASS|HOST_JIT"

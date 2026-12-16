@@ -278,6 +278,10 @@ class Installer:
         replace_file(PAYLOAD / "bin/bifrost-emu", self.prefix / "bin/bifrost-emu", 0o755)
         for library in sorted((PAYLOAD / "lib/bifrost").iterdir()):
             replace_file(library, self.prefix / "lib/bifrost" / library.name)
+        setup = PAYLOAD / "linux-setup"
+        target = self.prefix / "share/bifrost/setup"
+        for file in sorted(p for p in setup.rglob("*") if p.is_file()):
+            replace_file(file, target / file.relative_to(setup), 0o755)
 
     def install_runtime(self):
         record = load_json(self.prefix / RECORD, {})
@@ -378,7 +382,14 @@ class Installer:
         for library in (PAYLOAD / "lib/bifrost").iterdir():
             (self.prefix / "lib/bifrost" / library.name).unlink(missing_ok=True)
         shutil.rmtree(self.runtime, ignore_errors=True)
-        for directory in (self.prefix / "lib/bifrost", self.prefix / "share/bifrost"):
+        setup = PAYLOAD / "linux-setup"
+        target = self.prefix / "share/bifrost/setup"
+        for file in (p for p in setup.rglob("*") if p.is_file()):
+            (target / file.relative_to(setup)).unlink(missing_ok=True)
+        folders = sorted((p.relative_to(setup) for p in setup.rglob("*") if p.is_dir()),
+                         key=lambda p: len(p.parts), reverse=True)
+        for directory in [*(target / p for p in folders), target,
+                          self.prefix / "lib/bifrost", self.prefix / "share/bifrost"]:
             try:
                 directory.rmdir()
             except OSError:

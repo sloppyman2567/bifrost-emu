@@ -81,6 +81,9 @@ public:
         struct Segment { uint64_t addr, file_end, offset; };
         std::vector<Segment> segments;
     };
+    // Read/validate before execve replaces the previous image.
+    static std::string interpreter(const std::vector<uint8_t>& data);
+    static void validate_interpreter(const std::vector<uint8_t>& data);
     static Loaded load(Memory& mem, const std::vector<uint8_t>& data);
     static Loaded load(Memory& mem, const std::vector<uint8_t>& data,
                        const Options& options);
@@ -159,7 +162,7 @@ public:
     void set_data_top_byte_ignore(bool enabled);
     // Run dynamic glibc/musl programs under their own guest ld.so, as a
     // kernel exec does, instead of the in-emulator DynamicLinker.
-    void set_guest_linker(bool enabled) { guest_linker_ = enabled; }
+    void set_guest_linker(bool enabled) { prefer_guest_linker_ = enabled; }
     bool guest_linker() const { return guest_linker_; }
     // Symbols (name, trampoline address) the initialized thunks provide for
     // library `lib`; empty if no thunk claims it.
@@ -555,7 +558,8 @@ private:
     bool     has_lse_ = false;  // ELF declared LSE feature; affects LDUR/LSE decode
     bool verbose_ = false;
     bool android_runtime_ = false;
-    bool guest_linker_ = false;
+    bool prefer_guest_linker_ = true;  // Linux policy, inherited across execve
+    bool guest_linker_ = false;       // Effective for this image only; not Android or static ELF
     bool trace_ = false;
     bool brk_verbose_ = true; // controlled by cfg.log_brk_verbose / -q flag
     std::string elf_path_;
@@ -892,6 +896,8 @@ private:
                                     std::vector<uint64_t>& argv_addrs,
                                     std::vector<uint64_t>& envp_addrs);
     std::vector<uint8_t> read_android_elf(const std::string& path);
+    int read_linux_interpreter(const std::string& path, std::vector<uint8_t>& data);
+    ElfLoader::Loaded load_linux_interpreter(const std::string& path, const std::vector<uint8_t>& data);
     void name_elf_segments(const ElfLoader::Loaded& image, const std::string& path);
     // Record the program at `path` for /proc/self/exe: its resolved absolute path (in the guest's
     // view under a sandbox) and the host file backing it. Returns that file, "" when unresolvable.
@@ -905,7 +911,8 @@ private:
     static constexpr uint64_t kGuestHwcap = (1ULL << 0) | (1ULL << 1) | (1ULL << 7) | (1ULL << 8);
     uint64_t build_initial_stack(uint64_t stack_top,
                                  std::vector<std::string>& argv,
-                                 ElfLoader::Loaded& info);
+                                 ElfLoader::Loaded& info,
+                                 const std::vector<std::string>* exec_env = nullptr);
     void execute(uint32_t inst, uint64_t& next_pc, CPU& cpu);
     // ── Interpreter dispatch helpers ───────────────────────────────────
     // execute() hands whole groups of InstClass cases to per-category
