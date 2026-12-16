@@ -15,6 +15,7 @@
 #include "System/Graphics/Display/SDLSurfaceBridge.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/AndroidBufferImages.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/AndroidNativeFences.hpp"
+#include "System/Graphics/Thunks/GraphicThunk/SDLIconvBridge.hpp"
 #include "System/Graphics/Thunks/ThunkCommon.hpp"         // shared SymbolEntry + trampoline encodings
 #include "System/Core/DebugFlags.hpp"            // dbg() — cached trace gates (BIFROST_THUNK_TRACE)
 #include "System/Core/CPU.hpp"
@@ -54,6 +55,7 @@ struct GraphicThunkImpl {
     // pointer inside the RWops beyond the dispatch call, so out-of-window
     // sources need a host copy that outlives it. Freed at shutdown.
     std::vector<void*> rw_kept_;
+    SDLIconvBridge sdl_iconv;
 #if defined(BIFROST_THUNK_HAVE_SDL2)
     SdlSurfaceBridge surface_bridge;
 #endif

@@ -98,7 +98,8 @@ enum class Policy : uint8_t {
     SDL_EVENT_FILTER = 56,
     SDLVK_EXT = 57,
     GL_TYPED = 58,
-    THREAD_ID = 59,
+    SDL_ICONV = 59,
+    THREAD_ID = 60,
 };
 
 enum class RetKind : uint8_t {
@@ -4280,7 +4281,9 @@ inline constexpr Spec specs[] = {
     {LibFamily::SDL, "SDL_SetWindowGammaRamp", "ippp", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::SDL, "SDL_SetWindowResizable", "ii", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::SDL, "SDL_UnlockSurface", "i", RetKind::PLAIN, Policy::SDL_SURFACE, SizeKind::NONE, false},
-    {LibFamily::SDL, "SDL_iconv_open", "pp", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
+    {LibFamily::SDL, "SDL_iconv_open", "pp", RetKind::PLAIN, Policy::SDL_ICONV, SizeKind::NONE, false},
+    {LibFamily::SDL, "SDL_iconv", "ipppp", RetKind::PLAIN, Policy::SDL_ICONV, SizeKind::NONE, false},
+    {LibFamily::SDL, "SDL_iconv_close", "i", RetKind::PLAIN, Policy::SDL_ICONV, SizeKind::NONE, false},
     {LibFamily::SDL, "SDL_GetKeyboardFocus", "", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::SDL, "SDL_GetMouseFocus", "", RetKind::PLAIN, Policy::NONE, SizeKind::NONE, false},
     {LibFamily::SDL, "SDL_Has3DNow", "", RetKind::PLAIN, Policy::SDL_STUB0, SizeKind::NONE, false},

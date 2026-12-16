@@ -100,6 +100,9 @@ GraphicThunk::~GraphicThunk() {
 #endif
 }
 bool GraphicThunk::enabled() const { return impl_ && impl_->enabled; }
+std::mutex* GraphicThunk::sdl_iconv_mutex_for_fork() { return impl_->sdl_iconv.mutex_for_fork(); }
+void GraphicThunk::clear_sdl_iconv() { impl_->sdl_iconv.clear(); }
+void GraphicThunk::abandon_sdl_iconv_after_fork() { impl_->sdl_iconv.abandon_unquiesced_child(); }
 // ── init() — allocate trampoline page, register known symbols ─────────
 bool GraphicThunk::init(Memory& mem) {
     if (!impl_->enabled) return false;
@@ -384,6 +387,7 @@ void GraphicThunk::register_known_symbols_() {
         if (!sdl_handle && dbg().thunk_trace)
             fprintf(stderr, "[thunk] sdl: dlopen failed: %s\n", dlerror());
     }
+    impl_->sdl_iconv.bind(sdl_handle);
     impl_->keyboard_state_fn = sdl_handle ? dlsym(sdl_handle, "SDL_GetKeyboardState") : nullptr;
 
     // GLFW callback delivery needs the raw host state-query fns (the

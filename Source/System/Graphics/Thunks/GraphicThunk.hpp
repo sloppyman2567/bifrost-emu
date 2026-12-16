@@ -63,6 +63,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -87,6 +88,11 @@ public:
     // Whether thunking is enabled (BIFROST_THUNK_GRAPHICS=1 env var).
     // When false, resolve() always returns 0 and dispatch() is a no-op.
     bool enabled() const;
+    // The process lifecycle keeps SDL conversion descriptors coherent over
+    // fork and closes the old image's descriptors on exec.
+    std::mutex* sdl_iconv_mutex_for_fork();
+    void clear_sdl_iconv();
+    void abandon_sdl_iconv_after_fork();
     // ── Lifecycle ────────────────────────────────────────────────────
     // Initialize the thunk: allocate the guest trampoline page and
     // register the known GL/EGL/SDL2 entry points. Idempotent —

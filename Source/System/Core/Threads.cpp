@@ -908,6 +908,10 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         futex_locks[i] = std::unique_lock<std::mutex>(futex_shards_[i].mu, std::defer_lock);
     std::unique_lock<std::mutex> threads_lock(threads_mu_, std::defer_lock);
     std::unique_lock<std::mutex> sdl_threads_lock(sdl_threads_mu_, std::defer_lock);
+    auto* graphics = dyn_linker_ ? graphics_.thunk() : nullptr;
+    std::unique_lock<std::mutex> sdl_iconv_lock;
+    if (auto* mu = graphics ? graphics->sdl_iconv_mutex_for_fork() : nullptr)
+        sdl_iconv_lock = std::unique_lock<std::mutex>(*mu, std::defer_lock);
     std::unique_lock<std::mutex> descriptors_lock(fds_.mutex_for_fork(), std::defer_lock);
     std::unique_lock<std::mutex> timers_lock(timers_.mutex_for_fork(), std::defer_lock);
     std::unique_lock<std::mutex> jit_list_lock(jit_.mutex_for_fork(), std::defer_lock);
@@ -935,14 +939,15 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     const auto release_all = [&] {
         unlock_jits();
         for (auto* lock : {&memory_lock}) if (lock->owns_lock()) lock->unlock();
-        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &sdl_threads_lock, &threads_lock, &comm_lock, &signal_lock, &linux_children_lock})
+        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &sdl_iconv_lock, &sdl_threads_lock, &threads_lock, &comm_lock, &signal_lock, &linux_children_lock})
             if (lock->owns_lock()) lock->unlock();
         for (auto& lock : futex_locks) if (lock.owns_lock()) lock.unlock();
     };
     const auto try_all = [&] {
         bool held = linux_children_lock.try_lock() && signal_lock.try_lock() && comm_lock.try_lock();
         for (size_t i = 0; held && i < FUTEX_SHARDS; ++i) held = futex_locks[i].try_lock();
-        held = held && threads_lock.try_lock() && sdl_threads_lock.try_lock() && descriptors_lock.try_lock() &&
+        held = held && threads_lock.try_lock() && sdl_threads_lock.try_lock() &&
+               (!sdl_iconv_lock.mutex() || sdl_iconv_lock.try_lock()) && descriptors_lock.try_lock() &&
                timers_lock.try_lock() && jit_list_lock.try_lock() && memory_lock.try_lock() && lock_jits();
         if (!held) release_all();
         keep_jit = held && !jits_locked.empty();
@@ -968,6 +973,8 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     const pid_t forking_pid = ::getpid();
     pid_t child_pid = ::fork();
     debugger_->fork_return(child_pid == 0);
+    if (sdl_iconv_lock.owns_lock()) sdl_iconv_lock.unlock();
+    else if (child_pid == 0 && graphics) graphics->abandon_sdl_iconv_after_fork();
     if (child_pid < 0) {
         return -1;
     }

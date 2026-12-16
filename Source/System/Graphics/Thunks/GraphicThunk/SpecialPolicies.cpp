@@ -26,6 +26,10 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
     //                    believing audio is open.
     if (entry.spec) {
         thunk::Policy pol = entry.spec->policy;
+        if (pol == thunk::Policy::SDL_ICONV) {
+            cpu.regs[0] = impl_->sdl_iconv.dispatch(impl_->mem, cpu, entry.sym);
+            return 0;
+        }
         if (pol == thunk::Policy::MIX_VERSION) {
             // SDL_version is {Uint8 major, Uint8 minor, Uint8 patch}.
             static const uint8_t kVer[8] = {2, 0, 1, 0, 0, 0, 0, 0};

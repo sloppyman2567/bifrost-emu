@@ -4371,7 +4371,9 @@ SDL_SetTextureColorMod     SDL    iiii          -     -              -
 SDL_SetWindowGammaRamp     SDL    ippp          -     -              -
 SDL_SetWindowResizable     SDL    ii            -     -              -
 SDL_UnlockSurface                  SDL    i             -     SDL_SURFACE        -
-SDL_iconv_open             SDL    pp            -     -              -
+SDL_iconv_open             SDL    pp            -     SDL_ICONV      -
+SDL_iconv                  SDL    ipppp         -     SDL_ICONV      -
+SDL_iconv_close            SDL    i             -     SDL_ICONV      -
 
 # dhewm3 1.5.5 SDL2 imports. Opaque host handles use i; guest buffers use p.
 SDL_GetKeyboardFocus         SDL -    -   -          -

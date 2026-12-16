@@ -98,8 +98,55 @@ static int input_test(uint64_t lib) {
     return 0;
 }
 
+/* SDL2 reset, partial-progress writeback and status values are the same
+ * through the thunk as for a native SDL2 conversion descriptor. */
+static int sdl_iconv_test(uint64_t lib) {
+    void *(*open_conv)(const char*,const char*)=sym(lib,"SDL_iconv_open");
+    size_t (*convert)(void*,const char**,size_t*,char**,size_t*)=sym(lib,"SDL_iconv");
+    int (*close_conv)(void*)=sym(lib,"SDL_iconv_close");
+    void *failed=(void*)(uintptr_t)-1;
+    CHECK(open_conv("not-an-encoding", "UTF-8")==failed);
+    void *cd=open_conv("UTF-16LE","UTF-8"), *back=open_conv("UTF-8","UTF-16LE");
+    CHECK(cd && back && cd!=failed && back!=failed && cd!=back);
+    static const char utf8[]="A\xc3\xa9\xf0\x9f\x99\x82";
+    static const unsigned char utf16[]={0x41,0,0xe9,0,0x3d,0xd8,0x42,0xde};
+    char out[12], rev[12];
+    memset(out,0x6b,sizeof(out)); memset(rev,0x6b,sizeof(rev));
+    const char *in=utf8; char *output=out;
+    size_t in_count=sizeof(utf8)-1, out_count=3;
+    CHECK(convert(cd,&in,&in_count,&output,&out_count)==(size_t)-2);
+    CHECK(in==utf8+1 && in_count==6 && output==out+2 && out_count==1);
+    CHECK(out[0]=='A' && out[1]==0 && out[2]==0x6b);
+    out_count=sizeof(out)-2;
+    CHECK(convert(cd,&in,&in_count,&output,&out_count)==0);
+    CHECK(in==utf8+7 && in_count==0 && output==out+8 && out_count==4);
+    CHECK(!memcmp(out,utf16,sizeof(utf16)) && out[8]==0x6b);
+    CHECK(convert(cd,NULL,NULL,NULL,NULL)==0);
+    const char *empty=NULL;
+    CHECK(convert(cd,&empty,NULL,NULL,NULL)==0);
+    in=out; in_count=sizeof(utf16); output=rev; out_count=sizeof(rev);
+    CHECK(convert(back,&in,&in_count,&output,&out_count)==0);
+    CHECK(output==rev+7 && out_count==5 && in==out+8 && in_count==0);
+    CHECK(!memcmp(rev,utf8,sizeof(utf8)-1) && rev[7]==0x6b);
+
+    const char bad[]="A\xff", short_seq[]="A\xe2\x82";
+    for (unsigned i=0;i<2;i++) {
+        const char *original=i ? short_seq : bad;
+        in=original; in_count=i ? 3 : 2; output=out; out_count=sizeof(out);
+        memset(out,0x6b,sizeof(out));
+        CHECK(convert(cd,&in,&in_count,&output,&out_count)==(size_t)(i ? -4 : -3));
+        CHECK(in==original+1 && in_count==(i ? 2u : 1u));
+        CHECK(output==out+2 && out_count==sizeof(out)-2 && out[0]=='A' && out[2]==0x6b);
+        CHECK(convert(cd,NULL,NULL,NULL,NULL)==0);
+    }
+    CHECK(close_conv(cd)==0 && close_conv(back)==0);
+    puts("SDL iconv conversion/reset regression passed");
+    return 0;
+}
+
 static int sdl_test(void) {
     uint64_t lib=thunk_dlopen("libSDL2.so"); CHECK(lib);
+    CHECK(sdl_iconv_test(lib)==0);
     Surface *(*create)(uint32_t,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormat");
     Surface *(*from)(void*,int,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormatFrom");
     Surface *(*from_masks)(void*,int,int,int,int,uint32_t,uint32_t,uint32_t,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceFrom");

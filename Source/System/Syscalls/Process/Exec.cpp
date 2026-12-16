@@ -12,6 +12,7 @@
 // by the running program when that is a multi-call binary (BusyBox, toybox) with an applet of
 // that name; see program_is_multicall(). toybox's sh takes the word after -c as the command, so glibc's
 // `sh -c -- command` (system, popen) loses its `--`; see drop_dashdash_for_toybox_sh().
+#include "System/Graphics/Thunks/GraphicThunk.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -304,6 +305,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     // valid guest state. Fresh cursors: the old heap is gone, so
     // new mmaps start from a fresh-process layout.
     emu.kill_other_threads(cpu);
+    if (emu.dyn_linker_) emu.graphics_.thunk()->clear_sdl_iconv();
     // Device guards describe the old address space. Broker Binder
     // nodes reject RPC from a fork child (owner PID), so clearing its
     // local alias cannot unmap the parent's receive arena.
