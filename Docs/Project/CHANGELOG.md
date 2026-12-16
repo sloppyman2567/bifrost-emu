@@ -39,8 +39,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
 - On KDE, running games use their app name and icon in System Monitor without adding a menu shortcut.
 - Use `bifrost-app` to give a Linux SDL app its own desktop name and icon. It can print a matching menu entry.
   Shortcut creation is still optional, and the raw Processes view may still show the underlying process name.
-- Linux SDL apps can get separate taskbar entries without a menu shortcut. They use the same desktop
-  record writer as Asgard and keep the app’s window title and icon.
+- Linux SDL apps can get separate taskbar entries without a menu shortcut, including apps run inside
+  a selected rootfs. They use Asgard’s desktop record writer and keep the app’s window title and icon.
 - microG settings and sign-in windows are resizable but open at the default size next time. Only the main
   app gets window stats; the game's own saved size and stats settings are unchanged.
 - The installer reports recent download speed instead of the average since the start. It updates during

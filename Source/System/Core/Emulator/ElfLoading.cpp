@@ -17,6 +17,7 @@
 #include "System/Core/Signals.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
+#include "System/Graphics/Display/LinuxDesktopEvent.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"        // GraphicThunk full definition (for init/resolve)
 #include "System/Android/Surface/Surface.hpp"// 2026-08: Android activity
 #include "System/Audio/AudioThunk.hpp"  // AudioThunk
@@ -212,6 +213,11 @@ ElfLoader::Loaded Emulator::load_linux_interpreter(const std::string& path, cons
 }
 
 void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& argv) {
+    load_initial_elf(path, argv, false);
+}
+
+void Emulator::load_initial_elf(const std::string& path, std::vector<std::string>& argv,
+                                [[maybe_unused]] bool linux_desktop_event) {
     if (dbg().tracy) {  // BIFROST_PROF=tracy[:TARGET]: this program, or an Android app's `--app PACKAGE`, may be the target
         std::string text = path;
         for (const auto& a : argv) text += ' ' + a;
@@ -470,6 +476,11 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
     if (fread(data.data(), 1, sz, f) != static_cast<size_t>(sz)) {
         fclose(f); throw EmuError("short read on " + host_elf_path);
     }
+#if defined(BIFROST_THUNK_HAVE_SDL2)
+    // Only the outer Linux CLI enables desktop registration. Use the file
+    // read above, not guest argv, a separately resolved name or a guest exec.
+    if (linux_desktop_event) prepare_linux_desktop_event(fileno(f), path);
+#endif
     fclose(f);
     }
     ElfLoader::Options load_options;

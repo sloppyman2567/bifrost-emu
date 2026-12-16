@@ -1,5 +1,6 @@
 #include "LinuxDesktopEvent.hpp"
 #include "DesktopRegistry.hpp"
+#include "System/VFS/VFS.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -10,6 +11,8 @@
 #include <pthread.h>
 #include <signal.h>
 #include <string>
+#include <string_view>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace arm64emu {
@@ -32,6 +35,12 @@ BifrostDesktopEntryV1 metadata(const Launch& job) {
 std::string env_string(const char* key) {
     const char* value = std::getenv(key);
     return value ? value : "";
+}
+
+bool virtual_executable_path(std::string_view path) {
+    while (path.starts_with("//")) path.remove_prefix(1);
+    return path == "/proc"sv || path.starts_with("/proc/"sv) ||
+           path == "/dev"sv || path.starts_with("/dev/"sv);
 }
 
 std::string stable_id(std::string_view path) {
@@ -58,7 +67,7 @@ std::string label_for(std::string_view name) {
 }
 } // namespace
 
-void prepare_linux_desktop_event(std::string_view executable) {
+void prepare_linux_desktop_event(int executable_fd, std::string_view launch_path) noexcept try {
     static constexpr const char* hints[]{"SDL_APP_ID", "SDL_VIDEO_WAYLAND_WMCLASS", "SDL_VIDEO_X11_WMCLASS"};
     if (geteuid() == 0 || getuid() != geteuid() || getgid() != getegid() ||
         env_string("ASGARD_DESKTOP_ENTRIES") == "0" ||
@@ -72,9 +81,18 @@ void prepare_linux_desktop_event(std::string_view executable) {
         root += "/.local/share";
     }
     launch.applications = (fs::path(root) / "applications").string();
+    // Linux exposes the same open file the loader read. A symlink used to
+    // launch it aliases the target, and equal names in different roots don't
+    // share an ID. Never use a guest path or data to choose a host location.
+    if (virtual_executable_path(fs::path(launch_path).lexically_normal().native())) return;
+    struct stat st {};
+    if (fstat(executable_fd, &st) != 0 || !S_ISREG(st.st_mode)) return;
     std::error_code error;
-    auto path = fs::canonical(executable, error);
-    if (error) return;
+    const auto path = fs::read_symlink("/proc/self/fd/" + std::to_string(executable_fd), error);
+    if (error || !path.is_absolute() || virtual_executable_path(path.native()) ||
+        path.native().ends_with(" (deleted)")) return;
+    using yggdrasil::Yggdrasil;
+    if (Yggdrasil::sandbox_inside_root() && !Yggdrasil::path_inside_root(path.c_str())) return;
     launch.id = stable_id(path.native());
     launch.label = label_for(path.filename().native());
     const auto entry = metadata(launch);
@@ -83,6 +101,8 @@ void prepare_linux_desktop_event(std::string_view executable) {
     // SDL2 captures these at video initialization. All file creation is deferred
     // until the host has successfully created a visible SDL window.
     for (const char* hint : hints) setenv(hint, launch.id.c_str(), 0);
+} catch (...) {
+    // Desktop metadata must not block an otherwise valid launch.
 }
 
 void linux_desktop_window_opened(const char* video_backend) {

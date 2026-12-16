@@ -146,6 +146,10 @@ public:
     Emulator& operator=(const Emulator&) = delete;
     // ── Lifecycle (public) ────────────────────────────────────────────
     void load_elf_file(const std::string& path, std::vector<std::string>& argv);
+    // The outer CLI may present a desktop identity; library starts and guest
+    // execve never publish host desktop metadata.
+    void load_initial_elf(const std::string& path, std::vector<std::string>& argv,
+                          bool linux_desktop_event);
     // Bootstrap profile: Bionic's linker owns relocation and TLS setup.
     void set_android_runtime(bool enabled) {
         android_runtime_ = enabled;

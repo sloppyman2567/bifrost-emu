@@ -74,8 +74,11 @@ one and stops adding new ones when the directory has 128 automatic records.
 You can remove unwanted `org.bifrostemu.Bare.*.desktop` entries marked
 `X-Bifrost-BareIdentity=1`. Set `ASGARD_DESKTOP_ENTRIES=0` to turn off automatic
 registration. Programs that don't use this window backend don't write an entry.
-Linux runs confined with `--rootfs` or `BIFROST_ROOT` keep their usual window
-identity. Android continues to use Asgard's own desktop records.
+Linux runs confined with `--rootfs` or `BIFROST_ROOT` get the same taskbar
+identity when their executable is inside the selected root. The record uses
+the host desktop’s data directory, not the guest root. If you override
+`XDG_DATA_HOME`, the desktop must read that same directory to find the record.
+This doesn't change guest file access. Android keeps Asgard's own records.
 
 For a custom name, icon or shortcut, pick a unique ID and run:
 
