@@ -245,6 +245,8 @@ These changes are in the source tree after the original 2.0.0 build. They aren't
   so each window no longer needs a separate bitmap and Java pixel array.
   Hardware-accelerated windows still use Android's GPU renderer. In Solar Smash, refreshing banner ads
   can still [keep old WebViews in memory](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15).
+- Linux programs can now seek within input or output redirected to a file, so a command like `grep -m 1` leaves
+  the rest of the file for the next one. Pipes and terminals still can't be seeked.
 - Programs such as `zstd` can now read piped or file-redirected standard input without mistaking it
   for a terminal. Real terminals and the existing stdout and stderr buffering behavior are unchanged.
 - Play Games sign-in no longer pauses the game to open a screen that Asgard will deny. If the app’s Google account
