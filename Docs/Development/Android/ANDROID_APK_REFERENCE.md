@@ -79,8 +79,15 @@ safe: each step keeps what it already verified, and the install copies only what
   `PREFIX`. It has not yet been confirmed end to end.
 
 Two installs, for example `/usr/local` and `~/.local`, are separate copies: whichever `bin` comes first on `PATH` runs, and
-`bifrost-emu` uses the Asgard beside it. App data is shared. To update an install, use its own prefix; the steps are in
-[Install and update](../../Players/INSTALL.md).
+`bifrost-emu` uses the Asgard beside it. Installed copies share app data only if they select the same library
+(see [package and runtime ownership](#package-and-runtime-ownership)). To update an install, use its own prefix;
+the steps are in [Install and update](../../Players/INSTALL.md).
+
+**Check for updates** in the library checks published GitHub releases, not checkout commits.
+It can download a checksum-verified installer for a recognized per-user AppImage installation. Opening that installer
+is a separate action, checked again against the current installation and blocked while app sessions or conflicting work
+are active. System, package-managed and source installs get instructions instead; the library does not invoke Git or sudo
+to update itself. Neither this check nor the installer is the APK update path.
 
 Asgard remembers which `bifrost-emu` build it was installed for and prints one warning if it is started with another one.
 Update both to clear it. The warning never blocks anything, and `BIFROST_NO_PAIRING_WARNING=1` silences it.
@@ -716,8 +723,8 @@ dependencies. It rejects duplicate/conflicting native providers and attempts
 to replace runtime or adapter libraries. Input is capped at 4 GiB and the
 aggregate expanded APK size at 8 GiB, so Play asset packs that unpack past
 the input limit still install; one APK inside a bundle stays below 4 GiB, the size of a ZIP32
-archive, which is all Android reads. Updates require the same signer identity and cannot
-downgrade; certificate-rotation lineages are not implemented. With APK
+archive, which is all Android reads. Updates require the same signer identity. Downgrades are refused unless the CLI is given
+`--allow-downgrade`; certificate-rotation lineages are not implemented. With APK
 Signature Scheme v3.1 key rotation, apksigner labels each signer with an SDK
 range; the installer records the signer whose range covers API 35, the one
 Android uses (Roblox signs API 33+ with a rotated key). The launcher is AAPT2's
@@ -725,13 +732,19 @@ Android uses (Roblox signs API 33+ with a rotated key). The launcher is AAPT2's
 activity or `activity-alias` (AAPT2 omits launchers that only an alias
 declares); an alias resolves to its `targetActivity`.
 
-Each package has an independent rootfs under ignored `android-state/`:
+The library defaults to `android-state/` in a checkout and `$XDG_DATA_HOME/bifrost/android` for an installed
+Asgard (`~/.local/share/bifrost/android` when XDG data home is unset). `BIFROST_ANDROID_STATE` or `--state-root`
+can select another library. The desktop library passes its chosen root to child commands; the package name alone
+does not identify the saved data.
 
-- `/data/app/<package>-<digest>` retains signed APKs, extracted ARM64 libraries
-  and merged assets. Code is published by rename and made read-only.
-- `/data/user/0/<package>/files` and `cache` retain application data.
-- `/storage/emulated/0/Android/data/<package>/files` provides external app storage.
-- The root contains copied, verified Bionic libraries and guest adapter DSOs.
+- `<state>/<package>/rootfs` holds the installed package, with its signed APKs and extracted assets under
+  `/data/app/<package>-<digest>`. The package metadata identifies the code; a verified staging directory is published by rename.
+- For managed Activities, `<state>/<package>/managed/rootfs` holds the prepared Android runtime and the persistent
+  private app data at `/data/user/0/<package>/`, and the app-specific external data at
+  `/storage/emulated/0/Android/data/<package>/`. The temporary session path points to that same managed root; it is not a fresh save.
+  APK updates and managed runtime replacement preserve app data; the separate Clear data and Uninstall operations are destructive.
+- `<state>/<package>/managed/sessions` contains per-run diagnostics, not game data. See the
+  [session ownership and retention details](ANDROID_RUNTIME_REFERENCE.md#managed-apk-launcher-2026-10-08).
 
 Managed apps also get what installd and ART Service provide on a device.
 `/data/misc/profiles/{cur/0,ref}/<package>` exist and survive runtime
@@ -781,8 +794,8 @@ changes outside the kernel's write path (disk corruption, raw device writes) are
 only by a full hash after the cache is deleted. Rehashing about 1.8 GiB of unchanged
 runtime and package files was over 2 s of each Subway Surfers launch; its preparation
 went from about 5.5 s to 0.3-0.65 s (2026-11-11). This layout uses Bifrost's VFS root; it is not a validated host
-security sandbox or a complete Android permission/UID model. Concurrent app
-instances share their package's data directories.
+security sandbox or a complete Android permission/UID model. The per-app lock keeps a second independent
+session for the same package from starting in that library; service processes of that session share its app data.
 
 The guest `bifrost-native` launcher calls `dlopen` through Bionic and supplies a
 guest-owned NDK LP64 Activity and callback table. Guest linker64 owns relocation,
