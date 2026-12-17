@@ -121,6 +121,10 @@ Common operations lower inline; other forms use a helper or an interpreter step.
 aliasing, NaNs, signed zero, the operation's FPCR and FPSR behavior, and the state a fallback can see.
 Native scalar arithmetic does not generally model every guest FP mode, exception flag or trap.
 The [source contracts](../../Source/FrostJIT/AGENTS.md) cover the differences and tests.
+Indexed packed FMA takes the old accumulator directly from its pin.
+Signed fixed-point conversion reads the source GPR in place and can write a scaled result
+directly into a full vector pin with the upper lanes cleared.
+
 
 ## Multithreaded code
 

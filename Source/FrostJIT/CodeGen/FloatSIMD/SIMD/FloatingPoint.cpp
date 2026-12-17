@@ -418,23 +418,25 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
             clobber_flags();
             const int xd = vec_xmm(inst.dest), xn = vec_xmm(inst.src1), xm = vec_xmm(inst.src2);
             const bool cached = xd >= 0 && xn >= 0 && xm >= 0;
-            // By element: Vm's element broadcast into scratch XMM2 first, as
-            // for indexed FMUL (Vd may alias Vm; it is written last).
-            auto broadcast = [&](int src) {
-                emit_vex3(1, false, is_double ? src : 0, 1, 2, src, true,
+            auto broadcast = [&](int dst, int src) {
+                emit_vex3(1, false, is_double ? src : 0, 1, dst, src, true,
                           is_double ? (fp.lane ? 0x15 : 0x14) : 0x70);
                 if (!is_double) emit_byte(static_cast<uint8_t>(fp.lane * 0x55));
             };
-            if (cached) {
-                int m = xm;
-                if (fp.lane >= 0) { broadcast(xm); m = 2; }
+            if (cached && fp.lane >= 0) {
+                // As in a grouped indexed FMA, start the scratch result
+                // with the broadcast, then add the old accumulator as the
+                // third operand. Every guest pin survives the NaN guard.
+                broadcast(0, xm);
+                emit_vex3(2, is_double, xn, 1, 0, xd, true, fp.subop == 1 ? 0xAC : 0xA8);
+            } else if (cached) {
                 emit_vex3(1, false, 0, 0, 0, xd, true, 0x28);
-                emit_vex_fma(0, xn, m, is_double, fp.subop == 1);
+                emit_vex_fma(0, xn, xm, is_double, fp.subop == 1);
             } else {
                 load_fp_vector(0, inst.dest, Q);
                 load_fp_vector(1, inst.src1, Q);
                 load_fp_vector(2, inst.src2, Q || fp.lane >= 0);
-                if (fp.lane >= 0) broadcast(2);
+                if (fp.lane >= 0) broadcast(2, 2);
                 emit_vex_fma(0, 1, 2, is_double, fp.subop == 1);
             }
             const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, esize, Q);

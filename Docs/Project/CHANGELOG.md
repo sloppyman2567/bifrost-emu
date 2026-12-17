@@ -20,6 +20,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   `CBZ` or `CBNZ`. The epoch still gets checked on each repeat.
 - Removed redundant register copies from eligible scalar S/D stores and FP-to-W moves.
   The mixed integer, NEON and floating-point benchmark loop emits two fewer x86 instructions.
+- Kept indexed fused multiply-add and signed fixed-point conversion in their existing registers
+  where possible. This removes three more x86 instructions from the mixed benchmark loop.
+
 
 ## [2.0.1]
 

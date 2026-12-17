@@ -28,8 +28,8 @@
  *   SCVTF/UCVTF × (32-bit/64-bit GPR) × (single/double FP)
  *   FCVTZS/FCVTZU × (32-bit/64-bit GPR) × (single/double FP)
  *
- * Uses pure C with noinline functions. The compiler emits the relevant
- * ARM64 instructions for these patterns.
+ * The noinline fixtures use explicit AArch64 instructions for operand
+ * widths, fixed scales and complete vector results.
  */
 #include <stdio.h>
 #include <math.h>
@@ -71,6 +71,23 @@ __attribute__((noinline)) void convert_zero_register(uint64_t *out) {
                  ZERO_FORM("ucvtf d0, wzr") ZERO_FORM("scvtf s0, xzr, #1") ZERO_FORM("ucvtf d0, xzr, #30")
                  ZERO_FORM("ucvtf s0, wzr, #15") ZERO_FORM("scvtf d0, wzr, #32")
                  : "+r"(out) :: "v0", "memory");
+}
+
+/* Full-vector stores expose stale upper lanes. Mix W/X source widths and
+ * S/D destinations while the loop keeps vectors live. The W source has
+ * nonzero high GPR bits and the X source cannot be narrowed. */
+static __attribute__((noinline)) void convert_signed_fixed(uint64_t out[8],
+                                                           uint64_t narrow, int64_t wide) {
+    __asm__ volatile(
+        "mov x9,#17\n"
+        "1: movi v16.16b,#0xff\n movi v17.16b,#0xff\n"
+        "movi v18.16b,#0xff\n movi v19.16b,#0xff\n"
+        "scvtf s16,%w1,#31\n scvtf d17,%x2,#64\n"
+        "scvtf s18,%x2,#63\n scvtf d19,%w1,#32\n"
+        "stp q16,q17,[%0]\n stp q18,q19,[%0,#32]\n"
+        "subs x9,x9,#1\n b.ne 1b"
+        :: "r"(out), "r"(narrow), "r"(wide)
+        : "x9", "v16", "v17", "v18", "v19", "cc", "memory");
 }
 
 /* ── SCVTF (signed int → FP) ─────────────────────────────────────── */
@@ -262,6 +279,16 @@ int main(void) {
                 zero_ok = 0;
             }
         CHECK(zero_ok, "scvtf/ucvtf from wzr/xzr, plain and #fbits");
+    }
+
+    {
+        uint64_t out[8] = {0};
+        const uint64_t want[8] = {
+            UINT64_C(0xbf800000), 0, UINT64_C(0xbfe0000000000000), 0,
+            UINT64_C(0xbf800000), 0, UINT64_C(0xbfe0000000000000), 0,
+        };
+        convert_signed_fixed(out, UINT64_C(0x1234567880000000), INT64_MIN);
+        CHECK(memcmp(out, want, sizeof(out)) == 0, "scvtf signed fixed W/X -> S/D, full vector");
     }
 
     /* ── Summary ────────────────────────────────────────────────── */

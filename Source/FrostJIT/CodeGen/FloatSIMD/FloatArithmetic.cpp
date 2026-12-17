@@ -812,36 +812,46 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             int fbits = static_cast<int>(fp.fbits);  // 0 = plain integer form (no scale)
             check_fp_reg_index(inst.dest, "FP_I2F_FIXED dest");
             clobber_flags();
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
-            // Load GPR into RAX. For the AdvSIMD-scalar form (subop 2, fp_src)
-            // the integer bits come from v[src1].lo instead of cpu.regs[].
-            if (fp_src) {
-                check_fp_reg_index(inst.src1, "FP_I2F_FIXED FP src1");
-                // fp_cache: reg-reg move from the pinned XMM (reads the full
-                // 64-bit lo; the 32-bit case only reads eax, so vmovq is
-                // correct for both widths).
-                int xs = vec_xmm(inst.src1);
-                if (xs >= 0) {
-                    emit_vmovq_xmm_to_gpr(RAX, xs);
-                } else if (is_64bit_src) {
-                    emit_load(RAX, CPU_REG, vlo_off(static_cast<int>(inst.src1)));
-                } else {
-                    emit_load32(RAX, CPU_REG, vlo_off(static_cast<int>(inst.src1)));
-                }
+            if (!fp_src && !is_unsigned) {
+                // Signed CVTSI2S reads its integer directly without
+                // clobbering the allocator's register holding it.
+                const int xs = ensure_vreg(inst.src1, RAX);
+                emit_byte(is_double ? 0xF2 : 0xF3);
+                if (is_64bit_src || xs >= 8) emit_byte(rex(is_64bit_src, false, false, xs >= 8));
+                emit_byte(0x0F); emit_byte(0x2A); emit_byte(modrm(3, 0, xs & 7));
             } else {
-                load_vreg_to_reg(RAX, inst.src1);
+                flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
+                // AdvSIMD scalar sees integer bits in Vn.lo, not a GPR.
+                if (fp_src) {
+                    check_fp_reg_index(inst.src1, "FP_I2F_FIXED FP src1");
+                    const int xs = vec_xmm(inst.src1);
+                    if (xs >= 0) emit_vmovq_xmm_to_gpr(RAX, xs);
+                    else if (is_64bit_src) emit_load(RAX, CPU_REG, vlo_off(inst.src1));
+                    else emit_load32(RAX, CPU_REG, vlo_off(inst.src1));
+                } else load_vreg_to_reg(RAX, inst.src1);
+                emit_int_to_fp_xmm0(is_double, is_unsigned, is_64bit_src);
             }
-            // Convert in the TARGET precision (one rounding), then scale by
-            // 2^-fbits in that precision. The power-of-two multiply is exact:
-            // fbits <= 64 keeps every non-zero result above FLT_MIN. (The old
-            // int->double->float path rounded twice for single dests.)
-            emit_int_to_fp_xmm0(is_double, is_unsigned, is_64bit_src);
+            // Scale after rounding in the target precision. 2^-fbits is
+            // exact, and fbits <= 64 keeps nonzero results above FLT_MIN.
             if (fbits != 0) {
                 const uint64_t inv_bits = is_double
                     ? (static_cast<uint64_t>(1023 - fbits) << 52)   // 2^-fbits double
                     : (static_cast<uint64_t>(127 - fbits) << 23);   // 2^-fbits float
-                emit_mov_imm64(RCX, inv_bits);
-                emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC9);  // movq xmm1, rcx
+                flush_invalidate_host_regs(1u << RCX);
+                if (is_double) emit_mov_imm64(RCX, inv_bits);
+                else emit_mov_imm32_zext(RCX, static_cast<uint32_t>(inv_bits));
+                emit_byte(0x66);
+                if (is_double) emit_byte(0x48);
+                emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC9);
+                const int xd = !fp_cache_active_ && !fp_src && !is_unsigned ? vec_xmm(inst.dest) : -1;
+                if (xd >= 0) {
+                    // The scale's MOVD/MOVQ cleared its high lanes. VEX
+                    // scalar multiply takes those lanes from its first
+                    // input, so the pinned result needs no separate clear.
+                    emit_vex3(1, false, 1, is_double ? 3 : 2, xd, 0, true, 0x59);
+                    vec_cache_mark_dirty(inst.dest);
+                    return true;
+                }
                 emit_byte(is_double ? 0xF2 : 0xF3);
                 emit_byte(0x0F); emit_byte(0x59); emit_byte(0xC1);  // muls* xmm0, xmm1
             }

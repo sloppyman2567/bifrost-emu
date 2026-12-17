@@ -2,6 +2,30 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep more mixed-workload FP values in registers (2026-12-17)
+
+In the NDK r30 mixed Android benchmark loop, a standalone indexed packed
+FMA can use its lane broadcast as the tentative result rather than copy
+the old accumulator first. The NaN guard and original pins are unchanged.
+The signed fixed conversion feeding a later indexed FMA now reads its
+mapped GPR directly. Where its result is going to a full vector pin, the
+scale supplies zero upper lanes to the scalar multiplication.
+
+The repeated path went from 186 to 183 x86 instructions for the same
+44 guest instructions, and the full emitted block shrank from 6,158 to
+6,137 bytes. The candidate retired 1.46% fewer host instructions in 24/24
+matched pairs. The loop shape used less guest thread CPU in earlier
+matched runs, but the final CPU and cold-compile controls did not show
+a repeatable change. These are workload-specific instruction reductions,
+not a game FPS estimate.
+
+A competing reuse of a previous broadcast removed a shuffle but restored
+the accumulator copy. A separate three-op region folded a vector copy into
+two indexed FMAs and reached 181 instructions, but did not consistently
+beat this shorter change on elapsed CPU time. Neither trial was kept.
+QEMU matched the four mixed inputs and independent indexed-add/subtract
+and signed fixed-point tests, including aliases and upper vector bits.
+
 ## Remove a redundant W-form carry copy (2026-12-17)
 
 The register forms of x86 ADC and SBB clear the destination's upper half

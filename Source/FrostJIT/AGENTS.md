@@ -324,6 +324,13 @@ A new history section can make an older "not measured" or "next section" line wr
 - Scalar arithmetic, compares, `fsqrt`/`fabs`/`fneg`, `fcvt` and `frint` (not FRINTA) read cached operands in place
   (`fp_resolve_operand`, `emit_fp_scalar`, `emit_fp_ucomis`). A VEX form is emitted only when an operand is a pin (XMM3-15,
   so FMA3 and AVX are there); the scratch result then holds that operand's upper bits, which the width rule below covers.
+- Standalone indexed packed FMA may broadcast into the tentative result and add the
+  old pinned accumulator as a source. The guard still sees the scratch result, and the
+  original operands survive a cold replay. `jit_simd_fp_indexed` covers active lowering.
+- Signed GPR-source fixed conversion uses the allocator's register directly. A full vector
+  result can use the exact scale as the upper-lane source of VEX scalar multiply: MOVD/MOVQ
+  already cleared those bits. Keep the lo-only cache's separate architectural high-half write.
+  `jit_int_fp_conv` checks both input and output widths and the complete vector contents.
 - Scalar `FRINTI`/`FRINTX` use the nearest-even instruction only when guest FPCR.RMode and FZ
   admit it. Guard failure and NaNs share the usual FP cold step; the guard can only skip scratch
   work before the result write. `FRINTX` compares against the original lane and adds IXC to FPSR,
