@@ -514,7 +514,9 @@ A new history section can make an older "not measured" or "next section" line wr
   inverted. Nonzero immediate ROR also uses that encoding when its result and source are in different host registers;
   it replaces a copy and a rotate without changing the allocator or NZCV path. In-place and zero-count rotates retain
   their old encodings, including fused W zero extension for a zero count. `jit_shifted_operand_width` checks raw W and X
-  results and retained sources. `jit_bfm_extract` covers the bitfield form and `test_host_cpu_models.sh` runs it on Haswell.
+  results and retained sources. The 32-bit low-field AND uses the shared immediate encoder: a positive mask up to 0x7f
+  fits imm8, but 0xff cannot be sign-extended from imm8. The 8/16-bit fields keep their MOVZX.
+  `jit_bfm_extract` covers the bitfield form and `test_host_cpu_models.sh` runs it on Haswell.
   The plain AND immediate shares its extra unsigned-32-bit mask range with the single-consumer IMM lookahead.
   A 32-bit AND returns the full zero-extended value. Keep this separate from the folded ANDS path: X-form N must
   reflect bit 63, not bit 31. `jit_imm_flags_zext` observes X/W results and reads the guest flags.

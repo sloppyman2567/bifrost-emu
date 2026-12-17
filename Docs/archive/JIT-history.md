@@ -2,6 +2,42 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Shorter bitfield masks in the matrix loop (2026-12-17)
+
+A low-field AND in bitfield lowering now uses the same width-aware
+immediate encoder as other integer operations. Masks of one through
+seven low bits fit a positive x86 sign-extended imm8, shortening the
+instruction by three bytes. The 8/16-bit MOVZX forms, wider masks and
+guest NZCV handling are unchanged.
+
+In a one-worker Clang -O3 Linux CoreMark profile at `9ceaf0b4`, the
+two matrix inner blocks (`0x402440`, `0x402508`) accounted for 113 of
+601 JIT samples. The build still creates a pthread at one worker:
+these blocks use the multithreaded repeat path. Its load faults can
+observe incoming NZCV, and the repeat poll can leave generated code,
+so the single-thread countdown rewrite was not extended to it.
+
+At `0x402508`, two masks (0x0f and 0x7f) each ran 2,916 times per
+CoreMark iteration in a one-instruction-per-block QEMU trace. The
+27-instruction repeated x86 path shrank from 130 to 124 bytes, and
+the whole emitted block from 519 to 513 bytes. The other matrix block
+kept its original size and the flag pack, loads and polls stayed put.
+
+With cache disabled, 40 alternating pairs of 10,000 iterations split
+across two physical cores gave median paired user CPU changes of
+-1.37% and -1.83%; both interquartile ranges and the combined 95%
+resampling interval crossed zero. The two cold compile controls gave
++0.30% and +0.15% per-block medians inside their own variation. This
+establishes smaller generated code, not a runtime or compile-time gain.
+
+CoreMark CRCs matched native and QEMU. Independent QEMU controls
+matched 67,500 bitfield cases including both widths, aliases, and
+forced non-RORX mode, plus 26,026 countdown/flags cases. Existing
+fixtures already cover the masks and their register pressure cases.
+The stock JIT and cache suites passed. The exact CoreMark cache
+replayed 2,327 entries and verified 2,333 against fresh compiles
+with no byte, typed or shape mismatches.
+
 ## Fold unsigned 32-bit AND masks into the host instruction (2026-12-17)
 
 For a plain AND with a zero-extended 32-bit mask, a 32-bit x86 AND is

@@ -969,10 +969,10 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     emit_byte(static_cast<uint8_t>(0x40 | both));
                     emit_byte(0x0F); emit_byte(bits == 8 ? 0xB6 : 0xB7);
                     emit_byte(modrm(3, d & 7, d & 7));
-                } else if (bits < 32) {                             // and r32, imm32
-                    if (d >= 8) emit_byte(0x41);
-                    emit_byte(0x81); emit_byte(modrm(3, 4, d & 7));
-                    emit_u32(static_cast<uint32_t>((1ULL << bits) - 1));
+                } else if (bits < 32) {                             // and r32, imm8/imm32
+                    alu_w32_ = true;
+                    emit_alu_imm(d, 4, static_cast<int32_t>((1ULL << bits) - 1));
+                    alu_w32_ = false;
                 } else {                                            // 33..63 bits
                     emit_shift_imm8(d, 4, static_cast<uint8_t>(64 - bits));
                     emit_shift_imm8(d, 5, static_cast<uint8_t>(64 - bits));
