@@ -10,6 +10,11 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.0.1]
 
+### Runtime fixes
+
+- Fixed guests hanging on fatal exit while Linux collected a crash dump of Bifrost.
+  Parent processes still receive the original signal, and emulator crashes still get host diagnostics.
+
 ### Installing and using Asgard
 
 - The desktop layout has a **Library menu** button to switch back to the gamepad layout. **Alt+L** opens

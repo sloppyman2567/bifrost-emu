@@ -82,8 +82,11 @@ preserves the requested exit status. Fatal signals go through
 quick-exits (terminal restore via `at_quick_exit`). After every exit handler,
 `Emulator::exit_by_guest_signal` (registered first in `main`) makes the host
 process die by the guest's fatal signal, so parents see a signal death;
-`run()` keeps returning 128+n. Crash handling must use the shared reporter
-and terminate coherently; a worker failure must not leave the main CPU running.
+`run()` keeps returning 128+n. Disable host core dumps only at that final
+handoff, not during guest execution or on genuine emulator crashes. A piped
+core collector ignores `RLIMIT_CORE` and can keep the child from being reaped.
+Crash handling must use the shared reporter and terminate coherently; a worker
+failure must not leave the main CPU running.
 Every guest run loop (main, worker and SDL threads) turns a synchronous fault
 (`UnmappedMemory`, `DecodeError`) into `force_signal` inside the loop: when a
 guest handler frame is set up the thread keeps running; only an unhandled
