@@ -268,9 +268,11 @@ footer a { color: var(--muted); }
 .release-page li + li { margin-top: 6px; }
 .release-version { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
 .release-version h2, .release-version h3 { margin: 0; }
-.release-version time { color: var(--muted); font-size: .875rem; }
+.release-version time, .release-page summary time { color: var(--muted); font-size: .875rem; }
 .release-page #release-candidates { padding: 12px 0 16px; }
-.release-page #release-candidates article p { margin: 4px 0 16px; }
+.release-page #release-candidates details { margin: 8px 0; }
+.release-page summary { cursor: pointer; }
+.release-page summary time { margin-left: 8px; }
 </style>
 </head>
 <body>

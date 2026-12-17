@@ -8,39 +8,64 @@
       <h2 id="version-title">2.0.0</h2>
       <time datetime="2026-12-16">Dec 16, 2026</time>
     </header>
+    <h3 id="asgard">Asgard library and controls</h3>
     <ul>
-      <li id="asgard">Browse the redesigned Asgard library with a controller or switch to the desktop grid. Set resolution, frame rate, and controls for each game.</li>
-      <li id="updates">Check for Bifrost updates in Asgard. Per-user AppImage installs can download the installer there, and Android app updates now show the game’s name.</li>
-      <li id="android-runtime">Mouse input, Wayland scaling, and stereo audio work better. New apps don’t get access to your Google account by default.</li>
-      <li id="performance">FrostJIT runs some code more efficiently, and supported graphics setups can move texture conversion to the GPU.</li>
-      <li id="linux">More ARM64 apps work with their own Linux libraries, and SDL apps can show their own name and icon.</li>
+      <li>Browse the redesigned library in full screen with a controller, or switch to the desktop grid. Adjust resolution, frame rate, and controls for each game. Controllers already plugged in are available when a game starts.</li>
+      <li>Running games can show their own name and icon in KDE System Monitor. On SteamOS, Asgard can prepare a shortcut for you to add in Steam Desktop.</li>
+    </ul>
+    <h3 id="updates">Installing and updating</h3>
+    <ul>
+      <li>Check for new Bifrost releases in Asgard. Per-user AppImage installs can download and verify the installer; other installs get instructions instead.</li>
+      <li>Asgard names the game it’s updating. The source installer can reuse a local build and warns if your terminal would launch a different copy.</li>
+    </ul>
+    <h3 id="android-runtime">Android games</h3>
+    <ul>
+      <li>When an app falls behind, Bifrost can combine pending mouse movements without losing clicks. Scrolling over black bars no longer touches the game, and game layers follow changes to Wayland display scaling.</li>
+      <li>Audio uses consistent stereo output. You can allow desktop notifications per app, and new apps don’t get access to your Google account by default.</li>
+      <li>The experimental Save As option lets supported apps export a document to Linux.</li>
+      <li>Copy plain text between Android apps and the desktop, or disable sharing per app. An Enter key that submits a text field now does it once instead of twice.</li>
+      <li>Fixed Android media playback on the LineageOS image, including the Goat Simulator intro video. This doesn’t establish gameplay compatibility.</li>
+    </ul>
+    <h3 id="performance">Performance</h3>
+    <ul>
+      <li>FrostJIT does less work in selected loops and translates more vector and floating-point operations directly. The code cache can free old translations in batches, and the optional disk cache can reuse translated code across launches.</li>
+      <li>Supported Vulkan setups can move texture conversion from the CPU to the GPU.</li>
+    </ul>
+    <h3 id="linux">ARM64 Linux apps</h3>
+    <ul>
+      <li>Dynamic apps use their own Linux linker by default. Setup can fetch a small glibc 2.44 and musl environment.</li>
+      <li>Linux SDL apps can show their own name and icon. Compatibility fixes cover program startup, child-process handling, and SDL2 text, custom streams, and sprite drawing.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.
     <a id="compatibility" href="${url}games/">Check your game’s compatibility</a>.</p>
   </article>
   <section id="release-candidates" aria-labelledby="release-candidates-title">
     <h2 id="release-candidates-title">Earlier release candidates</h2>
-    <article id="v2-0-0-rc-3" aria-labelledby="rc-3-title">
-      <header class="release-version">
-        <h3 id="rc-3-title">2.0.0-rc.3</h3>
-        <time datetime="2026-12-01">Dec 1, 2026</time>
-      </header>
-      <p>Asgard switched to LineageOS 22.2 and gained an AppImage installer that can resume downloads.</p>
-    </article>
-    <article id="v2-0-0-rc-2" aria-labelledby="rc-2-title">
-      <header class="release-version">
-        <h3 id="rc-2-title">2.0.0-rc.2</h3>
-        <time datetime="2026-11-29">Nov 29, 2026</time>
-      </header>
-      <p>FrostJIT sped up math and loops, and fixes reduced some hangs on exit.</p>
-    </article>
-    <article id="v2-0-0-rc-1" aria-labelledby="rc-1-title">
-      <header class="release-version">
-        <h3 id="rc-1-title">2.0.0-rc.1</h3>
-        <time datetime="2026-11-25">Nov 25, 2026</time>
-      </header>
-      <p>FrostJIT gained parallel translation, and Android windows remembered when they were maximized.</p>
-    </article>
-    <p><a href="$repo/blob/main/Docs/Project/CHANGELOG.md">Full changelog on GitHub</a></p>
+    <details>
+      <summary id="rc-3-title">2.0.0-rc.3 <time datetime="2026-12-01">Dec 1, 2026</time></summary>
+      <ul id="v2-0-0-rc-3">
+        <li>Asgard switched to LineageOS 22.2 and gained an AppImage installer that can resume downloads.</li>
+        <li>Setup can keep the Android image between installs, so it doesn’t need to download it again.</li>
+        <li>Software-rendered Android windows can update just the parts that changed, so animated banners do less work.</li>
+        <li>Improved frame scheduling when games miss a display tick, and added more window stats.</li>
+      </ul>
+    </details>
+    <details>
+      <summary id="rc-2-title">2.0.0-rc.2 <time datetime="2026-11-29">Nov 29, 2026</time></summary>
+      <ul id="v2-0-0-rc-2">
+        <li>FrostJIT sped up math and loops, and Android apps could free unused memory with less work.</li>
+        <li>Fixed some shutdown hangs and improved how Android video and game surfaces fit their views.</li>
+        <li>Fixed some Vulkan setup and rendering failures.</li>
+      </ul>
+    </details>
+    <details>
+      <summary id="rc-1-title">2.0.0-rc.1 <time datetime="2026-11-25">Nov 25, 2026</time></summary>
+      <ul id="v2-0-0-rc-1">
+        <li>FrostJIT gained parallel translation and enabled its hot-loop optimizations by default.</li>
+        <li>Android windows remembered when they were maximized, and sign-in windows no longer overwrote a game’s saved size.</li>
+        <li>Window stats were restyled for easier reading during play.</li>
+      </ul>
+    </details>
+    <p><a href="$repo/blob/main/Docs/Project/CHANGELOG.md">Full changelog, including betas and older versions, on GitHub</a></p>
   </section>
 </div>
