@@ -10,6 +10,7 @@ This is a live user observation, not a matched-scene benchmark. The freeze's
 cause has not been localized and no SSA on/off comparison has been captured;
 the JIT changes do not establish a stability fix. The measured CoreMark results,
 SSA coverage and verification limits are recorded in [JIT.md](../archive/JIT-history.md#optimization-checkpoint-2026-10-11).
+The SSA pass was turned off by default on 2026-11-23 and removed on 2026-12-02, so that comparison can no longer be made.
 
 ### Current frame rate report (2026-11-01)
 
@@ -51,7 +52,7 @@ CPU time and is not main-thread frame-time attribution or a controlled
 before/after FPS comparison. See the [capture analysis](../archive/apps/doom3-history.md#concurrent-gameplay-capture-2026-10-05).
 
 Current full-suite counts and their final-build coverage limits are in
-[TESTS.md](../TESTS.md): 273/273 JIT and 266/266 interpreter with seven JIT-only
+[TESTS.md](../Development/TESTS.md): 273/273 JIT and 266/266 interpreter with seven JIT-only
 skips. The selected suite includes 95 unit definitions and the MT publication gates.
 Older counts and timings below describe intermediate checkpoints.
 

@@ -1,5 +1,5 @@
 // Host-side invariants that a guest result oracle cannot observe:
-// published instruction bytes remain immutable, and native loops leave on a preemption epoch.
+// published bytes, edge lists, dispatch cache invalidation and preemption.
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/Signals.hpp"
@@ -10,9 +10,11 @@
 #include <mutex>
 #include <shared_mutex>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 using namespace arm64emu;
 // The bytes of every block published so far.
@@ -32,6 +34,101 @@ struct PublishedCode {
         return true;
     }
 };
+// The BL, continuation and callee are on three separate pages. Promoting
+// just the caller must record both new ranges and leave real stop PCs
+// reachable even if a chain could otherwise skip the dispatcher.
+static bool check_carry_call(bool mt) {
+    if (!FrostJIT::chain_skip_enabled() || !dbg().carry || !dbg().carry_after ||
+        dbg().no_chain || dbg().no_bl_call || dbg().no_side_exit || dbg().no_selfloop || dbg().jit_verify) return true;
+    constexpr uint64_t base = 0x90000, call = base + 4092, resume = call + 4, callee = base + 8192, stop = base + 16384;
+    auto e = std::make_unique<Emulator>();
+    if (!e->mem().map_range(base, 12288)) return false;
+    const uint32_t caller[] = {0x94000401, 0x91000801, 0xd61f0260}; // bl callee; add x1,x0,#2; br x19
+    const uint32_t leaf[] = {0xb1000400, 0xd65f03c0}; // adds x0,x0,#1; ret
+    e->mem().write(call, caller, sizeof(caller));
+    e->mem().write(callee, leaf, sizeof(leaf));
+    if (!e->mem().mprotect_guest(base, 12288, 5)) return false;
+    e->enable_jit();
+    auto* j = e->jit();
+    if (mt) j->enter_multithreaded();
+    int32_t budget = 0;
+    j->carry_promote(&budget, call);
+    auto run = [&](uint64_t boundary, bool nested, uint64_t want, uint64_t x0, uint64_t x1) {
+        CPU cpu;
+        cpu.pc = call; cpu.regs[0] = UINT64_MAX; cpu.regs[19] = stop;
+        cpu.jit_stop_pc = boundary; cpu.jit_call_depth = nested;
+        const uint64_t next = j->run_block(cpu, *e);
+        return next == want && cpu.regs[0] == x0 && cpu.regs[1] == x1 && cpu.regs[30] == resume &&
+               (want == callee || (cpu.nzcv() & 0xf0000000) == 0x60000000);
+    };
+    int count = 0;
+    if (!j->lookup_call_target(*e, call, count) || count != 5 || !run(stop, false, stop, 0, 2) ||
+        !run(callee, false, callee, UINT64_MAX, 0) || !run(resume, false, resume, 0, 0) ||
+        !run(0, true, resume, 0, 0)) return false;
+    j->invalidate_range(resume, 4, CodeInvalidation::CacheMaintenance);
+    if (j->lookup_only(call) || !run(stop, false, stop, 0, 2)) return false;
+    // A different return register must go through the real BR path.
+    const uint32_t ret19 = 0xd65f0260;
+    if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;
+    e->mem().write(callee + 4, &ret19, 4);
+    if (!e->mem().mprotect_guest(callee, 4096, 5)) return false;
+    j->invalidate_range(callee + 4, 4, CodeInvalidation::CacheMaintenance);
+    if (j->lookup_only(call) || !run(stop, false, stop, 0, 0)) return false;
+    // A plain RET must also honor a replacement LR.
+    const uint32_t redirect[] = {0xaa1303fe, 0xd65f03c0}; // mov x30,x19; ret
+    if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;
+    e->mem().write(callee, redirect, sizeof(redirect));
+    if (!e->mem().mprotect_guest(callee, 4096, 5)) return false;
+    j->invalidate_range(callee, sizeof(redirect), CodeInvalidation::CacheMaintenance);
+    CPU cpu;
+    cpu.pc = call; cpu.regs[19] = stop; cpu.jit_stop_pc = stop;
+    if (j->run_block(cpu, *e) != stop || cpu.regs[30] != stop || cpu.regs[1]) return false;
+    std::printf("jit_mt_publication: %s Carry call, stop and invalidation PASS\n", mt ? "MT" : "ST");
+    return true;
+}
+
+// A promoted bit test selects one of two vectors. Warm both arm entries
+// independently; neither may inherit the folded block's selection.
+static bool check_vector_diamond(bool mt) {
+    if (!dbg().carry || !dbg().carry_after || dbg().no_chain || dbg().no_side_exit ||
+        dbg().no_selfloop || dbg().jit_verify || dbg().jit_block_limit || dbg().need_store_pc()) return true;
+    constexpr uint64_t pc = 0x90000, stop = 0xa0000;
+    // tbnz w9,#15,+12; mov v22.16b,v20.16b; b +12; mov v22.16b,v21.16b; b +4; br x19
+    uint32_t words[] = {0x37780069,0x4eb41e96,0x14000003,0x4eb51eb6,0x14000001,0xd61f0260};
+    auto e = std::make_unique<Emulator>();
+    if (!e->mem().map_range(pc, 4096)) return false;
+    e->mem().write(pc, words, sizeof(words));
+    if (!e->mem().mprotect_guest(pc, 4096, 5)) return false;
+    e->enable_jit();
+    auto* j = e->jit();
+    if (mt) j->enter_multithreaded();
+    auto run = [&](unsigned offset, bool taken, uint64_t want) {
+        CPU cpu;
+        cpu.pc = pc + offset; cpu.regs[9] = taken ? 32768 : 0;
+        cpu.regs[19] = cpu.jit_stop_pc = stop;
+        cpu.set_nzcv(0xa0000000);
+        for (int i = 20; i <= 23; ++i) { cpu.v[i].lo = i; cpu.v[i].hi = i + 100; }
+        for (int i = 0; i < 8 && cpu.pc != stop; ++i) cpu.pc = j->run_block(cpu, *e);
+        return cpu.pc == stop && cpu.v[22].lo == want && cpu.v[22].hi == want + 100 &&
+               (cpu.nzcv() & 0xf0000000) == 0xa0000000;
+    };
+    if (!run(4, true, 20) || !run(12, false, 21)) return false;
+    int32_t budget = 0;
+    j->carry_promote(&budget, pc);
+    int count = 0;
+    if (!j->lookup_call_target(*e, pc, count) || count != 6 ||
+        !run(0, false, 20) || !run(0, true, 21) || !run(4, true, 20) || !run(12, false, 21)) return false;
+    // Rewrite only the taken arm. Both the interior and the parent depend on it.
+    if (!e->mem().mprotect_guest(pc, 4096, 7)) return false;
+    words[3] = 0x4eb71ef6;  // mov v22.16b,v23.16b
+    e->mem().write(pc + 12, &words[3], 4);
+    if (!e->mem().mprotect_guest(pc, 4096, 5)) return false;
+    j->invalidate_range(pc + 12, 4, CodeInvalidation::CacheMaintenance);
+    if (j->lookup_only(pc) || j->lookup_only(pc + 12) || !run(0, true, 23) || !run(12, false, 23)) return false;
+    std::printf("jit_mt_publication: %s vector diamond, interior entries and invalidation PASS\n", mt ? "MT" : "ST");
+    return true;
+}
+
 static bool check_entry_order_loops(bool mt) {
     constexpr uint64_t head = 0x90000, stop = 0xa0000;
     // Warm the interior entry first, as CoreMark's list walk does. Every
@@ -130,7 +227,13 @@ static bool check_signal_return(bool mt) {
     CPU warm;
     warm.pc = resume; warm.regs[30] = stop;
     if (j->run_block(warm, *e) != stop || warm.regs[19] != 1) return false;
-    for (unsigned repeat = 0; repeat < 3; ++repeat) {
+    // The first return leaves at the trampoline and fills the IBL; the next two chain through it. In MT code the
+    // ticker can end the lease between the dispatcher's grant and the handler's `ret`, whose probe then leaves at
+    // the trampoline too: that is a preemption, so it earns a retry.
+    const bool can_chain = FrostJIT::chain_skip_enabled() && !dbg().no_chain;
+    unsigned passes = 0;
+    for (unsigned attempt = 0; passes < 3; ++attempt) {
+        if (attempt == 100) { std::fputs("signal return was preempted at every attempt\n", stderr); return false; }
         CPU cpu;
         cpu.pc = resume; cpu.sp = top; cpu.regs[30] = stop;
         cpu.regs[19] = 41; cpu.set_nzcv(0xa0000000);
@@ -141,13 +244,16 @@ static bool check_signal_return(bool mt) {
             while (cpu.jit_svc_pc) pc = j->run_block(cpu, *e);
             return pc;
         };
+        const uint32_t epoch = g_jit_preempt_epoch.load();
         const uint64_t next = dispatch();
-        const bool chained = repeat && FrostJIT::chain_skip_enabled() && !dbg().no_chain;
-        if (next != (chained ? resume : TRAMPOLINE_ADDR)) return false;
-        if (!chained && dispatch() != resume) return false;
+        const bool chained = passes && can_chain;
+        const bool preempted = mt && chained && next == TRAMPOLINE_ADDR && g_jit_preempt_epoch.load() != epoch;
+        if (!preempted && next != (chained ? resume : TRAMPOLINE_ADDR)) return false;
+        if ((!chained || preempted) && dispatch() != resume) return false;
         if (!cpu.sig_frames.empty() || cpu.sp != top || cpu.regs[19] != 41 ||
             cpu.regs[30] != stop || cpu.sigmask || (cpu.nzcv() & 0xf0000000) != 0xa0000000)
             return false;
+        if (!preempted) ++passes;
     }
     // Executable host stop addresses and nested helper return boundaries
     // must still exit before running a warmed target's first instruction.
@@ -378,7 +484,159 @@ static bool check_forward_chains() {
     std::puts("jit_mt_publication: forward edges chain without a poll PASS");
     return true;
 }
-int main() {
+// A new publication can grow a shard while the recycler has dropped the lock. The next slice
+// must restart that shard, skipping entries already moved or published in the new bank.
+static bool check_compaction_walk() {
+    Sharded<std::unordered_map<uint64_t, unsigned>> entries;
+    for (unsigned i = 0; i < 32; ++i) entries[i * 4] = 0;
+    for (unsigned page = 1; page < 256; ++page)
+        for (unsigned i = 0; i < page % 13; ++i) entries[page * 4096 + i * 4] = 0;
+    for (size_t shard = 0; shard < entries.shard_count; ++shard) {
+        size_t bucket = 0, count = 0;
+        auto visit = [](unsigned& value) { if (!value) value = 1; };
+        if (!shard) {
+            if (!entries.visit_buckets(shard, bucket, count, 7, visit)) return false;
+            const size_t before = count;
+            for (unsigned i = 32; i < 1024; ++i) entries[i * 4] = 2;
+            entries.erase(0);
+            entries[4] = 2;
+            if (!entries.visit_buckets(shard, bucket, count, 7, visit) || count <= before || bucket != 7) return false;
+        }
+        while (entries.visit_buckets(shard, bucket, count, 7, visit)) {}
+    }
+    for (auto& kv : entries) {
+        const bool fresh = kv.first == 4 || (kv.first >= 32 * 4 && kv.first < 4096);
+        if (kv.second != (fresh ? 2u : 1u)) return false;
+    }
+    if (entries.count(0)) return false;
+    std::puts("jit_mt_publication: compaction across a shard rehash PASS");
+    return true;
+}
+// Pause a reader after it samples the head. The writer can then reuse the oldest
+// unread slot before the reader gets to it. No scheduling or sleeps are needed.
+static bool check_retirement_ring(size_t expected = 0) {
+    auto j = std::make_unique<FrostJIT>();
+    CPU cpu;
+    j->set_renewable(true);
+    j->bind_ibl(cpu);
+    constexpr uint64_t victim = 0x4000, other = victim + 4;
+    auto marker = +[](CPU*, Emulator*) -> uint64_t { return 0; };
+    auto cached = [&](uint64_t pc) {
+        auto fn = marker;
+        int count = 0;
+        return j->inline_cache_lookup(pc, &fn, count);
+    };
+    auto in_ibl = [&](uint64_t pc) {
+        const auto& table = *j->tls_ibl_;
+        return table.entries[(pc >> 2) & table.mask].pc == pc;
+    };
+    const auto history = j->retire_history();
+    const size_t n = history.capacity;
+    if (!expected) expected = dbg().jit_large_retire_ring ? 16384u : 4096u;
+    if (n != expected) {
+        std::fprintf(stderr, "retirement ring: expected %zu slots, got %zu\n", expected, n);
+        return false;
+    }
+    auto run = [&](size_t pending, size_t extra, bool keep_other, bool pause_writer = false) {
+        j->tls_last_block_ = {victim, marker, 1};
+        for (uint64_t pc : {victim, other}) {
+            j->inline_cache_insert(pc, marker, 1);
+            j->ibl_note(pc, marker);
+        }
+        auto publish = [&](size_t first, size_t end) {
+            std::unique_lock<std::shared_mutex> lock(j->blocks_mutex_);
+            for (size_t i = first; i < end; ++i)
+                j->note_retired_pc(i == 0 ? victim : 0x8000 + 4 * i);
+            j->invalidate_dispatch_cache(0);
+        };
+        publish(0, pending);
+        const uint64_t head = j->retire_head_.load(std::memory_order_acquire);
+        if (extra) publish(pending, pending + extra);
+        if (pause_writer) {
+            // The writer has filled the ring and stored the next PC, but hasn't advanced the head yet.
+            std::unique_lock<std::shared_mutex> lock(j->blocks_mutex_);
+            history.slots[(head + extra) % n].store(0x8000 + 4 * n, std::memory_order_release);
+        }
+        j->drain_retired_pcs(head);
+        if (pause_writer) publish(n, n + 1);
+        j->sync_dispatch_cache();
+        if (j->tls_last_block_.pc == victim || cached(victim) || in_ibl(victim) ||
+            cached(other) != keep_other || in_ibl(other) != keep_other) {
+            std::fprintf(stderr, "retirement ring failed with %zu pending and %zu more during the read\n", pending, extra);
+            return false;
+        }
+        return true;
+    };
+    if (!run(1, 0, true) || !run(1, 1, true) || !run(n - 1, 0, true) ||
+        !run(n - 1, 2, false) || !run(n - 1, 1, false, true) ||
+        !run(n, 0, false) || !run(n, 1, false) || !run(n + 1, 0, false)) return false;
+    // The previous owner's cursor is ahead of the new head. Then a non-retirement
+    // invalidation on the new owner must still flush all three caches with no lag.
+    auto next = std::make_unique<FrostJIT>();
+    if (next->retire_history().capacity != 4096 || !j->tls_retire_seen_) return false;
+    for (int pass = 0; pass < 2; ++pass) {
+        j->tls_last_block_ = {other, marker, 1};
+        j->inline_cache_insert(other, marker, 1);
+        j->ibl_note(other, marker);
+        if (pass) next->invalidate_dispatch_cache(1);
+        next->sync_dispatch_cache();
+        if (next->tls_cache_owner_ != next.get() || next->tls_retire_seen_ ||
+            next->tls_last_block_.pc == other || cached(other) || in_ibl(other)) return false;
+    }
+    std::printf("jit_mt_publication: retirement ring wraparound PASS (%zu slots)\n", n);
+    return true;
+}
+// Five sources on separate pages jump to one target. Retire the middle, head and tail,
+// then remove their neighbours, which must now point back through the repaired links.
+static bool check_incoming_edges() {
+    auto e = std::make_unique<Emulator>();
+    constexpr uint64_t base = 0x50000, target = base + 5 * 4096;
+    if (!e->mem().map_range(base, 6 * 4096)) return false;
+    for (uint64_t pc = base; pc < target; pc += 4096) {
+        const uint32_t branch = 0x14000000 | uint32_t((target - pc) / 4);
+        e->mem().write(pc, &branch, 4);
+    }
+    // Keep the target longer than Carry's jump-follow limit even with BIFROST_CARRY_AFTER=0.
+    std::vector<uint32_t> body(24, 0x91000400);  // add x0,x0,#1
+    body.push_back(0xd65f03c0);                 // ret
+    e->mem().write(target, body.data(), body.size() * 4);
+    if (!e->mem().mprotect_guest(base, 6 * 4096, 5)) return false;
+    e->enable_jit();
+    auto* j = e->jit();
+    j->enter_multithreaded();
+    for (uint64_t pc = base; pc <= target; pc += 4096)
+        if (!j->lookup_or_translate(*e, pc)) return false;
+
+    auto check = [&](unsigned remaining) {
+        bool valid = false;
+        j->mt_targets_.with(target, [&](FrostJIT::EdgeTarget& record) {
+            auto** link = &record.in;
+            for (int i = 4; i >= 0; --i) {
+                if (!(remaining & (1u << i))) continue;
+                auto* edge = *link;
+                if (!edge || edge->prev_link != link || edge->source_pc != base + i * 4096 ||
+                    !edge->live || !edge->target.load(std::memory_order_relaxed)) return;
+                link = &edge->next_in;
+            }
+            valid = !*link;
+        });
+        return valid;
+    };
+    unsigned remaining = 0x1f;
+    if (!check(remaining)) return false;
+    for (unsigned i : {2, 4, 0, 1, 3}) {
+        j->invalidate_range(base + i * 4096, 4096, CodeInvalidation::Unmap);
+        remaining &= ~(1u << i);
+        if (!check(remaining)) return false;
+        // Replacing the target must still reach every surviving caller.
+        j->invalidate_range(target, 4096, CodeInvalidation::Unmap);
+        if (!j->lookup_or_translate(*e, target) || !check(remaining)) return false;
+    }
+    std::puts("jit_mt_publication: incoming edge removal PASS");
+    return true;
+}
+int main(int argc, char** argv) {
+    if (argc == 2) return !check_retirement_ring(std::strtoul(argv[1], nullptr, 10));
     auto e = std::make_unique<Emulator>();
     e->mem().map_range(0x10000, 8192);
     e->mem().mprotect_guest(0x10000, 8192, 7);
@@ -434,8 +692,11 @@ int main() {
     j->invalidate_all();
     unchanged("after invalidate_all");
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
-    if (!check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
-        !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains()) {
+    if (!check_carry_call(false) || !check_carry_call(true) ||
+        !check_vector_diamond(false) || !check_vector_diamond(true) ||
+        !check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
+        !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||
+        !check_incoming_edges() || !check_retirement_ring() || !check_compaction_walk()) {
         std::fputs("jit_mt_publication: FAILED after the checks that passed above\n", stderr);
         return 1;
     }

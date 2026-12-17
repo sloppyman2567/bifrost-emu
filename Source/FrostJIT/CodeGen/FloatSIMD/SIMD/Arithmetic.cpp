@@ -24,8 +24,7 @@ bool FrostJIT::compile_simd_arithmetic_(const IRInst& inst) {
             emit_push(WIN_REG);
             emit_call_aligned(fn, 1);
             emit_pop(WIN_REG);
-            invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX)|
-                                 (1u<<R8)|(1u<<R9)|(1u<<R11));
+            invalidate_host_regs(ALLOC_CALLER_SAVED_MASK);
             return true;
         }
 

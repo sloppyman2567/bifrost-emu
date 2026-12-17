@@ -1,0 +1,165 @@
+--- a/libc/tzcode/localtime.c
++++ b/libc/tzcode/localtime.c
+@@ -174,6 +174,23 @@
+ static char lcl_TZname[TZ_STRLEN_MAX + 1];
+ static int  lcl_is_set;
+ 
++/* On Android, mktime enters under locallock and restores errno on success.
++   Cache a *decision prefix*, not a timestamp or a conversion.  The stored
++   bounds are strict inequalities covering ALL successful midpoint probes;
++   failed probes depend only on the fixed midpoint and state.  A later
++   target inside both bounds takes exactly the same path, including through
++   non-monotonic local clocks.  Retain the full suffix and retry logic. */
++#if defined(__BIONIC__) && defined(__LP64__) && THREAD_SAFE && HAVE_TZNAME && USG_COMPAT && !ALTZONE
++# define BIONIC_INVERSE_PREFIX 1
++static struct {
++  struct tm lower, upper;
++  time_t lo, hi;
++  char *names[2];
++  long west;
++  bool valid;
++} inverse;
++#endif
++
+ /*
+ ** Section 4.12.3 of X3.159-1989 requires that
+ **  Except for the strftime function, these functions [asctime,
+@@ -1460,6 +1477,10 @@
+       ? lcl_is_set < 0
+       : 0 < lcl_is_set && strcmp(lcl_TZname, name) == 0)
+     return;
++#ifdef BIONIC_INVERSE_PREFIX
++  /* Called under the same lock.  The state may be reused in place. */
++  inverse.valid = false;
++#endif
+ #ifdef ALL_STATE
+   if (! sp)
+     lclptr = sp = malloc(sizeof *lclptr);
+@@ -2024,6 +2045,43 @@
+ #endif
+ }
+ 
++#ifdef BIONIC_INVERSE_PREFIX
++/* Only for normalized 1970..2099 dates in a provably constant-offset
++   bracket.  No extrapolation, no leap records, no transition inside it.
++   The regular forward conversion and tmcomp still verify the candidate.
++   Every skipped suffix probe would update the same timezone globals. */
++static bool
++inverse_affine(struct state const *sp, struct tm const *x,
++               time_t lo, time_t hi, time_t *guess)
++{
++  static const short before[] =
++    {0,31,59,90,120,151,181,212,243,273,304,334};
++  int i = 0, end = sp->timecnt;
++  if (end && ((sp->goback && lo < sp->ats[0])
++              || (sp->goahead && hi > sp->ats[end - 1])))
++    return false;
++  while (i < end) {
++    int mid = (i + end) / 2;
++    if (lo < sp->ats[mid])
++      end = mid;
++    else
++      i = mid + 1;
++  }
++  if (i < sp->timecnt && sp->ats[i] <= hi)
++    return false;
++  int type = i ? sp->types[i - 1] : sp->defaulttype;
++  int y = x->tm_year;
++  int days = (y - 70) * 365 + (y - 69) / 4 + before[x->tm_mon]
++           + (x->tm_mon > 1 && isleap(y + TM_YEAR_BASE)) + x->tm_mday - 1;
++  time_t t = (time_t) days * SECSPERDAY + x->tm_hour * SECSPERHOUR
++           + x->tm_min * SECSPERMIN + x->tm_sec - sp->ttis[type].tt_utoff;
++  if (t < lo || hi < t)
++    return false;
++  *guess = t;
++  return true;
++}
++#endif
++
+ static time_t
+ time2sub(struct tm *const tmp,
+ 	 struct tm *(*funcp)(struct state const *, time_t const *,
+@@ -2122,8 +2180,35 @@
+ 	*/
+ 	lo = TIME_T_MIN;
+ 	hi = TIME_T_MAX;
++#ifdef BIONIC_INVERSE_PREFIX
++	unsigned probes = 0;
++	bool have_lower = false, have_upper = false;
++	bool record = funcp == localsub && offset == 1 && sp && sp == lclptr
++	           && !sp->leapcnt && 70 <= yourtm.tm_year && yourtm.tm_year < 200;
++	bool direct = false;
++	time_t guess = 0;
++	if (record) {
++		/* A prefix can change either zone name and timezone.  Skip only
++		   if all three already match its postcondition; otherwise run it. */
++		if (inverse.valid && inverse.names[0] == tzname[0]
++		    && inverse.names[1] == tzname[1] && inverse.west == timezone
++		    && tmcomp(&inverse.lower, &yourtm) < 0
++		    && tmcomp(&inverse.upper, &yourtm) > 0) {
++			lo = inverse.lo;
++			hi = inverse.hi;
++			record = false;
++			direct = inverse_affine(sp, &yourtm, lo, hi, &guess);
++		} else {
++			inverse.valid = false;
++		}
++	}
++#endif
+ 	for ( ; ; ) {
+ 		t = lo / 2 + hi / 2;
++#ifdef BIONIC_INVERSE_PREFIX
++		if (direct)
++			t = guess;
++#endif
+ 		if (t < lo)
+ 			t = lo;
+ 		else if (t > hi)
+@@ -2135,7 +2220,27 @@
+ 			** extreme on the next pass.
+ 			*/
+ 			dir = (t > 0) ? 1 : -1;
+-		} else	dir = tmcomp(&mytm, &yourtm);
++		} else {
++			dir = tmcomp(&mytm, &yourtm);
++#ifdef BIONIC_INVERSE_PREFIX
++			if (record) {
++				if (dir < 0 && (!have_lower || tmcomp(&inverse.lower, &mytm) < 0)) {
++					inverse.lower = mytm;
++					have_lower = true;
++				}
++				if (dir > 0 && (!have_upper || tmcomp(&inverse.upper, &mytm) > 0)) {
++					inverse.upper = mytm;
++					have_upper = true;
++				}
++			}
++#endif
++		}
++#ifdef BIONIC_INVERSE_PREFIX
++		if (direct && dir != 0) {
++			direct = false;
++			continue;
++		}
++#endif
+ 		if (dir != 0) {
+ 			if (t == lo) {
+ 				if (t == TIME_T_MAX)
+@@ -2153,6 +2258,18 @@
+ 			if (dir > 0)
+ 				hi = t;
+ 			else	lo = t;
++#ifdef BIONIC_INVERSE_PREFIX
++			if (record && ++probes == 44) {
++				/* 64-bit time_t: about twelve days of seconds remain. */
++				record = false;
++				inverse.lo = lo;
++				inverse.hi = hi;
++				inverse.names[0] = tzname[0];
++				inverse.names[1] = tzname[1];
++				inverse.west = timezone;
++				inverse.valid = have_lower && have_upper;
++			}
++#endif
+ 			continue;
+ 		}
+ #if defined TM_GMTOFF && ! UNINIT_TRAP

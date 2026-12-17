@@ -9,6 +9,8 @@ import java.lang.reflect.Array;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 final class FrameworkDisplay implements FrameworkServices.Call {
@@ -94,6 +96,24 @@ final class FrameworkDisplay implements FrameworkServices.Call {
 
     synchronized int rotation() { return rotation; }
 
+    // WindowManagerService.watchRotation: the current rotation now, each later one through the watcher.
+    private final Map<android.os.IBinder, android.os.IInterface> rotationWatchers = new java.util.HashMap<>();
+
+    synchronized int watchRotation(android.os.IInterface watcher, int displayId) throws Exception {
+        if (displayId != 0)
+            throw new IllegalArgumentException("Trying to register rotation event for invalid display: " + displayId);
+        android.os.IBinder binder = watcher.asBinder();
+        if (!rotationWatchers.containsKey(binder)) {
+            binder.linkToDeath(() -> removeRotationWatcher(watcher), 0);
+            rotationWatchers.put(binder, watcher);
+        }
+        return rotation;
+    }
+
+    synchronized void removeRotationWatcher(android.os.IInterface watcher) {
+        rotationWatchers.remove(watcher.asBinder());
+    }
+
     void setRotation(int value) throws Exception {
         if (value < 0 || value > 3) throw new IllegalArgumentException("Invalid display rotation");
         synchronized (this) {
@@ -102,6 +122,11 @@ final class FrameworkDisplay implements FrameworkServices.Call {
             rotation = value;
         }
         notifyChanged();
+        List<android.os.IInterface> watching;
+        synchronized (this) { watching = new java.util.ArrayList<>(rotationWatchers.values()); }
+        for (android.os.IInterface watcher : watching)
+            Class.forName("android.view.IRotationWatcher").getMethod("onRotationChanged", int.class)
+                    .invoke(watcher, value);
     }
 
     private Object windowContextInfo() throws Exception {
@@ -187,6 +212,17 @@ final class FrameworkDisplay implements FrameworkServices.Call {
         config.screenHeightDp = (int) (height / density + 0.5f);
         config.smallestScreenWidthDp = Math.min(config.screenWidthDp, config.screenHeightDp);
         config.orientation = width > height ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        // DisplayContent.computeScreenAppConfiguration: the size and long bits that apps and resource qualifiers
+        // read (small to xlarge), from the screen in dp. Without them every app sees an undefined, phone-like screen.
+        try {
+            int reset = (Integer) Configuration.class.getMethod("resetScreenLayout", int.class)
+                    .invoke(null, config.screenLayout);
+            int layout = (Integer) Configuration.class.getMethod("reduceScreenLayout", int.class, int.class, int.class)
+                    .invoke(null, reset, Math.max(config.screenWidthDp, config.screenHeightDp), config.smallestScreenWidthDp);
+            config.screenLayout = (layout & ~Configuration.SCREENLAYOUT_ROUND_MASK) | Configuration.SCREENLAYOUT_ROUND_NO;
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Android 15 screen layout classes unavailable", error);
+        }
     }
 
     private void setWindowBounds(Configuration config) throws Exception {

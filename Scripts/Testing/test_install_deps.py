@@ -304,6 +304,17 @@ class FetchSdl3Tests(unittest.TestCase):
         (self.work / "sdl3/lib/pkgconfig/sdl3.pc").write_text("Name: sdl3\n")
         self.assertEqual(self.fetch.built_version(), "")                   # a build that names no release
 
+    def test_evdev_patch_must_match_the_local_build(self):
+        from unittest.mock import patch
+        self.built(f"Version: {self.fetch.VERSION}\n")
+        self.assertFalse(self.fetch.patched())
+        with patch.object(self.fetch.subprocess, "run") as run:
+            self.fetch.install_patched(self.work)
+            run.assert_called_once_with(["cmake", "--install", str(self.work)], check=True)
+        self.assertTrue(self.fetch.patched())
+        (self.fetch.DESTINATION / self.fetch.PATCH_STAMP).write_bytes(b"old")
+        self.assertFalse(self.fetch.patched())
+
     def test_a_build_of_another_release_is_replaced_unless_the_system_has_sdl3(self):
         v = self.fetch.VERSION
         decide = self.fetch.decide

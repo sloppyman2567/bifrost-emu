@@ -28,6 +28,31 @@ SCHEMA = 9
 SHELL_SHA256 = "9097be15bda9ae9f0624d23b985833018dee6c5c3d3e1f603247bbbec06bac4b"
 
 
+PLATFORM_COMPAT = "system/etc/bifrost/framework-platform-compat-config.xml"
+PLATFORM_COMPAT_SHA256 = "d0dcbefd211f74514d19a749f4e7af0a5d826819ab3293bc2cbe1706109298cb"
+
+
+def platform_compat_inventory():
+    return {"sha256": PLATFORM_COMPAT_SHA256, "executable": False}
+
+
+def install_platform_compat(root, archive=None, system=None):
+    target = root / PLATFORM_COMPAT
+    if target.exists() or target.is_symlink():
+        if target.is_symlink() or not target.is_file() or digest(target) != PLATFORM_COMPAT_SHA256:
+            raise ValueError("Modified Android platform compatibility metadata")
+        return
+    with tempfile.TemporaryDirectory(prefix=".android-platform-compat-") as directory:
+        work = Path(directory)
+        if system is None: system, _ = extract_system(image_archive(archive), work)
+        metadata = work / "framework.xml"
+        dump(system, "/system/etc/compatconfig/framework-platform-compat-config.xml", metadata)
+        if digest(metadata) != PLATFORM_COMPAT_SHA256:
+            raise ValueError("Android platform compatibility metadata differs from pinned image")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(metadata, target)
+
+
 def shell_inventory():
     return {"sha256": SHELL_SHA256, "executable": True}
 
@@ -60,8 +85,7 @@ SHARED_LIBRARIES = {
 # runtime. The daemon aborts without its seccomp policy, read from the media APEX; the image's /system/etc copies are
 # byte-identical to it. Bifrost's prctl(PR_SET_SECCOMP) accepts the filter without applying it, so it never reaches the host.
 # The pinned LineageOS image ships no /system/bin/mediaserver (that daemon is part of the AOSP SDK system image), so
-# media.player and media.resource_manager have no program to run: CodecServices still names the path, so those two
-# services cannot start on this base.
+# bifrost-media-resource starts media.player and media.resource_manager there instead (media_resource.c).
 # android.media.SoundPool, audiofx.AudioEffect and android.renderscript load their JNI libraries by name, and RenderScript
 # dlopens its CPU driver, so no DT_NEEDED graph reaches them; they ride here for the same pinned upgrade of an existing tree.
 # install path -> (image path, sha256, executable).
@@ -176,6 +200,8 @@ def without_shell(files):
     files = without_media_extractor(without_shared_libraries(without_bionic_links(files)))
     if "system/bin/sh" in files and files.pop("system/bin/sh") != shell_inventory():
         raise ValueError("Modified Android shell")
+    if PLATFORM_COMPAT in files and files.pop(PLATFORM_COMPAT) != platform_compat_inventory():
+        raise ValueError("Modified Android platform compatibility metadata")
     return files
 
 
@@ -377,7 +403,7 @@ def framework_linker_configuration(apexes, paths):
 def in_place_inventory():
     """Manifest entries of the files this version adds to an existing runtime after its image pin."""
     return {**BIONIC_LINKS, "system/bin/sh": shell_inventory(), **shared_library_inventory(),
-            **media_extractor_inventory()}
+            **media_extractor_inventory(), PLATFORM_COMPAT: platform_compat_inventory()}
 
 
 def existing_metadata(destination):
@@ -465,6 +491,7 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         install_shell(destination, archive)
         install_shared_libraries(destination, archive)
         install_media_extractor(destination, archive)
+        install_platform_compat(destination, archive)
         return update_inventory(metadata, manifest, {**metadata["files"], **in_place_inventory()})
     if read_only:
         raise stale_install_error("it has no framework runtime")
@@ -482,6 +509,7 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         install_shell(root, system=system)
         install_shared_libraries(root, system=system)
         install_media_extractor(root, system=system)
+        install_platform_compat(root, system=system)
         for name, target in boot_image_entries(system):
             path = root / f"system/framework/arm64/{name}"
             if target is None:

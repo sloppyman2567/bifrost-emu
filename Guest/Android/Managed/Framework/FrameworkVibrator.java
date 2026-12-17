@@ -13,6 +13,7 @@ final class FrameworkVibrator implements FrameworkServices.Call {
         registerVibratorStateListener,
         unregisterVibratorStateListener,
         setAlwaysOnEffect,
+        performHapticFeedbackForInputDevice,
         vibrate,
         cancelVibrate,
         performHapticFeedback
@@ -63,7 +64,8 @@ final class FrameworkVibrator implements FrameworkServices.Call {
             // Nothing is vibrating, so no vibration matches the token.
             case cancelVibrate: enforce("android.permission.VIBRATE"); return null;
             // Haptic constants map to vibrations that no vibrator can play.
-            case performHapticFeedback: return null;
+            case performHapticFeedback:
+            case performHapticFeedbackForInputDevice: return null;
             default: throw new UnsupportedOperationException("vibrator_manager." + method);
         }
     }

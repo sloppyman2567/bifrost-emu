@@ -66,13 +66,16 @@ for fixture in test_dlopen:"test_dlopen: ALL PASS" test_dyn_thunk_stub:"test_dyn
     else echo "FAIL $name under --guest-ld (status $status)"; echo "$out" | head -3; fail=1; fi
 done
 
-# No rootfs anywhere: a clear error, exit status 1, no guest crash.
+# An explicitly selected empty rootfs must not fall through to the installed host/default
+# libraries (test on machines with a system-wide rootfs as well).
+mkdir -p "$WORK/empty-root"
+cp Tests/Apps/hello_dyn_musl.elf "$WORK/empty-root/prog"
 set +e
-out=$(env -u BIFROST_ROOT HOME="$WORK/home" XDG_DATA_HOME= "$INST" Tests/Apps/hello_dyn_musl.elf 2>&1)
+out=$(env -u BIFROST_ROOT HOME="$WORK/home" XDG_DATA_HOME= "$INST" --rootfs "$WORK/empty-root" /prog 2>&1)
 status=$?
 set -e
-if [[ $status -eq 1 ]] && grep -q 'no AArch64 rootfs found' <<<"$out" \
-        && grep -q 'cannot find the C library' <<<"$out" && ! grep -q 'signal 11' <<<"$out"; then
+if [[ $status -eq 1 ]] && grep -q 'cannot read guest interpreter' <<<"$out" \
+        && grep -q -- '--setup-rootfs' <<<"$out" && ! grep -q 'signal 11' <<<"$out"; then
     echo "PASS missing rootfs reports a hint and exits 1"
 else
     echo "FAIL missing rootfs (status $status)"; echo "$out" | head -5; fail=1
@@ -94,7 +97,7 @@ open(sys.argv[2], "wb").write(data)
 PY
 chmod +x "$WORK/no_dynamic.elf"
 set +e
-out=$(env -u BIFROST_ROOT HOME="$WORK/home" XDG_DATA_HOME="$WORK/xdg" "$INST" "$WORK/no_dynamic.elf" 2>&1)
+out=$(env -u BIFROST_ROOT HOME="$WORK/home" XDG_DATA_HOME="$WORK/xdg" "$INST" --native-ld "$WORK/no_dynamic.elf" 2>&1)
 status=$?
 set -e
 if [[ $status -eq 1 ]] && grep -q 'native dynamic linking failed: parse_dynamic: no PT_DYNAMIC' <<<"$out" \

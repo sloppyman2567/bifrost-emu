@@ -115,6 +115,7 @@ FrostJIT::FrostJIT() {
 }
 FrostJIT::~FrostJIT() {
     if (core_ != this) return;  // a compiler borrows everything below
+    stop_recycler();
     destroy_fault_recovery();
     if (code_buf_ && dbg().cpu_profile) prof_release_code(code_buf_, code_buf_limit_);
     if (code_buf_) munmap(code_buf_, code_buf_limit_);
@@ -259,7 +260,7 @@ void FrostJIT::flush_cache() {
     // the next translation: W^X violated during execution).
     std::unique_lock<std::shared_mutex> lock(blocks_mutex_);
     blocks_.clear();
-    mt_targets_.reset();
+    reset_edge_targets();
     reg_pass_.clear();
     reg_stubs_.clear();
     side_stubs_.clear();

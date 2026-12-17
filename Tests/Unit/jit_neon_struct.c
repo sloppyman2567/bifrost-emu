@@ -428,7 +428,109 @@ static void lane_loop_case(void) {
     CHECK(got3[0] == 16 && got3[3] == 16, "lane load in a loop: live vector wrong (%u)", got3[0]);
 }
 
+// ---- one element, or one Q register, at a page edge ---------------------------------------------
+// The access faults on the second page. The handler opens that page and returns, so the instruction runs
+// again: the result, the other lanes, the base and the bytes around must come out as if it never faulted.
+static uint8_t *edge_pages;
+static volatile uint64_t edge_pc, edge_addr, edge_count;
+static void on_edge(int sig, siginfo_t *si, void *ctx) {
+    (void)sig;
+    edge_pc = ((ucontext_t *)ctx)->uc_mcontext.pc;
+    edge_addr = (uint64_t)si->si_addr;
+    edge_count++;
+    mprotect(edge_pages + 4096, 4096, PROT_READ | PROT_WRITE);
+}
+// v0 is twice `in` (computed in the block, so a cached vector is dirty), then the access with a post-index
+// of its size, then v1 = v0 + in.
+typedef struct { uint8_t v0[16], v1[16]; uint8_t *base; uint64_t ins; } EdgeOut;
+#define EDGE_ACCESS(name, text, size)                                                                 \
+    static __attribute__((noinline)) void name(uint8_t *base, const uint8_t *in, EdgeOut *o) {        \
+        uint64_t ins;                                                                                 \
+        __asm__ volatile("ldr q2, [%[in]]\n add v0.16b, v2.16b, v2.16b\n adr %[ins], 1f\n"           \
+                         "1: " text " [%[b]], #" #size "\n"                                           \
+                         "add v1.16b, v0.16b, v2.16b\n str q0, [%[o]]\n str q1, [%[o], #16]\n"        \
+                         : [b] "+r"(base), [ins] "=&r"(ins) : [in] "r"(in), [o] "r"(o)                \
+                         : "memory", "v0", "v1", "v2");                                               \
+        o->base = base;                                                                               \
+        o->ins = ins;                                                                                 \
+    }
+EDGE_ACCESS(edge_ld_b, "ld1 {v0.b}[11],", 1)
+EDGE_ACCESS(edge_ld_h, "ld1 {v0.h}[5],", 2)
+EDGE_ACCESS(edge_ld_s, "ld1 {v0.s}[2],", 4)
+EDGE_ACCESS(edge_ld_d, "ld1 {v0.d}[1],", 8)
+EDGE_ACCESS(edge_ld_q, "ldr q0,", 16)
+EDGE_ACCESS(edge_st_b, "st1 {v0.b}[11],", 1)
+EDGE_ACCESS(edge_st_h, "st1 {v0.h}[5],", 2)
+EDGE_ACCESS(edge_st_s, "st1 {v0.s}[2],", 4)
+EDGE_ACCESS(edge_st_d, "st1 {v0.d}[1],", 8)
+EDGE_ACCESS(edge_st_q, "str q0,", 16)
+static void lane_edge_cases(void) {
+    static const struct { void (*fn)(uint8_t *, const uint8_t *, EdgeOut *); const char *name; int size, at, load; } access[] = {
+        {edge_ld_b, "ld1.b", 1, 11, 1}, {edge_ld_h, "ld1.h", 2, 10, 1}, {edge_ld_s, "ld1.s", 4, 8, 1},
+        {edge_ld_d, "ld1.d", 8, 8, 1},  {edge_ld_q, "ldr q", 16, 0, 1}, {edge_st_b, "st1.b", 1, 11, 0},
+        {edge_st_h, "st1.h", 2, 10, 0}, {edge_st_s, "st1.s", 4, 8, 0},  {edge_st_d, "st1.d", 8, 8, 0},
+        {edge_st_q, "str q", 16, 0, 0},
+    };
+    edge_pages = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (edge_pages == MAP_FAILED) { CHECK(0, "cannot map the edge pages"); return; }
+    struct sigaction sa = {0}, old;
+    sa.sa_sigaction = on_edge;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, &old);
+    uint8_t in[16], twice[16];
+    for (int i = 0; i < 16; i++) { in[i] = (uint8_t)(i * 9 + 2); twice[i] = (uint8_t)(2 * in[i]); }
+    for (unsigned a = 0; a < sizeof access / sizeof access[0]; a++) {
+        const int size = access[a].size, at = access[a].at;
+        const int starts[4] = {4096 - size, 4096 - size + (size + 1) / 2, 4095, 4096};
+        for (int s = 0; s < 4; s++)
+            for (int round = 0; round < (access[a].load ? 1 : 2); round++) {  // stores: also a read-only page
+                uint8_t *base = edge_pages + starts[s], *window = edge_pages + 4096 - 32, before[64], want[64];
+                mprotect(edge_pages + 4096, 4096, PROT_READ | PROT_WRITE);
+                for (int i = 0; i < 64; i++) window[i] = before[i] = (uint8_t)(i * 13 + 7);
+                mprotect(edge_pages + 4096, 4096, round ? PROT_READ : PROT_NONE);
+                edge_count = 0;
+                EdgeOut out;
+                access[a].fn(base, in, &out);
+                const int crosses = starts[s] + size > 4096;
+                CHECK(edge_count == (uint64_t)crosses, "%s at %d: %llu faults", access[a].name, starts[s],
+                      (unsigned long long)edge_count);
+                if (crosses)
+                    CHECK(edge_pc == out.ins && edge_addr == (uint64_t)(starts[s] < 4096 ? edge_pages + 4096 : base),
+                          "%s at %d: fault pc %llx addr %llx", access[a].name, starts[s], (unsigned long long)edge_pc,
+                          (unsigned long long)edge_addr);
+                CHECK(out.base == base + size, "%s at %d: base moved by %ld", access[a].name, starts[s], (long)(out.base - base));
+                uint8_t v0[16], v1[16];
+                memcpy(v0, twice, 16);
+                memcpy(want, before, 64);
+                if (access[a].load) memcpy(v0 + at, before + (base - window), size);
+                else memcpy(want + (base - window), twice + at, size);
+                for (int i = 0; i < 16; i++) v1[i] = (uint8_t)(v0[i] + in[i]);
+                mprotect(edge_pages + 4096, 4096, PROT_READ | PROT_WRITE);
+                CHECK(!memcmp(out.v0, v0, 16) && !memcmp(out.v1, v1, 16), "%s at %d: vectors wrong", access[a].name, starts[s]);
+                CHECK(!memcmp(window, want, 64), "%s at %d: memory wrong", access[a].name, starts[s]);
+            }
+    }
+    sigaction(SIGSEGV, &old, NULL);
+    munmap(edge_pages, 8192);
+}
+
+static void st3_byte_q_shared_masks(void) {
+    uint8_t planes[3][16], memory[50], expected[48];
+    memset(memory, 0xa5, sizeof memory);
+    for (unsigned i = 0; i < 16; ++i)
+        for (unsigned c = 0; c < 3; ++c)
+            expected[3 * i + c] = planes[c][i] = (uint8_t)(32 * c + i);
+    uint8_t *address = memory + 1;
+    __asm__ volatile ("ld1 {v31.16b,v0.16b,v1.16b}, [%[src]]\n"
+                      "st3 {v31.16b,v0.16b,v1.16b}, [%[dst]], #48"
+                      : [dst]"+&r"(address) : [src]"r"(planes) : "v31", "v0", "v1", "memory");
+    CHECK(!memcmp(memory + 1, expected, sizeof expected), "ST3 .16b shared mask chunk boundaries");
+    CHECK(memory[0] == 0xa5 && memory[49] == 0xa5, "ST3 .16b does not write outside the span");
+    CHECK(address == memory + 49, "ST3 .16b wrapped register list writes back 48 bytes");
+}
+
 int main(int argc, char **argv) {
+    st3_byte_q_shared_masks();
     // "no-fault": skip the section that faults on purpose, which BIFROST_JIT_VERIFY replay cannot follow.
     const int faults = !(argc > 1 && !strcmp(argv[1], "no-fault"));
     code = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -451,7 +553,7 @@ int main(int argc, char **argv) {
     run_form(&sp, 3);
     sp.load = 0; run_form(&sp, 4);
     sp.n = 2; sp.size = 2; run_form(&sp, 5);
-    if (faults) edge_cases();
+    if (faults) { edge_cases(); lane_edge_cases(); }
     loop_cases();
     pressure_case();
     x30_cases();

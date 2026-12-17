@@ -11,6 +11,9 @@
 //   4. Process-directed kill() blocked by every thread stays pending for
 //      the process and reaches another thread's sigtimedwait.
 //   5. A worker thread's SIGILL handler runs and the thread continues.
+//   6. A pending signal that is ignored neither ends sigsuspend nor leaves
+//      its temporary mask behind (a handler later restored that stale mask,
+//      SIGSEGV with it, and ART's next suspend-check fault killed the app).
 //
 // Build: make setup-tests
 // Run:   ./bifrost-emu Tests/Unit/test_signal_semantics.elf
@@ -19,6 +22,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/syscall.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <stdio.h>
 #include <string.h>
@@ -111,6 +115,68 @@ static int test_sigsuspend(void) {
     if (g_susp_count == 0)     return -5;
     if (!usr2_blocked)         return -6;   // pre-fix: temporary mask leaked
     if (!usr1_blocked)         return -7;
+    return 0;
+}
+
+// ── 2b. an ignored pending signal does not end sigsuspend ─────────────
+static pthread_t g_ign_main;
+static void* ign_sender(void* unused) {
+    (void)unused;
+    struct timespec d = {0, 50 * 1000 * 1000};
+    nanosleep(&d, NULL);
+    pthread_kill(g_ign_main, SIGUSR1);
+    return NULL;
+}
+
+static int test_sigsuspend_ignored(void) {
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_handler = h_susp;
+    sigemptyset(&a.sa_mask);
+    if (sigaction(SIGUSR1, &a, NULL) != 0) return -1;
+    struct sigaction ign, old_pipe;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    if (sigaction(SIGPIPE, &ign, &old_pipe) != 0) return -2;
+
+    sigset_t base, wait, cur, orig;
+    sigemptyset(&base);
+    sigaddset(&base, SIGUSR1);
+    sigaddset(&base, SIGPIPE);
+    if (sigprocmask(SIG_SETMASK, &base, &orig) != 0) return -3;
+    raise(SIGPIPE);                        // blocked, so it stays pending though ignored
+
+    // The wait unblocks SIGPIPE and SIGUSR1 and blocks the SIGUSR2 marker. Linux discards the
+    // ignored SIGPIPE and keeps waiting until SIGUSR1's handler runs.
+    sigemptyset(&wait);
+    sigaddset(&wait, SIGUSR2);
+    g_susp_count = 0;
+    g_ign_main = pthread_self();
+    pthread_t sender;
+    if (pthread_create(&sender, NULL, ign_sender, NULL) != 0) return -4;
+    errno = 0;
+    int r = sigsuspend(&wait);
+    int e = errno;
+    int handled = g_susp_count;
+    pthread_join(sender, NULL);
+    if (!handled) {                        // the broken path returned early: let SIGUSR1 land now
+        sigset_t usr1;
+        sigemptyset(&usr1);
+        sigaddset(&usr1, SIGUSR1);
+        sigprocmask(SIG_UNBLOCK, &usr1, NULL);
+    }
+
+    memset(&cur, 0, sizeof cur);
+    if (sigprocmask(SIG_SETMASK, NULL, &cur) != 0) return -5;
+    int usr2_blocked = sigismember(&cur, SIGUSR2);
+    int usr1_blocked = sigismember(&cur, SIGUSR1);
+    sigprocmask(SIG_SETMASK, &orig, NULL);
+    sigaction(SIGPIPE, &old_pipe, NULL);
+
+    if (r != -1 || e != EINTR) return -6;
+    if (!handled)              return -7;   // pre-fix: returned for the ignored SIGPIPE
+    if (usr2_blocked)          return -8;   // pre-fix: the temporary mask stayed
+    if (!usr1_blocked)         return -9;
     return 0;
 }
 
@@ -410,6 +476,84 @@ static int test_kill_zero(void) {
     return bad;
 }
 
+static volatile sig_atomic_t child_notification_pid, child_notification_status;
+static void note_child(int sig, siginfo_t *info, void *context) {
+    (void)context;
+    if (sig == SIGCHLD && info->si_code == CLD_EXITED) {
+        child_notification_pid = info->si_pid;
+        child_notification_status = info->si_status;
+    }
+}
+
+static int test_child_reaping(void) {
+    struct sigaction act = {0}, previous;
+    sigemptyset(&act.sa_mask);
+    if (sigaction(SIGCHLD, NULL, &previous)) return 1;
+    for (int i = 0; i < 3; ++i) {
+        if (i == 2) {
+            act.sa_sigaction = note_child;
+            act.sa_flags = SA_NOCLDWAIT | SA_SIGINFO;
+        } else {
+            act.sa_handler = i ? SIG_IGN : SIG_DFL;
+            act.sa_flags = 0;
+        }
+        if (sigaction(SIGCHLD, &act, NULL)) return 2;
+        int gate[2];
+        if (pipe(gate)) return 3;
+        child_notification_pid = child_notification_status = 0;
+        pid_t child = fork();
+        if (child < 0) return 4;
+        if (!child) {
+            char byte;
+            close(gate[1]);
+            _exit(read(gate[0], &byte, 1) == 1 ? 25 : 99);
+        }
+        close(gate[0]);
+        int status = 0;
+        if (waitpid(child, &status, WNOHANG) != 0) return 5;
+        if (write(gate[1], "x", 1) != 1 || close(gate[1])) return 6;
+        if (!i) {
+            siginfo_t info = {0};
+            int r;
+            do { r = waitid(P_PID, child, &info, WEXITED | WNOWAIT); } while (r < 0 && errno == EINTR);
+            if (r || info.si_pid != child || info.si_status != 25 || info.si_code != CLD_EXITED ||
+                waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 25)
+                return 7;
+            continue;
+        }
+        // The kernel discards the status without waiting on it: Android and
+        // host subprocesses are separate from this guest action.
+        int tries;
+        for (tries = 0; tries < 200 && kill(child, 0) == 0; ++tries) usleep(1000);
+        if (tries == 200 || errno != ESRCH) return 8;
+        errno = 0;
+        if (i == 1) {
+            if (waitpid(child, &status, 0) != -1 || errno != ECHILD) return 9;
+        } else {
+            siginfo_t info = {0};
+            if (waitid(P_PID, child, &info, WEXITED) != -1 || errno != ECHILD) return 10;
+            if (child_notification_pid != child || child_notification_status != 25) return 11;
+        }
+    }
+    // Test a blocking wait racing the child's exit, not just a poll after
+    // auto-reap. Neither status nor rusage may contain a hidden result.
+    act.sa_handler = SIG_IGN;
+    act.sa_flags = 0;
+    if (sigaction(SIGCHLD, &act, NULL)) return 12;
+    pid_t child = fork();
+    if (child < 0) return 13;
+    if (!child) { usleep(15000); _exit(9); }
+    int status = 0x2468;
+    struct rusage usage, unchanged;
+    memset(&usage, 0xa5, sizeof(usage));
+    unchanged = usage;
+    pid_t waited;
+    do { waited = wait4(child, &status, 0, &usage); } while (waited < 0 && errno == EINTR);
+    if (waited != -1 || errno != ECHILD || status != 0x2468 || memcmp(&usage, &unchanged, sizeof(usage)))
+        return 14;
+    return sigaction(SIGCHLD, &previous, NULL) != 0;
+}
+
 int main(void) {
     alarm(15);
     setvbuf(stdout, NULL, _IONBF, 0);   // progress visible even if we hang
@@ -420,6 +564,8 @@ int main(void) {
     printf("sigaction alias: %s\n", r1 == 0 ? "ok" : "bad");
     int r2 = test_sigsuspend();
     printf("sigsuspend mask: %s\n", r2 == 0 ? "ok" : "bad");
+    int r12 = test_sigsuspend_ignored();
+    printf("sigsuspend past an ignored pending signal: %s (%d)\n", r12 == 0 ? "ok" : "bad", r12);
     int r3 = test_cross_thread();
     printf("cross-thread delivery: %s (%d/%d)\n",
            r3 == 0 ? "ok" : "bad", (int)g_recv, XT_N);
@@ -436,9 +582,11 @@ int main(void) {
     printf("self-directed signals: %s\n", r10 == 0 ? "ok" : "bad");
     int r11 = test_kill_zero();
     printf("kill(pid, 0) existence check: %s\n", r11 == 0 ? "ok" : "bad");
-    if (r0 || r1 || r2 || r3 || r4 || r5 || r6 || r7 || r8 || r9 || r10 || r11) {
-        printf("FAIL (r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d r7=%d r8=%d r9=%d r10=%d r11=%d)\n",
-               r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11);
+    int r13 = test_child_reaping();
+    printf("SIGCHLD child reaping and notification: %s (%d)\n", r13 == 0 ? "ok" : "bad", r13);
+    if (r0 || r1 || r2 || r3 || r4 || r5 || r6 || r7 || r8 || r9 || r10 || r11 || r12 || r13) {
+        printf("FAIL (r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d r7=%d r8=%d r9=%d r10=%d r11=%d r12=%d r13=%d)\n",
+               r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13);
         return 1;
     }
     printf("signal semantics: ALL PASS\n");

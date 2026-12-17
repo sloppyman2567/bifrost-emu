@@ -37,10 +37,12 @@ namespace arm64emu {
 #include <memory>
 #include <mutex>
 #include <pthread.h>
+#include <signal.h>
 #include <string>
 #include <sys/types.h>  // mode_t
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 // Forward-declare FrostJIT: code outside Source/FrostJIT holds it by pointer and uses it
 // through FrostJIT/Runtime/EmulatorBridge.hpp, never FrostJIT.hpp.
@@ -55,6 +57,7 @@ namespace arm64emu {
     int64_t syscall_exit(Emulator&, CPU&, uint64_t);
 }
 namespace arm64emu {
+namespace yggdrasil { class SignalFdNode; }
 // ── ELF loader (definition lives in Source/System/Loader/ElfLoader.cpp) ──────
 class ElfLoader {
 public:
@@ -81,6 +84,9 @@ public:
         struct Segment { uint64_t addr, file_end, offset; };
         std::vector<Segment> segments;
     };
+    // Read/validate before execve replaces the previous image.
+    static std::string interpreter(const std::vector<uint8_t>& data);
+    static void validate_interpreter(const std::vector<uint8_t>& data);
     static Loaded load(Memory& mem, const std::vector<uint8_t>& data);
     static Loaded load(Memory& mem, const std::vector<uint8_t>& data,
                        const Options& options);
@@ -92,7 +98,7 @@ void dump_decode_error(const CPU& cpu, const Memory& mem, uint32_t inst);
 // ── Emulator ──────────────────────────────────────────────────────────
 struct SimdDpFields;
 // Every FrostJIT an emulator has created. The last one added is current; earlier ones were
-// retired by Emulator::renew_jit (their code cache filled up) and live as long as the process,
+// retired by Emulator::renew_jit (their code cache filled up and could not recycle) and live as long as the process,
 // because generated code still addresses their members (see FrostJIT/Runtime/Generations.hpp).
 bool jit_released(const FrostJIT* jit);  // FrostJIT::released(), for JitSet's templates
 class JitSet {
@@ -140,10 +146,14 @@ public:
     Emulator& operator=(const Emulator&) = delete;
     // ── Lifecycle (public) ────────────────────────────────────────────
     void load_elf_file(const std::string& path, std::vector<std::string>& argv);
+    // The outer CLI may present a desktop identity; library starts and guest
+    // execve never publish host desktop metadata.
+    void load_initial_elf(const std::string& path, std::vector<std::string>& argv,
+                          bool linux_desktop_event);
     // Bootstrap profile: Bionic's linker owns relocation and TLS setup.
     void set_android_runtime(bool enabled) {
         android_runtime_ = enabled;
-        mem_.set_data_top_byte_ignore(enabled);
+        set_data_top_byte_ignore(enabled);
         mem_.set_low_hints_reserved(enabled);
         if (!enabled) return;
         vfs_.enable_android_properties();
@@ -152,9 +162,14 @@ public:
         vfs_.set_process_identity(10000, 10000);
     }
     bool android_runtime() const { return android_runtime_; }
+    // Data TBI: every data address has its top byte ignored. The Android profile has it from the start;
+    // a Linux guest gets it with its first PR_SET_TAGGED_ADDR_CTRL enable. A change retires the JIT's
+    // translations, because data_tbi() decides at translation time whether each data access untags (and
+    // whether Linux accesses may skip their guards).
+    void set_data_top_byte_ignore(bool enabled);
     // Run dynamic glibc/musl programs under their own guest ld.so, as a
     // kernel exec does, instead of the in-emulator DynamicLinker.
-    void set_guest_linker(bool enabled) { guest_linker_ = enabled; }
+    void set_guest_linker(bool enabled) { prefer_guest_linker_ = enabled; }
     bool guest_linker() const { return guest_linker_; }
     // Symbols (name, trampoline address) the initialized thunks provide for
     // library `lib`; empty if no thunk claims it.
@@ -241,6 +256,16 @@ public:
     // Claims `signo` from the process-wide set; false if another thread did. `info` receives the siginfo a
     // rt_sigqueueinfo left with it (caller_siginfo set), or SI_USER without details.
     bool take_shared_signal(int signo, CPU::PendingSig* info = nullptr);
+    bool has_linux_signalfds() const { return linux_signalfds_active_.load(std::memory_order_acquire); }
+    void register_signalfd(const std::shared_ptr<yggdrasil::SignalFdNode>& node);
+    void refresh_signalfds();
+    bool take_signalfd_signal(CPU& cpu, uint64_t mask, CPU::PendingSig& out);
+    // Linux guest child policy, without changing the host process's SIGCHLD disposition.
+    int install_guest_sigaction(int signo, uint64_t action, uint64_t old_action);
+    bool finish_linux_child_wait(pid_t pid, bool reaped);
+    bool linux_child_wait_preserves_output(pid_t pid);
+    void begin_linux_child_observation(pid_t pid);
+    void end_linux_child_observation(pid_t pid);
     // Install host signal handlers for forwarding to the guest.
     void install_host_signal_handlers();
     // Helper for blocking syscalls that returned -EINTR. Delivers pending
@@ -248,6 +273,9 @@ public:
     // to stop, and the caller must then return at once (Signals.cpp has
     // the contract).
     bool handle_eintr(CPU& cpu);
+    // For Linux wait and interrupted pipe reads: a caught SA_RESTART handler
+    // saves the original syscall in its guest signal frame, not a hidden retry.
+    bool handle_restartable_eintr(CPU& cpu, uint64_t original_arg0);
     // ── Configuration (public) ────────────────────────────────────────
     void set_verbose(bool v);
     void set_trace(bool v)   { trace_  = v; }
@@ -414,10 +442,9 @@ public:
     // 8+ vCPU guests). Two futex ops only contend if their addresses map
     // to the same shard — unlikely for unrelated mutexes.
     //
-    // Also: when a FutexSlot's waiters transitions to 0, the slot is
-    // erased from its shard (reclaim memory for freed mutexes). The
-    // caller (FUTEX_WAIT/WAKE) is responsible for calling
-    // release_futex_if_empty(addr) when waiters hits 0.
+    // A waiter can hold a slot pointer after releasing the shard lock,
+    // so live slots are not reclaimed at zero waiters. Do not create
+    // one just to wake an address that has never had a waiter.
     struct FutexSlot {
         std::mutex mu;
         std::condition_variable cv;
@@ -436,31 +463,16 @@ public:
     // owned by the shard. The caller MUST NOT hold the shard mutex when
     // calling wait/wake on the slot.
     FutexSlot* get_futex(uint64_t addr) {
-        size_t idx = futex_shard_idx(addr);
-        std::lock_guard<std::mutex> g(futex_shards_[idx].mu);
-        auto& shard = futex_shards_[idx].slots;
-        auto it = shard.find(addr);
-        if (it == shard.end()) {
-            auto slot = std::make_unique<FutexSlot>();
-            FutexSlot* raw = slot.get();
-            shard.emplace(addr, std::move(slot));
-            return raw;
-        }
-        return it->second.get();
+        return lookup_futex(addr, false);
     }
-    // Erase a FutexSlot when its waiter count hits 0 (called by FUTEX_WAKE
-    // after notifying). Reclaims memory for freed mutexes — without this,
-    // a long-running game that allocates/frees millions of mutexes would
-    // leak indefinitely.
+    // Quiescent addresses only: the caller must exclude every active slot
+    // user, not just parked waiters. Do not use this for live WAIT/WAKE.
     void release_futex_if_empty(uint64_t addr) {
         size_t idx = futex_shard_idx(addr);
         std::lock_guard<std::mutex> g(futex_shards_[idx].mu);
         auto& shard = futex_shards_[idx].slots;
         auto it = shard.find(addr);
         if (it == shard.end()) return;
-        // Double-check waiters under the shard lock (the slot's own mu
-        // is NOT held here, but the shard lock prevents new waiters from
-        // finding this slot between the check and the erase).
         if (it->second->waiters == 0) {
             shard.erase(it);
         }
@@ -528,6 +540,26 @@ public:
     int reap_fork_child(int pid, int options, bool& found);
 private:
     friend class GuestDebugger;
+    // A wake-only request can return null, meaning nobody could be woken.
+    FutexSlot* lookup_futex(uint64_t addr, bool wake_only) {
+        size_t idx = futex_shard_idx(addr);
+        std::lock_guard<std::mutex> g(futex_shards_[idx].mu);
+        auto& shard = futex_shards_[idx].slots;
+        auto it = shard.find(addr);
+        if (it == shard.end()) {
+            // The shard lock serializes this miss with slot publication. A
+            // later WAIT still has to check the guest word under its slot
+            // lock. Keep the ordinary locked path if a lone timed waiter
+            // could be parked on the host futex without a slot.
+            if (wake_only && !private_host_waiters_.load()) return nullptr;
+            auto slot = std::make_unique<FutexSlot>();
+            FutexSlot* raw = slot.get();
+            shard.emplace(addr, std::move(slot));
+            return raw;
+        }
+        return it->second.get();
+    }
+
     // ── Owned state ───────────────────────────────────────────────────
     Memory mem_;
     CPU    main_cpu_;          // main thread's CPU state
@@ -546,7 +578,8 @@ private:
     bool     has_lse_ = false;  // ELF declared LSE feature; affects LDUR/LSE decode
     bool verbose_ = false;
     bool android_runtime_ = false;
-    bool guest_linker_ = false;
+    bool prefer_guest_linker_ = true;  // Linux policy, inherited across execve
+    bool guest_linker_ = false;       // Effective for this image only; not Android or static ELF
     bool trace_ = false;
     bool brk_verbose_ = true; // controlled by cfg.log_brk_verbose / -q flag
     std::string elf_path_;
@@ -613,6 +646,8 @@ private:
     std::mutex threads_mu_;
     std::atomic<int> next_tid_{2};
     std::atomic<int> alive_threads_{0};
+    // Timed waits of a lone guest thread parked on a private word's host futex; a wake must reach them there.
+    std::atomic<int> private_host_waiters_{0};
     // ── SDL thunk threads (SDL_CreateThread / SDL_WaitThread) ──────────
     // The game spawns worker threads (timer/music/event) via
     // SDL_CreateThread and joins them with SDL_WaitThread. These are real
@@ -760,18 +795,17 @@ private:
     struct HostSignalQueue {
         struct Cell {
             std::atomic<size_t> seq;
-            int sig;
+            CPU::PendingSig signal{};
         };
         Cell cells[HOST_SIGNAL_QUEUE_CAP];
         HostSignalQueue() {
             for (size_t i = 0; i < HOST_SIGNAL_QUEUE_CAP; i++) {
                 cells[i].seq.store(i, std::memory_order_relaxed);
-                cells[i].sig = 0;
             }
         }
         // Enqueue from a signal handler. Returns false if the queue is
         // full (signal dropped — POSIX allows loss on overflow).
-        bool push(int signo) {
+        bool push(const CPU::PendingSig& signal) {
             size_t pos = tail_.load(std::memory_order_relaxed);
             for (;;) {
                 Cell& c = cells[pos & (HOST_SIGNAL_QUEUE_CAP - 1)];
@@ -780,7 +814,7 @@ private:
                 if (diff == 0) {
                     if (tail_.compare_exchange_weak(pos, pos + 1,
                             std::memory_order_relaxed)) {
-                        c.sig = signo;
+                        c.signal = signal;
                         c.seq.store(pos + 1, std::memory_order_release);
                         return true;
                     }
@@ -792,7 +826,7 @@ private:
             }
         }
         // Dequeue one signal. Returns false if empty.
-        bool pop(int& out) {
+        bool pop(CPU::PendingSig& out) {
             size_t pos = head_.load(std::memory_order_relaxed);
             for (;;) {
                 Cell& c = cells[pos & (HOST_SIGNAL_QUEUE_CAP - 1)];
@@ -802,7 +836,7 @@ private:
                 if (diff == 0) {
                     if (head_.compare_exchange_weak(pos, pos + 1,
                             std::memory_order_relaxed)) {
-                        out = c.sig;
+                        out = c.signal;
                         c.seq.store(pos + HOST_SIGNAL_QUEUE_CAP,
                                     std::memory_order_release);
                         return true;
@@ -820,13 +854,36 @@ private:
     };
     HostSignalQueue host_signal_queue_;
     std::atomic<uint64_t> shared_sigpending_{0};
+    std::vector<std::weak_ptr<yggdrasil::SignalFdNode>> linux_signalfds_;  // guarded by threads_mu_
+    std::atomic<bool> linux_signalfds_active_{false};
     // The siginfo of a process-wide pending rt_sigqueueinfo signal, by signo; a bit in shared_siginfo_valid_
     // is set only with the same bit in shared_sigpending_. Both guarded by threads_mu_ (already in the fork set).
+    // Ordinary signals coalesce by number. Realtime arrivals with metadata retain
+    // separate entries in FIFO order per number; the same mask covers both forms.
+    std::vector<CPU::PendingSig> shared_linux_realtime_;
     CPU::PendingSig shared_siginfo_[65] = {};
     uint64_t shared_siginfo_valid_ = 0;
     static Emulator* g_active_emu_;  // for host signal handler (single active emu)
     static void host_signal_handler(int signo);
-    void queue_host_signal(int signo);
+    static void host_linux_signal_handler(int signo, siginfo_t* info, void*);
+    void queue_host_signal(const CPU::PendingSig& signal);
+    // Only actual Linux guest forks belong to this map. true preserves a zombie that
+    // was already waitable before changing the current guest SIGCHLD action.
+    std::mutex linux_children_mu_;
+    std::unordered_map<pid_t, bool> linux_children_;
+    struct RetiredLinuxChild { pid_t pid = 0; bool discarded = false; };
+    std::array<RetiredLinuxChild, HOST_SIGNAL_QUEUE_CAP> recently_reaped_linux_children_{};
+    // WNOWAIT can see an exit just before another waiter or a SIGCHLD drain
+    // retires it. Keep matching discarded outcomes for in-flight observers.
+    std::unordered_map<pid_t, size_t> linux_child_observers_;
+    std::unordered_set<pid_t> observed_discarded_linux_children_;
+    size_t recently_reaped_linux_child_ = 0;
+    std::atomic<bool> linux_child_exit_pending_{false};
+    void sweep_linux_children_locked(bool autoreap);
+    bool linux_autoreaps_children() const;
+    bool is_linux_guest_child(pid_t pid);
+    void retire_linux_child_locked(pid_t pid, bool discarded);
+    bool linux_child_discarded_locked(pid_t pid) const;
     // Internal host signal used ONLY to interrupt a vCPU blocked in a host
     // syscall (read/nanosleep/poll/wait/…) so it can observe
     // cpu.running==false and exit at shutdown. It is never forwarded to the
@@ -881,6 +938,8 @@ private:
                                     std::vector<uint64_t>& argv_addrs,
                                     std::vector<uint64_t>& envp_addrs);
     std::vector<uint8_t> read_android_elf(const std::string& path);
+    int read_linux_interpreter(const std::string& path, std::vector<uint8_t>& data);
+    ElfLoader::Loaded load_linux_interpreter(const std::string& path, const std::vector<uint8_t>& data);
     void name_elf_segments(const ElfLoader::Loaded& image, const std::string& path);
     // Record the program at `path` for /proc/self/exe: its resolved absolute path (in the guest's
     // view under a sandbox) and the host file backing it. Returns that file, "" when unresolvable.
@@ -894,7 +953,8 @@ private:
     static constexpr uint64_t kGuestHwcap = (1ULL << 0) | (1ULL << 1) | (1ULL << 7) | (1ULL << 8);
     uint64_t build_initial_stack(uint64_t stack_top,
                                  std::vector<std::string>& argv,
-                                 ElfLoader::Loaded& info);
+                                 ElfLoader::Loaded& info,
+                                 const std::vector<std::string>* exec_env = nullptr);
     void execute(uint32_t inst, uint64_t& next_pc, CPU& cpu);
     // ── Interpreter dispatch helpers ───────────────────────────────────
     // execute() hands whole groups of InstClass cases to per-category
@@ -964,7 +1024,13 @@ private:
     void wire_thunk_wl_fd_publisher_();
     void wire_thunk_android_runner_();
     // AudioThunk engine + borrow-CPU callback runner wiring.
-    void wire_thunk_audio_runner_();
+    void wire_thunk_audio_runner_(bool linux_elf = false);
+    uint64_t call_guest_function_impl(CPU& cpu, uint64_t fn,
+                                     const int64_t* iargs, size_t n_iargs,
+                                     const double* fargs, size_t n_fargs,
+                                     double* fp_result,
+                                     const std::atomic<bool>* sdl_running,
+                                     bool* completed);
     void ensure_thunk_linker_();
     uint64_t android_on_create_ = 0;
     std::unique_ptr<GuestDebugger> debugger_;

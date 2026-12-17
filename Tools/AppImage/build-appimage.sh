@@ -85,6 +85,10 @@ echo "== The payload"
 mkdir -p "$app/payload/bin" "$app/payload/lib" "$app/payload/asgard/Scripts/Setup" "$app/payload/asgard/Tests/Unit" \
          "$app/payload/asgard/build" "$app/runtime/tools" "$app/licenses"
 cp "$out/bin/bifrost-emu" "$app/payload/bin/"
+# Ship the same allowlist as source and Debian installs, from the same commit as the executable.
+# This only stages setup files. No Linux rootfs is bundled or installed by the AppImage.
+make -C "$WORK/src" install-rootfs-setup install-linux-app ROOTFS_SETUP_DIR="$app/payload/linux-setup" \
+    LINUX_APP_BIN_DIR="$app/payload/bin" USE_SDL2=0 USE_THUNK_GL=0
 cp -a "$out/lib/bifrost" "$app/payload/lib/"
 cp -a "$out/java" "$app/runtime/java"
 cp -a "$out/tools/bin" "$out/tools/lib" "$app/runtime/tools/"
@@ -99,6 +103,13 @@ cp "$WORK/src/Tests/Unit/android_bionic_start.S" "$asgard/Tests/Unit/"
 mkdir -p "$asgard/Tools"
 cp -a Tools/android-tools Tools/android-runtime "$asgard/Tools/"
 cp -a build/android-adapters build/android-managed-launcher build/android-codec-adapters "$asgard/build/"
+
+# Even a stock-only update replaces the directory left by an interrupted install.
+mkdir -p "$asgard/build/android-bionic-time"
+if [ -e build/android-bionic-time ]; then
+    python3 "$asgard/Tools/Android/android_bionic_time.py" --copy-from build/android-bionic-time
+    cp "$asgard/build/android-bionic-time/NOTICE" "$app/licenses/Bionic-inverse-v1.txt"
+fi
 
 echo "== The installer, its icon and the licenses"
 cp Tools/AppImage/AppRun Tools/AppImage/installer.py Tools/AppImage/bifrost-installer.desktop "$app/"

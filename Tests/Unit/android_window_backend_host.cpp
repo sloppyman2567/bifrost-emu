@@ -25,11 +25,19 @@ struct State {
   int open_width = 0, open_height = 0;
   std::vector<std::shared_ptr<State>> children;
   std::vector<frost::AndroidWindowEvent> events;  // returned by poll, in order
+  // The desktop clipboard: poll_clipboard reports `desktop` once after it changes; set_clipboard records `copies`.
+  std::string desktop;
+  bool desktop_changed = false;
+  std::vector<std::string> copies;
+  int copy_result = 0;
   // Popup layers the manager drew (the stats overlay is one).
   bool popups_unsupported = false;
   std::vector<uint32_t> popup_ids;
   int popup_x = 0, popup_y = 0, popup_w = 0, popup_h = 0;
   bool popup_translucent = false;
+  std::vector<uint32_t> popup_2x2;
+  std::vector<uint32_t> presented;  // the last present_pixels, in ARGB
+  std::vector<frost::AndroidWindowGamepad> pads;  // payloads of BIFROST_WINDOW_GAMEPAD events, in order
 };
 class TestBackend final : public frost::AndroidWindowBackend {
 public:
@@ -84,11 +92,35 @@ public:
     if (state_->popups_unsupported) return -ENOTSUP;
     state_->popup_ids.push_back(id);
     state_->popup_x = x; state_->popup_y = y; state_->popup_w = w; state_->popup_h = h;
+    if (w == 2 && h == 2) state_->popup_2x2.assign(argb, argb + 4);
     state_->popup_translucent = false;
     for (int32_t i = 0; i < w * h; ++i) state_->popup_translucent |= (argb[i] >> 24) > 0 && (argb[i] >> 24) < 255;
     return 0;
   }
+  int poll_gamepad(frost::AndroidWindowGamepad &pad) override {
+    if (state_->pads.empty()) return 0;
+    pad = state_->pads.front();
+    state_->pads.erase(state_->pads.begin());
+    return 1;
+  }
+  int present_pixels(int32_t, int32_t, int32_t w, int32_t h, const uint32_t *pixels) override {
+    if (!pixels) return -ENOTSUP;
+    state_->presented.assign(pixels, pixels + w * h);
+    return 0;
+  }
   void set_visible(bool visible) override { state_->hidden = !visible; }
+  int poll_clipboard(std::string &text) override {
+    if (!state_->desktop_changed) return 0;
+    state_->desktop_changed = false;
+    text = state_->desktop;
+    return 1;
+  }
+  int set_clipboard(const std::string &text) override {
+    if (state_->copy_result) return state_->copy_result;
+    state_->copies.push_back(text);
+    state_->desktop = text;
+    return 0;
+  }
   bool window_info(arm64emu::window_stats::WindowInfo &info) override {
     info.title = state_->title;
     info.w = state_->width; info.h = state_->height;
@@ -186,8 +218,8 @@ int main() {
   CHECK(state->children[0]->frame_w == 320 && state->children[0]->frame_h == 240);
   CHECK(manager.surface_geometry(primary, 0, 0, 640, 480, 640, 480) == 0);
   CHECK(manager.width(primary) == 640 && state->children[0]->width == 200 && state->children[0]->frame_w == 640);
-  CHECK(manager.native_window_geometry(primary, 0, 0, 0) == 0);
-  CHECK(manager.width(primary) == 640 && state->children[0]->width == 640);
+  CHECK(manager.native_window_geometry(primary, 0, 0, 0) == 0);  // format 0: the default format again
+  CHECK(manager.width(primary) == 640 && state->children[0]->width == 640 && manager.format(primary) == 1);
   CHECK(manager.native_window_geometry(primary, 16385, 64, 0) == -EINVAL);
   CHECK(manager.native_window_geometry(primary, 64, 0, 0) == -EINVAL);
   // The window itself: its desktop window keeps its size and so does ANativeWindow_getWidth.
@@ -275,6 +307,12 @@ int main() {
     const uint32_t pixels[4] = {0xff000000u, 0, 0, 0};
     CHECK(manager.update_popup(7, 3, 4, 2, 2, pixels, 0, 0, 1, 1) == 0);
     CHECK(state->popup_ids.size() == 2 && state->popup_ids.back() == 7 && state->popup_w == 2 && state->popup_x == 3);
+    // Surface rows have premultiplied RGBA bytes, padding, and no trailing padding on the last row.
+    // A straight-ARGB plugin must see the full image even for a one-pixel change.
+    const uint32_t rgba[] = {0x80004080u, 0xffff0000u, 0xdeadbeefu, 0, 0xff0000ffu};
+    CHECK(manager.update_popup(7, 3, 4, 2, 2, rgba, 1, 1, 1, 1, 3) == 0);
+    CHECK(state->popup_2x2 == std::vector<uint32_t>({0x80ff8000u, 0xff0000ffu, 0, 0xffff0000u}));
+    state->popup_ids.pop_back();
     manager.remove_popup(7);
     state->popup_ids.pop_back();
   }
@@ -301,6 +339,17 @@ int main() {
   // would change the meaning of existing EGL surfaces.
   CHECK(!manager.install_window_backend(
       frost::make_sdl_android_window_backend()));
+  // A new surface has no requested format (Surface's mReqFormat is 0): it starts at the default whatever the window
+  // itself was given, and format 0 gives the window the default again.
+  {
+    frost::AndroidSurfaceManager formats(std::make_unique<TestBackend>(std::make_shared<State>()));
+    CHECK(formats.open_host_window());
+    CHECK(formats.from_surface() != 0);
+    CHECK(formats.native_window_geometry(0, 0, 0, 2) == 0 && formats.format() == 2);
+    const auto fresh = formats.from_surface(10);
+    CHECK(fresh != 0 && formats.format(fresh) == 1);
+    CHECK(formats.native_window_geometry(0, 0, 0, 0) == 0 && formats.format() == 1);
+  }
   // An independent adapter context owns its plugin and closes on teardown.
   auto independent = std::make_shared<State>();
   {
@@ -308,6 +357,38 @@ int main() {
     CHECK(local.open_host_window());
     CHECK(local.width() == 800 && manager.width() == 320);
     CHECK(local.from_surface() != 0);
+    // A pad already connected when the app starts is taken into its first device list; other events stay queued.
+    frost::AndroidWindowEvent pointer{}, connection{};
+    pointer.type = BIFROST_WINDOW_POINTER;
+    pointer.action = 0;
+    connection.type = BIFROST_WINDOW_GAMEPAD;
+    frost::AndroidWindowGamepad pad{};
+    pad.kind = BIFROST_GAMEPAD_ADDED;
+    pad.device = 7;
+    std::snprintf(pad.name, sizeof(pad.name), "pad");
+    independent->pads.push_back(pad);
+    independent->events = {pointer, connection};
+    uint64_t taken = 0, queued = 0;
+    CHECK(local.take_gamepad_connection(&taken));
+    int32_t vendor = 0, product = 0, controller = 0;
+    char name[BIFROST_WINDOW_TEXT_MAX + 1];
+    CHECK(local.event_device(taken, vendor, product, controller, name) == 3 && controller == 1);
+    local.queue_finish_event(local.input_queue_handle(), taken);
+    CHECK(!local.take_gamepad_connection(&taken));
+    CHECK(local.queue_get_event(local.input_queue_handle(), &queued, true) == 0);
+    CHECK(local.event_type(queued) != frost::AndroidSurfaceManager::EVENT_TYPE_DEVICE);
+    local.queue_finish_event(local.input_queue_handle(), queued);
+    // RGBA_8888 rows from a producer such as Vulkan, which may leave alpha zero: a translucent layer keeps it, an
+    // opaque one (a SurfaceView without an alpha format) must still show the picture.
+    auto layer = local.from_surface(300);
+    CHECK(layer != 0 && independent->children.size() == 1);
+    const uint8_t rows[12] = {0x11, 0x22, 0x33, 0x00, 0x44, 0x55, 0x66, 0x80, 0xEE, 0xEE, 0xEE, 0xEE};
+    auto &presented = independent->children.back()->presented;
+    CHECK(local.present_rgba(layer, 0, 0, 2, 1, rows, 12) == 0);
+    CHECK(presented == std::vector<uint32_t>({0x00112233u, 0x80445566u}));
+    CHECK(local.set_surface_opaque(layer, true) == 0);
+    CHECK(local.present_rgba(layer, 0, 0, 2, 1, rows, 12) == 0);
+    CHECK(presented == std::vector<uint32_t>({0xFF112233u, 0xFF445566u}));
   }
   CHECK(!independent->opened);
   // The overlay on a 1280x720 window: a translucent panel near the top-left corner, redrawn once per update.
@@ -437,5 +518,61 @@ int main() {
     local.pump_host_events(nullptr);
     CHECK(next() == 111 && next() == -1);
   }
+  // The desktop clipboard: new text reaches the app once, its copies reach the desktop, and its clear takes back only
+  // what it put there itself.
+  auto clip = std::make_shared<State>();
+  {
+    frost::AndroidSurfaceManager local(std::make_unique<TestBackend>(clip));
+    CHECK(local.open_host_window());
+    const uint64_t queue = frost::AndroidSurfaceManager::kQueueBase | 1;
+    std::string text;
+    auto offer = [&](const char *value) {
+      clip->desktop = value;
+      clip->desktop_changed = true;
+      local.pump_host_events(nullptr);
+    };
+    offer("from desktop");
+    uint64_t handle = 0;
+    CHECK(local.queue_get_event(queue, &handle, true) == 0);
+    CHECK(local.event_type(handle) == frost::AndroidSurfaceManager::EVENT_TYPE_CLIPBOARD);
+    local.queue_finish_event(queue, handle);
+    CHECK(local.take_clipboard(text) == 1 && text == "from desktop" && local.take_clipboard(text) == 0);
+    offer("from desktop");  // offered again as the window regains focus: nothing new
+    CHECK(local.queue_get_event(queue, &handle, true) == -11 && local.take_clipboard(text) == 0);
+    CHECK(local.share_clipboard("from app") == 0);
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 1 && clip->desktop == "from app");
+    offer("from app");  // the app's own text coming back
+    CHECK(local.take_clipboard(text) == 0);
+    CHECK(local.share_clipboard("") == 0);
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 2 && clip->desktop.empty());
+    offer("a password");
+    CHECK(local.queue_get_event(queue, &handle) == -11);  // a native input queue never sees clipboard events
+    CHECK(local.share_clipboard("") == 0);                // a clear never takes back another program's text
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 2 && clip->desktop == "a password");
+    clip->copy_result = -EACCES;  // no focus: the copy is dropped, never placed later over something newer
+    CHECK(local.share_clipboard("late") == 0);
+    local.pump_host_events(nullptr);
+    clip->copy_result = 0;
+    local.pump_host_events(nullptr);
+    CHECK(clip->copies.size() == 2);
+    CHECK(local.share_clipboard(std::string("a\0b", 3)) == -EINVAL);
+    CHECK(local.share_clipboard(std::string(BIFROST_WINDOW_CLIPBOARD_MAX + 1, 'x')) == -EINVAL);
+  }
+  setenv("BIFROST_ANDROID_CLIPBOARD", "0", 1);
+  auto unshared = std::make_shared<State>();
+  {
+    frost::AndroidSurfaceManager local(std::make_unique<TestBackend>(unshared));
+    CHECK(local.open_host_window());
+    unshared->desktop = "kept on the desktop";
+    unshared->desktop_changed = true;
+    local.pump_host_events(nullptr);
+    std::string text;
+    CHECK(local.take_clipboard(text) == -EPERM && local.share_clipboard("from app") == -EPERM);
+    CHECK(unshared->desktop_changed && unshared->copies.empty());  // the host never read or wrote it
+  }
+  unsetenv("BIFROST_ANDROID_CLIPBOARD");
   std::puts("android_window_backend_host: checks passed");
 }

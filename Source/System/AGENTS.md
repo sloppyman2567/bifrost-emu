@@ -1,6 +1,6 @@
 # Shared runtime and host integration
 
-See [the source map](../../Docs/ARCHITECTURE.md) for subsystem entry points.
+See [the source map](../../Docs/Development/ARCHITECTURE.md) for subsystem entry points.
 `Core/Emulator/` owns startup/lifetime, `Memory/` guest mappings, `Loader/`
 ELF/dynamic linking, `Syscalls/` Linux ABI translation, `VFS/` guest paths and
 devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs.
@@ -43,7 +43,7 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   `USE_TRACY` the macros are empty. Tracy is built without its crash handler (`TRACY_NO_CRASH_HANDLER`), because guest fault
   recovery depends on the host SIGSEGV handler; it starts only through `tracy_consider_process`; and `fork_guest`'s child calls
   `tracy_fork_child`, since the profiler's threads exist only in the parent. The sources are fetched and pinned by
-  `Tools/Fetch/fetch-tracy.sh` (never committed); a new version needs the script, `Docs/PROFILING.md` and a re-check with Tracy's `capture`
+  `Tools/Fetch/fetch-tracy.sh` (never committed); a new version needs the script, `Docs/Development/PROFILING.md` and a re-check with Tracy's `capture`
   and `csvexport`, and the viewer must match it. `test_tracy_profile` covers the option, not the timeline's content.
 - Use a JIT through `FrostJIT/Runtime/EmulatorBridge.hpp`, never `FrostJIT/Compiler/FrostJIT.hpp` (private to the JIT; see the
   FrostJIT guide).
@@ -101,7 +101,7 @@ child, but a read/write lock copies its queue of waiting writers and must be re-
 (`Memory::reset_mutex_in_fork_child`); the JIT's locks join the set and the child keeps the JIT (see the FrostJIT
 guide), falling back to the interpreter when they cannot be taken. Add any new process-wide lock that
 guest syscalls take to that set, or only try-lock it and do the work uncached when it is busy (the `/proc/self/maps` caches). The exclusive monitor's bucket spinlocks are too many to take: the child clears any it
-copied held (`ExclusiveMonitor::unlock_all_in_fork_child`). `test_fork_lock_contention` and `test_fork_exec_memory` cover it. A real host-fork child's process-ending exit (`exit_group`, or `exit` from its only thread)
-uses kernel termination without host resource teardown; track that ownership
+copied held (`ExclusiveMonitor::unlock_all_in_fork_child`). `test_fork_lock_contention` and `test_fork_exec_memory` cover it. A real host-fork child's process-ending exit (`exit_group`, `exit` from its only thread, or a
+fatal signal or unhandled fault, ended in `thread_entry`; `test_fork_fatal_exit`) uses kernel termination without host resource teardown; track that ownership
 separately from `CPU::is_fork_process`, which Binder-realm apps also use for PID
 identity. The parent's display/audio connections must survive child exit.

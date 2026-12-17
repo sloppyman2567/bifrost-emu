@@ -2,7 +2,8 @@
 
 `Memory.cpp` owns the reservation, mapping index, access checks, file backing
 and guest reads/writes; `Allocation.cpp` placement, mremap growth, unmapping
-and free ranges; `Discard.cpp` madvise, userfaultfd and MREMAP_DONTUNMAP.
+and free ranges; `Discard.cpp` madvise, userfaultfd and MREMAP_DONTUNMAP;
+`HostUserfault.cpp` the host userfaultfd that backs guest registrations.
 State shared between them goes in `MemoryInternal.hpp`.
 
 - Guest memory is one host reservation: translate through the actual
@@ -40,6 +41,8 @@ State shared between them goes in `MemoryInternal.hpp`.
   through fork/remap and refault file contents after MADV_DONTNEED. `mu_` is held across a host fork
   (`mutex_for_fork`) and re-initialized in the child (`reset_mutex_in_fork_child`): a read/write lock copies its
   queue of waiting writers, which the child cannot serve.
+- File-backed `mremap_grow` walks the file and VMA indexes in order, checks each page's identity and offset, and
+  restores adjacent pages of equal permissions together. Do not extend private copying past the file's last page.
 - `mappings_snapshot` builds `/proc/self/maps` from `vmas_`, splitting runs at
   protection, file identity and offset discontinuities. Loader-copied ELF
   pages are named with `name_image`; `detach_file_locked` drops those names
@@ -52,9 +55,13 @@ State shared between them goes in `MemoryInternal.hpp`.
   one identity within a build, so the path is read once.
 - `page_kinds` classifies a run of pages (unmapped, anonymous, file-backed or loader-named) under one lock for
   `/proc/self/pagemap`; keep it in step with what `mappings_snapshot` calls file-backed, and never build a snapshot per entry.
-- `shared_futex_word` answers whether a 32-bit word lies in a writable MAP_SHARED
-  file mapping and gives its host address; the futex syscall depends on it.
-  Anonymous MAP_SHARED mappings are not covered.
+- `shared_futex_word` returns the host address for a word whose MAP_SHARED
+  file mapping has the read bit. It strips a data tag first, as the kernel keys a shared futex by its page.
+  The page flag `PAGE_PRIVATE_FUTEX` (0x40) caches only the absence of shared file backing, never a host pointer.
+  A new shared alias must clear it under exclusive `mu_` before the host mapping changes, as `map_file` does.
+  Anonymous MAP_SHARED mappings are not covered: they are private memory today, so a fork child does not share them.
+- `data_address` strips a tag only under data TBI (accesses); `untagged_address`
+  always does, for the memory-management syscalls (see the syscall guide).
 - MADV_REMOVE punches writable shared file mappings; reject unsupported,
   private, read-only and unmapped ranges with the appropriate errno. Do not
   report successful discard while retaining stale data. Check wrapping lengths.
@@ -76,6 +83,17 @@ State shared between them goes in `MemoryInternal.hpp`.
   PAN (`effective_page_prot`): write or execute implies read. Change host
   protection once per run of equal permissions, not per page; page flags and
   userfaultfd bits stay per page.
+- Software page checks are check-then-access, so ranges are also armed on the host (`HostUserfault.cpp`, SIGBUS
+  feature, user mode): registered runs before a DONTUNMAP move or a discard, and a range with nothing in it when
+  registered. Armed pages are installed only by host `UFFDIO_COPY`/`ZEROPAGE`; every path that maps over, copies out
+  of or unregisters a range calls `disarm_host_userfault_locked` first, or the emulator faults on its own registration
+  under `mu_`. Only the JIT's SIGBUS handler enables arming (`enable_host_userfault`); it replays a fault outside
+  generated code once the page is filled (`resolve_host_userfault`), zeroing it after 1 s. `--no-jit`, a refused
+  `userfaultfd` (seccomp, old kernels) and a second `Memory` keep the software flags alone.
+- A move hides a registered destination (flags 0) before the old flags change and publishes it after the pages arrive;
+  `check_access` re-reads the flags under `mu_` for that. `uffd_fill` reads its source under the same exclusive lock
+  that installs it. Without either, a handler on another CPU installs what the destination held before the move (seen
+  as ART calling a zero entry point).
 - While tracking is on, MADV_DONTNEED marks every discarded private page MISSING, registered or not: registration only
   clears the bit (`refresh_missing_locked`), it never sets it. The loop runs under the exclusive `mu_` over ART's pools,
   so it skips file pages with one ordered walk of `file_pages_` (an entry per mapped file page: a lookup per page made
@@ -104,8 +122,9 @@ State shared between them goes in `MemoryInternal.hpp`.
   `test_userfaultfd`, `test_mem_guard`, `test_lse_inline` (store replay),
   `memory_high_gap` (a 16 GiB reservation in a 512 GiB window whose cursor a hinted
   mapping pushed to the top; host `Memory` test, JIT run only), `memory_dontunmap`
-  (DONTUNMAP of a 1 GiB pool by host move and by copy; host test, JIT run only);
+  (DONTUNMAP of a 1 GiB pool by host move and by copy, reads of the destination during a move, and accesses past
+  their check; host test, JIT run only);
   `memory_allocation_room` (the room query against a full scan; host test, JIT run only);
   rebuild fixtures before comparing modes.
   Known concurrent C++ copy versus mprotect/unmap limitations are documented in
-  [the JIT guide](../../../Docs/JIT.md); do not claim native JIT recovery covers them.
+  [the JIT guide](../../../Docs/Development/JIT.md); do not claim native JIT recovery covers them.

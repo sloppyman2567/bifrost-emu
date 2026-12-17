@@ -34,6 +34,7 @@
 #include <climits>    // INT_MAX
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <mutex>
 #include <unistd.h>
 namespace arm64emu {
@@ -46,10 +47,20 @@ void FrostJIT::write_allocation_profile(size_t begin, size_t hot_end, size_t col
     // translated later are not recorded, and the file says so once.
     static uint64_t written = 0;
     static bool capped = false;
+    // A fork child opens its own file (`%p` is its pid): rows from several processes would interleave in one file at
+    // code addresses they share. No translation is running at a fork and every call flushes, so the inherited stream
+    // holds nothing unwritten.
+    static pid_t owner = 0;
     std::lock_guard<std::mutex> lock(output_mutex);
+    if (attempted && owner != getpid()) {
+        if (output) std::fclose(output);
+        output = nullptr;
+        attempted = capped = false;
+    }
     if (capped) return;
     if (!attempted) {
         attempted = true;
+        owner = getpid();
         std::string path = dbg().regalloc_profile;
         if (const auto pos = path.find("%p"); pos != std::string::npos)
             path.replace(pos, 2, std::to_string(getpid()));
@@ -106,6 +117,43 @@ bool FrostJIT::rematerialize_vreg(int v, int reg) {
     return true;
 }
 
+// All pins past R12-R15 live in registers a C call clobbers, so every op of the loop must stay in generated code:
+// plain integer work, and loads and stores that compile_guarded_mem takes, whose cold paths either call a page-check
+// stub that preserves every register or end the block. Add an op only if its emitter never calls out and returns.
+bool FrostJIT::loop_allows_extra_pins(const std::vector<IRInst>& instructions) const {
+    if (dbg().no_extra_pins || !fault_sites_ || !guest_memory_ || !window_base_) return false;
+    for (const IRInst& inst : instructions) {
+        switch (inst.op) {
+            case IROp::LOAD_MEM:
+            case IROp::STORE_MEM: {
+                const MemParams mp = inst.op == IROp::LOAD_MEM ? inst.load_mem_params() : inst.store_mem_params();
+                const int64_t offset = static_cast<int64_t>(mp.offset);
+                if (!inst.arm_pc || (mp.width != 1 && mp.width != 2 && mp.width != 4 && mp.width != 8) ||
+                    offset < INT32_MIN || offset > INT32_MAX) return false;
+                break;
+            }
+            case IROp::BRCOND_FALLTHRU:
+                // A promoted region's terminal B only polls and repeats.
+                // No call, and neither RSI nor RDI is scratch on the edge.
+                if (&inst != &instructions.back() || inst.fallthru_params().edge != FollowedEdge::None ||
+                    inst.branch_target() != current_start_pc_) return false;
+                break;
+            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::SMULH: case IROp::UMULH:
+            case IROp::UDIV: case IROp::SDIV: case IROp::AND: case IROp::OR: case IROp::XOR:
+            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR: case IROp::NOT: case IROp::NEG:
+            case IROp::SEXT: case IROp::ZEXT: case IROp::CLZ: case IROp::BFM: case IROp::UBFM: case IROp::SBFM:
+            case IROp::EXTR: case IROp::ADDS: case IROp::SUBS: case IROp::TST: case IROp::TST_ZERO:
+            case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG: case IROp::CCMP:
+            case IROp::BRCOND: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     std::array<int, 32> first_read, first_write, benefit{}, stores{};
     std::array<bool, 32> direct{};
@@ -135,6 +183,23 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
         if (!direct[a] && (first_read[a] != INT_MAX || first_write[a] != INT_MAX) &&
             (first_read[a] <= first_write[a] || !dbg().no_pin_inplace))
             candidates.push_back(a);
+    if (!instructions.empty() && instructions.back().op == IROp::BRCOND_FALLTHRU) {
+        // Prefer live-ins over written-first temporaries on a selected repeat.
+        // An intermediate used again after MULH also avoids a stack round
+        // trip if it can be read from its pin rather than a copy in RAX.
+        for (int a : candidates)
+            if (first_read[a] < first_write[a]) ++benefit[a];
+        std::bitset<4096> crosses_mulh;
+        for (size_t i = instructions.size(); i-- > 0;) {
+            const auto& op = instructions[i];
+            if (op.op == IROp::UMULH || op.op == IROp::SMULH) {
+                for (unsigned v : {op.src1, op.src2})
+                    if (v > 32 && v < last_use.size() && last_use[v] > int(i)) crosses_mulh[v] = true;
+            } else if (op.op == IROp::STORE_REG && op.dest < 31 && op.src1 < crosses_mulh.size() && crosses_mulh[op.src1]) {
+                benefit[op.dest] += 2;
+            }
+        }
+    }
     std::sort(candidates.begin(), candidates.end(), [&](int a, int b) {
         if (benefit[a] != benefit[b]) return benefit[a] > benefit[b];
         return stores[a] != stores[b] ? stores[a] > stores[b] : a < b;
@@ -145,10 +210,10 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     // copies; a constant takes none (it folds or is rematerialized); a result
     // may take the register of an operand that dies in the op; a guarded access
     // needs a scratch register besides its address and result, and one for the
-    // address when it has an offset. At most four candidate prefixes are scored;
+    // address when it has an offset. Score prefixes in benefit order;
     // no search through register permutations on Lean's compilation path.
     std::array<bool, 32> chosen{};
-    const auto peak_temporaries = [&]() {
+    const auto peak_temporaries = [&](bool discount_pin_results = false) {
         std::array<bool, 4096> live{};
         int live_count = 0, peak = 0;
         for (size_t i = 0; i < instructions.size(); ++i) {
@@ -166,6 +231,26 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
                 if (v > 32 && v < 4096 && last_use[v] == int(i) && live[v]) {
                     live[v] = false; --live_count;
                 }
+            // scan_pin_dests and scan_pin_reads can use the destination pin for
+            // subsequent reads. Stop charging the temporary after the store if
+            // the pin lasts through its final use. This affects the estimate
+            // only. The emitter still checks each reader before using the pin.
+            if (discount_pin_results && inst.op == IROp::STORE_REG && !inst.is_fp_store() &&
+                inst.dest < 31 && chosen[inst.dest] &&
+                inst.src1 < live.size() && live[inst.src1] && i && instructions[i - 1].dest == inst.src1) {
+                bool survives = true;
+                for (int j = int(i) + 1; j < last_use[inst.src1]; ++j) {
+                    const auto& next = instructions[j];
+                    if (next.op == IROp::STORE_REG && !next.is_fp_store() && next.dest == inst.dest) {
+                        survives = false;
+                        break;
+                    }
+                }
+                if (survives) {
+                    live[inst.src1] = false;
+                    --live_count;
+                }
+            }
             if (defines) {
                 live[inst.dest] = true; ++live_count;
             }
@@ -175,17 +260,61 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     };
     const int peak_unpinned = peak_temporaries();
     int best = 0, score = 0, best_score = 0;
-    for (int k = 1; k <= NUM_PIN_REGS && k <= int(candidates.size()); ++k) {
+    const int pin_limit = loop_allows_extra_pins(instructions) ? NUM_PIN_REGS : NUM_SAVED_PIN_REGS;
+    for (int k = 1; k <= pin_limit && k <= int(candidates.size()); ++k) {
         score += benefit[candidates[k - 1]];
         chosen[candidates[k - 1]] = true;
         const int extra_pressure = std::max(0, peak_temporaries() - (NUM_ALLOC_REGS - k)) -
                                    std::max(0, peak_unpinned - NUM_ALLOC_REGS);
+        // The extra two come out of the scratch pool, so they are taken only while every temporary still fits.
+        if (k > NUM_SAVED_PIN_REGS && extra_pressure > 0) break;
         const int value = score - 2 * extra_pressure;
         if (value > best_score) { best = k; best_score = value; }
     }
     for (int k = 0; k < best; ++k) {
         arch_pin_[candidates[k]] = PIN_REGS[k];
         pinned_host_regs_ |= 1u << PIN_REGS[k];
+    }
+
+    if (best != NUM_PIN_REGS || candidates.size() <= NUM_PIN_REGS || dbg().no_pin_inplace) return;
+    // R9/R11/R8 are safe only on paths that use allocator-selected registers
+    // and the ordinary self-loop back edge. No calls, stores, side exits or
+    // fixed uses of these pins. Leave RAX/RCX/RDX for operands and results.
+    int scratch = 3;
+    for (const IRInst& inst : instructions) {
+        switch (inst.op) {
+            case IROp::LOAD_MEM:
+                // Even a dead address must coexist with the compare and page
+                // registers in compile_guarded_mem, plus any effective address.
+                if (inst.load_mem_params().offset || data_tbi()) scratch = 4;
+                break;
+            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR:
+            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+            case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:
+            case IROp::ADDS: case IROp::SUBS: case IROp::TST:
+                break;
+            case IROp::BRCOND: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
+                if (inst.aux == 1) return;  // mid-block exit (Branch.cpp)
+                break;
+            default:
+                return;
+        }
+    }
+    // A longer prefix can fit even when the shorter one didn't: pinning
+    // another input can remove a temporary at the peak.
+    int extra = 0, fit = 0;
+    int invariant[std::size(INVARIANT_PIN_REGS)];
+    for (int a : candidates) {
+        if (chosen[a] || stores[a]) continue;
+        if (extra == int(std::size(INVARIANT_PIN_REGS)) || NUM_ALLOC_REGS - best - extra <= scratch) break;
+        invariant[extra++] = a;
+        chosen[a] = true;
+        if (peak_temporaries(true) <= NUM_ALLOC_REGS - best - extra) fit = extra;
+    }
+    for (int k = 0; k < fit; ++k) {
+        arch_pin_[invariant[k]] = INVARIANT_PIN_REGS[k];
+        pinned_host_regs_ |= 1u << INVARIANT_PIN_REGS[k];
     }
 }
 // Bounds-check helper: ensures vreg index is within the fixed-size arrays.
@@ -372,9 +501,8 @@ int FrostJIT::alloc_reg(int preferred) {
     // read) are evicted first: a dead eviction costs at most a spill store
     // and never a reload, while LRU can evict a hot vreg that is needed
     // again on the very next op. Provably minimizes reloads for
-    // straight-line basic blocks; the exact future is free because
-    // vreg_uses_ comes from the same block use-scan that already produces
-    // kills_per_op_ and vreg_last_use_op_.
+    // straight-line basic blocks. next_use_after builds the use lists
+    // here if the planner did not need them.
     int best_r = -1;
     int best_score = -1;  // furthest next use wins; dead (no next use) = INT_MAX
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
@@ -630,7 +758,7 @@ void FrostJIT::flush_all_vregs() {
 }
 // Before a conditional branch whose two paths are emitted one after the
 // other: everything is spilled except the loop-carried pins. Those stay
-// mapped and dirty in R12-R15, which neither path's flag commit touches, so
+// mapped and dirty in their PIN_REGS, which neither path's flag commit touches, so
 // a self-loop iteration stores none of them and each exit writes them back.
 void FrostJIT::flush_all_vregs_but_pins() {
     uint16_t m = dirty_host_regs_;
@@ -768,28 +896,12 @@ void FrostJIT::flush_scratch_host_regs(uint16_t mask) {
     }
 }
 // ── vreg_last_use_this_op ──────────────────────────────────────────────
-// True if scratch vreg `v` has its LAST use at the current op (i.e. it is
-// dead once the current op has been emitted) and is NOT the dest of the
-// current op. The current op index is cur_op_index_, set in
-// translate_block's compile loop. Used by the flush-skip fast paths in
-// UBFM/SBFM/LOAD_MEM/STORE_MEM: a dead scratch vreg already cached in
-// the destination host reg needs neither a spill (no later reader) nor a
-// reload (the value is already there).
+// Equivalent to membership in the final-use list, including an in-place
+// source. Only release excludes the destination, not this query.
 bool FrostJIT::vreg_last_use_this_op(int v) const {
-    if (cur_op_index_ >= kill_ops_) return false;
-    const auto& kills = kills_per_op_[cur_op_index_];
-    for (uint16_t k : kills) {
-        if (k == v) return true;
-    }
-    return false;
+    return cur_op_index_ < kill_ops_ && v >= 32 && v <= vreg_last_use_high_ &&
+           vreg_last_use_op_[v] == static_cast<int>(cur_op_index_);
 }
-// ── next_use_after (Belady's eviction) ──────────────────────────────────
-// First IR op index (>= cur) that reads vreg `v`, or -1 if `v` is dead
-// (no remaining reader). Dead vregs are the best eviction candidates — a
-// dead eviction costs at most a spill store and never a reload. The
-// per-vreg use lists come from the same block use-scan that builds
-// kills_per_op_, so within a basic block the future is fully known and
-// evicting the furthest-next-use vreg is provably reload-optimal.
 void FrostJIT::reset_vreg_uses() {
     if (vreg_uses_.size() != 4096) {
         vreg_uses_.assign(4096, {});
@@ -798,7 +910,17 @@ void FrostJIT::reset_vreg_uses() {
     }
     vreg_uses_touched_.clear();
 }
-int FrostJIT::next_use_after(int v, size_t cur) const {
+// First read strictly after cur. The original instructions are in scope
+// only during emission. With at least one scratch read the first build
+// makes the touched list nonempty, so later queries never scan again.
+// Do not test the pin mask here: emitters temporarily pin operands too.
+int FrostJIT::next_use_after(int v, size_t cur) {
+    if (vreg_uses_touched_.empty() && vreg_last_use_high_ >= 32 &&
+        kill_ops_ && cur_insts_) {
+        visit_scratch_reads(*cur_insts_, [&](uint16_t src, size_t i) {
+            note_vreg_use(src, static_cast<uint16_t>(i));
+        });
+    }
     if (v < 0 || static_cast<size_t>(v) >= vreg_uses_.size()) return -1;
     const std::vector<uint16_t>& u = vreg_uses_[v];
     for (uint16_t idx : u) {
@@ -961,12 +1083,13 @@ void FrostJIT::invalidate_all_vregs() {
     }
     dirty_host_regs_ = 0;
     // Phase 2 (loop-carried arch-GPR pinning): RESTORE the pin mappings.
-    // The pins (R12-R15) hold the CURRENT arch-vreg values at runtime —
+    // The pins hold the CURRENT arch-vreg values at runtime —
     // they survive whatever invalidate_all_vregs' callers do: the CSEL
-    // flag-materialize path clobbers only FLAGS3 (RAX/RCX/RDX/R8), and
+    // flag-materialize path clobbers only FLAGS3 (RAX/RCX/RDX), and
     // call-like ops (CALL_INTERP / SVC / vDSO) are EXCLUDED from pinned
     // blocks by the eligibility scan (has_call), so a call can never
-    // modify cpu.regs[a] under a live pin. Dropping the mapping here
+    // modify cpu.regs[a] under a live pin, and a loop with pins in RSI or RDI
+    // has no op that calls out at all (loop_allows_extra_pins). Dropping the mapping here
     // (as the original invalidate did) strands a pinned vreg: a later
     // LOAD_REG reads cpu.regs[a], which is STALE for a deferred store —
     // the CoreMark region corruption (LOAD_REG x0 after a CSEL read the

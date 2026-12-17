@@ -3,7 +3,7 @@
 // bifrost-emu historically configured itself through CLI flags and a
 // growing pile of BIFROST_* env vars (BIFROST_NO_THREAD_JIT,
 // BIFROST_JIT_VERIFY, BIFROST_ENABLE_FWD, BIFROST_THUNK_GRAPHICS,
-// BIFROST_SYSCALL_TRACE, …). The config system unifies all of these into a
+// …). The config system unifies all of these into a
 // single Config struct that can be loaded from a TOML-ish file, set
 // programmatically by C API consumers, or filled in from CLI flags by
 // Source/Main.cpp.
@@ -56,7 +56,6 @@
 //
 //   [signal]
 //   forward_host = true     # forward SIGINT/SIGTERM/SIGCHLD to guest
-//   trace_syscalls = false  # BIFROST_SYSCALL_TRACE
 //
 //   [perf]
 //   stats_interval = 0      # 0 = no periodic instruction statistics
@@ -101,7 +100,6 @@ struct Config {
     std::string guest_cwd     = "/";
     // ── [signal] ─────────────────────────────────────────────────────
     bool     forward_host_signals = true;
-    bool     trace_syscalls    = false;
     // ── [perf] ───────────────────────────────────────────────────────
     // Per-CPU instruction counter is always on; this controls the
     // periodic stats printout interval (in instructions). 0 = silent.

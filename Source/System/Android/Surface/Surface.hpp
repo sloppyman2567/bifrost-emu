@@ -126,6 +126,12 @@ public:
     void display_size(int32_t& width, int32_t& height) const;
     // The desktop's colour scheme: 2 dark, 1 light, 0 unknown (the window backend's system_theme()).
     int system_theme() const;
+    // The desktop clipboard, shared as text with the play window while it has focus (the Clipboard setting,
+    // BIFROST_ANDROID_CLIPBOARD=0, turns it off). After an EVENT_TYPE_CLIPBOARD event take_clipboard gives the new
+    // desktop text (1; 0 none). share_clipboard sends the app's copy; empty clears only what the app put there.
+    // Any thread: the window thread's pump makes the backend calls. -EPERM while sharing is off.
+    int take_clipboard(std::string& text);
+    int share_clipboard(std::string text);
     int set_window_identity(const std::string& title, const uint8_t* rgba, int32_t width, int32_t height);
     // The managed launcher's text input: while active the host reports committed
     // text and composition as EVENT_TYPE_TEXT events, in order with key events.
@@ -149,6 +155,11 @@ public:
     int bind_native_window(uint64_t guest_window, uint64_t handle, int32_t width = 0, int32_t height = 0);
     uint64_t surface_handle(uint64_t guest_window) const;
     int present_pixels(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels);
+    // Presents w x h pixels of RGBA_8888 rows (a gralloc buffer's bytes), row_stride bytes apart. An opaque
+    // surface's alpha is ignored, as SurfaceFlinger ignores it on an opaque layer (SurfaceControl.OPAQUE, which a
+    // SurfaceView without an alpha format sets): GPU producers often leave it zero.
+    int present_rgba(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rows,
+                     int64_t row_stride);
     // A surface's frame in window pixels and the size of the buffer scaled to it (SurfaceHolder.setFixedSize; the
     // frame's size otherwise). width()/height() report that holder size.
     int surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h);
@@ -162,7 +173,7 @@ public:
     void release(uint64_t handle);
     void register_egl_surface(uint64_t egl_surface, uint64_t handle);
     void destroy_egl_surface(uint64_t egl_surface);
-    bool present_egl_surface(uint64_t egl_surface);
+    bool present_egl_surface(uint64_t egl_surface, uint64_t egl_display = 0);
     // When this EGL surface's frame may reach the host (CLOCK_MONOTONIC ns),
     // or 0 for now (present_slot; swap interval 0 is unpaced).
     int64_t present_deadline(uint64_t egl_surface, int swap_interval);
@@ -176,11 +187,12 @@ public:
     // sleep would otherwise lose up to a period on every late frame.
     static int64_t present_slot(int64_t now, int64_t period, int swap_interval, int64_t& last);
     int set_surface_opaque(uint64_t handle, bool opaque);
-    // Managed framework popup windows, software-drawn by the guest (op 9/10).
+    // Managed framework popup windows, software-drawn by the guest (ops 9, 10, 34).
     int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb);
-    // show_popup when only the cx, cy, cw x ch part of argb changed since the last call for this id.
+    // A nonzero stride (pixels) selects premultiplied RGBA from a locked Surface image.
+    // Zero selects the original tightly packed straight ARGB popup format.
     int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb,
-                     int32_t cx, int32_t cy, int32_t cw, int32_t ch);
+                     int32_t cx, int32_t cy, int32_t cw, int32_t ch, int32_t rgba_stride = 0);
     void remove_popup(uint32_t id);
     bool surface_opaque(uint64_t handle) const;
 
@@ -192,8 +204,9 @@ public:
     int32_t set_buffers_geometry(int32_t w, int32_t h, int32_t fmt, uint64_t handle = 0);
     // The app's ANativeWindow_setBuffersGeometry on a host window (libnativewindow: buffer format and user dimensions,
     // scaled to the window): any format, and only the buffers EGL draws into change size, stretched to the surface's
-    // frame. Nothing resizes the window and width()/height() keep the default size. Zero restores it. On the window
-    // itself only the format is kept: its EGL buffer stays the window's size.
+    // frame. Nothing resizes the window and width()/height() keep the default size. A zero size restores it, and
+    // format 0 the default format (RGBA_8888). On the window itself only the format is kept: its EGL buffer stays the
+    // window's size.
     int32_t native_window_geometry(uint64_t handle, int32_t w, int32_t h, int32_t fmt);
     // A perform call that succeeded on the framework Surface behind a host surface (window_perform.c, op 29), with
     // Surface::perform's meaning: SET_BUFFERS_USER_DIMENSIONS (15) and SET_BUFFERS_DIMENSIONS (8) take a width and a
@@ -350,6 +363,10 @@ public:
     // `managed` is the managed launcher's op 3, which also takes the private
     // device events; AInputQueue callers never receive them.
     int queue_get_event(uint64_t queue, uint64_t* out_event, bool managed = false);
+    // Pumps the window and takes one queued gamepad connection as an event, leaving every other event queued; false
+    // when there is none. The managed launcher takes the pads connected before app code runs into the first device
+    // list, as InputManagerService.getInputDeviceIds has them: only later ones are reported as added.
+    bool take_gamepad_connection(uint64_t* out_event);
     // AInputQueue_preDispatchEvent: 0 = not consumed.
     int queue_pre_dispatch(uint64_t queue, uint64_t event);
     // AInputQueue_finishEvent.
@@ -401,6 +418,8 @@ public:
     // Private: the desktop's colour scheme changed (action 1 dark, 0 light). Only the managed launcher takes it, to
     // change the system's night mode and tell the app.
     static constexpr int32_t EVENT_TYPE_THEME = 0x103;
+    // Private: the desktop clipboard has new text (take_clipboard). Only the managed launcher takes it.
+    static constexpr int32_t EVENT_TYPE_CLIPBOARD = 0x104;
 
  private:
     AndroidSurfaceManager();
@@ -579,6 +598,14 @@ public:
     Slot slots_[32];
     int32_t last_pump_w_ = -1, last_pump_h_ = -1;
     bool stats_overlay_unsupported_ = false;  // the window backend cannot draw popup layers
+    // Clipboard sharing. The strings and flags below it are guarded by mu_.
+    void pump_clipboard_();
+    std::atomic<bool> clipboard_shared_{false};  // set when the window opens
+    std::string clipboard_desktop_;   // the text the desktop and the app last agreed on
+    std::string clipboard_incoming_;  // desktop text waiting for take_clipboard
+    std::string clipboard_outgoing_;  // the app's copy waiting for the window thread
+    bool clipboard_has_incoming_ = false, clipboard_has_outgoing_ = false;
+    bool clipboard_from_app_ = false;  // the desktop holds what the app put there
 
     uint64_t alloc_event_slot_(const InputEvent& ev);  // caller holds mu_
 };

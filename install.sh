@@ -5,7 +5,8 @@
 #   sh install.sh                         # asks what to install
 #   sh install.sh --emulator              # the emulator only
 #   sh install.sh --asgard                # the emulator and Asgard (Android)
-#   sh install.sh --rootfs | --no-rootfs  # a Linux rootfs for the emulator (default: asked)
+#   sh install.sh --reuse-build           # install existing emulator + Asgard; asks before building anything
+#   sh install.sh --rootfs | --no-rootfs  # a Linux rootfs for the emulator (default: asked, except with --asgard)
 #   sh install.sh --prefix DIR            # install under DIR instead of ~/.local
 #   sh install.sh --skip-deps             # use the host packages already installed
 #   sh install.sh --dry-run               # print the plan and change nothing
@@ -57,6 +58,7 @@ MODE=""
 WANT_ROOTFS=""
 PREFIX=${BIFROST_PREFIX:-${HOME:?HOME is not set}/.local}
 SKIP_DEPS=0
+REUSE_BUILD=0
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -68,6 +70,7 @@ while [ $# -gt 0 ]; do
         --prefix)    [ $# -ge 2 ] || die "--prefix needs a directory"
                      PREFIX=$2; shift ;;
         --skip-deps) SKIP_DEPS=1 ;;
+        --reuse-build) REUSE_BUILD=1 ;;
         --dry-run)   DRY_RUN=1 ;;
         --help|-h)   usage; exit 0 ;;
         *)           die "unknown option: $1 (try --help)" ;;
@@ -80,6 +83,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || die "cannot find this scrip
 if [ ! -f "$ROOT/Makefile" ] || [ ! -d "$ROOT/Scripts/Setup" ]; then
     die "run this from a bifrost-emu clone: git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu && sh install.sh"
 fi
+INVOKED_FROM=$(pwd -P) || die "cannot find the directory where this installer was started"
 cd "$ROOT" || die "cannot enter $ROOT"
 
 case "$PREFIX" in
@@ -161,27 +165,38 @@ if is_immutable && ! in_container; then
 fi
 
 # ── What to install ────────────────────────────────────────────────────
-if [ -z "$MODE" ]; then
+ASKED=0
+if [ -z "$MODE" ] && [ "$REUSE_BUILD" = 0 ]; then
+    ASKED=1
     say ""
     say "${BOLD}What would you like to install?${RESET}"
     say "Everything goes under $PREFIX."
-    say "  1) bifrost-emu              run ARM64 Linux programs"
+    say "  1) bifrost-emu              run ARM64 Linux programs (default)"
     say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.3 GB of downloads)"
+    say "  3) reuse existing build   install Bifrost + Asgard from what is already built"
     while :; do
-        printf 'Choice [1/2]: '
+        printf 'Choice [1/2/3, Enter = 1]: '
         read -r answer || die "no answer; run again with --emulator or --asgard"
         case "$answer" in
-            1) MODE=emulator; break ;;
+            1|'') MODE=emulator; break ;;
             2) MODE=asgard; break ;;
-            *) say "Please type 1 or 2." ;;
+            3) MODE=asgard; REUSE_BUILD=1; break ;;
+            *) say "Please type 1, 2 or 3." ;;
         esac
     done
 fi
 
-if [ "$MODE" = emulator ] && [ -z "$WANT_ROOTFS" ]; then
+if [ "$REUSE_BUILD" = 1 ]; then
+    MODE=${MODE:-asgard}
+    [ "$WANT_ROOTFS" != 1 ] || die "--reuse-build cannot build a Linux rootfs; omit --rootfs"
+    WANT_ROOTFS=0
+fi
+
+# The menu sets up the plain emulator the same way with or without Android. --asgard alone stays unattended.
+if [ -z "$WANT_ROOTFS" ] && { [ "$MODE" = emulator ] || [ "$ASKED" = 1 ]; }; then
     say ""
     say "${BOLD}A Linux rootfs?${RESET}"
-    say "Dynamically linked ARM64 programs need one (about 235 MB, toolchains and libraries)."
+    say "Dynamically linked ARM64 programs need one (about 4 MB for guest glibc and musl)."
     say "Android apps do not use it; you can install it later with: bifrost-emu --setup-rootfs"
     printf 'Install it now? [Y/n]: '
     read -r answer || die "no answer; pass --rootfs or --no-rootfs"
@@ -192,6 +207,30 @@ if [ "$MODE" = emulator ] && [ -z "$WANT_ROOTFS" ]; then
 fi
 [ -n "$WANT_ROOTFS" ] || WANT_ROOTFS=0
 
+if [ "$REUSE_BUILD" = 1 ]; then
+    step "Installing the existing build to $PREFIX"
+    run make install-check INSTALL_EXISTING=1
+    if [ "$MODE" = asgard ]; then
+        # An offline install refuses Android files that are missing or out of date. Someone at the keyboard can have
+        # them built instead: without --offline, install-asgard builds those first.
+        OFFLINE=1
+        if [ "$DRY_RUN" = 0 ] && { [ "$ASKED" = 1 ] || [ -t 0 ]; } \
+            && ! report=$(python3 -B Scripts/Android/android_provisioning.py --check); then
+            say ""
+            printf '%s\n' "$report" | grep -v '^Run: ' || true
+            printf 'Build them now? This may download files. [Y/n]: '
+            read -r answer || die "nothing was installed"
+            case "$answer" in
+                n|N|no|NO) die "nothing was installed" ;;
+                *)         OFFLINE=0 ;;
+            esac
+        fi
+        run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install-asgard PREFIX="$PREFIX" ASGARD_OFFLINE="$OFFLINE" \
+            || die "nothing was installed (the reason is above); 'make android-provision' brings the Android files up to date"
+    fi
+    run env BIFROST_INSTALL_PREFLIGHT_DONE=1 make install PREFIX="$PREFIX" INSTALL_EXISTING=1
+else
+
 # ── Host packages ──────────────────────────────────────────────────────
 step "Host packages"
 if [ "$SKIP_DEPS" = 1 ]; then
@@ -200,15 +239,15 @@ else
     note "${DISTRO:-this distribution}${MANAGER:+, using $MANAGER when something is missing}"
     if [ "$DRY_RUN" = 1 ]; then
         if [ "$MODE" = asgard ]; then
-            run Scripts/Setup/install-deps.sh --dry-run
+            run bash Scripts/Setup/install-deps.sh --dry-run
         else
-            run Scripts/Setup/install-deps.sh --no-asgard --dry-run
+            run bash Scripts/Setup/install-deps.sh --no-asgard --dry-run
         fi || die "could not work out the missing packages"
     else
         if [ "$MODE" = asgard ]; then
-            run Scripts/Setup/install-deps.sh --yes
+            run bash Scripts/Setup/install-deps.sh --yes
         else
-            run Scripts/Setup/install-deps.sh --no-asgard --yes
+            run bash Scripts/Setup/install-deps.sh --no-asgard --yes
         fi || die "installing the host packages failed"
     fi
 fi
@@ -274,9 +313,11 @@ fi
 # ── Linux rootfs ───────────────────────────────────────────────────────
 if [ "$WANT_ROOTFS" = 1 ]; then
     step "Installing the Linux rootfs"
-    note "about 235 MB of guest toolchains, then the libraries; an interrupted run resumes"
-    run Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" || die "the rootfs setup failed; run this again to resume"
+    note "about 4 MB of pinned guest libraries; reruns keep verified downloads"
+    run bash Scripts/Setup/install-rootfs.sh --prefix "$PREFIX" || die "the rootfs setup failed; run this again to resume"
 fi
+
+fi  # fresh setup
 
 # ── Done ───────────────────────────────────────────────────────────────
 step "Done"
@@ -285,21 +326,48 @@ if [ "$DRY_RUN" = 1 ]; then
 else
     say "Installed under $PREFIX"
 fi
-case ":$PATH:" in
-    *":$PREFIX/bin:"*) ;;
-    *)
-        say ""
-        say "Add it to your PATH (once), then open a new terminal:"
-        say "  echo 'export PATH=\"$PREFIX/bin:\$PATH\"' >> ~/.profile"
-        ;;
-esac
+# Quote one path as a copyable command word in POSIX shells and fish.
+quote_path() {
+    printf "'"
+    remainder=$1
+    while :; do
+        plain=${remainder%%[\'\\]*}
+        printf '%s' "$plain"
+        remainder=${remainder#"$plain"}
+        case "$remainder" in
+            \'*) printf '%s' "'\\''"; remainder=${remainder#?} ;;
+            \\*) printf '%s' "'\\\\'"; remainder=${remainder#?} ;;
+            *) printf "'"; return ;;
+        esac
+    done
+}
+
+show_path_selection() {
+    expected=$PREFIX/bin/$1
+    # Relative PATH entries are relative to the caller, not the source folder.
+    selected=$(CDPATH= cd -- "$INVOKED_FROM" && command -v "$1") || selected=
+    if [ -z "$selected" ]; then
+        say "$1 is not on PATH. Use the full path below."
+        return
+    fi
+    case "$selected" in
+        /*) ;;
+        *) selected=$INVOKED_FROM/$selected ;;
+    esac
+    if [ "$selected" != "$expected" ] && ! [ "$selected" -ef "$expected" ]; then
+        say "$1 on PATH currently points to $(quote_path "$selected"). Use the full path below."
+    fi
+}
+
 say ""
+show_path_selection bifrost-emu
+[ "$MODE" != asgard ] || show_path_selection asgard
+emulator_command=$(quote_path "$PREFIX/bin/bifrost-emu")
+say "  $emulator_command ./program-arm64  # run a Linux ARM64 program"
+[ "$WANT_ROOTFS" = 1 ] || say "  $emulator_command --setup-rootfs  # add Linux guest libraries later"
 if [ "$MODE" = asgard ]; then
-    say "  bifrost-emu game.apk        install and run an Android app"
-    say "  asgard launcher             a library of the apps you installed"
-else
-    say "  bifrost-emu ./program-arm64  run a Linux ARM64 program"
-    [ "$WANT_ROOTFS" = 1 ] || say "  bifrost-emu --setup-rootfs   later, if a program needs shared libraries"
+    say "  $emulator_command game.apk  # install and run an Android app"
+    say "  $(quote_path "$PREFIX/bin/asgard") launcher  # open the app library"
 fi
 if in_container; then
     say ""

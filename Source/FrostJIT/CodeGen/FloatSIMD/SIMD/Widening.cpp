@@ -186,11 +186,27 @@ bool FrostJIT::compile_simd_widening_(const IRInst& inst) {
         // to double width (|a|-|b| pattern is extension-safe because the
         // result is non-negative). Accumulate variants add Vd.
         case IROp::SIMD_ABDL: {
+            const SimdSubopParams sp = inst.abdl_params();
+            if (vec_cache_active_ && !fp_cache_active_ && sp.esize == 1 &&
+                sp.subop == 1 && !sp.q && has_sse41()) {
+                // Low-half UABDL .8h: the unsigned byte difference fits in
+                // one byte. Read both sources before updating an aliased Vd.
+                int a = vec_xmm(inst.src1), b = vec_xmm(inst.src2);
+                if (a < 0) { a = 0; load_vec(a, inst.src1); }
+                if (b < 0) { b = 1; load_vec(b, inst.src2); }
+                emit_vex3(1, false, a, 1, 2, b, true, 0xDE);   // vpmaxub xmm2, a, b
+                emit_vex3(1, false, a, 1, 0, b, true, 0xDA);   // vpminub xmm0, a, b
+                emit_vex3(1, false, 2, 1, 2, 0, true, 0xF8);   // vpsubb xmm2, xmm2, xmm0
+                const int dest = vec_xmm(inst.dest);
+                emit_vex3(2, false, 0, 1, dest >= 0 ? dest : 2, 2, true, 0x30); // vpmovzxbw
+                if (dest >= 0) vec_cache_mark_dirty(inst.dest);
+                else store_vec(2, inst.dest, true);
+                return true;
+            }
             // 32-bit max/min and unsigned 16-bit max/min below require SSE4.1.
             if (vec_cache_active_ || !has_sse41()) {
                 emit_call_interp(inst.arm_pc, false); return true;
             }
-            const SimdSubopParams sp = inst.abdl_params();
             const int esize = static_cast<int>(sp.esize);
             const bool q = sp.q;
             const int subop = static_cast<int>(sp.subop);
@@ -425,8 +441,12 @@ bool FrostJIT::compile_simd_widening_(const IRInst& inst) {
             const int idx = static_cast<int>(mp.lane);
             const bool q = mp.q;
             const bool widen = (subop >= 3 && subop <= 8) || subop == 11;
-            if (vec_cache_active_ || !has_sse41() || esize == 1 ||
-                esize > 4 || subop >= 9) {
+            // Keep supported widening halfword forms in the full-vector
+            // cache. load_vec/store_vec handle both cached and spilled slots,
+            // and the accumulator is read before overwriting any alias.
+            const bool cacheable = esize == 2 && subop >= 3 && subop <= 8;
+            if ((vec_cache_active_ && (!cacheable || fp_cache_active_)) ||
+                !has_sse41() || esize == 1 || esize > 4 || subop >= 9) {
                 emit_call_interp(inst.arm_pc, false); return true;
             }
             clobber_flags();

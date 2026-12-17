@@ -1,6 +1,6 @@
 # Test history
 
-Dated test checkpoints moved out of [the test guide](../TESTS.md), unchanged and in their original order. Each records the revision and scope tested at that time; earlier failures and totals remain as history, and later checkpoints supersede earlier results.
+Dated test checkpoints moved out of [the test guide](../Development/TESTS.md), unchanged and in their original order. Each records the revision and scope tested at that time; earlier failures and totals remain as history, and later checkpoints supersede earlier results.
 
 ## Shell-level differential testing (2026-10-24)
 
@@ -1421,7 +1421,7 @@ service-process exit, persisted/namespaced jobs and window/surface lifecycle.
 The full 29-case suite was not rerun after this fixture-only correction.
 
 Permission/return contracts were checked against the pinned Android 15 server
-sources linked in the [runtime guide](../Android/ANDROID_RUNTIME_REFERENCE.md#user-and-idle-policy-queries-2026-10-14).
+sources linked in the [runtime guide](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#user-and-idle-policy-queries-2026-10-14).
 The score-query denial was checked against
 [ActivityManagerService.ProcessInfoService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)
 and the provisioned `platform.xml` grants.
@@ -1460,7 +1460,7 @@ use I420. VPX now uses slice-only threading. It also writes a packed Y, V, U
 frame at the decoded size, ignoring the guest's stale output size, as the
 emulator's `getImage` does. Contexts are keyed by codec family, because both
 VPX modules use ID 1. See the
-[runtime guide](../Android/ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14).
+[runtime guide](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14).
 
 `make test-android-goldfish-media` (`Tests/Unit/android_goldfish_media_host.cpp`,
 165 checks, needs `USE_MEDIA=1` with FFmpeg) drives the device through
@@ -1987,7 +1987,7 @@ allocator survives app disconnects, not simultaneous full-game compatibility.
 `test_asgard.py` passes all four JIT/interpreter pairs, peer-death cases and the
 eight-process stress test. EGL native-buffer/external-texture import and media
 decoding are excluded. Commands and source references are in the
-[runtime guide](../Android/ANDROID_RUNTIME_REFERENCE.md#software-gralloc5-2026-10-13).
+[runtime guide](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#software-gralloc5-2026-10-13).
 
 Final validation for this milestone: SDL/GL and headless emulator/library builds,
 guest adapters and launcher build, generated-table check, strict GPU-enabled JIT
@@ -2299,7 +2299,7 @@ established by these checks.
 
 ## Planned codegen and CoreMark acceptance
 
-The [state-retention codegen plan](../JIT.md#planned-codegen-retaining-guest-state-across-regions)
+The [state-retention codegen plan](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)
 and [roadmap milestones](roadmap-2026-11-25.md#jit-codegen-retain-guest-state-across-hot-regions)
 are future work. Use these acceptance gates as each stage is implemented:
 
@@ -2700,7 +2700,7 @@ This is the headless `onCreate` checkpoint, with zero presented frames; it
 does not establish gameplay performance or rendering correctness. Existing
 interactive sessions were left running on their original binaries.
 The scoped vector-throughput and data-mapping benchmarks, their results,
-and the remaining native-FP semantic gaps are documented in [JIT.md](../JIT.md).
+and the remaining native-FP semantic gaps are documented in [JIT.md](../Development/JIT.md).
 
 ### SpongeBob managed Activity creation (2026-10-07)
 
@@ -2776,7 +2776,7 @@ times, including startup and translation, using the same binary with/without
 These synthetic observations show about 0–9% shorter execution in this sample;
 they do not establish game FPS gains or results on another Linux host. The
 signal API/context and async-signal-safety design were checked against Linux
-man-pages linked from [JIT.md](../JIT.md#registered-native-memory-faults).
+man-pages linked from [JIT.md](../Development/JIT.md#registered-native-memory-faults).
 
 ### Guest memory as one host reservation (2026-10-07)
 
@@ -2847,7 +2847,7 @@ schema-4 default root, four concurrent runs pass. `ActivityProbe` takes
 131.4 s JIT and 226.1 s interpreter; the framework probe takes 63.5 s and
 119.0 s. Wall time is 227 s. The ART JNI fixture passes in both engines. The
 loader fixture passes, and the package tests pass 6/6. All six Bionic
-bootstrap variants pass. See [ANDROID_RUNTIME.md](../Android/ANDROID_RUNTIME.md).
+bootstrap variants pass. See [ANDROID_RUNTIME.md](../Development/Android/ANDROID_RUNTIME.md).
 
 Focused additions:
 
@@ -3020,7 +3020,7 @@ checkpoint above.
 
 The bounded real Android 15 `app_process64` probe reaches `FRAMEWORK_OK` and
 exits zero in both Bifrost engines with ART nterp and ART JIT enabled. See
-[ANDROID_RUNTIME.md](../Android/ANDROID_RUNTIME.md) for provisioning, exact commands and
+[ANDROID_RUNTIME.md](../Development/Android/ANDROID_RUNTIME.md) for provisioning, exact commands and
 remaining framework boundaries. QEMU on the same schema-3 root loads the
 mainline connectivity JNI library, then stops at the missing host Binder device.
 
@@ -3083,7 +3083,7 @@ A fresh extraction independently reproduces the 309-file ART inventory and
 the 156-file Media NDK inventory after sharing their disk extractor.
 Real ART loads in both engines but encounters unsupported UADALP before
 VM creation; the experimental DEX/JNI test deliberately remains a failing
-development gate. See [the ART checkpoint](../Android/ANDROID_RUNTIME_REFERENCE.md#experimental-same-image-art-bootstrap).
+development gate. See [the ART checkpoint](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#experimental-same-image-art-bootstrap).
 
 The earlier October 5 native APK/service-manager checkpoint passes **273/273 in
 JIT mode** with no skips (223 s) and **266/266 in interpreter mode**, with seven
@@ -3103,7 +3103,7 @@ performs 100 round-trips and verifies server pixels through actual guest libX11.
 The later window-plugin refinement passes 33/33 native Wayland Android surface
 checks in both engines, with both built-in and loadable SDL/EGL backends. Downloaded
 Mesa demos still fail at EGL/GLX integration; see the
-[window backend validation](../Android/ANDROID_WINDOW_PLUGINS.md).
+[window backend validation](../Development/Android/ANDROID_WINDOW_PLUGINS.md).
 
 The refreshed checks also pass:
 
@@ -3196,8 +3196,8 @@ native Wayland desktop and GPU; it is separate from the main suite.
 `android_service_manager` is registered in the main runner, which supplies
 `--android-services` for this fixture. Its 52 checks pass in both engines and
 through Bionic inside the APK. Raw Binder behavior remains covered by the
-existing transport/object/exit fixtures. See [APK limits](../Android/ANDROID_APK.md) and
-[service-manager scope](../Android/ANDROID_BINDER.md).
+existing transport/object/exit fixtures. See [APK limits](../Players/ANDROID_APK.md) and
+[service-manager scope](../Development/Android/ANDROID_BINDER.md).
 
 The six real Bionic bootstrap configurations pass again after adapter
 initialization. The SDL/GL and headless C API, native bridge and window/backend
@@ -3430,7 +3430,7 @@ checks pass in both engines.
 per-thread/JIT-owner sampler registration and the full reserved growth range.
 It uses deterministic range checks rather than statistical sample thresholds
 and is not another guest-inventory entry. Optional dispatch statistics expose
-both cache ways and table lookups; see [JIT.md](../JIT.md).
+both cache ways and table lookups; see [JIT.md](../Development/JIT.md).
 
 ### Guest-call helpers
 
@@ -3475,7 +3475,7 @@ inventory unless explicitly registered in `run_tests.sh`.
 - `Scripts/Testing/test_window_stats.sh`: presentation clock, default rendering log,
   default title/idle FPS and enable/disable controls. UI placement, compositor stacking
   and overlay capture require separate desktop checks; see
-  [window-stats limits](../window-stats.md).
+  [window-stats limits](../Development/window-stats.md).
 
 ```bash
 make -j8 USE_SDL2=1 USE_THUNK_GL=1 build/release-sdl1-gl1/bifrost-emu
@@ -3605,7 +3605,7 @@ The full working-tree suite passed 240/240 on 2026-10-01 with
 bitfield regression described above. Both focused shift tests
 also passed JIT verification and memory verification. Applying those settings
 to threaded zstd logged divergences and exceeded its 90-second compression
-timeout, so that diagnostic run remains unresolved. See [zstd.md](../Apps/zstd.md)
+timeout, so that diagnostic run remains unresolved. See [zstd.md](../Development/zstd.md)
 for the two fixes, fixture scope, and verification limits.
 
 `Tests/Unit/jit_memory_guard_address.c` exercises cached constant addresses across
@@ -3702,12 +3702,12 @@ the GL debug/EXT-label fixture passes. Generated thunk-table consistency and
 passed in JIT, interpreter and Tier-2 during restoration of the audio path.
 
 Local final game evidence:
-[log](../../build/android-spongebob-stubs-final/jit.log),
-[result](../../build/android-spongebob-stubs-final/jit.json).
+log (`build/android-spongebob-stubs-final/jit.log`),
+result (`build/android-spongebob-stubs-final/jit.json`).
 The remaining stop is unhandled `frecps v3.4s,v16.4s,v18.4s` (0x4e32fe03),
 raising guest SIGILL. SQLite file-locking errors and broader GL mapping
-semantics remain separate gaps. See [runtime details](../Android/ANDROID_RUNTIME.md)
-and [instruction/graphics trace](../JIT.md).
+semantics remain separate gaps. See [runtime details](../Development/Android/ANDROID_RUNTIME.md)
+and [instruction/graphics trace](../Development/JIT.md).
 
 
 ### Synchronous signal-wait follow-up (2026-10-07)
@@ -3757,9 +3757,9 @@ GDB then confirms guest thread 19 sleeping in
 (`getInstanceForPackage`). Both offsets match the actual image's disassembly.
 This is the confirmed service wait blocking that thread. The observed ~3.9 GiB RSS alone does not
 establish a leak.
-Evidence: [log](../../build/android-spongebob-recip-fixed/jit.log),
-[result](../../build/android-spongebob-recip-fixed/jit.json),
-[wait stack](../../build/android-spongebob-sensor-wait-trace/jit.log).
+Evidence: log (`build/android-spongebob-recip-fixed/jit.log`),
+result (`build/android-spongebob-recip-fixed/jit.json`),
+wait stack (`build/android-spongebob-sensor-wait-trace/jit.log`).
 
 An isolated temporary host harness checked decoder/interpreter acceptance of
 **102,783 unique FP/SIMD words** disassembled from all **21 installed native
@@ -3792,8 +3792,8 @@ unmapped reads at zero in workers 6 and 8. Its sensor checks pass; the complete
 interpreter probe is not claimed clean. Four neighboring Binder/registry
 fixtures pass **4/4 in each engine**. Sensor event queues, direct channels,
 operation parameters and real sensor hardware remain unsupported and untested.
-Evidence: [final JIT](../../build/android-sensor-service-final-jit/jit.log),
-[final interpreter](../../build/android-sensor-service-final-interp/interp.log).
+Evidence: final JIT (`build/android-sensor-service-final-jit/jit.log`),
+final interpreter (`build/android-sensor-service-final-interp/interp.log`).
 
 The installed real-audio SpongeBob run passes sensor initialization before
 and after resume, and Unity thread 19 progresses into locale and later SDK
@@ -3806,8 +3806,8 @@ services and SQLite I/O/locking errors are recorded; none is yet confirmed as
 the cause of the remaining rendering stall. The game run started before the
 runner's new mandatory sensor marker was added; both sensor markers are
 present in its log, while the final built-in probes use the updated gate.
-Evidence: [game log](../../build/android-spongebob-sensor-fixed/jit.log),
-[bounded-run result](../../build/android-spongebob-sensor-fixed/jit.json).
+Evidence: game log (`build/android-spongebob-sensor-fixed/jit.log`),
+bounded-run result (`build/android-spongebob-sensor-fixed/jit.json`).
 
 The user reports a white screen, an 8–9 GB memory spike and a newly spawned
 thread disappearing. Two short framework-test emulator processes ran alongside
@@ -3823,9 +3823,9 @@ with unchanged CPU ticks in the final samples. It submits 485 frames under the
 debugger, then stops. This distinguishes normal worker exits from the render
 thread's remaining wait; it does not identify that wait's cause or exclude
 memory growth in a longer/different run. Evidence:
-[thread/cache trace](../../build/android-spongebob-sensor-memory-final/jit.log),
-[memory samples](../../build/android-spongebob-sensor-memory-final/memory.jsonl),
-[result](../../build/android-spongebob-sensor-memory-final/jit.json).
+thread/cache trace (`build/android-spongebob-sensor-memory-final/jit.log`),
+memory samples (`build/android-spongebob-sensor-memory-final/memory.jsonl`),
+result (`build/android-spongebob-sensor-memory-final/jit.json`).
 
 ### Android HOME regression
 
@@ -3843,7 +3843,7 @@ Java Runtime.exec/vfork support or game playability.
 
 ## Run counts and focused checks before 2026-11-14
 
-Moved out of [the test guide](../TESTS.md) unchanged.
+Moved out of [the test guide](../Development/TESTS.md) unchanged.
 
 Checked on 2026-11-08 (ASTC through BC7, the swapchain acquire skip, the `/proc/self/pagemap` fix and the crash line): only focused
 checks were run (`test_proc_mem_pagemap` in the JIT, `--no-jit` and natively, `make test-astc-bc7-transcode` at `-O0`/`-O3` and

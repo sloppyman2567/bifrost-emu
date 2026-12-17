@@ -24,14 +24,36 @@ SDL_PixelFormat* SdlSurfaceBridge::format(uint64_t guest) {
     auto* s = lookup(guest - kFormatOff);
     return s ? s->host->format : nullptr;
 }
+namespace {
+void copy_surface_rows(Memory& mem, uint64_t guest, SDL_Surface& host,
+                       size_t row_bytes, bool to_guest) {
+    if (!row_bytes || !host.h) return;
+    const size_t pitch = host.pitch;
+    const size_t last_row = (static_cast<size_t>(host.h) - 1) * pitch;
+    guest = mem.data_address(guest);
+    if (guest >= mem.window_size() || last_row + row_bytes > mem.window_size() - guest)
+        throw UnmappedMemory(guest, to_guest);
+    auto* pixels = static_cast<uint8_t*>(host.pixels);
+    auto copy = [&](size_t offset, size_t count) {
+        if (to_guest) mem.write(guest + offset, pixels + offset, count);
+        else mem.read(guest + offset, pixels + offset, count);
+    };
+    if (row_bytes == pitch) copy(0, last_row + row_bytes);
+    else for (size_t offset = 0; offset <= last_row; offset += pitch)
+        copy(offset, row_bytes);
+}
+} // namespace
+
 void SdlSurfaceBridge::push(Memory& mem, Surface& s) {
     SDL_Surface image{};
     mem.read(s.meta, &image, sizeof(image));
     s.pixels = reinterpret_cast<uint64_t>(image.pixels);
     s.host->userdata = image.userdata;  // guest cookie, never dereferenced
     if (image.refcount > 0) s.host->refcount = image.refcount;
-    if (s.pixel_bytes && s.host->pixels && s.pixels)
-        mem.read(s.pixels, s.host->pixels, s.pixel_bytes);
+    if (s.pixel_bytes && s.host->pixels && s.pixels) {
+        if (s.owned_pixels) mem.read(s.pixels, s.host->pixels, s.pixel_bytes);
+        else copy_surface_rows(mem, s.pixels, *s.host, s.external_row_bytes, false);
+    }
 }
 void SdlSurfaceBridge::publish(Memory& mem, Surface& s, bool write_pixels) {
     SDL_Surface image = *s.host;
@@ -53,11 +75,14 @@ void SdlSurfaceBridge::publish(Memory& mem, Surface& s, bool write_pixels) {
         fmt.palette = reinterpret_cast<SDL_Palette*>(s.meta + kPaletteOff);
     }
     mem.write(s.meta + kFormatOff, &fmt, sizeof(fmt));
-    if (write_pixels && s.pixel_bytes && s.host->pixels && s.pixels)
-        mem.write(s.pixels, s.host->pixels, s.pixel_bytes);
+    if (write_pixels && s.pixel_bytes && s.host->pixels && s.pixels) {
+        if (s.owned_pixels) mem.write(s.pixels, s.host->pixels, s.pixel_bytes);
+        else copy_surface_rows(mem, s.pixels, *s.host, s.external_row_bytes, true);
+    }
 }
 uint64_t SdlSurfaceBridge::wrap(Memory& mem, SDL_Surface* host, uint64_t window,
-                              uint64_t external_guest, std::vector<uint8_t> external) {
+                              uint64_t external_guest, std::vector<uint8_t> external,
+                              size_t external_row_bytes) {
     if (!host) return 0;
     // A window may replace its backing surface after resize. Never retain
     // the invalid host pointer, even when its allocator reuses the address.
@@ -78,6 +103,7 @@ uint64_t SdlSurfaceBridge::wrap(Memory& mem, SDL_Surface* host, uint64_t window,
     auto s = std::make_unique<Surface>();
     s->host = host; s->window = window;
     s->external_host_pixels = std::move(external);
+    s->external_row_bytes = external_row_bytes;
     constexpr size_t kMaxPixels = 64u << 20;
     if (host->pitch < 0 || host->h < 0 ||
         static_cast<uint64_t>(host->pitch) * host->h > kMaxPixels) {
@@ -144,18 +170,39 @@ uint64_t SdlSurfaceBridge::dispatch(Memory& mem, CPU& cpu, const std::string& n)
     if (n == "SDL_CreateRGBSurfaceWithFormat")
         return wrap(mem, SDL_CreateRGBSurfaceWithFormat(a(0), a(1), a(2), a(3), a(4)));
     if (n == "SDL_CreateRGBSurfaceFrom" || n == "SDL_CreateRGBSurfaceWithFormatFrom") {
-        const int h = static_cast<int>(a(2)), pitch = static_cast<int>(a(4));
-        if (!a(0) || h < 0 || pitch < 0 || static_cast<uint64_t>(h) * pitch > (64u << 20)) return 0;
+        const int w = static_cast<int>(a(1)), h = static_cast<int>(a(2)), pitch = static_cast<int>(a(4));
+        if (!a(0) || w < 0 || h < 0 || pitch < 0 || static_cast<uint64_t>(h) * pitch > (64u << 20)) return 0;
+        // Native SDL borrows the pointer and validates the format before any
+        // pixel copy. Keep a full mirror so its own stride remains unchanged.
         std::vector<uint8_t> pixels(static_cast<size_t>(h) * pitch);
-        mem.read(a(0), pixels.data(), pixels.size());
-        SDL_Surface* host;
+        std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> host(nullptr, &SDL_FreeSurface);
         if (n == "SDL_CreateRGBSurfaceFrom") {
             uint64_t alpha = 0; mem.read(cpu.sp, &alpha, 8);
-            host = SDL_CreateRGBSurfaceFrom(pixels.data(), a(1), h, a(3), pitch, a(5), a(6), a(7), alpha);
+            host.reset(SDL_CreateRGBSurfaceFrom(pixels.data(), w, h, a(3), pitch, a(5), a(6), a(7), alpha));
         } else {
-            host = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), a(1), h, a(3), pitch, a(5));
+            host.reset(SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), w, h, a(3), pitch, a(5)));
         }
-        return wrap(mem, host, 0, a(0), std::move(pixels));
+        if (!host) return 0;
+        size_t row_bytes = 0;
+        if (w && h) {
+            const SDL_PixelFormat& f = *host->format;
+            row_bytes = f.BitsPerPixel < 8
+                ? (static_cast<uint64_t>(w) * f.BitsPerPixel + 7) / 8
+                : static_cast<uint64_t>(w) * f.BytesPerPixel;
+            if (!row_bytes || row_bytes > static_cast<size_t>(pitch)) {
+                SDL_SetError("Invalid SDL surface pitch");
+                return 0;
+            }
+            // A crop at x>0 can end at the original allocation boundary.
+            // Neither the last row's padding nor adjacent pixels belong to it.
+            try {
+                copy_surface_rows(mem, a(0), *host, row_bytes, false);
+            } catch (const UnmappedMemory&) {
+                SDL_SetError("SDL surface pixels are not readable");
+                return 0;
+            }
+        }
+        return wrap(mem, host.release(), 0, a(0), std::move(pixels), row_bytes);
     }
     if (n == "SDL_LoadBMP_RW")
         return wrap(mem, SDL_LoadBMP_RW(reinterpret_cast<SDL_RWops*>(a(0)), a(1)));

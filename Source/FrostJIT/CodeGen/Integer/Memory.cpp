@@ -16,12 +16,15 @@
 //    1 = op handled AND ends the block
 // All memory ops in this file return 0 (handled, does not end block).
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/CodeGen/Native/NativeStructure.hpp"
 #include "System/Core/Emulator.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <type_traits>
 namespace arm64emu {
 // Scalar native accesses use allocator-selected scratch registers. Only the
 // cold exit spills live state for a C call; successful accesses retain all
@@ -31,7 +34,8 @@ bool FrostJIT::access_unguarded() const {
            !recording_ && !record_oracle_ && !dbg().jit_verify && !dbg().need_store_pc();
 }
 bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
-    if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16) return compile_guarded_vec16(inst);
+    if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 || inst.op == IROp::SIMD_STRUCT_LANE)
+        return compile_guarded_vector(inst);
     if (inst.op == IROp::LDXR_FAST && !inst.llsc_exclusive()) {
         // LDAR is an acquire load, not a reservation. Keep the original
         // atomic IR as an optimizer barrier; reuse only the guarded emitter.
@@ -68,40 +72,136 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     // acquire load keeps its alignment check, which is not part of the gate.
     // In unguarded mode (access_unguarded) every plain access is compiled the same way.
     const bool unguarded = defer_guards_ && decoded.cls != InstClass::LDAR && access_unguarded();
-    const bool covered = unguarded || (defer_guards_ && cur_op_index_ < guard_cover_.size() &&
+    // A tagged integer LDP/STP can share one bounds and page test. The
+    // first access must cover the entire pair before either access runs.
+    // Leave the two native accesses and both recovery sites intact.
+    // A core built before tagged addresses were enabled might have
+    // invalidated instead of renewing. It keeps its old scalar path.
+    const bool pair = data_tbi() && !decoded.is_vec && use_cold_stubs() && pair_stubs_ready_ &&
+        decoded.cls == (load ? InstClass::LDP : InstClass::STP) &&
+        (mp.width == 4 || mp.width == 8) && cur_insts_ && skip_fixups_.empty() &&
+        !record_oracle_;
+    int prior = -1;
+    if (pair && !deferred_guards_.empty()) {
+        const DeferredGuard& prev = deferred_guards_.back();
+        // A nonzero pair_end proves the matching next IR op. No emitted
+        // instruction or control flow may intervene. Reserve the unmapped
+        // effective address before the allocator can reuse it.
+        if (prev.inst.op == inst.op && prev.pair_end && prev.pair_end == code_buf_used_ &&
+            prev.state.op_index + 1 == cur_op_index_ && prev.inst.src1 == inst.src1 &&
+            reg_vreg_[prev.effective] < 0)
+            prior = prev.effective;
+    }
+    const bool covered = prior >= 0 || unguarded || (defer_guards_ && cur_op_index_ < guard_cover_.size() &&
         guard_cover_[cur_op_index_] != UINT32_MAX && guard_checked_[guard_cover_[cur_op_index_]] &&
         decoded.cls != InstClass::LDAR);
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
     memory_fault_stub_ = 0;
-    clobber_flags(false, /*rdx_only=*/true);
-    int address, value = -1;
-    if (load) address = ensure_vreg(inst.src1);
-    else ensure_two_vregs(inst.src1, inst.src2, &address, &value);
+    // Keep an already-published NZCV through a direct integer MOV/MOVZX
+    // into the adjacent B.cond. There is no returning software gate on the
+    // unguarded path, and the registered fault still reads NZCV from CPU.
+    bool keep_host_nzcv = false;
+    if (unguarded && load && fp_xmm < 0 && flags_in_host_ && !fp_raw_flags_live() &&
+        !nzcv_lazy_.active && flag_scan_active_ && skip_fixups_.empty() &&
+        !decoded.is_vec && !decoded.writeback && !decoded.pc_relative && decoded.opc_ls == 1 &&
+        (decoded.cls == InstClass::LDR_IMM || decoded.cls == InstClass::LDR_UNS ||
+         decoded.cls == InstClass::LDR_REG) &&
+        cur_insts_ && cur_op_index_ + 2 < cur_insts_->size() && !sext_load_requested(inst)) {
+        const auto& write = (*cur_insts_)[cur_op_index_ + 1];
+        const auto& branch = (*cur_insts_)[cur_op_index_ + 2];
+        keep_host_nzcv = write.op == IROp::STORE_REG && !write.is_fp_store() &&
+            write.src1 == inst.dest && write.arm_pc == inst.arm_pc &&
+            branch.op == IROp::BRCOND;
+    }
+    if (keep_host_nzcv) {
+        if (!host_flags_match_pstate()) {
+            emit_materialize_flags(flags_from_sub_, rax_holds_next_pc_ || reg_vreg_[RAX] >= 0);
+            // The pack leaves host CF in the saved (inverted ARM C) form.
+            flags_from_sub_ = true;
+            flags_match_pstate_ = true;
+        }
+    } else {
+        clobber_flags(false, /*preserve_gprs=*/true);
+    }
     const uint16_t saved_pins = pinned_host_regs_;
+    int address, value = -1;
+    if (prior >= 0) {
+        address = prior;
+        pinned_host_regs_ |= (1u << prior);
+        if (!load) value = ensure_vreg(inst.src2);
+    } else if (load) address = ensure_vreg(inst.src1);
+    else ensure_two_vregs(inst.src1, inst.src2, &address, &value);
     pinned_host_regs_ |= (1u << address);
     if (!load) pinned_host_regs_ |= (1u << value);
-    // A tagged address (Android data TBI) is untagged in a copy: the access
+    // A tagged address (guest data TBI) is untagged in a copy: the access
     // and its checks use `effective`, the guest register keeps its tag.
+    // For a zero displacement the destination can also supply the count.
+    // For a displaced stack access, LEA must run first: borrow the gate's
+    // existing scratch for the count, never the tagged guest register.
+    const bool bzhi = data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_ && !record_oracle_;
+    const bool stack_bzhi = bzhi && mp.offset && decoded.rn == 31 && !covered;
+    const auto clear_tag = [&](int dst, int src, int count) {
+        // BZHI reads both operands before writing. VEX.W1.0F38 F5 /r,
+        // inverted R, B and vvvv. Keep the index independent of src.
+        if (dst == src) {
+            // Only the low byte of the index is consumed. REX selects
+            // SPL..DIL instead of the legacy high bytes, or R8B..R15B.
+            if (count >= 4) emit_byte(count < 8 ? 0x40 : 0x41);
+            emit_byte(0xb0 | (count & 7));
+            emit_byte(56);
+        } else {
+            emit_mov_imm32_zext(count, 56);
+        }
+        emit_byte(0xc4);
+        emit_byte(0x42 | (dst < 8 ? 0x80 : 0) | (src < 8 ? 0x20 : 0));
+        emit_byte(0x80 | ((count ^ 15) << 3));
+        emit_byte(0xf5);
+        emit_byte(0xc0 | ((dst & 7) << 3) | (src & 7));
+    };
     int effective = address;
-    if (mp.offset || data_tbi()) {
+    // With no gate or page checks, only the access needs the sum. A tagged
+    // pointer still needs the addition before removing the top byte.
+    const bool fold_offset = covered && !data_tbi();
+    const int32_t disp = prior >= 0 ? mp.width : fold_offset ? static_cast<int32_t>(offset) : 0;
+    // A dying address temporary is already a private copy. Retire its
+    // owner before masking it in place, keeping the host pinned until
+    // after the load. Never change an architectural or passable value,
+    // or an implicit input to a fault snapshot.
+    const bool consume = load && !mp.offset && data_tbi() && !bzhi && defer_guards_ &&
+        !decoded.is_vec && decoded.cls != InstClass::LDP && decoded.cls != InstClass::LDAR &&
+        !rp_mirrors_ && carry_writes_.empty() && !(saved_pins & (1u << address)) &&
+        inst.src1 > 32 && inst.src1 != inst.dest && reg_vreg_[address] == inst.src1 &&
+        vreg_last_use_this_op(inst.src1);
+    if (consume) {
+        kill_vreg(inst.src1);
+        emit_untag_data_address(effective, true);
+    } else if (prior < 0 && !fold_offset && (mp.offset || data_tbi())) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         // WIN_REG holds the window base here: the bound compare below reads its header page too.
-        if (mp.offset) {
+        if (!mp.offset && bzhi) {
+            clear_tag(effective, address, effective);
+        } else if (mp.offset) {
             emit_byte(rex(true, effective >= 8, false, address >= 8));
             emit_byte(0x8D);
             emit_modrm_disp(effective, address, static_cast<int32_t>(mp.offset));
+            if (!stack_bzhi) emit_untag_data_address(effective, true);
         } else {
             emit_mov_reg(effective, address);
+            emit_untag_data_address(effective, true);
         }
-        emit_untag_data_address(effective, true);
     }
     // A covered access needs no scratch register for the compare.
     const int temp = covered ? -1 : alloc_reg();
     if (!covered) pinned_host_regs_ |= (1u << temp);
-    const int page = alloc_reg();
-    pinned_host_regs_ |= (1u << page);
+    if (stack_bzhi) clear_tag(effective, effective, temp);
+    // The page-check scratch doubles as the integer load result. A covered
+    // store or a load directly into a pin or XMM needs neither use.
+    const int pin = load && fp_xmm < 0 && defer_guards_ ? pin_for_dest(inst.dest) : -1;
+    const bool need_result = load && fp_xmm < 0 && pin < 0;
+    const int page = (!covered || need_result) ? alloc_reg() : -1;
+    if (page >= 0) pinned_host_regs_ |= (1u << page);
 
     std::vector<size_t> cold;
     if (decoded.cls == InstClass::LDAR && mp.width > 1) {
@@ -118,8 +218,17 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     // table entry compares with the window limit and tests the flag instead.
     bool gated = false;
     size_t checked = 0;
+    uint8_t span = mp.width;
     if (!covered) {
-        const int outside = emit_window_bound_cmp(effective, mp.width, temp, true);
+        if (pair && cur_op_index_ + 1 < cur_insts_->size()) {
+            const IRInst& next = (*cur_insts_)[cur_op_index_ + 1];
+            if (next.op == inst.op && next.arm_pc == inst.arm_pc && next.src1 == inst.src1) {
+                const auto second = load ? next.load_mem_params() : next.store_mem_params();
+                if (second.width == mp.width && second.offset == mp.offset + mp.width)
+                    span = mp.width * 2;
+            }
+        }
+        const int outside = emit_window_bound_cmp(effective, span, temp, true);
         gated = outside == kJccAE;
         if (gated) {
             checked = emit_jcc_rel32_placeholder(outside);
@@ -137,7 +246,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
         // and the fault exit follow the block (flush_deferred_guards). The
         // GPR/vector state is captured here, where both cold paths divert,
         // exactly as the inline fault exit below would see it.
-        DeferredGuard guard{inst, effective, temp, page, mp.width, required, mask,
+        DeferredGuard guard{inst, effective, temp, page, span, required, mask,
                             0, checked, 0, false, gated,
                             std::move(cold), capture_guard_state()};
         guard.covered = covered;
@@ -147,26 +256,26 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
         memory_fault_stub_ = 1;
         const uint64_t sites_before = fault_sites_added_;
         if (load && fp_xmm >= 0) {
-            // movss/movsd xmm, [WIN_REG + effective]: zeroes the bits above, as
+            // movss/movsd xmm, [WIN_REG + effective + disp]: zeroes the bits above, as
             // the MOVQ of the FMOV_G2F did. A fault leaves the XMM untouched.
             register_memory_fault_site();
             emit_byte(mp.width == 8 ? 0xF2 : 0xF3);
             emit_byte(rex(false, fp_xmm >= 8, effective >= 8, true));
             emit_byte(0x0F); emit_byte(0x10);
-            emit_modrm_sib_win(fp_xmm, effective, 0);
+            emit_modrm_sib_win(fp_xmm, effective, disp);
             fp_load_done_ = cur_op_index_;
         } else if (load) {
             // LDRSB/LDRSH/LDRSW: one sign-extending load (see sext_load_).
             const bool sext = sext_load_requested(inst);
             // `page` stays the tail's scratch: a pin the load writes must keep its value until the load succeeds.
-            const int pin = pin_for_dest(inst.dest);
             const int into = pin >= 0 ? pin : page;
-            emit_load_mem(into, effective, 0, mp.width, sext, true);
+            emit_load_mem(into, effective, disp, mp.width, sext, true);
             if (sext) sext_load_done_ = cur_op_index_;
             set_vreg_reg(inst.dest, into);
         } else {
-            emit_store_mem(effective, 0, value, mp.width, true);
+            emit_store_mem(effective, disp, value, mp.width, true);
         }
+        if (gated && span != mp.width) guard.pair_end = code_buf_used_;
         guard.has_site = fault_sites_added_ == sites_before + 1;
         guard.site_index = fault_last_site_;
         memory_fault_stub_ = 0;
@@ -205,37 +314,98 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     pinned_host_regs_ = saved_pins;
     return true;
 }
-// A single Q-register load or store (Lean): the scalar guard above at width
-// 16, then one MOVUPD between guest memory and the register's pinned XMM, or
-// XMM0 and v_lo/v_hi when it is not cached. A fault leaves the register and
-// memory untouched, so the fault exit interprets the whole instruction. A
-// 16-byte access may cross a page in bytes 8-15, so its page checks stay in
-// its own tail rather than the shared stubs (built for widths up to 8). Pairs
-// keep emit_memory_guard and compile_simd_memory_.
-bool FrostJIT::compile_guarded_vec16(const IRInst& inst) {
-    const bool load = inst.op == IROp::SIMD_LD16;
+// A single Q-register load or store, or one element of a single-lane LD1/ST1
+// (Lean): the scalar guard above at width 16 or the element size, then one
+// access between guest memory and the register's pinned XMM, or XMM0 and cpu.v
+// when it is not cached (MOVUPD for a Q register, PINSR/PEXTR for a lane). A
+// fault leaves the register and memory untouched, so the fault exit interprets
+// the whole instruction. Unguarded mode (access_unguarded) drops the gate
+// compare as for a scalar access. A 16-byte access may cross a page in bytes
+// 8-15, so its page checks stay in its own tail rather than the shared stubs
+// (the 16-byte stub serves integer pairs only). Adjacent Q transfers from
+// one tagged pair can share a 32-byte inline check; other multi-register
+// forms keep their existing emitters.
+bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     if (!defer_guards_ || !fault_sites_ || !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
-    uint64_t offset;
+    bool load;
+    uint64_t offset = 0;
     unsigned count;
-    int reg;
-    if (load) {
+    int reg, width, lane = -1;
+    if (inst.op == IROp::SIMD_STRUCT_LANE) {
+        const NativeStructureParams p = inst.native_structure_params();
+        if (!has_sse41()) return false;  // compile_simd_lane_ steps the instruction instead
+        load = p.load; count = p.count; reg = p.first & 31; width = p.size; lane = p.lane;
+    } else if (inst.op == IROp::SIMD_LD16) {
         const auto p = inst.ld16_params();
-        offset = p.offset; count = p.count ? p.count : 1; reg = inst.dest & 31;
+        load = true; offset = p.offset; count = p.count ? p.count : 1; reg = inst.dest & 31; width = 16;
     } else {
         const auto p = inst.st16_params();
-        offset = p.offset; count = p.count ? p.count : 1; reg = inst.src2 & 31;
+        load = false; offset = p.offset; count = p.count ? p.count : 1; reg = inst.src2 & 31; width = 16;
     }
     const int64_t disp = static_cast<int64_t>(offset);
     if (count != 1 || disp < INT32_MIN || disp > INT32_MAX) return false;
-    constexpr int width = 16;
+    const bool unguarded = access_unguarded();
+    if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
+    // LDP/STP Q produces two adjacent accesses from a single instruction.
+    // Test the complete span, but keep each native fault site and its own
+    // architectural state. Never borrow an address across emitted code.
+    int prior = -1;
+    int span = width;
+    int reuse = -1;
+    int32_t delta = 0;
+    const bool tagged_q = lane < 0 && !unguarded && data_tbi() && use_cold_stubs() &&
+        cur_insts_ && skip_fixups_.empty() && !record_oracle_;
+    if (tagged_q) {
+        if (!deferred_guards_.empty()) {
+            const DeferredGuard& prev = deferred_guards_.back();
+            if (prev.pair_end && prev.pair_end == code_buf_used_ &&
+                prev.state.op_index + 1 == cur_op_index_ && prev.inst.op == inst.op &&
+                prev.inst.src1 == inst.src1 && reg_vreg_[prev.effective] < 0) {
+                if (prev.width == 32 && prev.inst.arm_pc == inst.arm_pc)
+                    prior = prev.effective;
+                // Reuse only the already normalized address, never the guard,
+                // across distinct instructions. The prior gate or its cold
+                // checks proved it lies below 2^46: a nonnegative signed
+                // displacement cannot carry into bit 56.
+                if (prev.width == 16 && prev.inst.arm_pc + 4 == inst.arm_pc &&
+                    inst.src1 > 32 && inst.src1 < 4096) {
+                    const auto old = load ? prev.inst.ld16_params().offset : prev.inst.st16_params().offset;
+                    const uint64_t distance = offset - old;
+                    if (distance <= INT32_MAX) {
+                        reuse = prev.effective;
+                        delta = static_cast<int32_t>(distance);
+                    }
+                }
+            }
+        }
+        if (prior < 0 && cur_op_index_ + 1 < cur_insts_->size()) {
+            const IRInst& next = (*cur_insts_)[cur_op_index_ + 1];
+            if (next.op == inst.op && next.arm_pc == inst.arm_pc && next.src1 == inst.src1) {
+                DecodedInst decoded;
+                const auto n = load ? next.ld16_params().count : next.st16_params().count;
+                const auto off = load ? next.ld16_params().offset : next.st16_params().offset;
+                if (n <= 1 && off == offset + 16 &&
+                    decode(decoded, guest_memory_->fetch_inst(fetch_address(inst.arm_pc))) &&
+                    decoded.is_vec && decoded.cls == (load ? InstClass::LDP : InstClass::STP))
+                    span = 32;
+            }
+        }
+    }
+    const bool covered = unguarded || prior >= 0;
     memory_fault_stub_ = 0;
-    clobber_flags(false, /*rdx_only=*/true);
-    const int address = ensure_vreg(inst.src1);
+    clobber_flags(false, /*preserve_gprs=*/true);
+    const int address = prior >= 0 ? prior : reuse >= 0 ? reuse : ensure_vreg(inst.src1);
     const uint16_t saved_pins = pinned_host_regs_;
     pinned_host_regs_ |= (1u << address);
     int effective = address;
-    if (disp || data_tbi()) {
+    if (reuse >= 0) {
+        if (delta) {
+            emit_byte(rex(true, reuse >= 8, false, reuse >= 8));
+            emit_byte(0x8D);
+            emit_modrm_disp(reuse, reuse, delta);
+        }
+    } else if (!covered && (disp || data_tbi())) {
         effective = alloc_reg();
         pinned_host_regs_ |= (1u << effective);
         if (disp) {
@@ -247,40 +417,63 @@ bool FrostJIT::compile_guarded_vec16(const IRInst& inst) {
         }
         emit_untag_data_address(effective, true);  // WIN_REG holds the window base: the bound compare reads it too
     }
-    const int temp = alloc_reg();
-    pinned_host_regs_ |= (1u << temp);
-    const int page = alloc_reg();
-    pinned_host_regs_ |= (1u << page);
+    // An unguarded access has no compare and no page checks, so it needs neither scratch register.
+    // Each is pinned before the next allocation, which would otherwise hand out the same register.
+    int temp = -1, page = -1;
+    if (!covered) {
+        temp = alloc_reg();
+        pinned_host_regs_ |= (1u << temp);
+        page = alloc_reg();
+        pinned_host_regs_ |= (1u << page);
+    }
     std::vector<size_t> cold;
-    const int outside = emit_window_bound_cmp(effective, width, temp, true);
-    const bool gated = outside == kJccAE;
-    size_t checked;
-    if (gated) {
-        checked = emit_jcc_rel32_placeholder(outside);
-    } else {
-        cold.push_back(emit_jcc_rel32_placeholder(outside));
-        emit_test_software_checks();
-        checked = emit_jcc_rel32_placeholder(5);  // JNE
+    bool gated = false;
+    size_t checked = 0;
+    if (!covered) {
+        const int outside = emit_window_bound_cmp(effective, span, temp, true);
+        gated = outside == kJccAE;
+        if (gated) {
+            checked = emit_jcc_rel32_placeholder(outside);
+        } else {
+            cold.push_back(emit_jcc_rel32_placeholder(outside));
+            emit_test_software_checks();
+            checked = emit_jcc_rel32_placeholder(5);  // JNE
+        }
     }
     const uint8_t required = Memory::GUEST_PAGE_MAPPED |
         (load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE);
     const uint8_t mask = required | Memory::GUEST_PAGE_UFFD_MISSING;
-    DeferredGuard guard{inst, effective, temp, page, width, required, mask,
+    DeferredGuard guard{inst, effective, temp, page, static_cast<uint8_t>(span), required, mask,
                         0, checked, 0, false, gated, std::move(cold), capture_guard_state()};
+    guard.covered = covered;
     guard.access = code_buf_used_;
     memory_fault_stub_ = 1;  // placeholder; flush_deferred_guards patches the site
     const uint64_t sites_before = fault_sites_added_;
-    const int pinned = vec_xmm(reg);
-    // movupd xmm, [WIN_REG + effective]: 66 REX(R=xmm, X=index, B=1) 0F 10/11.
-    auto access = [&](int xmm, uint8_t opcode) {
+    // vec_inst_effects made the register resident when the block caches vectors (a lane load reads it too).
+    const int pinned = (lane < 0 || !fp_cache_active_) ? vec_xmm(reg) : -1;
+    auto access = [&](int xmm) {
         register_memory_fault_site();
         emit_byte(0x66);
-        emit_byte(rex(false, xmm >= 8, effective >= 8, true));
-        emit_byte(0x0F); emit_byte(opcode);
-        emit_modrm_sib_win(xmm, effective, 0);
+        if (lane < 0) {
+            // movupd xmm, [WIN_REG + effective + disp]: 66 REX(R=xmm, X=index, B=1) 0F 10/11.
+            emit_byte(rex(false, xmm >= 8, effective >= 8, true));
+            emit_byte(0x0F); emit_byte(load ? 0x10 : 0x11);
+        } else {
+            // pinsrb/w/d/q or pextrb/w/d/q with [WIN_REG + effective] and the lane as imm8.
+            emit_byte(rex(width == 8, xmm >= 8, effective >= 8, true));
+            if (load && width == 2) {
+                emit_byte(0x0F); emit_byte(0xC4);
+            } else {
+                emit_byte(0x0F); emit_byte(0x3A);
+                emit_byte(load ? (width == 1 ? 0x20 : 0x22) : (width == 1 ? 0x14 : width == 2 ? 0x15 : 0x16));
+            }
+        }
+        emit_modrm_sib_win(xmm, effective, prior >= 0 ? 16 : unguarded ? static_cast<int32_t>(disp) : 0);
+        if (lane >= 0) emit_byte(static_cast<uint8_t>(lane));
     };
     if (load) {
-        access(pinned >= 0 ? pinned : 0, 0x10);
+        if (pinned < 0 && lane >= 0) load_v16(0, reg);  // the other lanes stay
+        access(pinned >= 0 ? pinned : 0);
         if (pinned >= 0) {
             vec_cache_mark_dirty(reg);
         } else {
@@ -290,8 +483,11 @@ bool FrostJIT::compile_guarded_vec16(const IRInst& inst) {
         if (pinned < 0) {
             load_v16(0, reg);
         }
-        access(pinned >= 0 ? pinned : 0, 0x11);
+        access(pinned >= 0 ? pinned : 0);
     }
+    if (tagged_q && gated && cur_op_index_ + 1 < cur_insts_->size() &&
+        (*cur_insts_)[cur_op_index_ + 1].op == inst.op)
+        guard.pair_end = code_buf_used_;
     guard.has_site = fault_sites_added_ == sites_before + 1;
     guard.site_index = fault_last_site_;
     memory_fault_stub_ = 0;
@@ -305,6 +501,7 @@ bool FrostJIT::compile_guarded_vec16(const IRInst& inst) {
 FrostJIT::GuardState FrostJIT::capture_guard_state() const {
     GuardState state;
     for (int r = 0; r < 16; ++r) state.reg_vreg[r] = reg_vreg_[r];
+    state.op_index = cur_op_index_;
     state.dirty_mask = dirty_host_regs_;
     state.nzcv = nzcv_lazy_;
     std::memcpy(state.vec_dirty, vec_dirty_, sizeof(state.vec_dirty));
@@ -412,12 +609,14 @@ void FrostJIT::emit_cold_stubs() {
     const bool recording = recording_;
     recording_ = false;  // not part of the block being recorded
     const size_t start = code_buf_used_;
-    static constexpr int widths[4] = {1, 2, 4, 8};
+    static constexpr int widths[] = {1, 2, 4, 8, 16};
+    static_assert(std::size(widths) == std::extent_v<decltype(guard_stub_), 1>);
+    const size_t count = data_tbi() ? std::size(widths) : std::size(widths) - 1;
     for (int reg = 0; reg < 16; ++reg) {
         if (!cold_stub_register(reg)) continue;
         const int first = reg == RAX ? RCX : RAX;
         const int second = reg == RDX ? RCX : RDX;
-        for (int w = 0; w < 4; ++w) {
+        for (size_t w = 0; w < count; ++w) {
             for (int write = 0; write < 2; ++write) {
                 guard_stub_[reg][w][write] = static_cast<uint32_t>(code_buf_used_);
                 const uint8_t required = Memory::GUEST_PAGE_MAPPED |
@@ -450,31 +649,59 @@ void FrostJIT::emit_cold_stubs() {
         code_buf_overflow_ = false;
         return;
     }
+    core_->pin_code_range(start, code_buf_used_);
+    pair_stubs_ready_ = count == std::size(widths);
     cold_stubs_ready_ = true;
 }
 void FrostJIT::flush_deferred_guards() {
     for (DeferredGuard& g : deferred_guards_) {
         // A covered access has no gate jump and no page checks to reach: only its fault exit follows.
-        if (!g.covered) patch_jcc_rel32(g.sw_jump, static_cast<int32_t>(code_buf_used_ - (g.sw_jump + 6)));
+        size_t tail = code_buf_used_;
+        size_t checked = SIZE_MAX;
+        uint32_t target = 0;
+        const bool integer_pair = g.width == 16 && g.pair_end &&
+            (g.inst.op == IROp::LOAD_MEM || g.inst.op == IROp::STORE_MEM);
         if (g.covered) {
             // nothing: the tail starts at the fault exit
-        } else if (g.gated && g.width <= 8 && use_cold_stubs() && cold_stub_register(g.effective)) {
-            const int width = g.width == 1 ? 0 : g.width == 2 ? 1 : g.width == 4 ? 2 : 3;
-            const uint32_t target = guard_stub_[g.effective][width][(g.required & Memory::GUEST_PROT_WRITE) ? 1 : 0];
+        } else if (g.gated && (g.width <= 8 || integer_pair) && use_cold_stubs() && cold_stub_register(g.effective)) {
+            const int width = g.width == 1 ? 0 : g.width == 2 ? 1 : g.width == 4 ? 2 : g.width == 8 ? 3 : 4;
+            target = guard_stub_[g.effective][width][(g.required & Memory::GUEST_PROT_WRITE) ? 1 : 0];
             emit_byte(0xE8);  // call rel32
-            emit_u32(static_cast<uint32_t>(target - (code_buf_used_ + 4)));
-            const size_t passed = emit_jcc_rel32_placeholder(4);  // JE
-            patch_jcc_rel32(passed, static_cast<int32_t>(g.access - (passed + 6)));
+            emit_u32(0);
+            checked = emit_jcc_rel32_placeholder(4);  // JE
         } else {
             patch_guard_jumps(emit_guard_page_checks(g.effective, g.temp, g.page, g.width,
                                                      g.required, g.mask, g.gated), g.access);
         }
-        const size_t stub = code_buf_used_;
-        for (size_t p : g.cold)
-            patch_jcc_rel32(p, static_cast<int32_t>(stub - (p + 6)));
+        size_t stub = code_buf_used_;
+        const size_t at = g.state.op_index;
         swap_guard_state(g.state);
+        emit_carry_writes(at);
         emit_memory_fault_exit(g.inst, true);
         swap_guard_state(g.state);
+        // Keep the hot self-loop and its normal exits together. Pack recovery
+        // backwards in the same leased chunk, so it retires with its block.
+        // Only the shared guard call, its conditional return and the terminal
+        // jump to fault_exit_stub_ are relative. Never move inline page checks.
+        if (has_selfloop_slot_ && data_tbi() && (g.covered || checked != SIZE_MAX) && g.has_site &&
+            use_cold_stubs() && core_->recycles_code_ && !record_oracle_ && !code_buf_overflow_) {
+            const size_t bytes = code_buf_used_ - tail;
+            const size_t dest = code_lease_end_ - bytes;
+            std::memmove(code_buf_ + dest, code_buf_ + tail, bytes);
+            patch_jmp_rel32(code_lease_end_ - 5, static_cast<int32_t>(fault_exit_stub_ - code_lease_end_));
+            code_buf_used_ = tail;
+            stub += dest - tail;
+            if (checked != SIZE_MAX) checked += dest - tail;
+            tail = dest;
+            code_lease_end_ = dest;
+        }
+        if (!g.covered) patch_jcc_rel32(g.sw_jump, static_cast<int32_t>(tail - (g.sw_jump + 6)));
+        if (checked != SIZE_MAX) {
+            patch_call_rel32(tail, code_buf_ + target);
+            patch_jcc_rel32(checked, static_cast<int32_t>(g.access - (checked + 6)));
+        }
+        for (size_t p : g.cold)
+            patch_jcc_rel32(p, static_cast<int32_t>(stub - (p + 6)));
         if (g.has_site) {
             const uint64_t entry = fault_sites_[g.site_index].load(std::memory_order_relaxed);
             fault_sites_[g.site_index].store((entry & ~uint64_t(0xFFFFFFFF)) | stub,
@@ -564,7 +791,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             //
             // Phase 2 (self-loop pins): KEEP dest cached after the
             // store and DEFER the cpu.regs[] write. The value stays in a
-            // register (a pinned loop-carried vreg in R12-R15, or the
+            // register (a pinned loop-carried vreg in its pin, or the
             // transferred reg of a dead src1) marked DIRTY; the block's own
             // later LOAD_REG reads reuse the cached register, and the loop
             // exit (the self-loop fall-through, which runs
@@ -572,8 +799,8 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             // cpu.regs[dest] ONCE. Per loop iteration this replaces a store→
             // cpu.regs→load round trip with pure register traffic.
             //
-            // Deferral is safe ONLY because keep_store_dest_ is enabled
-            // exclusively for self-loop blocks, whose
+            // This kind of deferral uses keep_store_dest_ exclusively
+            // for self-loop blocks (Carry writes below use exit snapshots), whose
             // exits always flush: a self-loop's taken edge is the loop-back
             // (taken target == start_pc, so the exit is the fall-through →
             // shared epilogue with flush_all_vregs). Call-like ops (interpreter, BL/BLR, SVC)
@@ -591,14 +818,9 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             //
             // instead of cpu.regs[]. This is used for FP LDR/STR.
             {
-                // A kept dest must live in a register the BRCOND term leaves
-                // intact: the term's flag-prep + mov-imm clobber RAX/RCX/RDX/
-                // R8 (FLAGS3) EVERY iteration, and a kept dest in one of
-                // those would be read back garbage by the next iteration's
-                // LOAD_REG (compiled as a direct reg→reg mov). Pins (R12-R15)
-                // and R9/R11 are untouched by the term, so only those are
-                // safe. A register that is another vreg's pin is also unsafe
-                // to steal (it holds that vreg's loop-carried value).
+                // Keep a written value only where flag preparation and the back edge leave it
+                // intact. Reserve R8 for read-only pins in the narrower loops selected by
+                // select_arch_pins. Never steal another guest register's pin.
                 if (!inst.is_fp_store() && inst.dest <= 30 && keep_store_dest_) {
                     int pin = arch_pin_[inst.dest];
                     if (pin >= 0) {
@@ -652,6 +874,16 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                     return 0;
                 }
                 rp_unbind(inst.dest);
+                for (CarryWrite& w : carry_writes_) {
+                    if (w.store != static_cast<int>(cur_op_index_)) continue;
+                    // A rematerializable constant has no spill slot contents.
+                    if (jit_consts_.count(inst.src1)) {
+                        w.through = w.store;
+                        break;
+                    }
+                    kill_vreg(inst.dest);
+                    return 0;
+                }
                 if (cur_op_index_ > 0 && cur_op_index_ - 1 < fold_ahead_kind_.size() && fold_ahead_kind_[cur_op_index_ - 1] == 4) {
                     // The constant was never put in a register (fold_ahead_kind_ 4): store it as an immediate.
                     emit_store_arm_imm32(inst.dest, static_cast<int32_t>(jit_consts_.at(inst.src1)));
@@ -693,9 +925,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             // invalidate loop with two O(popcount) bitmask walks.
             resolve_nzcv_lazy();  // the slow path's helper can raise a guest fault
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             // Fast path: if src1 is a dead scratch vreg already cached in
             // RAX, keep it there (skip the flush→reload sandwich). The
             // address is consumed by emit_load_mem, which then OVERWRITES
@@ -743,9 +973,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             // Same as LOAD_MEM: only flush caller-saved dirty vregs.
             resolve_nzcv_lazy();
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             // Fast path for both operands: if src1/src2 are dead scratch
             // vregs already cached in RAX/RCX, keep them there. emit_store_mem
             // (indexed-address variant, 2026-08-21) PRESERVES both RAX (the

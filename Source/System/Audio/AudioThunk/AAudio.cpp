@@ -264,8 +264,11 @@ std::optional<int64_t> AudioDispatch::aaudio() {
             s.cb_scheduled = true;
             s.next_cb_us = 0;
         }
+        // A positional mask orders the channels; a plain count or index mask takes the default layout.
+        const uint32_t mask = static_cast<uint32_t>(b.channel_mask);
         s.engine_stream = I.engine
-            ? I.engine->stream_open(s.fmt, s.rate, s.ch, static_cast<size_t>(b.capacity)) : 0;
+            ? I.engine->stream_open(s.fmt, s.rate, s.ch, static_cast<size_t>(b.capacity),
+                                    mask & AA_CHANNEL_BIT_INDEX ? SpeakerLayout{} : speakers_from_mask(mask)) : 0;
         if (!s.engine_stream) {
             if (s.bounce) I.mem->untrack_allocation(s.bounce, s.bounce_bytes);
             I.aa_streams_.erase(h); wr64(I, out, 0); tr(-889); return -889;
@@ -393,9 +396,9 @@ std::optional<int64_t> AudioDispatch::aaudio() {
         name == "AAudioStream_getHardwareChannelCount" ||
         name == "AAudioStream_getHardwareFormat") {
         // AudioStreamTrack::open copies the HAL's mixer configuration; here the
-        // HAL is the host device the engine opened with this stream, so report
-        // that device (AAudioConvert_androidToNearestAAudioDataFormat for the
-        // format: I16 and FLOAT map to themselves, anything else is INVALID).
+        // HAL is the engine's output, so report that
+        // (AAudioConvert_androidToNearestAAudioDataFormat for the format: I16
+        // and FLOAT map to themselves, anything else is INVALID).
         std::lock_guard<std::mutex> lock(I.pump_mu);
         auto it = I.aa_streams_.find(R(0));
         if (it == I.aa_streams_.end()) { tr(-892); return -892; }

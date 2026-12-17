@@ -66,6 +66,23 @@ public:
             else ++it;
         }
     }
+    // visit() from the page at or after `lo` over every granule, but only `max_pages` pages: returns where the next call starts,
+    // or UINT64_MAX when the last page is done. A caller that locks the index per call keeps each hold short.
+    template <class Keep> uint64_t visit_pages(uint64_t lo, size_t max_pages, Keep&& keep) {
+        auto it = order_.lower_bound(lo & ~(kPage - 1));
+        for (size_t done = 0; it != order_.end() && done < max_pages; ++done) {
+            const auto found = pages_.find(*it);
+            Page& page = found->second;
+            for (uint64_t g = *it; g - *it < kPage; g += kGranule) {
+                auto& pcs = page.pcs[(g - *it) / kGranule];
+                pcs.erase(std::remove_if(pcs.begin(), pcs.end(), [&](uint64_t pc) { return !keep(pc); }), pcs.end());
+            }
+            const bool empty = std::all_of(std::begin(page.pcs), std::end(page.pcs), [](const auto& pcs) { return pcs.empty(); });
+            if (empty) { pages_.erase(found); it = order_.erase(it); }
+            else ++it;
+        }
+        return it == order_.end() ? UINT64_MAX : *it;
+    }
     void clear() { pages_.clear(); order_.clear(); }
     void swap(CodeIndex& other) { pages_.swap(other.pages_); order_.swap(other.order_); }
     size_t pages() const { return order_.size(); }

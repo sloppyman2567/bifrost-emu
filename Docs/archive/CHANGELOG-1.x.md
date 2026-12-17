@@ -1,6 +1,6 @@
 # Changelog archive: 1.x and 0.x (to 2026-09-22)
 
-Older releases moved out of [the changelog](../CHANGELOG.md), unchanged and in their original order. Version labels in the headings are historical.
+Older releases moved out of [the changelog](../Project/CHANGELOG.md), unchanged and in their original order. Version labels in the headings are historical.
 
 ## Historical 1.5.5 base — typed IR parameters, compatibility syscalls and decoder fixes (2026-09-22)
 

@@ -22,7 +22,6 @@
 // IR is roughly 40% smaller than the naive IR and runs ~3x faster in
 // the x86 codegen.
 #include "FrostJIT/IR/IR.hpp"
-#include "FrostJIT/IR/SSA/SSA.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <cstdlib>
@@ -34,10 +33,10 @@ namespace arm64emu {
 // ── Per-block tables ────────────────────────────────────────────────────
 // A map from a small integer to T whose clear() is O(1): a slot is live only when it carries the current epoch. The storage is
 // calloc'ed (zero pages cost nothing until touched) and reused by every block a thread optimizes, so no block allocates a hash
-// node (these were `unordered_map`s of vregs, about 3% of an ART startup's samples in hash-table code and `malloc`). keys_ lists
-// what was written this epoch, for the scans that look at every entry; an erased key listed again after a re-set is visited twice,
-// which the scans (erase if the value matches) tolerate.
-template <class T, size_t N>
+// node (these were `unordered_map`s of vregs, about 3% of an ART startup's samples in hash-table code and `malloc`).
+// Only the two tables that invalidate by value list keys written this epoch. Erasing and reinserting a key
+// can list it twice, which is harmless because erase_value checks that each slot is still live.
+template <class T, size_t N, bool TrackValues = false>
 class EpochTable {
     struct Slot { uint32_t epoch; T value; };
 public:
@@ -48,28 +47,36 @@ public:
     EpochTable(const EpochTable&) = delete;
     EpochTable& operator=(const EpochTable&) = delete;
     void clear() {
-        keys_.clear();
+        if constexpr (TrackValues) { keys_.clear(); max_value_ = 0; }
         if (++epoch_ == 0) { std::memset(slots_, 0, N * sizeof(Slot)); epoch_ = 1; }
     }
     bool has(uint32_t k) const { return slots_[k].epoch == epoch_; }
     T get(uint32_t k) const { return slots_[k].value; }
-    T* find(uint32_t k) { return slots_[k].epoch == epoch_ ? &slots_[k].value : nullptr; }
+    const T* find(uint32_t k) const { return slots_[k].epoch == epoch_ ? &slots_[k].value : nullptr; }
     void set(uint32_t k, T v) {
         Slot& slot = slots_[k];
-        if (slot.epoch != epoch_) { slot.epoch = epoch_; keys_.push_back(k); }
+        if constexpr (TrackValues) {
+            if (slot.epoch != epoch_) keys_.push_back(k);
+            if (v > max_value_) max_value_ = v;
+        }
+        slot.epoch = epoch_;
         slot.value = v;
     }
     void erase(uint32_t k) { slots_[k].epoch = 0; }
-    template <class F> void for_each(F&& f) {
-        for (size_t i = 0; i < keys_.size(); ++i) {
-            const uint32_t k = keys_[i];
-            if (has(k)) f(k, slots_[k].value);
-        }
+    void erase_value(T v) {
+        static_assert(TrackValues);
+        // Most destinations are fresh, increasing temporaries. Even after copy
+        // path compression, every source was set in this epoch. Erasing a key
+        // can leave the bound high, which only costs an extra scan.
+        if (v > max_value_) return;
+        for (uint32_t k : keys_)
+            if (has(k) && get(k) == v) erase(k);
     }
 private:
     Slot* slots_;
     uint32_t epoch_ = 1;
     std::vector<uint32_t> keys_;
+    T max_value_{};
 };
 constexpr size_t kVregKeys = 65536;       // every uint16_t vreg or ARM register number
 constexpr size_t kStoreKeys = 2 * 65536;  // (register << 1) | file, for the dead-store pass
@@ -89,14 +96,14 @@ struct ConstMap {
 // Keys are full uint16_t vregs: the monotonic allocator exceeds 255 in any
 // non-trivial block, and 8-bit keys would alias v with v+256k.
 struct CopyMap {
-    EpochTable<uint16_t, kVregKeys> parent;
+    EpochTable<uint16_t, kVregKeys, true> parent;
     bool has(uint16_t v) const { return parent.has(v); }
     uint16_t find(uint16_t v) {
         // Path-compressing find.
-        uint16_t* link = parent.find(v);
+        const uint16_t* link = parent.find(v);
         if (!link) return v;
         uint16_t root = find(*link);
-        if (*link != root) *link = root;
+        if (*link != root) parent.set(v, root);
         return root;
     }
     void set(uint16_t v, uint16_t src) { parent.set(v, src); }
@@ -105,14 +112,14 @@ struct CopyMap {
     // Invalidate all copies where `src` is the source vreg.
     // Called when `src` is modified — any copy of `src` becomes stale.
     void clear_source(uint16_t src) {
-        parent.for_each([&](uint32_t k, uint16_t& source) { if (source == src) parent.erase(k); });
+        parent.erase_value(src);
     }
 };
 // The tables one optimize_ir call needs, kept per thread and cleared per block.
 struct OptimizerTables {
     ConstMap consts;
     CopyMap copies;
-    EpochTable<uint16_t, kVregKeys> arm_reg_cache;  // ARM register → vreg holding its value
+    EpochTable<uint16_t, kVregKeys, true> arm_reg_cache;  // ARM register → vreg holding its value
     EpochTable<uint8_t, kVregKeys> live;            // dead-code pass: vregs read by a kept op
     EpochTable<size_t, kStoreKeys> last_store_to;   // dead-store pass: key → index of the pending STORE_REG
     std::vector<uint8_t> fits;                      // zero-extension pass: bits a vreg's value fits in (0: unknown)
@@ -131,7 +138,7 @@ static uint64_t mask_for_width(uint8_t bits) {
 static bool is_pure(IROp op) {
     switch (op) {
         case IROp::NOP:
-        case IROp::IMM:
+        case IROp::IMM: case IROp::GUEST_PC_IMM:
         case IROp::MOV:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
         case IROp::AND: case IROp::OR:  case IROp::XOR:
@@ -259,9 +266,9 @@ static bool fold_unop(IROp op, uint64_t a, uint64_t width, uint64_t& out) {
         // NOTE: RBIT/REV16/REV32 have no constant folds here — the
         // translator never emits those IROps (they are SWAR-decomposed
         // in BitReverseLowering.cpp before optimization ever sees them); only
-        // REV64 is emitted directly.
+        // REV64 is emitted directly. It is also the 32-bit `rev w`, told apart by width.
         case IROp::REV64:
-            out = __builtin_bswap64(a); return true;
+            out = width == 32 ? __builtin_bswap32(static_cast<uint32_t>(a)) : __builtin_bswap64(a); return true;
         default: return false;
     }
 }
@@ -269,10 +276,8 @@ static bool fold_unop(IROp op, uint64_t a, uint64_t width, uint64_t& out) {
 void optimize_ir(IRBlock& block) {
     if (block.insts.empty()) return;
     // Blocks with an ATOMIC (LSE) op skip the arm_reg_cache load-forwarding
-    // (FWD) for the ENTIRE block: CAS reads its expected value from
-    // cpu.regs[imm] directly (bypassing vregs) and writes the old value
-    // there, and the op writes memory, so the FWD optimizer cannot model
-    // it. FWD is a ~5.6% speedup on compute loops; atomics are rare there.
+    // (FWD) for the ENTIRE block: CAS has an implicit input Rs in imm,
+    // not a regular IR source. Keep its architectural value current. FWD is a ~5.6% speedup on compute loops; atomics are rare there.
     // LDXR/STXR/STLR_FAST take and return vregs, and SIMD_NATIVE_STRUCT /
     // SIMD_NATIVE_EXTRA / CALL_INTERP / SVC are barriers inside the pass
     // (they clear the caches and the pending dead stores), so those blocks
@@ -285,20 +290,21 @@ void optimize_ir(IRBlock& block) {
     const auto& fwd_ranges = dbg().fwd_ranges;
     if (!fwd_ranges.empty() && !bifrost::DebugFlags::in_ranges(fwd_ranges, block.start_pc))
         fwd_requested = false;
-    // Lean blocks keep the legacy scalar pipeline unless BIFROST_LEAN_SSA=1: the SSA adapter was a third of translation time
-    // for under 1% fewer instructions (Docs/archive/JIT-history.md).
-    block.ssa_optimized = fwd_requested && dbg().lean_ssa && !dbg().no_ssa &&
-        optimize_ir_ssa(block, dbg().ir_validate);
     bool block_has_atomics = false;
-    if (fwd_requested) {
-        for (const auto& inst : block.insts) {
-            if (inst.op == IROp::ATOMIC) {
-                block_has_atomics = true;
-                break;
-            }
+    // Neither forwarding nor folding creates a STORE_REG. Both dead-store
+    // passes need a repeated destination. Collisions only cost an extra scan.
+    uint64_t stores = 0;
+    bool repeated_store = false, has_zext = false;
+    for (const auto& inst : block.insts) {
+        block_has_atomics |= inst.op == IROp::ATOMIC;
+        has_zext |= inst.op == IROp::ZEXT;
+        if (inst.op == IROp::STORE_REG) {
+            const uint64_t bit = uint64_t{1} << (inst.dest & 63);
+            repeated_store |= (stores & bit) != 0;
+            stores |= bit;
         }
     }
-    bool fwd_enabled = fwd_requested && !block_has_atomics && !block.ssa_optimized;
+    bool fwd_enabled = fwd_requested && !block_has_atomics;
     block.fwd_enabled = fwd_enabled;
     static thread_local OptimizerTables tables;
     ConstMap& consts = tables.consts;
@@ -313,15 +319,15 @@ void optimize_ir(IRBlock& block) {
     // This must be called whenever vreg `v` is redefined, because a
     // cached LOAD_REG that reused `v` would now read the wrong value.
     auto invalidate_vreg_in_cache = [&](uint16_t v) {
-        arm_reg_cache.for_each([&](uint32_t k, uint16_t& cached) { if (cached == v) arm_reg_cache.erase(k); });
+        arm_reg_cache.erase_value(v);
     };
     // ── Helper: dead-store elimination for STORE_REG ───────────────
     // If a STORE_REG to arch reg R is followed by another STORE_REG to
     // the same R (no intervening LOAD_REG of R, CALL_INTERP/SVC, ATOMIC,
     // or LL/SC op), the first is dead. NOP it out.
     //
-    // ATOMIC reads cpu.regs[imm] directly (e.g., CAS reads expected from
-    // Ws=imm), so a preceding STORE_REG to that ARM reg must be preserved.
+    // CAS reads expected from Rs=imm, so a preceding STORE_REG to
+    // that ARM register must be preserved.
     // LL/SC ops (LDXR_FAST/STXR_FAST/STLR_FAST) read/write ARM regs and
     // memory — clear all pending store info to be safe.
     //
@@ -338,7 +344,7 @@ void optimize_ir(IRBlock& block) {
             IRInst& inst = block.insts[i];
             if (inst.op == IROp::STORE_REG) {
                 uint32_t key = store_key(inst);
-                if (size_t* pending = last_store_to.find(key)) {
+                if (const size_t* pending = last_store_to.find(key)) {
                     block.insts[*pending].op = IROp::NOP;
                 }
                 last_store_to.set(key, i);
@@ -388,13 +394,13 @@ void optimize_ir(IRBlock& block) {
         }
     };
     // ── Pass 0: dead-store elimination for STORE_REG ───────────────
-    dse_pass();
+    if (repeated_store) dse_pass();
     // ── Pass 0b: redundant zero-extension ──────────────────────────
     // A value that provably fits in N bits (a load of N/8 bytes, a smaller
     // ZEXT, a small constant, an AND with such a value, an OR/XOR of two) needs
     // no ZEXT to N or more bits: it becomes a copy, which Pass 1 propagates
     // away. Only scratch vregs (>= 33) are tracked; they are defined once.
-    {
+    if (has_zext) {
         auto& fits = tables.fits;
         fits.assign(block.insts.size() * 4 + 64, 0);
         auto known = [&](uint16_t v) -> unsigned { return v >= 33 && v < fits.size() ? fits[v] : 0; };
@@ -442,6 +448,9 @@ void optimize_ir(IRBlock& block) {
     }
     // Pass 1: walk forward, fold constants, propagate copies, cache
     // ARM64 register loads.
+    // Bit v: vreg v (a guest register's own, 0-31) may be held by the tables, because an op wrote it or a
+    // STORE_REG named it. Only then does a store to that register have anything to drop.
+    uint32_t own_vregs = 0;
     for (size_t i = 0; i < block.insts.size(); i++) {
         IRInst& inst = block.insts[i];
         // If this instruction reassigns a vreg, invalidate any copies
@@ -457,6 +466,8 @@ void optimize_ir(IRBlock& block) {
             inst.src2 = copies.find(inst.src2);
         if (inst.aux && copies.has(inst.aux))
             inst.aux = copies.find(inst.aux);
+        const uint16_t named = inst.op == IROp::STORE_REG ? inst.src1 : inst.dest;
+        if (named < 32) own_vregs |= 1u << named;
         switch (inst.op) {
             case IROp::NOP:
                 break;
@@ -526,7 +537,17 @@ void optimize_ir(IRBlock& block) {
                 break;
             }
             case IROp::STORE_REG: {
-                // dest is the ARM64 reg index; src1 is the vreg being stored.
+                // dest is the ARM64 reg index; src1 is the vreg being stored. dest is also the register's own vreg,
+                // which some ops write directly (umov): `mov x8, x5` after one records x8 as vreg 5. This store
+                // changes that vreg's value, so nothing forwarded from it holds any longer.
+                if (inst.src1 != inst.dest) {
+                    consts.clear(inst.dest);
+                    copies.clear(inst.dest);
+                    if (inst.dest < 32 && (own_vregs >> inst.dest & 1)) {  // the scans over both tables
+                        invalidate_vreg_in_cache(inst.dest);
+                        copies.clear_source(inst.dest);
+                    }
+                }
                 arm_reg_cache.set(inst.dest, inst.src1);
                 // The stored value becomes the cached value of arm_reg[dest].
                 if (consts.has(inst.src1))
@@ -543,9 +564,8 @@ void optimize_ir(IRBlock& block) {
             case IROp::ATOMIC:
                 // Side-effecting (writes memory) — skip constant folding
                 // even if dest is unused.
-                // side effects (reads cpu.regs[imm] directly, writes old
-                // value to an ARM reg via subsequent STORE_REG, and does
-                // a memory RMW). Clear the entire arm_reg_cache to be
+                // CAS reads an implicit Rs, and the old value reaches the
+                // guest register via STORE_REG. Clear the entire arm_reg_cache to be
                 // safe — ATOMICs are rare enough (not in tight compute
                 // loops) that this doesn't hurt performance. Without this,
                 // the FWD cache can forward stale values for ARM regs that
@@ -874,12 +894,6 @@ void optimize_ir(IRBlock& block) {
                 break;
         }
     }
-    // Folding rewrites ops into IMM in place. An IMM's only payload is imm:
-    // stale operand fields would keep folded-away producers live through DCE
-    // and register-allocator use scans (a MOVZ/MOVK chain emitted every
-    // intermediate constant). Clear them before liveness is computed.
-    for (IRInst& inst : block.insts)
-        if (inst.op == IROp::IMM) inst.src1 = inst.src2 = inst.aux = 0;
     // ── Pass 1.5: post-substitution dead-store elimination ───────
     // After Pass 1, LOAD_REGs may have been substituted to MOVs (which
     // are then turned into copy relations or DCE'd). This reveals dead
@@ -895,7 +909,7 @@ void optimize_ir(IRBlock& block) {
     // still present and this pass is mostly a no-op. It's still correct
     // to run, just less impactful. Disable with BIFROST_NO_DSE=1.
     static bool no_dse_ = dbg().no_dse;
-    if (!no_dse_) {
+    if (repeated_store && !no_dse_) {
         dse_pass();
     }
     // Pass 2: dead code elimination.
@@ -906,7 +920,7 @@ void optimize_ir(IRBlock& block) {
     // We compute liveness backward, then drop pure ops whose dest is
     // never used.
     auto& used = tables.used;
-    used.assign(block.insts.size(), false);
+    used.resize(block.insts.size());
     size_t kept = 0;
     // We mark an instruction as "used" if it has a side effect, OR if
     // its dest is read by a later used instruction. Walk backward.
@@ -916,6 +930,9 @@ void optimize_ir(IRBlock& block) {
     // Branches / mem ops / syscalls are always used.
     for (size_t i = block.insts.size(); i > 0; i--) {
         IRInst& inst = block.insts[i - 1];
+        // Folding only changes the opcode and immediate. Clear stale inputs
+        // before liveness sees them, without another walk over the block.
+        if (inst.op == IROp::IMM) inst.src1 = inst.src2 = inst.aux = 0;
         bool keep = false;
         if (!is_pure(inst.op)) {
             keep = true;
@@ -965,6 +982,7 @@ void optimize_ir(IRBlock& block) {
     // DSE marks NOPs before this pass; its statistics are not a capacity.
     // Count actual retained instructions, including on repeated optimization.
     block.dce_removed += static_cast<int>(block.insts.size() - kept);
+    if (kept == block.insts.size()) return;
     size_t out = 0;
     for (size_t i = 0; i < block.insts.size(); i++) {
         if (!used[i]) continue;
@@ -998,6 +1016,7 @@ void dump_ir(const IRBlock& block, FILE* out) {
                     case IROp::MEMORY_BARRIER: return "MEMORY_BARRIER";
                     case IROp::CLEAR_EXCLUSIVE: return "CLEAR_EXCLUSIVE";
                     case IROp::IMM: return "IMM";
+                    case IROp::GUEST_PC_IMM: return "GUEST_PC_IMM";
                     case IROp::MOV: return "MOV";
                     case IROp::LOAD_REG: return "LOAD_REG";
                     case IROp::STORE_REG: return "STORE_REG";

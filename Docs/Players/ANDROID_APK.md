@@ -1,0 +1,128 @@
+# Play Android games with Asgard
+
+<a name="setup-and-use"></a>
+<a name="installing-asgard"></a>
+
+Already installed Bifrost with Asgard? Open a terminal and run:
+
+```bash
+asgard launcher
+```
+
+1. Drop your APK into the library or choose **Install APK…**. On a gamepad, press **Start** for the **Library menu**.
+2. Select the game and choose **Play**.
+3. Next time, open the library and choose **Play** again. You don't need the original file.
+
+Need Asgard? [Install Bifrost with Android support](INSTALL.md#install). You don't need a Linux rootfs.
+
+Use files you trust. Bifrost [isn't a sandbox](../Project/SECURITY.md). By default, a focused game can read the last
+text you copied, even a password. To prevent that, turn off **Share copied text with the desktop** in
+**Settings** before you play.
+
+[Files and updates](#which-file-do-i-need) · [Settings](#per-app-settings) · [Troubleshooting](#if-a-game-wont-start) · [Developer reference](../Development/Android/ANDROID_APK_REFERENCE.md)
+
+<a name="the-asgard-command"></a>
+
+## Play from the terminal
+
+Replace the path with yours. Keep the quotes if the name contains spaces.
+
+```bash
+bifrost-emu "$HOME/Downloads/My Game.apk"
+```
+
+This installs **and starts** the game. To install without starting it, use `asgard install "$HOME/Downloads/My Game.apk"`.
+Run `asgard list` to see installed games, then `asgard run "My Game"` with the game's title or package name.
+
+## Which file do I need?
+
+- A signed **.apk**, or a complete **.apkm**, **.apks** or **.xapk**. Drop the whole bundle into Asgard.
+- If the game comes in pieces, get one matching set: the base APK and its required splits.
+  Asgard doesn't choose between multiple device variants or install separate OBB files from a bundle.
+- **If the game includes native libraries**, choose the `arm64-v8a` version. Builds with only 32-bit ARM or x86 native libraries won't run.
+
+**Updating a game?** Stop it and install the newer file over it. The package and signer must match.
+Asgard shows **Updating [game name]** once it identifies the package. Updates keep app data and settings.
+Don't uninstall first.
+
+<a name="desktop-library"></a>
+<a name="gamepad"></a>
+<a name="menu-entries-2026-11-04"></a>
+<a name="frames-on-a-fast-monitor-2026-12-01"></a>
+
+## Per-app settings
+
+Select a game, open **Settings**, save your changes and restart the game. **F11** toggles fullscreen.
+
+- **Game looks stretched?** Set **Window** to **Keep the app's shape**. Try a lower **Resolution** if it's slow.
+- **Uneven motion on a fast monitor?** Try **Frame rate → 60 Hz**.
+- **Touch-only game?** With **Controller** on **Auto**, press **Start + Select** in the game to toggle a touch
+  cursor. Move with the left stick and tap with **A**.
+- **Time or date problems?** Try **Compatibility → Time conversion → Stock**. Melon Sandbox, Solar Smash and
+  Subway Surfers request the [optional faster version](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#managed-time-conversion) by default.
+- **Want a shortcut?** Enable the desktop application menu option.
+- **Want to see FPS?** Turn on **Show FPS, load and temperatures** and choose a **Stats layout**.
+
+[All settings and defaults](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings) · [Gamepad controls](../Development/Android/ANDROID_APK_REFERENCE.md#gamepad) · [Desktop shortcuts](../Development/Android/ANDROID_APK_REFERENCE.md#menu-entries-2026-11-04)
+
+## Steam shortcuts
+
+On SteamOS, select **Steam shortcut…** in the library toolbar (or open the
+**Library** menu with Start in the gamepad layout) to prepare a shortcut for
+Asgard itself, or in a game's menu to prepare one for that game. In a terminal on
+Linux you can also run `asgard steam-target` or `asgard steam-target "Game name"`.
+This creates an Asgard launch file. It doesn't change a Steam account or start Steam.
+
+1. On SteamOS, choose **Steam → Power → Switch to Desktop** if you're in Game Mode.
+2. Open Steam in the account you want. Choose **Games → Add a Non-Steam Game to My Library**.
+3. Browse to the launch file Asgard shows, then choose **Add Selected Programs**.
+   If you've already added that file, keep using the existing shortcut.
+
+See [Valve's instructions for adding a shortcut](https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC).
+This doesn't install the APK through Steam or fix the [Game Mode black screen](SUPPORT.md#current-support-matrix).
+Try Asgard directly in Desktop mode if a game doesn't draw when launched through Steam.
+Asgard only prepares targets in data directories without symlinks or shared writable parents.
+Remove old shortcuts in Steam. If you move Asgard, prepare a new shortcut.
+If you choose a different Bifrost executable, close any open Asgard library window before opening the shortcut.
+
+## Google account
+
+Sign-in is experimental. Choose **Google account… → Sign in with Google…**, then enable
+**Let this app use your Google account** in each game you trust. New apps start without access.
+If access is off, a Play Games sign-in request can be cancelled without opening a window or pausing the game.
+Asgard stores the sign-in unencrypted. Keep your Android data folder private.
+
+## Compatibility status
+
+[Find your game](COMPATIBILITY.md) or run `asgard compat`. The badge describes the version someone tried.
+
+- **Playable** means someone played it. **Flaky** means it crashed often during play.
+- **Title screen** and **Starts** mean nobody has confirmed gameplay yet.
+- **Blocked** means the app ended the session. **Unknown** means there's no report.
+
+<a name="setting-up-from-the-library-and-asgard-setup"></a>
+
+## If a game won't start
+
+- **Asgard not found?** [Check your installation and PATH](INSTALL.md#if-something-goes-wrong).
+- **Stuck on Starting?** Right-click the game or press **Y** and choose **Last session**. Preparing the game can take time,
+  especially after an update. **Open full log** shows what happened.
+- **No window?** Start from a Linux desktop, not a text console. Android windows need SDL3.
+- **Can't find a game?** Choose **Library menu → Desktop layout** and search by title or package name.
+
+## Uninstall and reset
+
+Stop the game first. **Clear data…** erases local saves and in-game settings but keeps the game installed.
+**Uninstall…** removes the game and its local data. To undo a display or controller change, use
+**Restore defaults** in Settings instead.
+
+<a name="signed-apk-installation-and-native-launch"></a>
+<a name="optional-real-media-ndk-bundle"></a>
+<a name="package-and-runtime-ownership"></a>
+<a name="compatibility-boundaries"></a>
+<a name="verification"></a>
+<a name="home-and-returning-to-a-running-app"></a>
+
+## For developers
+
+[Commands](../Development/Android/ANDROID_APK_REFERENCE.md#the-asgard-command) · [All settings](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings) · [Media](../Development/Android/ANDROID_APK_REFERENCE.md#optional-real-media-ndk-bundle) · [Package internals](../Development/Android/ANDROID_APK_REFERENCE.md#package-and-runtime-ownership) · [Limits](../Development/Android/ANDROID_APK_REFERENCE.md#compatibility-boundaries) · [Tests](../Development/Android/ANDROID_APK_REFERENCE.md#verification) · [HOME and resume](../Development/Android/ANDROID_APK_REFERENCE.md#home-and-returning-to-a-running-app)

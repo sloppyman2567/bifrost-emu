@@ -1,9 +1,10 @@
 # Linux syscall translation
 
-- `SyscallNames.cpp` is the one table of AArch64 syscall names (statistics, crash lines, the Tracy timeline), generated from the
-  kernel's `<asm-generic/unistd.h>`: a name goes with its AArch64 number, never an x86-64 or remembered one. The name switch in
-  `Emulator::syscall` for `BIFROST_SYSCALL_TRACE` also decides which calls are traced, so its numbers must match the table.
-  `test_syscall_names` checks the table against the header and the trace by a guest.
+- `SyscallNames.cpp` is the one table of AArch64 syscall names (statistics, crash lines, the Tracy timeline,
+  `BIFROST_SYSCALL_TRACE`), generated from the kernel's `<asm-generic/unistd.h>`: a name goes with its AArch64 number, never an
+  x86-64 or remembered one. `TRACED_SYSCALLS` in `Syscalls.cpp` only picks the calls the trace prints in full and the argument
+  that holds each one's path: x1 for the `*at` calls, x0 for `chdir` and `execve`. The switches live in `DebugFlags`.
+  `test_syscall_names` checks the table against the header and the trace by a guest, execve's and openat's paths included.
 - Decode the AArch64 ABI's actual slots, widths, signed values, structures and
   errno rules. Read only the arguments the raw syscall defines: e.g. raw
   `faccessat` and `fchmodat` take three, so x3 is caller garbage (the flags
@@ -26,6 +27,10 @@
 - A blocking call that waits again after an EINTR with no guest handler (`ppoll`, `pselect6`) must leave when
   `Emulator::handle_eintr` returns true, which it also does for a CPU told to stop: otherwise the thread swallows
   group_exit's kick and joining it keeps the process alive. `test_exit_waits` (and its `worker` form) covers it.
+- An interrupted Linux child wait or pipe read may use `handle_restartable_eintr`. Only a caught
+  `SA_RESTART` handler saves the SVC address and its original X0 in the guest context. The handler can edit
+  it or leave with `siglongjmp`; do not retry in the host syscall loop or keep a restart flag across guest
+  execution. Leave Android, non-restartable interfaces and partial I/O alone. `test_sig_restart` covers these boundaries.
 - `exit_group` uses Emulator::group_exit, waking blocked CPUs and preserving
   the successful exit code through native JIT callers. kill/tkill/tgkill
   default-fatal signals use Emulator::signal_exit, never `group_exit(128+n)`
@@ -59,6 +64,17 @@
   PID, including after execve.
   `setsid` is real for a host-fork child of a plain run (forkpty, daemons: `getsid`, `/proc` and the pty's `TIOCGSID` then agree); the PID-1 model
   answers 1, and the Android runtime keeps EPERM because its supervisor owns the session its helpers share.
+- Linux guest forks are registered in `GuestChildren.cpp`. Explicit `SIGCHLD` ignore and
+  `SA_NOCLDWAIT` discard statuses for those children, never for native host subprocesses.
+  Default disposition keeps statuses waitable. `SA_NOCLDWAIT` still delivers Linux's child
+  notification with the real PID, exit status and code. The scoped registry is reset after fork.
+- Linux `signalfd4` reads the same task and shared pending sets as `rt_sigtimedwait`. Its pipe
+  is readiness only, not another signal queue. A child after fork uses a new wake pipe; a descriptor
+  watched by several tasks can wake a peer that cannot consume another task's directed signal.
+  The Linux descriptor wait paths bound their internal sleep and recheck the
+  guest queue; a host signal may interrupt another thread or arrive just before sleeping.
+  Ordinary duplicate signals coalesce; the bounded Linux realtime pending queue
+  keeps separate payloads in order. Host SIGINFO provides the sender's PID.
 - Host-forwarded signals and `kill` of the own process are process-directed:
   route them through `Emulator::send_process_signal` (Linux
   `complete_signal`), never to whichever thread drained them. A signal every
@@ -104,6 +120,13 @@
   SI_USER. A queued signal is delivered as soon as `rt_sigreturn`, `rt_sigprocmask` or `rt_sigsuspend` unblocks it
   (`deliver_unblocked_pending`): Crashpad and Bionic's `abort()` re-raise to their own thread from inside a handler, and
   the signal must reach the restored handler before the faulting instruction runs again. `test_sigqueueinfo` covers it.
+- The target CPU can skip a pending queue lock only if its acquire reads show the queue is empty. Producers must
+  publish the tail with release ordering, and the process-wide pending check must still run.
+- A pending signal counts as delivered only when `deliver_signal` pushed a handler frame (`deliver_pending_signals`,
+  `drain_*`, `handle_eintr`); an ignored one is consumed and `rt_sigsuspend` / `rt_sigtimedwait` keep waiting, as Linux
+  does. Returning early left the temporary mask in place and `sigsuspend_active` set, so the next frame saved that stale
+  mask; with SIGSEGV in it, the thread's next fault took the forced default and ended the app. `test_signal_semantics`
+  (`test_sigsuspend_ignored`) covers it.
 - POSIX timers (107-111) are `GuestTimers` (`Core/Emulator/`): one host timerfd per timer, so arming, absolute times,
   intervals and expiry counts are the kernel's, and a service thread queues each expiry (`Emulator::send_timer_signal`).
   A timer keeps one signal queued; later expiries raise its overrun. A forked child inherits none and `execve` destroys
@@ -115,16 +138,31 @@
   memfd, ashmem, files) waits, wakes and requeues through the host futex on its
   host address, so another mapping of the page, in this or another process,
   reaches the same waiters (AudioTrack's control block). Other words keep the
-  in-process table keyed by guest address. A host wait interrupted by
-  `KICK_SIGNAL` with no pending guest signal returns 0, a spurious wake.
+  in-process table keyed by guest address. A host wait interrupted by a signal
+  returns EINTR if `handle_eintr` delivered a handler, else 0, a spurious wake.
   `futex_shared_memfd` covers it. `BIFROST_NO_SHARED_FUTEX=1` (DebugFlags) switches the
-  host path off, to A/B a suspected futex problem on the same build.
+  shared path off, to A/B a suspected futex problem on the same build.
+- A private wake need not allocate a slot when the key is absent under the shard lock and there are no private
+  host waiters. Never skip locking an existing slot or erase one when its waiter count drops to zero: a waiter
+  may be between lookup and its under-lock word recheck. Trace mode retains the full path.
+- With no other guest thread alive, a timed wait on a private word is a private host futex wait too: the in-process
+  condition variable sleeps through forwarded host signals. A host thread running guest code (audio callback, SDL event
+  filter) is not counted in `alive_threads_`, so `FUTEX_WAKE`, `WAKE_BITSET` and requeue forward the wake to the host
+  futex while `private_host_waiters_` is nonzero (a requeue wakes such a waiter instead of moving it). A new path that
+  wakes guest waiters while no guest thread is alive must do the same. An untimed wait with no other thread alive still
+  returns 0 without blocking. `test_futex_timed` covers the lone thread's timed waits; the forwarding has no test.
 - JIT invalidation calls name their `CodeInvalidation` reason. Only cache
   maintenance and mprotect may keep translations with unchanged bytes;
   mapping replacement, unmap, remap and discard always retire them.
 - Memory operations retain alias/file identity and userfaultfd registration;
   TLS allocation stays consistent with the loader's layout. Follow those scoped
   guides when changing their syscall entry points.
+- Tagged addresses: `PR_SET/GET_TAGGED_ADDR_CTRL` are for Linux guests only. Under `--android-runtime` they stay EINVAL, because success makes
+  Bionic tag every heap pointer (`android_bionic_bootstrap` checks). The ABI flag is per thread (`CPU::tagged_addr_abi`: inherited, cleared by
+  execve); data TBI is process-wide, never switched off by the prctl, and cleared by a Linux execve. `munmap`, `mremap`'s old address,
+  `mprotect`, `msync` and `madvise` untag at the top of `syscall_mem` (`Memory::untagged_address`); a new memory-management call that uses its
+  address as a number must too. A private futex stays keyed by the address as passed (kernel `get_futex_key`; qemu-aarch64 strips it and is no
+  reference there). `test_prctl` covers it.
 - Compatibility families belong in `Compatibility.cpp`; unsupported semantics
   should fail deliberately rather than returning guessed successful values.
 - Each family handler (`Files/`, `Process/`, `HostCalls/`, ...; see the source

@@ -384,7 +384,7 @@ bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 // CAS: old=[Xn]; if old==Ws(rs), [Xn]=Wt(rt); Ws=old.
                 // IR: src1=base, src2=desired(rt), imm=rs (expected input
                 // AND old-value output). The JIT loads expected from
-                // cpu.regs[rs] via emit_load_arm(inst.imm).
+                // the current architectural mapping, which can be a loop pin.
                 uint16_t desired = load_arm_reg(block, d.rt);
                 uint16_t dest = g_alloc.alloc();
                 AtomicParams ap;

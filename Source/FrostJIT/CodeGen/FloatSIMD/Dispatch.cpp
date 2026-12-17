@@ -117,16 +117,7 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
     if (compile_ir_fparith(inst)) return false;
     if (compile_ir_simd(inst))    return false;
     switch (inst.op) {
-        // ── FRINT: FP round to integer ───────────────────────────────
-        //
-        //
-        // The fell back to CALL_INTERP because the IR
-        // translator was passing VREG indices (>= 33) as inst.dest/
-        // inst.src1, causing out-of-bounds writes to v[33+].lo. The
-        // translator now passes ARM FP reg indices (0-31) directly
-        // (same convention as FP_BINOP/FP_UNOP), so vlo_off(idx)
-        // is correct. This makes floor/ceil/trunc/round execute
-        // natively under JIT instead of falling back to interpreter.
+        // FRINT takes architectural FP register indices, not allocator vregs.
         case IROp::FRINT: {
             // roundsd/roundss are SSE4.1 instructions. Fall back to
             // CALL_INTERP on hosts without SSE4.1 to avoid SIGILL.
@@ -134,33 +125,44 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
                 emit_call_interp(inst.arm_pc, false);
                 return false;
             }
-            // Validate FP register indices 
-            // fix, these are now always 0-31, but guard against future
-            // regressions).
             check_fp_reg_index(inst.dest, "FRINT dest");
             check_fp_reg_index(inst.src1, "FRINT src1");
             // FRINT only clobbers RAX (zero store to v[dest].hi).
             clobber_flags();
             flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
             const FpFrintParams fp = inst.fp_frint_params();
-            bool is_double = (fp.bits == 64);
-            // Load FP value into XMM0 (fp_load_operand: reg-reg move when
-            // the fp cache pins src1, else memory load).
-            fp_load_operand(0, inst.src1, is_double);
+            const bool is_double = fp.bits == 64;
+            const bool current_round = fp.mode == 4 || fp.mode == 5;
+            const bool report_inexact = fp.mode == 5;
+            size_t special_env = 0;
+            if (current_round) {
+                // The default guest environment can use the nearest-even
+                // instruction directly. Rejoin after the result store for
+                // other modes and flush-to-zero.
+                emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, FPCR_OFF); // test dword [FPCR], imm32
+                emit_u32((3u << 22) | (1u << 24));
+                special_env = emit_jcc_rel32_placeholder(5); // JNZ
+            }
+            // The source: its cached register, or loaded into XMM0 (always, for the round-away sequence).
+            const bool away = (fp.mode & 0x7) == 6;
+            int s = 0;
+            if (away) fp_load_operand(0, inst.src1, is_double);
+            else s = fp_resolve_operand(inst.src1, 0, is_double);
+            // When the source is not cached, retain its low lane in XMM1
+            // so FRINTX can see whether rounding discarded any fraction.
+            if (report_inexact && s == 0) movdqa(1, 0);
             // x86 rounding mode mapping (SSE4.1 roundsd/roundss imm8):
             //   0 = round-to-nearest (even)
             //   1 = round-down (-inf)
             //   2 = round-up (+inf)
             //   3 = round-toward-zero (truncate)
-            //   4 = use current MXCSR rounding mode
             //
             // ARM FRINT mode → x86 mode:
             //   0 (FRINTN) → 0 (nearest)
             //   1 (FRINTP) → 2 (+inf / ceil)
             //   2 (FRINTM) → 1 (-inf / floor)
             //   3 (FRINTZ) → 3 (truncate)
-            //   4 (FRINTI) → 4 (MXCSR, default = nearest)
-            //   5 (FRINTX) → 4 (uses FPCR rounding mode)
+            //   4/5 (FRINTI/X) → 0 on the guarded nearest-even path.
             //   6 (FRINTA) → truncate + fractional tie adjustment.
             uint8_t x86_mode;
             switch (fp.mode & 0x7) {
@@ -168,26 +170,41 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
                 case 1: x86_mode = 2; break;  // P → +inf (ceil)
                 case 2: x86_mode = 1; break;  // M → -inf (floor)
                 case 3: x86_mode = 3; break;  // Z → truncate
+                case 4: case 5: x86_mode = 8; break;  // N; do not update host precision status
                 case 6: x86_mode = 0xFF; break; // A → round away (below)
-                default: x86_mode = 4; break; // I/X → current MXCSR
+                default: emit_call_interp(inst.arm_pc, false); return false;
             }
             if (x86_mode == 0xFF) {
                 emit_fp_round_away(is_double);
             } else {
-                // roundsd xmm0, xmm0, imm8:  66 0F 3A 0B C0 imm8
-                // roundss xmm0, xmm0, imm8:  66 0F 3A 0A C0 imm8
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
-                emit_byte(is_double ? 0x0B : 0x0A);
-                emit_byte(0xC0);  // xmm0, xmm0
+                // roundsd/roundss xmm0, s, imm8 (66 0F 3A 0B/0A): VEX.LIG for a cached source.
+                if (s == 0) {
+                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
+                    emit_byte(is_double ? 0x0B : 0x0A);
+                    emit_byte(0xC0);  // xmm0, xmm0
+                } else {
+                    emit_vex3(3, false, s, 1, 0, s, true, is_double ? 0x0B : 0x0A);
+                }
                 emit_byte(x86_mode);
             }
-            // NaNs are quieted like Arm; FPCR.DN needs the interpreter step.
-            const size_t special = emit_fp_nan_check(is_double);
+            // The cold step handles NaN payloads, default NaNs, and IOC.
+            // FRINTX also uses the comparison to accumulate guest IXC.
+            size_t special;
+            if (report_inexact) {
+                emit_fp_ucomis(is_double, 0, s == 0 ? 1 : s);
+                special = emit_jcc_rel32_placeholder(0xA);  // JP, unordered
+                const size_t unchanged = emit_jcc_rel32_placeholder(4); // JE
+                emit_byte(0x83); emit_modrm_disp(1, CPU_REG, FPSR_OFF); emit_byte(16); // or dword [FPSR], IXC
+                patch_jcc_rel32(unchanged, static_cast<int32_t>(code_buf_used_ - (unchanged + 6)));
+            } else {
+                special = emit_fp_nan_check(is_double);
+            }
             // Store result (fp_store_operand: pinned dest → reg-reg + dirty, else
             // memory) and zero v_hi.
             fp_store_operand(0, inst.dest, is_double);
             fp_zero_hi(inst.dest);
-            emit_fp_cold_tail(inst, {special});
+            if (current_round) emit_fp_cold_tail(inst, {special_env, special});
+            else emit_fp_cold_tail(inst, {special});
             return false;
         }
         // ── FMADD / FMSUB / FNMADD / FNMSUB: FP fused multiply-add family

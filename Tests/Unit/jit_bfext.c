@@ -2,7 +2,7 @@
  * jit_bfext.c — JIT bitfield-extract width-masking tests (EXTR/BFM/CLZ).
  *
  * Background:
- *   The IR translator decomposes EXTR and BFM into primitive
+ *   The IR translator decomposes distinct-source EXTR and BFM into primitive
  *   SHL/SHR/OR/AND ops. For the W-form (sf=0) those shifts MUST be
  *   emitted with an explicit 32-bit width: ARM masks both operands to
  *   the operation width, but the guest GPR slot still holds the full
@@ -141,6 +141,27 @@ int main(void) {
             : [z]"r"(z), [h]"r"(h)
             : "cc");
         CHECK(cz == 64 && ch == 0, "clz_x");
+    }
+
+    /* A same-source EXTR is a rotate, including in-place W zero extension. */
+    {
+        volatile uint64_t vin = UINT64_C(0x81C3B5A79B013579);
+        uint64_t x = vin, w = vin, zero = vin, nzcv;
+        asm volatile(
+            "cmp xzr, xzr\n"
+            "extr %x[x], %x[x], %x[x], #33\n"
+            "extr %w[w], %w[w], %w[w], #31\n"
+            "extr %w[zero], %w[zero], %w[zero], #0\n"
+            "mrs %x[nzcv], nzcv\n"
+            : [x]"+&r"(x), [w]"+&r"(w), [zero]"+&r"(zero), [nzcv]"=r"(nzcv)
+            :
+            : "cc");
+        const uint64_t source = vin;
+        const uint32_t low = (uint32_t)source;
+        CHECK(x == ((source >> 33) | (source << 31)), "extr_x_alias_in_place");
+        CHECK(w == (uint32_t)((low >> 31) | (low << 1)), "extr_w_alias_zero_extend");
+        CHECK(zero == low, "extr_w_alias_zero_shift");
+        CHECK(nzcv == UINT64_C(0x60000000), "extr_alias_preserves_nzcv");
     }
 
     printf("bfext: %s\n", fails ? "FAIL" : "PASS");

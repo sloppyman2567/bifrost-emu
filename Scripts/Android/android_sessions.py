@@ -5,9 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -138,6 +140,141 @@ def terminate_group(child, program=None):
     if program: end_orphans(program)
 
 
+# Keep a sizeable diagnostic tail in the existing filename, without an archive
+# that can itself grow. Direct writers (logd) and subprocess pipes share this sink.
+APP_LOG_LIMIT = 16 << 20
+LOGD_LIMIT = 4 << 20
+HELPER_LOG_LIMIT = 2 << 20
+CHILD_LOG_LIMIT = 1 << 20
+COMPLETED_CHILD_LOGS = 16
+
+
+class BoundedLog:
+    """A byte-limited rolling log; optionally expose a pipe to inherited stdout."""
+
+    def __init__(self, path, limit, *, pipe=False):
+        if limit < 2:
+            raise ValueError("Log limit must be at least two bytes")
+        self.name, self.limit, self.size = Path(path), limit, 0
+        self.directory = os.open(self.name.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        self.log = self.writer = self.thread = self.wake = None
+        try:
+            self.log = self.open_file(self.name.name, os.O_CREAT | os.O_NONBLOCK)
+            info = os.fstat(self.log)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+                raise ValueError("Log destination is not a private regular file")
+            os.ftruncate(self.log, 0)
+            if pipe:
+                self.wake = os.eventfd(0, os.EFD_CLOEXEC)
+                reader, self.writer = os.pipe()
+                try:
+                    self.thread = threading.Thread(target=self.drain, args=(reader,), daemon=True, name="AsgardLog")
+                    self.thread.start()
+                except BaseException:
+                    self.thread = None
+                    os.close(reader)
+                    raise
+        except BaseException:
+            self.close()
+            raise
+
+    def open_file(self, name, flags):
+        return os.open(name, os.O_RDWR | os.O_NOFOLLOW | flags, 0o600, dir_fd=self.directory)
+
+    @staticmethod
+    def write_all(fd, data):
+        remaining = memoryview(data)
+        while remaining:
+            remaining = remaining[os.write(fd, remaining):]
+
+    def append(self, data):
+        if self.log is None:
+            return  # a sink error must not stop draining a guest's pipe
+        try:
+            if self.size + len(data) <= self.limit:
+                self.write_all(self.log, data)
+                self.size += len(data)
+                return
+            # Reclaim in batches, keeping the last half plus this chunk where
+            # possible. Replace atomically so a live reader sees a complete file.
+            keep = max(0, min(self.size, self.limit // 2, self.limit - len(data)))
+            tail = os.pread(self.log, keep, self.size - keep)
+            new = ".rolling-" + uuid.uuid4().hex
+            replacement = self.open_file(new, os.O_CREAT | os.O_EXCL)
+            try:
+                self.write_all(replacement, tail)
+                self.write_all(replacement, memoryview(data)[-self.limit:])
+                os.replace(new, self.name.name, src_dir_fd=self.directory, dst_dir_fd=self.directory)
+                os.close(self.log)
+                self.log, replacement = replacement, None
+                self.size = len(tail) + min(self.limit, len(data))
+            finally:
+                if replacement is not None:
+                    os.close(replacement)
+                    os.unlink(new, dir_fd=self.directory)
+        except OSError:
+            os.close(self.log)
+            self.log = None
+
+    def drain(self, reader):
+        try:
+            poll = select.poll()
+            poll.register(reader, select.POLLIN)
+            poll.register(self.wake, select.POLLIN)
+            while True:
+                if any(fd == self.wake for fd, _ in poll.poll()):
+                    return
+                data = os.read(reader, 65536)
+                if not data:
+                    return
+                self.append(data)
+        finally:
+            os.close(reader)
+
+    def fileno(self):
+        return self.writer
+
+    def write(self, data):
+        if self.writer is None:
+            self.append(data)
+        else:
+            self.write_all(self.writer, data)
+
+    def flush(self):
+        pass  # no Python buffering
+
+    def finish(self):
+        if self.writer is not None:
+            os.close(self.writer)
+            self.writer = None
+        if self.thread is not None:
+            self.thread.join(timeout=1)
+            if self.thread.is_alive():
+                # A stray inherited descriptor cannot hang session teardown;
+                # a quiet pipe otherwise needs no periodic wakeups.
+                os.eventfd_write(self.wake, 1)
+                self.thread.join()
+            self.thread = None
+        if self.wake is not None:
+            os.close(self.wake)
+            self.wake = None
+
+    def close(self):
+        self.finish()
+        if self.log is not None:
+            os.close(self.log)
+            self.log = None
+        if self.directory is not None:
+            os.close(self.directory)
+            self.directory = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
 def host_closed(log):
     # Android apps (Unity among them) may Process.killProcess themselves while
     # the launcher destroys the Activity after the user closed the window.
@@ -243,12 +380,204 @@ def control(app, operation="status"):
         return dict(saved, state="interrupted", socket=None, token=None)
 
 
+def update_session_blocker(state):
+    """Check the supervisors and their package locks, including hidden system apps and unfinished installs."""
+    idle = ("stopped", "exited", "closed", "failed", "timed_out")
+    active = ("preparing", "starting", "running", "stopping")
+    problem = "Couldn't confirm which Android apps are running. Close them and try again."
+    try:
+        packages = list(Path(state).iterdir())
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return problem
+    try:
+        for app in packages:
+            if app.name.startswith("."):
+                continue
+            try:
+                path = app / "managed/session.json"
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    return problem
+                with path.open("rb") as stream:
+                    record = stream.read(65537)
+                if len(record) > 65536:
+                    return problem
+                saved = json.loads(record)
+            except (FileNotFoundError, NotADirectoryError):
+                saved = {"state": "stopped"}
+            if not isinstance(saved, dict):
+                return problem
+            phase = saved.get("state")
+            if phase in active:
+                supervisor, worker = saved.get("supervisor_pid"), saved.get("pid")
+                if type(supervisor) is not int or supervisor <= 0 or (
+                        worker is not None and (type(worker) is not int or worker <= 0)):
+                    return problem
+                if worker is None and phase in ("running", "stopping"):
+                    return problem
+                # A hard-killed supervisor may leave an old active record. Allow it only if both recorded
+                # processes are gone. Do not send any signal or treat a broken status socket as idle.
+                Path("/proc/self").stat()
+                for pid in (supervisor, worker):
+                    if pid is None:
+                        continue
+                    try:
+                        Path(f"/proc/{pid}").stat()
+                    except FileNotFoundError:
+                        continue
+                    return "Close running Android apps, including any Google sign-in or settings window, before updating."
+            elif phase not in idle:
+                return problem
+            # Session.run marks the activity finished before its supervisor releases the package lock
+            # (Google/trace cleanup and profile optimization). The same lock covers installing APKs too.
+            # Probe an existing lock without creating it; this is a snapshot, not a global updater lock.
+            try:
+                fd = os.open(app / ".install.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return problem
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "Wait for Android app installation or cleanup to finish before updating."
+            finally:
+                os.close(fd)
+    except (OSError, ValueError):
+        return problem
+    return None
+
+
+SESSION_RETENTION = 7 * 24 * 60 * 60
+SESSION_ID = re.compile(r"[a-f0-9]{32}")
+FINISHED_SESSION = ("closed", "exited", "failed", "stopped", "timed_out")
+SESSION_FILES = {"session.json", "stdout.log", "logd.log", "launcher.log", "previous-stdout.log", "previous-logd.log"}
+DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def prune_session_logs(app, *, now=None):
+    """Prune only completed session history while the caller holds the app lock."""
+    if not shutil.rmtree.avoids_symlink_attacks:
+        return
+    now = time.time() if now is None else now
+    # Anchor every directory component below the library to an fd; a redirect
+    # anywhere in the app or managed/session path cannot select another tree.
+    from contextlib import ExitStack
+    try:
+        with ExitStack() as opened:
+            def directory(name, parent=None):
+                fd = os.open(name, DIR_NOFOLLOW, dir_fd=parent)
+                opened.callback(os.close, fd)
+                return fd
+
+            managed = directory("managed", directory(app))
+            sessions = directory("sessions", managed)
+            protected = set()
+            for pointer, log in (("last-run.log", "stdout.log"), ("last-logd.log", "logd.log")):
+                try:
+                    kind = os.stat(pointer, dir_fd=managed, follow_symlinks=False).st_mode
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(kind):  # legacy, unversioned logs are outside retention
+                    continue
+                if not stat.S_ISLNK(kind):
+                    return
+                target = Path(os.readlink(pointer, dir_fd=managed))
+                if (len(target.parts) != 3 or target.parts[0] != "sessions"
+                    or not SESSION_ID.fullmatch(target.parts[1]) or target.parts[2] != log):
+                    return  # cannot safely determine which record a nonstandard pointer protects
+                protected.add(target.parts[1])
+            current = read_session_metadata(managed)
+            id_ = current.get("session_id") if isinstance(current, dict) else None
+            if not isinstance(id_, str) or not SESSION_ID.fullmatch(id_):
+                return
+            protected.add(id_)
+
+            complete = []
+            for name in os.listdir(sessions):
+                if not SESSION_ID.fullmatch(name):
+                    continue
+                try:
+                    folder = os.open(name, DIR_NOFOLLOW, dir_fd=sessions)
+                    try:
+                        record = read_session_metadata(folder)
+                    finally:
+                        os.close(folder)
+                except OSError:
+                    continue
+                if not isinstance(record, dict) or record.get("session_id") != name or record.get("package") != app.name:
+                    continue
+                status, ended, started = (record.get(key) for key in ("state", "ended_at", "started_at"))
+                if status not in FINISHED_SESSION or not all(
+                    type(value) in (int, float) and 0 < value <= now for value in (started, ended)
+                ) or started > ended:
+                    continue
+                complete.append((ended, name, status))
+            complete.sort(reverse=True)
+            protected.update(item[1] for item in complete[:3])
+            failed = next((name for _, name, status in complete if status in ("failed", "timed_out")), None)
+            if failed:
+                protected.add(failed)
+
+            for ended, name, _ in complete:
+                if ended > now - SESSION_RETENTION or name in protected:
+                    continue
+                try:
+                    folder = os.open(name, DIR_NOFOLLOW, dir_fd=sessions)
+                    try:
+                        if not session_logs_only(folder):
+                            continue
+                    finally:
+                        os.close(folder)
+                    shutil.rmtree(name, dir_fd=sessions)
+                except OSError:
+                    continue
+    except OSError:
+        return  # missing/no longer installed, or a nonstandard/unreadable tree
+
+
+def read_session_metadata(directory):
+    try:
+        fd = os.open("session.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if stat.S_ISREG(info.st_mode) and info.st_size <= 65536:
+                encoded = stream.read(65537)
+                if len(encoded) <= 65536:
+                    return json.loads(encoded)
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def session_logs_only(directory):
+    """Leave unrecognized artifacts and redirected paths in place."""
+    for entry in os.listdir(directory):
+        mode = os.stat(entry, dir_fd=directory, follow_symlinks=False).st_mode
+        if (entry in SESSION_FILES or re.fullmatch(r"\.rolling-[a-f0-9]{32}", entry)) and stat.S_ISREG(mode):
+            continue
+        if entry != "processes" or not stat.S_ISDIR(mode):
+            return False
+        child = os.open(entry, DIR_NOFOLLOW, dir_fd=directory)
+        try:
+            for log in os.listdir(child):
+                if log not in ("broker.log", "zygote.log") and not re.fullmatch(
+                    r"(?:[a-f0-9]{32}\.log|\.rolling-[a-f0-9]{32})", log
+                ):
+                    return False
+                if not stat.S_ISREG(os.stat(log, dir_fd=child, follow_symlinks=False).st_mode):
+                    return False
+        finally:
+            os.close(child)
+    return True
+
+
 class Session:
     def __init__(self, app, package, uid, session_id=None):
         self.app = app
         self.task_control = None
         self.id = session_id or uuid.uuid4().hex
-        if len(self.id) != 32 or any(c not in "0123456789abcdef" for c in self.id):
+        if not SESSION_ID.fullmatch(self.id):
             raise ValueError("Invalid session ID")
         self.directory = app / "managed/sessions" / self.id
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -348,9 +677,7 @@ class Session:
                     result = process_result(child.pid)
                     if result is not None:
                         code = result
-                        reason = ("exited" if code == 0 else
-                                  "closed" if code == 128 + signal.SIGKILL and host_closed(stdout) else
-                                  "failed")
+                        reason = "exited" if code == 0 else "failed"
                         break
                     if self.stop.wait(0.05):
                         code, reason = 143, "stopped"
@@ -365,6 +692,10 @@ class Session:
             if child is not None:
                 self.update(state="stopping")
                 terminate_group(child, command[0])
+            if isinstance(stdout, BoundedLog):
+                stdout.finish()  # drain final output before looking for the close marker
+            if reason == "failed" and code == 128 + signal.SIGKILL and host_closed(stdout):
+                reason = "closed"
             self.update(state=reason, exit_code=code, ended_at=time.time())
         # A user closing the window is a normal ending: the app's own SIGKILL stays in the record, not in the status.
         return 0 if reason == "closed" else code

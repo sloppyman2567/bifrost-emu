@@ -175,6 +175,118 @@ int main(int argc, char **argv) {
     LOOP("b.ne 1b");
     #undef LOOP
 
+    // A NaN in the second result must not roll back or double-apply the
+    // first. V31 aliases its multiplicand, and NZCV stays live past replay.
+    S4(ONE,ONE,ONE,ONE,a); S4(QN2,SN3,INF,ONE,b);
+    uint32_t second[4];
+    __asm__ volatile("ldr q16,[%0]\n ldr q31,[%1]\n mov v30.16b,v16.16b\n"
+                     "b 1f\n 1: cmp xzr,xzr\n fmla v30.4s,v16.4s,v16.4s\n"
+                     "fmla v31.4s,v31.4s,v16.4s\n cset x9,eq\n str x9,[%4]\n"
+                     "str q30,[%2]\n str q31,[%3]\n"
+                     ::"r"(a),"r"(b),"r"(d),"r"(second),"r"(&flags)
+                     :"v16","v30","v31","x9","cc","memory");
+    { uint32_t w[4]={0x40000000u,0x40000000u,0x40000000u,0x40000000u};
+      expect_s("FMA pair finite",d,w); }
+    { uint32_t w[4]={QN2,0x7FC00003u,INF,0x40000000u};
+      expect_s("FMA pair exceptional",second,w); }
+    ++checks; if (flags != 1) { ++failures; puts("FAIL FMA pair NZCV"); }
+
+    // Indexed FMA213 pair: first reads the second destination before
+    // the second updates itself. A signaling NaN input to the first FMA forces replay.
+    S4(ONE,SN3,ONE,ONE,a); S4(ONE,ONE,ONE,ONE,b);
+    __asm__ volatile("ldr q30,[%0]\n ldr q31,[%1]\n b 1f\n"
+                     "1: fmla v30.4s,v30.4s,v31.s[3]\n fmls v31.4s,v31.4s,v31.s[2]\n"
+                     "str q30,[%2]\n str q31,[%3]\n"
+                     ::"r"(a),"r"(b),"r"(d),"r"(second):"v30","v31","memory");
+    { uint32_t w[4]={0x40000000u,0x7FC00003u,0x40000000u,0x40000000u};
+      expect_s("indexed FMA pair alias",d,w); }
+    { uint32_t w[4]={0,0,0,0};
+      expect_s("indexed FMLS pair alias",second,w); }
+    S4(ONE,ONE,ONE,ONE,a);
+
+    // A signalling NaN partway through an indexed chain must see the
+    // preceding accumulator and win over a quiet NaN in the last operation.
+    S4(ONE,ONE,SN3,ONE,b);
+    uint32_t c[4]={ONE,ONE,QN2,ONE};
+    __asm__ volatile("ldr q16,[%0]\n ldr q17,[%1]\n ldr q18,[%2]\n mov v30.16b,v16.16b\n"
+                     "b 1f\n 1: fmla v30.4s,v16.4s,v16.s[0]\n fmla v30.4s,v17.4s,v16.s[1]\n"
+                     "fmla v30.4s,v16.4s,v16.s[2]\n fmla v30.4s,v18.4s,v16.s[3]\n str q30,[%3]\n"
+                     ::"r"(a),"r"(b),"r"(c),"r"(d):"v16","v17","v18","v30","memory");
+    { uint32_t w[4]={0x40A00000u,0x40A00000u,0x7FC00003u,0x40A00000u};
+      expect_s("indexed FMA chain",d,w); }
+
+    // Enter the same reduction with finite inputs, an invalid product,
+    // a signaling NaN and finite inputs again. Overflow on the first
+    // fused update must not become inf - inf on the second.
+    for (int pass = 0; pass < 4; ++pass) {
+        S4(0x7f7fffffu, ONE, pass == 1 ? INF : ONE, pass == 2 ? SN3 : ONE, a);
+        S4(0x7f7fffffu, ONE, 0, ONE, b);
+        __asm__ volatile("ldr q16,[%0]\n ldr q17,[%1]\n movi v30.4s,#0\n movi v31.4s,#0\n"
+                         "mov x9,#7\n b 1f\n"
+                         "1: fmla v30.4s,v16.4s,v17.4s\n fmla v31.4s,v16.4s,v17.4s\n"
+                         "fmls v30.4s,v16.4s,v17.4s\n fmla v31.4s,v16.4s,v17.4s\n"
+                         "subs x9,x9,#1\n b.ne 1b\n str q30,[%2]\n str q31,[%3]\n"
+                         ::"r"(a),"r"(b),"r"(d),"r"(second):"v16","v17","v30","v31","x9","cc","memory");
+        uint32_t w[4] = {INF, 0, pass == 1 ? DN : 0, pass == 2 ? 0xffc00003u : 0};
+        expect_s("FMA reduction subtract", d, w);
+        w[1] = 0x41600000u; // 14
+        w[3] = pass == 2 ? 0x7fc00003u : w[1];
+        expect_s("FMA reduction add", second, w);
+    }
+
+    // Only the first or the last group needs replay. In between,
+    // independent clean updates must not clear an earlier failure.
+    // Exercise stable infinities, 0 * infinity, signaling NaN and
+    // opposite infinities (FMLA then FMLS in lane 2 of pass 3).
+    for (int pass = 0; pass < 4; ++pass) {
+        S4(INF, ONE, INF, INF, a);
+        S4(pass == 1 ? 0 : ONE, ONE, pass == 3 ? INF : ONE, ONE, b);
+        S4(ONE, ONE, pass == 2 ? SN3 : ONE, ONE, c);
+        __asm__ volatile(
+                         "ldr q16,[%1]\n ldr q17,[%2]\n ldr q18,[%3]\n"
+                         "movi v0.4s,#0\n movi v1.4s,#0\n movi v2.4s,#0\n movi v3.4s,#0\n"
+                         "mov x9,#5\n b 1f\n"
+                         "1: fmla v0.4s,v16.4s,v17.4s\n fmla v1.4s,v17.4s,v17.4s\n"
+                         "fmla v2.4s,v17.4s,v17.4s\n fmla v3.4s,v17.4s,v17.4s\n"
+                         "fmls v1.4s,v18.4s,v16.s[0]\n"
+                         "subs x9,x9,#1\n b.ne 1b\n str q0,[%0]\n str q1,[%4]\n"
+                         ::"r"(d),"r"(a),"r"(b),"r"(c),"r"(second)
+                         :"v0","v1","v2","v3","v16","v17","v18","x9","cc","memory");
+        uint32_t w[4] = {pass == 1 ? DN : INF, 0x40a00000u, INF, INF};
+        expect_s("guarded first pair", d, w);
+        uint32_t z[4] = {0xff800000u, 0xff800000u, pass == 2 ? 0xffc00003u : pass == 3 ? DN : 0xff800000u, 0xff800000u};
+        expect_s("guarded last single", second, z);
+    }
+
+    // Promote a non-loop block with 12 GPR results and NZCV live across
+    // a pair and a chain. Enter through both a direct and an indirect
+    // edge, and let either half take the out-of-line NaN replay.
+    for (uint64_t i = 0; i < 4096; ++i) {
+        uint64_t live[13];
+        S4(ONE, ONE, ONE, ONE, a);
+        S4((i & 2) ? SN3 : ONE, ONE, ONE, (i & 4) ? SN3 : ONE, b);
+        __asm__ volatile(
+            "ldr q0,[%0]\n ldr q1,[%0]\n ldr q2,[%1]\n ldr q3,[%0]\n"
+            "tbz %2,#0,1f\n adr x16,1f\n br x16\n"
+            "1: .irp r,4,5,6,7,8,9,10,11,12,13,14,15\n add x\\r,%2,#\\r\n .endr\n"
+            "cmp %2,#3072\n fmla v0.4s,v2.4s,v3.s[1]\n fmla v1.4s,v3.4s,v2.s[3]\n"
+            "fmla v0.4s,v3.4s,v3.s[2]\n fmla v0.4s,v3.4s,v3.s[1]\n"
+            "cset x16,hs\n str x16,[%3,#96]\n stp x4,x5,[%3]\n stp x6,x7,[%3,#16]\n"
+            "stp x8,x9,[%3,#32]\n stp x10,x11,[%3,#48]\n stp x12,x13,[%3,#64]\n"
+            "stp x14,x15,[%3,#80]\n str q0,[%4]\n str q1,[%5]\n"
+            :: "r"(a), "r"(b), "r"(i), "r"(live), "r"(d), "r"(second)
+            : "x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16",
+              "v0","v1","v2","v3","cc","memory");
+        int bad = live[12] != (i >= 3072);
+        for (unsigned r = 0; r < 12; ++r) bad |= live[r] != i + r + 4;
+        for (unsigned r = 0; r < 4; ++r) {
+            bad |= d[r] != (b[r] == SN3 ? 0x7FC00003u : 0x40800000u);
+            bad |= second[r] != (b[3] == SN3 ? 0x7FC00003u : 0x40000000u);
+        }
+        ++checks;
+        if (bad) { ++failures; printf("FAIL FMA live GPRs at %lu\n", (unsigned long)i); break; }
+    }
+
     if (failures) {
         printf("%d/%d checks failed\n", failures, checks);
         return 1;

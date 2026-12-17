@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -66,6 +67,24 @@ class FileDigestTests(unittest.TestCase):
         # A file changed within the last two seconds could change again inside the same timestamp tick.
         path = self.write("fresh.odex", b"x" * 100)
         for _ in range(2): self.assertEqual(file_digests.digest(path), hashlib.sha256(b"x" * 100).hexdigest())
+        self.assertEqual(self.reads, 2)
+
+    def test_queued_digests_hold_no_lock(self):
+        # An app's supervisor keeps its cache open for the whole session; a launch beside it must not wait on it.
+        first, second = self.write("first.so", b"1" * 64), self.write("second.so", b"2" * 64)
+        with mock.patch.object(file_digests, "SETTLE_NS", 0):
+            file_digests.digest(first)
+            other = file_digests._Cache()
+            with mock.patch.object(file_digests, "_cache", other):
+                started = time.monotonic()
+                file_digests.digest(second)
+                other.commit()
+                self.assertLess(time.monotonic() - started, 1)
+                self.assertFalse(other.failed or other.writes_failed)
+            other.close()
+            file_digests.flush()
+            self.fresh_cache()
+            for path in (first, second): file_digests.digest(path)
         self.assertEqual(self.reads, 2)
 
     def test_unusable_cache_still_hashes(self):

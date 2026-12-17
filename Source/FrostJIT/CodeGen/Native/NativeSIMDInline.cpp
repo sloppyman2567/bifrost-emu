@@ -2,8 +2,9 @@
 // run<KIND> helper in NativeSIMD.cpp lane for lane; the generated
 // jit_native_simd_gen fixture checks both against QEMU. Every source is
 // loaded before Vd is written, so aliased registers keep the helper's
-// semantics. Cache-compatible bodies use XMM0-2 and cache-aware vector
-// loads/stores. VariableShift uses XMM0-5 and still disqualifies pinning.
+// semantics. Cache-compatible bodies use XMM0-2 (or those registers' YMM
+// halves) and cache-aware vector loads/stores. VariableShift uses XMM0-5 and
+// the sixteen-byte SatRoundShift XMM0-3; neither is cache compatible.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 namespace arm64emu {
@@ -65,15 +66,33 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
             return cpu_features_.has_f16c();
         case NativeSimdKind::VariableShift:
             return has_avx2() && shift_lanes_inlinable(w);
+        case NativeSimdKind::FixedConvert:
+            return !((w >> 22) & 1);                      // .2s/.4s; .2d keeps the helper
+        case NativeSimdKind::SatAddSub:
+            // The .2s/.4s arrangements; .2d and the scalar forms keep the helper.
+            return !((w >> 28) & 1) && ((w >> 22) & 3) == 2 && has_sse41();
+        case NativeSimdKind::SatMulHigh:
+            return !((w >> 28) & 1) && has_sse41();      // the vector forms: pmulhrsw, pmuldq
+        case NativeSimdKind::SatRoundShift: {
+            // The byte and halfword vector forms, and SRSHL/URSHL .2s/.4s. The saturating word forms (opcode
+            // bit 11), the 64-bit lanes and the scalar forms keep the helper.
+            const unsigned lane = (w >> 22) & 3;
+            return !((w >> 28) & 1) && (lane < 2 || (lane == 2 && !((w >> 11) & 1))) && has_avx2();
+        }
+        case NativeSimdKind::PairScalar:
+            // ADDP Dd and FADDP; the FP max/min pairs keep the helper.
+            return !((w >> 29) & 1) || ((w >> 12) & 31) == 0x0D;
         default:
             return false;
     }
 }
 
 bool FrostJIT::native_simd_cache_compatible(uint32_t w) const {
-    // VariableShift borrows pinned XMM3-5. Every other inline body confines
+    // VariableShift borrows pinned XMM3-5, and a sixteen-byte SatRoundShift XMM3. Every other inline body confines
     // scratch to XMM0-2 and accesses architectural vectors through load/store_vec.
-    return native_simd_inlinable(w) && classify_native_simd(w) != NativeSimdKind::VariableShift;
+    const NativeSimdKind kind = classify_native_simd(w);
+    const bool sixteen_bytes = kind == NativeSimdKind::SatRoundShift && ((w >> 30) & 1) && !((w >> 22) & 3);
+    return native_simd_inlinable(w) && kind != NativeSimdKind::VariableShift && !sixteen_bytes;
 }
 
 bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
@@ -89,6 +108,22 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         else sse_fp(0xC2, dst, src);
         emit_byte(predicate);
     };
+    // With its operands held by the vector cache, an integer body below names the allocator's registers in VEX forms
+    // instead of copying them through scratch (the cache needs FMA3, so AVX is there). XMM0-1 stay the only scratch,
+    // and Vd is written only once every source has been read. xm means Vm only for the kinds that have one.
+    const int xd = vec_xmm(rd), xn = vec_xmm(rn), xm = vec_xmm(rm);
+    const bool held = !fp_cache_active_ && xd >= 0 && xn >= 0;
+    auto vex = [&](int map, uint8_t op, int dest, int a, int b) { emit_vex3(map, false, a, 1, dest, b, true, op); };
+    // The shift-by-immediate group (66 0F 71/72/73 /digit ib) names its destination in VEX.vvvv.
+    auto vex_shift = [&](uint8_t op, int digit, int dest, int src, unsigned count) {
+        emit_vex3(1, false, dest, 1, digit, src, true, op);
+        emit_byte(static_cast<uint8_t>(count));
+    };
+    auto held_result = [&](bool full) {
+        if (!full) emit_vec_zero_upper(xd);
+        vec_cache_mark_dirty(rd);
+        return true;
+    };
     switch (classify_native_simd(w)) {
         case NativeSimdKind::WidenShift:
         case NativeSimdKind::WidenHigh: {
@@ -97,6 +132,14 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             const unsigned lane = high ? sz : 31u - __builtin_clz(h);
             const unsigned bits = 8u << lane;
             const unsigned shift = high ? bits : ((w >> 16) & 127) - bits;
+            if (held) {
+                int source = xn;
+                if (q) { vex_shift(0x73, 3, 0, xn, 8); source = 0; }        // vpsrldq: upper half
+                const int widen = (!high && !u ? 0x20 : 0x30) + (lane == 0 ? 0 : lane == 1 ? 3 : 5);
+                vex(2, static_cast<uint8_t>(widen), xd, 0, source);          // vpmov{s,z}x{bw,wd,dq}
+                if (shift) vex_shift(static_cast<uint8_t>(0x71 + lane), 6, xd, xd, shift);
+                return held_result(true);
+            }
             load_vec(0, rn);
             if (q) sse2_imm(0x73, 0, 3, 8);     // selected upper half
             sse2_op(0xEF, 1, 1);
@@ -178,6 +221,16 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         }
         case NativeSimdKind::Extract: {
             const uint8_t off = (w >> 11) & 15;
+            if (held && xm >= 0) {
+                if (q) {
+                    vex(3, 0x0F, xd, xm, xn);                                // vpalignr: (Vm:Vn) >> off bytes
+                    emit_byte(off);
+                } else {
+                    vex(1, 0x6C, 0, xn, xm);                                 // vpunpcklqdq: Vn.8B : Vm.8B
+                    vex_shift(0x73, 3, xd, 0, off);                          // vpsrldq
+                }
+                return held_result(q);
+            }
             if (q) {
                 load_vec(0, rn);
                 load_vec(1, rm);
@@ -334,6 +387,13 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             const int base = which == 1 ? 1 : which == 2 ? 2 : 0;   // m, d, n
             const int other = which == 1 ? 0 : which == 2 ? 0 : 2;  // n, n, d
             const int mask = which == 1 ? 2 : 1;                    // d, m, m
+            if (held && xm >= 0) {
+                const int reg[3] = {xn, xm, xd};
+                vex(1, 0xEF, 0, reg[other], reg[base]);             // vpxor
+                vex(1, 0xDB, 0, 0, reg[mask]);                      // vpand
+                vex(1, 0xEF, xd, 0, reg[base]);                     // vpxor
+                return held_result(q);
+            }
             load_vec(0, rn);
             load_vec(1, rm);
             load_vec(2, rd);
@@ -348,6 +408,13 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         case NativeSimdKind::Dup: {
             const unsigned imm5 = (w >> 16) & 31, shift = __builtin_ctz(imm5);
             const unsigned lane = imm5 >> (shift + 1);
+            if (held && (shift == 2 || shift == 3)) {
+                // VPSHUFD reads the whole source before replacing Vd,
+                // including aliases. Repeat one dword or one dword pair.
+                vex(1, 0x70, xd, 0, xn);
+                emit_byte(shift == 3 ? (lane ? 0xEE : 0x44) : static_cast<uint8_t>(lane * 0x55));
+                return held_result(q);
+            }
             load_vec(0, rn);
             if (shift == 3) {
                 sse2_op(0x70, 0, 0); emit_byte(lane ? 0xEE : 0x44);      // pshufd: qword
@@ -380,6 +447,14 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
         }
         case NativeSimdKind::MultiplyAdd: {
             // MLA/MLS: d +- n * m per lane, and MUL: n * m, modulo the lane width.
+            if (held && xm >= 0 && sz != 0) {                       // bytes have no multiply: below
+                const bool mul_only = (w >> 11) & 1;
+                const int product = mul_only ? xd : 0;
+                if (sz == 1) vex(1, 0xD5, product, xn, xm);         // vpmullw
+                else vex(2, 0x40, product, xn, xm);                 // vpmulld
+                if (!mul_only) vex(1, static_cast<uint8_t>((u ? 0xF8 : 0xFC) + sz), xd, xd, 0);  // vpsub/vpadd
+                return held_result(q);
+            }
             load_vec(0, rn);
             load_vec(1, rm);
             if (sz == 0) {
@@ -424,6 +499,27 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             const int extend = (u ? 0x30 : 0x20) + (sz == 0 ? 0 : sz == 1 ? 3 : 5);  // pmov{s,z}x{bw,wd,dq}
             const int add = sz == 0 ? 0xFD : sz == 1 ? 0xFE : 0xD4;                  // paddw/d/q
             const int sub = sz == 0 ? 0xF9 : sz == 1 ? 0xFA : 0xFB;                  // psubw/d/q
+            if (held && xm >= 0) {
+                // A narrow operand, widened into `scratch` from the half Q names.
+                auto widened = [&](int source, int scratch) {
+                    if (q) { vex_shift(0x73, 3, scratch, source, 8); source = scratch; }
+                    vex(2, static_cast<uint8_t>(extend), scratch, 0, source);
+                    return scratch;
+                };
+                const int b = widened(xm, 1);
+                const int a = wide_n ? xn : widened(xn, 0);
+                if (op <= 0x3) {
+                    vex(1, static_cast<uint8_t>(op <= 0x1 ? add : sub), xd, a, b);
+                } else {
+                    const int product = op == 0xC ? xd : 0;
+                    if (sz == 0) vex(1, 0xD5, product, a, b);                // vpmullw
+                    else if (sz == 1) vex(2, 0x40, product, a, b);           // vpmulld
+                    else if (u) vex(1, 0xF4, product, a, b);                 // vpmuludq
+                    else vex(2, 0x28, product, a, b);                        // vpmuldq
+                    if (op != 0xC) vex(1, static_cast<uint8_t>(op == 0x8 ? add : sub), xd, xd, 0);
+                }
+                return held_result(true);
+            }
             load_vec(0, rn);
             load_vec(1, rm);
             if (q) {
@@ -641,6 +737,305 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             load_vec(1, rd);
             sse2_op(0xFC + static_cast<int>(sz), 0, 1);                   // paddb/w/d
             store_vec(0, rd, q);
+            return true;
+        }
+        case NativeSimdKind::FixedConvert: {
+            // SCVTF/UCVTF, FCVTZS/FCVTZU .2s/.4s with fraction bits.
+            const bool to_int = (w >> 12) & 1;
+            const unsigned fbits = 64 - ((w >> 16) & 127);                // 1..32
+            auto splat = [&](int x, uint32_t bits) { emit_mask(x, static_cast<uint64_t>(bits) << 32 | bits); };
+            constexpr uint32_t two31 = 0x4F000000u, two16 = 0x47800000u;
+            load_vec(0, rn);
+            if (!to_int) {
+                if (u) {
+                    // Each 16-bit half converts exactly, so only their sum rounds.
+                    movdqa(1, 0);
+                    sse2_imm(0x72, 1, 2, 16);
+                    sse2_imm(0x72, 0, 6, 16);
+                    sse2_imm(0x72, 0, 2, 16);
+                    sse_fp(0x5B, 0, 0);                                   // cvtdq2ps
+                    sse_fp(0x5B, 1, 1);
+                    splat(2, two16);
+                    sse_fp(0x59, 1, 2);                                   // mulps
+                    sse_fp(0x58, 0, 1);                                   // addps
+                } else {
+                    sse_fp(0x5B, 0, 0);
+                }
+                splat(1, (127 - fbits) << 23);                            // 2^-fbits
+                sse_fp(0x59, 0, 1);
+                store_vec(0, rd, q);
+                return true;
+            }
+            splat(1, (127 + fbits) << 23);                                // 2^fbits; an overflow saturates below
+            sse_fp(0x59, 0, 1);
+            if (!u) {
+                // cvttps2dq gives INT32_MIN for a NaN and for every value out of range.
+                movdqa(2, 0);
+                splat(1, two31);
+                sse_fp(0xC2, 1, 0); emit_byte(2);                         // 2^31 <= x
+                sse_fp(0xC2, 2, 2); emit_byte(7);                         // x is not a NaN
+                sse2_f3(0x5B, 0, 0);                                      // cvttps2dq
+                sse2_op(0xEF, 0, 1);                                      // too large: INT32_MAX
+                sse2_op(0xDB, 0, 2);                                      // NaN: 0
+            } else {
+                sse2_op(0xEF, 1, 1);
+                sse_fp(0x5F, 0, 1);                                       // maxps with 0: negative and NaN give 0
+                splat(1, two31);
+                movdqa(2, 1);
+                sse_fp(0xC2, 2, 0); emit_byte(2);                         // 2^31 <= x
+                sse2_op(0xDB, 1, 2);
+                sse_fp(0x5C, 0, 1);                                       // subps: those lanes lose 2^31
+                splat(1, two31);
+                sse_fp(0xC2, 1, 0); emit_byte(2);                         // still >= 2^31: x >= 2^32
+                sse2_f3(0x5B, 0, 0);
+                sse2_imm(0x72, 2, 6, 31);
+                sse2_op(0xEF, 0, 2);                                      // put 2^31 back
+                sse2_op(0xEB, 0, 1);                                      // saturate
+            }
+            store_vec(0, rd, q);
+            return true;
+        }
+        case NativeSimdKind::SatAddSub: {
+            // S/U QADD and QSUB .2s/.4s. Q=0 zeroes the unused lanes first, so they
+            // cannot report saturation.
+            const bool sub = (w >> 13) & 1;
+            clobber_flags();
+            load_vec(0, rn);
+            load_vec(1, rm);
+            if (!q) { sse2_f3(0x7E, 0, 0); sse2_f3(0x7E, 1, 1); }       // movq
+            if (u && !sub) {                                              // UQADD
+                movdqa(2, 0);
+                sse2_op(0xFE, 2, 1);                                      // sum
+                sse2_38(0x3F, 0, 2);                                      // pmaxud: n where sum < n
+                sse2_op(0x76, 0, 2);                                      // ones where no carry
+                sse2_op(0x76, 1, 1);
+                sse2_op(0xEF, 0, 1);                                      // carry lanes
+                emit_simd_qc_if_nonzero(0);
+                sse2_op(0xEB, 2, 0);
+                store_vec(2, rd, q);
+            } else if (u) {                                               // UQSUB: max(n, m) - m
+                movdqa(2, 0);
+                sse2_38(0x3F, 0, 1);                                      // pmaxud
+                sse2_op(0xEF, 2, 0);                                      // nonzero where n < m
+                emit_simd_qc_if_nonzero(2);
+                sse2_op(0xFA, 0, 1);
+                store_vec(0, rd, q);
+            } else {                                                      // SQADD, SQSUB
+                movdqa(2, 0);
+                sse2_op(sub ? 0xFA : 0xFE, 2, 1);                         // wrapped result r
+                sse2_op(0xEF, 1, 0);                                      // n ^ m
+                sse2_op(0xEF, 0, 2);                                      // n ^ r
+                sse2_op(sub ? 0xDB : 0xDF, 1, 0);                         // overflow in the sign bit
+                sse2_imm(0x72, 1, 4, 31);                                 // overflowed lanes
+                emit_simd_qc_if_nonzero(1);
+                // An overflowed lane becomes (r >> 31) ^ INT32_MIN.
+                movdqa(0, 2);
+                sse2_imm(0x72, 0, 4, 31);
+                sse2_op(0xEF, 0, 2);
+                sse2_op(0xDB, 0, 1);
+                sse2_op(0xEF, 2, 0);
+                sse2_imm(0x72, 1, 6, 31);
+                sse2_op(0xEF, 2, 1);
+                store_vec(2, rd, q);
+            }
+            return true;
+        }
+        case NativeSimdKind::SatMulHigh: {
+            // SQDMULH/SQRDMULH, vector and by element: (2ab [+ half]) >> esize. Only
+            // MIN * MIN overflows, and it is the only product that gives MIN.
+            const bool element = (w >> 24) & 1;
+            const bool round = element ? (w >> 12) & 1 : u;
+            clobber_flags();
+            load_vec(0, rn);
+            if (element) {
+                const unsigned index = sz == 1 ? (((w >> 11) & 1) << 2) | (((w >> 21) & 1) << 1) | ((w >> 20) & 1)
+                                               : (((w >> 11) & 1) << 1) | ((w >> 21) & 1);
+                load_vec(1, sz == 1 ? (w >> 16) & 15 : rm);
+                if (sz == 2) {
+                    sse2_op(0x70, 1, 1); emit_byte(static_cast<uint8_t>(index * 0x55));      // pshufd
+                } else {
+                    if (index < 4) sse_f2(0x70, 1, 1);                    // pshuflw
+                    else sse2_f3(0x70, 1, 1);                             // pshufhw
+                    emit_byte(static_cast<uint8_t>((index & 3) * 0x55));
+                    sse2_op(0x70, 1, 1); emit_byte(index < 4 ? 0x00 : 0xAA);
+                }
+            } else {
+                load_vec(1, rm);
+            }
+            if (!q) { sse2_f3(0x7E, 0, 0); sse2_f3(0x7E, 1, 1); }       // movq
+            if (sz == 1) {
+                if (round) {
+                    sse2_38(0x0B, 0, 1);                                  // pmulhrsw
+                } else {
+                    movdqa(2, 0);
+                    sse2_op(0xE5, 2, 1);                                  // pmulhw
+                    sse2_op(0xD5, 0, 1);                                  // pmullw
+                    sse2_imm(0x71, 2, 6, 1);
+                    sse2_imm(0x71, 0, 2, 15);
+                    sse2_op(0xEB, 0, 2);                                  // product >> 15
+                }
+                sse2_op(0x76, 1, 1);
+                sse2_imm(0x71, 1, 6, 15);                                 // 0x8000 per halfword
+                sse2_op(0x75, 1, 0);                                      // pcmpeqw
+                sse2_op(0xEF, 0, 1);                                      // 0x8000 -> 0x7FFF
+                emit_simd_qc_if_nonzero(1);
+                store_vec(0, rd, q);
+                return true;
+            }
+            movdqa(2, 0);
+            sse2_38(0x28, 2, 1);                                          // pmuldq: lanes 0, 2
+            sse2_imm(0x73, 0, 2, 32);
+            sse2_imm(0x73, 1, 2, 32);
+            sse2_38(0x28, 0, 1);                                          // lanes 1, 3
+            if (round) {
+                sse2_op(0x76, 1, 1);
+                sse2_imm(0x73, 1, 6, 63);
+                sse2_imm(0x73, 1, 2, 33);                                 // 2^30 per qword
+                sse2_op(0xD4, 2, 1);
+                sse2_op(0xD4, 0, 1);
+            }
+            sse2_imm(0x73, 2, 2, 31);                                     // even results: bits 62:31 to dwords 0, 2
+            sse2_imm(0x73, 0, 6, 1);                                      // odd results: bits 62:31 to dwords 1, 3
+            emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A); emit_byte(0x0E);
+            modrm3(2, 0); emit_byte(0xCC);                                // pblendw xmm2, xmm0
+            sse2_op(0x76, 1, 1);
+            sse2_imm(0x72, 1, 6, 31);                                     // INT32_MIN per word
+            sse2_op(0x76, 1, 2);                                          // pcmpeqd
+            sse2_op(0xEF, 2, 1);                                          // MIN -> MAX
+            emit_simd_qc_if_nonzero(1);
+            store_vec(2, rd, q);
+            return true;
+        }
+        case NativeSimdKind::SatRoundShift: {
+            // The count b is SInt(Vm lane<7:0>): left by b when positive, right by -b when negative.
+            if (sz < 2) {
+                // SQSHL, SRSHL, SQRSHL and their U forms on bytes and halfwords, which x86 can't shift by a register below
+                // AVX-512BW: eight lanes at a time widen to dwords in YMM0-2, where no shifted lane overflows, and narrow back.
+                const bool saturates = (w >> 11) & 1, rounds = (w >> 12) & 1;
+                const unsigned bits = 8u << sz;
+                if (saturates) clobber_flags();
+                auto ymm = [&](int map, uint8_t op, int dest, int a, int b) {
+                    emit_vex3(map, false, a, 1, dest, b, true, op, true);
+                };
+                auto ymm_shift = [&](int digit, int dest, int src, unsigned count) {  // 2 psrld, 4 psrad, 6 pslld
+                    emit_vex3(1, false, dest, 1, digit, src, true, 0x72, true);
+                    emit_byte(static_cast<uint8_t>(count));
+                };
+                auto ymm_ones = [&](int dest) { ymm(1, 0x76, dest, dest, dest); };      // vpcmpeqd
+                // Eight lanes of Vn and Vm, from their start or their byte 8, leave eight halfwords in XMM0.
+                auto eight_lanes = [&](bool upper) {
+                    load_vec(0, rn);
+                    load_vec(1, rm);
+                    if (!q) { sse2_f3(0x7E, 0, 0); sse2_f3(0x7E, 1, 1); }       // movq: unused lanes can't saturate
+                    if (upper) { sse2_imm(0x73, 0, 3, 8); sse2_imm(0x73, 1, 3, 8); }
+                    if (sz == 1) { sse2_imm(0x71, 1, 6, 8); sse2_imm(0x71, 1, 4, 8); }   // the count is the low byte
+                    ymm(2, sz ? 0x23 : 0x21, 1, 0, 1);                          // vpmovsx{wd,bd} ymm1: b
+                    ymm(2, static_cast<uint8_t>((u ? 0x30 : 0x20) + (sz ? 3 : 1)), 0, 0, 0);   // ymm0: n
+                    if (saturates) {
+                        // A left shift by more than the lane's width saturates like one by the width, which a dword holds.
+                        ymm_ones(2); ymm_shift(2, 2, 2, 31); ymm_shift(6, 2, 2, 3 + sz);
+                        ymm(2, 0x39, 1, 1, 2);                                  // vpminsd: b <= bits
+                    }
+                    if (rounds) {
+                        // n << b, 0 for a negative b, or'ed with (y + 1) >> 1 for y = n >> ~b, which is 0 for b >= 0.
+                        ymm_ones(2);
+                        ymm(1, 0xEF, 2, 2, 1);                                  // ~b
+                        ymm(2, 0x46, 2, 0, 2);                                  // vpsravd: y
+                        ymm(2, 0x47, 0, 0, 1);                                  // vpsllvd
+                        ymm_ones(1);
+                        ymm(1, 0xFA, 2, 2, 1);                                  // y + 1
+                        ymm_shift(4, 2, 2, 1);
+                        ymm(1, 0xEB, 0, 0, 2);                                  // vpor
+                    } else {
+                        // SQSHL: left by max(b, 0), then right by max(b, 0) - b.
+                        ymm(1, 0xEF, 2, 2, 2);
+                        ymm(2, 0x3D, 2, 2, 1);                                  // vpmaxsd
+                        ymm(2, 0x47, 0, 0, 2);
+                        ymm(1, 0xFA, 1, 2, 1);
+                        ymm(2, 0x46, 0, 0, 1);
+                    }
+                    int result = 0;
+                    if (saturates) {
+                        result = 1;
+                        ymm_ones(1);
+                        ymm_shift(2, 1, 1, (u ? 32 : 33) - bits);               // the lane's maximum
+                        ymm(2, u ? 0x3B : 0x39, 1, 0, 1);                       // vpmin{u,s}d
+                        if (!u) {
+                            ymm_ones(2); ymm_shift(6, 2, 2, bits - 1);          // and minimum
+                            ymm(2, 0x3D, 1, 1, 2);
+                        }
+                        ymm(1, 0xEF, 2, 0, 1);                                  // nonzero where a lane was clamped
+                        emit_simd_qc_if_nonzero(2, true);
+                    } else {
+                        ymm_shift(6, 0, 0, 32 - bits); ymm_shift(4, 0, 0, 32 - bits);   // truncate; the pack is then exact
+                    }
+                    emit_vex3(3, false, 0, 1, result, 2, true, 0x39, true); emit_byte(1);     // vextracti128 xmm2: lanes 4-7
+                    if (saturates && u && sz) emit_vex3(2, false, result, 1, 0, 2, true, 0x2B);   // vpackusdw
+                    else emit_vex3(1, false, result, 1, 0, 2, true, 0x6B);                        // vpackssdw
+                    emit_byte(0xC5); emit_byte(0xF8); emit_byte(0x77);          // vzeroupper
+                };
+                const int to_bytes = saturates && u ? 0x67 : 0x63;              // pack{us,ss}wb
+                eight_lanes(false);
+                if (sz == 0 && q) {
+                    movdqa(3, 0);                                               // free here: not cache compatible
+                    eight_lanes(true);
+                    sse2_op(to_bytes, 3, 0);
+                    store_vec(3, rd, true);
+                    return true;
+                }
+                if (sz == 0) sse2_op(to_bytes, 0, 0);
+                store_vec(0, rd, q);
+                return true;
+            }
+            // SRSHL/URSHL .2s/.4s. With b = SInt(Vm lane<7:0>): left n << b, which
+            // vpsllvd makes 0 for a negative b; right (y >> 1) + (y & 1) with
+            // y = n >> (-b - 1), which holds for every count from 1 up.
+            auto count = [&]() {                                          // xmm1 = b
+                load_vec(1, rm);
+                sse2_imm(0x72, 1, 6, 24);
+                sse2_imm(0x72, 1, 4, 24);
+            };
+            load_vec(0, rn);
+            count();
+            sse2_op(0x76, 2, 2);
+            sse2_op(0xFA, 2, 1);                                          // -1 - b
+            emit_vex3(2, false, 0, 1, 2, 2, true, u ? 0x45 : 0x46);       // y = vps{r,ra}vd xmm0, xmm2
+            movdqa(1, 2);
+            sse2_imm(0x72, 1, u ? 2 : 4, 1);                              // y >> 1
+            sse2_imm(0x72, 2, 6, 31);
+            sse2_imm(0x72, 2, 2, 31);                                     // y & 1
+            sse2_op(0xFE, 2, 1);                                          // right
+            count();
+            emit_vex3(2, false, 0, 1, 0, 1, true, 0x47);                  // vpsllvd xmm0, xmm0, xmm1
+            sse2_imm(0x72, 1, 4, 31);                                     // b < 0
+            sse2_op(0xDB, 2, 1);
+            sse2_op(0xEB, 0, 2);
+            store_vec(0, rd, q);
+            return true;
+        }
+        case NativeSimdKind::PairScalar: {
+            const bool is_double = !u || ((w >> 22) & 1);
+            if (u) clobber_flags();
+            load_vec(0, rn);
+            movdqa(1, 0);
+            sse2_imm(0x73, 1, 3, is_double ? 8 : 4);                      // psrldq: lane 1
+            if (!u) {                                                     // ADDP Dd
+                sse2_op(0xD4, 0, 1);
+                store_vec(0, rd, false);
+                return true;
+            }
+            // FADDP: a NaN result takes the interpreter step. Everything above the result is zeroed.
+            if (is_double) {
+                sse_f2(0x58, 0, 1);                                       // addsd
+                sse2_f3(0x7E, 0, 0);                                      // movq
+            } else {
+                sse2_f3(0x58, 0, 1);                                      // addss
+                sse2_imm(0x73, 0, 7, 12);
+                sse2_imm(0x73, 0, 3, 12);
+            }
+            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, is_double ? 8 : 4, false);
+            store_vec(0, rd, true);
+            finish_simd_fp_guard(special_done);
             return true;
         }
         case NativeSimdKind::RoundConvertFp: {

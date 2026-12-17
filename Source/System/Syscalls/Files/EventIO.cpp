@@ -17,6 +17,7 @@
 #include "System/VFS/VFS.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/Nodes/AudioNode.hpp"
+#include "System/VFS/Nodes/SignalFdNode.hpp"
 #include <chrono>
 #include <algorithm>
 #include <errno.h>
@@ -98,11 +99,31 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 } catch (...) { /* ignore — proceed without mask */ }
             }
             int n;
-            if (have_mask) {
-                n = ::epoll_pwait(epfd, evs, maxev, static_cast<int>(a3),
-                                  &guestmask);
-            } else {
-                n = ::epoll_wait(epfd, evs, maxev, static_cast<int>(a3));
+            int remaining = static_cast<int>(a3);
+            const bool guest_sigfds = emu.has_linux_signalfds();
+            const auto start = guest_sigfds ? std::chrono::steady_clock::now()
+                                            : std::chrono::steady_clock::time_point{};
+            bool final_probe = false;
+            for (;;) {
+                int slice = remaining;
+                if (guest_sigfds) {
+                    emu.refresh_signalfds();
+                    constexpr int recheck = yggdrasil::SignalFdNode::recheck_ms;
+                    slice = remaining < 0 ? recheck : std::min(remaining, recheck);
+                }
+                n = have_mask ? ::epoll_pwait(epfd, evs, maxev, slice, &guestmask)
+                              : ::epoll_wait(epfd, evs, maxev, slice);
+                if (!guest_sigfds || n > 0 || (n < 0 && errno != EINTR) || (n == 0 && final_probe)) break;
+                // An unrelated active host thread can receive the SIGCHLD;
+                // the emulator's guest queue still has to be drained.
+                ret_err(EINTR);
+                if (emu.handle_eintr(cpu)) return 0;
+                if (remaining >= 0) {
+                    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start).count();
+                    remaining = static_cast<int>(std::max<int64_t>(0, static_cast<int>(a3) - elapsed));
+                    final_probe = remaining == 0;
+                }
             }
             if (n < 0) { ret_errno(); return 0; }
             if (n > 0) {
@@ -127,6 +148,13 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 tv.tv_usec = (suseconds_t)(mem_.load<uint64_t>(a4 + 8) / 1000);
                 tvp = &tv;
             }
+            const bool signal_wait = a1 && emu.has_linux_signalfds() &&
+                                     (!tvp || (tv.tv_sec >= 0 && tv.tv_usec >= 0 && tv.tv_usec < 1'000'000));
+            const auto begin = signal_wait ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            const auto select_us = std::chrono::microseconds(signal_wait && tvp
+                ? std::min<int64_t>(tv.tv_sec, INT64_MAX / 1'000'000 - 1) * 1'000'000 + tv.tv_usec
+                : 0);
+            bool final_probe = false;
             int r;
             fd_set rfds, wfds, efds;
             int max_hfd = 0;
@@ -150,12 +178,25 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 fill_set(a1, &rfds, &max_hfd);
                 fill_set(a2, &wfds, &max_hfd);
                 fill_set(a3, &efds, &max_hfd);
+                struct timeval slice{};
+                if (signal_wait) {
+                    constexpr auto recheck = std::chrono::milliseconds(yggdrasil::SignalFdNode::recheck_ms);
+                    auto interval = std::chrono::duration_cast<std::chrono::microseconds>(recheck);
+                    if (tvp) {
+                        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - begin);
+                        interval = std::clamp(select_us - elapsed, std::chrono::microseconds::zero(), interval);
+                    }
+                    final_probe = !interval.count();
+                    slice.tv_usec = interval.count();
+                    emu.refresh_signalfds();
+                }
                 r = ::select(max_hfd + 1, a1 ? &rfds : nullptr, a2 ? &wfds : nullptr,
-                             a3 ? &efds : nullptr, tvp);
-                if (r >= 0 || errno != EINTR) break;
-                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
+                             a3 ? &efds : nullptr, signal_wait ? &slice : tvp);
+                if (r > 0 || (r == 0 && (!signal_wait || final_probe)) || (r < 0 && errno != EINTR)) break;
+                ret_err(EINTR);
                 if (emu.handle_eintr(cpu)) return 0;  // handler will run
-                // No guest handler ran (a host-only signal): Linux keeps waiting; select left the time remaining in tv.
+                // Without signalfds, select maintains the original time left in tv.
             }
             const int wait_errno = errno;  // -1 is EPERM to the guest: a failure returns -errno
             if (r >= 0) {
@@ -185,9 +226,13 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             std::vector<struct pollfd> pfds(nfds);
             std::vector<std::shared_ptr<yggdrasil::AudioNode>> audio_nodes(nfds);
             bool virtual_audio = false;
+            bool signal_wait = false;
+            const bool may_have_signalfd = emu.has_linux_signalfds();
             for (int i = 0; i < nfds; i++) {
                 const int guest_fd = mem_.load<int>(a0 + static_cast<uint64_t>(i) * 8);
-                audio_nodes[i] = std::dynamic_pointer_cast<yggdrasil::AudioNode>(emu.fds().get(guest_fd));
+                auto node = emu.fds().get(guest_fd);
+                audio_nodes[i] = std::dynamic_pointer_cast<yggdrasil::AudioNode>(node);
+                if (may_have_signalfd) signal_wait |= dynamic_cast<yggdrasil::SignalFdNode*>(node.get()) != nullptr;
                 virtual_audio |= static_cast<bool>(audio_nodes[i]);
                 pfds[i].fd      = resolve_sock_fd(emu, mem_.load<int>(a0 + static_cast<uint64_t>(i) * 8));
                 pfds[i].events  = mem_.load<int16_t>(a0 + static_cast<uint64_t>(i) * 8 + 4);
@@ -223,6 +268,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             int r;
             const auto poll_start = std::chrono::steady_clock::now();
             int remaining_ms = timeout_ms;
+            bool final_poll = false;
             while (true) {
                 int wait_ms = remaining_ms;
                 if (virtual_audio) {
@@ -234,7 +280,23 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                     wait_ms = ready ? 0 : timeout_ms < 0 ? 5 :
                               static_cast<int>(std::min<int64_t>(5, std::max<int64_t>(0, timeout_ms - elapsed)));
                 }
+                if (signal_wait) {
+                    constexpr int recheck = yggdrasil::SignalFdNode::recheck_ms;
+                    wait_ms = wait_ms < 0 ? recheck : std::min(wait_ms, recheck);
+                    emu.refresh_signalfds();
+                }
                 r = ::poll(pfds.data(), nfds, wait_ms);
+                if (signal_wait && r == 0 && !final_poll) {
+                    ret_err(EINTR);
+                    if (emu.handle_eintr(cpu)) return 0;
+                    if (timeout_ms >= 0) {
+                        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - poll_start).count();
+                        remaining_ms = static_cast<int>(std::max<int64_t>(0, timeout_ms - elapsed));
+                        final_poll = remaining_ms == 0;
+                    }
+                    if (!virtual_audio) continue;
+                }
                 if (r >= 0 && virtual_audio) {
                     r = 0;
                     for (int i = 0; i < nfds; ++i) {
@@ -386,6 +448,36 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         // ── signalfd4 (syscall 74) ────────────────────────────────────
         case 74: { // signalfd4(fd, mask, sizemask, flags)
+            if (!emu.android_runtime()) {
+                if (a2 != sizeof(uint64_t) || (a3 & ~(SFD_CLOEXEC | SFD_NONBLOCK))) {
+                    ret_err(EINVAL); return 0;
+                }
+                if (!a1) { ret_err(EFAULT); return 0; }
+                uint64_t mask;
+                try { mask = mem_.load<uint64_t>(a1); }
+                catch (...) { ret_err(EFAULT); return 0; }
+                mask &= ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
+                const int guest_fd = static_cast<int>(a0);
+                if (guest_fd != -1) {
+                    auto any = fds_.get(guest_fd);
+                    if (!any) { ret_err(EBADF); return 0; }
+                    auto fd = std::dynamic_pointer_cast<yggdrasil::SignalFdNode>(any);
+                    if (!fd) { ret_err(EINVAL); return 0; }
+                    fd->set_mask(mask);
+                    emu.refresh_signalfds();
+                    ret_host(guest_fd);
+                    return 0;
+                }
+                auto fd = yggdrasil::SignalFdNode::create(mask, static_cast<int>(a3));
+                if (!fd) { ret_errno(); return 0; }
+                const int created = fds_.allocate(fd);
+                if (created < 0) { ret_host(created); return 0; }
+                if (a3 & SFD_CLOEXEC) fds_.set_cloexec(created, true);
+                emu.register_signalfd(fd);
+                ret_host(created);
+                return 0;
+            }
+            // Keep the existing Android host-backed path separate.
             // Copy sigset_t from guest memory — a1 is a guest address,
             // NOT a host pointer. Using it directly would read garbage
             // from the host process's memory.

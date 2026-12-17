@@ -12,6 +12,9 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
+import android.os.ParcelFileDescriptor;
+import android.system.Os;
+import java.io.FileDescriptor;
 import android.os.Process;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -81,6 +84,17 @@ final class FrameworkProcessRuntime {
     }
 
     static JSONObject host(JSONObject request) throws Exception {
+        return host(request, null);
+    }
+
+    static ParcelFileDescriptor hostDescriptor(JSONObject request) throws Exception {
+        ParcelFileDescriptor[] descriptor = new ParcelFileDescriptor[1];
+        host(request, descriptor);
+        if (descriptor[0] == null) throw new IllegalStateException("No document descriptor");
+        return descriptor[0];
+    }
+
+    private static JSONObject host(JSONObject request, ParcelFileDescriptor[] descriptor) throws Exception {
         String token = System.getenv("ASGARD_PROCESS_TOKEN");
         if (token == null) throw new IllegalStateException("Android process supervisor is unavailable");
         request.put("token", token);
@@ -95,8 +109,17 @@ final class FrameworkProcessRuntime {
             if (length <= 0 || length > 8192) throw new IllegalStateException("Invalid process response");
             payload = new byte[length]; input.readFully(payload);
             JSONObject response = new JSONObject(new String(payload, StandardCharsets.UTF_8));
-            if (response.has("error")) throw new IllegalStateException(response.getString("error"));
-            return response;
+            FileDescriptor[] rights = socket.getAncillaryFileDescriptors();
+            try {
+                if (response.has("error")) throw new IllegalStateException(response.getString("error"));
+                if (descriptor != null) {
+                    if (rights == null || rights.length != 1) throw new IllegalStateException("Expected one descriptor");
+                    descriptor[0] = ParcelFileDescriptor.dup(rights[0]);
+                }
+                return response;
+            } finally {
+                if (rights != null) for (FileDescriptor fd : rights) Os.close(fd);
+            }
         }
     }
 

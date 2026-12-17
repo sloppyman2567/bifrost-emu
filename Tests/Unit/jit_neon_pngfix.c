@@ -187,12 +187,44 @@ static void test_abdl_byte_lanes(void) {
     CHECK(memcmp(uout, expected_u, sizeof(expected_u)) == 0, "uabdl_unsigned_byte_lanes");
 }
 
+static void test_uabdl_cached_aliases(void) {
+    const uint8_t a[16] = {0, 255, 128, 127, 1, 248, 245, 16, 99, 99, 99, 99, 99, 99, 99, 99};
+    const uint8_t b[16] = {255, 0, 127, 128, 1, 3, 254, 240, 44, 44, 44, 44, 44, 44, 44, 44};
+    uint16_t low[8], high[8], sum[8], expected[8], twice[8];
+    for (int i = 0; i < 8; ++i) {
+        int d = (int)a[i] - b[i];
+        expected[i] = (uint16_t)(d < 0 ? -d : d);
+        twice[i] = 2 * expected[i];
+    }
+    unsigned equal;
+    __asm__ volatile (
+        "ldr q0, [%[a]]\n"
+        "ldr q1, [%[b]]\n"
+        "orr v2.16b, v0.16b, v0.16b\n"
+        "cmp xzr, xzr\n"
+        "uabdl v0.8h, v0.8b, v1.8b\n"
+        "uabdl v1.8h, v2.8b, v1.8b\n"
+        "add v3.8h, v0.8h, v1.8h\n"
+        "str q0, [%[lo]]\n"
+        "str q1, [%[hi]]\n"
+        "str q3, [%[sum]]\n"
+        "cset %w[eq], eq"
+        : [eq]"=&r"(equal)
+        : [a]"r"(a), [b]"r"(b), [lo]"r"(low), [hi]"r"(high), [sum]"r"(sum)
+        : "v0", "v1", "v2", "v3", "cc", "memory");
+    CHECK(memcmp(low, expected, sizeof expected) == 0, "uabdl_left_input_alias");
+    CHECK(memcmp(high, expected, sizeof expected) == 0, "uabdl_right_input_alias");
+    CHECK(memcmp(sum, twice, sizeof twice) == 0, "uabdl_all_lanes_feed_consumer");
+    CHECK(equal == 1, "uabdl_preserves_guest_nzcv");
+}
+
 int main(void) {
     test_ext_8b_crossing_boundary();
     test_ext_16b_crossing_boundary();
     test_ld_st4_lane();
     test_ld3r();
     test_abdl_byte_lanes();
+    test_uabdl_cached_aliases();
     printf("=== Results: %d/%d checks passed, %d failures ===\n",
            checks - failures, checks, failures);
     return failures ? 1 : 0;

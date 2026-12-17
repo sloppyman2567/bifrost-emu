@@ -498,14 +498,16 @@ void Emulator::exec_fp_scalar(const DecodedInst& d, CPU& cpu) {
         // NaNs and honour FPCR.DN. Opcodes 8-F map to the vector FRINT
         // modes (N P M Z A - X I); 0xD is unallocated.
         const bool dn = (cpu.fpcr >> 25) & 1;
-        auto one_source = [opcode, dn](auto a) {
-            static constexpr int frint_mode[8] = {0, 6, 2, 4, 1, 0, 3, 5};
+        auto one_source = [opcode, dn, &cpu](auto a) {
+            static constexpr int frint_mode[5] = {0, 6, 2, 4, 1};
             switch (opcode) {
                 case 0x1: return fp_abs(a);
                 case 0x2: return fp_neg(a);
                 case 0x3: return arm_fp_sqrt(a, dn);
+                case 0xE: return arm_frint_current(cpu, a, true);
+                case 0xF: return arm_frint_current(cpu, a, false);
                 default:
-                    return opcode >= 0x8 && opcode != 0xD
+                    return opcode >= 0x8 && opcode <= 0xC
                         ? arm_frint(frint_mode[opcode - 8], a, dn) : a;
             }
         };

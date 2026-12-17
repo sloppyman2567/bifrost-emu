@@ -57,9 +57,7 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
         // jbe + add window.
         case IROp::SIMD_LD16: {
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             const Ld16Params lp = inst.ld16_params();
             uint32_t nregs = lp.count ? lp.count : 1;
@@ -154,9 +152,7 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
         }
         case IROp::SIMD_ST16: {
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             const St16Params sp = inst.st16_params();
             uint32_t nregs = sp.count ? sp.count : 1;
@@ -249,65 +245,6 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
             }
             return true;
         }
-        // ── SIMD SHL/USHR/SSHR/USRA/SSRA/SLI/SRI (vector, by immediate) ──
-        // native SSE2 codegen via psllw/pslld/psllq (SHL),
-        // psrlw/psrld/psrlq (USHR), psraw/psrad (SSHR).
-        // extended to USRA/SSRA/SLI/SRI (accumulate / insert-merge) and
-        // added an AVX2 256-bit VEX path on capable hosts. Previously
-        // these all fell back to CALL_INTERP (~20% overhead on SIMD-heavy
-        // workloads).
-        //
-        // SSE2 shift-by-immediate encoding (66 0F <subop> <modrm> <imm8>):
-        //   PSLLW xmmN, imm8 : 66 0F 71 F0|N  imm8    (reg field = 6)
-        //   PSLLD xmmN, imm8 : 66 0F 72 F0|N  imm8
-        //   PSLLQ xmmN, imm8 : 66 0F 73 F0|N  imm8
-        //   PSRLW xmmN, imm8 : 66 0F 71 D0|N  imm8    (reg field = 2)
-        //   PSRLD xmmN, imm8 : 66 0F 72 D0|N  imm8
-        //   PSRLQ xmmN, imm8 : 66 0F 73 D0|N  imm8
-        //   PSRAW xmmN, imm8 : 66 0F 71 E0|N  imm8    (reg field = 4)
-        //   PSRAD xmmN, imm8 : 66 0F 72 E0|N  imm8
-        //
-        // Per-op semantic mapping (Vn = src1, Vd = dest accumulator):
-        //   SHL   Vd = Vn << shift                          (PSLL)
-        //   USHR  Vd = Vn >> shift   (logical)              (PSRL)
-        //   SSHR  Vd = Vn >> shift   (arithmetic)           (PSRA)
-        //   USRA  Vd = Vd + (Vn >> shift)                   (PSRL + PADD)
-        //   SSRA  Vd = Vd + (Vn >> shift)  (arithmetic)     (PSRA + PADD)
-        //   SLI   Vd = (Vn << shift) | (Vd & ((1<<shift)-1))
-        //                                                    (PSLL + PSLL/PSRL + POR)
-        //   SRI   Vd = (Vn >> shift) | (Vd & ~((1<<(esize*8-shift))-1))
-        //                                                    (PSRL + PSRL/PSLL + POR)
-        //
-        // SLI/SRI are shift-INSERT ops: the source is shifted and OR'd with
-        // the UNCHANGED destination bits in the vacated positions. Per the
-        // ARM ARM pseudocode (result = (Vd AND NOT(mask)) OR shifted), SLI
-        // retains Vd's low `shift` bits and SRI retains Vd's top `shift`
-        // bits. A single shift of Vd by (esize*8-shift) would read the WRONG
-        // half of Vd, so the retained half is produced by shifting Vd left
-        // and right by (esize*8-shift) in sequence (which isolates the kept
-        // bits in place).
-        //
-        // The modrm byte is 11_<reg>_<rm> where <rm> selects the xmmN.
-        // PSLL/PSRL/PSRA do NOT have a PSLLB/PSRLB/PSRAB form in SSE2
-        // (8-bit element shifts); we fall back to CALL_INTERP for esize=1.
-        // 64-bit SSRA (psraq) requires AVX-512 — we fall back for esize=8.
-        //
-        // x86 shift semantics match ARM for shift ∈ [0, esize*8]:
-        //   - shift=0: no-op (both)
-        //   - shift=esize*8: SHL/USHR clear the lane; SSHR sign-fills it
-        //     (immediate shifts with count ≥ element size saturate).
-        // The IR translator guarantees shift ∈ [0, esize*8].
-        //
-        // Q bit (flags_op): 1 = 128-bit (process v_lo AND v_hi), 0 = 64-bit
-        // (process v_lo only, ZERO v_hi of the result). On AVX2 hosts we
-        // process both halves in one 256-bit VEX instruction: v_lo in
-        // bits[0:63], v_hi in bits[128:191] (packed via vinserti128), so the
-        // guest lane numbering maps directly onto 256-bit lanes and both
-        // halves shift together. VEX 3-byte prefix format:
-        //   C4 [R~ X~ B~ mmmmm] [W vvvv~ L pp] <opcode> <modrm>
-        // with mmmmm=00001 (0F map) → byte1 0xE1, mmmmm=00011 (0F3A) → 0xE3,
-        // L=1 (256-bit), pp=01 (66 prefix). vvvv~ is the inverted 4-bit
-        // NDS register; 1111b when unused.
         default:
             return false;
     }

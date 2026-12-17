@@ -132,6 +132,14 @@ final class FrameworkConnectivity {
         services.register("connectivity", "android.net.IConnectivityManager", (method, a) -> {
             switch (method) {
                 case "getActiveNetwork": return defaultNetwork;
+                // NetworkActivityTracker: the virtual network never idles its radio, so listeners hear nothing.
+                case "isDefaultNetworkActive": return defaultNetwork != null;
+                case "registerNetworkActivityListener":
+                case "unregisterNetworkActivityListener":
+                    java.util.Objects.requireNonNull(a[0], "listener");
+                    return null;
+                // An app's report only asks the system to validate the network again; there is no validator.
+                case "reportNetworkConnectivity": return null;
                 case "getActiveNetworkInfo":
                 case "getActiveNetworkInfoForUid": return hostNetworkInfo();
                 case "getNetworkInfoForUid":

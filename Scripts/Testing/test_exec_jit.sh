@@ -18,7 +18,9 @@ trap 'rm -rf -- "$WORK"' EXIT
 cd "$WORK"
 fail=0
 check() { if [[ "$2" == "$3" ]]; then echo "PASS $1"; else echo "FAIL $1 (expected $2, got $3)"; fail=1; fi; }
-count_jits() { env -i "$@" 2>&1 | grep -c 'frostJIT enabled' || true; }
+# Counts matches, not lines: glibc writes an unbuffered fprintf longer than 128 bytes in pieces, so the processes' lines can
+# interleave and two messages share a line. The phrase lies in each message's first piece, so it is never split itself.
+count_jits() { env -i "$@" 2>&1 | grep -o 'frostJIT enabled' | wc -l || true; }
 
 PIPELINE="$BB seq 1 2000 | $BB sort -rn | $BB tail -n 1"
 check "the shell and each of its three exec'd pipeline stages have a JIT" 4 \

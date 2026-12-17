@@ -144,7 +144,11 @@ class BionicCompatibilityTests(unittest.TestCase):
                 self.assertEqual(after["files"], {**before["files"], **BIONIC_LINKS,
                                                 'system/bin/sh': android_framework.shell_inventory(),
                                                 **android_framework.shared_library_inventory(),
-                                                **android_framework.media_extractor_inventory()})
+                                                **android_framework.media_extractor_inventory(),
+                                                android_framework.PLATFORM_COMPAT: android_framework.platform_compat_inventory()})
+                compat = root / android_framework.PLATFORM_COMPAT
+                self.assertEqual(hashlib.sha256(compat.read_bytes()).hexdigest(),
+                                 android_framework.PLATFORM_COMPAT_SHA256)
                 manifest = (root / "bifrost-framework.json").read_bytes()
                 self.assertEqual((root / "bifrost-framework.json").stat().st_mode & 0o777, 0o644)
                 self.assertEqual(android_framework.install(root, root / "unused"), after)
@@ -477,6 +481,33 @@ class LauncherArgumentTests(unittest.TestCase):
             self.assertEqual(apply_to_launch(root / "other", [], {})[1],
                              {"BIFROST_ANDROID_WINDOW_STATE": str(root / "other/launcher-window.txt")})
 
+    def test_only_main_app_uses_saved_geometry_and_stats(self):
+        import android_google as google
+        from android_managed import managed_window
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("org.example.game", google.GMS):
+                app = Path(directory) / name
+                app.mkdir()
+                android_settings.save(app, dict(window_stats=True, window_stats_mode="overlay",
+                                                resolution="1080", window_mode="resizable"))
+                # Both start and run apply settings, even when the relay passes no window options.
+                options, env = android_settings.apply_to_launch(app, ["--no-jit"], {})
+                options, extra = android_settings.apply_to_launch(app, options, env)
+                env.update(extra)
+                self.assertIn("--window-stats-mode=overlay", options)
+                self.assertEqual(env["BIFROST_ANDROID_WINDOW_STATE"], str(app / android_settings.WINDOW_STATE))
+                env.update(BIFROST_WINDOW_STATS="1", BIFROST_WINDOW_STATS_MODE="3", BIFROST_WINDOW_STATS_TITLE="1",
+                           BIFROST_WINDOW_STATS_OVERLAY="1", BIFROST_WINDOW_STATS_WINDOW="1", BIFROST_ANDROID_THEME="light")
+                if name != google.GMS:
+                    self.assertEqual(managed_window(dict(package=name), options, env), (options, env))
+                    continue
+                for system in (True, False):
+                    args, result = managed_window(dict(package=name, system=system), options, env)
+                    self.assertEqual(args, ["--no-jit"])
+                    self.assertEqual(result, {"BIFROST_ANDROID_THEME": "light"})
+                self.assertIn("BIFROST_ANDROID_WINDOW_STATE", env)
+                self.assertIn("--window-stats", options)
+
     def test_start_hands_saved_settings_to_the_session_process(self):
         import json
         from android_settings import save
@@ -594,6 +625,18 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertIn('System.getenv("BIFROST_ANDROID_RESOLUTION")', launcher)             # the guest reads the same name
         backend = (ROOT / "Source/System/Android/Window/WindowBackend.cpp").read_text()
         self.assertIn('"BIFROST_ANDROID_RESOLUTION"', backend)                              # and so does the host window
+
+    def test_the_theme_switch_reaches_the_guest(self):
+        import android_managed
+        self.assertEqual(android_managed.theme_environment({}), {})
+        self.assertEqual(android_managed.theme_environment({"BIFROST_ANDROID_THEME": "light"}),
+                         {"BIFROST_ANDROID_THEME": "light"})
+        with self.assertRaises(ValueError):
+            android_managed.theme_environment({"BIFROST_ANDROID_THEME": "Light"})
+        # The emulator passes no BIFROST_* variable on to a guest by itself: the launch has to add it.
+        self.assertIn("**theme_environment(os.environ)", (ROOT / "Scripts/Android/android_managed.py").read_text())
+        launcher = (ROOT / "Guest/Android/Managed/ManagedLauncher.java").read_text()
+        self.assertIn('System.getenv("BIFROST_ANDROID_THEME")', launcher)                   # the guest reads the same name
 
     def test_the_rotation_setting_reaches_the_host_window(self):
         from android_settings import KEYS, launch_changes, parse
@@ -883,6 +926,26 @@ class LauncherProfileTests(unittest.TestCase):
         self.dialog = settings_dialog(self.window, self.app, settings)
         return self.dialog
 
+    def test_bionic_choice_preserves_explicit_stock_and_can_restore_the_app_default(self):
+        self.app["package"] = "com.kiloo.subwaysurf"
+        dialog = self.edit({"network": "offline"})
+        self.assertEqual(dialog.bionic_time.currentText(), "App default (Fast)")
+        self.assertEqual(dialog.result_settings(), {"network": "offline"})
+        dialog.bionic_time.setCurrentIndex(dialog.bionic_time.findData("stock"))
+        self.assertEqual(dialog.result_settings(), {"network": "offline", "bionic_time": "stock"})
+        dialog = self.edit(dialog.result_settings())
+        self.assertEqual(dialog.bionic_time.currentData(), "stock")
+        dialog.bionic_time.setCurrentIndex(0)
+        self.assertEqual(dialog.result_settings(), {"network": "offline"})
+        self.app["package"] = "org.bifrost.control"
+        dialog = self.edit({"bionic_time": "stock"})
+        self.assertEqual(dialog.result_settings(), {"bionic_time": "stock"})
+        dialog.reset_profile()
+        self.assertEqual(dialog.bionic_time.currentText(), "App default (Stock)")
+        self.assertNotIn("bionic_time", dialog.result_settings())
+        self.app["launcher"] = "native_activity"
+        self.assertFalse(self.edit({}).bionic_time.isEnabled())
+
     def test_settings_dialog_has_no_theme_icons_and_clips_no_text(self):
         # On a themed desktop Save and Cancel showed clip-art, and the wrapped Runtime line was cut in half.
         from qt_binding.QtWidgets import QLabel, QPushButton
@@ -916,6 +979,99 @@ class LauncherProfileTests(unittest.TestCase):
         self.assertFalse(dialog.menu.isChecked())
         dialog.reset_profile()
         self.assertTrue(dialog.menu.isChecked())  # back to the state's default (on, just above)
+
+    def test_the_clipboard_setting_is_on_by_default_and_off_stops_the_host_sharing(self):
+        from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
+        self.assertIn("clipboard", KEYS)
+        self.assertIs(parse("clipboard", "off"), False)
+        with self.assertRaises(ValueError):
+            parse("clipboard", "sometimes")
+        self.assertEqual(launch_changes({"clipboard": True}), ([], {}))
+        self.assertEqual(launch_changes({"clipboard": False}), ([], {"BIFROST_ANDROID_CLIPBOARD": "0"}))
+        self.assertIn("BIFROST_ANDROID_CLIPBOARD", WINDOW_ENVIRONMENT)   # a sign-in window follows its own setting
+        dialog = self.edit({})
+        self.assertTrue(dialog.clipboard.isChecked())
+        self.assertNotIn("clipboard", dialog.result_settings())
+        dialog.clipboard.setChecked(False)
+        self.assertIs(dialog.result_settings()["clipboard"], False)
+        dialog.reset_profile()
+        self.assertTrue(dialog.clipboard.isChecked())
+
+    def test_the_notifications_setting_asks_by_default_and_allow_or_block_reach_the_guest(self):
+        import android_managed
+        from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
+        self.assertIn("notifications", KEYS)
+        self.assertEqual([parse("notifications", value) for value in ("ask", "allow", "block")], ["ask", "allow", "block"])
+        with self.assertRaises(ValueError):
+            parse("notifications", "on")
+        # ask is what the guest does without a variable, so only an answer for the app is passed on.
+        self.assertEqual(launch_changes({}), ([], {}))
+        self.assertEqual(launch_changes({"notifications": "ask"}), ([], {}))
+        self.assertEqual(launch_changes({"notifications": "allow"}), ([], {"BIFROST_ANDROID_NOTIFICATIONS": "allow"}))
+        self.assertEqual(launch_changes({"notifications": "block"}), ([], {"BIFROST_ANDROID_NOTIFICATIONS": "block"}))
+        self.assertIn("BIFROST_ANDROID_NOTIFICATIONS", WINDOW_ENVIRONMENT)   # a sign-in window follows its own setting
+        for value in (None, "", "ask"):
+            self.assertEqual(android_managed.notifications_environment({} if value is None
+                                                                       else {"BIFROST_ANDROID_NOTIFICATIONS": value}), {})
+        for value in ("allow", "block"):
+            self.assertEqual(android_managed.notifications_environment({"BIFROST_ANDROID_NOTIFICATIONS": value}),
+                             {"BIFROST_ANDROID_NOTIFICATIONS": value})
+        with self.assertRaises(ValueError):
+            android_managed.notifications_environment({"BIFROST_ANDROID_NOTIFICATIONS": "Allow"})
+        self.assertIn("Framework/FrameworkNotificationConsent.java", android_managed.LAUNCHER_SOURCES)
+        dialog = self.edit({})
+        self.assertEqual(dialog.notifications.currentData(), "ask")
+        self.assertNotIn("notifications", dialog.result_settings())
+        dialog.notifications.setCurrentIndex(dialog.notifications.findData("block"))
+        self.assertEqual(dialog.result_settings()["notifications"], "block")
+        dialog.reset_profile()
+        self.assertEqual(dialog.notifications.currentData(), "ask")
+        self.assertEqual(self.edit({"notifications": "allow"}).notifications.currentData(), "allow")
+
+    def test_the_process_host_reads_and_saves_the_notifications_answer_for_its_app_only(self):
+        import android_processes
+        def ask(host, token=None, **fields):
+            data = json.dumps(dict(fields, token=host.token if token is None else token)).encode()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(5)
+                client.connect(str(host.path))
+                client.sendall(struct.pack("!I", len(data)) + data)
+                length = struct.unpack("!I", android_processes.ProcessHost.receive(client, 4))[0]
+                return json.loads(android_processes.ProcessHost.receive(client, length))
+        with tempfile.TemporaryDirectory(prefix="asgard-consent-") as directory:
+            root = Path(directory)
+            app = root / "state" / "com.example.game"
+            app.mkdir(parents=True)
+            (app / android_settings.SETTINGS).write_text(json.dumps({"clipboard": False}))
+            stub = root / "emulator"
+            stub.write_text("#!/bin/sh\nexec sleep 30\n")
+            stub.chmod(0o755)
+            hosts = []
+            for name, settings in (("app", app), ("system", None)):
+                hosts.append(android_processes.ProcessHost(
+                    root / name / "rootfs", stub, ["--android-binder-broker", str(root / (name + "-binder"))],
+                    dict(os.environ), "/data/local/tmp/x.dex", root / name / "logs", settings=settings))
+                self.addCleanup(hosts[-1].close)
+            host, system = hosts
+            self.assertEqual(ask(host, operation="notification_consent"), {"value": "ask"})
+            self.assertEqual(ask(host, operation="notification_consent", value="allow"), {"value": "allow"})
+            saved = json.loads((app / android_settings.SETTINGS).read_text())
+            self.assertEqual(saved, {"clipboard": False, "notifications": "allow"})   # the other settings stay
+            self.assertEqual(ask(host, operation="notification_consent"), {"value": "allow"})
+            # Once it is decided, the app can neither change it nor put it back to ask.
+            self.assertIn("error", ask(host, operation="notification_consent", value="block"))
+            self.assertEqual(android_settings.load(app)["notifications"], "allow")
+            (app / android_settings.SETTINGS).write_text(json.dumps({"notifications": "block"}))   # the user's own choice
+            self.assertIn("error", ask(host, operation="notification_consent", value="allow"))
+            self.assertEqual(ask(host, operation="notification_consent"), {"value": "block"})
+            (app / android_settings.SETTINGS).write_text("{}")
+            for bad in ("ask", "Allow", "", 1, True, ["allow"]):
+                self.assertIn("error", ask(host, operation="notification_consent", value=bad), repr(bad))
+            self.assertEqual(android_settings.load(app), {})
+            self.assertIn("error", ask(host, token="0" * 64, operation="notification_consent", value="allow"))
+            # A system app's session has no setting to read or save.
+            self.assertIn("error", ask(system, operation="notification_consent"))
+            self.assertIn("error", ask(system, operation="notification_consent", value="allow"))
 
     def test_the_controller_setting_reaches_the_emulator_and_defaults_to_auto(self):
         from android_settings import KEYS, launch_changes, parse
@@ -1035,8 +1191,9 @@ class LauncherLibraryTests(unittest.TestCase):
             raise unittest.SkipTest("neither PySide6 nor PyQt6 is installed")
         with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
             cls.qt = QApplication.instance() or QApplication([])
-        from qt_binding.QtGui import QFont
+        from qt_binding.QtGui import QFont, QPalette
         cls.font = QFont(cls.qt.font())      # the gamepad layout scales the application's font: put it back after each test
+        cls.palette = QPalette(cls.qt.palette())                                         # and sets its own colors
 
     def setUp(self):
         from qt_binding.QtCore import QSettings
@@ -1046,6 +1203,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "state").mkdir()
         self.settings = QSettings(str(self.root / "library.ini"), QSettings.Format.IniFormat)
+        self.settings.setValue("layout", "desktop")      # the grid's tests; the gamepad layout (the default) has its own
         self.windows, self.dialogs = [], []
         self.window = self.open_window()
 
@@ -1056,7 +1214,7 @@ class LauncherLibraryTests(unittest.TestCase):
             if getattr(window, "pad_timer", None): window.pad_timer.stop()
             for job in list(window.jobs): job.kill(); job.waitForFinished(2000)   # no child outlives its window
             window.deleteLater()
-        self.qt.setFont(self.font)
+        self.qt.setFont(self.font); self.qt.setPalette(self.palette)
         self.qt.processEvents()
         self.temporary.cleanup()
 
@@ -1148,6 +1306,32 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual((reopened.width(), reopened.height()), (760, 520))
         self.settings.setValue("sort", "nonsense")
         self.assertEqual(self.open_window().sort_mode, "name")
+
+    def test_playing_a_game_keeps_the_desktop_scroll_position_when_recent_games_reorder(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.window
+        self.settle(lambda: not window.refreshing)
+        window.set_sort("played")
+        self.fill(36)
+        bar = window.scroll.verticalScrollBar()
+        card = window.cards[window.order[window.columns]]
+        bar.setValue(card.y())
+        before = bar.value()
+        self.assertTrue(0 < before < bar.maximum())
+        callbacks = []
+        with patch.object(window, "command", lambda args, done: callbacks.append(done)):
+            QTest.mouseClick(card.action, Qt.MouseButton.LeftButton)
+            self.settle()
+            package = card.app["package"]
+            self.assertEqual(window.pending[package], "play")
+            callbacks.pop()(0, "")  # launch completed, triggering a fresh listing
+            apps = [dict(app, session={"state": "running", "started_at": 100}) if app["package"] == package else app
+                    for app in window.apps]
+            callbacks.pop()(0, json.dumps(apps))
+            self.settle()
+        self.assertEqual(window.order[0], package)
+        self.assertEqual(bar.value(), before)
 
     def test_cards_show_the_recorded_compatibility_status(self):
         from android_launcher import compat_badge
@@ -1339,22 +1523,140 @@ class LauncherLibraryTests(unittest.TestCase):
             self.window.google_button.click(); self.settle(lambda: bool(shown))
         self.assertTrue(shown)
 
-    def test_the_first_pad_press_switches_to_the_gamepad_layout_and_focuses_a_card(self):
+    def test_the_library_opens_in_the_gamepad_layout_with_the_focused_app_shown_large(self):
         import android_gamepad as pads
+        from qt_binding.QtGui import QPalette
+        self.settings.remove("layout")                              # the default
         window = self.pad_window()
-        self.assertFalse(window.big)
-        self.assertTrue(window.search.isVisible() and window.install_button.isVisible())
-        self.press(window, pads.DPAD_DOWN)
         self.assertTrue(window.big)
+        self.assertEqual(window.pages.currentIndex(), 2)            # the hero and the row, not the grid
         self.assertFalse(window.search.isVisible() or window.install_button.isVisible() or window.google_button.isVisible()
                          or window.developer_box.isVisible())
         self.assertTrue(window.hints.isVisible())
-        card = window.cards[window.order[0]]
-        self.assertEqual(card.icon.width(), self.launcher.BIG_ICON)
-        self.assertFalse(card.gear.isVisible() or card.history.isVisible())
-        self.assertIs(self.qt.focusWidget(), card)                  # that first press only woke it up: nothing moved
-        self.assertEqual(window.columns, self.launcher.grid_metrics(window.scroll.viewport().width() - self.launcher.GUTTER,
-                                                                    *window.card_limits)[0])
+        self.assertLess(self.qt.palette().color(QPalette.ColorRole.Window).lightness(), 64)   # its own dark colors
+        first, second = window.order[:2]
+        self.assertEqual(window.selected, first)                    # the hero always shows an app
+        self.assertEqual(window.hero_title.text(), window.app(first)["label"])
+        self.press(window, pads.DPAD_DOWN)                          # wakes: the selected tile takes the focus
+        self.assertIs(self.qt.focusWidget(), window.cards[first])
+        self.press(window, pads.DPAD_DOWN)                          # one row: Down has nowhere to go
+        self.assertIs(self.qt.focusWidget(), window.cards[first])
+        self.press(window, pads.DPAD_RIGHT)
+        self.assertIs(self.qt.focusWidget(), window.cards[second])
+        self.assertEqual(window.hero_title.text(), window.app(second)["label"])
+        self.assertGreater(window.cards[second].width(), window.cards[first].width())       # the focused tile is the large one
+        with patch.object(window, "act") as act:
+            self.press(window, pads.SOUTH)
+        act.assert_called_once_with(window.cards[second].app)
+        window.set_big(False); self.settle()
+        self.assertEqual(self.qt.palette(), self.palette)           # the desktop's colors come back
+
+    def test_tiles_badge_what_the_compatibility_list_records(self):
+        """A tile says what is known about the app at a glance: a green check for verified playable, an amber mark for flaky,
+        and nothing at all for an app with no recorded status."""
+        import json, pathlib
+        import android_compat
+        from qt_binding.QtGui import QColor, QImage
+        window = self.pad_window(layout="big")
+        playable, flaky, untested = window.order[0], window.order[1], window.order[2]
+        data = {"schema_version": 1, "statuses": {"playable": "Plays.", "flaky": "Sometimes hangs."},
+                "apps": {playable: {"name": "Fixture", "status": "playable", "evidence": "Plays.", "checked": "2026-12"},
+                         flaky: {"name": "Other", "status": "flaky", "evidence": "Hangs.", "checked": "2026-12"}}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "compatibility.json"; path.write_text(json.dumps(data))
+            # DATA gives the launcher a new stamp so it reads again; load()'s default path is bound at def time.
+            with patch.object(android_compat, "DATA", path), patch.object(android_compat, "load", return_value=data):
+                for package in (playable, flaky, untested): window.cards[package].update_app(window.app(package))
+                self.assertEqual(window.cards[playable].mark, ("check", "good", "Playable"))
+                self.assertEqual(window.cards[flaky].mark, ("warn", "warn", "Flaky"))
+                self.assertIsNone(window.cards[untested].mark)
+                self.assertTrue(window.cards[playable].toolTip().endswith("— Playable"))
+                self.assertEqual(window.cards[untested].toolTip(), window.app(untested)["label"])
+
+                def painted(tile, tones):     # the icon itself, in the tone of either theme
+                    image = QImage(tile.size(), QImage.Format.Format_ARGB32)
+                    image.fill(QColor(0, 0, 0, 0)); tile.render(image)
+                    return sum(1 for x in range(image.width()) for y in range(image.height())
+                               if image.pixelColor(x, y).name() in tones)
+                green, amber = ("#3ddc84", "#1e8e4e"), ("#f2a73b", "#b5650d")
+                self.assertGreater(painted(window.cards[playable], green), 20)
+                self.assertGreater(painted(window.cards[flaky], amber), 20)     # the warning triangle
+                self.assertEqual(painted(window.cards[untested], green + amber), 0)
+
+    def test_the_hero_shows_one_status_line_with_the_playing_time_counting(self):
+        """The hero had a badge saying Running over a line saying Running for 25 min: one line now, counting in seconds."""
+        window = self.pad_window(layout="big")
+        app = window.app(window.order[0])
+        self.assertFalse(hasattr(window, "hero_badge"))
+        app["session"].update({"state": "running", "started_at": time.time() - 75})
+        window.show_hero()
+        self.assertEqual(window.hero_line.text(), "Playing for 1:15")
+        app["session"]["started_at"] = time.time() - 76
+        window.tick_hero()
+        self.assertEqual(window.hero_line.text(), "Playing for 1:16")      # counts without waiting for the next poll
+        app["session"].update({"state": "stopped", "started_at": time.time() - 3600})
+        window.tick_hero()
+        self.assertEqual(window.hero_line.text(), "Playing for 1:16")      # nothing to count while it is not running
+
+    def test_the_hero_buttons_draw_a_ring_when_the_pad_is_on_them(self):
+        """A styled QPushButton draws no focus of its own: without a :focus border the pad sat on Play or Settings invisibly."""
+        import android_gamepad as pads
+        window = self.pad_window(layout="big")
+        self.press(window, pads.DPAD_DOWN)                              # the tile wakes and takes the focus
+        settings_resting = window.hero_settings.grab().toImage()
+        play_resting = window.hero_play.grab().toImage()
+        self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)   # Play, then Settings
+        self.assertIs(self.qt.focusWidget(), window.hero_settings)
+        self.settle()
+        self.assertNotEqual(window.hero_settings.grab().toImage(), settings_resting)   # the focus ring is drawn
+        self.press(window, pads.DPAD_UP)
+        self.assertIs(self.qt.focusWidget(), window.hero_play)
+        self.settle()
+        self.assertNotEqual(window.hero_play.grab().toImage(), play_resting)
+
+    def test_up_from_the_row_reaches_the_hero_buttons_and_chooses_them(self):
+        """The large Play and Settings are buttons a pad can reach: Up from the row, A to press, Down back."""
+        import android_gamepad as pads
+        window = self.pad_window(layout="big")
+        self.press(window, pads.DPAD_DOWN)                          # wakes the library: the selected tile takes the focus
+        self.assertIs(self.qt.focusWidget(), window.cards[window.selected])
+        self.press(window, pads.DPAD_UP)
+        self.assertIs(self.qt.focusWidget(), window.hero_play)
+        self.assertEqual(window.hint_parts[0][1].text(), window.hero_play.text())
+        played = []
+        with patch.object(window, "act", lambda app: played.append(app["package"])):
+            self.press(window, pads.SOUTH)
+        self.assertEqual(played, [window.selected])
+        self.press(window, pads.DPAD_DOWN)                          # Play -> Settings
+        self.assertIs(self.qt.focusWidget(), window.hero_settings)
+        self.assertEqual(window.hint_parts[0][1].text(), "Settings")
+        opened = []
+        with patch.object(window, "configure", lambda app: opened.append(app["package"])):
+            self.press(window, pads.SOUTH)
+        self.assertEqual(opened, [window.selected])
+        self.press(window, pads.DPAD_DOWN)                          # Settings -> the row
+        self.assertEqual(self.qt.focusWidget().objectName(), "card")
+
+    def test_b_and_esc_leave_full_screen_and_a_hint_click_does_what_its_button_does(self):
+        import android_gamepad as pads
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="big")
+        shown = lambda: [(key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
+        window.set_fullscreen(True); self.settle(window.isFullScreen)
+        self.assertIn(("B", "Leave full screen"), shown())
+        self.press(window, pads.EAST)
+        self.settle(lambda: not window.isFullScreen())
+        self.assertTrue(window.isVisible() and not window.fullscreen_wanted)
+        self.assertNotIn(("B", "Leave full screen"), shown())
+        window.set_fullscreen(True); self.settle(window.isFullScreen)
+        self.press(window, pads.DPAD_DOWN)                          # a tile has the focus; Esc goes past it to the window
+        QTest.keyClick(self.qt.focusWidget(), Qt.Key.Key_Escape)
+        self.settle(lambda: not window.isFullScreen())
+        key, text = window.hint_parts[1]
+        self.assertEqual(text.text(), "Sort")
+        QTest.mouseClick(text, Qt.MouseButton.LeftButton)
+        self.assertEqual(window.sort_mode, "played")
 
     def test_the_pad_moves_between_cards_and_launches_the_focused_one(self):
         import android_gamepad as pads
@@ -1375,7 +1677,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def test_x_sorts_start_opens_the_library_menu_and_b_closes_it_and_the_drawer(self):
         import android_gamepad as pads
-        window = self.pad_window()
+        window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)
         self.press(window, pads.WEST)
         self.assertEqual(window.sort_mode, "played")
@@ -1399,7 +1701,7 @@ class LauncherLibraryTests(unittest.TestCase):
         window = self.pad_window(layout="big")
         window.apps[0] = dict(window.apps[0], session={"state": "failed", "session_id": "abc"})
         window.render(); self.settle()
-        shown = lambda: [(key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
+        shown = lambda: [(key.accessibleName() or key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
         self.press(window, pads.DPAD_DOWN)                                   # focus the first card
         self.assertIn(("Select", "Last session"), shown())                   # this app has something to look at
         self.press(window, pads.BACK)
@@ -1541,6 +1843,37 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_UP)
         self.assertNotEqual(self.row(), "Uninstall…")               # and the page still answers the pad
 
+    def test_opening_settings_in_the_gamepad_layout_shows_a_page_and_not_a_modal_window(self):
+        """What the Settings button and the card menu run: the page appears inside the library, with no window and no modal
+        grab of its own, and closing it leaves the library as it was."""
+        from qt_binding.QtCore import QTimer
+        window = self.pad_window(layout="big")
+        seen = {}
+        def close_it():
+            page = window.sheet_widget
+            seen["page"] = page is not None and not page.isWindow() and page.parentWidget() is window.centralWidget()
+            seen["modal"] = self.qt.activeModalWidget()
+            seen["active"] = self.qt.activeWindow() is window
+            if page is not None: page.reject()
+        QTimer.singleShot(300, close_it)
+        window.configure(window.apps[0])
+        self.assertTrue(seen["page"])
+        self.assertIsNone(seen["modal"])                             # nothing modal: the pad keeps steering this window
+        self.assertTrue(seen["active"])
+        self.assertIsNone(window.sheet_widget); self.assertTrue(window.pages.isEnabled())
+
+    def test_the_gamepad_settings_page_wears_the_console_header_and_shows_the_art_through(self):
+        """The prototype from the console screen: the app's art behind a translucent panel, its icon and name large."""
+        from qt_binding.QtGui import QPalette
+        from qt_binding.QtWidgets import QLabel
+        window = self.pad_window(layout="big")
+        page = self.settings_dialog(window)
+        labels = [label.text() for label in page.findChildren(QLabel) if label.text()]
+        self.assertIn(window.apps[0]["label"], labels)                  # the header names the app
+        self.assertTrue(any(label.pixmap() and not label.pixmap().isNull() for label in page.findChildren(QLabel)))
+        centre = window.grab().toImage().pixelColor(page.mapTo(window, page.rect().center())).name()
+        self.assertNotEqual(centre, window.palette().color(QPalette.ColorRole.Window).name())   # the art shows through
+
     def test_the_gamepad_settings_page_is_inside_the_window_not_a_window_of_its_own(self):
         import android_gamepad as pads
         window = self.pad_window(layout="big")
@@ -1578,7 +1911,8 @@ class LauncherLibraryTests(unittest.TestCase):
         window.hide(); self.settle()
         self.assertIsNone(self.qt.activeWindow())
         self.press(window, pads.DPAD_DOWN, pads.SOUTH)
-        self.assertFalse(window.big)
+        focused = self.qt.focusWidget()
+        self.assertTrue(focused is None or focused.objectName() != "card")          # the presses moved nothing
         window.show(); window.activateWindow(); self.settle()
         self.pad.buttons = {pads.SOUTH}; window.pad_tick()          # still held when the window comes back
         with patch.object(window, "act") as act:
@@ -1598,8 +1932,8 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_switching_layout_never_leaves_the_grid_walking_cards_that_are_gone(self):
         """The launcher aborted with a KeyError: a resize during the switch reflowed an order whose cards were cleared."""
         import android_gamepad as pads
-        window = self.pad_window()
-        self.press(window, pads.DPAD_DOWN)                          # to the gamepad layout and back, with resizes between
+        window = self.pad_window(layout="big")                      # the gamepad layout and back, with resizes between
+        self.press(window, pads.DPAD_DOWN)
         window.resize(900, 600); self.settle()
         window.set_big(False); window.resize(1100, 700); self.settle()
         self.assertEqual(sorted(window.order), sorted(window.cards))
@@ -1844,13 +2178,27 @@ class LauncherLibraryTests(unittest.TestCase):
         import android_gamepad as pads
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)
-        shown = lambda: [(key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
+        shown = lambda: [(key.accessibleName() or key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
         self.assertEqual(shown(), [("A", "Play"), ("X", "Sort"), ("Y", "Menu"), ("Start", "Library menu")])
         window.apps[0] = dict(window.apps[0], session={"state": "running"})
         window.render(); self.settle()
         self.assertEqual(shown()[0], ("A", "Stop"))                 # the first card is the one focused
         window.open_drawer(window.order[0]); self.settle()
         self.assertIn(("B", "Close"), shown())
+
+    def test_start_and_select_hints_draw_the_pads_own_symbols(self):
+        """Start is the three-line button and Select the two-screen one, so their caps show those, not the words."""
+        import android_gamepad as pads
+        window = self.pad_window(layout="big")
+        window.apps[0] = dict(window.apps[0], session={"state": "stopped", "session_id": "s1"})   # Select has something to open
+        window.render(); self.settle()
+        self.press(window, pads.DPAD_DOWN)
+        keys = {key.accessibleName(): key for key, text in window.hint_parts if key.isVisible()}
+        for name in ("Start", "Select"):
+            self.assertFalse(keys[name].pixmap().isNull(), name)     # drawn, not typed
+            self.assertEqual(keys[name].text(), "")
+        self.assertTrue(keys["A"].pixmap().isNull())                  # a face button keeps its letter
+        self.assertEqual(keys["A"].text(), "A")
 
     def test_keyboard_and_double_click_play_but_not_a_disabled_game(self):
         from qt_binding.QtCore import Qt
@@ -1908,14 +2256,22 @@ class LauncherLibraryTests(unittest.TestCase):
         from android_launcher import installable
         self.assertEqual(installable(files + [str(self.root / "missing.apk"), str(self.root)]), files[:3])
         started = []
-        self.window.command = lambda args, done=None, env=None: started.append((args, done))
+        self.window.command = lambda args, done=None, env=None, progress=None: started.append((args, done, progress))
         self.window.install_files(files)
         self.assertEqual([a[0][1] for a in started], [files[0]])          # one at a time
         self.window.install_files([files[0]])                             # added while busy: queued, not started
         self.assertEqual(len(started), 1)
-        self.assertIn("(1 of 3)", self.window.progress_text.text())     # the label counts what was queued when it began
+        self.assertIn("Checking one.apk (1 of 3)", self.window.progress_text.text())
+        self.assertIn("--launcher-progress", started[-1][0])
+        started[-1][2]("APK progress: invalid JSON")
+        self.assertTrue(self.window.progress_text.text().startswith("Checking one.apk"))
+        started[-1][2]('APK progress: {"label": "Azur Lane", "updating": true}')
+        self.assertTrue(self.window.progress_text.text().startswith("Updating Azur Lane (1 of 4)…"))
         started[-1][1](0, "Installed org.one 1.0\n")                      # one.apk done; two.xapk starts
         self.assertEqual([a[0][1] for a in started], files[:2])
+        self.assertTrue(self.window.progress_text.text().startswith("Checking two.xapk"))
+        started[-1][2]('APK progress: {"label": "New Game", "updating": false}')
+        self.assertTrue(self.window.progress_text.text().startswith("Installing New Game (2 of 4)…"))
         started[-1][1](1, "Android package: signature mismatch\n")        # two.xapk fails; three.apks starts
         started[-1][1](0, "Installed org.three 3.0\n")                    # three.apks done; the queued one.apk starts
         self.assertEqual([a[0][1] for a in started], [files[0], files[1], files[2], files[0]])
@@ -2132,6 +2488,31 @@ class LauncherLibraryTests(unittest.TestCase):
                 stop_launcher(launcher)
 
 
+    def test_a_second_launch_reaches_the_library_through_garbage_collections(self):
+        """PyQt6 dropped the accepted socket's readyRead slot when a garbage collection freed the socket's wrapper and the
+        slot together (they refer only to each other): the request's line never reached the library, and a second
+        `asgard launcher` timed out. A thread in the launcher collects every millisecond here, so that moment is hit."""
+        from android_launcher import activate_existing
+        state = self.root / "collected-state"; state.mkdir()
+        site = self.root / "site"; site.mkdir()
+        (site / "sitecustomize.py").write_text("import gc, threading, time\n"
+                                               "def collect():\n    while True: time.sleep(0.001); gc.collect()\n"
+                                               "threading.Thread(target=collect, daemon=True).start()\n")
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(self.root), PYTHONPATH=str(site))
+        with (self.root / "collected.log").open("w") as log:
+            launcher = subprocess.Popen([sys.executable, str(ROOT / "Scripts/Android/asgard.py"),
+                                         "--state-root", str(state), "launcher"], stdout=log, stderr=subprocess.STDOUT, env=env,
+                                         start_new_session=True)
+            try:
+                deadline = time.monotonic() + 20
+                while not activate_existing(state):                  # TimeoutError: the library never answered
+                    if launcher.poll() is not None or time.monotonic() >= deadline:
+                        self.fail("Offscreen Asgard launcher did not start: " + (self.root / "collected.log").read_text()[-2000:])
+                    time.sleep(0.1)
+                for _ in range(5): self.assertTrue(activate_existing(state))
+            finally:
+                stop_launcher(launcher)
+
     def test_ctrl_c_ends_the_launcher_cleanly_instead_of_aborting_it(self):
         """KeyboardInterrupt raised inside a timer slot made PyQt abort the process (SIGABRT) when Ctrl-C was pressed."""
         import signal
@@ -2212,6 +2593,53 @@ class LauncherLibraryTests(unittest.TestCase):
                 for pid in processes():
                     try: os.kill(pid, signal.SIGKILL)
                     except ProcessLookupError: pass
+
+
+class InstallIconTests(unittest.TestCase):
+    """install() saves the icon files its record names. The toolchain, signature and manifest checks are stand-ins."""
+
+    PNG = b"\x89PNG\r\n\x1a\n"
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="bifrost-install-icons-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "runtime").mkdir()
+        (self.root / "runtime/NOTICE.html.gz").write_bytes(b"")
+
+    def install(self, version, adaptive):
+        apk = self.root / f"{version}.apk"
+        with zipfile.ZipFile(apk, "w") as archive:
+            archive.writestr("AndroidManifest.xml", version)
+            for name in ("bitmap", "foreground", "background"):
+                archive.writestr(f"res/{name}.png", self.PNG + name.encode())
+        report = {"split": None, "version_code": version, "version_name": version, "min_sdk": None, "abis": [],
+                  "arm64_libraries": [], "split_required": False, "label": "Game", "icon": "res/bitmap.png",
+                  "launcher": {"kind": "managed_activity"}}
+        layers = lambda paths, aapt2: {name: (paths[0], f"res/{name}.png") for name in adaptive} or None
+        runtime = SimpleNamespace(FILES=[], FILE_HASHES={})
+        with patch.object(package, "require_toolchain"), patch.object(package, "verify_runtime", return_value=runtime), \
+                patch.object(package, "verify_adapters", return_value={"files": {}}), \
+                patch.object(package, "signers", return_value=["certificate"]), \
+                patch.object(package, "manifest_contract", return_value=([], False)), \
+                patch.object(package.preflight, "inspect_apk", return_value=report), \
+                patch.object(package.preflight, "summarize", return_value={"package": "org.example.game"}), \
+                patch.object(package.preflight, "require_arm64"), \
+                patch.object(package.preflight, "adaptive_icon_layers", layers):
+            package.install(apk, self.root / "state", self.root / "runtime", self.root, "aapt2", "apksigner")
+        app = self.root / "state/org.example.game"
+        return json.loads((app / "package.json").read_text()), {
+            path.name: path.read_bytes() for path in app.glob("icon*")}
+
+    def test_an_install_and_an_update_leave_exactly_the_icon_files_the_record_names(self):
+        record, files = self.install("1", ("foreground", "background"))
+        self.assertEqual(record["adaptive_icon"], {"foreground": "icon-foreground.png",
+                                                   "background": "icon-background.png"})
+        self.assertEqual(files, {"icon-foreground.png": self.PNG + b"foreground",
+                                 "icon-background.png": self.PNG + b"background"})
+        record, files = self.install("2", ())
+        self.assertEqual((record["icon"], record["adaptive_icon"]), ("icon.png", None))
+        self.assertEqual(files, {"icon.png": self.PNG + b"bitmap"})
 
 
 class IconRepairTests(unittest.TestCase):
@@ -2411,6 +2839,83 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertEqual(self.desktop.remove_all(other), ["org.example.elsewhere"])
         self.assertEqual(self.entries(), ["asgard-org.example.mine.desktop"])
 
+    def menu_entries(self):
+        return sorted(path.name for path in self.desktop.applications_dir().glob("*.desktop")
+                      if "NoDisplay=true" not in path.read_text().splitlines())
+
+    def test_hidden_registration_uses_the_scope_and_window_id_and_survives_menu_changes(self):
+        from android_sessions import app_scope_name, unit_unescape, APP_UNIT
+        app = self.app(label="Example Game\nIcon=bogus")
+        self.assertEqual(self.desktop.sync(self.state, [app]), ([], []))
+        path = self.desktop.entry_path(app["package"])
+        self.assertEqual(self.menu_entries(), [])
+        fields = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+        self.assertEqual(fields["NoDisplay"], "true")
+        self.assertNotIn("Hidden", fields)
+        self.assertEqual(fields["Icon"], str(self.icon))
+        self.assertEqual(fields["Name"], "Example Game Icon=bogus")
+        app_id = self.desktop.window_environment(app["package"])["SDL_APP_ID"]
+        self.assertEqual(path.name, app_id + ".desktop")
+        self.assertEqual(fields["StartupWMClass"], app_id)
+        for session in ("a01", "b02"):
+            unit = app_scope_name("/app.slice/app-org.kde.konsole-1.scope", app_id, session)
+            self.assertEqual(unit_unescape(APP_UNIT.search(unit).group(1)), app_id)
+        if shutil.which("desktop-file-validate"):
+            subprocess.run(["desktop-file-validate", str(path)], check=True)
+        previous = path.stat().st_ino
+        self.desktop.sync(self.state, [app])
+        self.assertEqual(path.stat().st_ino, previous)
+        self.desktop.set_default(self.state, True)
+        self.desktop.sync(self.state, [app])
+        self.assertEqual(self.menu_entries(), [path.name])
+        self.assertEqual(path.read_text(), self.desktop.entry_text(app, self.state, str(self.icon)))
+        self.desktop.set_default(self.state, False)
+        self.desktop.sync(self.state, [self.app(label="Updated", icon=None)])
+        self.assertIn("Name=Updated", path.read_text())
+        self.assertNotIn("Icon=", path.read_text())
+        self.assertEqual(self.menu_entries(), [])
+        self.assertEqual(self.desktop.sync(self.state, []), ([], [app["package"]]))
+        self.assertFalse(path.exists())
+
+    def test_a_hidden_entry_never_replaces_another_library_or_a_manual_entry(self):
+        foreign = self.desktop.write_entry(self.app("org.example.one"), self.root / "other")
+        manual = self.desktop.entry_path("org.example.two")
+        manual.write_text("[Desktop Entry]\nName=Custom\n")
+        link = self.desktop.entry_path("org.example.three")
+        link.symlink_to(manual)
+        originals = [p.read_bytes() for p in (foreign, manual, link)]
+        for visible in (False, True):
+            self.desktop.set_default(self.state, visible)
+            self.desktop.sync(self.state, [self.app("org.example." + n) for n in ("one", "two", "three")])
+            self.assertEqual(self.desktop.remove_all(self.state), [])
+            self.assertTrue(link.is_symlink())
+            self.assertEqual([p.read_bytes() for p in (foreign, manual, link)], originals)
+
+    def test_first_run_backfills_only_this_game_before_its_scope_without_probing_other_sessions(self):
+        name = "org.example.game"
+        app = self.state / name
+        app.mkdir()
+        (app / "package.json").write_text(json.dumps({"package": name, "version_code": "1",
+            "packages": [{"label": "Old install"}], "launcher": {"kind": "native_activity"}}))
+        path = self.desktop.entry_path(name)
+        def check_scope(app_id, session):
+            self.assertEqual((app_id, session), (path.stem, "aa"))
+            self.assertIn("Name=Old install", path.read_text())
+            self.assertIn("NoDisplay=true", path.read_text())
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch("android_sessions.enter_app_scope", side_effect=check_scope), \
+                patch("android_sessions.control", side_effect=AssertionError), \
+                patch("subprocess.Popen", side_effect=AssertionError):
+            package.register_session(self.state, name, "aa")
+            with patch.object(package, "installed_apps", side_effect=AssertionError):
+                package.register_session(self.state, name, "aa")
+        self.assertEqual(self.desktop.remove_all(self.state), [name])
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch("android_sessions.enter_app_scope") as scope, patch.dict(os.environ, {"ASGARD_DESKTOP_ENTRIES": "0"}):
+            package.register_session(self.state, name, "bb")
+            scope.assert_called_once_with(path.stem, "bb")
+            self.assertFalse(path.exists())
+
     def test_a_per_app_setting_and_the_state_default_decide_which_apps_get_an_entry(self):
         import android_settings
         names = ("one", "two", "three")
@@ -2419,21 +2924,22 @@ class DesktopEntryTests(unittest.TestCase):
         # Nothing is added to the menu until it is asked for.
         self.assertFalse(self.desktop.default_on(self.state))
         self.assertEqual(self.desktop.sync(self.state, apps), ([], []))
-        self.assertEqual(self.entries(), [])
+        self.assertEqual(self.menu_entries(), [])
+        self.assertEqual(len(self.entries()), 3)
         # One app turned on: only its entry.
         android_settings.save(self.state / "org.example.two", {"menu_entry": True})
         self.assertEqual(self.desktop.sync(self.state, apps), (["org.example.two"], []))
-        self.assertEqual(self.entries(), ["asgard-org.example.two.desktop"])
+        self.assertEqual(self.menu_entries(), ["asgard-org.example.two.desktop"])
         # The default on: apps with no setting follow it, and one that said off stays off.
         self.desktop.set_default(self.state, True)
         android_settings.save(self.state / "org.example.one", {"menu_entry": False})
         written, removed = self.desktop.sync(self.state, apps)
         self.assertEqual((sorted(written), removed), (["org.example.three", "org.example.two"], []))
-        self.assertEqual(self.entries(), ["asgard-org.example.three.desktop", "asgard-org.example.two.desktop"])
+        self.assertEqual(self.menu_entries(), ["asgard-org.example.three.desktop", "asgard-org.example.two.desktop"])
         # The default back off: only the app that says on keeps its entry.
         self.desktop.set_default(self.state, False)
         self.desktop.sync(self.state, apps)
-        self.assertEqual(self.entries(), ["asgard-org.example.two.desktop"])
+        self.assertEqual(self.menu_entries(), ["asgard-org.example.two.desktop"])
         # A damaged default file means off.
         (self.state / self.desktop.DEFAULT_FILE).write_text("not json")
         self.assertFalse(self.desktop.default_on(self.state))
@@ -2458,19 +2964,48 @@ class DesktopEntryTests(unittest.TestCase):
         with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
                 patch.object(package, "installed_apps", return_value=[self.app()]), patch("builtins.print"):
             package.update_desktop(self.state)
-            self.assertEqual(self.entries(), [])  # off by default: installing or syncing adds nothing
+            self.assertEqual(self.menu_entries(), [])  # off by default: registration adds no menu shortcut
             args.value = "on"; package.configure(args)
-            self.assertEqual(self.entries(), ["asgard-org.example.game.desktop"])
+            self.assertEqual(self.menu_entries(), ["asgard-org.example.game.desktop"])
             args.value = "off"; package.configure(args)
-            self.assertEqual(self.entries(), [])
+            self.assertEqual(self.menu_entries(), [])
             args.value = "on"; package.configure(args)
             args.value = None; args.reset = True; package.configure(args)  # reset: back to the default, which is off
-            self.assertEqual(self.entries(), [])
+            self.assertEqual(self.menu_entries(), [])
             # Another setting does not touch the menu.
             args.value = "on"; args.reset = False; package.configure(args)
             (self.desktop.applications_dir() / "asgard-org.example.game.desktop").unlink()
             args.key = "network"; args.value = "offline"; package.configure(args)
-            self.assertEqual(self.entries(), [])
+            self.assertEqual(self.menu_entries(), [])
+
+    def test_manual_desktop_request_explains_a_missing_shared_core_without_changing_default(self):
+        with patch.object(self.desktop, "registry", return_value=None), \
+                patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch.object(sys, "argv", ["asgard", "desktop", "--default", "on"]), \
+                patch("sys.stderr") as stderr:
+            self.assertEqual(package.main(), 1)
+            self.assertFalse((self.state / self.desktop.DEFAULT_FILE).exists())
+            self.assertTrue(any("desktop metadata support is missing" in "".join(call.args)
+                                for call in stderr.write.call_args_list))
+
+    def test_icon_refresh_respects_the_opt_out_and_writes_once(self):
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch.object(package, "installed_apps", return_value=[self.app()]), \
+                patch.object(package, "refresh_icons"), patch.object(self.desktop, "sync") as sync, \
+                patch.object(sys, "argv", ["asgard", "refresh-icons"]):
+            with patch.dict(os.environ, {"ASGARD_DESKTOP_ENTRIES": "0"}):
+                self.assertEqual(package.main(), 0)
+                sync.assert_not_called()
+            self.assertEqual(package.main(), 0)
+            sync.assert_called_once()
+
+    def test_registration_failure_does_not_skip_grouping(self):
+        with patch.object(self.desktop.android_paths, "state_root", return_value=self.state), \
+                patch.object(package, "installed_apps", return_value=[self.app()]), \
+                patch.object(self.desktop, "write_entry", side_effect=PermissionError), \
+                patch("android_sessions.enter_app_scope") as scope, patch("sys.stderr"):
+            package.register_session(self.state, "org.example.game", "bb")
+            scope.assert_called_once_with("asgard-org.example.game", "bb")
 
     def test_only_the_default_state_root_gets_entries(self):
         with patch.object(self.desktop.android_paths, "state_root", return_value=self.state):
@@ -2507,6 +3042,188 @@ class DesktopEntryTests(unittest.TestCase):
 
 
 class SessionResultTests(unittest.TestCase):
+
+    def test_log_retention_during_normal_run(self):
+        from android_sessions import SESSION_RETENTION
+        now = 1797469000
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            app = state / "org.bifrost.fixture"
+            managed = app / "managed"
+            sessions = managed / "sessions"
+
+            def old(index, age, status="exited"):
+                path = sessions / f"{index:032x}"
+                path.mkdir(parents=True)
+                (path / "session.json").write_text(json.dumps(dict(
+                    session_id=path.name, package=app.name, state=status,
+                    started_at=now-age-5, ended_at=now-age)))
+                (path / "stdout.log").write_text("fixture")
+                return path
+
+            recent = old(1, SESSION_RETENTION - 1)
+            newer = [old(i, i) for i in range(2, 5)]
+            expired = old(5, SESSION_RETENTION)
+            process_logs = expired / "processes"
+            process_logs.mkdir()
+            (process_logs / ("f" * 32 + ".log")).write_text("child")
+            (process_logs / "zygote.log").write_text("zygote")
+            (process_logs / (".rolling-" + "b" * 32)).write_text("abandoned rollover")
+            old_failure = old(6, SESSION_RETENTION + 2, "failed")
+            latest_failure = old(7, SESSION_RETENTION + 1, "failed")
+            live = old(8, SESSION_RETENTION + 3, "running")
+            corrupt = old(9, SESSION_RETENTION + 3)
+            (corrupt / "session.json").write_text("{")
+            linked = old(10, SESSION_RETENTION + 3)
+            foreign = old(11, SESSION_RETENTION + 3)
+            record = foreign / "session.json"
+            record.write_text(record.read_text().replace(app.name, "org.bifrost.other"))
+            files = old(12, SESSION_RETENTION + 3)
+            (files / "keep.txt").write_text("other data")
+            redirected = old(13, SESSION_RETENTION + 3)
+            cannot_remove = old(14, SESSION_RETENTION + 4)
+            other = state / "org.bifrost.other/managed/sessions"
+            other.mkdir(parents=True)
+            (other / "preserve.txt").write_text("other app")
+            (redirected / "processes").symlink_to(other, target_is_directory=True)
+            (sessions / ("a" * 32)).symlink_to(other, target_is_directory=True)
+            (managed / "last-run.log").symlink_to(Path("sessions") / linked.name / "stdout.log")
+            (managed / "session.json").write_bytes((newer[0] / "session.json").read_bytes())
+            (app / "package.json").write_text(json.dumps(dict(package=app.name, launcher={})))
+            (app / "save").write_text("game data")
+
+            def execute(*args):
+                session = args[-1]
+                stdout, _ = session.logs()
+                with stdout.open("wb") as log:
+                    return session.run(["/bin/true"], stdout=log)
+
+            remove_tree = shutil.rmtree
+
+            def remove_session(path, **kwargs):
+                if path == cannot_remove.name:
+                    raise PermissionError("fixture: session cannot be removed")
+                return remove_tree(path, **kwargs)
+
+            with patch("android_sessions.time.time", return_value=now), \
+                patch("android_sessions.shutil.rmtree", side_effect=remove_session), \
+                patch.object(package, "launch_session", side_effect=execute):
+                # The live session/install lock prevents even an attempted history cleanup.
+                with package.app_lock(app):
+                    with self.assertRaisesRegex(ValueError, "App is busy"):
+                        package.launch(app.name, state, Path("/unused"))
+                self.assertTrue(expired.is_dir())
+                self.assertEqual(package.launch(app.name, state, Path("/unused")), 0)
+            self.assertFalse(expired.exists())
+            self.assertFalse(old_failure.exists())
+            self.assertTrue(cannot_remove.is_dir())
+            for kept in [recent, *newer, latest_failure, live, corrupt, linked, foreign, files, redirected]:
+                self.assertTrue(kept.is_dir(), kept)
+            self.assertTrue((managed / "last-run.log").is_file())
+            self.assertEqual((app / "save").read_text(), "game data")
+            self.assertEqual((other / "preserve.txt").read_text(), "other app")
+            self.assertTrue((sessions / ("a" * 32)).is_symlink())
+
+    def test_retention_refuses_redirected_managed_history(self):
+        from android_sessions import prune_session_logs
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            old, redirect = parent / "original", parent / "org.bifrost.fixture"
+            (old / "sessions").mkdir(parents=True)
+            redirect.mkdir()
+            (redirect / "managed").symlink_to(old, target_is_directory=True)
+            with patch("android_sessions.read_session_metadata") as read:
+                prune_session_logs(redirect)
+            read.assert_not_called()
+
+    def test_live_log_rollover_preserves_final_close_marker_and_target(self):
+        from android_sessions import BoundedLog, Session
+        with tempfile.TemporaryDirectory() as temporary:
+            with Session(Path(temporary), "org.bifrost.fixture", 10000) as session:
+                stdout, _ = session.logs()
+                limit = 1 << 20
+                # Far more than a pipe buffer and several rolls, then immediate guest SIGKILL.
+                script = ("import os, signal; os.write(1, b'first\\n'); "
+                          "[os.write(2, b'x' * 65536) for _ in range(96)]; "
+                          "os.write(1, b'\\nAPP_HOST_CLOSED\\nlast crash context\\n'); "
+                          "os.kill(os.getpid(), signal.SIGKILL)")
+                with BoundedLog(stdout, limit, pipe=True) as log:
+                    self.assertEqual(session.run([sys.executable, "-c", script], stdout=log), 0)
+                self.assertEqual((session.data["state"], session.data["exit_code"]), ("closed", 137))
+                saved = (session.app / "managed/last-run.log").read_bytes()
+                self.assertLessEqual(len(saved), limit)
+                self.assertGreater(len(saved), limit // 2)
+                self.assertTrue(saved.endswith(b"\nAPP_HOST_CLOSED\nlast crash context\n"))
+                self.assertFalse(saved.startswith(b"first\n"))
+                self.assertEqual(list(session.directory.glob(".rolling-*")), [])
+
+    def test_bounded_log_handles_big_writes_and_refuses_links(self):
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            destination = path / "log"
+            with BoundedLog(destination, 128) as log:
+                log.write(b"0123456789" * 100 + b"end")
+            self.assertEqual(destination.read_bytes(), (b"0123456789" * 100 + b"end")[-128:])
+            outside = path / "outside"
+            outside.write_bytes(b"keep")
+            (path / "alias").symlink_to(outside)
+            with self.assertRaises(OSError):
+                BoundedLog(path / "alias", 128)
+            os.link(outside, path / "hard")
+            with self.assertRaisesRegex(ValueError, "private regular file"):
+                BoundedLog(path / "hard", 128)
+            self.assertEqual(outside.read_bytes(), b"keep")
+
+    def test_full_disk_does_not_break_the_game_output_pipe(self):
+        import errno
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "log"
+            with BoundedLog(destination, 65536, pipe=True) as log:
+                with patch.object(log, "write_all", side_effect=OSError(errno.ENOSPC, "fixture disk full")):
+                    child = subprocess.run([sys.executable, "-c", "import os; os.write(1, b'x' * 1048576)"],
+                                           stdout=log, stderr=subprocess.STDOUT, timeout=5)
+                    self.assertEqual(child.returncode, 0)
+                    log.finish()
+            self.assertEqual(destination.stat().st_size, 0)
+
+    def test_log_finishes_with_a_stray_inherited_descriptor(self):
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "log"
+            with BoundedLog(destination, 128, pipe=True) as log:
+                inherited = os.dup(log.fileno())
+                try:
+                    os.write(inherited, b"last line\n")
+                    start = time.monotonic()
+                    log.finish()
+                    self.assertLess(time.monotonic() - start, 3)
+                finally:
+                    os.close(inherited)
+            self.assertEqual(destination.read_bytes(), b"last line\n")
+
+    def test_live_logd_output_rolls_through_real_receiver(self):
+        from android_managed import LogdReceiver
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            with BoundedLog(path / "logd.log", 4096) as sink:
+                receiver = LogdReceiver(path, sink)
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+                        client.settimeout(2)
+                        client.connect(str(path / "dev/socket/logdw"))
+                        prefix = struct.pack("<BHII", 0, 123, 0, 0) + b"\x04Fixture\0"
+                        for _ in range(32):
+                            client.send(prefix + b"x" * 400 + b"\0")
+                        client.send(prefix + b"logd-final\0")
+                finally:
+                    receiver.close()  # final datagrams may still be queued when the sender exits
+            saved = (path / "logd.log").read_bytes()
+            self.assertLessEqual(len(saved), 4096)
+            self.assertTrue(saved.endswith(b"/Fixture: logd-final\n"))
+
     def test_a_session_leaves_another_apps_unit_but_keeps_its_own_or_a_deliberate_one(self):
         from android_sessions import APP_UNIT, app_scope_name, unit_unescape
         apps = "/user.slice/user-1000.slice/user@1000.service/app.slice/"
@@ -3103,6 +3820,67 @@ def managed_runtime_patches(stack):
 
 
 class SettingsIdentityTests(unittest.TestCase):
+    def test_bionic_switch_fallback_and_rollback_leave_the_shared_libc_and_app_data_alone(self):
+        import android_bionic_time as kit
+        import android_managed as managed
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            managed_runtime_patches(stack)
+            other = work / "org.bifrost.control"; other.mkdir()
+            app = app.rename(work / "com.studio27.MelonPlayground")
+            supplied = {"NOTICE": b"notices", "libc.so": b"fast"}
+            stock = framework / kit.LIBC
+            stock.parent.mkdir(parents=True)
+            stock.write_bytes(b"base")
+            pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in supplied.items()}
+            stack.enter_context(patch.object(managed, "ROOT", work))
+            stack.enter_context(patch.object(kit, "FILES", pins))
+            stack.enter_context(patch.object(kit, "LIBC_SHA256", pins["libc.so"][1]))
+            stack.enter_context(patch.object(kit, "FRAMEWORK_SHA256", managed.file_hash(framework / "bifrost-framework.json")))
+            stack.enter_context(patch.object(kit, "BASE", {kit.LIBC: managed.file_hash(stock)}))
+            selection = {}
+            def prepare(target):
+                meta = dict(metadata, package=target.name)
+                return managed.prepare_root(target, meta, code, None, framework, work / "art", adapters, dex,
+                                            report=selection)[0] / kit.LIBC
+            shared = prepare(other)
+            self.assertEqual(shared.read_bytes(), b"base")
+            android_settings.save(app, {"network": "offline"})
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertIn("fallback", errors.getvalue())
+            self.assertIn("not installed", selection["bionic_time_fallback"])
+            save = app / "managed/rootfs/data/user/0" / app.name / "save"
+            save.write_text("keep")
+            kit.publish(work / kit.COMPONENT, supplied)
+            selected = prepare(app)
+            self.assertFalse(selected.samefile(shared))
+            self.assertEqual(selected.read_bytes(), b"fast")
+            self.assertEqual(selection, {"bionic_time": "inverse-v1", "bionic_time_fallback": None})
+            self.assertEqual(prepare(app).read_bytes(), b"fast")  # warm launch
+            self.assertEqual(prepare(other).read_bytes(), b"base")
+            (work / kit.COMPONENT / "libc.so").write_bytes(b"oops")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(prepare(app).samefile(shared))  # same-size damage on a warm launch
+            self.assertIn("invalid inverse-v1", selection["bionic_time_fallback"])
+            kit.publish(work / kit.COMPONENT, supplied)
+            (work / kit.COMPONENT / "NOTICE").unlink()
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertIn("NOTICE", selection["bionic_time_fallback"])
+            kit.publish(work / kit.COMPONENT, supplied)
+            with patch.object(kit, "FRAMEWORK_SHA256", "old-image"), contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertIn("unsupported Android image", selection["bionic_time_fallback"])
+            self.assertEqual(prepare(app).read_bytes(), b"fast")
+            android_settings.save(app, {"bionic_time": "stock"})
+            with patch.object(kit, "read_component", side_effect=AssertionError("stock must not probe")):
+                self.assertTrue(prepare(app).samefile(shared))
+            self.assertEqual(selection, {"bionic_time": "stock", "bionic_time_fallback": None})
+            self.assertEqual(save.read_text(), "keep")
+            self.assertEqual(stock.read_bytes(), b"base")
+
     def test_saved_properties_survive_reprovisioning_and_reset_to_image_defaults(self):
         import json
         import android_managed as managed
@@ -3729,6 +4507,7 @@ class GoogleAccountStateTests(unittest.TestCase):
             self.assertEqual(google.accounts(state), [])
             self.assertTrue(google.publish_shared(state, signed_in))
             self.assertEqual([entry["name"] for entry in google.accounts(state)], ["user@example.test"])
+            self.assertEqual((state / google.SHARED).stat().st_mode & 0o077, 0)
             self.assertFalse(google.publish_shared(state, signed_in))
             # The game root receives the accounts and the device registration, not microG's settings.
             self.assertTrue(google.import_shared(state, game))
@@ -3738,18 +4517,100 @@ class GoogleAccountStateTests(unittest.TestCase):
                              "<map>safetynet</map>")
             self.assertFalse(google.import_shared(state, game))
             self.assertFalse(google.publish_shared(state, game))  # imported, unchanged
+            # Only Google accounts travel: another app's account stays in its root, and the game's own survives imports.
+            names = lambda root: [entry["name"] for entry in json.loads((root / google.ACCOUNTS).read_text())["accounts"]]
+            self.assertEqual(names(game), ["user@example.test"])
+            document = json.loads((game / google.ACCOUNTS).read_text())
+            document["accounts"].append(dict(self.ACCOUNT["accounts"][1], name="player"))
+            (game / google.ACCOUNTS).write_text(json.dumps(document))
+            self.assertFalse(google.publish_shared(state, game))
             # Signing out on the host reaches the game at its next launch.
             google.remove(state, "user@example.test")
             self.assertEqual(google.accounts(state), [])
+            self.assertEqual((state / google.SHARED / google.ACCOUNTS).stat().st_mode & 0o777, 0o600)
             self.assertTrue(google.import_shared(state, game))
-            self.assertEqual([entry["name"] for entry in json.loads((game / google.ACCOUNTS).read_text())["accounts"]], ["other"])
+            self.assertEqual(names(game), ["player"])
             with self.assertRaises(ValueError): google.remove(state, "user@example.test")
-            # An account the game added itself is published when its session ends.
+            # A sign-in made inside the game's root is published when its session ends, without the game's own account.
             document = json.loads((game / google.ACCOUNTS).read_text())
             document["accounts"].append(self.ACCOUNT["accounts"][0]); document["revision"] += 1
             (game / google.ACCOUNTS).write_text(json.dumps(document))
             self.assertTrue(google.publish_shared(state, game))
-            self.assertEqual([entry["name"] for entry in google.accounts(state)], ["user@example.test"])
+            self.assertEqual(names(state / google.SHARED), ["user@example.test"])
+
+    def test_state_is_closed_to_other_users(self):
+        # App directories hold sign-in tokens, keys and traces; the usual umask left them open to any local user.
+        import android_google as google
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state"
+            account_files = [state / google.SHARED / google.ACCOUNTS,
+                             state / "org.example.game/managed/rootfs" / google.ACCOUNTS]
+            other = state / "not-an-app"
+            linked = state / "org.example.linked/managed/rootfs" / google.ACCOUNTS
+            for path in [*account_files, other / "file", linked]:
+                path.parent.mkdir(parents=True)
+            for path in account_files:
+                path.write_text("{}")
+                path.chmod(0o644)
+            outside = Path(directory) / "host-file"  # a link a guest planted must not change what it names
+            outside.write_text("")
+            outside.chmod(0o644)
+            linked.symlink_to(outside)
+            directories = [state / google.SHARED, state / "org.example.game", other]
+            for path in directories:
+                path.chmod(0o755)
+            package.close_state_to_others(state)
+            mode = lambda path: path.stat().st_mode & 0o777
+            self.assertEqual([mode(path) for path in account_files], [0o600, 0o600])
+            self.assertEqual([mode(path) for path in directories], [0o700, 0o700, 0o755])
+            self.assertEqual(mode(outside), 0o644)
+
+    def test_only_apps_allowed_the_google_account_get_it(self):
+        import json
+        import android_google as google
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            device = state / "device-root"
+            fresh, holder = state / "org.example.fresh", state / "org.example.holder"
+            root = lambda app: app / "managed/rootfs"
+            for target in (device, root(holder)):
+                (target / google.ACCOUNTS).parent.mkdir(parents=True)
+                (target / google.ACCOUNTS).write_text(json.dumps(self.ACCOUNT))
+            root(fresh).mkdir(parents=True)
+            self.assertTrue(google.publish_shared(state, device))
+            types = lambda app: [e["type"] for e in json.loads((root(app) / google.ACCOUNTS).read_text())["accounts"]]
+            # Never chosen: a new app gets nothing; one that already held the account keeps it, as its saved choice.
+            self.assertFalse(google.prepare_session(fresh, root(fresh)))
+            self.assertFalse((root(fresh) / google.ACCOUNTS).exists())
+            self.assertTrue(google.prepare_session(holder, root(holder)))
+            self.assertIs(android_settings.load(holder)["google_account"], True)
+            # Switched off: the Google account and microG's data leave at once, the app's own account stays, and a link
+            # the guest planted among that data is removed rather than followed.
+            outside = state / "host-folder"
+            outside.mkdir()
+            (outside / "file").write_text("host data")
+            (root(holder) / google.DATA / "databases").mkdir(parents=True, exist_ok=True)
+            (root(holder) / google.DATA / "databases/link").symlink_to(outside, target_is_directory=True)
+            android_settings.save(holder, {"google_account": False})
+            with package.app_lock(holder):  # running: its next start does it
+                self.assertFalse(google.switch_saved(holder))
+            self.assertTrue(google.switch_saved(holder))
+            self.assertEqual(types(holder), ["org.example"])
+            self.assertFalse((root(holder) / google.DATA).exists())
+            self.assertFalse((root(holder) / google.MARKER).exists())
+            self.assertEqual((outside / "file").read_text(), "host data")
+            self.assertFalse(google.prepare_session(holder, root(holder)))
+            self.assertEqual(types(holder), ["org.example"])
+            # Switched on: the next start brings the sign-in. microG's own app always has it.
+            android_settings.save(fresh, {"google_account": True})
+            self.assertTrue(google.prepare_session(fresh, root(fresh)))
+            self.assertEqual(types(fresh), ["com.google"])
+            self.assertTrue(google.prepare_session(state / google.GMS, device, system=True))
+            # A data directory the guest redirected is refused, never emptied.
+            (root(fresh) / "data/user").mkdir(parents=True)
+            (root(fresh) / "data/user/0").symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(OSError): google.withdraw(root(fresh))
+            self.assertEqual((outside / "file").read_text(), "host data")
 
     def test_activity_requests_are_validated_staged_and_answered(self):
         import json
@@ -3771,6 +4632,13 @@ class GoogleAccountStateTests(unittest.TestCase):
             guest = "/data/user/0/org.example.game/cache/google-activity/" + identifier
             self.assertEqual(relay.request(guest), request.resolve())
             self.assertEqual(relay.requester(request), {"package": "org.example.game", "label": "Example Game"})
+            # An app that may not use the account gets no window, which would run with it: the refusal is reported.
+            refused = []
+            with patch('android_package.start_background') as start:
+                google.ActivityRelay(state, root, [], lambda: refused.append(True)).run(request)
+            start.assert_not_called()
+            self.assertEqual(refused, [True])
+            self.assertIn("google_account", json.loads((request / "result.json").read_text())["error"])
             escaped = state / "outside"
             (escaped / "google-activity").mkdir(parents=True)
             (cache / ("b" * 32)).symlink_to(escaped, target_is_directory=True)
@@ -3795,7 +4663,7 @@ class GoogleAccountStateTests(unittest.TestCase):
             self.assertFalse((gms / google.ACTIVITY).exists())
             self.assertEqual(google.session_options("/emu", ["--window-stats", "--android-binder-broker", "/realm",
                                                               "--unrelated"], True, "/plugin.so"),
-                             ["--emu", "/emu", "--window-stats", "--binder-broker", "/realm", "--no-jit",
+                             ["--emu", "/emu", "--binder-broker", "/realm", "--no-jit",
                               "--android-window-plugin", "/plugin.so"])
 
     def test_activity_result_returns_while_service_session_is_running(self):
@@ -3829,7 +4697,9 @@ class GoogleAccountStateTests(unittest.TestCase):
                 def start(package, state, options, environment):
                     # The Google window must not save over the size of the game that asked for it.
                     self.assertEqual([k for k in android_settings.WINDOW_ENVIRONMENT if k in environment], [])
+                    self.assertFalse(any(k.startswith("BIFROST_WINDOW_STATS") for k in environment))
                     self.assertEqual(environment["BIFROST_ANDROID_OFFLINE"], "0")
+                    self.assertEqual(environment["BIFROST_ANDROID_THEME"], "light")   # microG's card is white
                     google.stage_request(gms, request)
                     (gms / google.ACTIVITY / "result.bin").write_bytes(b"activity-data")
                     (gms / google.ACTIVITY / "nested.json").write_text(json.dumps({
@@ -3840,8 +4710,10 @@ class GoogleAccountStateTests(unittest.TestCase):
                 live = {"state": "running", "session_id": "still-running"}
                 relay = google.ActivityRelay(state, root, [])
                 game = dict({name: "game" for name in android_settings.WINDOW_ENVIRONMENT}, BIFROST_ANDROID_OFFLINE="0")
+                game.update(BIFROST_WINDOW_STATS="1", BIFROST_WINDOW_STATS_OVERLAY="1")
                 with patch('android_sessions.control', side_effect=[{"state": "exited"}, live]) as control, \
                         patch.dict(os.environ, game), \
+                        patch.dict(os.environ, {"BIFROST_ANDROID_THEME": ""}), \
                         patch('android_package.start_background', side_effect=start), \
                         patch('android_google.publish_shared') as publish:
                     relay.run(request)
@@ -4208,6 +5080,17 @@ class DebugChannelTests(unittest.TestCase):
 
 
 class CompatibilityTests(unittest.TestCase):
+    def test_only_three_exact_packages_default_to_inverse_time(self):
+        import android_compat
+        data = android_compat.load()
+        selected = {name for name in data["apps"]
+                    if android_settings.app_defaults(name, data).get("bionic_time") == "inverse-v1"}
+        self.assertEqual(selected, {"com.studio27.MelonPlayground", "com.paradyme.solarsmash", "com.kiloo.subwaysurf"})
+        for name in ("com.studio27.melonplayground", "com.kiloo.subwaysurf.beta", "org.bifrost.control"):
+            self.assertNotIn("bionic_time", android_settings.app_defaults(name, data))
+        with self.assertRaises(ValueError):
+            android_settings.parse("bionic_time", "other")
+
     def test_recorded_entries_are_well_formed_and_cite_existing_pages(self):
         import android_compat
         data = android_compat.load()
@@ -4424,9 +5307,9 @@ class PackageTests(unittest.TestCase):
             component += f'<service android:name="{activity}$LifecycleDisabled" android:enabled="false" android:exported="false"/>'
             component += f'<service android:name="{activity}$LifecycleRemote" android:process=":remote" android:exported="false"/>'
             component += f'<service android:name="{activity}$ExitingRemote" android:process=":exiting" android:exported="false"/>'
-            component += (f'<service android:name="{activity}$Foreground" android:foregroundServiceType="mediaPlayback" android:exported="false"/>'
+            component += (f'<service android:name="{activity}$Foreground" android:foregroundServiceType="mediaPlayback|dataSync|camera" android:exported="false"/>'
                           f'<service android:name="{activity}$ForegroundRemote" android:process=":remote" '
-                          'android:foregroundServiceType="mediaPlayback" android:exported="false"/>')
+                          'android:foregroundServiceType="mediaPlayback|dataSync|camera" android:exported="false"/>')
             component += (f'<receiver android:name="{activity}$RemoteReceiver" android:process=":remote" android:exported="false">'
                           '<intent-filter><action android:name="org.bifrost.fixture.REMOTE_RECEIVER"/></intent-filter></receiver>')
             component += f'<service android:name="{activity}$Jobs" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>'
@@ -4472,6 +5355,12 @@ class PackageTests(unittest.TestCase):
             # As Unity's player Activity declares it.
             component += (f'<activity android:name="{activity}$Engine" android:exported="false" '
                           'android:hardwareAccelerated="false"/>')
+        if managed == "ManagedGoogleActivity$ResolutionCaller" and not split:
+            fixture = "org.bifrost.fixture.ManagedGoogleActivity$Resolution"
+            resolution = "com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity"
+            component += (f'<activity android:name="{fixture}" android:exported="false"/>'
+                          f'<activity-alias android:name="{resolution}" android:targetActivity="{fixture}"'
+                          ' android:exported="false"/>')
         if managed == "ManagedGoogleActivity" and not split:
             component += f'<service android:name="{activity}$Sender" android:process=":sender" android:exported="false"/>'
             component += f'<service android:name="{activity}$Late" android:process=":late" android:exported="false"/>'
@@ -4502,6 +5391,7 @@ class PackageTests(unittest.TestCase):
         job_permission = ('<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>'
+                          '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>'
                           if managed == "ManagedServices" else "")
         if managed == "ManagedPlayServices":
             # microG's GServicesProvider checks that its caller requests this.
@@ -4622,6 +5512,9 @@ class PackageTests(unittest.TestCase):
                 package.launch("org.bifrost.fixture", state, Path("/must/not/execute"))
         finally:
             configuration.write_text(original)
+        # ANativeActivity_onCreate increments one byte on every launch.
+        save = root / "data/user/0/org.bifrost.fixture/files/save"
+        launches = 0
         for mode in ("jit", "interp"):
             for backend in ("builtin", "plugin"):
                 cmd = [
@@ -4661,14 +5554,9 @@ class PackageTests(unittest.TestCase):
                 self.assertNotRegex(
                     result.stdout + result.stderr + log, r"Fatal signal|\[crash\]|CANNOT LINK"
                 )
+                launches += 1
+                self.assertEqual(save.read_bytes(), bytes([launches]))
                 print(f"APK Bionic/Wayland: {mode} {backend} passed", flush=True)
-        self.assertEqual(
-            (
-                state
-                / "org.bifrost.fixture/rootfs/data/user/0/org.bifrost.fixture/files/save"
-            ).read_bytes(),
-            b"\x06",
-        )
         # Diagnostics run constructors without invoking Activity callbacks or JNI.
         result = subprocess.run([
             "python3", str(ROOT / "Scripts/Android/android_package.py"), "--state-root", str(state),
@@ -4710,13 +5598,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(
             self.install(reordered, state)["guest_code"], metadata["guest_code"]
         )
-        self.assertEqual(
-            (
-                state
-                / "org.bifrost.fixture/rootfs/data/user/0/org.bifrost.fixture/files/save"
-            ).read_bytes(),
-            b"\x06",
-        )
+        self.assertEqual(save.read_bytes(), bytes([launches]))
 
     def test_invalid_install_does_not_replace_existing_package(self):
         state = self.work / "rollback-state"
@@ -5257,17 +6139,22 @@ class PackageTests(unittest.TestCase):
         resumed = [match.start() for match in re.finditer("MANAGED_DIALOG_ROOT_RESUMED", text)]
         self.assertEqual(len(resumed), 2, text[-30000:])
         self.assertGreater(text.index("MANAGED_DIALOG_ENGINE_SURFACE_CREATED stopped"), resumed[1], text[-30000:])
-        # Windows whose ViewRootImpl has a ThreadedRenderer draw on the GPU, as on Android (a software canvas refuses the
-        # hardware bitmaps an image loader hands out): the Activity window, the dialog, the PopupWindow and the stacking
-        # test's dialog and PopupWindow, at framework-computed frames. The toast and the unaccelerated Engine Activity and its dialogs reached the host as
-        # software layers. All but the leaked window, which dies asynchronously at exit, were removed.
-        self.assertEqual(text.count("APP_WINDOW_GPU"), 5, text[-30000:])
+        # The toast can get its own ThreadedRenderer. Check it independently so it
+        # cannot mask a missing software image from the unaccelerated Engine activity.
+        gpu = re.findall(r"^APP_WINDOW_GPU (\d+) ", text, re.M)
+        software = re.findall(r"^APP_POPUP_SHOWN (\d+) .* visible=[1-9]\d*", text, re.M)
+        self.assertEqual((gpu + software).count(toast), 1, text[-30000:])
+        before, after = text.split("MANAGED_DIALOG_ENGINE_START", 1)
+        def windows(log):
+            return re.findall(r"^APP_POPUP_ADDED (\d+) type=(?:1|2|1000) ", log, re.M)
+        self.assertEqual(len(windows(before)), 5, text[-30000:])
+        self.assertEqual(len(windows(after)), 4, text[-30000:])
+        self.assertCountEqual([i for i in gpu if i != toast], windows(before))
+        self.assertCountEqual([i for i in software if i != toast], windows(after))
         self.assertRegex(text, r"APP_WINDOW_GPU \d+ \[40,60\]\[280,140\] opaque=\w+ text=Popup window")
         # The dialog dims what is behind it in a layer of its own directly below its window: the software dim layer
         # stacks above every GPU layer and would dim the dialog itself.
         self.assertRegex(text, r"APP_WINDOW_GPU \d+ \[\d+,\d+\]\[\d+,\d+\] opaque=\w+ dim=[1-9]\d* text=Bifrost dialog")
-        shown = [line.split()[1:] for line in text.splitlines() if line.startswith("APP_POPUP_SHOWN")]
-        self.assertEqual(len(shown), 5, text[-30000:])
         self.assertIn("type=2005 title=Toast", text)
         self.assertNotIn("APP_TOAST_FAILED", text)
         removed = {line.split()[1] for line in text.splitlines() if line.startswith("APP_POPUP_REMOVED")}
@@ -5326,9 +6213,12 @@ class PackageTests(unittest.TestCase):
         self.assertRegex(text, r"SURFACE_FORMATS_CODEC frames=[1-9]", text[-30000:])
         for marker in ("APP_SURFACE_REARM", "APP_SURFACE_UNREADABLE", "has been abandoned"):
             self.assertNotIn(marker, text, marker)
-        # The consumer logs each change of the frames' HAL format: YUV_420_888 (0x23) from the decoder and the YUV writer,
-        # RGBA_8888 (0x1), then both again.
+        # Only format changes are logged. A YV12 decoder adds a transition before the first
+        # YUV_420_888 writer. A YUV_420_888 decoder shares that writer's first entry.
         formats = re.findall(r"APP_SURFACE_FRAME_FORMAT 0x([0-9a-f]+) \d+x\d+", text)
+        if formats[:1] == ["32315659"]:
+            self.assertIn("APP_SURFACE_FRAME_FORMAT 0x32315659 64x64", text)
+            formats = formats[1:]
         self.assertEqual(formats[:4], ["23", "1", "23", "1"], text[-30000:])
         # The view has a fixed even size, so the YUV writer works on any host window (its planes need an even size).
         self.assertIn("APP_SURFACE android.view.SurfaceView 640x360", text)
@@ -5468,9 +6358,10 @@ class PackageTests(unittest.TestCase):
         # Text from the host's input method (committed text, composition) reaches
         # a focused EditText through its InputConnection, in order with key events.
         # BIFROST_TEXT_SCRIPT pushes the events into the real window's SDL queue.
-        # H arrives with the text it produced and must type once; Backspace is a key.
+        # H arrives with the text it produced and must type once; Backspace is a key;
+        # Enter in this Done field is its editor action, performed once.
         script = ("down:H,text:h;up:H;text:é;edit:ni;text:你;"
-                  "down:Backspace;up:Backspace;text:!")
+                  "down:Backspace;up:Backspace;down:Return;up:Return;text:!")
         state = self.work / "text-input-state"
         bundle = self.work / "text-input.apkm"
         with zipfile.ZipFile(bundle, "w") as archive:
@@ -5496,6 +6387,7 @@ class PackageTests(unittest.TestCase):
             position = text.index(marker, position) + len(marker)
         # The key that produced "h" is not also typed as a key event.
         self.assertNotIn("MANAGED_TEXT_INPUT_TEXT 68 68", text)
+        self.assertEqual(re.findall(r"MANAGED_TEXT_INPUT_ACTION .*", text), ["MANAGED_TEXT_INPUT_ACTION 6 key=false"])
 
     def test_managed_hardware_canvas(self):
         # HWUI's RenderThread, Skia GL and EGL draw through the GL thunk onto
@@ -5592,6 +6484,28 @@ class PackageTests(unittest.TestCase):
         self.assertIn("MANAGED_ACCOUNTS_MEDIA_KEY_OK\n", text, text[-30000:])
         self.assertIn("MANAGED_ACCOUNTS_OK\n", text, text[-30000:])
 
+    def test_play_games_resolution_cancels_without_pausing_when_google_off(self):
+        state = self.work / "games-resolution-state"
+        bundle = self.work / "games-resolution.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("games-resolution", managed="ManagedGoogleActivity$ResolutionCaller"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        app = state / "org.bifrost.fixture"
+        for allowed, expected in ((False, 0), (True, -1)):
+            with self.subTest(allowed=allowed):
+                android_settings.save(app, {"google_account": allowed})
+                status = package.launch(app.name, state, ARGS.emu.resolve(), timeout=60)
+                text = (app / "managed/last-run.log").read_text()
+                self.assertEqual(status, 0, text[-8000:])
+                self.assertNotIn("FATAL EXCEPTION", text)
+                result = f"MANAGED_GOOGLE_RESOLUTION_RESULT 17 {expected}\n"
+                self.assertEqual(text.count("MANAGED_GOOGLE_RESOLUTION_RESULT "), 1, text[-8000:])
+                self.assertIn(result, text)
+                self.assertEqual("MANAGED_GOOGLE_RESOLUTION_LAUNCHED" in text, allowed, text[-8000:])
+                self.assertEqual("MANAGED_GOOGLE_RESOLUTION_CALLER_PAUSE" in text.split(result)[0], allowed)
+                self.assertEqual("APP_ACTIVITY_GOOGLE_CANCELED " in text, not allowed)
+
     def test_managed_google_activity_window(self):
         # Activities of Play services started by an app run in a window of
         # the system app's session and return their result: explicit and
@@ -5604,6 +6518,7 @@ class PackageTests(unittest.TestCase):
             archive.write(self.apk("google-activity", managed="ManagedGoogleActivity"), "base.apk")
             archive.write(self.split, "split.apk")
         self.install(bundle, state)
+        android_settings.save(state / "org.bifrost.fixture", {"google_account": True})  # else no Google window opens
         # As Asgard runs it: the app and the Google window share one Binder realm.
         realm = Path(tempfile.mkdtemp(prefix="bfrealm-"))
         broker = subprocess.Popen([str(ARGS.emu.resolve()), "--asgard-broker", str(realm / "broker.sock")],

@@ -235,9 +235,8 @@ static inline int arm_frint_vector_mode(uint32_t op) {
         case 0x0EA18800: return 6; default: return -1;
     }
 }
-// FPRoundInt for one lane. X and I use the host's round-to-nearest mode
-// (FPCR.RMode is not modelled); NaNs are quieted, or the default NaN when
-// FPCR.DN is set (libm passes signalling NaNs through).
+// FPRoundInt for one lane with an instruction-specified rounding mode.
+// NaNs are quieted, or give the default NaN when FPCR.DN is set.
 template <typename T> static inline T arm_frint(int mode, T a, bool dn) {
     if (std::isnan(a)) return dn ? fp_default_nan<T>() : fp_quiet(a);
     switch (mode) {
@@ -247,6 +246,43 @@ template <typename T> static inline T arm_frint(int mode, T a, bool dn) {
         case 6: return std::ceil(a);
         default: return std::rint(a);
     }
+}
+// FRINTI and FRINTX round using guest FPCR.RMode. Work on the IEEE bits
+// rather than changing the host rounding mode. Adding one retained unit
+// also advances the exponent when the rounded significand carries.
+template <typename T> static inline T arm_frint_current(CPU& cpu, T a, bool exact) {
+    using F = FpTraits<T>;
+    using U = typename F::U;
+    constexpr int fraction = std::numeric_limits<T>::digits - 1;
+    constexpr U one = (U(std::numeric_limits<T>::max_exponent - 1) << fraction);  // IEEE 1.0 is the biased exponent alone
+    constexpr U half = one - (U{1} << fraction);
+    constexpr U infinity = F::kDefault & ~F::kQuiet;
+    const U bits = fp_bits(a), sign = bits & F::kSign, magnitude = bits & ~F::kSign;
+    if (magnitude > infinity) {
+        if (!(bits & F::kQuiet)) cpu.fpsr |= 1u;  // IOC
+        return fp_from<T>((cpu.fpcr & (1u << 25)) ? F::kDefault : bits | F::kQuiet);
+    }
+    if (magnitude == 0 || magnitude >= one + (U(fraction) << fraction)) return a;
+    if ((cpu.fpcr & (1u << 24)) && magnitude < (U{1} << fraction)) {
+        cpu.fpsr |= 1u << 7;  // IDC, not IXC: the input already became signed zero
+        return fp_from<T>(sign);
+    }
+    const unsigned rm = (cpu.fpcr >> 22) & 3;
+    const bool away = (rm == 1 && !sign) || (rm == 2 && sign);
+    U rounded;
+    if (magnitude < one) {
+        rounded = away || (rm == 0 && magnitude > half) ? one : 0;
+    } else {
+        const U unit = U{1} << (fraction - ((magnitude - one) >> fraction));
+        const U discarded = magnitude & (unit - 1);
+        if (!discarded) return a;
+        rounded = magnitude & ~(unit - 1);
+        if (away || (rm == 0 && (discarded > unit / 2 ||
+                                (discarded == unit / 2 && (rounded & unit)))))
+            rounded += unit;
+    }
+    if (exact) cpu.fpsr |= 1u << 4;  // IXC, sticky; FRINTI does not set it
+    return fp_from<T>(sign | rounded);
 }
 enum class ArmFpOp { Add, Sub, Mul, Div, Max, Min, MaxNum, MinNum, MulX, Abd };
 template <typename T> static inline T arm_fp_binop_raw(ArmFpOp op, T a, T b) {

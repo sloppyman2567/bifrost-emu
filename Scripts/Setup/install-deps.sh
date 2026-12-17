@@ -113,7 +113,7 @@ case "$MANAGER" in
         ;;
     "")
         echo "error: no supported package manager found (apt, dnf, zypper or pacman)." >&2
-        echo "  Install the equivalents of: a C++17 compiler, make, pkg-config, git, Python 3.12+, curl, xz," >&2
+        echo "  Install the equivalents of: a C++20 compiler, make, pkg-config, git, Python 3.12+, curl, xz," >&2
         echo "  development files for SDL2, SDL3, OpenGL, EGL, libffi, Wayland, X11 and FFmpeg" >&2
         echo "  (libavcodec, libavutil, libswscale); for Asgard: Clang, LLD, a JDK, e2fsprogs, binutils, PyQt6." >&2
         exit 1

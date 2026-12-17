@@ -24,6 +24,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/Emulator.hpp"
 #include "FrostJIT/IR/IR.hpp"
+#include "System/Core/DebugFlags.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <array>
@@ -75,6 +76,24 @@ void FrostJIT::materialize_scaled() {
     vreg_dirty_[v] = true;
     dirty_host_regs_ |= (1u << r);
 }
+// One AArch64 ANDS (immediate), split by the translator into three
+// adjacent operations. Fold IMM/TST only if the AND's existing x86
+// immediate path must consume it, so no vreg can be left unreadable.
+const IRInst* FrostJIT::fold_ands_imm(size_t i) const {
+    if (!cur_insts_ || i + 2 >= kill_ops_ || !skip_fixups_.empty()) return nullptr;
+    const auto& im = (*cur_insts_)[i];
+    const auto& tst = (*cur_insts_)[i + 1];
+    const auto& alu = (*cur_insts_)[i + 2];
+    if (im.op != IROp::IMM || tst.op != IROp::TST || alu.op != IROp::AND ||
+        !im.arm_pc || im.arm_pc != tst.arm_pc || tst.arm_pc != alu.arm_pc ||
+        im.dest <= 32 || im.dest > vreg_last_use_high_ || im.dest != tst.src2 || tst.src2 != alu.src2 ||
+        tst.src1 != alu.src1 || alu.src1 == alu.src2 || alu.dest == alu.src2 ||
+        vreg_last_use_op_[im.dest] != static_cast<int>(i + 2))
+        return nullptr;
+    const uint64_t mask = im.imm_value();
+    if (mask > INT32_MAX || wide_guest_pc(mask)) return nullptr;
+    return &tst;
+}
 int FrostJIT::compile_ir_alu(const IRInst& inst) {
     // Reuse a consumed scratch value instead of allocating, spilling and
     // copying it. Architectural values and pinned loop state stay live.
@@ -121,6 +140,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             }
             return 0;
         }
+        case IROp::GUEST_PC_IMM:
+            if (inst.dest) {
+                const int dest = alloc_reg_for(inst.dest, -1);
+                emit_mov_imm64(dest, inst.imm_value());
+                note_host_reloc(HostReloc::GuestPc);
+            }
+            return 0;
         case IROp::IMM:
             if (inst.dest) {
                 // A recording compile keeps constants that could be guest PCs
@@ -129,6 +155,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 const bool wide = wide_guest_pc(inst.imm_value());
                 if (inst.dest > 32 && inst.dest < 4096 && !wide)
                     jit_consts_.set(inst.dest, inst.imm_value());
+                if (!wide && fold_ands_imm(cur_op_index_)) return 0;
                 // Fold lookahead: when the immediately-following op folds
                 // this constant into an x86 immediate form (dead src2), the
                 // mov we'd emit here is dead code — skip it. The pre-scan
@@ -183,7 +210,10 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // Negating INT32_MIN does not fit LEA's signed displacement.
             // W-form fusion (zext32_fused_): 32-bit encodings; the next ZEXT
             // 32 then needs no instruction.
-            const bool w32 = cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_];
+            const auto* folded_tst = inst.op == IROp::AND && cur_op_index_ >= 2 ?
+                fold_ands_imm(cur_op_index_ - 2) : nullptr;
+            const bool w32 = (folded_tst && !folded_tst->tst_params().sf) ||
+                (cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_]);
             // A shift left for this op to scale (scaled_add_): any other
             // consumer gets the shifted value first.
             const bool scaled = scaled_vreg_ >= 0 && inst.op == IROp::ADD &&
@@ -198,8 +228,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     lea_sub = c > INT32_MIN && c <= INT32_MAX;
                 }
             }
-            // Every register below comes from the allocator: only RDX need go.
-            if (inst.op != IROp::ADD && !lea_sub) clobber_flags(false, /*rdx_only=*/true);
+            // Every register below comes from the allocator, not fixed scratch.
+            if (inst.op != IROp::ADD && !lea_sub) clobber_flags(false, /*preserve_gprs=*/true);
             // ── Constant-src2 immediate folding ──
             // If src2 is a block-local IMM constant (dead after this op and
             // not the dest), fold it into an x86 immediate form. The JIT ALU
@@ -247,6 +277,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                             } else emit_alu_imm(d, kind, imm);
                         } else emit_alu_imm(d, kind, imm);
                         alu_w32_ = false;
+                        if (folded_tst) {
+                            // AND and TEST in the same width set the same
+                            // N/Z and clear V/C. Publish as for TST.
+                            flags_in_host_ = true;
+                            flags_match_pstate_ = false;
+                            flags_from_sub_ = false;
+                        }
                         if (inst.dest == inst.src1) {
                             vreg_dirty_[inst.dest] = true;
                             dirty_host_regs_ |= (1u << d);
@@ -386,16 +423,48 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     return 0;
                 }
             }
-            clobber_flags();
+            const auto emit_bmi2_shift = [&](int d, int value, int count) {
+                const int pp = inst.op == IROp::SHL ? 1 : inst.op == IROp::SAR ? 2 : 3;
+                // VEX.0F38 F7 /r, inverted R/B and vvvv (the count).
+                emit_byte(0xC4);
+                emit_byte(0x42 | (d < 8 ? 0x80 : 0) | (value < 8 ? 0x20 : 0));
+                emit_byte((inst.gpr_shift_params().width == 32 ? 0 : 0x80) | ((count ^ 15) << 3) | pp);
+                emit_byte(0xF7);
+                emit_byte(modrm(3, d, value));
+            };
+            // SHL would force live NZCV out of RFLAGS. SHLX leaves it intact for
+            // a following select or branch. Only reuse a consumed scratch value
+            // and an unused count register: allocating here could evict the input.
+            if (inst.op == IROp::SHL && flags_in_host_ && has_bmi2() && !dbg().no_bmi2_shift &&
+                inst.gpr_shift_params().width != 32 && inst.dest > 32 && inst.dest < 4096 &&
+                inst.dest != inst.src1 && inst.dest != inst.src2 && inst.src1 != inst.src2 &&
+                inst.src1 > 32 && inst.src1 < 4096 && inst.src1 <= max_vreg_ &&
+                vreg_last_use_this_op(inst.src1) && vreg_last_use_this_op(inst.src2)) {
+                const auto imm = jit_consts_.find(inst.src2);
+                const int value = vreg_home_[inst.src1];
+                if (imm != jit_consts_.end() && imm->second >= 4 && imm->second < 64 &&
+                    value >= 0 && reg_vreg_[value] == inst.src1 && !(pinned_host_regs_ & (1u << value))) {
+                    for (int count : ALLOC_REGS) {
+                        if (reg_vreg_[count] != -1 || (pinned_host_regs_ & (1u << count))) continue;
+                        kill_vreg(inst.src2);
+                        emit_mov_imm32_zext(count, static_cast<uint32_t>(imm->second));
+                        emit_bmi2_shift(value, value, count);
+                        set_vreg_reg(inst.dest, value);
+                        return 0;
+                    }
+                }
+            }
             // ── Constant-count immediate shift ──
             // If src2 is a block-local IMM constant (dead after this op and
             // not the dest), emit `shl/shr/sar/ror r, imm8` and skip the
             // RCX/CL dance entirely. Counts are masked mod 64 (mod 32 for
-            // 32-bit ROR) exactly as the CL-variable path does.
+            // all W-form shifts and rotates) exactly as the CL path does.
             if (inst.dest != inst.src2 && inst.src1 != inst.src2) {
                 auto cit = jit_consts_.find(inst.src2);
                 if (cit != jit_consts_.end() && vreg_last_use_this_op(inst.src2)) {
                     uint64_t cnt = cit->second;
+                    // The immediate form uses only allocated registers, not fixed CL.
+                    clobber_flags(false, /*preserve_gprs=*/true);
                     kill_vreg(inst.src2);
                     int s1 = ensure_vreg(inst.src1);
                     int d;
@@ -416,6 +485,10 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                         if (c) {  // shl/shr/sar/ror r32d, imm8
                             if (d >= 8) emit_byte(0x41);
                             emit_byte(0xC1); emit_byte(modrm(3, kind, d & 7)); emit_byte(c);
+                        } else if (cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_]) {
+                            // A skipped shift still owes its fused zero extension.
+                            if (d >= 8) emit_byte(0x45);
+                            emit_byte(0x89); emit_byte(modrm(3, d & 7, d & 7));
                         }
                     } else {
                         emit_shift_imm8(d, kind, static_cast<uint8_t>(cnt & 0x3F));
@@ -429,6 +502,17 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     }
                     return 0;
                 }
+            }
+            clobber_flags();
+            // BMI2 takes the count directly from a register and masks it to
+            // five or six bits according to width. ROR still needs CL.
+            if (inst.op != IROp::ROR && has_bmi2() && !dbg().no_bmi2_shift) {
+                int value, count;
+                ensure_two_vregs(inst.src1, inst.src2, &value, &count);
+                const int d = result_reg(inst.src1, value, value == count ? -1 : count);
+                emit_bmi2_shift(d, value, count);
+                set_vreg_reg(inst.dest, d);
+                return 0;
             }
             // x86 variable shifts use CL for the count. We force src2 into
             // RCX (clobbering its previous occupant), but leave src1 in
@@ -497,7 +581,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             int s = ensure_vreg(inst.src1);
             int d = result_reg(inst.src1, s);
             if (d != s) emit_mov_reg(d, s);
+            alu_w32_ = cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_];
             emit_not_reg(d);
+            alu_w32_ = false;
             set_vreg_reg(inst.dest, d);
             return 0;
         }
@@ -650,7 +736,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             //
             // Strategy (register-resident, no full flush):
             //   1. Ensure flags in host RFLAGS (targeted FLAGS3 flush when
-            //      loading from pstate — preserves vregs in R8/R9/R11/R12+,
+            //      loading from pstate — preserves vregs in every other reg,
             //      BRCOND/CCMP precedent; the old flush_all_vregs+
             //      invalidate_all_vregs evicted everything and made every
             //      CSEL in a loop body nuke the register cache).
@@ -823,8 +909,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 d = s1;
             } else {
                 d = result_reg(inst.src1, s1);
-                if (d != s1) emit_mov_reg(d, s1);
             }
+            // A zero-extended field above bit 0 that is not a plain shift (ubfx) is `rorx d, s1, lsb` then a mask when BMI2
+            // is there: the rotate writes a third register, so the source needs no copy first.
+            const int field_len = imms - immr + 1;
+            const bool rorx_extract = d != s1 && inst.op == IROp::UBFM && immr > 0 && imms >= immr &&
+                                      imms != (width == 64 ? 63 : 31) && field_len <= 31 && has_bmi2() && !dbg().no_rorx;
+            if (d != s1 && !rorx_extract) emit_mov_reg(d, s1);
             // The source is in `d` and the result stays there. 32-bit forms
             // use 32-bit instructions, which ignore the input's upper half and
             // zero the output's. Immediate shifts only: a rotate through CL
@@ -870,7 +961,18 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 if (!sign) {
                     if (immr == 0) keep_low(flen);          // uxtb/uxth/ubfx at bit 0 (flen == width: a move)
                     else if (imms == top) shr_imm(immr);    // lsr
-                    else if (flen <= 31) { shr_imm(immr); keep_low(flen); }
+                    else if (flen <= 31) {
+                        if (rorx_extract) {
+                            // rorx d, s1, immr (VEX.LZ.F2.0F3A F0 /r ib): R and B are inverted in the VEX prefix.
+                            emit_byte(0xC4);
+                            emit_byte(static_cast<uint8_t>(0xE3 & ~((((d >> 3) & 1) << 7) | (((s1 >> 3) & 1) << 5))));
+                            emit_byte(width == 64 ? 0xFB : 0x7B);
+                            emit_byte(0xF0); emit_byte(modrm(3, d & 7, s1 & 7)); emit_byte(static_cast<uint8_t>(immr));
+                        } else {
+                            shr_imm(immr);
+                        }
+                        keep_low(flen);
+                    }
                     else { shl_imm(top - imms); shr_imm(top - imms + immr); }
                 } else if (imms == top) {
                     if (immr == 0) { if (width == 32) keep_low(32); }  // a move

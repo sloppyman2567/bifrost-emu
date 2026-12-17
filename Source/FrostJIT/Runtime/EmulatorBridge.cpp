@@ -246,11 +246,27 @@ void Emulator::require_jit_guards() {
     // A previous instance is still waiting to be released: drop this one's translations instead.
     current->invalidate_range(0, mem_.window_size(), CodeInvalidation::Map);
 }
+void Emulator::set_data_top_byte_ignore(bool enabled) {
+    if (mem_.data_top_byte_ignore() == enabled) return;
+    mem_.set_data_top_byte_ignore(enabled);
+    // data_tbi() is read while translating: it decides whether a data access untags its effective address and whether
+    // a Linux access can stay unguarded. Code translated under the old value cannot be kept. A Linux program only
+    // turns it on here (execve turns it off and builds a fresh JIT itself).
+    if (!jit_ || !jit_enabled_) return;
+    FrostJIT* current = jit_.get();
+    if (!current) return;
+    if (renew_jit(current, "the guest changed tagged-address control")) return;
+    // A previous instance is still waiting to be released: drop this one's translations instead.
+    current->invalidate_range(0, mem_.window_size(), CodeInvalidation::Map);
+}
 void Emulator::restart_jit_for_exec() {
     if (!jit_ && !jit_wanted_) return;
     // Abandon the old JIT instead of destroying it: this thread is still inside its code buffer
     // (the execve syscall was called from JIT code and returns through it), and destroying it would
     // unmap that buffer. It is released with the process.
+    // Exec has joined the other guests. Keep their code, but not any maintenance threads.
+    // Do not do this inside abandon(): a fork child on the fallback path can inherit locked mutexes.
+    jit_.for_each_live([](FrostJIT* jit) { jit->stop_recycler(); });
     jit_.abandon();
     jit_enabled_ = false;
     enable_jit();

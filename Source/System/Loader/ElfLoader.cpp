@@ -13,29 +13,34 @@
 #include <vector>
 #include <algorithm>
 namespace arm64emu {
-ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data) {
-    return load(mem, data, Options{});
-}
-ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data,
-                                  const Options& options) {
+namespace {
+struct Phdr {
+    uint32_t p_type, p_flags;
+    uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align;
+};
+struct LoadPlan {
+    uint16_t type, phentsize, phnum, shentsize, shnum, shstrndx;
+    uint64_t entry, phoff, shoff;
+    std::vector<Phdr> phdrs;
+    uint64_t alignment, image_end;
+    std::string interp;
+};
+LoadPlan inspect(const std::vector<uint8_t>& data) {
     if (data.size() < 64) throw EmuError("file too small to be ELF");
     if (data[0] != 0x7f || data[1] != 'E' || data[2] != 'L' || data[3] != 'F')
         throw EmuError("not an ELF file");
     if (data[4] != 2) throw EmuError("not ELF64");
     if (data[5] != 1) throw EmuError("not little-endian");
-    uint16_t e_type, e_machine;
-    uint32_t e_version, e_flags;
-    uint64_t e_entry, e_phoff, e_shoff;
-    uint16_t e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx;
+    LoadPlan plan{};
+    auto& [e_type, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx,
+           e_entry, e_phoff, e_shoff, phdrs, alignment, image_end, interp] = plan;
+    uint16_t e_machine;
     const uint8_t* p = data.data();
     memcpy(&e_type, p + 16, 2);
     memcpy(&e_machine, p + 18, 2);
-    memcpy(&e_version, p + 20, 4);
     memcpy(&e_entry, p + 24, 8);
     memcpy(&e_phoff, p + 32, 8);
     memcpy(&e_shoff, p + 40, 8);
-    memcpy(&e_flags, p + 48, 4);
-    memcpy(&e_ehsize, p + 52, 2);
     memcpy(&e_phentsize, p + 54, 2);
     memcpy(&e_phnum, p + 56, 2);
     memcpy(&e_shentsize, p + 58, 2);
@@ -48,12 +53,6 @@ ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data,
         throw EmuError("ELF: bad program-header table layout");
     if (e_phnum > (data.size() - e_phoff) / e_phentsize)
         throw EmuError("ELF: program-header table exceeds file size");
-    struct Phdr {
-        uint32_t p_type;
-        uint32_t p_flags;
-        uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align;
-    };
-    std::vector<Phdr> phdrs;
     for (int i = 0; i < e_phnum; i++) {
         const uint8_t* pp = data.data() + e_phoff + i * e_phentsize;
         Phdr h;
@@ -70,14 +69,15 @@ ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data,
     // Validate the complete load plan before mapping or writing any segment.
     // ELF alignment can exceed the runtime's page size (e.g. Android 16 KiB
     // alignment on a 4 KiB system); the load bias must preserve it.
-    uint64_t alignment = Memory::PAGE_SIZE;
-    uint64_t image_end = 0;
+    alignment = Memory::PAGE_SIZE;
     bool has_load = false;
     for (const auto& h : phdrs) {
         if (h.p_type != 1) continue;
         has_load = true;
-        if (h.p_filesz > h.p_memsz || h.p_offset > data.size() ||
-            h.p_filesz > data.size() - h.p_offset)
+        // GNU ld can put a pure BSS segment's aligned offset past EOF.
+        // Its memory still has to be mapped, but there are no file bytes to read.
+        if (h.p_filesz > h.p_memsz ||
+            (h.p_filesz && (h.p_offset > data.size() || h.p_filesz > data.size() - h.p_offset)))
             throw EmuError("ELF: invalid PT_LOAD file range");
         if (h.p_vaddr > UINT64_MAX - h.p_memsz ||
             h.p_vaddr + h.p_memsz > UINT64_MAX - Memory::PAGE_MASK)
@@ -91,15 +91,60 @@ ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data,
         image_end = std::max(image_end, h.p_vaddr + h.p_memsz);
     }
     if (!has_load) throw EmuError("ELF: no loadable segments");
-    if (!options.apply_relocations) {
-        bool entry_valid = false;
-        for (const auto& h : phdrs)
-            if (h.p_type == 1 && (h.p_flags & 1) && h.p_memsz >= 4 &&
-                e_entry >= h.p_vaddr && e_entry - h.p_vaddr <= h.p_memsz - 4)
-                entry_valid = true;
-        if (!entry_valid || (e_entry & 3))
-            throw EmuError("ELF: entry point is not aligned executable code");
+    for (const auto& h : phdrs) {
+        if (h.p_type != 3) continue;  // PT_INTERP
+        if (h.p_filesz < 2 || h.p_filesz > 4096 || h.p_offset > data.size() ||
+            h.p_filesz > data.size() - h.p_offset ||
+            data[h.p_offset + h.p_filesz - 1] != 0)
+            throw EmuError("ELF: invalid PT_INTERP path");
+        interp.assign(reinterpret_cast<const char*>(data.data() + h.p_offset), h.p_filesz - 1);
+        if (interp.find('\0') != std::string::npos)
+            throw EmuError("ELF: embedded NUL in PT_INTERP path");
+        break;
     }
+    return plan;
+}
+
+void validate_entry(uint64_t e_entry, const std::vector<Phdr>& phdrs) {
+    bool entry_valid = false;
+    for (const auto& h : phdrs)
+        if (h.p_type == 1 && (h.p_flags & 1) && h.p_memsz >= 4 &&
+            e_entry >= h.p_vaddr && e_entry - h.p_vaddr <= h.p_memsz - 4)
+            entry_valid = true;
+    if (!entry_valid || (e_entry & 3))
+        throw EmuError("ELF: entry point is not aligned executable code");
+}
+void validate_reservation(const LoadPlan& plan) {
+    if (plan.type != 3) throw EmuError("ELF: interpreter must be ET_DYN");
+    const uint64_t span = (plan.image_end + Memory::PAGE_MASK) & ~Memory::PAGE_MASK;
+    if (plan.alignment > Memory::MAX_MMAP_LENGTH ||
+        span > Memory::MAX_MMAP_LENGTH - plan.alignment)
+        throw EmuError("ELF: interpreter reservation too large");
+}
+}  // namespace
+
+std::string ElfLoader::interpreter(const std::vector<uint8_t>& data) {
+    return inspect(data).interp;
+}
+
+void ElfLoader::validate_interpreter(const std::vector<uint8_t>& data) {
+    const auto plan = inspect(data);
+    validate_entry(plan.entry, plan.phdrs);
+    validate_reservation(plan);
+    if (!plan.interp.empty())
+        throw EmuError("guest linker must not itself require PT_INTERP");
+}
+
+ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data) {
+    return load(mem, data, Options{});
+}
+ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data,
+                                  const Options& options) {
+    const auto plan = inspect(data);
+    const auto& [e_type, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx,
+                 e_entry, e_phoff, e_shoff, phdrs, alignment, image_end, interp] = plan;
+    if (!options.apply_relocations) validate_entry(e_entry, phdrs);
+    if (options.reserve_image) validate_reservation(plan);
     Loaded info{};
     info.entry = e_entry;
     info.phent = e_phentsize;
@@ -122,9 +167,6 @@ ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data,
         uint64_t base = mem.pie_base();
         if (options.reserve_image) {
             const uint64_t span = (image_end + Memory::PAGE_MASK) & ~Memory::PAGE_MASK;
-            if (alignment > Memory::MAX_MMAP_LENGTH ||
-                span > Memory::MAX_MMAP_LENGTH - alignment)
-                throw EmuError("ELF: interpreter reservation too large");
             base = mem.mmap_alloc(span + alignment, 0, false, 0);
             if (!base) throw EmuError("ELF: cannot reserve interpreter image");
             const uint64_t aligned_base = (base + alignment - 1) & ~(alignment - 1);
@@ -144,27 +186,8 @@ ElfLoader::Loaded ElfLoader::load(Memory& mem, const std::vector<uint8_t>& data,
             throw EmuError("ELF: biased image address overflow");
         info.base_addr = base;
         info.entry += base;
-    } else if (options.reserve_image) {
-        throw EmuError("ELF: interpreter must be ET_DYN");
     }
-    // Detect PT_INTERP (dynamic linker path).
-    for (auto& h : phdrs) {
-        if (h.p_type == 3) {  // PT_INTERP
-            if (h.p_filesz < 2 || h.p_filesz > 4096 || h.p_offset > data.size() ||
-                h.p_filesz > data.size() - h.p_offset ||
-                data[h.p_offset + h.p_filesz - 1] != 0)
-                throw EmuError("ELF: invalid PT_INTERP path");
-            {
-                info.interp.assign(reinterpret_cast<const char*>(data.data() + h.p_offset), h.p_filesz);
-                // Strip trailing NUL.
-                if (!info.interp.empty() && info.interp.back() == '\0')
-                    info.interp.pop_back();
-                if (info.interp.find('\0') != std::string::npos)
-                    throw EmuError("ELF: embedded NUL in PT_INTERP path");
-            }
-            break;
-        }
-    }
+    info.interp = interp;
     const bool relocate = options.apply_relocations &&
         !(options.defer_relocations_to_interp && !info.interp.empty());
     for (auto& h : phdrs) {

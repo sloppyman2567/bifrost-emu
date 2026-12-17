@@ -17,6 +17,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#define TIOCGWINSZ 0x5413u
 #define TCGETS 0x5401u
 #define TCSETS 0x5402u
 #define TCGETS2 0x802C542Au
@@ -51,13 +52,18 @@ static int same_fields(const struct k_termios *a, const struct k_termios2 *b) {
 }
 
 int main(void) {
-    // fd 0, 1 and 2 are whatever the harness gave us (a terminal, /dev/null or a pipe). The
-    // emulator answers TCGETS for non-terminals with a synthetic terminal (stdio buffering),
-    // so the one invariant is that TCGETS2 gives the same verdict and the same fields.
+    // Redirected stdout/stderr can use synthetic termios for buffering. Stdin must
+    // stay a real terminal or a real non-terminal, including the harness's /dev/null.
     for (int fd = 0; fd <= 2; fd++) {
         struct k_termios t1; struct k_termios2 t2;
         memset(&t1, 0xA5, sizeof t1); memset(&t2, 0xA5, sizeof t2);
         long r1 = ioc(fd, TCGETS, &t1), r2 = ioc(fd, TCGETS2, &t2);
+        if (fd == STDIN_FILENO) {
+            uint16_t win[4];
+            if (ioc(fd, TIOCGWINSZ, win) == -ENOTTY)
+                CHECK(r1 == -ENOTTY && r2 == -ENOTTY && !isatty(fd),
+                      "redirected stdin reported as a terminal: TCGETS=%ld TCGETS2=%ld", r1, r2);
+        }
         CHECK((r1 == 0) == (r2 == 0), "fd %d: TCGETS=%ld TCGETS2=%ld disagree", fd, r1, r2);
         if (r1 == 0 && r2 == 0)
             CHECK(same_fields(&t1, &t2), "fd %d: TCGETS and TCGETS2 fields differ", fd);

@@ -8,7 +8,7 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
 [[ -e "$EMU" ]] || { echo "missing: $EMU" >&2; exit 2; }
 [[ -d "$REPO_ROOT/Tools/aarch64-linux-gnu-cross" && -d "$REPO_ROOT/Tools/aarch64-linux-musl-cross" ]] ||
-    { echo "SKIP toolchains missing from Tools/ (run Scripts/Setup/install-rootfs.sh once)"; exit 0; }
+    { echo "SKIP toolchains missing from Tools/ (run Scripts/Setup/install-rootfs.sh --toolchain-runtime once)"; exit 0; }
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/bifrost-setup-rootfs.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
@@ -18,7 +18,7 @@ check() { # name, expected, actual
 }
 DEST="$WORK/prefix/share/bifrost/rootfs"
 
-"$EMU" --setup-rootfs --prefix "$WORK/prefix" --no-fetch >"$WORK/install.log" 2>&1 && rc=0 || rc=$?
+"$EMU" --setup-rootfs --toolchain-runtime --prefix "$WORK/prefix" --no-fetch >"$WORK/install.log" 2>&1 && rc=0 || rc=$?
 check "install exits 0" 0 "$rc"
 check "the rootfs has a glibc loader" yes "$([[ -e $DEST/lib/ld-linux-aarch64.so.1 ]] && echo yes || echo no)"
 

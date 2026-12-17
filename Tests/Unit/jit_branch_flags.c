@@ -4,7 +4,8 @@
 // 2. Chains of conditional branches, each in its own block, ending in MRS: a block that only consumes flags it
 //    loaded from pstate must leave pstate as it found it, on its taken and fall-through edges, after both CMP
 //    and ADDS (the carry-inverted HI/LS forms).
-// 3. 16-byte pair copies (LDP/STP Q) of many sizes and alignments, including copies that cross a page boundary.
+// 3. A terminal CBZ/CBNZ/TBZ/TBNZ preserves the tested register and NZCV on either edge.
+// 4. 16-byte pair copies (LDP/STP Q) of many sizes and alignments, including copies that cross a page boundary.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,7 +53,32 @@ __attribute__((noinline)) static void pair_copy(void* d, const void* s, long n) 
         : "+r"(d), "+r"(s), "+r"(n) : : "v0", "v1", "cc", "memory");
 }
 
+// A direct edge before the test gives the tested input a fresh block. Read
+// it again on both paths and observe NZCV before any flag-setting instruction.
+static void test_terminal(uint64_t x, uint64_t flags) {
+    uint64_t path, after, value;
+#define TEST_EDGE(insn, taken) do { \
+    __asm__ volatile("msr nzcv, %4\n b 1f\n 1: " insn ", 2f\n" \
+                     "mov %0, #0\n mov %2, %3\n b 3f\n" \
+                     "2: mov %0, #1\n mov %2, %3\n 3: mrs %1, nzcv" \
+                     : "=&r"(path), "=&r"(after), "=&r"(value) : "r"(x), "r"(flags) : "cc"); \
+    CHECK(path == (uint64_t)(taken) && value == x && after == flags, insn, x, flags); \
+} while (0)
+    TEST_EDGE("cbz %w3", (uint32_t)x == 0);
+    TEST_EDGE("cbnz %w3", (uint32_t)x != 0);
+    TEST_EDGE("cbz %3", x == 0);
+    TEST_EDGE("cbnz %3", x != 0);
+    TEST_EDGE("tbz %w3, #0", !(x & 1));
+    TEST_EDGE("tbnz %w3, #31", (x >> 31) & 1);
+    TEST_EDGE("tbz %3, #32", !((x >> 32) & 1));
+    TEST_EDGE("tbnz %3, #63", x >> 63);
+#undef TEST_EDGE
+}
+
 int main(void) {
+    const uint64_t inputs[] = {0, 1, 1ull << 31, 1ull << 32, 1ull << 63, UINT64_MAX};
+    for (unsigned i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i)
+        for (uint64_t f = 0; f < 16; ++f) test_terminal(inputs[i], f << 28);
     // 1. conditions x flags
     for (int cc = 0; cc < 14; ++cc)
         for (unsigned f = 0; f < 16; ++f) {

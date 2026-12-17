@@ -25,8 +25,9 @@ struct LeanPrescan {
     // mov never leaves a vreg unmapped that the consumer then reads (its
     // ensure_vreg would reload garbage from the stack slot).
     std::vector<uint8_t> fold_ahead_kind_;
-    // zext32_fused_[i] = 1: op i (ADD/SUB/AND/OR/XOR/MUL, CSEL, SEXT 8/16) defines a
-    // scratch vreg read only by op i+1, a ZEXT 32 of it. Op i is emitted in
+    // zext32_fused_[i] = 1: op i (ADD/SUB/AND/OR/XOR/MUL/NOT, CSEL, SEXT 8/16,
+    // BMI2-capable W-form SHL/SHR/SAR) defines a scratch vreg read only
+    // by op i+1, a ZEXT 32 of it. Op i is emitted in
     // its 32-bit x86 form (bits 63:32 cleared) and the ZEXT emits nothing
     // when it keeps the same host register (scan_w32_and_sext_loads).
     std::vector<uint8_t> zext32_fused_;

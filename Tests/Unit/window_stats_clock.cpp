@@ -100,9 +100,9 @@ int main() {
   assert(update_native(&key, info).find("frame 1") != std::string::npos);
   forget(&key);
 
-  // An Android window names the API the guest draws with: a context made current means OpenGL ES, a Vulkan device
-  // means Vulkan. A guest that did neither keeps the plain backend name. Each case gets its own window, since the
-  // title refreshes at most four times a second.
+  // An Android window names the API the guest draws with: an EGL swap is OpenGL ES, and a pixel frame is Vulkan
+  // while a device lives, even after a context is made current beside it. A guest that did neither keeps the plain
+  // backend name. Each case gets its own window, since the title refreshes at most four times a second.
   {
     const uint64_t none[4] = {0, 0, 0, 0};
     WindowInfo android;
@@ -118,10 +118,21 @@ int main() {
     assert(update_native(&gles, android).find("Android EGL (OpenGL ES) 0.0 FPS") != std::string::npos);
     forget(&gles);
     api("vkCreateDevice", none, 0);
+    api("eglMakeCurrent", none, 1);
     int vulkan;
     note_present(&vulkan, "Android Surface");
     assert(update_native(&vulkan, android).find("Android Surface (Vulkan) 0.0 FPS") != std::string::npos);
     forget(&vulkan);
+    int views;
+    note_present(&views, "Android EGL");
+    assert(update_native(&views, android).find("Android EGL (OpenGL ES) 0.0 FPS") != std::string::npos);
+    forget(&views);
+    const uint64_t device[4] = {1, 0, 0, 0};
+    api("vkDestroyDevice", device, 0);
+    int fallback;
+    note_present(&fallback, "Android Surface");
+    assert(update_native(&fallback, android).find("Android Surface (OpenGL ES) 0.0 FPS") != std::string::npos);
+    forget(&fallback);
   }
 
   using namespace arm64emu::window_stats::detail;

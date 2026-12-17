@@ -226,38 +226,41 @@ namespace arm64emu {
 // 2.0.0-alpha.1 (2026-10-12): first pre-release toward the v2.0 roadmap.
 //   Subsystem source layout, role-based guest folders and descriptive
 //   file names; see CHANGELOG.md. The v2.0 Android/performance goals in
-//   Docs/roadmap.md are not complete in this pre-release.
+//   Docs/Project/roadmap.md are not complete in this pre-release.
 // 2.0.0-alpha.2 (2026-10-21): Android runtime compatibility (NsdManager,
 //   toasts, Settings intents, AppOps), JIT code-shape statistics, window
 //   scaling and memory fixes; see CHANGELOG.md. The v2.0 goals in
-//   Docs/roadmap.md are still not complete.
+//   Docs/Project/roadmap.md are still not complete.
 // 2.0.0-alpha.3 (2026-11-01): installable rootfs and Asgard, `bifrost-emu
 //   app.apk`, guest ptrace and pseudo terminals, fork/exec and memory fixes,
 //   a less code-heavy Tier-1 JIT, the window stats overlay, a persistent
 //   (experimental) JIT cache, media.extractor and POSIX timers; see CHANGELOG.md. The v2.0 goals in
-//   Docs/roadmap.md are still not complete.
+//   Docs/Project/roadmap.md are still not complete.
 // 2.0.0-beta.1 (2026-11-03): an Android Keystore for apps, WebView GPU
 //   fences, Vulkan for apps through a guest HAL, cheaper guest barriers and a faster Tier-1 JIT (shared cold
 //   paths, native by-element FP and LD1R, loop blocks, lighter Q accesses);
-//   see CHANGELOG.md. The v2.0 goals in Docs/roadmap.md are still not complete.
+//   see CHANGELOG.md. The v2.0 goals in Docs/Project/roadmap.md are still not complete.
 // 2.0.0-beta.2 (2026-11-14): installs and updates that rebuild what changed, `make check-fresh`, a session Zygote,
 //   one shared Android runtime image, Tier-2 through calls and returns, a JIT disk cache that holds less memory, gamepad
 //   control of the library and a touch cursor, NativeActivity games on the managed path; see CHANGELOG.md. The v2.0
-//   goals in Docs/roadmap.md are still not complete.
+//   goals in Docs/Project/roadmap.md are still not complete.
 // 2.0.0-beta.3 (2026-11-24), a large release: graphics calls cost a game much less CPU, the JIT translates about twice as
 //   fast and runs cheaper float compares and widening multiplies, large memcpy/memset run on the host, BIFROST_PROF reports
 //   stalls and an optional Tracy timeline, a per-app Resolution setting, an app launcher that keeps a log, and uninstall
-//   targets that find a `make bootstrap` install; see CHANGELOG.md. The v2.0 goals in Docs/roadmap.md are still not complete.
+//   targets that find a `make bootstrap` install; see CHANGELOG.md. The v2.0 goals in Docs/Project/roadmap.md are still not complete.
 // 2.0.0-rc.1 (2026-11-25), a release candidate: several threads translate at once, Carry on by default, Tier-2 removed,
-//   windows that keep their shape and rotate inside; see CHANGELOG.md. What keeps it from being production grade is in Docs/roadmap.md.
+//   windows that keep their shape and rotate inside; see CHANGELOG.md. What keeps it from being production grade is in Docs/Project/roadmap.md.
 // 2.0.0-rc.2 (2026-11-29), the second release candidate: faster float and loop code, Linux programs without the
 //   memory-bounds check, cheaper memory freeing in Android apps, and fixes for exit hangs, Vulkan crashes, memory use
-//   and games drawn in a corner; see CHANGELOG.md. What keeps it from being production grade is in Docs/roadmap.md.
+//   and games drawn in a corner; see CHANGELOG.md. What keeps it from being production grade is in Docs/Project/roadmap.md.
 // 2.0.0-rc.3 (2026-12-01), the third release candidate: the Android runtime, framework and media libraries come from a
 //   vanilla LineageOS 22.2 image, the image download starts on the fastest mirror and is kept between installs, Android
 //   windows work without a system SDL3, an installer AppImage carries everything it needs, and that installer says what
 //   it is doing, can be stopped and asks before reinstalling or removing; see CHANGELOG.md. What keeps it from being
-//   production grade is in Docs/roadmap.md.
-constexpr const char* VERSION  = "2.0.0-rc.3";
+//   production grade is in Docs/Project/roadmap.md.
+// 2.0.0 (2026-12-16): a new full-screen app library, Google accounts and clipboard sharing switched on per app, ASTC
+//   textures converted on the GPU, and a JIT with twelve registers, six loop pins and a cache that recycles; see CHANGELOG.md.
+//   What keeps it from being production grade is in Docs/Project/roadmap.md.
+constexpr const char* VERSION  = "2.0.0";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

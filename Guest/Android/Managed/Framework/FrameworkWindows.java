@@ -1,8 +1,8 @@
 // Every WindowManager.addView window: Activity windows, dialogs, popup menus.
-// Android composes them in SurfaceFlinger; here IWindowSession lays them out
-// like WindowLayout, each view tree is drawn in software when it is dirty, on
-// the thread that owns it, and the host shows the pixels as a layer above every surface
-// (activity_window.c op 9). A fully transparent window, such as an Activity
+// Android composes these in SurfaceFlinger. Here IWindowSession lays them out
+// like WindowLayout. GPU windows use ThreadedRenderer. Software windows lock
+// a Surface on their own Looper and present its image above the surface layers
+// (activity_window.c op 34). A fully transparent window, such as an Activity
 // whose SurfaceView punches a hole through all of it, needs no host layer.
 // SurfaceViews in these windows get host surfaces from FrameworkSurfaces.
 // A window whose ViewRootImpl took its surface (Window.takeSurface: NativeActivity) is not drawn here: its app owns the
@@ -10,7 +10,10 @@
 // Input goes to the topmost window the way InputDispatcher would deliver it, through the window's input channel
 // (Channel), so ViewRootImpl runs its own input stages, a taken InputQueue included.
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.media.Image;
+import android.media.ImageReader;
+import android.view.Surface;
 import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.os.IBinder;
@@ -31,7 +34,9 @@ import java.util.List;
 import java.util.Set;
 
 final class FrameworkWindows {
-    // Only the changed rectangle of argb differs from this id's last show.
+    private static native long showImage(int id, int x, int y, int width, int height, java.nio.ByteBuffer plane,
+            int rowBytes, int left, int top, int w, int h, int previous, boolean count);
+    // Solid dim layers use straight ARGB.
     private static native int showPopup(int id, int x, int y, int width, int height, int[] argb,
             int changedX, int changedY, int changedWidth, int changedHeight);
     private static native int removePopup(int id);
@@ -64,11 +69,11 @@ final class FrameworkWindows {
         final Rect dimShown = new Rect();
         int dimAlpha;
         int requestedWidth, requestedHeight, visibility;
-        Bitmap bitmap;
-        int[] pixels;
-        final Rect changed = new Rect();  // pixels redrawn since the host layer last got them
-        int visiblePixel = -1;  // a pixel with alpha at the last check (anyVisible)
-        boolean blank;  // no pixel had alpha at the last check
+        ImageReader reader;  // RGBA BufferQueue for Surface.lockCanvas
+        Image pending;  // queued by the owner, consumed on main, retained only across EAGAIN
+        final Rect changed = new Rect();
+        int visiblePixel;  // one-based alpha hint, zero if blank
+        boolean locked;  // removal from inside View.draw must defer closing the reader
         boolean focused;
         boolean clientVisible = true;  // what the window's ViewRootImpl was told (dispatchAppVisibility)
         Popup parent;  // a sub-window's window; null otherwise
@@ -80,7 +85,7 @@ final class FrameworkWindows {
         volatile boolean traversed = true;
         View observed;
         // Hardware-accelerated windows: the host layer their ViewRootImpl's
-        // ThreadedRenderer draws into, instead of `bitmap`.
+        // ThreadedRenderer draws into.
         FrameworkSurfaces.Layer layer;
         Object renderer;
         // FLAG_DIM_BEHIND for such a window: a layer created just before `layer`, so it stacks directly below it (the
@@ -88,13 +93,12 @@ final class FrameworkWindows {
         FrameworkSurfaces.Layer dimLayer;
         int dimLayerAlpha;
         // Windows created on another thread draw on its Looper (drawForeign):
-        // `drawing` hands `bitmap` and `pixels` between the threads, and
+        // `drawing` hands the posted image between the threads, and
         // `removed` (guarded by FrameworkWindows) stops host layers from
         // appearing after that thread removed the window.
         boolean removed;
         volatile boolean drawing;
         volatile boolean updating;  // a SurfaceView update is posted (updateSurfaces)
-        boolean drawn;  // the owner drew pixels not yet shown
         volatile Exception failure;  // the owner's draw or SurfaceView update failed
         String text;  // visible text at the first draw, for the first-show log line
         Popup(IBinder token, Object window, int id) { this.token = token; this.window = window; this.id = id; }
@@ -369,7 +373,7 @@ final class FrameworkWindows {
         hideDim(popup);
         releaseChannel(channel, popup.server);
         if (popup.focused) focus(popup, false);
-        if (popup.bitmap != null) popup.bitmap.recycle();
+        if (!popup.locked) closeSoftware(popup);
         System.out.println("APP_POPUP_REMOVED " + popup.id);
         updateFocus();
     }
@@ -532,6 +536,7 @@ final class FrameworkWindows {
                 if (viewRoot == null || owned(viewRoot)) surfaces.update(popup, null, false);
                 else if (!popup.updating && surfaces.has(popup)) updateSurfaces(popup, viewRoot, null, false);
                 releaseLayer(popup);
+                retireSoftware(popup);
                 if (popup.onHost) { removePopup(popup.id); popup.onHost = false; }
                 popup.shown.setEmpty();
                 hideDim(popup);
@@ -568,6 +573,8 @@ final class FrameworkWindows {
             if (taken != null) {
                 // The app owns the surface, we won't draw (ViewRootImpl.draw).
                 releaseLayer(popup);
+                retireSoftware(popup);
+                popup.shown.setEmpty();
                 if (popup.onHost) { removePopup(popup.id); popup.onHost = false; }
                 updateTaken(popup, viewRoot, taken, true);
                 continue;
@@ -576,8 +583,7 @@ final class FrameworkWindows {
                 synchronized (this) {
                     if (popup.removed) continue;
                     if (dim(popup)) restackAbove(stack, index);
-                    if (drawForeign(popup, root, viewRoot, w, h) && show(popup, stack, index, w, h))
-                        popup.drawn = false;
+                    if (drawForeign(popup, root, viewRoot, w, h)) show(popup, stack, index, w, h);
                 }
                 continue;
             }
@@ -588,12 +594,13 @@ final class FrameworkWindows {
             else hideDim(popup);
             // ViewRootImpl accumulates invalidations in mDirty and clears it
             // only when it draws itself, which it never does without a valid
-            // Surface: redraw that region of the retained bitmap, as its
+            // Surface: redraw that region of the software Surface, as its
             // software path does (a full window when moved or resized).
             Rect dirty = takeDirty(popup);
             // Any window whose ViewRootImpl made a ThreadedRenderer (FLAG_HARDWARE_ACCELERATED) is drawn on the GPU, as on
             // Android: a software canvas refuses the hardware bitmaps an image loader hands out (YouTube's popup menus).
             if (renderer != null) {
+                if (popup.reader != null) closeSoftware(popup);
                 drawHardware(popup, root, viewRoot, attachInfo, renderer, w, h, !dirty.isEmpty() || root.isDirty());
                 continue;
             }
@@ -602,10 +609,11 @@ final class FrameworkWindows {
             // needed, and nothing otherwise. A view flagged dirty whose invalidation reached no part of the window
             // (an animating view that is off screen or empty) draws nothing on Android; redrawing for it repainted
             // and scanned Unity's whole transparent Activity window every frame (half of Solar Smash's main thread).
-            boolean fullRedraw = takeFullRedraw(viewRoot);
-            if (popup.shown.equals(popup.frame) && !fullRedraw && dirty.isEmpty()) continue;
-            drawSoftware(popup, root, dirty, w, h, fullRedraw || !popup.shown.equals(popup.frame));
-            show(popup, stack, index, w, h);
+            boolean fullRedraw = takeFullRedraw(viewRoot) || popup.reader == null;
+            boolean moved = !popup.shown.equals(popup.frame);
+            if (fullRedraw || !dirty.isEmpty() || (moved && (popup.pending == null || !sized(popup, w, h))))
+                drawSoftware(popup, root, dirty, w, h, fullRedraw || moved);
+            if (popup.pending != null) show(popup, stack, index, w, h);
         }
         // SurfaceFlinger's window order: each window's SurfaceViews directly
         // below its own layer (SurfaceView's default Z), windows bottom to top.
@@ -634,23 +642,56 @@ final class FrameworkWindows {
         time.setLong(attachInfo, android.os.SystemClock.uptimeMillis());
     }
 
-    // ViewRootImpl's software draw into the retained bitmap: redraws `dirty`
-    // (all of it when `full`, empty or resized) and copies it to `pixels`.
+    private static void closeSoftware(Popup popup) {
+        if (popup.pending != null) { popup.pending.close(); popup.pending = null; }
+        if (popup.reader != null) { popup.reader.close(); popup.reader = null; }
+        popup.changed.setEmpty();
+        popup.visiblePixel = 0;
+    }
+
+    // A foreign owner may still be drawing this frame. Its volatile flag
+    // publishes the queue before main can retire it on the next traversal.
+    private synchronized void retireSoftware(Popup popup) {
+        if (!popup.removed && !popup.drawing && popup.reader != null) closeSoftware(popup);
+    }
+
+    private static boolean sized(Popup popup, int w, int h) {
+        return popup.reader != null && popup.reader.getWidth() == w && popup.reader.getHeight() == h;
+    }
+
+    // Surface.lockCanvas may expand dirty when BufferQueue can't preserve the old
+    // contents. Draw and report the returned bounds, including any pending damage.
     private static void drawSoftware(Popup popup, View root, Rect dirty, int w, int h, boolean full) throws Exception {
-        if (popup.bitmap == null || popup.bitmap.getWidth() != w || popup.bitmap.getHeight() != h) {
-            if (popup.bitmap != null) popup.bitmap.recycle();
-            popup.bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            popup.pixels = new int[w * h];
+        if (!sized(popup, w, h)) {
+            closeSoftware(popup);
+            popup.reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 1);
             full = true;
         }
+        if (popup.pending != null) { popup.pending.close(); popup.pending = null; }
         if (full || dirty.isEmpty() || !dirty.intersect(0, 0, w, h)) dirty.set(0, 0, w, h);
-        Canvas canvas = new Canvas(popup.bitmap);
-        canvas.clipRect(dirty);
-        canvas.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
-        advanceDrawingTime(hiddenField(root, "mAttachInfo"));
-        root.draw(canvas);
-        popup.bitmap.getPixels(popup.pixels, dirty.top * w + dirty.left, w,
-                dirty.left, dirty.top, dirty.width(), dirty.height());
+        Surface surface = popup.reader.getSurface();
+        Canvas canvas = surface.lockCanvas(dirty);
+        popup.locked = true;
+        try {
+            int save = canvas.save();
+            try {
+                canvas.clipRect(dirty);
+                canvas.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
+                advanceDrawingTime(hiddenField(root, "mAttachInfo"));
+                root.draw(canvas);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+        } finally {
+            try { surface.unlockCanvasAndPost(canvas); }
+            finally {
+                popup.locked = false;
+                if (popup.removed) closeSoftware(popup);
+            }
+        }
+        if (popup.removed) return;
+        popup.pending = popup.reader.acquireNextImage();
+        if (popup.pending == null) throw new IllegalStateException("missing posted window image");
         popup.changed.union(dirty);
         if (!popup.announced) {
             StringBuilder text = new StringBuilder();
@@ -659,23 +700,21 @@ final class FrameworkWindows {
         }
     }
 
-    // A window owned by another thread: its Looper draws the bitmap while
-    // this compositor skips the window; returns true when pixels of the
-    // current size are ready to show. A moved window shows retained pixels.
+    // Only the owner locks and draws. The volatile drawing flag publishes its
+    // Image to main, which presents it before requesting another draw.
     private boolean drawForeign(Popup popup, View root, Object viewRoot, int w, int h) throws Exception {
         if (popup.drawing) return false;
-        boolean sized = popup.bitmap != null && popup.bitmap.getWidth() == w && popup.bitmap.getHeight() == h;
-        if (sized && (popup.drawn || !popup.shown.equals(popup.frame))) return true;
-        if (sized && !(Boolean) hiddenField(viewRoot, "mFullRedrawNeeded")
-                && ((Rect) hiddenField(viewRoot, "mDirty")).isEmpty()) return false;
-        popup.drawn = false;
+        if (sized(popup, w, h)) {
+            if (popup.pending != null) return true;
+            if (popup.shown.equals(popup.frame) && !(Boolean) hiddenField(viewRoot, "mFullRedrawNeeded")
+                    && ((Rect) hiddenField(viewRoot, "mDirty")).isEmpty()) return false;
+        }
         popup.drawing = true;
         ((android.os.Handler) hiddenField(viewRoot, "mHandler")).post(() -> {
             try {
                 synchronized (this) { if (popup.removed) return; }  // remove() ran on this thread first
                 boolean fullRedraw = takeFullRedraw(viewRoot);
                 drawSoftware(popup, root, takeDirty(popup), w, h, fullRedraw);
-                popup.drawn = true;
             } catch (Exception error) {
                 popup.failure = error;
             } finally {
@@ -730,37 +769,45 @@ final class FrameworkWindows {
         });
     }
 
-    // Shows a window's software pixels in its host layer; blank windows have
-    // none. Returns false when the host is busy (EAGAIN) and it must retry.
-    private boolean show(Popup popup, List<Popup> stack, int index, int w, int h) {
-        if (!anyVisible(popup, w, h)) {
-            popup.changed.setEmpty();  // a new host layer copies everything
+    // Keep the image acquired until the host has synchronously read the plane.
+    // A busy host gets another chance next frame, even without a new invalidation.
+    private void show(Popup popup, List<Popup> stack, int index, int w, int h) {
+        Image image = popup.pending;
+        Rect changed = popup.changed;
+        long result;
+        boolean retry = false;
+        try {
+            Image.Plane plane = image.getPlanes()[0];
+            if (plane.getPixelStride() != 4 || image.getWidth() != w || image.getHeight() != h)
+                throw new IllegalStateException("unexpected window image layout");
+            result = showImage(popup.id, popup.frame.left, popup.frame.top, w, h, plane.getBuffer(),
+                    plane.getRowStride(), changed.left, changed.top, changed.width(), changed.height(),
+                    popup.visiblePixel, !popup.announced);
+            retry = result == -11;
+            if (retry) return;
+            if (result < 0) throw new IllegalStateException("popup window " + popup.id + ": host error " + result);
+        } finally {
+            if (!retry) { image.close(); popup.pending = null; }
+        }
+        changed.setEmpty();
+        popup.visiblePixel = (int)result;
+        if (popup.visiblePixel == 0) {
             if (popup.onHost) {
                 removePopup(popup.id);
                 popup.onHost = false;
                 System.out.println("APP_POPUP_HIDDEN " + popup.id + " transparent");
             }
-            popup.shown.set(popup.frame);
-            return true;
-        }
-        Rect changed = popup.changed;
-        int result = showPopup(popup.id, popup.frame.left, popup.frame.top, w, h, popup.pixels,
-                changed.left, changed.top, changed.width(), changed.height());
-        if (result == -11) return false;  // EAGAIN: host buffers busy, retry next frame; keep `changed`
-        if (result != 0) throw new IllegalStateException("popup window " + popup.id + ": host error " + result);
-        changed.setEmpty();
-        if (!popup.onHost) {
+        } else if (!popup.onHost) {
             if (!popup.announced) {
                 String text = popup.text != null ? popup.text : "";
                 System.out.println("APP_POPUP_SHOWN " + popup.id + " " + popup.frame.toShortString()
-                        + " visible=" + visible(popup.pixels, w * h) + (text.length() > 0 ? " text=" + text : ""));
+                        + " visible=" + (result >>> 32) + (text.length() > 0 ? " text=" + text : ""));
                 popup.announced = true;
             }
             popup.onHost = true;
             restackAbove(stack, index);
         }
         popup.shown.set(popup.frame);
-        return true;
     }
 
     // An Activity window whose ViewRootImpl created a ThreadedRenderer
@@ -848,27 +895,6 @@ final class FrameworkWindows {
         }
     }
 
-    // Whether any pixel has nonzero alpha: a blank window needs no host layer. A window redraws a small part of
-    // itself at a time (an animated ad banner) and this runs after each redraw, so it avoids scanning every pixel:
-    // the pixel found visible last time is tried first, and a window that was blank is scanned only where it changed.
-    private static boolean anyVisible(Popup popup, int w, int h) {
-        int[] argb = popup.pixels;
-        int at = popup.visiblePixel;
-        if (at >= 0 && at < w * h && (argb[at] >>> 24) != 0) return true;
-        int left = 0, top = 0, right = w, bottom = h;
-        if (popup.blank) {
-            Rect changed = popup.changed;
-            left = Math.max(changed.left, 0); top = Math.max(changed.top, 0);
-            right = Math.min(changed.right, w); bottom = Math.min(changed.bottom, h);
-        }
-        for (int y = top; y < bottom; y++)
-            for (int i = y * w + left, end = y * w + right; i < end; i++)
-                if ((argb[i] >>> 24) != 0) { popup.visiblePixel = i; popup.blank = false; return true; }
-        popup.visiblePixel = -1;
-        popup.blank = true;
-        return false;
-    }
-
     // ViewRootImpl.mFullRedrawNeeded (a relayout, a new surface, a visibility change), taken and cleared like its
     // draw() does. ViewRootImpl never draws these windows itself, so the flag stays set until this takes it.
     private static boolean takeFullRedraw(Object viewRoot) throws Exception {
@@ -892,13 +918,6 @@ final class FrameworkWindows {
         result.set(dirty);
         dirty.setEmpty();
         return result;
-    }
-
-    // Pixels with nonzero alpha, for the first-show log line.
-    private static int visible(int[] argb, int count) {
-        int visible = 0;
-        for (int i = 0; i < count; i++) if ((argb[i] >>> 24) != 0) visible++;
-        return visible;
     }
 
     // Host layers stack in creation order. When a layer appears below

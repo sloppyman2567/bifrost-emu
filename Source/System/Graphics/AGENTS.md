@@ -77,10 +77,24 @@
   (they were never gated). The device of a command buffer or queue is recorded at
   `vkAllocateCommandBuffers` / `vkGetDeviceQueue(2)`. `Dispatch::dispatch` and the
   `vkMapMemory2`/`vkUnmapMemory2` arms (which run before it) both ask. Instance commands
-  are not gated. The most recent `vkCreateInstance` wins. `test_vulkan` covers the 1.4 path
-  and the rejection on a 1.0 instance; `vulkan_extension_alias` covers routed device,
-  command-buffer and queue commands on a 1.1 instance and the rejection without the
-  extension.
+  are not gated. The bound is the version of the instance the device was created from, not the
+  latest `vkCreateInstance`'s: it is kept from the instance's handle and the physical devices
+  `vkEnumeratePhysicalDevices` returned (`vk_instance_versions_`, `vk_physical_owner_`) when the
+  device is created, and dropped at `vkDestroyDevice` / `vkDestroyInstance`. A probe instance that
+  asks for 1.3 and is destroyed (Umamusume JP) once made a 1.1 device's `vkCreateRenderPass2` go by
+  its core name, to a null loader slot (`pc=0`). A device whose instance is not known (a physical
+  device from `vkEnumeratePhysicalDeviceGroups`) takes the latest create's version. The version
+  bound is a prediction, so the driver's own answer decides last: for a device the thunk made, a core
+  command is called by its core name only when `vkGetDeviceProcAddr(device, name)` is non-NULL (asked
+  once per device and command, `vk_driver_has_`). If it is NULL the call goes to the extension's
+  entry (`vk_driver_alias`) or is refused with `VK_ERROR_FEATURE_NOT_PRESENT`, which includes a
+  command-buffer or queue command that used to keep its core entry; a miss of the bound is an error
+  code, not a game dead at `pc=0`. `test_vulkan`
+  covers the 1.4 path and the rejection on a 1.0 instance; `vulkan_extension_alias` covers routed
+  device, command-buffer and queue commands on a 1.1 instance, the rejection without the
+  extension, a 1.3 probe instance made and destroyed while the 1.1 device lives, and a device from a
+  device group (bound by the latest create, 1.3, with no core entry from the driver) that still
+  reaches the command through the extension.
 - GL binding state is per context. `GraphicThunkImpl::tracker()` returns the
   calling thread's current EGL context's `GLStateTracker` (switched after a
   successful `eglMakeCurrent`), else the default tracker for SDL/GLFW GL.
@@ -179,18 +193,31 @@
   (`vkGetPhysicalDeviceFeatures`/`Features2`, `FormatProperties`(2), `ImageFormatProperties`(2)); `vkCreateDevice`
   drops the ASTC feature and enables BC; `vkCreateImage`/`vkCreateImageView` (and a view-format list) use the BC7
   format and the image is recorded; `vkCmdCopyBufferToImage`(2) is redirected to a BC7 scratch buffer (a few 32 MiB
-  host-visible blocks per device, one `VkBuffer` each) and the ASTC regions are transcoded at `vkQueueSubmit`(2),
-  after `vk_sync_push_all`, from the staging memory's host mapping (the memory is mapped briefly when the guest
-  has already unmapped it). Each upload is first copied into a per-thread cached buffer (`copy_from_mapping`, streaming
-  loads): staging is usually an uncached host-visible type, and the codec reads every block at least twice, so never
-  hand it the mapping itself. Scratch lives while the command buffer's pending list does: it ends at begin, reset,
+  host-visible blocks per device, one `VkBuffer` each, transfer source and storage) and the ASTC regions are transcoded at
+  `vkQueueSubmit`(2), after `vk_sync_push_all`. By default (`run_gpu`) a command buffer of the thunk's own is submitted to
+  the same queue just before the guest's: it copies each region's ASTC rows from the guest's staging buffer (its last row
+  only up to its last block, so a wider `bufferRowLength` never reads past the buffer) into an input buffer, decodes one
+  layer at a time to RGBA8 (`Shaders/astc_decode.comp`) and encodes BC7 mode 6 into the scratch (`Shaders/bc7_mode6.comp`),
+  and ends with a compute-to-transfer barrier, whose second scope covers the guest's redirected copies submitted after it.
+  The guest's submit info is not touched. Per device and queue family (`vkGetDeviceQueue`(2) record each queue's family,
+  which must have compute) there are the two pipelines, a table buffer (`astc_unquantization_tables`) and a ring of three
+  slots (command buffer, fence, descriptor pool, input and RGBA buffers); a slot is reused only after its fence, waited for
+  at most 5 s. Bindings are exact ranges within `maxStorageBufferRange`. Anything missing (no queue record, no compute,
+  setup or allocation failure, more than 256 uploads in one submit, a range over the limit) falls back to the CPU path
+  for that batch, never to nothing. The CPU path (`BIFROST_VK_ASTC_GPU=0`, and the fallback) transcodes from the staging
+  memory's host mapping (the memory is mapped briefly when the guest has already unmapped it). Each upload is first
+  copied into a per-thread cached buffer (`copy_from_mapping`, streaming loads): staging is usually an uncached
+  host-visible type, and the codec reads every block at least twice, so never hand it the mapping itself. Scratch lives while the command buffer's pending list does: it ends at begin, reset,
   free, pool reset or destroy, device destroy; `vkCmdExecuteCommands` adopts a secondary's copies. Regions need
   4-texel alignment (or the mip edge) and are dropped with a once-only note otherwise. Not covered: reading back,
   copying or blitting an ASTC image, ASTC render targets, 3D/HDR ASTC, resubmitting an upload command buffer while the
-  first submit still runs, and the GL/GLES path. `BIFROST_VK_NO_ASTC=1` turns it off, `BIFROST_ASTC_THREADS` sets the
-  transcoder's threads, `BIFROST_ASTC_CACHE_MB` sizes the cache of finished transcodes (re-uploads skip the encoder)
-  and `BIFROST_ASTC_STATS=1` logs volume, time (copy included) and hits. The hand arm for `vkGetPhysicalDevice*Properties2/Features2` takes only the two-argument
-  shapes. Covered by `vulkan_astc` (guest, through the thunk) and `test-astc-bc7-transcode` (host).
+  first submit still runs, staging data written by GPU work that the guest's submit waits for (the GPU path's own
+  submit does not wait on the guest's semaphores), and the GL/GLES path. `BIFROST_VK_NO_ASTC=1` turns it off, `BIFROST_VK_ASTC_GPU=0` keeps it on the CPU,
+  `BIFROST_ASTC_THREADS` sets the CPU transcoder's threads, `BIFROST_ASTC_CACHE_MB` sizes its cache of finished
+  transcodes (re-uploads skip the encoder) and `BIFROST_ASTC_STATS=1` logs volume, time (copy included) and hits, and
+  on the GPU path the uploads and volume. The hand arm for `vkGetPhysicalDevice*Properties2/Features2` takes only the two-argument
+  shapes. Covered by `vulkan_astc` (guest, through the thunk; the default GPU path, and the CPU path with
+  `BIFROST_VK_ASTC_GPU=0`; padded rows, no array layers) and `test-astc-bc7-transcode` (host, CPU codec only).
 - GL/GLES and Vulkan mapping APIs return guest bounces, never raw host mapping
   pointers. Preserve mapping lifetime, explicit flush/invalidate, pre-submit
   writeback and post-wait readback. A GL bounce mirrors a real host mapping of
@@ -203,7 +230,7 @@
   steady state, because games map dozens of times a frame and Memory's lock is
   held for long stretches by other threads. `test_sdl_gl_mapbuffer` also runs
   natively as the host reference. Existing coherence behavior is not proof of
-  full graphics API conformance; see [the JIT guide](../../../Docs/JIT.md).
+  full graphics API conformance; see [the JIT guide](../../../Docs/Development/JIT.md).
 - `thunk_dp.txt` ARGS strings carry every parameter, including stack-passed
   ones past the eighth (`glBlitFramebuffer` takes ten): a short string passes
   stack garbage to the host.
@@ -211,18 +238,23 @@
   DisplayProxy/DisplayThunk files. Deliver guest listeners after host dispatch,
   not by re-entering the guest midway through a host callback.
 - Window stats (`Display/WindowStats.cpp`, `HostSensors`, `StatsOverlay`) are opt-in and the default costs nothing:
-  no sampling or GL queries unless `dbg().window_stats_*` is on. Sensors read only generic `/proc`, hwmon, thermal
-  and DRM sysfs, take their roots as arguments so tests use fixture trees, and report `unavailable` rather than
-  guess; the GPU device comes from the process's own DRM clients, not a GL context. Session RAM
+  no sampling or GL queries unless `dbg().window_stats_*` is on. Generic sensors read `/proc`, hwmon, thermal and
+  DRM sysfs; the GPU is inferred from the process's DRM clients. The optional NVML path reads only temperature and
+  whole-GPU VRAM, only when an Android EGL window's current NVIDIA rendering device yields an exact PCI identity.
+  A name, first adapter, generic Surface pixel upload or inferred DRM client must not select an NVML device.
+  Keep driver calls in the optional worker and missing readings unavailable; the fixtures use fake EGL and NVML DSOs. Session RAM
   (`session_memory`) walks page tables, so it runs on its own signal-blocking thread every 5 seconds and the render
   path only loads the atomic result. The overlay panel
   (`StatsOverlay`) is one ARGB image: an Android window backend shows it as a popup layer, and the X11 desktop
   HUD helper draws the same image from the figures in its `Packet` (`overlay_stats` builds both). Never draw
   statistics through guest GL or Vulkan state. Mode/title/overlay defaults live in `DebugFlags.hpp`.
+  An Android window's API label follows the present path: pixel presents read Vulkan while a device lives
+  (`vkCreateDevice` less `vkDestroyDevice`), whatever GL contexts the app also makes current; `window_stats_clock` covers it.
   The panel follows MangoHud's default look (colours from its `MangoHud.conf`). `overlay_rows` builds rows of
   cells and `render_overlay` lays them out and rasterizes Roboto Medium from `Include/Generated/OverlayFont.hpp`
   (outlines, so any size; `Tools/CodeGen/overlayfont.py FONT.ttf OUT` writes it and names the font's version and
-  SHA-256; `make generated-check` does not cover it, having no font to read). Keep the panel's width steady: a cell's
+  SHA-256; `make generated-check` does not cover it, having no font to read). The rounded background is drawn once per
+  panel size and radius and copied on later refreshes, so keep the panel's width steady: a cell's
   `reserve` and `reserve_unit` hold room for the widest figure and unit, and notes are cut to the table's width.
   The frame-time graph reads `Clock`'s ring of presentation gaps (`kFrameHistory`), sent in the `Packet`. The 5x7
   bitmap font in `StatsOverlay.cpp` is only for the separate stats window.

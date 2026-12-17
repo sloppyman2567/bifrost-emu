@@ -49,6 +49,8 @@ FRINTZ     RoundFp        0xBFBFFC00 0x0EA19800 d,n    fp_lanes
 FRINTI     RoundFp        0xBFBFFC00 0x2EA19800 d,n    fp_lanes
 FRINTP     RoundFp        0xBFBFFC00 0x0EA18800 d,n    fp_lanes
 SCVTF_2D   Convert64      0xBFFFFC00 0x0E61D800 d,n    q
+UCVTF_2D   Convert64      0xBFFFFC00 0x2E61D800 d,n    q
+FCVTZU_2D  Convert64      0xBFFFFC00 0x2EE1B800 d,n    q
 FCVTZS_2D  Convert64      0xBFFFFC00 0x0EE1B800 d,n    q
 ADD_D      ScalarAdd      0xFFE0FC00 0x5EE08400 d,n,m  -
 ADDV       ReduceAdd      0xBF3FFC00 0x0E31B800 d,n    across_size
@@ -100,3 +102,53 @@ FCVTN_V    RoundConvertFp 0x9FBFFC00 0x0E21A800 d,n    fp_lanes
 FCVTP_V    RoundConvertFp 0x9FBFFC00 0x0EA1A800 d,n    fp_lanes
 FCVTM_V    RoundConvertFp 0x9FBFFC00 0x0E21B800 d,n    fp_lanes
 FCVTA_V    RoundConvertFp 0x9FBFFC00 0x0E21C800 d,n    fp_lanes
+
+# Saturating and rounding integer forms. The byte and halfword vector SQADD/UQADD/SQSUB/UQSUB
+# have their own inline lowering (simd_dp.txt), so these rows start at 32-bit lanes.
+SQADD      SatAddSub      0x9F20FC00 0x0E200C00 d,n,m  sz >= 2 && (sz < 3 || q)
+SQSUB      SatAddSub      0x9F20FC00 0x0E202C00 d,n,m  sz >= 2 && (sz < 3 || q)
+SQADD_S    SatAddSub      0xDF20FC00 0x5E200C00 d,n,m  -
+SQSUB_S    SatAddSub      0xDF20FC00 0x5E202C00 d,n,m  -
+SQSHL      SatRoundShift  0x9F20FC00 0x0E204C00 d,n,m  sz < 3 || q
+SRSHL      SatRoundShift  0x9F20FC00 0x0E205400 d,n,m  sz < 3 || q
+SQRSHL     SatRoundShift  0x9F20FC00 0x0E205C00 d,n,m  sz < 3 || q
+SQSHL_S    SatRoundShift  0xDF20FC00 0x5E204C00 d,n,m  -
+SRSHL_D    SatRoundShift  0xDF20FC00 0x5E205400 d,n,m  sz == 3
+SQRSHL_S   SatRoundShift  0xDF20FC00 0x5E205C00 d,n,m  -
+SSHL_D     SatRoundShift  0xDF20FC00 0x5E204400 d,n,m  sz == 3
+SQDMULH    SatMulHigh     0x9F20FC00 0x0E20B400 d,n,m  sz == 1 || sz == 2
+SQDMULH_S  SatMulHigh     0xDF20FC00 0x5E20B400 d,n,m  sz == 1 || sz == 2
+SQDMULH_E  SatMulHigh     0xBF00E400 0x0F00C000 d,n,m  sz == 1 || sz == 2
+SQDMULH_ES SatMulHigh     0xFF00E400 0x5F00C000 d,n,m  sz == 1 || sz == 2
+SUQADD     SatUnary       0x9F3FFC00 0x0E203800 d,n    sz < 3 || q
+SQABS      SatUnary       0x9F3FFC00 0x0E207800 d,n    sz < 3 || q
+SUQADD_S   SatUnary       0xDF3FFC00 0x5E203800 d,n    -
+SQABS_S    SatUnary       0xDF3FFC00 0x5E207800 d,n    -
+SQSHLU     SatShiftImm    0xBF80FC00 0x2F006400 d,n    h && (h < 8 || q)
+SQSHL_I    SatShiftImm    0x9F80FC00 0x0F007400 d,n    h && (h < 8 || q)
+SQSHLU_S   SatShiftImm    0xFF80FC00 0x7F006400 d,n    h
+SQSHL_IS   SatShiftImm    0xDF80FC00 0x5F007400 d,n    h
+SQDMLAL    SatMulLong     0xBF20FC00 0x0E209000 d,n,m  sz == 1 || sz == 2
+SQDMLSL    SatMulLong     0xBF20FC00 0x0E20B000 d,n,m  sz == 1 || sz == 2
+SQDMULL    SatMulLong     0xBF20FC00 0x0E20D000 d,n,m  sz == 1 || sz == 2
+SQDMLAL_S  SatMulLong     0xFF20FC00 0x5E209000 d,n,m  sz == 1 || sz == 2
+SQDMLSL_S  SatMulLong     0xFF20FC00 0x5E20B000 d,n,m  sz == 1 || sz == 2
+SQDMULL_S  SatMulLong     0xFF20FC00 0x5E20D000 d,n,m  sz == 1 || sz == 2
+SQDMLAL_E  SatMulLong     0xBF00F400 0x0F003000 d,n,m  sz == 1 || sz == 2
+SQDMLSL_E  SatMulLong     0xBF00F400 0x0F007000 d,n,m  sz == 1 || sz == 2
+SQDMULL_E  SatMulLong     0xBF00F400 0x0F00B000 d,n,m  sz == 1 || sz == 2
+SQDMLAL_ES SatMulLong     0xFF00F400 0x5F003000 d,n,m  sz == 1 || sz == 2
+SQDMLSL_ES SatMulLong     0xFF00F400 0x5F007000 d,n,m  sz == 1 || sz == 2
+SQDMULL_ES SatMulLong     0xFF00F400 0x5F00B000 d,n,m  sz == 1 || sz == 2
+
+# Vector conversions with fraction bits (immh:immb): .2s/.4s when immh is 01xx, .2d when 1xxx.
+CVTF_FIX   FixedConvert   0x9F80FC00 0x0F00E400 d,n    (h >= 4 && h < 8) || (h >= 8 && q)
+FCVTZ_FIX  FixedConvert   0x9F80FC00 0x0F00FC00 d,n    (h >= 4 && h < 8) || (h >= 8 && q)
+
+# Scalar pairwise reductions (ADDP Dd; FADDP, FMAXP, FMINP, FMAXNMP, FMINNMP) and FP across-lanes on .4s.
+ADDP_D     PairScalar     0xFFFFFC00 0x5EF1B800 d,n    -
+FADDP_S    PairScalar     0xFFBFFC00 0x7E30D800 d,n    -
+FMAXNMP_S  PairScalar     0xFF3FFC00 0x7E30C800 d,n    -
+FMAXP_S    PairScalar     0xFF3FFC00 0x7E30F800 d,n    -
+FMAXNMV    AcrossFp       0xFF7FFC00 0x6E30C800 d,n    -
+FMAXV      AcrossFp       0xFF7FFC00 0x6E30F800 d,n    -

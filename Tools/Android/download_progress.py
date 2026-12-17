@@ -5,7 +5,8 @@ crashed run never throws away what arrived: the next run asks the server for the
 again when the server cannot resume. The finished file is checked before it replaces the destination.
 `fetch_ranges` does the same for a file of known size on several mirrors, in parallel byte ranges.
 
-On a terminal one line updates in place:
+On a terminal one line updates in place, dropping the bar first when space is tight. Speed and ETA reflect
+the last few seconds; the final summary uses the average for the whole transfer:
 
     Android 15 system image  [=========>          ]  47%  345.1/734.0 MiB  18.4 MiB/s  ETA 0:21
 
@@ -16,6 +17,7 @@ leaves a one-line summary. Everything goes to stderr.
 A caller that draws the progress itself sets `BIFROST_PROGRESS=inline` (the AppImage's installer does, and it turns
 each `\r`-ended line into its own bar): the in-place line is then written through the pipe as well.
 """
+from collections import deque
 import hashlib
 import http.client
 import os
@@ -66,16 +68,45 @@ class Progress:
         self.resumed = self.done = resumed  # bytes already on disk count towards the total, not the speed
         self.next_percent = resumed * 100 // self.total // 10 * 10 + 10 if self.total and resumed else 10
         self.inline = False
+        self.samples = deque([(self.start, resumed)])
+
+    def sample(self, now):
+        # Keep an anchor just before the three-second window, not one entry per block.
+        if now - self.samples[-1][0] >= 0.2:
+            self.samples.append((now, self.done))
+        while len(self.samples) > 1 and self.samples[1][0] <= now - 3:
+            self.samples.popleft()
 
     def speed(self, now):
-        elapsed = now - self.start
-        return (self.done - self.resumed) / elapsed if elapsed > 0 else 0.0
+        start, count = self.samples[0]
+        return (self.done - count) / (now - start) if now > start else 0.0
+
+    def columns(self):
+        # A carriage return only erases the current physical row, not earlier wrapped rows.
+        try:
+            width = os.get_terminal_size(self.stream.fileno()).columns
+        except (AttributeError, OSError, ValueError):
+            width = 0
+        return max(1, (width or 80) - 1)
+
+    def fit(self, *variants):
+        """Prefer full detail, then abbreviate the (ASCII) download label on narrow terminals."""
+        width = self.columns()
+        for detail in variants:
+            if len(self.label) + len(detail) <= width:
+                return self.label + detail
+        detail = variants[-1]
+        room = width - len(detail)
+        if room < 5:
+            return detail.lstrip()[:width]
+        return self.label[:room - 3] + "..." + detail
 
     def line(self, now):
         speed = self.speed(now)
         rate = f"{format_size(int(speed))}/s"
         if not self.total:
-            return f"{self.label}  {format_size(self.done)}  {rate}"
+            text = f"  {format_size(self.done)}  {rate}"
+            return self.fit(text) if self.tty else self.label + text
         fraction = min(1.0, self.done / self.total)
         eta = f"  ETA {format_time((self.total - self.done) / speed)}" if speed > 0 and now - self.start >= 1 else ""
         text = f"{format_size(self.done)}/{format_size(self.total)}  {rate}{eta}"
@@ -83,11 +114,16 @@ class Progress:
             return f"{self.label}: {int(fraction * 100)}%  {text}"
         filled = int(fraction * BAR)
         bar = "=" * max(0, filled - 1) + (">" if 0 < filled < BAR else "=" if filled else "") + " " * (BAR - filled)
-        return f"{self.label}  [{bar}] {int(fraction * 100):3d}%  {text}"
+        percent = f"{int(fraction * 100):3d}%"
+        full = f"  [{bar}] {percent}  {text}"
+        if not self.tty:  # AppImage parses the full bar through a pipe.
+            return self.label + full
+        return self.fit(full, f"  {percent}  {text}", f"  {percent}  {rate}{eta}", f"  {percent}  {rate}")
 
     def advance(self, count):
         self.done += count
         now = self.clock()
+        self.sample(now)
         if self.live:
             if now - self.drawn >= 0.2:
                 self.drawn = now
@@ -118,7 +154,8 @@ class Progress:
         self.clear()
         if self.inline or elapsed >= 1 or self.done >= 1 << 20:
             rate = f" ({format_size(int((self.done - self.resumed) / elapsed))}/s)" if elapsed >= 1 else ""
-            self.stream.write(f"{self.label}: {format_size(self.done)} in {format_time(elapsed)}{rate}\n")
+            summary = f": {format_size(self.done)} in {format_time(elapsed)}{rate}"
+            self.stream.write((self.fit(summary) if self.tty else self.label + summary) + "\n")
         self.stream.flush()
 
 
@@ -426,6 +463,10 @@ def fetch_ranges(urls, destination, label, size, check=None, fallback=None, open
             for thread in threads:
                 while thread.is_alive():
                     thread.join(0.2)
+                    if progress.live and thread.is_alive():
+                        # A slow final mirror can stop delivering complete blocks for seconds.
+                        with lock:
+                            progress.advance(0)
         except KeyboardInterrupt:
             stop.set()
             progress.clear()

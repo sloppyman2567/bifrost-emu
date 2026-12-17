@@ -1,0 +1,46 @@
+# Use a controller and adjust the picture
+
+[All guides](../README.md) · [Install a game](ANDROID_APK.md) · [Keep your saves](Saves.md)
+
+## In the library
+
+Move with the left stick or D-pad. Press **A** to choose the highlighted action or **B** to go back.
+These names use the Xbox layout. On a PlayStation pad, the bottom button is **Cross**.
+
+- **Start** opens the library menu. Choose **Install APK…** to add a game or **Desktop layout** to search.
+- **Y** opens the selected game's menu. **Select/View** opens its last session when one is available.
+- To change a setting in the gamepad layout, open **Settings**, move up or down to the row and use
+  **Left/Right** to change a choice or **A** to flip a switch. **Start** saves. **B** cancels.
+  In this screen **Y** restores defaults instead of opening the menu.
+
+## Play a touch-only game
+
+If the pad works in the library but the game expects a tap, try this **in the game**:
+
+1. Press **Start + Select** together. A touch cursor should appear.
+2. Move it with the **left stick** and press **A** to tap. Hold **A** and move the stick to drag.
+   Hold **X** to keep a second finger in one spot. For finer movement, hold the **left trigger**.
+3. Press **Start + Select** again to return to regular gamepad input.
+
+The cursor hides after four seconds. Move the stick to bring it back.
+Still no cursor? Check the game's **Settings → Controller** in Asgard, save and restart the game.
+
+- **Auto** lets you switch between the two modes with the shortcut.
+- **Touch cursor always on** starts with the cursor.
+- **Gamepad only** gives Start and Select to the game. The cursor shortcut won't work.
+
+## Fix the picture
+
+Press **F11** in the game to enter or leave fullscreen. For other changes, open the game's **Settings**
+in Asgard, save and restart the game. Try one change at a time.
+
+- **Stretched image:** set **Window** to **Keep the app's shape**. Black bars can appear when the shapes differ.
+  Move the pointer onto the picture to zoom or pan with the mouse wheel. Scrolling over the black bars does nothing.
+- **Slow at fullscreen:** try a lower **Resolution**. This changes how much the game draws, not the size of your window.
+- **Uneven motion:** try **Frame rate → 60 Hz**. This changes the refresh rate the game sees,
+  not your monitor's settings. Switch back to **Match the display** to undo it.
+
+To undo one change, put that setting back. **Restore defaults** resets the whole profile when you save.
+You don't need to clear game data.
+
+[Full gamepad reference](../Development/Android/ANDROID_APK_REFERENCE.md#gamepad) · [All settings](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings)

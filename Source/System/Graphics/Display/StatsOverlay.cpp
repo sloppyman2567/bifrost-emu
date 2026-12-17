@@ -269,15 +269,17 @@ std::shared_ptr<const GlyphBitmap> cached_glyph(const font::Glyph &g, double px,
   return cache.emplace(key, std::make_shared<const GlyphBitmap>(rasterize(g, px, phase))).first->second;
 }
 
+// std::lround for a value in 0..255, without the library call it costs per channel.
+uint32_t round_channel(double value) { return static_cast<uint32_t>(value + 0.5); }
 // Straight-alpha "over": `rgb` at `alpha` on top of what the pixel holds.
 void blend(uint32_t &pixel, uint32_t rgb, double alpha) {
   alpha = std::min(alpha, 1.0);
   if (alpha <= 0) return;
   const double below = (pixel >> 24) / 255.0, result = alpha + below * (1 - alpha);
-  uint32_t out = static_cast<uint32_t>(std::lround(result * 255)) << 24;
+  uint32_t out = round_channel(result * 255) << 24;
   for (int shift = 0; shift <= 16; shift += 8) {
     const double on = (rgb >> shift) & 0xFF, under = (pixel >> shift) & 0xFF;
-    out |= static_cast<uint32_t>(std::lround((on * alpha + under * below * (1 - alpha)) / result)) << shift;
+    out |= round_channel((on * alpha + under * below * (1 - alpha)) / result) << shift;
   }
   pixel = out;
 }
@@ -322,7 +324,8 @@ void draw_graph(OverlayImage &image, const std::vector<float> &samples, int x0, 
       for (int x = from_x; x <= to_x; ++x) {
         const double px = x + 0.5, py = y + 0.5;
         const double t = length2 > 0 ? std::clamp(((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / length2, 0.0, 1.0) : 0;
-        const double distance = std::hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
+        const double dx = px - (ax + t * (bx - ax)), dy = py - (ay + t * (by - ay));
+        const double distance = std::sqrt(dx * dx + dy * dy);  // short distances: hypot's overflow care is not needed
         float &c = cover[static_cast<size_t>(y) * w + x];
         c = std::max(c, static_cast<float>(std::clamp(thickness / 2 + 0.5 - distance, 0.0, 1.0)));
       }
@@ -467,7 +470,7 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   rows.push_back(table_row({{"CPU", "", kCpuLabel, "", ""}, figure(r.cpu_percent, "%", load_color(r.cpu_percent), "100"),
                             figure(r.cpu_temp, degrees.c_str(), heat_color(r.cpu_temp), "100")}));
   const bool vram = s.vram_known && s.vram_total;
-  rows.push_back(table_row({{"VRAM", "", kVramLabel, "", ""},
+  rows.push_back(table_row({{s.nvidia_vram ? "VRAM (GPU)" : "VRAM", "", kVramLabel, "", ""},
                             memory(vram, s.vram_used, fraction_percent(s.vram_used, s.vram_total)),
                             total_memory(vram, s.vram_total)}));
   rows.push_back(table_row({{"RAM", "", kRamLabel, "", ""},
@@ -535,18 +538,27 @@ OverlayImage render_overlay(const std::vector<OverlayRow> &rows, int font_px) {
   OverlayImage image;
   image.w = static_cast<int>(std::ceil(inner_w + 2 * pad_x));
   image.h = static_cast<int>(std::ceil(content_h + 2 * pad_y));
-  image.argb.assign(static_cast<size_t>(image.w) * image.h, 0);
-  // A rounded panel; the corner pixels are blended by how much of them the curve covers.
+  // A rounded panel; the corner pixels are blended by how much of them the curve covers. Its size stays steady while
+  // the figures change (the cells' reserves), so it is drawn once per size and copied.
   const double radius = 0.3 * S;
-  for (int y = 0; y < image.h; ++y)
-    for (int x = 0; x < image.w; ++x) {
-      const double px = x + 0.5, py = y + 0.5;
-      const double cx = std::clamp(px, radius, image.w - radius), cy = std::clamp(py, radius, image.h - radius);
-      const double inside = radius - std::hypot(px - cx, py - cy);  // positive inside the curve; the straight sides are inside
-      const double coverage = std::clamp(inside + 0.5, 0.0, 1.0);
-      const auto alpha = static_cast<uint32_t>(std::lround((kPanel >> 24) * coverage));
-      image.argb[static_cast<size_t>(y) * image.w + x] = alpha ? alpha << 24 | (kPanel & 0xFFFFFF) : 0;
-    }
+  thread_local OverlayImage panel;
+  thread_local double panel_radius = 0;
+  if (panel.w != image.w || panel.h != image.h || panel_radius != radius) {
+    panel.w = image.w;
+    panel.h = image.h;
+    panel_radius = radius;
+    panel.argb.assign(static_cast<size_t>(image.w) * image.h, 0);
+    for (int y = 0; y < image.h; ++y)
+      for (int x = 0; x < image.w; ++x) {
+        const double px = x + 0.5, py = y + 0.5;
+        const double cx = std::clamp(px, radius, image.w - radius), cy = std::clamp(py, radius, image.h - radius);
+        const double inside = radius - std::hypot(px - cx, py - cy);  // positive inside the curve; the straight sides are inside
+        const double coverage = std::clamp(inside + 0.5, 0.0, 1.0);
+        const auto alpha = static_cast<uint32_t>(std::lround((kPanel >> 24) * coverage));
+        panel.argb[static_cast<size_t>(y) * image.w + x] = alpha ? alpha << 24 | (kPanel & 0xFFFFFF) : 0;
+      }
+  }
+  image.argb = panel.argb;
   std::vector<Placed> placed;
   double top = pad_y;
   const double right_edge = pad_x + inner_w;

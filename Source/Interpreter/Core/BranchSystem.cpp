@@ -84,12 +84,10 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
             {
                 // Advance cpu.pc to the return address (the instruction
                 // after SVC) BEFORE calling the syscall handler. This
-                // matters for signal delivery: if a signal arrives
-                // during a blocking syscall (e.g., read), the signal
-                // frame's saved PC must be the return address, NOT the
-                // SVC instruction. Otherwise, after the handler runs
-                // and calls rt_sigreturn, the SVC would be re-executed,
-                // re-entering the blocking syscall forever.
+                // matters for signal delivery. A syscall returning
+                // EINTR saves that return PC, not the SVC address.
+                // The shared handler can separately save the SVC PC and
+                // original X0 for a Linux restartable syscall.
                 //
                 // The check `cpu.pc != old_pc` below still works for
                 // detecting syscalls that change PC (execve, sigreturn):

@@ -1,0 +1,313 @@
+#version 450
+// astc_decode.comp — ASTC LDR 2D decode on the GPU, one invocation per texel: the port of AstcDecode.cpp (Khronos Data
+// Format Specification, ASTC chapter), bit-exact with it, magenta for illegal encodings included. Each texel reads its
+// block's header and decodes only the endpoints of its partition and the four grid weights it interpolates.
+// Output: RGBA8 packed R | G<<8 | B<<16 | A<<24, row pitch = width. The unquantization tables come from
+// astc_unquantization_tables(). Compiled into Include/Generated/TextureCodecSpirv.hpp by Tools/CodeGen/spirvgen.py.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 0) readonly buffer Astc { uint astc[]; };
+layout(std430, binding = 1) readonly buffer Tables { uint color_tab[21 * 256]; uint weight_tab[21 * 32]; };
+layout(std430, binding = 2) writeonly buffer Out { uint rgba[]; };
+// astc_base and astc_row_uints count 32-bit words of the input buffer (row pitch: one row of ASTC blocks).
+layout(push_constant) uniform Params { int width, height, bw, bh, srgb, astc_base, astc_row_uints; } pc;
+
+const int kRBits[21]   = int[21](1, 0, 2, 0, 1, 3, 1, 2, 4, 2, 3, 5, 3, 4, 6, 4, 5, 7, 5, 6, 8);
+const int kRTrits[21]  = int[21](0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+const int kRQuints[21] = int[21](0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0);
+const int kMinColorRange = 4;
+
+uvec4 blk;
+
+// n bits (0..32) at bit `pos` of the 128-bit block; bits past bit 127 read as zero.
+uint bits(int pos, int n) {
+    if (n <= 0 || pos >= 128 || pos < 0) return 0u;
+    int w = pos >> 5, s = pos & 31;
+    uint v = blk[w] >> s;
+    if (s != 0 && w < 3) v |= blk[w + 1] << (32 - s);
+    return n >= 32 ? v : (v & ((1u << n) - 1u));
+}
+// A sequence of `limit` bits: forward from block bit `base`, or (rev) growing down from bit 127. Bits past the end read zero.
+uint seq_bits(bool rev, int base, int pos, int n, int limit) {
+    int m = min(n, limit - pos);
+    if (m <= 0) return 0u;
+    if (!rev) return bits(base + pos, m);
+    uint x = bits(128 - pos - m, m);
+    return bitfieldReverse(x) >> (32 - m);
+}
+
+int ise_bits(int count, int r) {
+    return count * kRBits[r] + (kRTrits[r] != 0 ? (8 * count + 4) / 5 : 0) + (kRQuints[r] != 0 ? (7 * count + 2) / 3 : 0);
+}
+
+uint trit_of(uint T, int j) {
+    uint C, t4, t3;
+    if (((T >> 2) & 7u) == 7u) { C = (((T >> 5) & 7u) << 2) | (T & 3u); t4 = 2u; t3 = 2u; }
+    else {
+        C = T & 0x1Fu;
+        if (((T >> 5) & 3u) == 3u) { t4 = 2u; t3 = (T >> 7) & 1u; }
+        else { t4 = (T >> 7) & 1u; t3 = (T >> 5) & 3u; }
+    }
+    uint t2, t1, t0;
+    if ((C & 3u) == 3u) {
+        t2 = 2u; t1 = (C >> 4) & 1u;
+        t0 = (((C >> 3) & 1u) << 1) | (((C >> 2) & 1u) & ~(C >> 3) & 1u);
+    } else if (((C >> 2) & 3u) == 3u) { t2 = 2u; t1 = 2u; t0 = C & 3u; }
+    else {
+        t2 = (C >> 4) & 1u; t1 = (C >> 2) & 3u;
+        t0 = (((C >> 1) & 1u) << 1) | ((C & 1u) & ~(C >> 1) & 1u);
+    }
+    return j == 0 ? t0 : j == 1 ? t1 : j == 2 ? t2 : j == 3 ? t3 : t4;
+}
+
+uint quint_of(uint Q, int j) {
+    uint q2, q1, q0, C;
+    if (((Q >> 1) & 3u) == 3u && ((Q >> 5) & 3u) == 0u) {
+        q2 = ((Q & 1u) << 2) | ((((Q >> 4) & 1u) & ~Q & 1u) << 1) | (((Q >> 3) & 1u) & ~Q & 1u);
+        q1 = 4u; q0 = 4u;
+    } else {
+        if (((Q >> 1) & 3u) == 3u) { q2 = 4u; C = (((Q >> 3) & 3u) << 3) | ((~(Q >> 5) & 3u) << 1) | (Q & 1u); }
+        else { q2 = (Q >> 5) & 3u; C = Q & 0x1Fu; }
+        if ((C & 7u) == 5u) { q1 = 4u; q0 = (C >> 3) & 3u; }
+        else { q1 = (C >> 3) & 3u; q0 = C & 7u; }
+    }
+    return j == 0 ? q0 : j == 1 ? q1 : q2;
+}
+
+// Value i of an integer sequence of range r (random access: only its trit/quint group is read).
+uint ise_value(bool rev, int base, int limit, int i, int r) {
+    int n = kRBits[r];
+    if (kRTrits[r] != 0) {
+        int b = i / 5, j = i - b * 5, p = b * (8 + 5 * n);
+        int moff = j == 0 ? 0 : j == 1 ? n + 2 : j == 2 ? 2 * n + 4 : j == 3 ? 3 * n + 5 : 4 * n + 7;
+        uint m = seq_bits(rev, base, p + moff, n, limit);
+        uint T = seq_bits(rev, base, p + n, 2, limit) | (seq_bits(rev, base, p + 2 * n + 2, 2, limit) << 2) |
+                 (seq_bits(rev, base, p + 3 * n + 4, 1, limit) << 4) | (seq_bits(rev, base, p + 4 * n + 5, 2, limit) << 5) |
+                 (seq_bits(rev, base, p + 5 * n + 7, 1, limit) << 7);
+        return (trit_of(T, j) << n) | m;
+    }
+    if (kRQuints[r] != 0) {
+        int b = i / 3, j = i - b * 3, p = b * (7 + 3 * n);
+        int moff = j == 0 ? 0 : j == 1 ? n + 3 : 2 * n + 5;
+        uint m = seq_bits(rev, base, p + moff, n, limit);
+        uint Q = seq_bits(rev, base, p + n, 3, limit) | (seq_bits(rev, base, p + 2 * n + 3, 2, limit) << 3) |
+                 (seq_bits(rev, base, p + 3 * n + 5, 2, limit) << 5);
+        return (quint_of(Q, j) << n) | m;
+    }
+    return seq_bits(rev, base, i * n, n, limit);
+}
+
+uint hash52(uint p) {
+    p ^= p >> 15; p -= p << 17; p += p << 7; p += p << 4;
+    p ^= p >> 5;  p += p << 16; p ^= p >> 7; p ^= p >> 3;
+    p ^= p << 6;  p ^= p >> 17;
+    return p;
+}
+
+int select_partition(int seed, int x, int y, int partitions, bool small_block) {
+    if (small_block) { x <<= 1; y <<= 1; }
+    seed += (partitions - 1) * 1024;
+    uint rnum = hash52(uint(seed));
+    uint s[12];
+    s[0] = rnum & 0xFu; s[1] = (rnum >> 4) & 0xFu; s[2] = (rnum >> 8) & 0xFu; s[3] = (rnum >> 12) & 0xFu;
+    s[4] = (rnum >> 16) & 0xFu; s[5] = (rnum >> 20) & 0xFu; s[6] = (rnum >> 24) & 0xFu; s[7] = (rnum >> 28) & 0xFu;
+    s[8] = (rnum >> 18) & 0xFu; s[9] = (rnum >> 22) & 0xFu; s[10] = (rnum >> 26) & 0xFu;
+    s[11] = ((rnum >> 30) | (rnum << 2)) & 0xFu;
+    for (int i = 0; i < 12; i++) s[i] = (s[i] * s[i]) & 0xFFu;
+    int sh1, sh2;
+    if ((seed & 1) != 0) { sh1 = (seed & 2) != 0 ? 4 : 5; sh2 = partitions == 3 ? 6 : 5; }
+    else { sh1 = partitions == 3 ? 6 : 5; sh2 = (seed & 2) != 0 ? 4 : 5; }
+    int sh3 = (seed & 0x10) != 0 ? sh1 : sh2;
+    s[0] >>= sh1; s[1] >>= sh2; s[2] >>= sh1; s[3] >>= sh2;
+    s[4] >>= sh1; s[5] >>= sh2; s[6] >>= sh1; s[7] >>= sh2;
+    s[8] >>= sh3; s[9] >>= sh3; s[10] >>= sh3; s[11] >>= sh3;
+    int a = (int(s[0]) * x + int(s[1]) * y + int(rnum >> 14)) & 0x3F;
+    int b = (int(s[2]) * x + int(s[3]) * y + int(rnum >> 10)) & 0x3F;
+    int c = (int(s[4]) * x + int(s[5]) * y + int(rnum >> 6)) & 0x3F;
+    int d = (int(s[6]) * x + int(s[7]) * y + int(rnum >> 2)) & 0x3F;
+    if (partitions < 4) d = 0;
+    if (partitions < 3) c = 0;
+    if (a >= b && a >= c && a >= d) return 0;
+    if (b >= c && b >= d) return 1;
+    if (c >= d) return 2;
+    return 3;
+}
+
+// "Block Mode": returns false for reserved/void-extent encodings.
+bool decode_block_mode(uint b, out int gw, out int gh, out bool dual, out int range) {
+    int lw = 0, lh = 0;
+    uint rho;
+    dual = ((b >> 10) & 1u) != 0u;
+    bool high = ((b >> 9) & 1u) != 0u;
+    gw = 0; gh = 0; range = 0;
+    if ((b & 3u) != 0u) {
+        rho = ((b >> 4) & 1u) | ((b & 1u) << 1) | (((b >> 1) & 1u) << 2);
+        int a = int((b >> 5) & 3u), bb = int((b >> 7) & 3u);
+        uint k = (b >> 2) & 3u;
+        if (k == 0u) { lw = bb + 4; lh = a + 2; }
+        else if (k == 1u) { lw = bb + 8; lh = a + 2; }
+        else if (k == 2u) { lw = a + 2; lh = bb + 8; }
+        else if ((b & 0x100u) != 0u) { lw = int((b >> 7) & 1u) + 2; lh = a + 2; }
+        else { lw = a + 2; lh = int((b >> 7) & 1u) + 6; }
+    } else {
+        rho = ((b >> 4) & 1u) | (((b >> 2) & 1u) << 1) | (((b >> 3) & 1u) << 2);
+        if (((b >> 2) & 3u) == 0u) return false;
+        uint sel = (b >> 7) & 3u;
+        int a = int((b >> 5) & 3u);
+        if (sel == 0u) { lw = 12; lh = a + 2; }
+        else if (sel == 1u) { lw = a + 2; lh = 12; }
+        else if (sel == 2u) { lw = a + 6; lh = int((b >> 9) & 3u) + 6; dual = false; high = false; }
+        else {
+            if (a == 0) { lw = 6; lh = 10; }
+            else if (a == 1) { lw = 10; lh = 6; }
+            else return false;
+        }
+    }
+    if (rho < 2u) return false;
+    gw = lw; gh = lh;
+    range = int(rho) - 2 + (high ? 6 : 0);
+    return true;
+}
+
+int clamp8(int v) { return clamp(v, 0, 255); }
+void bts(inout int a, inout int b) {  // bit_transfer_signed
+    b >>= 1; b |= a & 0x80; a >>= 1; a &= 0x3F;
+    if ((a & 0x20) != 0) a -= 0x40;
+}
+ivec4 blue_contract(int r, int g, int b, int a) { return ivec4((r + b) >> 1, (g + b) >> 1, b, a); }
+
+// "LDR Endpoint Decoding"; false for HDR modes.
+bool decode_endpoints(int cem, int v[8], out ivec4 e0, out ivec4 e1) {
+    e0 = ivec4(0); e1 = ivec4(0);
+    if (cem == 0) { e0 = ivec4(v[0], v[0], v[0], 255); e1 = ivec4(v[1], v[1], v[1], 255); return true; }
+    if (cem == 1) {
+        int L0 = (v[0] >> 2) | (v[1] & 0xC0), L1 = min(L0 + (v[1] & 0x3F), 255);
+        e0 = ivec4(L0, L0, L0, 255); e1 = ivec4(L1, L1, L1, 255); return true;
+    }
+    if (cem == 4) { e0 = ivec4(v[0], v[0], v[0], v[2]); e1 = ivec4(v[1], v[1], v[1], v[3]); return true; }
+    if (cem == 5) {
+        int v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3];
+        bts(v1, v0); bts(v3, v2);
+        e0 = clamp(ivec4(v0, v0, v0, v2), 0, 255);
+        e1 = ivec4(clamp8(v0 + v1), clamp8(v0 + v1), clamp8(v0 + v1), clamp8(v2 + v3));
+        return true;
+    }
+    if (cem == 6) {
+        e0 = ivec4((v[0] * v[3]) >> 8, (v[1] * v[3]) >> 8, (v[2] * v[3]) >> 8, 255);
+        e1 = ivec4(v[0], v[1], v[2], 255); return true;
+    }
+    if (cem == 8 || cem == 12) {
+        int a0 = cem == 12 ? v[6] : 255, a1 = cem == 12 ? v[7] : 255;
+        int s0 = v[0] + v[2] + v[4], s1 = v[1] + v[3] + v[5];
+        if (s1 >= s0) { e0 = ivec4(v[0], v[2], v[4], a0); e1 = ivec4(v[1], v[3], v[5], a1); }
+        else { e0 = blue_contract(v[1], v[3], v[5], a1); e1 = blue_contract(v[0], v[2], v[4], a0); }
+        return true;
+    }
+    if (cem == 9 || cem == 13) {
+        int v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3], v4 = v[4], v5 = v[5];
+        int v6 = cem == 13 ? v[6] : 255, v7 = 0;
+        bts(v1, v0); bts(v3, v2); bts(v5, v4);
+        if (cem == 13) { v7 = v[7]; bts(v7, v6); }
+        if (v1 + v3 + v5 >= 0) { e0 = ivec4(v0, v2, v4, v6); e1 = ivec4(v0 + v1, v2 + v3, v4 + v5, v6 + v7); }
+        else { e0 = blue_contract(v0 + v1, v2 + v3, v4 + v5, v6 + v7); e1 = blue_contract(v0, v2, v4, v6); }
+        e0 = clamp(e0, 0, 255); e1 = clamp(e1, 0, 255);
+        return true;
+    }
+    if (cem == 10) {
+        e0 = ivec4((v[0] * v[3]) >> 8, (v[1] * v[3]) >> 8, (v[2] * v[3]) >> 8, v[4]);
+        e1 = ivec4(v[0], v[1], v[2], v[5]); return true;
+    }
+    return false;
+}
+
+const uint kMagenta = 0xFFFF00FFu;
+
+uint decode_texel(int bw, int bh, int x, int y, bool srgb) {
+    int texels = bw * bh;
+    if (bits(0, 9) == 0x1FCu) {  // void extent
+        bool hdr = bits(9, 1) != 0u, reserved_ok = bits(10, 2) == 3u;
+        uint smin = bits(12, 13), smax = bits(25, 13), tmin = bits(38, 13), tmax = bits(51, 13);
+        bool unbounded = smin == 0x1FFFu && smax == 0x1FFFu && tmin == 0x1FFFu && tmax == 0x1FFFu;
+        if (hdr || !reserved_ok || (!unbounded && (smin >= smax || tmin >= tmax))) return kMagenta;
+        return bits(72, 8) | (bits(88, 8) << 8) | (bits(104, 8) << 16) | (bits(120, 8) << 24);
+    }
+    int gw, gh, wrange; bool dual;
+    bool ok = decode_block_mode(bits(0, 11), gw, gh, dual, wrange);
+    int partitions = int(bits(11, 2)) + 1;
+    int num_weights = gw * gh * (dual ? 2 : 1);
+    if (!ok || gw > bw || gh > bh || (dual && partitions == 4) || num_weights > 64) return kMagenta;
+    int weight_bits = ise_bits(num_weights, wrange);
+    if (weight_bits < 24 || weight_bits > 96) return kMagenta;
+
+    int cem[4] = int[4](0, 0, 0, 0);
+    int extra = 0, config_bits = 17;
+    if (partitions == 1) cem[0] = int(bits(13, 4));
+    else {
+        uint selector = bits(23, 2);
+        if (selector == 0u) { int c = int(bits(25, 4)); for (int i = 0; i < partitions; i++) cem[i] = c; config_bits = 29; }
+        else {
+            extra = 3 * partitions - 4;
+            config_bits = 25 + 3 * partitions;
+            uint field = bits(23, 6) | (bits(128 - weight_bits - extra, extra) << 6);
+            for (int i = 0; i < partitions; i++) {
+                int cls = int(selector) - 1 + int((field >> (2 + i)) & 1u);
+                int mb = int((field >> (2 + partitions + 2 * i)) & 3u);
+                cem[i] = (cls << 2) | mb;
+            }
+        }
+    }
+    int ccs = 0;
+    if (dual) { config_bits += 2; ccs = int(bits(128 - weight_bits - extra - 2, 2)); }
+    int values = 0;
+    for (int i = 0; i < partitions; i++) values += 2 * ((cem[i] >> 2) + 1);
+    int remaining = 128 - config_bits - weight_bits;
+    if (values > 18 || remaining <= 0) return kMagenta;
+    int cr = -1;
+    for (int r = 20; r >= kMinColorRange; r--) if (ise_bits(values, r) <= remaining) { cr = r; break; }
+    if (cr < 0) return kMagenta;
+
+    int seed = int(bits(13, 10));
+    bool small_block = texels < 31;
+    int part = partitions > 1 ? select_partition(seed, x, y, partitions, small_block) : 0;
+    int at = 0;
+    for (int i = 0; i < part; i++) at += 2 * ((cem[i] >> 2) + 1);
+    int n = 2 * ((cem[part] >> 2) + 1);
+    int cbase = partitions == 1 ? 17 : 29, climit = ise_bits(values, cr);
+    int v[8];
+    for (int i = 0; i < 8; i++) v[i] = i < n ? int(color_tab[cr * 256 + ise_value(false, cbase, climit, at + i, cr)]) : 0;
+    ivec4 e0, e1;
+    if (!decode_endpoints(cem[part], v, e0, e1)) return kMagenta;
+
+    int Ds = (1024 + bw / 2) / (bw - 1), Dt = (1024 + bh / 2) / (bh - 1);
+    int gs = ((Ds * x) * (gw - 1) + 32) >> 6, gt = ((Dt * y) * (gh - 1) + 32) >> 6;
+    int js = gs >> 4, fs = gs & 15, jt = gt >> 4, ft = gt & 15;
+    int v0 = js + jt * gw;
+    int w11 = (fs * ft + 8) >> 4, w10 = ft - w11, w01 = fs - w11, w00 = 16 - fs - ft + w11;
+    int grid = gw * gh;
+    int idx[2];
+    for (int p = 0; p < 2; p++) {
+        if (p == 1 && !dual) { idx[1] = idx[0]; break; }
+        int stride = dual ? 2 : 1;
+        int g[4] = int[4](v0, v0 + 1, v0 + gw, v0 + gw + 1);
+        int wv[4];
+        for (int k = 0; k < 4; k++)
+            wv[k] = g[k] < grid ? int(weight_tab[wrange * 32 + ise_value(true, 0, weight_bits, g[k] * stride + p, wrange)]) : 0;
+        idx[p] = (wv[0] * w00 + wv[1] * w01 + wv[2] * w10 + wv[3] * w11 + 8) >> 4;
+    }
+    uint outv = 0u;
+    for (int c = 0; c < 4; c++) {
+        int i = (dual && c == ccs) ? idx[1] : idx[0];
+        int c0 = (e0[c] << 8) | (srgb ? 0x80 : e0[c]);
+        int c1 = (e1[c] << 8) | (srgb ? 0x80 : e1[c]);
+        outv |= uint(((c0 * (64 - i) + c1 * i + 32) >> 6) >> 8) << (8 * c);
+    }
+    return outv;
+}
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
+    if (x >= pc.width || y >= pc.height) return;
+    int bx = x / pc.bw, by = y / pc.bh;
+    int o = pc.astc_base + by * pc.astc_row_uints + bx * 4;
+    blk = uvec4(astc[o], astc[o + 1], astc[o + 2], astc[o + 3]);
+    rgba[y * pc.width + x] = decode_texel(pc.bw, pc.bh, x - bx * pc.bw, y - by * pc.bh, pc.srgb != 0);
+}

@@ -10,10 +10,13 @@
   talk to). A copy reached through the parent's RUNPATH/RPATH or `LD_LIBRARY_PATH`, and
   anything under `/system`, `/vendor`, `/apex`, keeps loading. `--guest-ld` is separate:
   there a real rootfs file wins (below).
-- Every ELF file the loader reads is untrusted: a PT_LOAD or program-header range is checked against the file size, and
+- Every ELF file the loader reads is untrusted: a non-empty PT_LOAD file range or program-header range
+  is checked against the file size, and
   address arithmetic against overflow, before any byte is copied. `ElfLoader::load` does this for programs and
   `--guest-ld` interpreters; the native-linker interpreter copy in `Emulator::load_elf_file` repeats the same checks and
-  throws `interpreter: ...`. Keep the two in step. `test_interp_elf_validation.sh` covers the interpreter case.
+  throws `interpreter: ...`. A pure BSS segment has no bytes to copy; GNU ld can put its nominal aligned offset past
+  EOF. Keep the two in step. `test_elf_bss_only.sh` covers GNU ld output in both paths;
+  `test_interp_elf_validation.sh` checks that the legacy path still rejects invalid file-backed segments.
 - `/proc/self/maps` must contain non-overlapping real ELF/interpreter extents.
   Loading the interpreter does not extend the main ELF's end address; Bionic
   and glibc use the mapping containing SP to find the main stack. Every loader
@@ -37,6 +40,12 @@
 - Keep parsing, relocations, symbol/version lookup, ifunc resolution and dlopen
   lifetimes coherent across the `DynamicLinker/` split. Its private header owns
   shared ELF layouts/constants; trace configuration belongs in shared helpers.
+- A strong function import that nothing defines gets `missing_function_stub_` (`DynamicLinker/MissingSymbols.cpp`),
+  not 0: calling it writes ld.so's `symbol lookup error` line to the guest's stderr and exits 127. Every place that
+  binds a slot calls it (three in `Link.cpp`, two in `Dlopen.cpp`), and a new binding path must too. Weak and data
+  references stay 0 (programs test them), a word that is not a PLT slot is stubbed only when its symbol is typed as a
+  function, and it reports at the call, never at load, so a program with an unused missing import still runs. Under
+  `--guest-ld` the guest's ld.so does its own reporting. `test_missing_symbol.sh` covers it.
 - ld.so never runs the main executable's initializers; `__libc_start_main` does.
   glibc 2.34+ runs the program's non-NULL `init` (legacy `_start`, imports
   `__libc_start_main@GLIBC_2.<34`) or else walks `link_map`, which native dynlink
@@ -88,7 +97,7 @@
   set `BIFROST_ROOT` or confine guest paths. Any native link failure, a missing libc
   included, is fatal (`load_elf_file` throws): there is no guest `ld.so` fallback,
   and an unrelocated program only crashes. `--guest-ld` is chosen up front. `Scripts/Setup/install-rootfs.sh` produces the installable
-  tree ([ROOTFS.md](../../../Docs/ROOTFS.md)); keep its destinations and the
+  tree ([ROOTFS.md](../../../Docs/Development/ROOTFS.md)); keep its destinations and the
   default candidates in step. `test_rootfs_discovery.sh` copies the binary away from the
   checkout so the bundled toolchain cannot mask a lookup failure.
 - Android runtime (`--android-runtime` bootstrap and `execve`): PT_INTERP must be a Bionic `linker64`, else the error

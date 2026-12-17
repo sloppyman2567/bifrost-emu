@@ -65,6 +65,9 @@ final class FrameworkSurfaces {
         boolean cpu;  // frames arrive through the ImageReader (a video), not a native window
         boolean gpu;  // producer's buffers are not CPU-lockable: nothing can be shown
         int frameFormat;  // the HAL format of the last frame shown, to log a change once
+        boolean oversizeLogged;  // the region has been too large to present since the last frame that was shown
+        boolean unplaced;  // the host answered -EAGAIN: the layer is not at x, y with its visible part yet
+        int placeRetries;  // retries posted since the layer was last placed
         boolean closed;
         Entry(SurfaceView view, SurfaceHolder holder, Handler thread, Object owner, long window, ImageReader reader) {
             this.view = view; this.holder = holder; this.thread = thread; this.owner = owner; this.window = window;
@@ -241,7 +244,7 @@ final class FrameworkSurfaces {
                         || entry.format != format;
                 boolean moved = entry == null || entry.width != width || entry.height != height;
                 if (!changed && !moved && entry.x == location[0] && entry.y == location[1] && entry.clipLeft == clip[0]
-                        && entry.clipTop == clip[1] && entry.clipRight == clip[2] && entry.clipBottom == clip[3])
+                        && entry.clipTop == clip[1] && entry.clipRight == clip[2] && entry.clipBottom == clip[3] && !entry.unplaced)
                     continue;
             }
             ((android.graphics.Rect) SURFACE_FRAME.get(view)).set(0, 0, bufferWidth, bufferHeight);
@@ -283,11 +286,7 @@ final class FrameworkSurfaces {
                 entry.format = format;
                 entry.x = location[0]; entry.y = location[1];
                 entry.clipLeft = clip[0]; entry.clipTop = clip[1]; entry.clipRight = clip[2]; entry.clipBottom = clip[3];
-                int positioned = entry.cpu ? placeVisible(entry)
-                        : bufferWidth == width && bufferHeight == height
-                        ? geometry(entry.window, entry.x, entry.y, width, height)
-                        : scaledGeometry(entry.window, entry.x, entry.y, width, height, bufferWidth, bufferHeight);
-                if (positioned != 0) throw new IllegalStateException("Surface geometry: " + positioned);
+                placeLayer(entry, "Surface geometry: ");
             }
             SurfaceHolder holder = view.getHolder();
             for (SurfaceHolder.Callback callback : callbacks(view)) {
@@ -325,7 +324,7 @@ final class FrameworkSurfaces {
         boolean changed;
         synchronized (this) {
             changed = created || entry.width != width || entry.height != height || entry.format != format;
-            if (!changed && entry.x == x && entry.y == y) return true;
+            if (!changed && entry.x == x && entry.y == y && !entry.unplaced) return true;
         }
         if (created) {
             ImageReader reader = newReader(width, height);
@@ -354,8 +353,7 @@ final class FrameworkSurfaces {
             entry.width = width; entry.height = height; entry.format = format;
             entry.x = x; entry.y = y;
             entry.clipLeft = 0; entry.clipTop = 0; entry.clipRight = width; entry.clipBottom = height;
-            int positioned = entry.cpu ? placeVisible(entry) : geometry(entry.window, x, y, width, height);
-            if (positioned != 0) throw new IllegalStateException("taken surface geometry: " + positioned);
+            placeLayer(entry, "taken surface geometry: ");
         }
         if (!changed) return true;
         TAKEN_FRAME_SIZE.invoke(holder, width, height);
@@ -426,6 +424,48 @@ final class FrameworkSurfaces {
         return geometry(entry.window, entry.x + entry.clipLeft, entry.y + entry.clipTop, w, h);
     }
 
+    private static final int EAGAIN = -11;  // both of the layer's buffers are held by the compositor
+    private static final int PLACE_RETRIES = 8, PLACE_RETRY_MS = 16;
+
+    // The layer at its last position, size and visible part: a video layer's pixels, else the window geometry (scaled when
+    // the buffer is not the view's size; a taken surface has no buffer size of its own). The caller holds the lock.
+    private int place(Entry entry) {
+        if (entry.cpu) return placeVisible(entry);
+        int bufferWidth = entry.bufferWidth > 0 ? entry.bufferWidth : entry.width;
+        int bufferHeight = entry.bufferHeight > 0 ? entry.bufferHeight : entry.height;
+        return bufferWidth == entry.width && bufferHeight == entry.height
+                ? geometry(entry.window, entry.x, entry.y, entry.width, entry.height)
+                : scaledGeometry(entry.window, entry.x, entry.y, entry.width, entry.height, bufferWidth, bufferHeight);
+    }
+
+    // Places the layer. -EAGAIN is not an error: the host did not take the change, so the layer stays marked unplaced (the
+    // next update places it again) and a retry is posted to the window's thread in case no update comes, as for a paused
+    // video. Any other failure throws. The caller holds the lock.
+    private void placeLayer(Entry entry, String what) {
+        int result = place(entry);
+        if (result == 0) { entry.unplaced = false; entry.placeRetries = 0; return; }
+        if (result != EAGAIN) throw new IllegalStateException(what + result);
+        entry.unplaced = true;
+        postPlaceRetry(entry);
+    }
+
+    private void postPlaceRetry(Entry entry) {
+        Handler thread = entry.thread;
+        if (thread == null || entry.placeRetries >= PLACE_RETRIES) return;  // the next update still places it
+        entry.placeRetries++;
+        thread.postDelayed(() -> retryPlace(entry), PLACE_RETRY_MS);
+    }
+
+    private void retryPlace(Entry entry) {
+        synchronized (this) {
+            if (entry.closed || stopped || !entry.unplaced) return;
+            int result = place(entry);
+            if (result == 0) { entry.unplaced = false; entry.placeRetries = 0; }
+            else if (result == EAGAIN) postPlaceRetry(entry);
+            // Any other answer (the window is going away) is left to the next update, which throws or destroys the entry.
+        }
+    }
+
 
     // The reader behind every SurfaceView's Surface. It is opaque (PRIVATE), so it checks nothing about a buffer's format and
     // never abandons its queue over one: a codec's YUV, a GPU or CPU producer's RGBA, and a producer that switches between
@@ -435,6 +475,13 @@ final class FrameworkSurfaces {
         return ImageReader.newInstance(width, height, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_CPU_READ_OFTEN);
     }
 
+    // The widest or tallest visible region one present converts: a layer larger than this on its own edge (a full-screen video
+    // on a 5K screen) is not shown, and its frames are skipped without throwing.
+    static final int MAX_PRESENT_EDGE = 4096;
+    static boolean presentable(int regionWidth, int regionHeight) {
+        return regionWidth > 0 && regionHeight > 0 && regionWidth <= MAX_PRESENT_EDGE && regionHeight <= MAX_PRESENT_EDGE;
+    }
+
     // Presents the visible region [left,right) x [top,bottom) of the width x height layer from the image: the host converts
     // only that region, so a video far larger than the window costs what shows. An opaque Image has no planes; its
     // HardwareBuffer is locked for the call and read as RGBA or YUV 4:2:0. The lock does not wait for the producer, so its
@@ -442,7 +489,7 @@ final class FrameworkSurfaces {
     // even on failure. The crop an acquired Image reports is its whole buffer, which is what is presented.
     private int present(Entry entry, int x, int y, Image image, int width, int height, int left, int top, int right, int bottom) {
         int regionWidth = right - left, regionHeight = bottom - top;
-        if (width <= 0 || height <= 0 || regionWidth <= 0 || regionHeight <= 0 || regionWidth > 4096 || regionHeight > 4096)
+        if (width <= 0 || height <= 0 || !presentable(regionWidth, regionHeight))
             throw new IllegalArgumentException("Surface image dimensions");
         // Wait only on a valid fence: an empty one (a producer that had nothing to wait for) answers false to awaitForever()
         // in android-15.0.0_r1, whatever its documentation says (SyncFence.await is "mNativePtr != 0 && nWait(...)").
@@ -495,11 +542,23 @@ final class FrameworkSurfaces {
             entry.cpu = true;
             int w = entry.clipRight - entry.clipLeft, h = entry.clipBottom - entry.clipTop;
             if (w <= 0 || h <= 0) return;  // scrolled out: the layer shows nothing
+            if (!presentable(w, h)) {
+                // Too large to present: present would throw on this thread and the app would close. Skip the frame (the
+                // image closes on return) and keep the layer, so the video returns when the window is smaller.
+                if (!entry.oversizeLogged) {
+                    entry.oversizeLogged = true;
+                    System.out.println("APP_SURFACE_TOO_LARGE " + w + "x" + h);
+                }
+                return;
+            }
             long acquired = System.nanoTime();
             int result = present(entry, entry.x + entry.clipLeft, entry.y + entry.clipTop, image, entry.width,
                     entry.height, entry.clipLeft, entry.clipTop, entry.clipRight, entry.clipBottom);
             long presented = System.nanoTime();
             if (result != 0 && result != -11) throw new IllegalStateException("Surface presentation: " + result);
+            entry.oversizeLogged = false;
+            entry.unplaced = false;  // the frame placed the layer
+            entry.placeRetries = 0;
             note(acquired - start, presented - acquired, (long) w * h);
         } catch (UnsupportedOperationException error) {
             // A frame this path cannot show (a format that is neither RGBA nor YUV 4:2:0, HDR, or an unknown colour

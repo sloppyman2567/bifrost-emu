@@ -87,6 +87,41 @@ class ProgressTests(unittest.TestCase):
         bar.finish()
         self.assertTrue(stream.getvalue().endswith("\r\x1b[Kimage: 50.0 MiB in 0:06 (8.0 MiB/s)\n"))
 
+    def test_slow_tail_uses_recent_bytes_but_summary_averages_only_new_bytes(self):
+        stream, clock = Stream(True), Clock()
+        bar = progress.Progress("image", 1100 * MIB, stream, clock, resumed=76 * MIB)
+        for rate in (99, 1):
+            for _ in range(10):
+                clock.now += 1
+                bar.advance(rate * MIB)
+        self.assertTrue(stream.getvalue().endswith("1.0 MiB/s  ETA 0:24"))
+        for _ in range(3):
+            clock.now += 1
+            bar.advance(0)
+        self.assertTrue(stream.getvalue().endswith("0 B/s"))
+        clock.now += 1
+        bar.advance(24 * MIB)
+        bar.finish()
+        self.assertTrue(stream.getvalue().endswith("in 0:24 (42.7 MiB/s)\n"))
+
+    def test_long_apk_labels_fit_even_after_resizing(self):
+        stream, clock = Stream(True), Clock()
+        stream.fileno = lambda: 1
+        label = "microG com.google.android.gms-252432034.apk"
+        bar = progress.Progress(label, 100 * MIB, stream, clock)
+        for width in (140, 100, 80, 60, 40, 24):
+            with patch.object(os, "get_terminal_size", return_value=os.terminal_size((width, 24))):
+                clock.now += 1
+                bar.advance(10 * MIB)
+                line = stream.getvalue().split("\r\x1b[K")[-1]
+                self.assertLess(len(line), width)
+                self.assertIn("10.0 MiB/s", line)
+                self.assertIn("%", line)
+                self.assertEqual("[" in line, width == 140)
+                if width >= 80:
+                    self.assertIn(label, line)
+        self.assertNotIn("\n", stream.getvalue())
+
     def test_an_installer_that_shows_the_progress_gets_it_through_a_pipe(self):
         # BIFROST_PROGRESS=inline: the AppImage's installer turns each \r-ended line into its own bar and status line, so
         # the percentage reaches it several times a second instead of once per ten percent. No escape codes travel with
@@ -326,6 +361,25 @@ class FetchRangesTests(unittest.TestCase):
 
     def leftovers(self):
         return sorted(path.name for path in self.work.iterdir() if path != self.target)
+
+    def test_live_range_meter_refreshes_while_a_read_is_blocked(self):
+        clock, stream = Clock(), Stream(True)
+        drawn = threading.Event()
+        stream.flush = drawn.set
+
+        def opener(request, timeout):
+            clock.now += 4
+            if not drawn.wait(3):
+                raise AssertionError("no progress update while blocked")
+            response = Response(DATA)
+            response.status = 206
+            response.headers["Content-Range"] = f"bytes 0-{len(DATA) - 1}/{len(DATA)}"
+            return response
+
+        progress.fetch_ranges(["https://fixture.invalid/"], self.target, "image", len(DATA),
+                              segments=1, opener=opener, clock=clock, stream=stream, check=self.check)
+        self.assertIn("0 B/s", stream.getvalue())
+        self.assertEqual(self.target.read_bytes(), DATA)
 
     def test_ranges_come_from_every_mirror_and_leave_no_parts(self):
         first, second = self.serve(), self.serve()

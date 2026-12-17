@@ -151,6 +151,26 @@ uint64_t retire(FrostJIT* retired) {
     return epoch;
 }
 
+uint64_t fence() { return g_epoch.fetch_add(1, std::memory_order_seq_cst) + 1; }
+
+bool passed(uint64_t epoch) {
+    Registry& r = registry();
+    std::lock_guard<std::mutex> g(r.mu);
+    size_t blocking = 0;
+    return quiescent(r, epoch, blocking);
+}
+
+uint64_t passed_epoch() {
+    Registry& r = registry();
+    std::lock_guard<std::mutex> g(r.mu);
+    uint64_t epoch = g_epoch.load(std::memory_order_seq_cst);
+    for (const ThreadSlot* slot : r.slots) {
+        if (slot->parked.load(std::memory_order_seq_cst)) continue;
+        epoch = std::min(epoch, slot->acked.load(std::memory_order_acquire));
+    }
+    return epoch;
+}
+
 void forget(FrostJIT* jit) {
     Registry& r = registry();
     std::unique_lock<std::mutex> lock(r.mu);
@@ -197,6 +217,7 @@ void FrostJIT::retire() {
 // object itself stays, because generated code embeds the address of members such as
 // cache_generation_ and a parked thread may still return through run_block on it.
 void FrostJIT::release_resources() {
+    stop_recycler();  // before taking either lock that a running slice needs
     std::lock_guard<std::mutex> compiling(compile_mutex_);
     std::unique_lock<std::shared_mutex> table(blocks_mutex_);
     if (released_.load(std::memory_order_relaxed)) return;
@@ -228,6 +249,8 @@ void FrostJIT::release_resources() {
     clear(direct_call_sites_);
     mt_targets_.clear();
     clear(mt_edges_);
+    mt_edge_slab_.reset();
+    previous_tables_.reset();  // teardown may have stopped an in-flight bank migration
     clear(code_words_);
     clear(carry_info_);
     clear(side_stubs_);
@@ -241,8 +264,15 @@ void FrostJIT::release_resources() {
     clear(carry_toggles_);
     clear(carry_rounds_);
     clear(lean_budgets_);
+    clear(code_chunks_);
+    clear(sealed_chunks_);
+    clear(free_chunks_);
+    clear(draining_chunks_);
+    clear(free_carry_profiles_);
+    clear(free_lean_budgets_);
     clear(carry_hot_);
     clear(retired_pcs_);
+    large_retire_ring_.reset();
     clear(compile_invalidations_);
     clear(allocation_events_);
     released_.store(true, std::memory_order_release);

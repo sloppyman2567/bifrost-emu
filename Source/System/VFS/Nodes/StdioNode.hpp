@@ -1,8 +1,8 @@
 // StdioNode.hpp — stdin/stdout/stderr wrapper.
 //
 // Backed by the host's fd 0/1/2. Doesn't own the fd (won't close it).
-// Not seekable (returns -ESPIPE). Handles O_NONBLOCK toggling via
-// fcntl F_SETFL (previously O_NONBLOCK was
+// The host decides whether the inherited fd supports seeking and positional I/O.
+// Handles O_NONBLOCK toggling via fcntl F_SETFL (previously O_NONBLOCK was
 // silently ignored on stdio fds, breaking guest poll/select loops
 // that depended on non-blocking stdin).
 #pragma once
@@ -20,7 +20,6 @@ public:
     ssize_t lseek(int64_t off, int whence) override;
     int     fstat(struct stat* st) override;
     int     ioctl(uint32_t request, uint64_t argp, Memory& mem) override;
-    bool    seekable() const override { return false; }
     int     flags() const override { return flags_; }
     int host_fd() const override { return fd_; }
     // fcntl F_SETFL updates our cached flags_ — used by the syscall

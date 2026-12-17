@@ -150,7 +150,7 @@ def manifest_contract(path, aapt2):
 def app_lock(directory, blocking=True, on_busy=None):
     """on_busy: called when a non-blocking lock is taken; if it returns True (it asked the holder to finish), the
     lock is waited for, up to 30 s."""
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (directory / ".install.lock").open("a+b") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
@@ -249,7 +249,42 @@ def require_toolchain(runtime, adapters, aapt2, apksigner):
                              "(or everything that is missing: python3 Scripts/Android/asgard.py setup)")
 
 
-def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None, *, allow_downgrade=False):
+def close_to_others(path):
+    """Remove the group's and other users' access to a file or directory; a symlink is left alone."""
+    try:
+        mode = os.lstat(path).st_mode
+        if not stat.S_ISLNK(mode) and mode & 0o077:
+            os.chmod(path, stat.S_IMODE(mode) & ~0o077)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as error:
+        print(f"Warning: other users of this computer may be able to read {path}: {error}", file=sys.stderr)
+
+
+def close_state_to_others(state):
+    """Close the shared Google accounts and every app's directory under `state` to other users of the computer: they
+    hold sign-in tokens, keys, saves and traces. Directories made before this used the umask's default mode, as did
+    account files a session rewrote."""
+    import android_google
+    if not state.is_dir():
+        return
+    for directory in state.iterdir():
+        if directory.name == android_google.SHARED:
+            accounts = directory / android_google.ACCOUNTS
+        elif PACKAGE.fullmatch(directory.name):
+            accounts = directory / "managed/rootfs" / android_google.ACCOUNTS
+        else:
+            continue
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        close_to_others(directory)
+        # Guest processes write below an app's directory: never follow a link of theirs out of it.
+        if os.path.realpath(accounts).startswith(os.path.realpath(directory) + os.sep):
+            close_to_others(accounts)
+
+
+def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None, *, allow_downgrade=False,
+            progress=None):
     require_toolchain(runtime, adapters, aapt2, apksigner)
     runtime_module = verify_runtime(runtime)
     adapter_metadata = verify_adapters(adapters, runtime_module)
@@ -257,7 +292,8 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
         name: value for name, value in adapter_metadata["files"].items()
         if not name.startswith("managed/")})
     media_metadata = media.verify(media_root) if media_root is not None else None
-    state.mkdir(parents=True, exist_ok=True)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    close_state_to_others(state)
     with tempfile.TemporaryDirectory(prefix=".apk-validation-", dir=state) as work:
         staging = Path(work)
         # Snapshot the input first: verification and installation see the same bytes.
@@ -315,6 +351,8 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                 raise ValueError(
                     "Package attempts to replace a reserved runtime/adapter library"
                 )
+            if progress is not None:
+                progress(name, base.get("label"))
             hashes = [digest(path) for _, path in packages]
             identity = hashlib.sha256("\n".join(sorted(hashes)).encode()).hexdigest()[
                 :24
@@ -470,11 +508,15 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                         path.chmod(0o555 if path.is_dir() else 0o444)
                     code.rename(destination)
                     destination.chmod(0o555)
-                for old in app.glob("icon.*"):
-                    if old.name != (icon.name if icon else None):
+                # The record names the bitmap or the adaptive layer files: they move in, an earlier version's go.
+                images = [icon] if icon else [staging / value for value in (adaptive or {}).values()
+                                              if isinstance(value, str) and ICON_LAYER_FILE.fullmatch(value)]
+                names = {image.name for image in images}
+                for old in (*app.glob("icon.*"), *app.glob("icon-*")):
+                    if old.name not in names:
                         old.unlink()
-                if icon:
-                    icon.replace(app / icon.name)
+                for image in images:
+                    image.replace(app / image.name)
                 metadata = {
                     "schema_version": 1,
                     "package": name,
@@ -531,8 +573,8 @@ ICON_LAYER_FILE = re.compile(r"icon-(?:background|foreground)\.(?:png|jpg|webp)"
 
 
 def missing_icon_layers(app, metadata):
-    """Whether the metadata names an adaptive-icon layer file that is not in the app's directory (an install that wrote the
-    record but not the file); the library could not draw such an icon."""
+    """Whether the metadata names an adaptive-icon layer file that is not in the app's directory (installs before
+    2026-12-16 wrote the record but not the files); the library could not draw such an icon."""
     adaptive = metadata.get("adaptive_icon")
     return isinstance(adaptive, dict) and any(
         isinstance(value, str) and ICON_LAYER_FILE.fullmatch(value) and not (app / value).is_file()
@@ -631,14 +673,16 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
            emu_args=(), timeout=0, trace_apk=None, trace_after=0, trace_duration=15, session_id=None):
     if not PACKAGE.fullmatch(package):
         raise ValueError("Invalid package name")
+    close_state_to_others(state)
     app = state / package
-    from android_sessions import Session, app_id
+    from android_sessions import Session, app_id, prune_session_logs
     from android_managed import cancel_optimizer
     # A finished session may still be compiling the app for this launch's benefit: stop it rather than refuse.
     with app_lock(app, blocking=False, on_busy=lambda: cancel_optimizer(app / "managed")):
         metadata = json.loads((app / "package.json").read_text())
         # Installed before installs were refused for this.
         preflight.require_arm64(abi for report in metadata.get("packages", []) for abi in report.get("abis", []))
+        prune_session_logs(app)
         uid = app_id(state, package)
         with Session(app, package, uid, session_id) as session:
             return launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
@@ -698,7 +742,8 @@ def launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
     log_path, _ = session.logs()
     print(f"Launching {package} (log: {log_path})", flush=True)
     import android_desktop
-    with log_path.open("wb") as log:
+    from android_sessions import APP_LOG_LIMIT, BoundedLog
+    with BoundedLog(log_path, APP_LOG_LIMIT, pipe=True) as log:
         return session.run(command, stdout=log, env=dict(os.environ, **android_desktop.window_environment(package)),
                            timeout=timeout)
 
@@ -774,27 +819,41 @@ def probe(package, state, emu, libraries=None, no_jit=False, timeout=45, preload
 
 
 def update_desktop(state, package=None):
-    """Keep the menu entries in step with the installed apps (see android_desktop). An entry is a convenience: failing to
-    write one never fails an install or an uninstall."""
+    """Keep desktop identities and optional menu entries in sync. Failures must not prevent an install or uninstall."""
     import android_desktop
     if not android_desktop.enabled(state):
         return
     try:
-        android_desktop.sync(state, installed_apps(state), only=package)
-    except OSError as error:
+        android_desktop.sync(state, installed_apps(state, only=package, sessions=False), only=package)
+    except (OSError, ValueError, TypeError) as error:
         print(f"Menu entry not updated: {error}", file=sys.stderr)
 
 
-def installed_apps(state):
+def register_session(state, package, session_id):
+    """Backfill an older install before the desktop sees the scope. No child or session probe before scope entry."""
+    import android_desktop
+    from android_sessions import enter_app_scope
+    try:
+        if android_desktop.enabled(state) and not android_desktop.entry_path(package).is_file():
+            for app in installed_apps(state, only=package, sessions=False):
+                if android_desktop.launchable(app):
+                    # Even if a shortcut was removed manually, starting a game must not put it back in the menu.
+                    android_desktop.write_entry(app, state, visible=False)
+    except (OSError, ValueError, TypeError) as error:
+        print(f"Desktop identity not updated: {error}", file=sys.stderr)
+    enter_app_scope(android_desktop.desktop_id(package), session_id)
+
+
+def installed_apps(state, *, only=None, sessions=True):
     from android_sessions import control
     result = []
-    if not state.is_dir(): return result
-    for app in sorted(state.iterdir()):
+    if not state.is_dir() or (only is not None and not PACKAGE.fullmatch(only)): return result
+    for app in ([state / only] if only else sorted(state.iterdir())):
         if not PACKAGE.fullmatch(app.name) or not (app / "package.json").is_file(): continue
         try:
             metadata = json.loads((app / "package.json").read_text())
             if metadata["package"] != app.name: raise ValueError("Package directory mismatch")
-            session = control(app)
+            session = control(app) if sessions else None
             # Records from before label/icon capture still carry the base APK report.
             base = next((x for x in metadata.get("packages", []) if not x.get("split")), {})
             icon = metadata.get("icon")
@@ -986,8 +1045,10 @@ def configure(args):
     app = args.state_root / args.package
     if not PACKAGE.fullmatch(args.package) or not (app / "package.json").is_file():
         raise ValueError("Package is not installed: " + args.package)
+    import android_google
     settings = android_settings.load(app)
-    defaults = android_settings.app_defaults(args.package)
+    defaults = {"google_account": android_google.holds_sign_in(app / "managed/rootfs"), "bionic_time": "stock",
+                **android_settings.app_defaults(args.package)}
     if args.key and not android_settings.known(args.key):
         raise ValueError("Unknown setting: " + args.key)
     if args.reset:
@@ -1005,8 +1066,14 @@ def configure(args):
         return 0
     if (args.reset or args.value is not None) and args.key in (None, "menu_entry"):
         update_desktop(args.state_root, args.package)
+    removed = settings.get("google_account") is False and args.value is not None and args.key == "google_account"
+    waiting = removed and not android_google.switch_saved(app)
     if args.json:
         print(json.dumps(settings))
+    elif waiting:
+        print("Saved; the app is running, so the Google sign-in leaves its folder the next time it starts")
+    elif removed:
+        print("Saved; the Google sign-in is out of this app's folder")
     elif args.reset or args.value is not None:
         print("Saved; applies the next time the app starts")
     else:
@@ -1077,6 +1144,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     installer = commands.add_parser("install", help="install an .apk, .apkm, .apks or .xapk")
     installer.add_argument("input", type=Path)
+    installer.add_argument("--launcher-progress", action="store_true", help=argparse.SUPPRESS)
     installer.add_argument("-d", "--allow-downgrade", action="store_true",
                            help="allow an older signed version, preserving app data and settings")
     installer.add_argument(
@@ -1117,7 +1185,7 @@ def main():
     configuration = commands.add_parser("config", help="show, set or reset an app's saved settings (applied at each start)")
     configuration.add_argument("package")
     configuration.add_argument("key", nargs="?", type=android_settings.setting_key,
-                               help="window_stats, window_stats_mode, back_key, enter_key, jit_disk_cache, jit_disk_cache_mb, jit_carry, network, window_mode, resolution, rotation, controller, menu_entry or property.NAME")
+                               help="bionic_time (stock or inverse-v1, managed only), window_stats, window_stats_mode, back_key, enter_key, jit_disk_cache, jit_disk_cache_mb, jit_carry, network, window_mode, resolution, rotation, controller, menu_entry or property.NAME")
     configuration.add_argument("value", nargs="?")
     configuration.add_argument("--reset", action="store_true", help="restore the default of KEY, or of every setting")
     configuration.add_argument("--json", action="store_true")
@@ -1127,14 +1195,18 @@ def main():
         command.add_argument("package")
         command.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     launcher = commands.add_parser("launcher", help="open the desktop app library")
+    launcher.add_argument("--emu", type=Path, default=android_paths.emulator())
     launcher.add_argument("--fullscreen", action="store_true",
-                          help="open full screen (the default in Steam's Game Mode); a gamepad press switches the library to its "
-                               "large-tile layout")
+                          help="open full screen, also in the desktop layout (the gamepad layout and Steam's Game Mode "
+                               "open full screen anyway)")
     commands.add_parser("refresh-icons", help="read the adaptive icons of apps installed before they were supported")
     desktop = commands.add_parser("desktop", help="make menu entries for the installed apps, or remove them")
     desktop.add_argument("--remove", action="store_true", help="remove every entry this state root made")
     desktop.add_argument("--default", choices=("on", "off"),
                          help="whether apps without a menu_entry setting get an entry (saved); then write the entries")
+    steam = commands.add_parser("steam-target", help="prepare a launch target to add manually as a non-Steam game")
+    steam.add_argument("package", nargs="?", help="installed game: omit to prepare the Asgard library")
+    steam.add_argument("--emu", type=Path, default=android_paths.emulator())
     google = commands.add_parser("google", help="sign in to Google (microG) and manage the device's Google accounts")
     actions = google.add_subparsers(dest="action", required=True)
     for name, text in (("sign-in", "add a Google account in microG's sign-in window"),
@@ -1164,25 +1236,35 @@ def main():
             args.packages = [resolve_package(args.state_root, name, fuzzy) for name in args.packages]
         if args.command == "launcher":
             from android_launcher import show
-            return show(args.state_root.resolve(), args.fullscreen)
+            return show(args.state_root.resolve(), args.fullscreen, emu=args.emu)
+        if args.command == "steam-target":
+            from android_steam import instructions, prepare_target
+            app = None
+            if args.package is not None:
+                package = resolve_package(args.state_root, args.package)
+                app = next(iter(installed_apps(args.state_root, only=package, sessions=False)), None)
+                if app is None: raise ValueError("Choose an installed, launchable game.")
+            print(instructions(prepare_target(args.state_root, args.emu, app)))
+            return 0
         if args.command == "refresh-icons":
             refresh_icons(args.state_root, ROOT / "Tools/android-tools/aapt2")
-            # A menu entry written before names the bitmap this may have replaced.
-            import android_desktop
-            android_desktop.sync(args.state_root, installed_apps(args.state_root))
+            # The desktop record may still point at the previous bitmap. Respect the opt-out and scratch roots.
             update_desktop(args.state_root)
             return 0
         if args.command == "desktop":
             import android_desktop
+            if not args.remove and android_desktop.registry() is None:
+                raise ValueError("Bifrost desktop metadata support is missing. Build Bifrost with make, or reinstall "
+                                 "the matching Bifrost and Asgard packages in the same prefix.")
             if args.default:
                 android_desktop.set_default(args.state_root, args.default == "on")
             if args.remove:
                 removed = android_desktop.remove_all(args.state_root)
-                print(f"Removed {len(removed)} menu entries from {android_desktop.applications_dir()}")
+                print(f"Removed {len(removed)} desktop records from {android_desktop.applications_dir()}")
             else:
-                written, removed = android_desktop.sync(args.state_root, installed_apps(args.state_root))
-                print(f"Wrote {len(written)} menu entries in {android_desktop.applications_dir()}"
-                      + (f", removed {len(removed)} for apps that are off or gone" if removed else ""))
+                written, removed = android_desktop.sync(args.state_root, installed_apps(args.state_root, sessions=False))
+                print(f"{len(written)} visible menu entries in {android_desktop.applications_dir()}"
+                      + (f", removed {len(removed)} outdated desktop records" if removed else ""))
                 if not written and not android_desktop.default_on(args.state_root):
                     print("No app is set to show in the menu. Turn one on with `asgard config PACKAGE menu_entry on` "
                           "(or in its settings in the library), or all of them with `asgard desktop --default on`.")
@@ -1215,6 +1297,9 @@ def main():
             else:
                 print(f"{args.package}: {'stop requested' if args.command == 'stop' and value['state'] in ('running', 'preparing', 'stopping') else value['state']}"
                       f" (pid={value.get('pid') or '-'}, exit={value.get('exit_code')})")
+                if args.command == "status" and value.get("bionic_time"):
+                    reason = value.get("bionic_time_fallback")
+                    print("Android time conversion: " + value["bionic_time"] + (f" (fallback: {reason})" if reason else ""))
             return 0
         if args.command == "config":
             return configure(args)
@@ -1228,6 +1313,15 @@ def main():
             print(f"{'Uninstalled' if removing else 'Cleared the data of'} {args.package}")
             return 0
         if args.command == "install":
+            def progress(package, label):
+                # Report the signed package identity before unpacking; never guess from its filename.
+                existing = next((app for app in installed_apps(args.state_root, only=package, sessions=False)
+                                 if not app.get("error")), None)
+                print("APK progress: " + json.dumps({
+                    "updating": existing is not None,
+                    "label": (existing["label"] if existing else label) or package,
+                }), flush=True)
+
             value = install(
                 args.input,
                 args.state_root,
@@ -1237,6 +1331,7 @@ def main():
                 args.apksigner,
                 args.media_root,
                 allow_downgrade=args.allow_downgrade,
+                progress=progress if args.launcher_progress else None,
             )
             print(
                 f"Installed {value['package']} version {value['version_code']}: {value['apk_count']} signed APKs, {value['arm64_library_count']} ARM64 libraries"
@@ -1316,10 +1411,8 @@ def main():
             # process monitor lists the app as itself, not under the library window or terminal that launched it.
             # A test that imports this module and calls main() stays where it is.
             if __name__ == "__main__":
-                import android_desktop
-                from android_sessions import enter_app_scope
                 args.session_id = args.session_id or uuid.uuid4().hex
-                enter_app_scope(android_desktop.desktop_id(args.package), args.session_id)
+                register_session(args.state_root, args.package, args.session_id)
         if args.binder_broker:
             emu_args += ["--android-binder-broker", str(args.binder_broker.resolve())]
         return launch(

@@ -139,6 +139,18 @@ int main(void) {
     CHECK(write_command(client,BF_BC_RELEASE,&client_handle)==0);
     CHECK(exchange(service,0,0)==0 && contains(BF_BR_RELEASE,&lifecycle) && contains(BF_BR_DECREFS,0));
     CHECK(write_command(client,BF_BC_ACQUIRE,&client_handle)==-1 && errno==EINVAL);
+    // A released handle and an unreferenced object leave their tables, as Linux frees the ref and the node: a
+    // process that receives and drops more objects over time than either table holds keeps working.
+    for(uint64_t i=0;i<1100;++i) {
+        object=(struct bf_flat_binder){BF_BINDER_TYPE_BINDER,0,0x100000+16*i,0x200000+16*i};offset=0;
+        publish=(struct bf_binder_transaction){0};publish.flags=BF_TF_ONE_WAY;publish.data_size=sizeof(object);
+        publish.buffer=(uintptr_t)&object;publish.offsets_size=8;publish.offsets=(uintptr_t)&offset;
+        CHECK(exchange(service,BF_BC_TRANSACTION,&publish)==0 && contains(BF_BR_TRANSACTION_COMPLETE,0));
+        CHECK(contains(BF_BR_INCREFS,&lifecycle) && write_command(service,BF_BC_INCREFS_DONE,&lifecycle)==0);
+        CHECK(contains(BF_BR_ACQUIRE,&lifecycle) && write_command(service,BF_BC_ACQUIRE_DONE,&lifecycle)==0);
+        CHECK(exchange(manager,0,0)==0 && contains(BF_BR_TRANSACTION,&tx) && free_buffer(manager,tx.buffer)==0);
+        CHECK(exchange(service,0,0)==0 && contains(BF_BR_DECREFS,&lifecycle) && lifecycle.ptr==object.binder);
+    }
     close(service);close(manager);close(client);munmap(mm,65536);munmap(sm,65536);munmap(cm,65536);
     printf("android_binder_objects: %d checks passed\n",checks);return 0;
 }

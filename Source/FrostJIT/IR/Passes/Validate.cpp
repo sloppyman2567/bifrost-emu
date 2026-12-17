@@ -1271,6 +1271,10 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                 break;
             }
             case IROp::BRCOND_FALLTHRU: {
+                if (inst.aux > static_cast<uint16_t>(FollowedEdge::Return)) {
+                    std::fprintf(out, "[ir-validate] invalid direct edge %u at pc=0x%lx\n", inst.aux, inst.arm_pc);
+                    ok = false;
+                }
                 // cond is always AL, imm=target.
                 if (inst.cond != 14) {
                     std::fprintf(out,

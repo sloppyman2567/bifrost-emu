@@ -9,12 +9,22 @@ EMU=${EMU:-./bifrost-emu}
 TASK_TMP=$(mktemp -d)
 trap 'rm -rf "$TASK_TMP"' EXIT
 display=Source/System/Graphics/Display
-${CXX:-g++} -std=c++17 -pthread -IInclude -ISource -IThirdParty/VulkanHeaders/include Tests/Unit/window_stats_clock.cpp \
+${CXX:-g++} -std=c++20 -pthread -IInclude -ISource -IThirdParty/VulkanHeaders/include Tests/Unit/window_stats_clock.cpp \
     $display/WindowStats.cpp $display/HostSensors.cpp $display/StatsOverlay.cpp -ldl -o "$TASK_TMP/clock"
 "$TASK_TMP/clock"
-${CXX:-g++} -std=c++17 -pthread -IInclude -ISource -IThirdParty/VulkanHeaders/include Tests/Unit/window_stats_overlay.cpp \
+${CXX:-g++} -std=c++20 -pthread -IInclude -ISource -IThirdParty/VulkanHeaders/include Tests/Unit/window_stats_overlay.cpp \
     $display/WindowStats.cpp $display/HostSensors.cpp $display/StatsOverlay.cpp -ldl -o "$TASK_TMP/overlay"
 "$TASK_TMP/overlay"
+mkdir "$TASK_TMP/nvml"
+${CXX:-g++} -std=c++20 -pthread -shared -fPIC -DBIFROST_NVML_FIXTURE \
+    Tests/Unit/window_stats_nvml.cpp -o "$TASK_TMP/nvml/libnvidia-ml.so.1"
+${CXX:-g++} -std=c++20 -pthread -shared -fPIC -DBIFROST_NVML_FIXTURE -DBIFROST_NVML_ONLY_MEMORY \
+    Tests/Unit/window_stats_nvml.cpp -o "$TASK_TMP/nvml/memory-only.so"
+# The fixture supplies EGL and GL; stub the Vulkan name fallback to avoid probing the host.
+for name in EGL GL vulkan; do ln -s libnvidia-ml.so.1 "$TASK_TMP/nvml/lib${name}.so.1"; done
+${CXX:-g++} -std=c++20 -pthread -IInclude -ISource -IThirdParty/VulkanHeaders/include Tests/Unit/window_stats_nvml.cpp \
+    $display/WindowStats.cpp $display/HostSensors.cpp $display/StatsOverlay.cpp -ldl -o "$TASK_TMP/nvml-test"
+LD_LIBRARY_PATH="$TASK_TMP/nvml" timeout 15s "$TASK_TMP/nvml-test" "$TASK_TMP/nvml/libnvidia-ml.so.1" "$TASK_TMP/nvml/memory-only.so"
 make cross SRC=Tests/Apps/test_window_stats.c OUT=Tests/Apps/test_window_stats.elf > "$TASK_TMP/build.log" 2>&1
 run_probe() {
     local log=$1; shift

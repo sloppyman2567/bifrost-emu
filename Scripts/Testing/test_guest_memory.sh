@@ -9,7 +9,7 @@ if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
 if [[ ! -f "$fixture" ]]; then echo "Missing $(basename "$fixture"); build with make cross" >&2; exit 1; fi
 work=$(mktemp -d /tmp/bifrost-guest-memory-test.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-g++ -O2 -std=c++17 -I"$repo/Source" "$repo/Tests/Host/guest_memory.cpp" "$repo/Source/System/Core/GuestMemoryView.cpp" -o "$work/policy"
+"${CXX:-g++}" -O2 -std=c++20 -I"$repo/Source" "$repo/Tests/Host/guest_memory.cpp" "$repo/Source/System/Core/GuestMemoryView.cpp" -o "$work/policy"
 "$work/policy"
 host_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
 min_kb() { echo $(( $1 < $2 ? $1 : $2 )); }

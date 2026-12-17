@@ -1,10 +1,11 @@
 // Generations.hpp — code-cache generations: when and how a full FrostJIT is replaced.
 //
-// A FrostJIT never recycles code bytes (a stale function pointer or a live
-// native frame may still point into them), so a full code cache used to leave
-// the process in the interpreter for good. Instead the emulator now replaces
-// the whole instance (Emulator::renew_jit): a fresh FrostJIT becomes current,
-// and the full one is retired. A retired instance stays mapped while any thread
+// Code bytes are reused only once no thread can run them: a stale function
+// pointer or a live native frame may still point into them. The shared instance
+// reuses its oldest chunks after an epoch fence (Runtime/CodeRecycling.cpp);
+// when that is blocked, or for any other instance, a full code cache is handled
+// by replacing the whole instance (Emulator::renew_jit): a fresh FrostJIT
+// becomes current, and the full one is retired. A retired instance stays mapped while any thread
 // can still run its code; once none can, a reaper thread releases its code
 // mapping and per-block metadata (FrostJIT::release_resources), leaving a small
 // shell behind, because generated code reads state in the FrostJIT object and
@@ -68,6 +69,12 @@ inline void park() {
 
 // Retirement: advance the epoch and queue `retired` for release.
 uint64_t retire(FrostJIT* retired);
+// Code-chunk recycling (Runtime/CodeRecycling.cpp): advance the epoch after blocks were retired, and later ask whether
+// every thread has passed it, i.e. none can still run the retired code.
+uint64_t fence();
+bool passed(uint64_t epoch);
+// The newest epoch every thread has passed (passed(e) for every e up to it), for a caller that asks about many epochs.
+uint64_t passed_epoch();
 // The instance is about to be destroyed (its emulator is going away): drop it from the queue and
 // wait for a release the reaper has already started on it.
 void forget(FrostJIT* jit);

@@ -27,6 +27,18 @@ template<class T> T fp(const Vec& v, unsigned lane) {
     T x; std::memcpy(&x, v.bytes+lane*sizeof(T), sizeof(T)); return x;
 }
 template<class T> void put_fp(Vec& v, unsigned lane, T x) { std::memcpy(v.bytes+lane*sizeof(T), &x, sizeof(T)); }
+// A lane as an exact integer.
+__int128 exact(uint64_t x, unsigned bits, bool is_unsigned) {
+    return is_unsigned ? static_cast<__int128>(x) : static_cast<__int128>(signed_lane(x, bits));
+}
+// SatQ to a `bits`-wide signed or unsigned lane; saturation sets FPSR.QC.
+uint64_t saturate(CPU& cpu, __int128 v, unsigned bits, bool is_unsigned) {
+    if (!is_unsigned) return static_cast<uint64_t>(arm_signed_sat_qc(cpu, v, bits));
+    const __int128 max = (static_cast<__int128>(1) << bits) - 1;
+    if (v >= 0 && v <= max) return static_cast<uint64_t>(v);
+    cpu.fpsr |= 1u << 27;
+    return v < 0 ? 0 : static_cast<uint64_t>(max);
+}
 template<NativeSimdKind> constexpr bool kind_without_body = false;
 template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
     unsigned rd=w&31, rn=(w>>5)&31, rm=(w>>16)&31;
@@ -118,14 +130,19 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
     } else if constexpr(K==NativeSimdKind::RoundFp) {
         unsigned esize=(w&(1u<<22))?8:4;
         const int mode=arm_frint_vector_mode(w); const bool dn=(cpu->fpcr>>25)&1;
+        const auto round = [&](auto a) {
+            return mode == 3 || mode == 5 ? arm_frint_current(*cpu, a, mode == 3)
+                                          : arm_frint(mode, a, dn);
+        };
         for(unsigned i=0;i<bytes/esize;i++) {
-            if(esize==8) put_fp(out,i,arm_frint(mode,fp<double>(n,i),dn));
-            else put_fp(out,i,arm_frint(mode,fp<float>(n,i),dn));
+            if(esize==8) put_fp(out,i,round(fp<double>(n,i)));
+            else put_fp(out,i,round(fp<float>(n,i)));
         }
     } else if constexpr(K==NativeSimdKind::Convert64) {
         bool to_int=(w&(1u<<23))!=0;
         for(unsigned i=0;i<bytes/8;i++) {
-            if(!to_int) put_fp(out,i,static_cast<double>(static_cast<int64_t>(get(n,i,8))));
+            if(!to_int) put_fp(out,i,u?static_cast<double>(get(n,i,8)):static_cast<double>(static_cast<int64_t>(get(n,i,8))));
+            else if(u) put(out,i,8,fp_to_unsigned_sat(fp<double>(n,i),true));
             else {
                 double x=fp<double>(n,i); int64_t y;
                 if(std::isnan(x)) y=0;
@@ -265,6 +282,108 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
     } else if constexpr(K==NativeSimdKind::RoundConvertFp) {
         exec_vector_fcvt_round(w,*cpu);
         return;
+    } else if constexpr(K==NativeSimdKind::FixedConvert) {
+        // SCVTF/UCVTF and FCVTZS/FCVTZU (opcode bit 12) with immh:immb fraction bits. The scaling
+        // is exact in double; the integer results truncate, saturate and turn a NaN into 0.
+        const bool wide=(w>>22)&1, to_int=(w>>12)&1;
+        const unsigned esize=wide?8:4;
+        const int fbits=(wide?128:64)-static_cast<int>((w>>16)&127);
+        for(unsigned i=0;i<bytes/esize;i++) {
+            if(to_int) {
+                const double x=std::ldexp(wide?fp<double>(n,i):static_cast<double>(fp<float>(n,i)),fbits);
+                put(out,i,esize,u?fp_to_unsigned_sat(x,wide):static_cast<uint64_t>(fp_to_signed_sat(x,wide)));
+            } else {
+                const uint64_t raw=get(n,i,esize);
+                const int64_t s=signed_lane(raw,esize*8);
+                if(wide) put_fp(out,i,std::ldexp(u?static_cast<double>(raw):static_cast<double>(s),-fbits));
+                else put_fp(out,i,std::ldexp(u?static_cast<float>(raw):static_cast<float>(s),-fbits));
+            }
+        }
+    } else if constexpr(K==NativeSimdKind::SatAddSub) {
+        // SQADD/UQADD and SQSUB/UQSUB (opcode bit 13); bit 28 marks the scalar forms.
+        const bool sub=(w>>13)&1;
+        const unsigned bits=size*8, lanes=((w>>28)&1)?1:bytes/size;
+        for(unsigned i=0;i<lanes;i++) {
+            const __int128 a=exact(get(n,i,size),bits,u), b=exact(get(m,i,size),bits,u);
+            put(out,i,size,saturate(*cpu,sub?a-b:a+b,bits,u));
+        }
+    } else if constexpr(K==NativeSimdKind::SatRoundShift) {
+        // SQSHL (opcode bit 11 saturates), SRSHL (bit 12 rounds) and SQRSHL, with their U forms.
+        // The count is the signed low byte of the Vm lane; a negative one shifts right.
+        const bool sat=(w>>11)&1, round=(w>>12)&1;
+        const unsigned bits=size*8, lanes=((w>>28)&1)?1:bytes/size;
+        for(unsigned i=0;i<lanes;i++) {
+            const __int128 a=exact(get(n,i,size),bits,u);
+            const int shift=static_cast<int8_t>(get(m,i,size)&255);
+            __int128 r;
+            if(shift>=0) {
+                if(a==0 || unsigned(shift)<bits) r=a*(static_cast<__int128>(1)<<(unsigned(shift)<bits?shift:0));
+                else if(sat) r=a<0?-(static_cast<__int128>(1)<<100):(static_cast<__int128>(1)<<100); // out of every range
+                else r=0;
+            } else if(shift<-64) {
+                r=round||a>=0?0:-1;  // |a| < 2^64: nothing is left but the sign
+            } else {
+                r=(a+(round?static_cast<__int128>(1)<<(-shift-1):0))>>-shift;
+            }
+            put(out,i,size,sat?saturate(*cpu,r,bits,u):static_cast<uint64_t>(r));
+        }
+    } else if constexpr(K==NativeSimdKind::SatMulHigh || K==NativeSimdKind::SatMulLong) {
+        // By-element forms (bit 24) take one Vm element for every lane: index H:L:M with
+        // Vm = bits 19:16 for halfwords, H:L with Vm = bits 20:16 for words.
+        const bool element=(w>>24)&1, scalar=(w>>28)&1;
+        unsigned index=0;
+        Vec e=m;
+        if(element) {
+            index=size==2?(((w>>11)&1)<<2)|(((w>>21)&1)<<1)|((w>>20)&1):(((w>>11)&1)<<1)|((w>>21)&1);
+            if(size==2) e=read(cpu,(w>>16)&15);
+        }
+        const unsigned bits=size*8;
+        auto src=[&](const Vec& v, unsigned i) { return signed_lane(get(v,i,size),bits); };
+        if constexpr(K==NativeSimdKind::SatMulHigh) {
+            // SQDMULH/SQRDMULH: opcode bit 12 (by element) or U (three-register) rounds.
+            const bool round=element?(w>>12)&1:u;
+            for(unsigned i=0;i<(scalar?1:bytes/size);i++)
+                put(out,i,size,static_cast<uint64_t>(arm_sqdmulh(*cpu,src(n,i),src(e,element?index:i),bits,round)));
+        } else {
+            // SQDMLAL, SQDMLSL, SQDMULL into double-width lanes; vector Q selects the upper source half.
+            const unsigned opc=(w>>12)&15, count=8/size, first=!scalar&&q?count:0;
+            const int accumulate=opc==(element?0x3u:0x9u)?1:opc==(element?0x7u:0xBu)?-1:0;
+            for(unsigned i=0;i<(scalar?1:count);i++) {
+                const int64_t acc=signed_lane(get(d,i,size*2),bits*2);
+                put(out,i,size*2,static_cast<uint64_t>(
+                    arm_sqdmlal(*cpu,acc,src(n,first+i),src(e,element?index:first+i),bits,accumulate)));
+            }
+        }
+    } else if constexpr(K==NativeSimdKind::SatUnary) {
+        // Opcode 3: SUQADD (signed Vd + unsigned Vn) and USQADD (unsigned Vd + signed Vn).
+        // Opcode 7: SQABS, and SQNEG when U.
+        const bool accumulate=((w>>12)&31)==3;
+        const unsigned bits=size*8, lanes=((w>>28)&1)?1:bytes/size;
+        for(unsigned i=0;i<lanes;i++) {
+            if(accumulate) put(out,i,size,saturate(*cpu,exact(get(d,i,size),bits,u)+exact(get(n,i,size),bits,!u),bits,u));
+            else {
+                const __int128 a=exact(get(n,i,size),bits,false);
+                put(out,i,size,saturate(*cpu,u||a<0?-a:a,bits,false));
+            }
+        }
+    } else if constexpr(K==NativeSimdKind::SatShiftImm) {
+        arm_simd_shift_imm(w,*cpu); // SQSHL/UQSHL/SQSHLU #imm: writes Vd and FPSR; one definition for both engines
+        return;
+    } else if constexpr(K==NativeSimdKind::PairScalar) {
+        if(!u) put(out,0,8,get(n,0,8)+get(n,1,8)); // ADDP Dd
+        else {
+            const unsigned opc=(w>>12)&31;
+            const bool min=(w>>23)&1, dn=(cpu->fpcr>>25)&1;
+            const ArmFpOp op=opc==0x0D?ArmFpOp::Add:opc==0x0F?(min?ArmFpOp::Min:ArmFpOp::Max):(min?ArmFpOp::MinNum:ArmFpOp::MaxNum);
+            if((w>>22)&1) put_fp(out,0,arm_fp_binop(op,fp<double>(n,0),fp<double>(n,1),dn));
+            else put_fp(out,0,arm_fp_binop(op,fp<float>(n,0),fp<float>(n,1),dn));
+        }
+    } else if constexpr(K==NativeSimdKind::AcrossFp) {
+        // FMAXV/FMINV (opcode 15) and FMAXNMV/FMINNMV (12) reduce pairwise: op(op(0,1), op(2,3)).
+        const bool min=(w>>23)&1, dn=(cpu->fpcr>>25)&1;
+        const ArmFpOp op=((w>>12)&31)==0x0F?(min?ArmFpOp::Min:ArmFpOp::Max):(min?ArmFpOp::MinNum:ArmFpOp::MaxNum);
+        put_fp(out,0,arm_fp_binop(op,arm_fp_binop(op,fp<float>(n,0),fp<float>(n,1),dn),
+                                  arm_fp_binop(op,fp<float>(n,2),fp<float>(n,3),dn),dn));
     } else if constexpr(K==NativeSimdKind::PairwiseFp) {
         // Pairs of Vm:Vn, Vn's in the low half. Both are read before Vd is written.
         const bool dn=(cpu->fpcr>>25)&1;

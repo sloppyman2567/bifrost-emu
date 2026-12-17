@@ -71,20 +71,6 @@ bool FrostJIT::compile_simd_shifts_(const IRInst& inst) {
             // the rounding round-trip). The translator already routed
             // non-native cases to CALL_INTERP, which self-flushes. No GPR
             // flush needed.
-            int32_t off1lo = vlo_off(static_cast<int>(inst.src1));
-            int32_t off1hi = vhi_off(static_cast<int>(inst.src1));
-            int32_t offdlo = vlo_off(static_cast<int>(inst.dest));
-            int32_t offdhi = vhi_off(static_cast<int>(inst.dest));
-            // movsd xmmN, [rbx+off]  (F2 0F 10 — load 64 bits, zero upper 64)
-            auto emit_load64 = [&](int x, int32_t off) {
-                emit_byte(0xF2); emit_byte(0x0F); emit_byte(0x10);
-                emit_modrm_disp(x, CPU_REG, off);
-            };
-            // movsd [rbx+off], xmmN  (F2 0F 11 — store low 64 bits)
-            auto emit_store64 = [&](int x, int32_t off) {
-                emit_byte(0xF2); emit_byte(0x0F); emit_byte(0x11);
-                emit_modrm_disp(x, CPU_REG, off);
-            };
             // 66 0F <subop> <modrm(3, rf, xmmN)> <imm8>  (PSLL/PSRL/PSRA)
             auto emit_shift_imm = [&](int x, uint8_t rf, uint8_t sh) {
                 emit_byte(0x66); emit_byte(0x0F); emit_byte(subop);
@@ -126,203 +112,49 @@ bool FrostJIT::compile_simd_shifts_(const IRInst& inst) {
                 emit_byte(0x66); emit_byte(0x0F); emit_byte(0xEB);
                 emit_byte(0xC0 | (d << 3) | s);
             };
+            const bool plain = inst.op == IROp::SIMD_SHL ||
+                               inst.op == IROp::SIMD_USHR ||
+                               inst.op == IROp::SIMD_SSHR;
             const int xd = vec_xmm(inst.dest), xn = vec_xmm(inst.src1);
-            if (xd >= 0 && xn >= 0) {
-                const bool plain = inst.op == IROp::SIMD_SHL ||
-                                   inst.op == IROp::SIMD_USHR ||
-                                   inst.op == IROp::SIMD_SSHR;
-                if (plain && esize != 1) {
-                    if (xd != xn) movdqa(xd, xn);
-                    sse2_imm(subop, xd, reg_field, shift);
-                    if (!q) emit_vec_zero_upper(xd);
-                    vec_cache_mark_dirty(inst.dest);
-                    return true;
-                }
-                // Full packed vectors stay in XMM registers. Byte shifts
-                // borrow XMM1/2; load the accumulator only after those
-                // scratch uses, and keep Vd intact until all inputs are read.
-                movdqa(0, xn);
-                if (is_rounding) {
-                    movdqa(2, 0);
-                    emit_lane_shift(2, 2, shift - 1);
-                    emit_lane_shift(2, 6, static_cast<uint8_t>(esize * 8) - 1);
-                    emit_lane_shift(2, 2, static_cast<uint8_t>(esize * 8) - 1);
-                }
-                emit_lane_shift(0, reg_field, shift);
-                if (plain) {
-                    store_vec(0, inst.dest, q);
-                    return true;
-                }
-                if (is_rounding) emit_padd(0, 2);
-                movdqa(1, xd);
-                if (inst.op == IROp::SIMD_SLI || inst.op == IROp::SIMD_SRI) {
-                    emit_lane_shift(1, inst.op == IROp::SIMD_SLI ? 6 : 2, insert_shift);
-                    emit_lane_shift(1, inst.op == IROp::SIMD_SLI ? 2 : 6, insert_shift);
-                    emit_por(1, 0);
-                } else {
-                    emit_padd(1, 0);
-                }
-                store_vec(1, inst.dest, q);
+            if (plain && esize != 1 && xd >= 0 && xn >= 0) {
+                // VEX.128.66.0F vpsll/vpsrl/vpsra xd, xn, imm (vvvv names the
+                // destination, ModRM.reg the operation): no copy first. A
+                // cached register means FMA3, so AVX.
+                emit_vex3(1, false, xd, 1, reg_field, xn, true, subop);
+                emit_byte(shift);
+                if (!q) emit_vec_zero_upper(xd);
+                vec_cache_mark_dirty(inst.dest);
                 return true;
             }
-            // VEX 3-byte prefix: C4 <b1> <b2> — mmmmm selects the opcode map
-            // (00001=0F, 00011=0F3A), R~=X~=B~=1 (low regs), L=1 (256-bit).
-            // `vvvv_nds` is the raw NDS register index; pass 0 for "unused"
-            // (encodes 1111b, the required reserved value).
-            auto emit_vex_prefix = [&](uint8_t mmmmm, int vvvv_nds, uint8_t pp) {
-                emit_byte(0xC4);
-                emit_byte(0xE0 | mmmmm);          // 0xE1 (0F) / 0xE3 (0F3A)
-                emit_byte((((~vvvv_nds) & 0x0F) << 3) | 0x04 | pp);  // L=1
-            };
-            // VEX.256 shift-by-immediate: vpsll*/vpsrl*/vpsra* ymm<dest>, ymm<src>, imm8
-            auto emit_vex_shift_imm = [&](int dest, int src, uint8_t rf, uint8_t sh) {
-                emit_vex_prefix(0x01, src, 0x01);
-                emit_byte(subop);
-                emit_byte(0xC0 | (rf << 3) | dest);
-                emit_byte(sh);
-            };
-            // VEX.256 3-operand: vpadd*/vpor ymm<dest>, ymm<nds>, ymm<src>
-            auto emit_vex_3op = [&](uint8_t opcode, int dest, int nds, int src) {
-                emit_vex_prefix(0x01, nds, 0x01);
-                emit_byte(opcode);
-                emit_byte(0xC0 | (dest << 3) | src);
-            };
-            // VEX.256.66.0F3A.W0 38 /r ib — vinserti128 ymm<dest>, ymm<nds>, xmm<src>, 1
-            auto emit_vinserti128 = [&](int dest, int nds, int src) {
-                emit_vex_prefix(0x03, nds, 0x01);
-                emit_byte(0x38);
-                emit_byte(0xC0 | (dest << 3) | src);
-                emit_byte(0x01);
-            };
-            // VEX.256.66.0F3A.W0 39 /r ib — vextracti128 xmm<dest>, ymm<src>, 1
-            // NOTE: for vextracti128 ModRM.reg encodes the SRC (ymm) and
-            // ModRM.rm the DEST (xmm) — the reverse of vinserti128. vvvv
-            // is reserved (1111b).
-            auto emit_vextracti128 = [&](int dest, int src) {
-                emit_vex_prefix(0x03, 0, 0x01);
-                emit_byte(0x39);
-                emit_byte(0xC0 | (src << 3) | dest);
-                emit_byte(0x01);
-            };
-            // Pack two 64-bit halves into ymm<base>: bits[0:63] = lo,
-            // bits[128:191] = hi (uses xmm<base> and xmm<base+1>).
-            auto emit_pack_halves = [&](int base, int32_t offlo, int32_t offhi) {
-                emit_load64(base, offlo);        // xmm<base>   = lo
-                emit_load64(base + 1, offhi);    // xmm<base+1> = hi
-                emit_vinserti128(base, base, base + 1);  // ymm<base> = {hi, lo}
-            };
-            // Store ymm0's low 128 (lo half) and extracted high 128 (hi half).
-            auto emit_store_256 = [&](int32_t offlo, int32_t offhi) {
-                emit_vextracti128(1, 0);   // xmm1 = bits[128:255] (hi half)
-                emit_store64(1, offhi);
-                emit_store64(0, offlo);
-            };
-            // ── SSE2 128-bit path — process one 64-bit half ────────────
-            // CRITICAL: use 0xF2 (movsd, 64-bit) NOT 0xF3 (movss, 32-bit).
-            // movss would load only the low 32 bits (lane 0) and zero lanes
-            // 1-3, then the SSE2 shift would only shift lane 0, then movss
-            // would store only lane 0 — corrupting lanes 1-3. We use 0xF2
-            // here to be correct.
-            auto emit_half_sse = [&](int32_t off1, int32_t offd) {
-                if (inst.op == IROp::SIMD_SHL || inst.op == IROp::SIMD_USHR ||
-                    inst.op == IROp::SIMD_SSHR) {
-                    emit_load64(0, off1);
-                    emit_lane_shift(0, reg_field, shift);
-                    emit_store64(0, offd);
-                } else if (inst.op == IROp::SIMD_USRA ||
-                           inst.op == IROp::SIMD_SSRA) {
-                    emit_load64(0, off1);
-                    emit_lane_shift(0, reg_field, shift);
-                    emit_load64(1, offd);
-                    emit_padd(1, 0);            // xmm1 = Vd + shifted Vn
-                    emit_store64(1, offd);
-                } else if (is_rounding) {
-                    // URSRA/SRSRA: Vd += round(Vn >> #shift).
-                    // RShr(Vn, shift) = (Vn >> shift) + roundbit, where
-                    // roundbit is the top discarded bit (bit shift-1 of Vn),
-                    // i.e. 1 if set else 0. Isolate it per element with a
-                    // logical shift + PSLL/PSRL round-trip (bit0 -> top ->
-                    // bit0), which avoids any per-element mask constant.
-                    emit_load64(0, off1);                     // xmm0 = Vn
-                    emit_load64(2, off1);                     // xmm2 = Vn (copy)
-                    emit_lane_shift(2, 2, shift - 1);          // xmm2 >> (shift-1)
-                    emit_lane_shift(2, 6, static_cast<uint8_t>(esize * 8) - 1);  // bit0 -> top
-                    emit_lane_shift(2, 2, static_cast<uint8_t>(esize * 8) - 1);  // top -> bit0
-                    emit_lane_shift(0, reg_field, shift);      // xmm0 = Vn >> shift
-                    emit_padd(0, 2);                          // xmm0 = shifted + roundbit
-                    emit_load64(1, offd);                     // xmm1 = Vd
-                    emit_padd(1, 0);                          // xmm1 = Vd + rounded
-                    emit_store64(1, offd);
-                } else {  // SIMD_SLI / SIMD_SRI
-                    emit_load64(0, off1);
-                    emit_lane_shift(0, reg_field, shift);
-                    emit_load64(1, offd);
-                    if (inst.op == IROp::SIMD_SLI) {
-                        // Vd_keep = Vd & ((1<<shift)-1): shift left then right.
-                        emit_lane_shift(1, 6, insert_shift);
-                        emit_lane_shift(1, 2, insert_shift);
-                    } else {
-                        // Vd_keep = Vd & (top shift bits): shift right then left.
-                        emit_lane_shift(1, 2, insert_shift);
-                        emit_lane_shift(1, 6, insert_shift);
-                    }
-                    emit_por(1, 0);             // xmm1 = Vn_part | Vd_keep
-                    emit_store64(1, offd);
-                }
-            };
-            if (has_avx2() && q && esize != 1) {
-                // ── AVX2 256-bit path (both halves in one instruction) ──
-                if (inst.op == IROp::SIMD_SHL || inst.op == IROp::SIMD_USHR ||
-                    inst.op == IROp::SIMD_SSHR) {
-                    emit_pack_halves(0, off1lo, off1hi);       // ymm0 = Vn
-                    emit_vex_shift_imm(0, 0, reg_field, shift);
-                    emit_store_256(offdlo, offdhi);
-                } else if (inst.op == IROp::SIMD_USRA ||
-                           inst.op == IROp::SIMD_SSRA) {
-                    emit_pack_halves(0, off1lo, off1hi);       // ymm0 = Vn
-                    emit_vex_shift_imm(0, 0, reg_field, shift);
-                    emit_pack_halves(2, offdlo, offdhi);       // ymm2 = Vd
-                    emit_vex_3op(padd_op, 0, 2, 0);            // ymm0 = Vd + shifted
-                    emit_store_256(offdlo, offdhi);
-                } else if (is_rounding) {
-                    emit_pack_halves(0, off1lo, off1hi);       // ymm0 = Vn
-                    emit_pack_halves(1, off1lo, off1hi);       // ymm1 = Vn (copy)
-                    emit_vex_shift_imm(1, 1, 2, shift - 1);    // ymm1 >> (shift-1)
-                    emit_vex_shift_imm(1, 1, 6, static_cast<uint8_t>(esize * 8) - 1);  // bit0 -> top
-                    emit_vex_shift_imm(1, 1, 2, static_cast<uint8_t>(esize * 8) - 1);  // top -> bit0
-                    emit_vex_shift_imm(0, 0, reg_field, shift); // ymm0 = Vn >> shift
-                    emit_vex_3op(padd_op, 0, 0, 1);            // ymm0 = shifted + roundbit
-                    emit_pack_halves(2, offdlo, offdhi);       // ymm2 = Vd
-                    emit_vex_3op(padd_op, 0, 2, 0);            // ymm0 = Vd + rounded
-                    emit_store_256(offdlo, offdhi);
-                } else {  // SIMD_SLI / SIMD_SRI
-                    emit_pack_halves(0, off1lo, off1hi);       // ymm0 = Vn
-                    emit_vex_shift_imm(0, 0, reg_field, shift);
-                    emit_pack_halves(2, offdlo, offdhi);       // ymm2 = Vd
-                    if (inst.op == IROp::SIMD_SLI) {
-                        // Vd_keep = Vd & ((1<<shift)-1): shift left then right.
-                        emit_vex_shift_imm(2, 2, 6, insert_shift);
-                        emit_vex_shift_imm(2, 2, 2, insert_shift);
-                    } else {
-                        // Vd_keep = Vd & (top shift bits): shift right then left.
-                        emit_vex_shift_imm(2, 2, 2, insert_shift);
-                        emit_vex_shift_imm(2, 2, 6, insert_shift);
-                    }
-                    emit_vex_3op(0xEB, 0, 2, 0);               // ymm0 = parts|parts
-                    emit_store_256(offdlo, offdhi);
-                }
-            } else {
-                // ── SSE2 128-bit path (Q=1: both halves; Q=0: lo + zero hi) ──
-                emit_half_sse(off1lo, offdlo);
-                if (q) {
-                    emit_half_sse(off1hi, offdhi);
-                } else {
-                    // Q=0: the IR contract zeros v_hi of the result.
-                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0xEF);
-                    emit_byte(0xC0);                 // pxor xmm0, xmm0
-                    emit_store64(0, offdhi);
-                }
+            // Everything else works on the whole 16-byte register in XMM0-2,
+            // from the cache or from CPU::v (load_vec, store_vec). Byte shifts
+            // borrow XMM1/2; load the accumulator only after those scratch
+            // uses, and keep Vd intact until all inputs are read.
+            load_vec(0, inst.src1);
+            if (is_rounding) {
+                movdqa(2, 0);
+                emit_lane_shift(2, 2, shift - 1);
+                emit_lane_shift(2, 6, static_cast<uint8_t>(esize * 8) - 1);
+                emit_lane_shift(2, 2, static_cast<uint8_t>(esize * 8) - 1);
             }
+            emit_lane_shift(0, reg_field, shift);
+            if (plain) {
+                store_vec(0, inst.dest, q);
+                return true;
+            }
+            if (is_rounding) emit_padd(0, 2);
+            load_vec(1, inst.dest);
+            // SLI/SRI keep Vd's bits in the vacated positions (SLI the low
+            // `shift` bits, SRI the top ones): shifting Vd by esize - shift
+            // out and back isolates them. One shift would read the wrong half.
+            if (inst.op == IROp::SIMD_SLI || inst.op == IROp::SIMD_SRI) {
+                emit_lane_shift(1, inst.op == IROp::SIMD_SLI ? 6 : 2, insert_shift);
+                emit_lane_shift(1, inst.op == IROp::SIMD_SLI ? 2 : 6, insert_shift);
+                emit_por(1, 0);
+            } else {
+                emit_padd(1, 0);
+            }
+            store_vec(1, inst.dest, q);
             return true;
         }
         // ── AES / PMULL native codegen ──────────────────

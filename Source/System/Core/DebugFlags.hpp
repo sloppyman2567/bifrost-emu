@@ -26,8 +26,8 @@ struct DebugFlags {
     bool media_trace = false; // BIFROST_MEDIA_TRACE — decoded frame transport
     // ── X protocol wire / fd-lifecycle traces ─────────────────────────
     size_t jit_cache_initial_mb = 64; // BIFROST_JIT_CACHE_INITIAL_MB: growth-regression diagnostic
-    size_t jit_cache_mb = 512; // BIFROST_JIT_CACHE_MB: code-cache budget before the JIT is replaced (1..1024 MiB)
-    int jit_block_limit = 32; // BIFROST_JIT_BLOCK_LIMIT: bounded instruction-cap comparison (8..128)
+    size_t jit_cache_mb = 512; // BIFROST_JIT_CACHE_MB: code cache budget (1..1024 MiB); shared JITs can recycle chunks
+    int jit_block_limit = 0; // BIFROST_JIT_BLOCK_LIMIT: override both Lean and promoted limits (8..128)
     bool xtrace   = false;  // BIFROST_XTRACE     — X wire + fd lifecycle
     bool xfull    = false;  // BIFROST_XFULL      — full X request payload dumps
     bool xbt      = false;  // BIFROST_XBT        — X opcode backtraces
@@ -72,6 +72,7 @@ struct DebugFlags {
     bool no_vec_cache = false;  // BIFROST_NO_VEC_CACHE: no cached vector registers across instructions (A/B control)
     bool no_fp_cache = false;  // BIFROST_NO_FP_CACHE: no cached scalar FP registers across instructions (A/B control)
     bool step_trace = false;  // BIFROST_STEP_TRACE: trace the interpreter steps the JIT bridge takes
+    bool jit_large_retire_ring = true; // BIFROST_JIT_LARGE_RETIRE_RING=0|1 overrides the shared cache budget policy
     bool no_shared_jit = false;  // BIFROST_NO_SHARED_JIT: one JIT per thread instead of one shared instance
     int jit_compilers = 0;       // BIFROST_JIT_COMPILERS: threads that may translate at once (1 to 16); 0 is one per host CPU, at most 16
     bool block_prof = false;  // BIFROST_BLOCK_PROF: print the block-end reason counters at exit
@@ -94,6 +95,10 @@ struct DebugFlags {
     bool class_prof = false;  // BIFROST_CLASS_PROF: instruction-class counts for blocks that fall back to the interpreter
     bool jit_dump = false;  // BIFROST_JIT_DUMP: dump the IR of every compiled block
     bool no_pin = false;  // BIFROST_NO_PIN: no pinned host registers in loops
+    bool no_extra_pins = false;  // BIFROST_NO_EXTRA_PINS: a loop pins at most the four registers that survive C calls
+    bool no_bzhi = false;  // BIFROST_NO_BZHI: use the header mask for tagged scalar addresses
+    bool no_rorx = false;  // BIFROST_NO_RORX: a bitfield extract copies, shifts and masks even with BMI2
+    bool no_bmi2_shift = false;  // BIFROST_NO_BMI2_SHIFT: use CL or immediate shifts instead of BMI2
     bool no_pin_inplace = false;  // BIFROST_NO_PIN_INPLACE: pinned registers are read and updated through scratch copies
     bool no_chain_skip = false;  // BIFROST_NO_CHAIN_SKIP: chain edges do not skip the frame teardown and prologue
     bool no_direct_call = false;  // BIFROST_NO_DIRECT_CALL: BL sites call through the helper, not a patched direct call
@@ -104,8 +109,6 @@ struct DebugFlags {
     uint64_t dbg_pc = 0;
     uint64_t dump_pc = 0;  // BIFROST_DUMP_PC=addr: BIFROST_JIT_DUMP only dumps the block at addr (0 = all)
     int fp_native_gate = -1;  // BIFROST_FP_NATIVE_GATE=mask: FP op classes the translator handles natively (-1 = all)
-    bool no_ssa = false; // BIFROST_NO_SSA — skip the scalar SSA pipeline (BIFROST_LEAN_SSA has no effect)
-    bool lean_ssa = false; // BIFROST_LEAN_SSA=1 — run the scalar SSA adapter on Lean blocks (slower to translate, see Docs/archive/JIT-history.md)
     bool ir_validate = false;  // BIFROST_IR_VALIDATE — per-op IR param contract checks after translate
     using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;  // [lo, hi) guest pcs
     Ranges fwd_ranges;   // BIFROST_FWD_RANGES=lo-hi,...  — FWD only for blocks starting here
@@ -126,6 +129,7 @@ struct DebugFlags {
     unsigned astc_threads = 0; // BIFROST_ASTC_THREADS — transcoder threads per upload (1..64; 0 = half the host's cores, at most 8)
     unsigned astc_cache_mb = 256; // BIFROST_ASTC_CACHE_MB — finished BC7 transcodes kept for re-uploads (0 = off, at most 4096)
     bool astc_stats = false;   // BIFROST_ASTC_STATS — log transcoded and cached volume every 64 uploads
+    bool vk_astc_gpu = true;   // BIFROST_VK_ASTC_GPU=0 — transcode ASTC uploads on the CPU instead of in compute shaders on the GPU
     // BIFROST_TEXT_SCRIPT — key and text events pushed into the Android window's SDL queue once
     // text input starts: "down:H,text:h;up:H;edit:ni;text:..." (steps by ';' 100 ms apart, items
     // in a step pushed together; down:/up: take an SDL scancode name). For input tests.
@@ -172,6 +176,8 @@ struct DebugFlags {
     bool simd_collect = false;  // BIFROST_SIMD_COLLECT — enumerate-and-nop mode
     bool trace_mmap = false;  // BIFROST_TRACE_MMAP — mmap/munmap/mremap lines
     bool trace_unimplemented = false;  // BIFROST_TRACE_UNIMPLEMENTED — each syscall ending in ENOSYS, each ioctl ending in ENOTTY, once
+    bool syscall_trace = false;  // BIFROST_SYSCALL_TRACE — a line per call from the traced list, with its arguments and path
+    bool syscall_trace_all = false;  // BIFROST_SYSCALL_TRACE_ALL — with BIFROST_SYSCALL_TRACE, every other call too
     bool binder_trace = false; // BIFROST_BINDER_TRACE — transaction failures and registry calls
     bool trace_madvise = false;  // BIFROST_TRACE_MADVISE — madvise lines
     // BIFROST_FORK_STUCK_SECONDS — a fork child that has not finished an execve after this many seconds
@@ -286,8 +292,6 @@ struct DebugFlags {
         f.exec_trace= all || env("BIFROST_EXEC_TRACE");
         f.ld2       = all || env("BIFROST_LD2_DBG");
         f.regalloc_stats = all || env("BIFROST_REGALLOC_STATS");
-        f.no_ssa = env("BIFROST_NO_SSA");
-        f.lean_ssa = env("BIFROST_LEAN_SSA");
         f.ir_validate = all || env("BIFROST_IR_VALIDATE");
         f.fwd_ranges = parse_ranges(std::getenv("BIFROST_FWD_RANGES"));
         f.block_trace = parse_ranges(std::getenv("BIFROST_BLOCK_TRACE"));
@@ -316,6 +320,11 @@ struct DebugFlags {
         f.no_vec_cache = env("BIFROST_NO_VEC_CACHE");
         f.no_fp_cache = env("BIFROST_NO_FP_CACHE");
         f.step_trace = env("BIFROST_STEP_TRACE");
+        f.jit_large_retire_ring = f.jit_cache_mb >= 128;
+        if (const char* large = std::getenv("BIFROST_JIT_LARGE_RETIRE_RING")) {
+            if (std::strcmp(large, "0") == 0) f.jit_large_retire_ring = false;
+            if (std::strcmp(large, "1") == 0) f.jit_large_retire_ring = true;
+        }
         f.no_shared_jit = env("BIFROST_NO_SHARED_JIT");
         if (const char* n = std::getenv("BIFROST_JIT_COMPILERS")) f.jit_compilers = std::max(1, std::min(16, static_cast<int>(std::strtol(n, nullptr, 10))));
         f.block_prof = env("BIFROST_BLOCK_PROF");
@@ -338,6 +347,10 @@ struct DebugFlags {
         f.class_prof = env("BIFROST_CLASS_PROF");
         f.jit_dump = env("BIFROST_JIT_DUMP");
         f.no_pin = env("BIFROST_NO_PIN");
+        f.no_extra_pins = env("BIFROST_NO_EXTRA_PINS");
+        f.no_bzhi = env("BIFROST_NO_BZHI");
+        f.no_rorx = env("BIFROST_NO_RORX");
+        f.no_bmi2_shift = env("BIFROST_NO_BMI2_SHIFT");
         f.no_pin_inplace = env("BIFROST_NO_PIN_INPLACE");
         f.no_chain_skip = env("BIFROST_NO_CHAIN_SKIP");
         f.no_direct_call = env("BIFROST_NO_DIRECT_CALL");
@@ -395,6 +408,7 @@ struct DebugFlags {
         f.window_stats_window = toggle("BIFROST_WINDOW_STATS_WINDOW", false);
         f.window_stats_overlay = toggle("BIFROST_WINDOW_STATS_OVERLAY", stats && stats_mode != 1);
         f.render_log = toggle("BIFROST_RENDER_LOG", true);
+        f.vk_astc_gpu = toggle("BIFROST_VK_ASTC_GPU", true);
         f.frame_trace = all || env("BIFROST_FRAME_TRACE");
         if (const char* period = std::getenv("BIFROST_STATS_PERIOD")) {
             char* end = nullptr;
@@ -429,6 +443,8 @@ struct DebugFlags {
         f.simd_collect = all || env("BIFROST_SIMD_COLLECT");
         f.trace_mmap = all || env("BIFROST_TRACE_MMAP");
         f.trace_unimplemented = all || env("BIFROST_TRACE_UNIMPLEMENTED");
+        f.syscall_trace = env("BIFROST_SYSCALL_TRACE");
+        f.syscall_trace_all = env("BIFROST_SYSCALL_TRACE_ALL");
         f.binder_trace = all || env("BIFROST_BINDER_TRACE");
         f.media_trace = env("BIFROST_MEDIA_TRACE");
         f.trace_madvise = all || env("BIFROST_TRACE_MADVISE");

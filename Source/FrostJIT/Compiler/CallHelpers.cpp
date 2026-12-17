@@ -110,7 +110,7 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
          inst.op == IROp::LDXR_FAST || inst.op == IROp::STXR_FAST || inst.op == IROp::STLR_FAST);
     clobber_flags();
     const uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX) |
-        (recoverable ? ((1u << R8) | (1u << R9) | (1u << R11)) : 0);
+        (recoverable ? ALLOC_CALLER_SAVED_MASK : 0);
     flush_invalidate_host_regs(scratch);
     load_vreg_to_reg(RAX, address);
     // The software-only path preserves the scratch registers for its emitter.
@@ -175,6 +175,23 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
         patch_jcc_rel32(bypass_pages, static_cast<int32_t>(code_buf_used_ - (bypass_pages + 6)));
     if (!recoverable) { emit_pop(RDX); emit_pop(RCX); emit_pop(RAX); }
 }
+// Only the first trip can equal the saved count: a -1 loop exits at zero
+// before revisiting any value, even when entered at zero. Preserve incoming
+// NZCV on first-trip faults. Later trips reconstruct all four bits, including
+// overflow and borrow, from the preceding subtraction. RAX is dead here.
+void FrostJIT::emit_countdown_flags(bool guard) {
+    size_t first = 0;
+    if (guard) {
+        emit_load(RAX, RBP, countdown_slot_);
+        emit_cmp_reg(RAX, countdown_pin_);
+        first = emit_jcc_rel32_placeholder(4);
+    }
+    emit_mov_reg(RAX, countdown_pin_);
+    emit_alu_imm(RAX, 0, 1);
+    emit_alu_imm(RAX, 5, 1);
+    emit_materialize_flags(true, false);
+    if (guard) patch_jcc_rel32(first, static_cast<int32_t>(code_buf_used_ - (first + 6)));
+}
 // Emit only the cold exit. Keep compiler mappings intact so the hot path
 // retains its registers. All mapped inputs must still hold their original
 // values when entering this stub, including after a redirected host fault.
@@ -189,6 +206,7 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
         if (vreg_home_[v] >= 0) emit_store_arm(v, vreg_home_[v]);
     // NZCV the hot path left out of memory (nzcv_lazy_): every guest register is in cpu.regs now, so recompute it from there.
     if (nzcv_lazy_.active) emit_nzcv_recompute(true);
+    if (countdown_pin_ >= 0) emit_countdown_flags(true);
     // Include loop-carried vector writes, preserving compile-time dirtiness
     // so the normal epilogue still emits its own writeback.
     vec_cache_writeback_all_pinned(false);
@@ -199,6 +217,7 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
         return;
     }
     emit_mov_imm64(RAX, inst.arm_pc);
+    if (recording_) note_host_reloc(HostReloc::GuestPc);
     emit_store(CPU_REG, PC_OFF, RAX);
     emit_load_emu(RDI);
     emit_mov_reg(RSI, CPU_REG);
@@ -208,7 +227,12 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
         // push aligns the call, and the epilogue's `mov rsp, rbp` drops it.
         if (dbg().fault_trace) emit_mov_imm64(RDX, current_start_pc_);
         emit_push(RAX);
+        // Recorded guards store the relocated fault PC above and always leave
+        // the frame. They need no chain-entry PC stub of their own: that stub
+        // would also hide the common entry from cached Carry budgeting.
+        const bool calls_out_before = block_calls_out_;
         emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
+        if (recording_ && chain_entry_pc_off_ == SIZE_MAX) block_calls_out_ = calls_out_before;
     } else {
         if (dbg().fault_trace) {
             emit_mov_imm64(RDX, current_start_pc_);
@@ -269,8 +293,17 @@ void FrostJIT::flush_deferred_fp_steps() {
     for (auto& step : deferred_fp_steps_) {
         patch_jcc_rel32(step.branch, static_cast<int32_t>(code_buf_used_ - (step.branch + 6)));
         if (step.extra) patch_jcc_rel32(step.extra, static_cast<int32_t>(code_buf_used_ - (step.extra + 6)));
+        const size_t first = step.state.op_index;
         swap_guard_state(step.state);
-        emit_fp_interp_step(step.inst);
+        if (step.replay_count) {
+            // All protected operands still hold pre-group values. Re-emit the
+            // original per-op guard and commit, including its PC check, so a
+            // finite neighbour never takes a spurious interpreter step.
+            defer_guards_ = false;
+            for (unsigned j = 0; j < step.replay_count; ++j)
+                compile_simd_floating_point_((*cur_insts_)[first + j]);
+            defer_guards_ = true;
+        } else emit_fp_interp_step(step.inst);
         const size_t back = emit_jmp_rel32_placeholder();
         patch_jmp_rel32(back, static_cast<int32_t>(step.resume - (back + 5)));
         swap_guard_state(step.state);
@@ -409,18 +442,14 @@ void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,
 }
 // ── emit_call_interp ───────────────────────────────────────────────────
 void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
-    // flush ALL dirty vregs BEFORE materializing flags: emit_materialize_flags clobbers RAX/RCX/RDX, and if those held
-    // dirty vregs their values would be lost before flush_all_vregs could spill them (state corruption in __multf3 blocks
-    // printed printf("%f", 3.14) as "2.000000").
+    // Write dirty guest registers back before handing control to the interpreter.
     flush_all_vregs();
     // Materialize host flags to pstate if valid.
     if (flags_in_host_) {
         if (!host_flags_match_pstate()) emit_materialize_flags(flags_from_sub_);
         flags_in_host_ = false;
-        // emit_materialize_flags clobbers RAX/RCX/RDX. Drop their
-        // cache mappings (values were already flushed above, so
-        // dirty vregs are safe — just drop the stale associations).
-        // use bitmask helper.
+        // Flag packing preserves RAX here. Conservatively discard all three scratch mappings;
+        // their guest values were already written back.
         invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
     }
     // flush_all_vregs already called above (before
@@ -485,6 +514,7 @@ void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
 // exit that CALL_INTERP uses for a changed pc: it returns to the dispatcher, which runs the caller. When the helper
 // declines, execution falls into the block's own code, which runs the guest routine as usual.
 void FrostJIT::emit_native_libc_entry(uint64_t start_pc, uint32_t kind) {
+    record_needs_proof_ = true;  // the shifted PC is not the registered entry
     // The inline pc store below is explicit, so this call does not also need the chain entry's.
     const bool calls_out_before = block_calls_out_;
     emit_load_arm(RAX, 2);                                  // x2: the size

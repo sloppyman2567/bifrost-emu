@@ -19,7 +19,8 @@ final class FrameworkUsers implements FrameworkServices.Call {
         isDemoUser, isAdminUser, isPreCreated, isRestricted,
         getUserSerialNumber, getUserHandle, getUserRestrictions, hasUserRestriction,
         getUserInfo, getMainUserId, getCommunalProfileId, isUserOfType,
-        getApplicationRestrictions, getApplicationRestrictionsForUser, setApplicationRestrictions
+        getApplicationRestrictions, getApplicationRestrictionsForUser, setApplicationRestrictions,
+        hasBadge, getUserBadgeColorResId, getUserBadgeDarkColorResId, getMainDisplayIdAssignedToUser
     }
 
     FrameworkUsers(FrameworkPackages packages) { this.packages = packages; }
@@ -113,6 +114,11 @@ final class FrameworkUsers implements FrameworkServices.Call {
                 return contract == Contract.isAdminUser && (Integer) a[0] == 0;
             case isPreCreated: cross((Integer) a[0], false); return false;
             case getUserSerialNumber: case getUserHandle: return (Integer) a[0] == 0 ? 0 : -1;
+            // The one full user has no profile badge (UserManagerService: Resources.ID_NULL), and the default
+            // display is its main one (Display.INVALID_DISPLAY for any other user).
+            case hasBadge: cross((Integer) a[0], false); return false;
+            case getUserBadgeColorResId: case getUserBadgeDarkColorResId: cross((Integer) a[0], false); return 0;
+            case getMainDisplayIdAssignedToUser: cross((Integer) a[0], false); return (Integer) a[0] == 0 ? 0 : -1;
             case getUserRestrictions: cross((Integer) a[0], false); return restrictions((Integer) a[0]);
             case hasUserRestriction:
                 if ((Integer) a[1] != 0) return false; // AOSP checks existence before permissions.

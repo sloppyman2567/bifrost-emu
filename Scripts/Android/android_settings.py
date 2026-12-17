@@ -48,12 +48,17 @@ FRAME_RATES = (("display", "Match the display (default)"), ("60", "60 Hz"))
 # auto follows the host's default route; offline blocks all non-loopback IP traffic (BIFROST_ANDROID_OFFLINE=1) and
 # reports no network to Android.
 NETWORKS = ("auto", "offline")
+# Whether the app may post notifications (BIFROST_ANDROID_NOTIFICATIONS). ask (the default) keeps the permission denied
+# until the app requests it, then asks in the app's own window; allow and block answer for the app. The answer given in
+# that question is saved here as allow or block.
+NOTIFICATIONS = (("ask", "Ask when the app requests them (default)"), ("allow", "Allow"), ("block", "Block"))
 # Layout of the stats when window_stats is on (emulator --window-stats-mode): the window title, the in-window
 # overlay, or both.
 STATS_MODES = (("minimal", "Minimal: window title only"), ("normal", "Normal: title and overlay"),
                ("overlay", "Overlay only"))
 STATS_MODE_NUMBERS = {"1": "minimal", "2": "normal", "3": "overlay"}
-CHOICES = {"window_stats_mode": tuple(name for name, _ in STATS_MODES),
+CHOICES = {"bionic_time": ("stock", "inverse-v1"),
+           "window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "back_key": tuple(name for name, _ in BACK_KEYS),
            "enter_key": tuple(name for name, _ in ENTER_KEYS),
            "jit_disk_cache": tuple(name for name, _ in JIT_DISK_CACHES),
@@ -63,9 +68,15 @@ CHOICES = {"window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "resolution": tuple(name for name, _ in RESOLUTIONS),
            "rotation": tuple(name for name, _ in ROTATIONS),
            "frame_rate": tuple(name for name, _ in FRAME_RATES),
-           "controller": tuple(name for name, _ in CONTROLLERS)}
+           "controller": tuple(name for name, _ in CONTROLLERS),
+           "notifications": tuple(name for name, _ in NOTIFICATIONS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "menu_entry")
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
+        "menu_entry", "google_account", "bionic_time")
+# Settings that are on or off. clipboard is on by default: text copied in the app or on the desktop is shared while the
+# app's window has focus (off sets BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
+# sign-in (android_google); unset, only an app that already holds the account does.
+SWITCHES = ("window_stats", "menu_entry", "clipboard", "google_account")
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
 PROPERTY_PREFIX = "property."
 
@@ -91,7 +102,7 @@ def valid(key, value):
     if property_name(key):
         return (isinstance(value, str) and len(value.encode("utf-8", errors="replace")) <= 91
                 and value == value.strip() and all(c.isprintable() for c in value))
-    if key in ("window_stats", "menu_entry"):
+    if key in SWITCHES:
         return type(value) is bool
     return key in CHOICES and isinstance(value, str) and value in CHOICES[key]
 
@@ -136,7 +147,7 @@ def parse(key, text):
         if not valid(key, text):
             raise ValueError("Property values must be trimmed text without control characters, at most 91 UTF-8 bytes")
         return text
-    if key in ("window_stats", "menu_entry"):
+    if key in SWITCHES:
         if text.lower() not in BOOLEANS:
             raise ValueError(f"{key} must be on or off")
         return BOOLEANS[text.lower()]
@@ -193,12 +204,36 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_CONTROLLER"] = settings["controller"]
     if settings.get("frame_rate", "display") != "display":
         env["BIFROST_ANDROID_REFRESH"] = settings["frame_rate"]
+    if settings.get("clipboard") is False:
+        env["BIFROST_ANDROID_CLIPBOARD"] = "0"
+    if settings.get("notifications", "ask") != "ask":
+        env["BIFROST_ANDROID_NOTIFICATIONS"] = settings["notifications"]
     return flags, env
 
 
 # One app's window: never passed on to a window of another app that its session starts (a Google sign-in).
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
-                      "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH")
+                      "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH", "BIFROST_ANDROID_CLIPBOARD",
+                      "BIFROST_ANDROID_NOTIFICATIONS")
+
+
+def auxiliary_environment(environment):
+    """Only the main app owns its window file and stats. Never modify the supervisor's copy."""
+    return {key: value for key, value in environment.items()
+            if key not in ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_WINDOW_STATS")
+            and not key.startswith("BIFROST_WINDOW_STATS_")}
+
+
+def auxiliary_arguments(emu_args):
+    # A layout alone enables stats, too. Drop both forms before starting the emulator.
+    args = []
+    options = iter(emu_args)
+    for option in options:
+        if option == "--window-stats-mode":
+            next(options, None)
+        elif not option.startswith(("--window-stats", "--no-window-stats", "--window_stats")):
+            args.append(option)
+    return args
 
 
 def apply_to_launch(app, options, environment):

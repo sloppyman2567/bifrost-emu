@@ -38,7 +38,7 @@ These still images do not measure frame pacing or long-session stability.
   reproduced. The LineageOS image's `ro.build.fingerprint` is 96 characters, too long for Bionic's property API, so an
   identity SDK reading it gets an error, as it would on a device running that GSI; Bifrost reports the image's own
   value. That is a candidate, not a proven cause (see the
-  [runtime reference](../Android/ANDROID_RUNTIME_REFERENCE.md#the-images-build-fingerprint-2026-12-01)). Set
+  [runtime reference](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#the-images-build-fingerprint-2026-12-01)). Set
   `BIFROST_CRASH_BT=1` to have the next one name the library and offset.
 
 ## Remaining work
@@ -64,4 +64,4 @@ improvement.
 
 See the [runtime checkpoint](../archive/ANDROID_RUNTIME-history.md#azur-lane-interaction-checkpoint-2026-10-14),
 [generated-code audit](../archive/JIT-history.md#azur-lane-generated-code-audit-2026-10-14)
-and [next-release priorities](../roadmap.md#next-release-priorities).
+and [next-release priorities](../Project/roadmap.md#next-release-priorities).

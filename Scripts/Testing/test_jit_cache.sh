@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bounded pressure and growth checks; three guest threads validate results. A full code cache
-# replaces the shared JIT (generations; test_jit_generations.sh covers that in depth).
+# recycles its oldest chunks (test_jit_generations.sh covers that and instance replacement in depth).
 # Selective invalidation: line publishes and mprotect keep unchanged
 # translations, and direct BL callers (chain-skip off) see rewritten callees.
 set -euo pipefail
@@ -43,13 +43,17 @@ for budget in (1,64):
     generations=re.findall(r'generations: retired=(\d+) released=(\d+)',log)
     assert generations,'No generation counters'
     retired,released=map(int,generations[-1])
+    rounds=int(re.findall(r'recycling: rounds=(\d+)',log)[-1])
+    swept=int(re.findall(r'recycling: .* records_swept=(\d+)',log)[-1])
     if budget==1:
-        # The 1 MiB cache fills over and over: each time the JIT is replaced instead of falling
-        # back to the interpreter for good, and the retired one is released.
-        assert retired>=1 and released>=retired-1,(retired,released)
+        # The 1 MiB cache fills over and over: its oldest chunks are reused instead of falling back to
+        # the interpreter for good, and any instance replaced meanwhile is released. Compactions also
+        # free the edge records of pcs that are no longer chain targets.
+        assert rounds>=1 and released>=retired-1,(rounds,retired,released)
+        assert swept>0,'Compactions kept every edge record'
     else:
-        assert growths>0 and overflows==0 and fallbacks==0 and retired==0,(growths,overflows,fallbacks,retired)
+        assert growths>0 and overflows==0 and fallbacks==0 and retired==0 and rounds==0,(growths,overflows,fallbacks,retired,rounds)
         assert translated<20000,'Cached fallback targets are being recompiled'
-    print(f'cache budget {budget} MiB: correct results, {translated} translations, {retired} generations retired')
+    print(f'cache budget {budget} MiB: correct results, {translated} translations, {rounds} recycling rounds, {retired} generations retired')
 print('jit_cache: ALL PASS')
 PY

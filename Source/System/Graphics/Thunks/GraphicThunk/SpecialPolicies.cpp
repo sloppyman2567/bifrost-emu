@@ -3,6 +3,42 @@
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
 namespace arm64emu {
 std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const SymbolEntry& entry) {
+    switch (entry.sym) {
+    case Sym::SDL_RWsize: case Sym::SDL_RWseek: case Sym::SDL_RWtell:
+    case Sym::SDL_RWread: case Sym::SDL_RWwrite: case Sym::SDL_RWclose:
+    case Sym::SDL_ReadLE16: case Sym::SDL_ReadLE32: case Sym::SDL_ReadBE32:
+        if (auto result = call_guest_rwops_(cpu, entry)) {
+            cpu.regs[0] = *result;
+            return 0;
+        }
+        break;  // SDL-owned stream: the existing host path handles it.
+    default: break;
+    }
+    if (entry.sym == Sym::SDL_GetBasePath) {
+        // Native SDL would return the host emulator's directory. Match
+        // the guest's /proc/self/exe view, including a virtual root.
+        cpu.regs[0] = 0;
+        const auto* executable = impl_->guest_executable_path;
+        if (!impl_->mem || !executable || executable->empty() || executable->front() != '/' ||
+            executable->back() == '/') {
+#if defined(BIFROST_THUNK_HAVE_SDL2)
+            SDL_SetError("Guest executable directory is unavailable");
+#endif
+            return 0;
+        }
+        const auto directory = executable->substr(0, executable->rfind('/') + 1);
+        // Use the same guest allocation that SDL_free already accepts.
+        uint64_t guest = impl_->mem->mmap_alloc(directory.size() + 1);
+        if (!guest) {
+#if defined(BIFROST_THUNK_HAVE_SDL2)
+            SDL_OutOfMemory();
+#endif
+            return 0;
+        }
+        impl_->mem->write(guest, directory.c_str(), directory.size() + 1);
+        cpu.regs[0] = guest;
+        return 0;
+    }
     if (entry.sym == Sym::SDL_GetKeyboardState) {
         uint64_t out = cpu.regs[0];
         uint64_t guest = impl_->refresh_keyboard();
@@ -26,6 +62,10 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
     //                    believing audio is open.
     if (entry.spec) {
         thunk::Policy pol = entry.spec->policy;
+        if (pol == thunk::Policy::SDL_ICONV) {
+            cpu.regs[0] = impl_->sdl_iconv.dispatch(impl_->mem, cpu, entry.sym);
+            return 0;
+        }
         if (pol == thunk::Policy::MIX_VERSION) {
             // SDL_version is {Uint8 major, Uint8 minor, Uint8 patch}.
             static const uint8_t kVer[8] = {2, 0, 1, 0, 0, 0, 0, 0};

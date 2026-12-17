@@ -1,8 +1,8 @@
 # Android host integration
 
-Read the [runtime reference](../../../Docs/Android/ANDROID_RUNTIME_REFERENCE.md) and
-[Binder](../../../Docs/Android/ANDROID_BINDER.md) guides for service/ABI contracts (the
-[runtime guide](../../../Docs/Android/ANDROID_RUNTIME.md) is the overview).
+Read the [runtime reference](../../../Docs/Development/Android/ANDROID_RUNTIME_REFERENCE.md) and
+[Binder](../../../Docs/Development/Android/ANDROID_BINDER.md) guides for service/ABI contracts (the
+[runtime guide](../../../Docs/Development/Android/ANDROID_RUNTIME.md) is the overview).
 Guest-side code lives in `Guest/Android/`: native adapters in `Adapters/`,
 launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 (services in `Managed/Framework/`). JNI natives bind by class name
@@ -86,7 +86,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   emulator must name its binary there.
 - Launch path cost (`Scripts/Android`): every SHA-256 goes through `Tools/Android/file_digests.py` (a digest is
   reused while device, inode, size, mtime and ctime are unchanged; never call `hashlib` on installed files
-  directly). Profile merges and the recompiles they ask for run after the session (`optimize_after_session`),
+  directly; queue its writes and commit them in short transactions, never hold one open, or every launch beside a
+  running app waits out the SQLite busy timeout). Profile merges and the recompiles they ask for run after the session (`optimize_after_session`),
   never before a launch; it stages the profile, sets old artifacts aside and commits only after a successful
   compile, and a launch cancels it through `managed/optimizing.pid` (SIGUSR1) instead of failing on the package
   lock. `launcher.log` records each phase's duration. `DexoptCacheTests` and `test_file_digests.py` cover it.
@@ -97,7 +98,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Accounts: `FrameworkAccounts` is Android 15's AccountManagerService for one
   user, one instance per guest process over `FrameworkAccountStore`'s shared
   JSON file (`/data/system/users/0/bifrost-accounts.json`; lock, atomic replace,
-  kept across root replacement). Identity is `Process.myUid()`, never
+  kept across root replacement). The file holds tokens unencrypted: every writer
+  keeps it owner-only (guest `fchmod` before the data, host temporary files), and
+  `android_package.close_state_to_others` (each install and launch) closes
+  `<state>/.google` and app directories to other host users. App code can still
+  read its root's copy, because the service is in-process; that is open. Identity is `Process.myUid()`, never
   `Binder.getCallingUid()`: these services are in-process and an authenticator
   serves transactions under the session's uid. Authenticator binds go through
   `FrameworkServiceRuntime.SYSTEM_BIND`; keep it set only around that
@@ -107,16 +112,24 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   never succeeding silently. `Scripts/Android/android_google.py` runs microG's
   sign-in UI as a session of the provisioned system app (`metadata.system`,
   UID 19998, no dexopt, `runApp` uses the lazily parsed system `PackageInfo`) and
-  shares accounts across roots through `<state>/.google` (import before each
-  managed launch, publish after; microG settings stay per root). Run
-  `test_managed_accounts_service` and `GoogleAccountStateTests`. Activities of
+  shares the sign-in through `<state>/.google` (import before a managed launch,
+  publish after; microG settings stay per root). Only microG's own app and apps
+  allowed by `google_account` (`android_google.allowed`; unset means only a root
+  that already held an account) may import, publish or open a Google window, and
+  only `com.google` accounts are shared; every other path that would give a root
+  or its app the account needs the same check, and a root switched off is cleared
+  (`withdraw`, which refuses guest-redirected directories). Host writes to an
+  account file take its `.lock` (`set_google_accounts`). Run
+  `test_managed_accounts_service`, `test_managed_google_activity_window` and
+  `GoogleAccountStateTests`. Activities of
   `com.google.android.gms` that an app starts never load into the app:
   `FrameworkRemoteActivities` hands the marshalled Intent to the supervisor
   (`ProcessHost` operation `activity`, `android_google.ActivityRelay`), which
   runs it as that system app's session in its own window and returns the
-  result. The session's root reports the app as its caller and finishes on
-  Back; the app's `AccountAuthenticatorResponse` never crosses (a stand-in is
-  relayed). A manifest receiver declared for another process runs there through
+  result. That window defaults to `BIFROST_ANDROID_THEME=light`: microG's
+  consent card is hard-coded white while its text follows night mode. The
+  session's root reports the app as its caller and finishes on Back; the app's
+  `AccountAuthenticatorResponse` never crosses (a stand-in is relayed). A manifest receiver declared for another process runs there through
   `FrameworkProcessRuntime.receiver` (oneway, the process stays cached); keep it
   unordered and keep the component on the delivered Intent. Keep the request path validation and the always-written
   `result.json` (the guest polls for it). Host code reads and copies
@@ -127,6 +140,15 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   from 1), drawn through the locked `show_popup`: translucent, never an input target, at most four updates a second,
   and asked once of a backend that returns `-ENOTSUP`. Test with the recording backend in
   `Tests/Unit/android_window_backend_host.cpp`.
+- The SDL window declares its own bounds (`declare_window_geometry`, from an SDL event watch so a new size shares the
+  commit that acknowledges it). SDL declares none on a compositor with `wp_viewporter`, and then the window is its
+  surface plus every subsurface: a video or popup layer reaching past the edge grew or moved it (KWin pushed a maximised
+  window down after a video was closed). Never declare them on libdecor's `xdg_surface`, which declares its own round the
+  title bar. The fake SDL3 tests have no `xdg_surface`; check a change with `WAYLAND_DEBUG=client` on a real compositor.
+- Only `WaylandPixels::show` commits a layer it drew, so `surface_geometry` and `resize` commit held pixels themselves
+  (`apply_to_held`) when the new frame has their shape: a paused video made full screen otherwise moved there and kept its
+  old size. Never commit a native window's surface there (EGL's), and never stretch another cut of the frame: a paused
+  layer whose visible part changes keeps its old size until the next frame.
 - Window visibility (`BIFROST_WINDOW_VISIBILITY`, private queue event `0x102`) is taken only by the managed launcher and
   filtered from native queues. The backend reports a change of the window's flags, never one event per SDL event, and
   `FrameworkActivities.windowVisible` stops or resumes the Activities without asking the window to hide or show again
@@ -135,6 +157,37 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - The desktop's colour scheme (`BIFROST_WINDOW_THEME`, private queue event `0x103`, host call 27) is the system's night mode:
   every uiMode comes from `FrameworkUiMode.configurationUiMode()`, never a constant. The backend reports a change of light or
   dark, never unknown, and a backend that cannot tell leaves the app light. Native queues drop the event, like `0x102`.
+- The desktop clipboard (`FrameworkClipboard`, private queue event `0x104`, host calls 31 and 32, plugin
+  `poll_clipboard`/`set_clipboard`) carries plain text only while the window has focus. The app is untrusted: keep the
+  focus checks in the backend and the size check, the NUL check and the off switch (`BIFROST_ANDROID_CLIPBOARD=0`) in the
+  host, where a guest cannot change them. `ManagedLauncher.CLIPBOARD_MAX` repeats `BIFROST_WINDOW_CLIPBOARD_MAX`.
+  `AndroidSurfaceManager::pump_clipboard_` reads before it writes; a clear takes back only what the app put there, and a
+  copy without focus is dropped, never retried. Native queues drop the event. `ManagedServiceBatch`
+  (`clipboard`) and `test-android-window-backend`, `-window-plugin` and `-sdl-backend` cover it; no test crosses the
+  launcher's JNI natives and the two host calls.
+- `POST_NOTIFICATIONS` is the one runtime permission a user answers (`FrameworkNotificationConsent`, the per-app
+  `notifications` setting, `BIFROST_ANDROID_NOTIFICATIONS`, `ProcessHost` operation `notification_consent`): `ask` (the
+  default) and `block` keep it denied, `allow` grants it to an app that declares it or targets below Android 13. The app is
+  untrusted: the supervisor saves only `allow` or `block`, and only while the saved setting is still `ask`, so an app can
+  never change a choice the user made. Keep that rule in `ProcessHost.notification_consent`, not in Java.
+  `FrameworkPackages.checkPermission` never waits for the supervisor: the session's process, still at `ask`, looks at the
+  saved answer from a thread of its own, at most every five seconds (a child process has no supervisor token and keeps its launch value). The question is an ordinary `AlertDialog` over the caller, which
+  stays resumed; one shows at a time, its result follows the answer, and Back denies once and saves nothing. A new
+  launch variable the Java side reads goes through `android_managed.notifications_environment`.
+  `test_the_notifications_setting_asks_by_default_and_allow_or_block_reach_the_guest`,
+  `test_the_process_host_reads_and_saves_the_notifications_answer_for_its_app_only` and `MANAGED_NOTIFICATION_CONSENT_OK`
+  (`ManagedServiceBatch`) cover it; no test shows the dialog in a window.
+- Desktop notifications (`FrameworkNotificationRelay`, `ProcessHost` operations `notify` and `notify_cancel`,
+  `Scripts/Android/android_notify.py`): the guest only queues, from a daemon thread (never under `FrameworkNotifications`'
+  store lock or on a binder thread), and `ProcessHost.serve` handles one client at a time, so `notify` validates and queues and
+  never waits for the desktop. The app is untrusted: `Notifier` is the only code that runs `busctl`, and it owns the cleaning
+  (control, format and surrogate characters, markup, lengths), the flood limits and the check that the saved Notifications
+  setting is `allow`; keep those in the host, never in Java. `busctl` gets each value as one argument after `--`, never through
+  a shell. A request stays under the supervisor's 8192 bytes (the relay's caps). Ongoing, no-clear, foreground-service and
+  group-summary notifications stay off the desktop, and a child process (no supervisor token) sends none. `test_android_notify.py` and `HOST_NOTIFICATIONS_RELAYED`
+  (`test_android_framework.py`, `ManagedServiceBatch`) cover it; no test reaches a real desktop notification service.
+- The emulator passes no `BIFROST_*` variable on to a guest: a switch the Java launcher reads is added to the guest
+  environment in `android_managed.launch_managed`.
 - F11 in a game window is the host's fullscreen key: the SDL3 backend takes the press, repeat and release, so it never
   reaches an app. A window that closed maximised is created maximised (landscape only; a portrait one is maximised on the first
   poll), so the app never sees a second size. Any other remembered size (`BIFROST_ANDROID_WINDOW_STATE`,
@@ -233,9 +286,16 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - A SurfaceView's queue reader is opaque (`FrameworkSurfaces.newReader`), never one configured for a format, and is never
   replaced: it takes whatever connects (a codec's YUV, a GPU producer's RGBA, `lockCanvas`'s default), and replacing it
   abandons the queue a codec holds. Frames are read from the Image's `HardwareBuffer` (`lockBuffer` in `surface_buffers.c`,
-  after the acquire fence and only when `Image.getFence()` is valid) and go to op 25 (YUV) or 26 (RGBA); a new producer
+  after the acquire fence and only when `Image.getFence()` is valid) and go to op 25 (YUV) or 26 (RGBA,
+  `AndroidSurfaceManager::present_rgba`, which ignores alpha on an opaque layer; `test-android-window-backend`); a new producer
   format is a case there, not a new reader. `FrameworkSurfaceBuffersProbe` and
   `test_managed_surface_view_takes_every_producer_format` cover it (the second fails on a reader that is rebuilt).
+  A visible region over `FrameworkSurfaces.MAX_PRESENT_EDGE` (4096 on an edge) is never presented: `consume` skips the frame
+  and logs `APP_SURFACE_TOO_LARGE` once, because `present` throws for it and an exception on the frame thread closes the
+  app. Any new caller of `present` checks `presentable` first; the probe checks the rule, not the 5K path.
+  Placing a layer goes through `placeLayer`: `-EAGAIN` (both of its buffers held by the compositor) is never thrown. It marks the
+  entry `unplaced`, which `update` and `updateTaken` honour before they skip an unchanged layer, and posts up to 8 retries to the
+  window's thread; any other failure throws. No test induces `-EAGAIN`.
 - A window whose `ViewRootImpl` took its surface (`NativeActivity`) is never drawn by `FrameworkWindows`.
   `FrameworkSurfaces.updateTaken` gives the taken holder a host surface in `performTraversals` order, on the window's
   thread. The managed `libandroid.so` forwards `AInputQueue_`/`AInputEvent_`/`AKeyEvent_`/`AMotionEvent_` to the real
@@ -266,7 +326,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   what it decodes. Do not report codec, Surface or playback readiness from
   64x64 probes.
 - `media.player` and `media.resource_manager` are the image's real `mediaserver`, run by the broker as UID 1013 (`CodecServices`);
-  without one in the image, `bifrost-media-resource` takes the slot and there is no `media.player`. The host Codec2 store
+  without one in the image, `bifrost-media-resource` (`Guest/Android/Launchers/media_resource.c`) takes the slot and
+  starts both services from the image's libraries, or `MediaPlayer` fails on every file. The host Codec2 store
   starts only for a nonzero routing mask, which `configure_media` makes 0 when the root has no host codec catalog.
 - `media.extractor` is the image's real `mediaextractor`, run by the broker as UID 1040 (`CodecServices`), its files
   pinned in `MEDIA_EXTRACTOR` (`android_framework.py`) and added in place. It aborts without its seccomp policy, which is
@@ -289,7 +350,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Gamepads: backends report Android terms (`poll_gamepad`, an append-only plugin field; Xbox 360 key codes, the d-pad
   as hat axes); `AndroidSurfaceManager` owns device ids and controller numbers; `FrameworkGamepads` owns the
   `InputDevice`s, InputManager's listener and `Generic.kcm` fallbacks (the synthetic d-pad is `ViewRootImpl`'s). Keep the ABI enums, the
-  SDL mapping, the op-3 words and `FrameworkGamepads` together. Regenerate `FrameworkKeyLayout.java` (both tables)
+  SDL mapping, the op-3 words and `FrameworkGamepads` together. Pads connected before app code runs go into the first
+  device list (op 33, `take_gamepad_connection`), never reported as added. Regenerate `FrameworkKeyLayout.java` (both tables)
   with `generate-key-layout.py`. Nothing in `ManagedLauncher`'s static initialization may need the main Looper. Run
   `make test-android-sdl-backend`, `make test-android-window-plugin` and `MANAGED_GAMEPADS_OK`
   (`ManagedServiceBatch`).
@@ -304,16 +366,23 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `make test-android-sdl-backend` (the fake SDL3 in `Tests/Host/android_sdl3_fixture.c`).
 - Host text input: an editor with a live `InputConnection` is bound to a host
   `IInputMethodSession` (`FrameworkInputMethod`; no input channel, so keys keep
-  reaching views). The launcher starts the host's text input from its poll loop
-  (op 20, on the window thread only) and delivers text events (op-3 record: kind
-  in word 4, length in 13, bytes from 14) with `commitText`/`setComposingText`
-  under the connection's current session id. Backends report text as an ordered
+  reaching views). Enter is the exception: in an editor that names an action the
+  launcher performs it once instead (`FrameworkInputMethod.enterAsAction`),
+  because `TextView` runs the app's action listener on both halves of a hardware
+  Enter. Editors that name no action, multi-line ones and a modified Enter keep
+  the key (the first unlike LatinIME). The launcher starts the host's text input
+  from its poll loop (op 20, on the window thread only) and delivers text events
+  (op-3 record: kind in word 4, length in 13, bytes from 14) with
+  `commitText`/`setComposingText` under the connection's current session id.
+  Backends report text as an ordered
   `BIFROST_WINDOW_TEXT` event plus `poll_text` (append-only plugin fields); the
   SDL backend drops a key press that SDL followed with text, so nothing types
   twice. Keep the virtual keyboard's `Virtual.kcm` (type `FULL`) from
   `Tools/Android/generate-key-layout.py`; regenerate `FrameworkKeyLayout.java`,
   never edit it, or text fields stop honoring Backspace. Run
-  `ActivityProbe$InputMethodProbe` and `test_managed_text_input`.
+  `ActivityProbe$InputMethodProbe` (opens no window) and `test_managed_text_input`
+  (needs a real Wayland or X11 window: SDL's offscreen driver cannot host the app's
+  window or popup layers).
 - Pointer icons: host pointer events are touchscreen events, which `ViewRootImpl` resolves no icon for, so after each
   hover `FrameworkWindows` asks the hovered window's view tree on that window's thread (`View.onResolvePointerIcon`, as
   `ViewRootImpl.updatePointerIcon` does; the Activity's decor for a hover no window takes) and `FrameworkCursors`
@@ -365,8 +434,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   surfaces. Never mirror app `ANativeWindow` references to it, because HWUI
   releases its windows through libnativewindow. A window that has a renderer (dialogs and popup menus
   included) draws on the GPU, never in software: a software canvas refuses hardware bitmaps. A GPU window's dim is its own layer created just below it (`Popup.dimLayer`), never the software
-  dim layer, which stacks above every GPU layer. Unaccelerated windows and toasts stay software popup layers above every
-  surface. A software window draws only for `mDirty` or `mFullRedrawNeeded` (`takeDirty`, `takeFullRedraw`), as
+  dim layer, which stacks above every GPU layer. Unaccelerated windows stay software popup layers above every
+  surface. A toast can have its own renderer. Software windows use Surface.lockCanvas on the owner and present
+  the acquired premultiplied RGBA plane on main (op 34). Keep row padding, damage expansion, EAGAIN retries and
+  the straight-ARGB plugin contract covered. Op 9 still handles software dim layers and older launchers.
+  A software window draws only for `mDirty` or `mFullRedrawNeeded` (`takeDirty`, `takeFullRedraw`), as
   `ViewRootImpl.draw` does, never for `View.isDirty()` alone: Unity's activity window is unaccelerated and window-sized. Only a window's
   `ViewRootImpl.mThread` may touch its views: windows owned by other threads
   (Unity's `UnityMain` dialogs) draw, take input and get SurfaceHolder

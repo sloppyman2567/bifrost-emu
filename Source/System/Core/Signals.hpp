@@ -159,6 +159,7 @@ struct AltStack {
 };
 class SignalTable {
 public:
+    std::mutex& mutex_for_fork() { return mu_; }
     SignalTable() = default;
     // Install a handler for `signo` from a guest-side struct k_sigaction
     // at address `act_addr`. If `old_act_addr` is non-zero, write the
@@ -267,7 +268,8 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
 // Returns the address just past the ucontext_t (for the caller to use
 // as the next signal frame's stack pointer if needed).
 uint64_t build_ucontext(Memory& mem, uint64_t uc_addr, CPU& cpu,
-                        uint64_t saved_mask, uint64_t fault_addr);
+                        uint64_t saved_mask, uint64_t fault_addr,
+                        uint64_t saved_x0, uint64_t saved_pc);
 // Restore a guest ucontext after validating its FP/SIMD context records.
 // Returns false for an unreadable or malformed context, without changing CPU.
 bool restore_ucontext(Memory& mem, CPU& cpu, uint64_t uc_addr);
@@ -312,7 +314,8 @@ void fault_trace_sigreturn(const CPU& restored, const SignalFrame& frame);
 // the queue. (Linux limits this to non-core-dump signals; Bifrost writes
 // no core, so it applies to all terminating defaults.)
 bool signal_kills_process(Emulator& emu, const CPU& target, int signo);
-// Deliver any pending signals that are no longer blocked. Called after
-// rt_sigprocmask unblocks signals. Returns the number of signals delivered.
+// Deliver the first pending signal that is no longer blocked and has a
+// handler; ignored ones on the way are consumed. Returns 1 when a handler
+// frame was pushed, else 0 (a waiting call keeps waiting).
 int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab);
 } // namespace arm64emu

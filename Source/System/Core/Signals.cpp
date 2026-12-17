@@ -34,8 +34,10 @@
 //   signal-pending flag (e.g., toybox sh's `sig_process_pending()`).
 #include "System/Core/Signals.hpp"
 #include "System/Core/Emulator.hpp"
+#include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "System/Core/CrashReport.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -71,6 +73,15 @@ namespace arm64emu {
 // one guest process per host process.
 Emulator* Emulator::g_active_emu_ = nullptr;
 namespace {
+// One outstanding interrupt on this worker's C++ stack. Only delivery on
+// the interrupted CPU may use it. No restart state survives into guest code.
+struct InterruptedSyscall {
+    const CPU& cpu;
+    uint64_t return_pc;
+    uint64_t arg0;
+};
+thread_local const InterruptedSyscall* interrupted_syscall = nullptr;
+
 // ── Trace helper ───────────────────────────────────────────────────────
 // Signal tracing is opt-in via the BIFROST_SIGNAL_TRACE env var. Stored
 // in a std::atomic<bool> so it's safe to read from a host signal handler
@@ -427,7 +438,8 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
 //          +8  fpsr (4) + fpcr (4)
 //          +16 vregs[32] (512 = 32 × 16)
 uint64_t build_ucontext(Memory& mem, uint64_t uc_addr, CPU& cpu,
-                        uint64_t saved_mask, uint64_t fault_addr) {
+                        uint64_t saved_mask, uint64_t fault_addr,
+                        uint64_t saved_x0, uint64_t saved_pc) {
     if (uc_addr == 0) return 0;
     uint8_t buf[UCONTEXT_SIZE] = {0};
     // uc_stack as Linux's __save_altstack writes it: ss_flags from the interrupted SP.
@@ -444,8 +456,9 @@ uint64_t build_ucontext(Memory& mem, uint64_t uc_addr, CPU& cpu,
     // extra regs[31] slot, which would overlap the saved stack pointer.
     constexpr size_t REGS_BYTES = 31 * sizeof(uint64_t);  // 248
     memcpy(buf + 184, cpu.regs, REGS_BYTES);
+    memcpy(buf + 184, &saved_x0,   8);
     memcpy(buf + 432, &cpu.sp,     8);
-    memcpy(buf + 440, &cpu.pc,     8);
+    memcpy(buf + 440, &saved_pc,   8);
     const uint64_t pstate = cpu.nzcv();
     memcpy(buf + 448, &pstate, 8);
     // The reserved FPSIMD context is also 16-byte aligned.
@@ -765,10 +778,17 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     const uint64_t saved_mask = cpu.sigsuspend_active
                                     ? cpu.sigsuspend_saved_mask
                                     : cpu.sigmask.load();
+    // Linux arm64 restarts eligible syscalls by saving the SVC PC and its
+    // original X0. The handler may edit that state or leave via siglongjmp.
+    const auto* interrupted = interrupted_syscall;
+    const bool restart = (act_flags & SA_RESTART_EMU) && interrupted &&
+                         &interrupted->cpu == &cpu && interrupted->return_pc == cpu.pc;
+    const uint64_t saved_x0 = restart ? interrupted->arg0 : cpu.regs[0];
+    const uint64_t saved_pc = restart ? cpu.pc - 4 : cpu.pc;
     // Build the guest-visible siginfo_t and ucontext_t.
     build_siginfo(emu.mem(), info_addr, signo, si_code, fault_addr, cpu.active_siginfo);
     try {
-        build_ucontext(emu.mem(), uc_addr, cpu, saved_mask, fault_addr);
+        build_ucontext(emu.mem(), uc_addr, cpu, saved_mask, fault_addr, saved_x0, saved_pc);
     } catch (const UnmappedMemory&) {
         emu.signal_exit(cpu, BIFROST_SIGSEGV);  // Linux force_sigsegv
         return false;
@@ -779,8 +799,9 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     // mask is captured in this frame.
     cpu.sigsuspend_active = false;
     memcpy(frame.regs, cpu.regs, sizeof(frame.regs));
+    frame.regs[0]     = saved_x0;
     frame.sp          = cpu.sp;
-    frame.pc          = cpu.pc;
+    frame.pc          = saved_pc;
     frame.pstate      = cpu.nzcv();
     frame.saved_mask  = saved_mask;
     frame.fault_addr  = fault_addr;
@@ -830,10 +851,10 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
 // ── deliver_pending_signals ────────────────────────────────────────────
 // Drain signals that were queued as pending (because they were blocked at
 // delivery time) and are now unblocked. Called after rt_sigprocmask
-// changes the mask. Only delivers one signal per call — the handler will
+// changes the mask. Only delivers one handler per call — the handler will
 // modify cpu.pc, and we need to return so the run loop picks up the new
 // PC. Multiple pending signals are delivered one at a time as the run
-// loop calls us again.
+// loop calls us again. Ignored signals are consumed without counting.
 int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
     uint64_t pending = cpu.sigpending.load(std::memory_order_relaxed);
     while (pending) {
@@ -852,8 +873,11 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
             fprintf(stderr, "[signal] delivering pending signal %d "
                     "(unblocked)\n", signo);
         }
-        deliver_signal(emu, cpu, sigtab, signo);
-        return 1;  // one at a time — handler modified cpu.pc
+        // One handler frame at a time: it changed cpu.pc. An ignored signal is only consumed, and
+        // counts as nothing delivered: rt_sigsuspend and rt_sigtimedwait keep waiting through it,
+        // as Linux does, instead of returning with their temporary mask still in place.
+        if (deliver_signal(emu, cpu, sigtab, signo)) return 1;
+        if (!cpu.running) return 0;  // the default action ended the process
     }
     // Then process-directed signals that every thread blocked when sent.
     uint64_t shared = emu.shared_sigpending() & ~cpu.sigmask.load();
@@ -863,10 +887,11 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
         CPU::PendingSig info;
         if (!emu.take_shared_signal(signo, &info)) continue;  // another thread took it
         const CPU::PendingSig* previous = cpu.active_siginfo;
-        if (info.caller_siginfo) cpu.active_siginfo = &info;
-        deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
+        if (info.caller_siginfo || info.sender_pid || info.si_code == SI_TIMER_EMU) cpu.active_siginfo = &info;
+        const bool delivered = deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
         cpu.active_siginfo = previous;
-        return 1;
+        if (delivered) return 1;
+        if (!cpu.running) return 0;
     }
     return 0;
 }
@@ -874,7 +899,20 @@ bool Emulator::take_shared_signal(int signo, CPU::PendingSig* info) {
     const uint64_t bit = sig_bit(signo);
     if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) return false;
     std::lock_guard<std::mutex> g(threads_mu_);
-    if (!(shared_sigpending_.fetch_and(~bit, std::memory_order_acq_rel) & bit)) return false;
+    if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) return false;
+    if (signo >= BIFROST_SIGRTMIN && !shared_linux_realtime_.empty()) {
+        const auto matches = [signo](const auto& event) { return event.signo == signo; };
+        auto first = std::find_if(shared_linux_realtime_.begin(), shared_linux_realtime_.end(), matches);
+        if (first != shared_linux_realtime_.end()) {
+            if (info) *info = *first;
+            shared_linux_realtime_.erase(first);
+            if (std::none_of(shared_linux_realtime_.begin(), shared_linux_realtime_.end(), matches) &&
+                !(shared_siginfo_valid_ & bit))
+                shared_sigpending_.fetch_and(~bit, std::memory_order_acq_rel);
+            return true;
+        }
+    }
+    shared_sigpending_.fetch_and(~bit, std::memory_order_acq_rel);
     const bool has_info = (shared_siginfo_valid_ & bit) != 0;
     shared_siginfo_valid_ &= ~bit;
     if (info) {
@@ -883,6 +921,42 @@ bool Emulator::take_shared_signal(int signo, CPU::PendingSig* info) {
     }
     return true;
 }
+void Emulator::register_signalfd(const std::shared_ptr<yggdrasil::SignalFdNode>& node) {
+    {
+        std::lock_guard<std::mutex> lk(threads_mu_);
+        linux_signalfds_.push_back(node);
+        linux_signalfds_active_.store(true, std::memory_order_release);
+    }
+    refresh_signalfds();
+}
+
+void Emulator::refresh_signalfds() {
+    if (!has_linux_signalfds()) return;
+    std::lock_guard<std::mutex> lk(threads_mu_);
+    uint64_t pending = shared_sigpending() | main_cpu_.pending_signal_mask();
+    for (const auto& thread : threads_)
+        if (thread && thread->cpu.running) pending |= thread->cpu.pending_signal_mask();
+    std::erase_if(linux_signalfds_, [pending](const auto& entry) {
+        if (auto node = entry.lock()) { node->refresh(pending); return false; }
+        return true;
+    });
+    if (linux_signalfds_.empty()) linux_signalfds_active_.store(false, std::memory_order_release);
+}
+
+bool Emulator::take_signalfd_signal(CPU& cpu, uint64_t mask, CPU::PendingSig& out) {
+    if (cpu.has_pending_signals() && cpu.pop_pending(out, mask, true)) return true;
+    const uint64_t own = cpu.sigpending.load() & mask;
+    if (own) {
+        const int signo = __builtin_ctzll(own) + 1;
+        cpu.sigpending.fetch_and(~sig_bit(signo));
+        out = CPU::PendingSig{signo, SI_TKILL_EMU, 0};
+        return true;
+    }
+    for (uint64_t bits = shared_sigpending() & mask; bits; bits &= bits - 1)
+        if (take_shared_signal(__builtin_ctzll(bits) + 1, &out)) return true;
+    return false;
+}
+
 // ── Host-to-guest signal forwarding ───────────────────────────────────
 void Emulator::kick_signal_handler(int signo) {
     // Async-signal-safe no-op. The ONLY effect we need is that delivery
@@ -896,16 +970,46 @@ void Emulator::host_signal_handler(int signo) {
     // — not async-signal-safe). Instead enqueue the signal number in the
     // lock-free MPMC queue; every vCPU's run loop drains it.
     if (g_active_emu_) {
-        g_active_emu_->queue_host_signal(signo);
+        g_active_emu_->queue_host_signal(CPU::PendingSig{signo, SI_USER_EMU, 0});
     }
 }
-void Emulator::queue_host_signal(int signo) {
+void Emulator::host_linux_signal_handler(int signo, siginfo_t* info, void*) {
+    if (!g_active_emu_) return;
+    const int saved_errno = errno;
+    CPU::PendingSig signal{signo, SI_USER_EMU, 0};
+    if (info) {
+        signal.si_code = info->si_code;
+        if (signo == BIFROST_SIGCHLD && info->si_code > 0) {
+            signal.sender_pid = info->si_pid;
+            signal.sender_uid = info->si_uid;
+            signal.child_status = info->si_status;
+        } else if (info->si_code == SI_USER || info->si_code == SI_TKILL) {
+            signal.sender_pid = info->si_pid;
+            signal.sender_uid = info->si_uid;
+        } else if (info->si_code == SI_QUEUE) {
+            signal.caller_siginfo = true;
+            signal.fault_addr = static_cast<uint32_t>(info->si_pid) |
+                               (static_cast<uint64_t>(info->si_uid) << 32);
+            uint64_t raw_value;
+            static_assert(sizeof(raw_value) == sizeof(info->si_value));
+            memcpy(&raw_value, &info->si_value, sizeof(raw_value));
+            signal.sender_pid = static_cast<int32_t>(raw_value);
+            signal.sender_uid = static_cast<uint32_t>(raw_value >> 32);
+            signal.child_status = info->si_errno;
+        }
+    }
+    if (signo == BIFROST_SIGCHLD)
+        g_active_emu_->linux_child_exit_pending_.store(true, std::memory_order_release);
+    g_active_emu_->queue_host_signal(signal);
+    errno = saved_errno;
+}
+void Emulator::queue_host_signal(const CPU::PendingSig& signal) {
     // Lock-free MPMC enqueue (async-signal-safe: atomics only, no locks).
     // Every vCPU's host thread can be in a forwarded-signal handler at
     // once; the queue's per-slot sequence numbers make each producer claim
     // a unique slot and publish it only after the write is complete, so a
     // consumer can never observe a torn or unwritten slot.
-    if (!host_signal_queue_.push(signo)) {
+    if (!host_signal_queue_.push(signal)) {
         // Queue full — drop. POSIX allows signal loss when the queue is
         // full. Only log if tracing is on (write() is async-signal-safe).
         if (signal_trace_enabled()) {
@@ -1042,7 +1146,16 @@ void Emulator::install_host_signal_handlers() {
         48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
     };
     for (int sig : forwarded) {
-        ::sigaction(sig, &sa, nullptr);
+        if (!android_runtime_) {
+            // Retain kernel sender info without installing any guest
+            // disposition on the host.
+            struct sigaction detailed = sa;
+            detailed.sa_sigaction = &Emulator::host_linux_signal_handler;
+            detailed.sa_flags = SA_SIGINFO;
+            ::sigaction(sig, &detailed, nullptr);
+        } else {
+            ::sigaction(sig, &sa, nullptr);
+        }
     }
     // Internal kick: a no-op handler whose only job is to make a host
     // syscall blocked on this thread return EINTR, so kill_other_threads /
@@ -1112,8 +1225,13 @@ bool Emulator::drain_host_signals(CPU& cpu) {
     // load-then-store on head allowed exactly that).
     const bool trace = signal_trace_enabled();
     bool any_delivered = false;
-    int sig;
-    while (host_signal_queue_.pop(sig)) {
+    if (linux_child_exit_pending_.exchange(false, std::memory_order_acq_rel)) {
+        std::lock_guard<std::mutex> lk(linux_children_mu_);
+        if (linux_autoreaps_children()) sweep_linux_children_locked(true);
+    }
+    CPU::PendingSig signal{};
+    while (host_signal_queue_.pop(signal)) {
+        const int sig = signal.signo;
         if (trace) {
             // fprintf is safe here — we're in the run loop, not a signal handler.
             fprintf(stderr, "[signal] drain_host_signals: sig=%d\n", sig);
@@ -1122,7 +1240,15 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         // default (SIGCHLD, SIGURG, SIGWINCH, SIGCONT). This matches
         // the kernel behavior of "ignore by default" for these.
         const std::optional<SigAction> act = signals_.lookup(sig);
-        if (!act && (sig == BIFROST_SIGCHLD || sig == BIFROST_SIGURG ||
+        const bool linux_child = sig == BIFROST_SIGCHLD && !android_runtime_;
+        if (linux_child && signal.si_code > 0) {
+            if (!is_linux_guest_child(signal.sender_pid) || (act && act->handler == 1))
+                continue;
+            if (act && (act->flags & SA_NOCLDSTOP_EMU) &&
+                (signal.si_code == CLD_STOPPED || signal.si_code == CLD_CONTINUED))
+                continue;
+        }
+        if (!act && ((sig == BIFROST_SIGCHLD && !linux_child) || sig == BIFROST_SIGURG ||
                      sig == BIFROST_SIGWINCH || sig == BIFROST_SIGCONT)) {
             continue;
         }
@@ -1136,7 +1262,7 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         }
         // A host kill is process-directed: the draining thread may block
         // it while another thread, or a sigwait, should receive it.
-        if (send_process_signal(cpu, sig)) {
+        if (send_process_signal(cpu, sig, android_runtime_ ? nullptr : &signal)) {
             any_delivered = true;
             // Handler frame set up, pc changed — stop here and let the
             // handler run. Further queued signals wait for the next
@@ -1168,22 +1294,28 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
                 target = std::shared_ptr<CPU>(gt, &gt->cpu);
         }
         if (!target) {
-            // Every thread blocks it. A signal already pending absorbs this one and keeps its own siginfo.
+            // Ordinary signals coalesce. Linux realtime signals keep every
+            // queued payload within the emulator's existing queue budget.
             const uint64_t bit = sig_bit(signo);
-            if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) {
+            if (!android_runtime_ && signo >= BIFROST_SIGRTMIN &&
+                shared_linux_realtime_.size() < CPU::PENDING_QUEUE_CAP) {
+                shared_linux_realtime_.push_back(info ? *info : CPU::PendingSig{signo, SI_USER_EMU, 0});
+            } else if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) {
                 if (info) shared_siginfo_[signo] = *info;
                 shared_siginfo_valid_ = info ? (shared_siginfo_valid_ | bit) : (shared_siginfo_valid_ & ~bit);
             }
             shared_sigpending_.fetch_or(bit, std::memory_order_acq_rel);
         }
     }
-    if (!target) return false;
+    if (!target) { refresh_signalfds(); return false; }
     if (signal_kills_process(*this, *target, signo)) {
         signal_exit(current, signo);
         return false;
     }
-    if (!(info ? target->push_pending(*info) : target->push_pending(signo, SI_USER_EMU, 0)))
+    const auto pending = info ? *info : CPU::PendingSig{signo, SI_USER_EMU, 0};
+    if (!target->push_pending(pending, !android_runtime_))
         target->sigpending.fetch_or(sig_bit(signo));
+    refresh_signalfds();
     kick_cpu_wait(*target);
     return false;
 }
@@ -1213,6 +1345,18 @@ bool Emulator::handle_eintr(CPU& cpu) {
     debugger_poll(cpu);
     return drain_host_signals(cpu) || drain_pending_signals(cpu);
 }
+
+bool Emulator::handle_restartable_eintr(CPU& cpu, uint64_t original_arg0) {
+    cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
+    if (android_runtime_ || cpu.pc < 4) return handle_eintr(cpu);
+    const InterruptedSyscall interrupted{cpu, cpu.pc, original_arg0};
+    struct Restore {
+        const InterruptedSyscall* previous;
+        ~Restore() { interrupted_syscall = previous; }
+    } restore{interrupted_syscall};
+    interrupted_syscall = &interrupted;
+    return handle_eintr(cpu);
+}
 // ── drain_pending_signals ─────────────────────────────────────────────
 // Drains per-CPU pending signals queued by cross-thread tgkill/tkill/kill
 // and by rt_tgsigqueueinfo. Called by every CPU's run loop at the
@@ -1229,7 +1373,11 @@ bool Emulator::handle_eintr(CPU& cpu) {
 bool Emulator::drain_pending_signals(CPU& cpu) {
     bool any_delivered = false;
     CPU::PendingSig sig;
-    while (cpu.pop_pending(sig)) {
+    // Only the target CPU consumes its queue. An acquire read of the
+    // producer's published tail can prove it empty without taking pending_mu.
+    // An enqueue after that read belongs to the next check, as after a locked
+    // empty pop. Dequeues and the process-wide pending test below are unchanged.
+    while (cpu.has_pending_signals() && cpu.pop_pending(sig)) {
         // If the signal is blocked, re-queue it (push back) and stop
         // draining — kernel preserves order within pending signals,
         // and we shouldn't deliver a later signal before an earlier
@@ -1261,6 +1409,7 @@ bool Emulator::drain_pending_signals(CPU& cpu) {
     }
     if (!any_delivered && (shared_sigpending() & ~cpu.sigmask.load()))
         any_delivered = deliver_pending_signals(*this, cpu, signals_) > 0;
+    refresh_signalfds();
     return any_delivered;
 }
 } // namespace arm64emu

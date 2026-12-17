@@ -91,7 +91,7 @@ enum class IROp : uint8_t {
     // Branch
     BR,             // pc = src1 (unconditional, register)
     BRCOND,         // if cond(imm): pc = target(imm)  (also arm_pc for fallthrough bookkeeping)
-    BRCOND_FALLTHRU,// like BRCOND but fall-through branch — used for B (taken always) / BL
+    BRCOND_FALLTHRU,// direct B/BL. aux 1/2: followed BL/proven RET, stop check instead of a block end
     BRCOND_SKIP,    // mid-block conditional skip (leaf inlining). if cond(imm):
                     // jump over the next `imm` IR ops (to the op right after
                     // the skip region). Does NOT end the block — both paths
@@ -199,11 +199,9 @@ enum class IROp : uint8_t {
     //   SLI:  dest = (src1 << shift) | (dest & ((1<<shift)-1))  (shift-left insert)
     //   SRI:  dest = (src1 >> shift) | (dest & ~((1<<(esize*8-shift))-1))  (shift-right insert)
     // All operate lane-wise; width = element size in bytes (1, 2, 4, 8);
-    // imm = shift amount (0..esize*8-1); flags_op = Q (1=128-bit, process
-    // v_lo AND v_hi; 0=64-bit, process v_lo only and ZERO v_hi). On AVX2
-    // hosts the JIT emits 256-bit VEX ops (vinserti128/vextracti128 +
-    // vpsllw/vpsrld/vpslld/vpaddw/vpor...) for Q=1; otherwise each 64-bit
-    // half is processed with 128-bit SSE2 ops (functionally identical).
+    // imm = shift amount (0..esize*8-1); flags_op = Q (1=128-bit; 0=64-bit,
+    // the result's v_hi is ZERO). The JIT shifts the whole register with
+    // 128-bit instructions (SIMD/Shifts.cpp).
     SIMD_SHL,      // dest = src1 << imm  (per-lane logical left shift)
     SIMD_USHR,     // dest = src1 >> imm  (per-lane logical right shift)
     SIMD_SSHR,     // dest = src1 >>> imm (per-lane arithmetic right shift)
@@ -429,6 +427,7 @@ enum class IROp : uint8_t {
     // implementation in Crypto.hpp).
     AES_CRYPTO,
     FP_CSEL,  // fcsel Sd/Dd,Sn,Sm,cond → v[d].lo = cond ? v[n].lo : v[m].lo; v[d].hi=0
+    GUEST_PC_IMM, // relocatable guest address; never a foldable scalar constant
 };
 // Condition codes (same encoding as ARM64 cond field).
 // 0=EQ, 1=NE, 2=CS, 3=CC, 4=MI, 5=PL, 6=VS, 7=VC,
@@ -440,6 +439,10 @@ static inline const char* cond_name(uint8_t c) {
     };
     return names[c & 15];
 }
+// A direct branch normally ends the block. Carry may keep going
+// through a call or a return with a proven target.
+enum class FollowedEdge : uint16_t { None, Call, Return };
+
 // A single IR instruction.
 struct IRInst {
     // ── Public dataflow fields ────────────────────────────────────
@@ -621,7 +624,7 @@ struct IRInst {
                                   const struct BrCondBitParams& p,
                                   uint64_t arm_pc);
     struct BrCondBitParams brcond_bit_params() const;
-    static IRInst make_brcond_fallthru(uint64_t target, uint64_t arm_pc);
+    static IRInst make_brcond_fallthru(uint64_t target, uint64_t arm_pc, FollowedEdge edge = FollowedEdge::None);
     struct BrCondFallthruParams fallthru_params() const;
     static IRInst make_brcond_skip(uint8_t cond, uint64_t arm_pc);
     struct BrCondSkipParams brcond_skip_params() const;
@@ -741,8 +744,8 @@ struct IRBlock {
     // Optimization stats (filled by optimize_ir)
     int dce_removed = 0;
     int fold_subst  = 0;
-    bool ssa_optimized = false; // scalar SSA construction, value numbering and lowering ran
     bool fwd_enabled = false;  // load-forwarding ran (BIFROST_BLOCK_TRACE reports it)
+    bool keep_guest_pc = false;  // disk recording preserves PC provenance
     IRBlock() = default;
 };
 // Translate a single ARM64 instruction into IR ops.

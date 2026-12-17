@@ -1,29 +1,73 @@
 <div class="page-head">
-  <h1>Games that run on bifrost-emu: Android and Linux compatibility</h1>
-  <p class="lead">$summary Results are the maintainer's own runs and reports, checked on $checked; each game's tested
-  version is in its name. bifrost-emu is experimental, so treat this as what has worked, not a guarantee.</p>
+  <h1 id="list-title">Game compatibility</h1>
+  <p class="lead"><strong>$playable of $games Android games</strong> were playable in tests as of $checked.
+    The total counts regional editions once and excludes non-game apps.
+    The list below shows each edition separately, plus Linux results.</p>
 </div>
 
 <section id="list" aria-labelledby="list-title">
-  <h2 id="list-title">Compatibility list</h2>
-  <div class="legend">
-    <p><span class="pill playable">Playable</span><br>Someone played it on Bifrost and confirmed gameplay.</p>
-    <p><span class="pill starts">Starts</span><br>Runs to its title, menu or window; gameplay is not confirmed.</p>
-    <p><span class="pill flaky">Flaky</span><br>Someone played it, but it crashes often enough not to count as playable.</p>
-    <p><span class="pill blocked">Blocked</span><br>Starts, then the app itself ends the session.</p>
-    <p><span class="pill tested">Tested</span><br>Programs covered by the automated test suite.</p>
-  </div>
+  <details class="key">
+    <summary>What do the ratings mean?</summary>
+    <div class="legend">
+      <p><span class="pill playable">Playable</span><br>Someone played the game on Bifrost.</p>
+      <p><span class="pill starts">Starts</span><br>It opens. We haven’t confirmed gameplay or full app support.</p>
+      <p><span class="pill flaky">Flaky</span><br>It runs, but crashes too often to count as playable.</p>
+      <p><span class="pill blocked">Blocked</span><br>The app or server ends the session.</p>
+      <p><span class="pill tested">Tested</span><br>Automated checks cover this Linux program.</p>
+    </div>
+    <p class="small">If a title isn’t listed, we don’t have a result for it. Frame rates come from individual tests and may differ on your PC.</p>
+  </details>
+  <form class="filters" role="search" hidden>
+    <label>Search by name<input type="search" placeholder="Game or app" name="query"></label>
+    <label>Platform<select name="platform"><option value="">All</option><option>Android</option><option>Linux</option></select></label>
+    <label>Status<select name="status"><option value="">All</option><option value="playable">Playable</option>
+      <option value="starts">Starts</option><option value="flaky">Flaky</option><option value="blocked">Blocked</option>
+      <option value="tested">Tested</option></select></label>
+    <button type="reset">Reset</button>
+  </form>
+  <p class="small" role="status"></p>
   <table class="table">
-    <thead><tr><th>Game</th><th>Platform</th><th>Status</th><th>Details</th></tr></thead>
+    <thead><tr><th scope="col">Game or app</th><th scope="col">Status</th><th scope="col">What happened</th></tr></thead>
     <tbody>
 $rows
     </tbody>
   </table>
+  <p class="small"><a href="$repo/blob/main/Docs/Players/COMPATIBILITY.md">Full test notes</a></p>
+  <script>
+  (function () {
+    const form = document.querySelector(".filters");
+    const table = document.querySelector("#list table");
+    const rows = Array.from(table.tBodies[0].rows);
+    const count = document.querySelector("#list [role=status]");
+    function normalize(text) {
+      return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    }
+    function filter() {
+      const query = normalize(form.elements.query.value);
+      const platform = form.elements.platform.value;
+      const status = form.elements.status.value;
+      let matches = 0;
+      for (const row of rows) {
+        row.hidden = !normalize(row.querySelector(".title").textContent).includes(query) ||
+          (platform && platform !== row.dataset.platform) || (status && status !== row.dataset.status);
+        if (!row.hidden) matches++;
+      }
+      table.hidden = !matches;
+      count.textContent = matches === rows.length ? matches + " entries" :
+        matches ? matches + " of " + rows.length + " entries" : "No matches. Reset the filters or try another name. Unlisted games have no result yet.";
+    }
+    form.hidden = false;
+    form.addEventListener("submit", event => event.preventDefault());
+    form.addEventListener("input", filter);
+    form.addEventListener("reset", () => setTimeout(filter, 0));
+    window.addEventListener("pageshow", filter);
+    filter();
+  })();
+  </script>
 </section>
 
 <section aria-labelledby="try-title">
   <h2 id="try-title">Try a game</h2>
-  <p class="lead">Install Bifrost, then run an Android game's APK with <code>bifrost-emu game.apk</code>. The
-  <a href="${url}install/">install steps</a> have their own page; the
-  <a href="$repo/blob/main/Docs/Android/ANDROID_APK.md">APK guide</a> covers APK sets, updates and per-app settings.</p>
+  <p><a href="${url}install/">Install Bifrost</a>, then open your APK with <code>bifrost-emu game.apk</code>.
+    For split APKs, updates and game settings, see the <a href="$repo/blob/main/Docs/Players/ANDROID_APK.md">APK guide</a>.</p>
 </section>

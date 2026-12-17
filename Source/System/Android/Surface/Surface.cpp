@@ -119,6 +119,8 @@ bool AndroidSurfaceManager::open_host_window() {
     vsync_period_ns_.store(display_refresh::period_ns(window_backend_->display_refresh_hz(),
                                                       display_refresh::parse(std::getenv("BIFROST_ANDROID_REFRESH"))),
                            std::memory_order_relaxed);
+    const char* clipboard = std::getenv("BIFROST_ANDROID_CLIPBOARD");
+    clipboard_shared_.store(!clipboard || std::strcmp(clipboard, "0") != 0);
     window_open_ = true;
     return true;
 }
@@ -200,7 +202,9 @@ uint64_t AndroidSurfaceManager::from_surface(uint64_t identity) {
     if (next_surface_ >= 0xFFFF) return 0;
     Surface surface;
     surface.identity = identity;
-    surface.width = width_; surface.height = height_; surface.format = format_;
+    // A new surface has no requested format (Surface's mReqFormat is 0), so it is the queue's default, whatever
+    // another window was given.
+    surface.width = width_; surface.height = height_; surface.format = kFormatRGBA8888;
     if (identity || surface_handle_) {
         surface.backend = window_backend_->create_surface(width_, height_);
         if (!surface.backend) return 0;
@@ -242,6 +246,20 @@ int AndroidSurfaceManager::present_pixels(uint64_t handle, int32_t x, int32_t y,
     int result = found->second.backend->present_pixels(x, y, w, h, pixels);
     if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface");
     return result;
+}
+int AndroidSurfaceManager::present_rgba(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
+        const uint8_t* rows, int64_t row_stride) {
+    const uint32_t opaque = surface_opaque(handle) ? 0xFF000000u : 0u;
+    static thread_local std::vector<uint32_t> argb;
+    argb.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+    for (int64_t row = 0; row < h; ++row) {
+        const uint8_t* in = rows + row * row_stride;
+        uint32_t* out = argb.data() + row * w;
+        for (int64_t col = 0; col < w; ++col, in += 4)
+            out[col] = opaque | (static_cast<uint32_t>(in[3]) << 24) | (static_cast<uint32_t>(in[0]) << 16) |
+                       (static_cast<uint32_t>(in[1]) << 8) | static_cast<uint32_t>(in[2]);
+    }
+    return present_pixels(handle, x, y, w, h, argb.data());
 }
 int AndroidSurfaceManager::surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
                                             int32_t buffer_w, int32_t buffer_h) {
@@ -305,10 +323,10 @@ void AndroidSurfaceManager::register_egl_surface(uint64_t egl_surface, uint64_t 
     if (it != surfaces_.end() && egl_surfaces_.emplace(egl_surface, handle).second)
         ++it->second.refs;
 }
-bool AndroidSurfaceManager::present_egl_surface(uint64_t egl_surface) {
+bool AndroidSurfaceManager::present_egl_surface(uint64_t egl_surface, uint64_t egl_display) {
     std::lock_guard<std::mutex> lock(surface_mu_);
     if (!window_open_ || !egl_surfaces_.count(egl_surface)) return false;
-    arm64emu::window_stats::note_present(window_backend_.get(), "Android EGL");
+    arm64emu::window_stats::note_present(window_backend_.get(), "Android EGL", reinterpret_cast<void *>(egl_display));
     return true;
 }
 int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_interval) {
@@ -366,10 +384,10 @@ int AndroidSurfaceManager::show_popup(uint32_t id, int32_t x, int32_t y, int32_t
 }
 
 int AndroidSurfaceManager::update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h,
-                                        const uint32_t* argb, int32_t cx, int32_t cy, int32_t cw, int32_t ch) {
+                                        const uint32_t* argb, int32_t cx, int32_t cy, int32_t cw, int32_t ch, int32_t rgba_stride) {
     std::lock_guard<std::mutex> lock(surface_mu_);
     if (!window_open_) return -ENODEV;
-    return window_backend_->update_popup(id, x, y, w, h, argb, cx, cy, cw, ch);
+    return window_backend_->update_popup(id, x, y, w, h, argb, cx, cy, cw, ch, rgba_stride);
 }
 
 void AndroidSurfaceManager::remove_popup(uint32_t id) {
@@ -431,7 +449,9 @@ int32_t AndroidSurfaceManager::native_window_geometry(uint64_t handle, int32_t w
     if (!handle || handle == surface_handle_) {
         // The window itself: Android never resizes a window for its buffers. The host EGL buffer stays the window's
         // size (stretching it would need a viewport on SDL's own surface); only the bootstrap launcher draws here.
-        if (fmt) format_ = fmt;
+        // Format 0 unsets the app's format, so ANativeWindow_getFormat is the queue's default again (Surface::query
+        // answers NATIVE_WINDOW_FORMAT with mReqFormat only when it is set).
+        format_ = fmt ? fmt : kFormatRGBA8888;
         return 0;
     }
     auto it = surfaces_.find(handle);
@@ -442,7 +462,7 @@ int32_t AndroidSurfaceManager::native_window_geometry(uint64_t handle, int32_t w
     it->second.user_w = w; it->second.user_h = h;
     int error = apply_frame_locked(it->second);
     if (error) { it->second.user_w = old_w; it->second.user_h = old_h; return error; }
-    if (fmt) it->second.format = fmt;
+    it->second.format = fmt ? fmt : kFormatRGBA8888;
     return 0;
 }
 
@@ -955,7 +975,7 @@ int AndroidSurfaceManager::queue_get_event(uint64_t queue,
     std::lock_guard<std::mutex> lk(mu_);
     while (!managed && !pending_.empty() &&
            (pending_.front().type == EVENT_TYPE_DEVICE || pending_.front().type == EVENT_TYPE_VISIBILITY ||
-            pending_.front().type == EVENT_TYPE_THEME))
+            pending_.front().type == EVENT_TYPE_THEME || pending_.front().type == EVENT_TYPE_CLIPBOARD))
         pending_.pop_front();
     if (pending_.empty()) return -11;  // -EWOULDBLOCK
     InputEvent ev = pending_.front();
@@ -969,6 +989,20 @@ int AndroidSurfaceManager::queue_get_event(uint64_t queue,
     }
     *out_event = h;
     return 0;
+}
+
+bool AndroidSurfaceManager::take_gamepad_connection(uint64_t* out_event) {
+    pump_host_events(nullptr);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto found = std::find_if(pending_.begin(), pending_.end(), [](const InputEvent& ev) {
+        return ev.type == EVENT_TYPE_DEVICE && ev.action == 1;
+    });
+    if (found == pending_.end()) return false;
+    const uint64_t handle = alloc_event_slot_(*found);
+    if (!handle) return false;
+    pending_.erase(found);
+    *out_event = handle;
+    return true;
 }
 
 int AndroidSurfaceManager::queue_pre_dispatch(uint64_t /*queue*/,
@@ -1406,6 +1440,63 @@ bool AndroidSurfaceManager::translate_touch_(const AndroidWindowEvent& e, int64_
     return true;
 }
 
+int AndroidSurfaceManager::take_clipboard(std::string& text) {
+    if (!clipboard_shared_.load()) return -EPERM;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!clipboard_has_incoming_) return 0;
+    clipboard_has_incoming_ = false;
+    text = std::move(clipboard_incoming_);
+    return 1;
+}
+
+int AndroidSurfaceManager::share_clipboard(std::string text) {
+    if (!clipboard_shared_.load()) return -EPERM;
+    if (text.size() > BIFROST_WINDOW_CLIPBOARD_MAX || text.find('\0') != std::string::npos) return -EINVAL;
+    std::lock_guard<std::mutex> lk(mu_);
+    // The app's copy is newer than desktop text it has not taken yet.
+    if (!text.empty()) clipboard_has_incoming_ = false;
+    clipboard_outgoing_ = std::move(text);
+    clipboard_has_outgoing_ = true;
+    return 0;
+}
+
+void AndroidSurfaceManager::pump_clipboard_() {
+    if (!window_open_ || !clipboard_shared_.load()) return;
+    std::string desktop;
+    const int changed = window_backend_->poll_clipboard(desktop);
+    if (changed == -ENOTSUP) { clipboard_shared_.store(false); return; }
+    std::string outgoing;
+    bool write = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        // A window offered the same text again (every time it gains focus) keeps the app's newer clip.
+        if (changed == 1 && desktop != clipboard_desktop_) {
+            clipboard_desktop_ = desktop;
+            clipboard_from_app_ = false;
+            if (!clipboard_has_outgoing_ || clipboard_outgoing_.empty()) {
+                clipboard_incoming_ = std::move(desktop);
+                clipboard_has_incoming_ = true;
+                InputEvent ev{};
+                ev.type = EVENT_TYPE_CLIPBOARD;
+                ev.down_time_ns = ev.event_time_ns = monotonic_ns();
+                if (pending_.size() >= 256) pending_.pop_front();
+                pending_.push_back(ev);
+            }
+        }
+        if (clipboard_has_outgoing_) {
+            clipboard_has_outgoing_ = false;
+            write = !clipboard_outgoing_.empty() || clipboard_from_app_;
+            outgoing = std::move(clipboard_outgoing_);
+        }
+    }
+    // A copy the window cannot place (no focus) is dropped, so it never replaces something copied later.
+    if (write && window_backend_->set_clipboard(outgoing) == 0) {
+        std::lock_guard<std::mutex> lk(mu_);
+        clipboard_from_app_ = !outgoing.empty();
+        clipboard_desktop_ = std::move(outgoing);
+    }
+}
+
 void AndroidSurfaceManager::pump_host_events(CPU* cpu) {
     arm64emu::window_stats::WindowInfo info;
     if (window_open_ && window_backend_->window_info(info)) {
@@ -1435,6 +1526,7 @@ void AndroidSurfaceManager::pump_host_events(CPU* cpu) {
         }
         translate_window_event_(event);
     }
+    pump_clipboard_();
     if (!cpu || !mem_ || !activity_addr_ || surface_handle_ == 0) return;
     if (last_pump_w_ < 0) { last_pump_w_ = width_; last_pump_h_ = height_; return; }
     if (width_ != last_pump_w_ || height_ != last_pump_h_) {

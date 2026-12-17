@@ -3,8 +3,8 @@
 // A chain edge used to hand over nothing: the predecessor stored its guest registers, and the successor loaded the ones it reads
 // first from cpu.regs[]. With register passing the predecessor also leaves clean copies of guest registers in host registers at
 // its chain slots (a layout), and a successor with a register entry, which is its normal entry minus the loads of the registers in
-// its entry layout, is entered there when the layout covers every one of them. Memory stays authoritative: a copy is never ahead of
-// cpu.regs[], so fault recovery, signals and the dispatcher entries see the state they always did.
+// its entry layout, is entered there when the layout covers every one of them. Every copy at a chain slot agrees with
+// cpu.regs[]. Inside a merged path, plan_carry_writes can leave an intermediate value only in its temporary until an exit needs it.
 //
 // Copies are made where they cost nothing: a temporary that dies while it still holds a guest register's value (loaded from it, or
 // stored to it) stays in its host register as that register's mapping, instead of being killed (rp_release), and a LOAD_REG of a
@@ -14,6 +14,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "FrostJIT/Compiler/RegisterPassingPlan.hpp"
+#include <algorithm>
 
 namespace arm64emu {
 
@@ -33,6 +34,88 @@ static bool rp_straight_line(IROp op) {
             return true;
         default:
             return false;
+    }
+}
+
+// Prove a return's target from the actual, pre-optimization IR along
+// the continuing path. A side exit cannot rejoin. Unknown ops, helpers
+// and either form of architectural LR write give up the proof.
+bool FrostJIT::carry_preserves_lr(const IRInst& op) {
+    if (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO || op.op == IROp::BRCOND_BIT)
+        return op.aux == 1;
+    if (!rp_straight_line(op.op)) return false;
+    return op.dest != 30 || (op.op == IROp::STORE_REG && op.is_fp_store());
+}
+
+// Only look through straight-line integer code and branches with a
+// captured exit. Calls, direct architectural writes and unmodelled ops
+// end the region. A forwarded use of a temporary is fine, but a read
+// from the register file needs the eager write.
+void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
+    constexpr int max_extra_ops = 4;
+    int previous[31] = {};  // one plus the index of a candidate store
+    int observer = -1;
+    for (int i = 0; i < static_cast<int>(ops.size()); ++i) {
+        const IRInst& op = ops[i];
+        const bool side = (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO ||
+                           op.op == IROp::BRCOND_BIT) && op.aux == 1;
+        if ((!side && !rp_straight_line(op.op)) || writes_arch_gpr_directly(op)) {
+            std::fill_n(previous, 31, 0);
+            continue;
+        }
+        if (side || op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM) observer = i;
+        // Forwarding may turn a load into a use of an architectural
+        // vreg. Zero is also the default for an unused operand.
+        if (op.src1 < 31 && op.op != IROp::NOP && op.op != IROp::IMM && op.op != IROp::BRCOND)
+            previous[op.src1] = 0;
+        if (op.src2 < 31) {
+            switch (op.op) {
+                case IROp::STORE_MEM: case IROp::ADD: case IROp::SUB: case IROp::MUL:
+                case IROp::AND: case IROp::OR: case IROp::XOR:
+                case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+                case IROp::ADDS: case IROp::SUBS: case IROp::TST:
+                    previous[op.src2] = 0;
+                    break;
+                default: break;
+            }
+        }
+        if (op.op != IROp::STORE_REG || op.is_fp_store()) continue;
+        if (op.dest >= 31) continue;
+        const int store = previous[op.dest] - 1;
+        previous[op.dest] = op.src1 > 32 && op.src1 < 4096 ? i + 1 : 0;
+        if (store < 0 || observer <= store) continue;
+        const uint16_t source = ops[store].src1;
+        int& last = vreg_last_use_op_[source];
+        // Don't carry a dead value far enough to displace a working set.
+        if (observer - last > max_extra_ops) continue;
+        // A redefinition would make the exit read a newer value.
+        bool replaced = false;
+        for (int j = store + 1; j <= observer; ++j)
+            if (ops[j].dest == source) { replaced = true; break; }
+        if (replaced) continue;
+        if (last < observer) {
+            last = observer;
+            note_vreg_use(source, static_cast<uint16_t>(observer));
+        }
+        carry_writes_.push_back({store, observer, op.dest, source});
+    }
+}
+
+// Called with the captured allocator layout installed. A spill already
+// has a fixed frame slot. Preserve RAX and RFLAGS for the remaining
+// writes, the branch's NZCV commit and any chained register entry.
+void FrostJIT::emit_carry_writes(size_t at) {
+    for (const CarryWrite& w : carry_writes_) {
+        if (static_cast<int>(at) <= w.store || static_cast<int>(at) > w.through) continue;
+        const int host = vreg_home_[w.source];
+        if (host >= 0) {
+            emit_store_arm(w.guest, host);
+        } else {
+            emit_push(RAX);
+            emit_load(RAX, RBP, vreg_slot_[w.source]);
+            emit_store_arm(w.guest, RAX);
+            emit_pop(RAX);
+        }
     }
 }
 
@@ -394,8 +477,8 @@ uint64_t FrostJIT::rp_fixup_exit(uint64_t target_pc) {
 
 // The clean copies of guest registers in host registers a chain slot emitted now would leave to its target. RAX (the next pc) and
 // R11 (the MT cell jump) are not in RP_HOSTS; nothing else runs between the capture and the slot.
-uint64_t FrostJIT::rp_capture_layout() const {
-    if (!rp_mirrors_) return 0;
+uint64_t FrostJIT::rp_capture_layout(bool canonical_side_exit) const {
+    if (!rp_mirrors_ && !canonical_side_exit) return 0;
     uint64_t layout = 0;
     for (int guest = 0; guest <= 30; guest++) {
         const int host = vreg_home_[guest];
@@ -403,6 +486,30 @@ uint64_t FrostJIT::rp_capture_layout() const {
         layout = rp_layout_add(layout, guest, host);
     }
     return layout;
+}
+
+// A hot loop's side edge lands here with just this branch's layout
+// installed. It has already committed each ahead-of-memory GPR. Preserve the
+// actual copies even for a target not seen yet; normal MT publication matches
+// the final entry or falls back to the canonical one. If already translated,
+// reconcile only with register moves, never with extra register-file loads.
+uint64_t FrostJIT::rp_carry_side_layout(uint64_t target_pc) {
+    const uint64_t have = rp_capture_layout(true);
+    if (!have || !core_->block_starts_.may_contain(target_pc)) return have;
+    uint64_t want = 0;
+    with_table([&](const FrostJIT& table) {
+        const auto found = table.blocks_.find(target_pc);
+        if (found == table.blocks_.end()) return;
+        const RegPass* info = table.reg_pass_of(found->second);
+        if (info && info->regs_entry_off) want = info->entry_layout;
+    });
+    const RpFixupPlan plan = rp_plan_fixup(have, want);
+    if (!plan.apply) return have;
+    for (int i = 0; i < plan.count; ++i)
+        if (plan.steps[i].from < 0) return have;
+    for (int i = 0; i < plan.count; ++i)
+        emit_mov_reg(RP_HOSTS[plan.steps[i].host], RP_HOSTS[plan.steps[i].from]);
+    return plan.layout;
 }
 
 // The entry of `target` a chain slot of `source` at code offset `slot` should jump to: its register entry when the layout the slot
@@ -434,8 +541,10 @@ const uint8_t* FrostJIT::chain_target_for(uint64_t layout, const BlockEntry& tar
     }
     if (covered) {  // the stub that loads the fewest registers and covers every one the slot lacks
         const RegStub* best = nullptr;
+        const auto* old = previous_of(target);
+        const auto& stubs = old ? old->stubs : reg_stubs_;
         for (int k = 0; k < want->stub_count; k++) {
-            const RegStub& stub = reg_stubs_[want->stub_first + k];
+            const RegStub& stub = stubs[want->stub_first + k];
             if ((stub.loaded & (all & ~covered)) != (all & ~covered)) continue;
             if (!best || __builtin_popcount(stub.loaded) < __builtin_popcount(best->loaded)) best = &stub;
         }

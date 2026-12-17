@@ -3,15 +3,19 @@
 // Carry formation continues a block past a forward conditional branch along its fall-through and makes the branch's taken side an exit.
 // When the branch is taken more often than not, the common path leaves through an exit tail (stores, an NZCV commit, a chain slot) and
 // the code it goes on to runs in a block of its own. A block that Carry formed exits in therefore starts with a short profile: a budget
-// of entries (kCarryProfileBudget) and a count of how often each exit was taken. When the budget runs out the block leaves for the
-// dispatcher before it runs (nothing is dirty at an entry), carry_trip picks the first exit taken more than half of the time, and the
-// block is retired. The next translation follows that branch's target instead (BlockCompiler.cpp): the exit leaves on the fall-through
+// of passes (kCarryProfileBudget: entries, and the back edges of a block that loops to itself, which skip the entry) and a count of
+// how often each exit was taken. When the budget runs out the block leaves for the dispatcher before it runs (nothing is dirty at an
+// entry; a back edge that spends it leaves through its own exit first), carry_trip picks the first exit taken more than half of the
+// time, and the block is retired. The next translation follows that branch's target instead (BlockCompiler.cpp): the exit leaves on the fall-through
 // side, and the hot code is copied in even where a block already starts, so the register state stays in host registers across it.
 //
 // The same budget and trip serve Lean first, Carry when hot (BIFROST_CARRY_AFTER): a new block that Carry would translate differently is
 // first translated the Lean way with a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry.
 // Code that runs a few times never pays for Carry's translation.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/PersistentCache.hpp"
+#include "System/Memory/Memory.hpp"
+#include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <algorithm>
 
@@ -21,6 +25,7 @@ extern "C" void jit_carry_trip(FrostJIT* jit, FrostJIT::CarryProfile* profile) {
 extern "C" void jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc) { jit->carry_promote(budget, pc); }
 
 // The entry budget, an exit profile's or a Lean block's (a block has one or the other): `sub dword [rax], 1; jle trip`. RAX is free at an entry.
+// A self-loop's back edge spends an exit profile's budget too (emit_selfloop_backedge, Branch.cpp), since it skips the entry.
 void FrostJIT::emit_carry_budget_check() {
     int32_t* const budget = carry_profile_ ? &carry_profile_->budget : lean_budget_;
     if (!budget) return;
@@ -53,9 +58,9 @@ void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
 void FrostJIT::carry_trip(CarryProfile* p) {
     if (p->tripped.exchange(true)) return;  // another thread's entry got here first; this one just leaves
     carry_trips.fetch_add(1, std::memory_order_relaxed);
-    const uint64_t entries = static_cast<uint64_t>(kCarryProfileBudget) + (p->budget < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(p->budget)) : 0);
+    const uint64_t passes = static_cast<uint64_t>(kCarryProfileBudget) + (p->budget < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(p->budget)) : 0);
     // Exit i is evaluated only when the exits before it were not taken.
-    uint64_t left = entries;
+    uint64_t left = passes;
     int pick = -1;
     for (int i = 0; i < p->exits; ++i) {
         const uint64_t taken = p->taken[i];
@@ -67,17 +72,35 @@ void FrostJIT::carry_trip(CarryProfile* p) {
     const uint64_t block_pc = p->block_pc;
     carry_tripped_.add(block_pc);
     uint8_t& rounds = carry_rounds_[block_pc];
+    if (p->flipped & kCarryRepeatProfile) {
+        // All exits leave this loop: passes minus exits estimates repeats.
+        // The counters are only a profitability hint, never a safety proof.
+        rounds = frequent_carry_repeat(passes, passes - left) ? kCarryRepeatSelected : 1;
+        carry_done_.insert(block_pc);
+        log_invalidation_for_compiles(block_pc, block_pc + 4);
+        retire_for_retranslation_locked(block_pc);
+        return;
+    }
     ++rounds;
     bool changed = false;
     if (pick >= 0) {
-        const uint64_t branch = block_pc + p->branch_off[pick];
-        uint8_t& toggles = carry_toggles_[branch];
-        if (toggles < 2) {
-            ++toggles;
-            carry_tripped_.add(branch);
-            if (!carry_follow_taken_.erase(branch)) carry_follow_taken_.insert(branch);
-            carry_flips.fetch_add(1, std::memory_order_relaxed);
-            changed = true;
+        const uint64_t branch = block_pc + static_cast<int64_t>(p->branch_off[pick]);
+        // The exit is the side this translation does not go on along, so the branch should be followed the other way round from
+        // how it was compiled here. The decision is shared by every block that holds the branch, and another one may have made
+        // it since this one compiled: set it, never toggle it, or that block's choice is undone.
+        const bool follow = !(p->flipped & (1u << pick));
+        if (follow != (carry_follow_taken_.count(branch) != 0)) {
+            uint8_t& toggles = carry_toggles_[branch];
+            if (toggles < 2) {
+                ++toggles;
+                carry_tripped_.add(branch);
+                if (follow) carry_follow_taken_.insert(branch);
+                else carry_follow_taken_.erase(branch);
+                carry_flips.fetch_add(1, std::memory_order_relaxed);
+                changed = true;
+            }
+        } else {
+            changed = true;  // already decided that way: this translation is out of date, the next one follows the shared choice
         }
     }
     // A block whose last round changed nothing, or that had its rounds, is translated without profile code from now on.
@@ -94,8 +117,21 @@ void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {
     carry_hot_starts_.add(pc);
     if (!carry_hot_.insert(pc).second) return;
     carry_promotions.fetch_add(1, std::memory_order_relaxed);
+    bool learn = false;
+    if (disk_cache_ && disk_cache_tbi_ == data_tbi()) {
+        const auto it = blocks_.find(pc);
+        learn = it != blocks_.end() && it->second.learn_disk_carry;
+    }
+    const bool mt = mt_active();
     log_invalidation_for_compiles(pc, pc + 4);
     retire_for_retranslation_locked(pc);
+    table.unlock();
+    // Code-origin lookup takes Memory's lock; mapping invalidation can take
+    // the table lock while holding it. A remap here can only affect a hint:
+    // the next launch still validates the actual Lean body and dependencies.
+    Memory::CodeOrigin origin;
+    if (learn && guest_memory_->code_origin(pc, origin))
+        disk_cache_->note_carry(origin.file_key, origin.file_offset, mt);
 }
 
 void FrostJIT::retire_for_retranslation_locked(uint64_t pc) {
@@ -104,7 +140,7 @@ void FrostJIT::retire_for_retranslation_locked(uint64_t pc) {
     std::vector<uint64_t> predecessors;
     if (const auto refs = back_refs_.find(pc); refs != back_refs_.end()) predecessors = refs->second;
     retire_blocks_locked({pc});
-    if (!predecessors.empty()) back_refs_[pc] = std::move(predecessors);
+    restore_back_refs(pc, std::move(predecessors));  // without pc itself, if it looped to itself
 }
 
 }  // namespace arm64emu

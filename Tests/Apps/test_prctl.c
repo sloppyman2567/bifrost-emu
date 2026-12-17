@@ -17,6 +17,8 @@
 //      lists the guest's own threads (not the emulator's host threads) and drops
 //      a thread once it has exited; /proc/self/stat, /proc/self/status and the
 //      leader's /proc/<pid>/task/<pid>/stat (ART's pre-fork check) count them
+//  10. The tagged-address ABI: per thread, cleared by execve; data accesses and
+//      memory-management calls take tagged addresses
 //
 // Build: make cross SRC=Tests/Apps/test_prctl.c OUT=Tests/Apps/test_prctl.elf
 // Run:   ./bifrost-emu Tests/Apps/test_prctl.elf
@@ -31,6 +33,20 @@
 #include <dirent.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <stdint.h>
+
+// Older libc headers predate the tagged-address controls.
+#ifndef PR_SET_TAGGED_ADDR_CTRL
+#define PR_SET_TAGGED_ADDR_CTRL 55
+#endif
+#ifndef PR_GET_TAGGED_ADDR_CTRL
+#define PR_GET_TAGGED_ADDR_CTRL 56
+#endif
+#ifndef PR_TAGGED_ADDR_ENABLE
+#define PR_TAGGED_ADDR_ENABLE (1UL << 0)
+#endif
 
 static int passes = 0;
 static int failures = 0;
@@ -105,7 +121,14 @@ static void thread_counts(long *stat_threads, long *task_threads, long *status_t
     }
 }
 
-int main(void) {
+static void* tagged_ctrl_worker(void* out) {
+    *(int*)out = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+    return NULL;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "tagged-after-exec"))
+        return prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0) == 0 ? 0 : 1;
     char msg[256];
     int n;
 
@@ -211,6 +234,93 @@ int main(void) {
         errno = 0;
         CHECK(open("/proc/self/task/999999/comm", O_RDONLY) < 0 && errno == ENOENT,
               "an unknown task has no comm");
+    }
+
+    // 10. Tagged addresses (PR_SET_TAGGED_ADDR_CTRL / PR_GET_TAGGED_ADDR_CTRL).
+    // Bionic's Scudo stores its chunk headers at `pointer | 2 << 56` even when MTE is off, and relies on
+    // the kernel ignoring the top byte once this ABI is enabled. A guest that asks for it must therefore
+    // reach memory through a tagged pointer, or its first allocation crashes.
+    {
+        char text[64];
+        int ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        n = snprintf(text, sizeof(text), "PR_GET_TAGGED_ADDR_CTRL: r=%d\n", ctrl);
+        write(2, text, n);
+        CHECK(ctrl >= 0, "PR_GET_TAGGED_ADDR_CTRL is supported");
+        r = prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0, 0, 0);
+        n = snprintf(text, sizeof(text), "PR_SET_TAGGED_ADDR_CTRL: r=%d errno=%d\n", r, errno);
+        write(2, text, n);
+        CHECK(r == 0, "PR_SET_TAGGED_ADDR_CTRL enables tagged addresses");
+        ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        CHECK(ctrl >= 0 && (ctrl & PR_TAGGED_ADDR_ENABLE) != 0, "PR_GET reports tagged addresses on");
+
+        static unsigned char buffer[256];
+        volatile unsigned char *tagged = (volatile unsigned char *)
+            ((uintptr_t)buffer | (2ULL << 56));
+        int same = 1;
+        for (int i = 0; i < 240; i++) tagged[i] = (unsigned char)(i ^ 0x5a);
+        for (int i = 0; i < 240; i++) same &= buffer[i] == (unsigned char)(i ^ 0x5a);
+        CHECK(same, "a tagged pointer reads and writes the untagged bytes");
+
+        void *heap = malloc(64);
+        CHECK(heap != NULL, "malloc after enabling tagged addresses");
+        if (heap) {
+            volatile unsigned char *tagged_heap = (volatile unsigned char *)
+                ((uintptr_t)heap | (2ULL << 56));
+            tagged_heap[7] = 0xa5;
+            CHECK(((unsigned char *)heap)[7] == 0xa5, "a tagged heap pointer writes the allocation");
+            free(heap);
+        }
+
+        // MTE control bits are still refused (a kernel without MTE returns EINVAL).
+        errno = 0;
+        r = prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE | (1UL << 1), 0, 0, 0);
+        CHECK(r == -1 && errno == EINVAL, "MTE control bits are refused");
+
+        errno = 0;
+        CHECK(prctl(PR_GET_TAGGED_ADDR_CTRL, 1, 0, 0, 0) == -1 && errno == EINVAL,
+              "PR_GET_TAGGED_ADDR_CTRL refuses a nonzero argument");
+
+        // Memory-management calls take a tagged address and act on the untagged one.
+        unsigned char *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(page != MAP_FAILED, "mmap a page");
+        if (page != MAP_FAILED) {
+            void *alias = (void *)((uintptr_t)page | (2ULL << 56));
+            page[0] = 42;
+            CHECK(mprotect(alias, 4096, PROT_READ) == 0 && mprotect(alias, 4096, PROT_READ | PROT_WRITE) == 0,
+                  "mprotect takes a tagged address");
+            CHECK(madvise(alias, 4096, MADV_DONTNEED) == 0 && page[0] == 0,
+                  "madvise discards through a tagged address");
+            page[1] = 43;
+            unsigned char *grown = mremap(alias, 4096, 8192, MREMAP_MAYMOVE);
+            CHECK(grown != MAP_FAILED && (uintptr_t)grown >> 56 == 0 && grown[1] == 43,
+                  "mremap takes a tagged old address");
+            if (grown != MAP_FAILED) {
+                errno = 0;
+                CHECK(munmap((void *)((uintptr_t)grown | (2ULL << 56)), 8192) == 0 &&
+                          mprotect(grown, 4096, PROT_READ) == -1 && errno == ENOMEM,
+                      "munmap unmaps through a tagged address");
+            }
+        }
+
+        pthread_t thread;
+        int inherited = -1;
+        CHECK(pthread_create(&thread, NULL, tagged_ctrl_worker, &inherited) == 0 &&
+                  pthread_join(thread, NULL) == 0 && inherited >= 0 && (inherited & PR_TAGGED_ADDR_ENABLE),
+              "a new thread inherits tagged addresses");
+        pid_t child = fork();
+        if (child == 0) {
+            execl("/proc/self/exe", "test_prctl", "tagged-after-exec", (char *)NULL);
+            _exit(2);
+        }
+        int status = -1;
+        CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+              "execve clears tagged addresses");
+
+        r = prctl(PR_SET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+        CHECK(r == 0 && ctrl == 0, "PR_SET_TAGGED_ADDR_CTRL(0) turns the ABI off");
+        tagged[3] = 0x77;
+        CHECK(buffer[3] == 0x77, "data accesses still ignore the top byte");
     }
 
     // Final summary.

@@ -109,6 +109,9 @@ inline uint32_t ELF64_R_TYPE_(uint64_t info) { return info & 0xFFFFFFFF; }
 inline uint8_t ST_BIND_(uint8_t info)  { return info >> 4; }
 constexpr uint8_t STB_GLOBAL_= 1;
 constexpr uint8_t STB_WEAK_  = 2;
+inline uint8_t ST_TYPE_(uint8_t info)  { return info & 0xF; }
+constexpr uint8_t STT_FUNC_ = 2;
+constexpr uint8_t STT_GNU_IFUNC_ = 10;
 constexpr uint16_t SHN_UNDEF_ = 0;
 // ── Helpers ────────────────────────────────────────────────────────────
 // Read a string from guest memory at `addr` (NUL-terminated).

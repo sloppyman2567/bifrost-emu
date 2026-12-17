@@ -60,7 +60,11 @@ void FrostJIT::dump_memory_stats() {
     const size_t back_refs = hash_bytes(back_refs_) + vector_values_bytes(back_refs_);
     const size_t calls = hash_bytes(pending_call_sites_) + vector_values_bytes(pending_call_sites_) +
                          hash_bytes(direct_call_sites_) + vector_values_bytes(direct_call_sites_);
-    const size_t edges = vector_bytes(mt_edges_) + mt_edges_.size() * chunk(sizeof(MtEdge));
+    // make_shared places the control block before the first aligned word.
+    // Include partially filled slabs and those still owned by staging compilers.
+    const size_t edges = vector_bytes(mt_edges_) + mt_edges_.size() * chunk(sizeof(MtEdge))
+                         + mt_edge_slabs_.load(std::memory_order_relaxed)
+                         * chunk(sizeof(MtEdgeSlab) + alignof(MtEdgeSlab));
     const size_t edge_maps = hash_bytes(mt_targets_);
     const size_t words = vector_bytes(code_words_) + vector_bytes(flag_dep_table_) + vector_bytes(reg_pass_) + vector_bytes(reg_stubs_) + carry_profiled.load(std::memory_order_relaxed) * sizeof(CarryProfile) + hash_bytes(carry_follow_taken_) + hash_bytes(carry_done_) +
                          lean_budgeted.load(std::memory_order_relaxed) * sizeof(int32_t) + hash_bytes(carry_hot_);

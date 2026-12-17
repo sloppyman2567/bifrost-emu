@@ -1,4 +1,4 @@
-.TH BIFROST-EMU 1 "December 2026" "bifrost-emu 2.0.0-rc.3" "User Commands"
+.TH BIFROST-EMU 1 "December 2026" "bifrost-emu 2.0.0" "User Commands"
 .SH NAME
 bifrost-emu \- run AArch64 Linux programs and Android apps on x86-64
 .SH SYNOPSIS
@@ -14,7 +14,7 @@ executable, in the user's data directory or system-wide; create one with \fB\-\-
 .SH OPTIONS
 .TP
 .B \-\-setup\-rootfs [\-\-system | \-\-prefix DIR | \-\-full | \-\-profile NAME | \-\-games | \-\-uninstall]
-Download the glibc and musl toolchains (about 235 MB) and install a guest rootfs, then exit.
+Install the pinned guest glibc 2.44 and musl runtime (about 4 MB download), then exit. Normal program launches do not download it.
 \fB\-\-games\fR adds the libraries Linux games need as profile "games". Android apps use neither: Asgard brings its own.
 .TP
 .BI \-\-rootfs " PATH"
@@ -30,7 +30,10 @@ Save NAME as the profile to use from now on, in your own config file, and exit. 
 List the installed rootfs profiles; the one in use is marked with an asterisk.
 .TP
 .B \-\-guest\-ld
-Run dynamically linked programs under the rootfs's own dynamic linker (experimental).
+Use the guest ELF interpreter for dynamic Linux programs. This is the default.
+.TP
+.B \-\-native\-ld
+Use the deprecated built-in Linux linker for the initial program. No effect on Android.
 .TP
 .B \-\-no\-jit
 Use the interpreter only.

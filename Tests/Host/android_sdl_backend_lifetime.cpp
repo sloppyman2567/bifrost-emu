@@ -111,6 +111,29 @@ int main() {
     CHECK(scheme("dark", 1));
     unsetenv("BIFROST_TEST_SDL_THEME");
   }
+  // The desktop clipboard: read once after focus returns or another program sets it, never for our own copy, and read
+  // or written only while the window has focus.
+  {
+    std::string text;
+    auto send = [&](const char *mode) { setenv("BIFROST_TEST_SDL_EVENT", mode, 1); first->poll(event); };
+    setenv("BIFROST_TEST_SDL_CLIPBOARD", "desktop text", 1);
+    CHECK(first->poll_clipboard(text) == 0);
+    send("clipboard-own");
+    CHECK(first->poll_clipboard(text) == 0);
+    send("clipboard");
+    setenv("BIFROST_TEST_SDL_WINDOW_FLAGS", "unfocused", 1);
+    CHECK(first->poll_clipboard(text) == 0 && first->set_clipboard("unfocused") == -EACCES);
+    unsetenv("BIFROST_TEST_SDL_WINDOW_FLAGS");
+    CHECK(first->poll_clipboard(text) == 1 && text == "desktop text" && first->poll_clipboard(text) == 0);
+    send("window:focus");
+    CHECK(first->poll_clipboard(text) == 1);
+    setenv("BIFROST_TEST_SDL_CLIPBOARD", "", 1);
+    send("clipboard");
+    CHECK(first->poll_clipboard(text) == 0);  // an empty clipboard is not reported
+    CHECK(first->set_clipboard("app text") == 0);
+    unsetenv("BIFROST_TEST_SDL_CLIPBOARD");
+    unsetenv("BIFROST_TEST_SDL_EVENT");
+  }
   // The left button is still down from above: a wheel step is not a pinch then.
   setenv("BIFROST_TEST_SDL_EVENT", "gesture-wheel-held:1", 1);
   CHECK(first->poll(event) == 0 && event.type == 0);
@@ -171,7 +194,7 @@ int main() {
 #endif
   // Opening keeps the requested desktop size: no host resize follows creation.
   CHECK(contents(log) == "video-init\nwindow-create\ngamepad-init\nvideo-init\nwindow-create\ngamepad-init\nwindow-icon\nload\n"
-                       "create\ncreate\ndestroy\ngamepad-quit\nwindow-destroy\nvideo-quit\n");
+                       "create\ncreate\ncopy app text\ndestroy\ngamepad-quit\nwindow-destroy\nvideo-quit\n");
   CHECK(second->resize(320, 240, false) == 0);
   second.reset();
   CHECK(contents(log).find("resize\ndestroy\nunload\ngamepad-quit\nwindow-destroy\nvideo-quit\n") != std::string::npos);
@@ -204,6 +227,32 @@ int main() {
   CHECK(first->set_orientation(1) == 0);                     // nothing to lock, so a failing lock call cannot fail it
   unsetenv("BIFROST_TEST_SDL_ASPECT_FAIL");
   CHECK(first->set_orientation(0) == 0);
+  first.reset();
+  // Wheel anchors in the black bars are not clipped into the app. The 2x window is 1600x1200 pixels;
+  // the 600x1200 portrait panel fills x in [250,550) in desktop units.
+  first = frost::make_sdl_android_window_backend();
+  CHECK(first->open("letterboxed wheel", 800, 600) == 0 && first->set_fixed_size(600, 1200) == 0);
+  CHECK(next("gesture-wheel-at:249,300,0,1") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:550,300,1,0") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:400,300,0,1") == 1 && event.pointer_id == kA && event.action == 0);
+  CHECK(step(kB, 0, 360, 600) && step(kA, 2, 232.8f, 600) && step(kB, 2, 367.2f, 600));
+  // Going over the bar neither moves the existing pair nor skips its normal idle releases.
+  CHECK(next("gesture-wheel-at:0,300,0,1") == 0 && event.type == 0);
+  usleep(250000);
+  CHECK(step(kB, 1, 367.2f, 600) && step(kA, 1, 232.8f, 600) && first->poll(event) == 0);
+  CHECK(next("gesture-wheel-at:250,300,0,1") == 1 && event.pointer_id == kA && event.action == 0);
+  first.reset();
+  // A 1600x600 landscape panel has upper and lower bars instead, at a different desktop scale.
+  first = frost::make_sdl_android_window_backend();
+  CHECK(first->open("letterboxed shift wheel", 800, 600) == 0 && first->set_fixed_size(1600, 600) == 0);
+  CHECK(next("once:scale1#9") == 0 && first->pixel_density() == 1.0);
+  setenv("BIFROST_TEST_SDL_SHIFT", "1", 1);
+  CHECK(next("gesture-wheel-at:800,299,0,1") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:800,900,0,1") == 0 && event.type == 0);
+  CHECK(next("gesture-wheel-at:800,600,0,1") == 1 && event.pointer_id == kA && event.action == 0);
+  CHECK(step(kB, 0, 860, 300) && step(kA, 2, 740, 330) && step(kB, 2, 860, 330));
+  unsetenv("BIFROST_TEST_SDL_SHIFT");
+  unsetenv("BIFROST_TEST_SDL_EVENT");
   first.reset();
   // A resizable app that asks for an orientation still keeps its window in that shape, and an error setting the lock fails
   // the request and leaves the window as it was.
@@ -604,6 +653,21 @@ int main() {
     unlink(state.c_str());
     unlink((state + ".tmp").c_str());
     rmdir(directory);
+  }
+  // A new desktop scale at the same pixel size must not invent a guest resize.
+  for (const bool keep : {false, true}) {
+    auto win = frost::make_sdl_android_window_backend();
+    CHECK(win->open("scale", 800, 600) == 0);
+    if (keep) CHECK(win->set_fixed_size(1280, 720) == 0);
+    CHECK(win->pixel_density() == 2.0);
+    setenv("BIFROST_TEST_SDL_EVENT", "once:scale1", 1);
+    CHECK(win->poll(event) == 0 && win->pixel_density() == 1.0);
+    setenv("BIFROST_TEST_SDL_EVENT", "once:scale2", 1);
+    CHECK(win->poll(event) == 0 && win->pixel_density() == 2.0);
+    unsetenv("BIFROST_TEST_SDL_EVENT");
+    CHECK(win->pixel_size(pixel_w, pixel_h));
+    CHECK(pixel_w == (keep ? 1280 : 1600) && pixel_h == (keep ? 720 : 1200));
+    win->close();
   }
   for (int i = 0; i < 256; ++i) {
     first = frost::make_sdl_android_window_backend();

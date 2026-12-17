@@ -31,6 +31,7 @@
 //   - CpuFeatures.cpp      — host CPU feature detection
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/Emulator.hpp"
 #include "FrostJIT/IR/IR.hpp"
@@ -123,7 +124,7 @@ thread_local uint32_t FrostJIT::tls_inline_cache_mask_ = 0;
 thread_local uint32_t FrostJIT::tls_inline_cache_evictions_ = 0;
 std::atomic<size_t> FrostJIT::inline_cache_bytes_{0};
 std::atomic<uint64_t> FrostJIT::dispatch_caches_{0};
-std::atomic<uint64_t> FrostJIT::cache_bumps_[5];
+std::atomic<uint64_t> FrostJIT::cache_bumps_[6];
 // The hot path reads a plain TLS pointer (no TLS-init call); a pthread key
 // destructor frees the sets when a dispatching thread exits.
 static pthread_key_t inline_cache_key() {
@@ -253,6 +254,9 @@ bool FrostJIT::compile_ir_inst(const IRInst& inst) {
 
 bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
     if (compile_guarded_mem(inst)) return false;
+    // An access without a deferred guard can reach the interpreter inline.
+    if (inst.op == IROp::LOAD_MEM || inst.op == IROp::STORE_MEM)
+        emit_carry_writes(cur_op_index_);
     emit_memory_guard(inst);
     // FP/SIMD ops are dispatched to
     // compile_ir_inst_fp_() (defined in Dispatch.cpp) before the
@@ -333,9 +337,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 else if (!is_64) { emit_byte(0x89); emit_byte(0xC0); }                 // mov eax, eax
             };
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             // Load base address → RAX.
             load_vreg_to_reg(RAX, inst.src1);
@@ -349,7 +351,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // ── Fast path: direct window ──
             emit_add_reg(RAX, WIN_REG);  // RAX = window_base + addr
             // Load operand → RCX. For CAS, src2 = desired (rt). For others,
-            // src2 = operand (rs). CAS loads expected from cpu.regs[imm].
+            // src2 = operand (rs). CAS also reads the current mapping of Rs.
             load_vreg_to_reg(RCX, inst.src2);  // RCX = desired (CAS) or operand
             // Helper: emit REX + opcode + modrm for a lock instruction.
             // reg = the register operand, base = RAX (host address).
@@ -369,9 +371,12 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 // CAS: lock cmpxchg [R9], RCX
                 // x86 cmpxchg: if RAX == [mem], [mem]=RCX; else RAX = old.
                 // ARM CAS: old=[Xn]; if old==Ws, [Xn]=Wt; Ws=old.
-                // Map: RAX=Ws(expected from cpu.regs[imm]), [mem]=Wt(RCX=desired).
+                // Map: RAX=Ws(expected from the current guest mapping), [mem]=Wt(RCX=desired).
                 emit_mov_reg(R9, RAX);              // R9 = host addr
-                emit_load_arm(RAX, static_cast<int>(ap.reg_idx));  // RAX = expected
+                // A self-loop may have rewritten Rs in a pin without updating cpu.regs.
+                // In this operand position register 31 is XZR, not SP.
+                if (ap.reg_idx == 31) emit_mov_imm32(RAX, 0);
+                else load_vreg_to_reg(RAX, ap.reg_idx);
                 // lock cmpxchg [R9], RCX
                 register_memory_fault_site();
                 emit_byte(0xF0);                    // LOCK
@@ -400,7 +405,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                     emit_byte(0x0F); emit_byte(is_8 ? 0xC0 : 0xC1);  // xadd r/m, r
                     emit_byte(modrm(0, RCX & 7, RAX & 7));
                     emit_zero_extend_rcx();
-                    store_reg_to_vreg(inst.dest, RCX);
+                    if (!memory_fault_stub_) store_reg_to_vreg(inst.dest, RCX);
                 } else {
                     // STADD: lock add [RAX], RCX
                     emit_lock_op(0x01, RCX);
@@ -538,6 +543,9 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 patch_jmp_rel32(jmp_past, end_rel);
             }
             invalidate_host_regs(MEM_CLOBBER);
+            // Recovery leaves the frame. Only a successful XADD reaches this point,
+            // so the next guest write can consume the zero-extended old value in RCX.
+            if (memory_fault_stub_ && atom_op == 0 && is_load) set_vreg_reg(inst.dest, RCX);
             return false;
         }
         case IROp::LDXR_FAST: {
@@ -545,9 +553,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // Fast LDXR via C helper — bypasses interpreter decode.
             // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=width
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
@@ -567,9 +573,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // Fast STXR via C helper — bypasses interpreter decode.
             // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=val, R8=width
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
@@ -590,9 +594,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // Fast STLR via C helper — bypasses interpreter decode.
             // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=val, R8=width
             clobber_flags();
-            constexpr uint16_t MEM_CLOBBER =
-                (1u << RAX) | (1u << RCX) | (1u << RDX) |
-                (1u << R8)  | (1u << R9)  | (1u << R11);
+            constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
@@ -619,7 +621,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // A constant second operand (CMP/SUBS/ADDS with an immediate) folds
             // into the instruction: no register, no `mov r, imm`. The 32-bit
             // form takes the low 32 bits as they are; the 64-bit form needs the
-            // value to survive imm32 sign extension. CMN keeps the generic path.
+            // value to survive imm32 sign extension. A folded CMN compares with -k.
             {
                 const bool imm_sub = inst.op == IROp::SUBS;
                 const bool imm_32 = inst.addsub_params().bits == 32;
@@ -627,16 +629,17 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                     (inst.dest > 32 && inst.dest < vreg_last_use_op_.size() &&
                      cur_op_index_ < kill_ops_ &&
                      vreg_last_use_op_[inst.dest] <= static_cast<int>(cur_op_index_));
+                const bool cmn = !imm_sub && imm_discard;
                 auto cit = jit_consts_.find(inst.src2);
                 if (cit != jit_consts_.end() && inst.src1 != inst.src2 && inst.dest != inst.src2 &&
-                    (imm_sub || !imm_discard) && vreg_last_use_this_op(inst.src2)) {
+                    (!cmn || jit_analysis::can_fold_cmn(cit->second)) && vreg_last_use_this_op(inst.src2)) {
                     const int64_t c = static_cast<int64_t>(cit->second);
                     if (imm_32 || static_cast<int64_t>(static_cast<int32_t>(c)) == c) {
-                        const int32_t imm = static_cast<int32_t>(c);
+                        const int32_t imm = static_cast<int32_t>(cmn ? -c : c);
                         kill_vreg(inst.src2);
                         const int s1 = ensure_vreg(inst.src1);
                         int d = s1;
-                        if (!(imm_sub && imm_discard)) {
+                        if (!imm_discard) {
                             if (inst.dest == inst.src1) d = s1;
                             else if (inst.src1 > 32 && vreg_last_use_this_op(inst.src1) &&
                                      !(pinned_host_regs_ & (1u << s1))) d = s1;
@@ -645,7 +648,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                             if (d != s1) emit_mov_reg(d, s1);
                         }
                         if (const uint8_t prefix = rex(!imm_32, false, false, d >= 8); prefix != 0x40) emit_byte(prefix);
-                        const int kind = (imm_sub && imm_discard) ? 7 : imm_sub ? 5 : 0;  // cmp / sub / add
+                        const int kind = imm_discard ? 7 : imm_sub ? 5 : 0;  // cmp / sub / add
                         if (imm >= -128 && imm <= 127) {
                             emit_byte(0x83); emit_byte(modrm(3, kind, d & 7)); emit_byte(static_cast<uint8_t>(imm));
                         } else {
@@ -653,8 +656,8 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                         }
                         flags_in_host_ = true;
                         flags_match_pstate_ = false;
-                        flags_from_sub_ = imm_sub;
-                        if (!(imm_sub && imm_discard)) set_vreg_reg(inst.dest, d);
+                        flags_from_sub_ = imm_sub || cmn;
+                        if (!imm_discard) set_vreg_reg(inst.dest, d);
                         return false;
                     }
                 }
@@ -730,11 +733,36 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // TEST reads its operands without modifying either mapping and
             // rewrites all of NZCV: held host flags are dead (see ADDS/SUBS).
             flags_in_host_ = false;
-            int s1, s2;
-            ensure_two_vregs(inst.src1, inst.src2, &s1, &s2);
-            emit_byte(rex(tp.sf, s2 >= 8, false, s1 >= 8));
-            emit_byte(0x85);
-            emit_byte(modrm(3, s2 & 7, s1 & 7));
+            if (cur_op_index_ > 0 && fold_ands_imm(cur_op_index_ - 1)) return false;
+            auto cit = jit_consts_.find(inst.src2);
+            const uint64_t mask = cit == jit_consts_.end() ? 0 : cit->second;
+            const auto c = static_cast<int64_t>(mask);
+            if (cit != jit_consts_.end() && inst.src1 != inst.src2 &&
+                vreg_last_use_this_op(inst.src2) &&
+                (!tp.sf || static_cast<int64_t>(static_cast<int32_t>(c)) == c)) {
+                kill_vreg(inst.src2);
+                const int src = ensure_vreg(inst.src1);
+                const uint32_t imm = static_cast<uint32_t>(mask);
+                // The byte result has the same Z and cannot set N only if
+                // the mask excludes bit 7 as well as all higher bits.
+                if (imm <= 0x7f) {
+                    if (src >= 4) emit_byte(rex(false, false, false, src >= 8));
+                    emit_byte(src == RAX ? 0xA8 : 0xF6);
+                    if (src != RAX) emit_byte(modrm(3, 0, src & 7));
+                    emit_byte(static_cast<uint8_t>(imm));
+                } else {
+                    if (tp.sf || src >= 8) emit_byte(rex(tp.sf, false, false, src >= 8));
+                    emit_byte(src == RAX ? 0xA9 : 0xF7);
+                    if (src != RAX) emit_byte(modrm(3, 0, src & 7));
+                    emit_u32(imm);
+                }
+            } else {
+                int s1, s2;
+                ensure_two_vregs(inst.src1, inst.src2, &s1, &s2);
+                emit_byte(rex(tp.sf, s2 >= 8, false, s1 >= 8));
+                emit_byte(0x85);
+                emit_byte(modrm(3, s2 & 7, s1 & 7));
+            }
             flags_in_host_ = true;
             flags_match_pstate_ = false;
             flags_from_sub_ = false;
@@ -818,7 +846,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             } else {
                 // emit_load_flags_from_pstate only clobbers
                 // RAX/RCX/RDX. Use targeted flush+invalidate to preserve
-                // vregs cached in R8/R9/R11/R12/R13/R15.
+                // vregs cached in every other register.
                 // No pushfq/popfq: the goal is to LOAD flags, and
                 // popfq would restore the pre-load (garbage) flags.
                 constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);
@@ -1021,18 +1049,24 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // x86 mul: RDX:RAX = RAX * r/m64 (unsigned)
             // x86 imul: RDX:RAX = RAX * r/m64 (signed, one-operand form)
             // Result high 64 bits in RDX.
-            clobber_flags();
-            // use bitmask helpers instead of open-coded loop.
-            flush_invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
-            load_vreg_to_reg(RAX, inst.src1);
-            load_vreg_to_reg(RCX, inst.src2);
-            if (inst.op == IROp::UMULH) {
-                // mul rcx (unsigned): RDX:RAX = RAX * RCX
-                emit_byte(0x48); emit_byte(0xF7); emit_byte(0xE1);
-            } else {
-                // imul rcx (signed, one-operand): RDX:RAX = RAX * RCX
-                emit_byte(0x48); emit_byte(0xF7); emit_byte(0xE9);
+            clobber_flags(false, true);
+            // Either operand can supply RAX. Keep the other in its current
+            // register, including RDX: MUL reads it before writing the high half.
+            int lhs, rhs;
+            ensure_two_vregs(inst.src1, inst.src2, &lhs, &rhs);
+            if (rhs == RAX) std::swap(lhs, rhs);
+            // Spills leave the physical inputs intact. A last-use scratch
+            // needs no spill, but a forwarded value may have later readers.
+            for (int reg : {RAX, RDX}) {
+                const int v = reg_vreg_[reg];
+                if (v > 32 && !(pinned_host_regs_ & (1u << reg)) && vreg_last_use_this_op(v))
+                    kill_vreg(v);
             }
+            flush_invalidate_host_regs((1u << RAX) | (1u << RDX));
+            if (lhs != RAX) emit_mov_reg(RAX, lhs);
+            emit_byte(rex(true, false, false, rhs >= 8));
+            emit_byte(0xF7);
+            emit_byte(modrm(3, inst.op == IROp::UMULH ? 4 : 5, rhs & 7));
             // Result is in RDX (high 64 bits)
             int d = alloc_reg_for(inst.dest, RDX);
             if (d != RDX) emit_mov_reg(d, RDX);
@@ -1150,7 +1184,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 MtEdge* call_edge = nullptr;
                 if (mt_active()) {
                     call_edge = create_chain_edge(bp.target, true, call_slot);
-                    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&call_edge->target));
+                    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(call_edge->target.word.get()));
                     note_host_reloc(HostReloc::Edge, static_cast<uint32_t>(mt_edges_.size() - 1 - record_edge_mark_));
                     emit_byte(0xFF); emit_byte(0x10);  // call qword [rax]
                 } else {
@@ -1185,7 +1219,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 });
                 if (call_edge) {
                     call_edge->target.cold = reinterpret_cast<uint64_t>(code_buf_ + slow_off);
-                    call_edge->target.word.store(call_edge->target.cold, std::memory_order_relaxed);
+                    call_edge->target.word->store(call_edge->target.cold, std::memory_order_relaxed);
                     if (tfn) call_edge->target.store(reinterpret_cast<uint64_t>(tfn), std::memory_order_relaxed);
                 } else {
                     patch_call_rel32(call_slot, code_buf_ + slow_off);

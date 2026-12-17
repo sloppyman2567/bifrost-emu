@@ -1,31 +1,33 @@
 # FrostJIT
 
-Read [the JIT guide](../../Docs/JIT.md) before implementation, debugging or review.
-The [source map](../../Docs/ARCHITECTURE.md) describes subsystem boundaries.
+Read [the JIT guide](../../Docs/Development/JIT.md) before implementation, debugging or review.
+The [source map](../../Docs/Development/ARCHITECTURE.md) describes subsystem boundaries.
 Document a JIT change by updating the guide's section for that mechanism (no dated sections in the guide); put its dated
 write-up, measurements and rejected attempts at the top of [the JIT history](../../Docs/archive/JIT-history.md).
 
 One place per kind of fact, so a later change has one place to correct:
 
-- The guide (`Docs/JIT.md`): how the mechanism works now, in a few lines a mechanism. Keep it short: an encoding, an old bug or a number belongs in the history or a comment.
-- `Docs/PROFILING.md`: the profiler, the waiting and stall reports, Tracy and the trace switches.
+- The guide (`Docs/Development/JIT.md`): how the mechanism works now, in a few lines a mechanism. Keep it short: an encoding, an old bug or a number belongs in the history or a comment.
+- `Docs/Development/PROFILING.md`: the profiler, the waiting and stall reports, Tracy and the trace switches.
 - The history: dated write-up, every number, rejected attempts, what was and was not tested.
 - This file: contracts, what must not break and which test covers it. A number only where it is the reason for the rule.
-- `Docs/roadmap.md`: open work in a plain line each. Details, numbers and finished work go to the history or a dated roadmap snapshot in the archive.
-- `Docs/CHANGELOG.md`: 2 to 6 lines for people. The commit message carries the evidence.
+- `Docs/Project/roadmap.md`: open work in a plain line each. Details, numbers and finished work go to the history or a dated roadmap snapshot in the archive.
+- `Docs/Project/CHANGELOG.md`: 2 to 6 lines for people. The commit message carries the evidence.
 
 A new history section can make an older "not measured" or "next section" line wrong: recheck them.
 
 - `Compiler/BlockAnalysis.*` owns fallback prediction, leaf eligibility and the
-  dead-NZCV successor scan (`nzcv_dead_in`);
-  `BlockCompiler.cpp` orchestrates Lean compilation; `VerificationStores.cpp`
+  dead-NZCV scan (`nzcv_dead_prefix` for a successor snapshot, `nzcv_dead_in` for a loop);
+  `BlockCompiler.cpp` orchestrates Lean compilation. `BlockFrame.cpp` must see the final IR
+  after cache reset and before the prologue. Size the frame even with chain-skip and
+  try scalar FP caching only if the vector cache stays inactive. `VerificationStores.cpp`
   records differential replay footprints. Prediction must track actual fallback
   support, but final fallback counts come from optimized IR.
 - `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses
   `Runtime/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
   `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. A new need is a new bridge function, not an
   include; the build fails if a non-JIT file uses a member without one.
-- `Carry/` is the planned register-resident second JIT ([design](../../Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- `Carry/` is the planned register-resident second JIT ([design](../../Docs/Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
   Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
   written under the compile lock or the exclusive table lock, so the reader takes `compile_mutex_` (try-lock, as `dump_memory_stats` does) and then the table lock.
@@ -35,21 +37,50 @@ A new history section can make an older "not measured" or "next section" line wr
   branch barriers must stay (dead-store elimination clears at a branch). In ST code its chain slot lives in a stub `BlockEntry` under `side_exit_key`; anything
   that enumerates `blocks_` must tolerate those entries (no guest pc, `fn` null), and anything that retires a block must retire its `side_stubs_`.
   In MT code the slot is an edge of the block (`collect_edges` gives it the exit's layout). Such a block is `has_call` and unrecordable; `jit_side_exit` covers it.
-- Carry's profile and flip (`Carry/HotSide.cpp`, `BIFROST_NO_CARRY_FOLLOW`): a block with exits Carry formed runs a 1,024-entry budget check at its
+- Carry's profile and flip (`Carry/HotSide.cpp`, `BIFROST_NO_CARRY_FOLLOW`): a block with exits Carry formed runs a 1,024-pass budget check at its
   common entry and counts each exit's taken tail; the trip stub leaves for the dispatcher before the block runs, so it may only sit where nothing is
-  dirty (after the entry loads, before the pc store). `carry_trip` runs in a generated frame with no lock held, takes the table lock, and must keep
-  `back_refs_[pc]` across `retire_blocks_locked` (the retire erases it, and a retranslation whose predecessors were forgotten is chained into by nobody).
+  dirty (after the entry loads, before the pc store). A self-loop's back edge skips that entry, so it spends the same budget (`emit_selfloop_backedge`,
+  after the flags are committed and before the slot or the MT poll) and leaves through the edge's own exit when it is spent; the next entry trips.
+  Counting entries alone made a loop's usual way out look like its hot side. The decision lives per branch pc (`carry_follow_taken_`) and is shared
+  by every block that holds the branch: `carry_trip` sets it from the exit's `flipped` bit (this translation's direction), never toggles it, since
+  another block may have decided since this one compiled. `carry_trip` runs in a generated frame with no lock held, takes the table lock, and must keep
+  `back_refs_[pc]` across `retire_blocks_locked` (the retire erases it, and a retranslation whose predecessors were forgotten is chained into by nobody;
+  put the saved list back with `restore_back_refs`, which leaves out predecessors the same retire took).
   A flipped exit's continuation is the branch target, not `pc + 4`: anything that reasons about what runs after a mid-block exit (the NZCV-dead check
   in `SideExit.cpp`) asks `carry_continuation`. A flipped block is not contiguous: it takes the `has_inlined_leaf` path and records its ranges in
   `inlined_ranges_`, so nothing may assume `start_pc + count * 4` for it, and a loop exit that leaves the block early (the two-call limit) must first move `cur_pc` to the
   first untranslated instruction, because a non-contiguous block takes its next pc from it. The profile structs live until the JIT is released, because retired code still
-  addresses them. `jit_carry_follow` covers it.
+  addresses them. `jit_carry_follow` covers it; its `loop` and `loop-mt` modes fail with a second flip if either the pass count or the set decision is undone.
+- Carry through an unconditional jump (`translate_block`, `jump_tail_length` in `Compiler/Flags.cpp`, `-v` line `carry jumps followed`): a Carry
+  block goes on at a `b`'s target when the path there ends (return, call, indirect branch, trap, backward conditional branch) within
+  `kCarryJumpTail` (16) instructions and the block's room, holds no forward conditional branch, and branches back to neither the target (a loop
+  head) nor the block's start. A copied forward branch would share its `carry_follow_taken_` decision with blocks that reach it another way (on
+  bench_sort one copy's flip made the loop in another leave at every pass). The walk is a hint, like `selfloop_extent`; it counts a call as an end,
+  which holds while chain-skip ends blocks at calls, and with `BIFROST_NO_CHAIN_SKIP=1` the block and the copy go on past it. Such a block is
+  non-contiguous like a flipped one: each run it follows is an entry of `inlined_ranges_`, counted on the last entry, which holds because leaf
+  inlining, the other writer, turns Carry formation off (`side_exits_allowed`); `block_holds` refuses code the block already holds. Past a call its exits can sit below its start, so `CarryProfile::branch_off` is
+  signed and a profile is kept only when every offset fits 32 bits. Internal follows add no block start and no cycle inside the block, so every
+  cycle still crosses a backward chain edge, where `jit_stop_pc` and the preemption poll sit. No follow into a registered native libc routine: its
+  native entry exists only at a block start. `jit_carry_follow` covers it: `jump` and `jump-mt` (with `BIFROST_NO_CHAIN_SKIP=1` the flipped branch
+  lies below the block's start).
+- A promoted chain-skip path follows at most one BL. `translate_block` keeps the LR write, marks its
+  `BRCOND_FALLTHRU` as `FollowedEdge::Call` and follows RET X30 only if `carry_preserves_lr` admitted every
+  intervening IR op before optimization. Keep both branches as store barriers. Both targets start new
+  `inlined_ranges_` entries. A stop at either edge, or a nested call depth at the return, leaves through
+  a dispatch-only side exit. It must never be patched to the next block. `jit_mt_publication` covers
+  stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
 - Lean first, Carry when hot (`BIFROST_CARRY_AFTER`, `carry_promote` in `Carry/HotSide.cpp`): a Lean block that Carry would translate differently gets a
   budget (one `int32_t` in `lean_budgets_`, never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
   an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without
   queueing on the lock, then adds the pc to `carry_hot_` and retires the block like `carry_trip` (`retire_for_retranslation_locked` keeps
   `back_refs_[pc]`). A hot block compiles with `merge_known`: splitting at known starts there stops at the Lean blocks around it and gave CoreMark +3.5%
-  cycles. Recording, verification and disk-cache installs never count. `rp_pred_layouts` leaves out a predecessor slot whose block has not been given
+  cycles. Recording and verification never count. For qualifying disk hits, `install_cached` places
+  the ordinary check between the window load and the body: both entries count (5,120 by default on disk hits).
+  Cached blocks that earn Carry without an override journal a hint by file offset and MT tier; compaction keeps the hint
+  on the Lean record. Replay can shorten up to 128 budgets to 256 but cannot skip record validation, select a successor,
+  or persist the Carry body. Do not take Memory's code-origin lock while holding the JIT table lock.
+  Preserve the straight-line cold prefix or change
+  its admission check; in particular do not splice into a deferred PC-store stub. Hot PCs bypass both disk lookup and recording. `rp_pred_layouts` leaves out a predecessor slot whose block has not been given
   Carry (`carry_hot_starts_` says no; a side-exit stub key maps to its block): counted as a slot that holds nothing, it left a block promoted before
   its predecessors with no register entry. `jit_carry_follow` and `jit_reg_pass` (last run of each) cover it.
 - `fold_ahead_kind_` 4 (a constant stored by the next eager `STORE_REG`) is decided by the pre-scan under the same guards the `STORE_REG` case re-checks
@@ -69,15 +100,24 @@ A new history section can make an older "not measured" or "next section" line wr
   `chain_target_for`, which requires the slot's layout to cover the entry layout exactly (guest register and host register), at every patch
   site (`try_chain_block`, `chain_back_references`, `refresh_mt_edges`). A copy must stay equal to memory: anything that writes a guest register's
   memory without going through `STORE_REG`, `store_reg_to_vreg`, `set_vreg_reg` or `alloc_reg_for` on that register, or that may change one behind
-  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`; a block that is a loop (pins own R12-R15), compiles
-  for the persistent cache, runs under `BIFROST_JIT_VERIFY` or starts a native libc routine has no copies and no register entry, and the block
-  trace stays in front of an entry that would skip it. Everything after the entry loads (the pc store of a block that calls out, the statistics
+  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`. A loop's pins own its entry; it has no register entry.
+  A short, promoted scalar Carry loop in MT can pass clean copies from its **normal side exits only** (`rp_carry_side_layout`). Commit dirty
+  registers and pins once from that branch's snapshot, then capture the survivors after packing flags. The MT slot must not clobber any
+  advertised host register; a stopped, empty, or revoked link still observes complete canonical state. The fault and repeat paths don't use
+  the side layout. Recording, `BIFROST_JIT_VERIFY` and native libc entry paths have no copies or register entry. The block trace stays in
+  front of an entry that would skip it. Everything after the entry loads (the pc store of a block that calls out, the statistics
   count, the vector loads) runs on both entries. A partial-entry stub (`rp_emit_stubs`, compile time only: patch sites do not emit code) loads
   entry registers from memory and jumps to the register entry, so the entry layout must list every register the block's exit layout may carry
   that the block did not map itself. A register loaded only to be handed on (`BIFROST_REG_PASS_THROUGH=1`) must be one the block never touches
   and a block that calls out gets none, because the call drops every copy. Verifying a change: a temporary compare of each layout entry with `cpu.regs[]` before every
   slot (a `cmp reg, [rbx+disp]; je; ud2` per entry, not kept) over the JIT tests and CoreMark found a layout recorded for the wrong slot.
   `jit_reg_pass` covers it.
+- Inside a Carry block, `plan_carry_writes` runs after the use scan and before the kill lists. A skipped STORE_REG
+  must clear the old guest mapping without binding a clean copy. Its source is live through the last observer,
+  including a use added solely for recovery. Side exits and deferred faults use the captured op index and allocator
+  layout, before NZCV recovery or any clobber. A scalar access declined by `compile_guarded_mem` commits inline.
+  Keep immediate stores eager because rematerialized values may have no stack contents. The dirty value never
+  crosses a published chain slot. `jit_reg_pass` checks the branch, overwrite and fault.
 - Exit fix-ups (`rp_fixup_exit`, plan in `Compiler/RegisterPassingPlan.hpp`): a slot to a static successor already translated with a register
   entry (the targets `rp_prepare_hints` looked up) first moves the entry registers it holds in other hosts and loads the ones it lacks, so its
   layout covers the entry. The steps go in front of the slot offset and touch only `RP_HOSTS`; the allocator's state is not changed (the taken path
@@ -85,9 +125,8 @@ A new history section can make an older "not measured" or "next section" line wr
   entry register is in place or movable. A copy is forgotten when its host is overwritten only if that guest still lives there: clearing it after
   the guest moved on claimed a garbage host on a register exchange and miscompiled ART. `register_passing_plan` (host, in `make verify`) simulates
   the steps; a temporary `cmp host, [cpu.regs]; je; ud2` per claimed copy after the fix-ups (not kept) is how that bug was found.
-- `IR/` owns typed instructions, translation, scalar SSA, optimization and
-  validation. Factories/readers are the parameter contract. SSA currently models
-  scalar values; do not assume MemorySSA or complete vector/FP state coverage.
+- `IR/` owns typed instructions, translation, optimization and validation.
+  Factories/readers are the parameter contract.
 - `CodeGen/` owns operation emission; `Backend/` owns host instruction encoding;
   `RegisterAlloc/` owns scalar mappings and spills; `Runtime/` owns dispatch,
   caching, fault recovery and profiling. Sparse host-side tables (fault sites,
@@ -97,7 +136,8 @@ A new history section can make an older "not measured" or "next section" line wr
   starts warm). `fork_guest` takes every live instance's locks with its own, all or none
   (`FrostJIT::try_lock_for_fork`), and the child re-creates them and restarts the preemption ticker
   (`reset_after_fork_child`, `Runtime/Fork.cpp`); the private code buffer gives each process its own
-  copy. A new JIT lock that a translation, publication or invalidation holds goes into that set. When
+  copy. A new JIT lock that a translation, publication or invalidation holds goes into that set. `BIFROST_PERF_MAP` notes
+  its map's length there (every publication holds `blocks_mutex_`) and the child copies that prefix into its own map. `BIFROST_REGALLOC_PROFILE` reopens its file in a child under the child's `%p`. When
   the locks cannot be taken, or per-thread JITs exist, the child runs interpreted as before. `execve`
   gives the new image a fresh JIT (`Emulator::restart_jit_for_exec`, which abandons the old one because
   the caller is still returning through its code buffer). Anything process-wide a JIT starts must be
@@ -123,7 +163,16 @@ A new history section can make an older "not measured" or "next section" line wr
   host test (`make test-native-simd-helpers`, part of `make verify`) runs every
   body against the same QEMU hashes. `vec_inst_operands` lists each kind's
   vector reads and writes by hand; add a new kind there (a kind that accumulates
-  into Vd reads it).
+  into Vd reads it, and a halfword element by index names Vm in four bits only).
+  A row takes precedence over `simd_dp.txt`, so it must not cover a word that table
+  already lowers. The generator pins Vd, Vn and Vm to V2, V0 and V1: it never runs an
+  odd halfword element index, a high Vm or an aliased register, which
+  `sequence_fuzz.py` does when its pool is given those words.
+- A body that uses YMM (`emit_vex3` with `l256`) stays in YMM0-2, runs `vzeroupper` before any legacy-encoded SSE (the rest of the
+  code buffer is legacy SSE) and needs `has_avx2()`. A body that borrows XMM3 or higher
+  must be refused by `native_simd_cache_compatible`: the byte and halfword `SatRoundShift` is the one YMM user, and its `.16b` form
+  needs XMM3. `jit_native_simd_gen` covers each form; aliasing and exhaustive lane values were checked with a throwaway QEMU
+  comparison (see the history).
 - A block that starts a registered guest `memcpy`/`memmove`/`memset` (`NativeLibcRoutines`, `Emulator::native_libc()`) begins
   with `emit_native_libc_entry`, emitted at the chain entry before anything is cached. It leaves by the dynamic
   `CALL_INTERP` exit, so it must stay where no register, flag or vector state is live, and `jit_native_libc` must leave `cpu.pc`
@@ -135,7 +184,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `guard_checked_` records that the earlier access really emitted its compare. A covered access is still a registered fault site
   with its fault exit (`DeferredGuard::covered` drops only the compare and the page checks); an acquire load is never covered.
   Add an op to the scan's list only if it cannot branch, call, fault or write the base. `jit_guard_stubs` has the pair cases.
-- Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without Android pointer tags in
+- Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without data TBI in
   the shared JIT, while `Memory::uffd_tracking()` is off, outside recording, verification and store tracing. It relies on two things: guest pages
   fault through host protection, and `redirect_memory_fault` takes a SIGSEGV at a registered site whatever its address (the interpreter replays the
   access; SIGBUS keeps the window test, as it trusts the address). The userfaultfd syscall calls `Emulator::require_jit_guards`, which renews the JIT
@@ -177,9 +226,9 @@ A new history section can make an older "not measured" or "next section" line wr
   `emit_load_flags_from_pstate` (`add al, 0x7f; sahf`) clobbers RAX only. A constant NZCV goes
   through `host_from_arm_nzcv`; C++ uses `nzcv()`/`set_nzcv()`, never the raw bits. A BRCOND with
   its flags in memory tests one flag as a bit and reloads RFLAGS for the others.
-  `clobber_flags(false, true)` (RDX only, ALU ops and guarded accesses) is for callers
-  that pick registers through the allocator afterwards; others assume RAX/RCX/RDX and keep
-  the RAX save, since they may hold a value in RAX the allocator does not know about.
+  `clobber_flags(dead, true)` keeps every mapping. Use it only when the caller uses no
+  untracked fixed scratch: the NZCV pack saves RAX only if mapped or holding the next PC.
+  Other callers still flush RAX/RCX/RDX and save RAX, which may hold an untracked value.
 - `fold_ahead_kind_` (BlockCompiler.cpp) must mirror its consumer's fold guards exactly: a
   skipped `mov` whose consumer then does not fold leaves the vreg unmapped. Kind 3 is the CSET
   form of CSEL (constants 0 and 1, read through `csel_const`). Pass 0b of
@@ -192,6 +241,9 @@ A new history section can make an older "not measured" or "next section" line wr
   (`lane`, IR `cond` = element + 1); `fp_decode::scalar_fp_by_element` decides for the translator
   and `BlockAnalysis` alike. The element comes from `fp_load_lane`: under the low-half FP cache an
   upper-half element is read from memory, never from the XMM.
+- A native inline integer body takes its VEX path only when every operand is held by the vector cache (`held` in
+  `emit_native_simd_inline`, never under the low-half FP cache): XMM0-1 are its only scratch and Vd is written after every
+  source is read. The generated fixture pins V0-V2, so a change there also needs a differential over aliased and high registers.
 - Vector FMLA/FMLS by element are `SIMD_FP_FMA` with a lane (`fp_decode::vector_fp_fma_by_element`,
   checked before the native SIMD table). Single-register LD1R is `LOAD_MEM` + `SIMD_DUP`.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`
@@ -229,8 +281,14 @@ A new history section can make an older "not measured" or "next section" line wr
   allocation happens before the condition's jcc so both paths end with one register state; the false path loads the
   immediate through `mov eax; add al, 0x7f; sahf`, saving RAX when it is mapped. Its `#imm` fold and the `fold_ahead_kind_`
   CCMP entry must agree (constant src2 read only by the CCMP, 64-bit needs an imm32 fit). AL and NV always compare.
-- A single LD16/ST16 in Lean is `compile_guarded_vec16`. Its 16-byte page checks stay in its own
-  tail: the shared cold stubs exist for widths up to 8 (`flush_deferred_guards` checks `g.width`).
+- A single LD16/ST16 and a single-lane LD1/ST1 of one register in Lean are `compile_guarded_vector`: the scalar
+  guard, then one `movupd`, `pinsr*` or `pextr*` on the live XMM, and unguarded like a scalar access where
+  `access_unguarded` allows it. A 16-byte access keeps its page checks in its own tail: the shared cold stubs exist
+  for widths up to 8 (`flush_deferred_guards` checks `g.width`). Pairs, register lists and lane forms of several
+  registers keep `emit_memory_guard`. `jit_neon_struct` faults each of these at a page edge, with software guards too.
+- `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert
+  reads Vd). Their cache-off paths read and write `cpu.v`, and a cached operand without an XMM would fall to
+  `emit_call_interp`, which the allocator does not expect: the admission scan guarantees the XMMs.
 - Block growth past the cap is only for loops (`selfloop_extent`, at most twice the cap); its look-ahead
   reads mapped executable pages directly and must stay a hint that adds no code-word dependency. A known block start inside
   the loop does not cut it when the words show the loop closing on this block's start (`selfloop_extent`, or
@@ -242,28 +300,39 @@ A new history section can make an older "not measured" or "next section" line wr
   ends the frame need not. A new call site, or a new entry that skips the cold prologue, keeps that contract. A build with a compare-and-trap
   of R10 at every chain entry (a temporary `cmp r10, imm64; je; ud2` after `chain_entry_off_`, not kept) caught `emit_native_libc_entry`,
   which called its helper without saving R10; `native_libc` and `jit_native_libc` run it.
-- Android data TBI (`Memory::data_address`): every native data access untags its final address
+- Guest data TBI (`Memory::data_address`) is on for the Android profile, and for a Linux guest from its first `PR_SET_TAGGED_ADDR_CTRL` enable until
+  `execve`; `Emulator::set_data_top_byte_ignore` renews the JIT then (or invalidates it all when a retired instance still waits).
+  Every native data access untags its final address
   (base + offset) with `emit_untag_data_address` in a scratch copy before the bound and page checks;
   the guest register keeps its tag. Where `WIN_REG` holds the window base (the Lean scalar and 16-byte
   guards, whose bound compare reads the header page through it) the untag is one `and reg, [WIN_REG +
   Memory::JIT_UNTAG_MASK_OFF]`; call it with `window_valid = true` only there. Elsewhere, where the limit
   is an immediate and `WIN_REG` may not be loaded, it stays `shl reg, 8; shr reg, 8`. A new access path that skips it is correct but interprets every
-  tagged (Scudo heap) access. `data_tbi()` is part of the disk-cache fingerprint.
+  tagged (Scudo heap) access. `data_tbi()` is part of the disk-cache fingerprint, and an instance whose setting changes after it opened a cache stops
+  using it (`disk_cache_ready`). `prctl` (`Tests/Apps/test_prctl.c`) covers a Linux guest turning it on.
 - A scalar FP load or store is `LOAD_MEM` + `FMOV_G2F` or `FMOV_F2G` + `STORE_MEM`,
   never `SIMD_LDST`: that op is not cache-compatible and would veto the XMM cache
   for the whole block. Vd is written only after the load, so a fault leaves it intact.
   In Lean a 4- or 8-byte `LOAD_MEM` read only by the next `FMOV_G2F` (`fp_load_`) loads straight into the
   register's cached XMM with `movss`/`movsd` (a registered fault site, slot claimed before the guard captures
   the layout) and the `FMOV_G2F` emits nothing. A scalar result written to a cached XMM leaves every bit above it
-  zero (`xorps; movss` or `movq`), so the vector cache's `fp_zero_hi` is free that op (`fp_hi_zeroed_vreg_`, reset
+  zero (`vinsertps`, `xorps; movss` or `movq`), so the vector cache's `fp_zero_hi` is free that op (`fp_hi_zeroed_vreg_`, reset
   per op). A block whose FP code is all scalar uses the vector cache too (`vec_cache_may_enable` needs only one FP register);
   the lo-only FP cache, which stores a zero to `v_hi` after every scalar result, is the fallback when the vector cache
   declines (a conditional skip that needs one fixed layout). Its zero store stays `pxor; movsd`; an immediate `mov qword` has
   not been re-measured since the operand copies changed (below).
+- Scalar arithmetic, compares, `fsqrt`/`fabs`/`fneg`, `fcvt` and `frint` (not FRINTA) read cached operands in place
+  (`fp_resolve_operand`, `emit_fp_scalar`, `emit_fp_ucomis`). A VEX form is emitted only when an operand is a pin (XMM3-15,
+  so FMA3 and AVX are there); the scratch result then holds that operand's upper bits, which the width rule below covers.
+- Scalar `FRINTI`/`FRINTX` use the nearest-even instruction only when guest FPCR.RMode and FZ
+  admit it. Guard failure and NaNs share the usual FP cold step; the guard can only skip scratch
+  work before the result write. `FRINTX` compares against the original lane and adds IXC to FPSR,
+  while `FRINTI` does not. The vector helper uses the same guest semantics as the interpreter.
+  `jit_fp_frint_current` checks results and status across rounding modes, FPCR controls and aliases.
 - `fp_load_operand` copies a pinned operand into scratch XMM0-2 with a full `movaps`. A merging `movss`/`movsd` waits for the
   scratch's previous value, which chains every scalar op of a block into one dependency (anim kernel +27% cycles once the
   zero store's `pxor xmm0` no longer broke the chain; that `pxor` is also why `mov qword` once looked 30% slower). Nothing may
-  read a scratch register above the operand's width: results leave through `xorps; movss`, `movq` or a narrow store.
+  read a scratch register above the operand's width: results leave through `vinsertps`, `xorps; movss`, `movq` or a narrow store.
   `jit_fp_ldst_cache` checks the upper lanes of scalar blocks against QEMU.
   A whole-vector result with Q=0 (`store_vec`) is different: zero it in the XMM (`movq xmm, xmm`) and store 16 bytes, so a later 16-byte
   reload forwards; callers must not use the XMM's upper half afterwards.
@@ -275,10 +344,17 @@ A new history section can make an older "not measured" or "next section" line wr
   source lane size from `immh` (twice the destination's); 64-bit sources stay interpreted in the emitter and in
   `BlockAnalysis` alike. `jit_shrn_sat` (matches QEMU) covers every subop, shift and half.
 - Native saturating integer SIMD must set FPSR.QC like the interpreter
-  (`emit_simd_qc_unless_equal`); differential verification does not compare
-  FPSR, so check it against QEMU.
+  (`emit_simd_qc_unless_equal`, or `emit_simd_qc_if_nonzero` with a mask of the
+  saturated lanes; with Q=0 the unused lanes must not reach either); differential
+  verification does not compare FPSR, so check it against QEMU. `jit_native_simd_gen`
+  and the helper host test hash QC, over integer corner inputs as well.
+- Scalar `FCVT{N,P,M,Z,A}{S,U}` round XMM0 to an integral value and then share one
+  saturating truncation per signedness. `jit_fcvt_unsigned` checks the unsigned forms
+  against integer arithmetic on the input bits. `FP_F2I_FIXED` (fraction bits, or a SIMD-register result) narrows an unsigned
+  32-bit result with an unsigned compare: a scaled input in [2^63, 2^64) leaves bit 63 set and must saturate, never read as
+  negative. `jit_fcvt_fixed` checks those forms.
 - Translation cost counts: a pass that costs more translation time than the code it saves is not worth running on every block
-  (`[JIT] compile:` in `-v`; the Lean SSA adapter was dropped for that, `BIFROST_LEAN_SSA=1` brings it back). Per-block state
+  (`[JIT] compile:` in `-v`; the scalar SSA pass was dropped for that and later removed). Per-block state
   that only a debug mode reads is built only in that mode: `record_verification_stores` runs under `BIFROST_JIT_VERIFY` alone, so
   anything new that replay needs from a block must be recorded there too. Clearing a 4096-entry table per block is a cost, and so is a hash
   node per vreg: `optimize_ir` keeps its per-block state in thread-local `EpochTable`s (O(1) clear, no allocation), so a new per-block map
@@ -292,6 +368,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - Every op that writes an architectural GPR directly must update the optimizer's
   forwarding cache and `writes_arch_gpr_directly()` pin-selection predicate.
   Flags-only ops such as CCMP/CCMN do not write placeholder GPR destinations.
+- After a direct write, vregs 0-31 name values in the forwarding tables, so `STORE_REG` to a register also drops every
+  cache entry, copy and constant held for that register's own vreg. Without it `umov x5; mov x8, x5; mov x5, #0x3f`
+  gave x8 the new x5 (zstd -12 crashed). `jit_fwd_direct_write` covers it.
 - An IR op that reads or writes `cpu.regs[]` by index instead of through vregs must be a barrier in `optimize_ir`'s forwarding pass and its
   dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls), or force the block-wide forwarding veto, which only an LSE `ATOMIC` does.
   `LDXR/STXR/STLR_FAST` use vregs and need neither; `jit_llsc_native` covers registers across them in one block.
@@ -299,12 +378,17 @@ A new history section can make an older "not measured" or "next section" line wr
   loop block, including writes after the call that carry into the next iteration.
 - A back edge may skip the NZCV store only when nothing in the loop can observe the previous iteration's flags before the first setter; a mid-block
   `cbz`/`tbz` exit can (`flags_loop_carried_`). A new kind of mid-block exit belongs in that scan. `jit_side_exit` covers it.
+  The single-thread pinned countdown is an exception: its load guards preserve entry NZCV on the first trip and reconstruct the preceding
+  subtraction's flags on repeat trips. Keep the entry counter snapshot outside the internal back edge. Don't admit flag readers or faultable
+  instructions between the moved subtraction and its branch. `jit_countdown` covers both arithmetic paths and their exit flags.
 - An exit may omit its NZCV store only through `exit_flags_dead` (public Lean
   compiles): the successor's first words must overwrite all four flags
   (`ADDS`/`SUBS`/`ANDS`/`FCMP`) after nothing but flag-neutral, fault-free, non-branching
   integer or scalar FP data-processing instructions (`fcsel` and `fccmp` read the flags and end the scan as live;
   FP loads and stores are other classes and also end it). A successor that merely does not read the flags proves nothing.
-  Extend `nzcv_dead_in`'s neutral list only with instructions that cannot fault, trap,
+  `FP_SCALAR` with bit 30 set is not an allocation check: execution can still raise SIGILL.
+  Stop there so the handler sees the incoming flags (`jit_nzcv_fault`).
+  Extend `scan_nzcv_prefix`'s neutral list only with instructions that cannot fault, trap,
   branch or read NZCV. The words become a block dependency (`flag_dep_table_`, checked
   by `invalidate_range`, `remember_code_granules`, `staged_entry_invalidated` and
   `block_code_unchanged`); keep all four in step. `BlockEntry` is read on every dispatch
@@ -353,11 +437,17 @@ A new history section can make an older "not measured" or "next section" line wr
   probes have no generation check, so a lease taken after the table sync could accept a stale entry. Anything that retires or
   replaces code advances the epoch (`invalidate_dispatch_cache`). A retirement passes reason 0: it advances the epoch only, publishes
   the victims' pcs on a ring (`note_retired_pc`) and erases the retiring thread's own IBL entries, so every other thread drains those
-  pcs in `sync_dispatch_cache` and erases just them (`ibl_erase`) instead of wiping its whole cache. Every other reason bumps
+  pcs in `sync_dispatch_cache` and erases just them (`ibl_erase`). Keep the release/acquire pair on each slot and recheck the head
+  after reading. A writer can reuse the first unread slot before advancing the head, so a gap of exactly the active capacity
+  already requires clearing all three local caches (`jit_mt_publication`). Select storage once on the shared core before
+  dispatch. Use the same capacity for both masks and both checks. Never switch a live ring or free the larger one before
+  quiescence (`jit_cache_worker`). Every other reason bumps
   `cache_generation_`, which does make every thread drop all of its dispatch caches and IBL; keep that for anything a stale entry
   could still name.
   Forward static edges carry no poll; ST code keeps the 256-edge budget. MT `BL` calls through a revocable cell.
-- Several threads compile at once in MT code ([guide](../../Docs/JIT.md#several-compilers-at-once)). Codegen reads the core's tables only through
+  A test that expects an MT indirect branch to chain must allow for the ticker ending the lease between the grant and
+  the probe, which exits to the dispatcher with correct state (`jit_mt_publication` retries when the epoch moved).
+- Several threads compile at once in MT code ([guide](../../Docs/Development/JIT.md#several-compilers-at-once)). Codegen reads the core's tables only through
   `with_table`, keeps nothing that points into one, and changes none: what a compile creates goes into the compiler's own containers and
   `adopt_staged` moves it (rebase a new kind of offset there, empty a new container in `discard_staged`, and copy a new member that codegen
   reads in `FrostJIT(FrostJIT& core)`). Counters belong to the core (`core_->`), and so do addresses in generated code. Route publication
@@ -372,7 +462,11 @@ A new history section can make an older "not measured" or "next section" line wr
   `carry_promote`, before the invalidation is logged) and never cleared: whoever inserts into `blocks_`, `carry_rounds_`, `carry_done_`,
   `carry_follow_taken_` or `carry_hot_` adds the pc first. Side-exit stub keys are the exception (ST only,
   never looked up through the filter).
-- `mt_targets_` records keep their address until `release_resources` (in-flight compiles hold pointers): empty them with `reset`, never `clear`, while the JIT runs. Whatever
+- `mt_targets_` records keep their address while a compile may hold them (it finds them before it takes the table lock). Find one with
+  `edge_target`, which stamps the epoch in `touched`, and empty them with `reset_edge_targets`, which stamps every one, never with
+  `mt_targets_.at`, `reset` or `clear` while the JIT runs. The sweep after a compaction erases a record with no `in`, no `block` and `touched` older
+  than `jit_generations::passed_epoch()` (`sweep_edge_targets`, which takes only each record's own mutex): no compile spans a dispatch
+  boundary, so none still holds it. Whatever
   removes an entry from `blocks_` must clear `EdgeTarget::block`. A shard lock is taken inside the table lock or alone, and nothing is locked inside it.
 - Cache maintenance and mprotect keep a Lean block whose recorded
   instruction words (`code_words_`) are unchanged. A translation must depend
@@ -397,24 +491,77 @@ A new history section can make an older "not measured" or "next section" line wr
 - `emit_call_aligned` with `preserve_flags` pads an odd push count with `lea rsp, [rsp-8]`, never `sub`/`add`: those
   write RFLAGS before `pushfq` saves them. The slow paths of `emit_load_mem`/`emit_store_mem` take any source register
   but R8/R9 (the store reloads its value from its own stack copy, since RDX and RCX are argument registers) and
-  sign-extend exactly as the fast path does (4 bytes to 64 bits, 1 and 2 bytes to 32). `jit_emitter_slow_paths` runs them.
+  sign-extend exactly as the fast path does (4 bytes to 64 bits, 1 and 2 bytes to 32). They take any address register:
+  it moves to RDX before the argument moves write RDI and RSI. `jit_emitter_slow_paths` runs them.
+- RSI and RDI are allocatable (`ALLOC_REGS`, last in the order). Anything that calls C++ or runs a memory slow path first
+  flushes and invalidates `ALLOC_CALLER_SAVED_MASK` (never a hand-written list), or saves and restores both, or ends the
+  frame. Code that stays inside the block may not use either as an unannounced scratch. The default order reaches them
+  only when the other ten are taken, so after a change here also build once with them first in `ALLOC_REGS` and run
+  `make verify`, the `jit` tests and `sequence_fuzz.py`.
 - A bare `0x40` REX selects SIL/DIL over DH/BH: `emit_rex_if_needed` is only for operations
   with no byte register.
+- An instruction past the SSE4.1/FMA3 floor is chosen from `CpuFeatures` at emit time (`has_bmi2()`, `has_lzcnt()`, ...), and the old
+  sequence stays for hosts without it. A `BIFROST_NO_*` switch forces that sequence on any CPU, so tests reach the fallback; the
+  persistent cache key hashes the feature bits and the switch values. A zero-extending `UBFM` field above bit 0 (`ubfx`) whose source
+  is still needed is `rorx d, s, lsb` then a mask when BMI2 is there (`BIFROST_NO_RORX=1` turns it off); the VEX prefix carries R and B
+  inverted. `jit_bfm_extract` covers it exhaustively and `test_host_cpu_models.sh` runs it on an emulated Haswell.
+  Variable scalar SHL/SHR/SAR use SHLX/SHRX/SARX on BMI2 hosts (`BIFROST_NO_BMI2_SHIFT=1` forces CL).
+  High-half multiplies use an allocated source, not fixed RCX. `jit_mulh_shift` checks aliases and live flags.
 - Restore the complete ST chain-skip slot through `write_unpatched_slot`;
   its unpatched form is `kSlotNop5`. MT revokes data cells, never instructions.
 - Per-block bookkeeping is the JIT's largest heap cost (~700k blocks per Android app;
   `[JIT] metadata MiB:` in `Runtime/MemoryStats.cpp`). Keep `BlockEntry` grouped by
-  field size, with 32-bit code offsets. MT keeps no `back_refs_`: a block's edges hang on its
+  field size, with 32-bit code offsets. Single-thread `back_refs_` is exact and has no size cap or rebuild: `retire_blocks_locked` takes each
+  victim out of its targets' lists, and `publish_block` and `register_side_exit_stubs` drop a replaced entry's references (`drop_out_back_refs`).
+  Any new path that removes or replaces a `blocks_` entry must do the same, or the index grows for the life of the JIT. MT keeps no `back_refs_`: a block's edges hang on its
   `BlockEntry::edges`, the edges to a pc on its `mt_targets_` record, and only `link_mt_block`, `refresh_mt_edges` and the retire paths write their cells.
   Add a container to `dump_memory_stats` when you add per-block state, and to
   `release_resources` (`Runtime/Generations.cpp`) when it is per-block or generated code addresses it.
-- A full code cache is replaced as a whole: `Emulator::renew_jit` makes a fresh `FrostJIT` current and
-  retires the old one, which the reaper releases only once every thread acked a dispatch boundary with no
-  generated frames (`cpu.jit_call_depth == 0` in `run_block`) or is parked in a syscall that C++ runs
-  (`Runtime/Generations.hpp` has the protocol). The object outlives its release because generated code
-  addresses its members. A helper that generated code calls finds its instance with
+- The shared instance recycles its code chunks oldest first (`Runtime/CodeRecycling.cpp`, [guide](../../Docs/Development/JIT.md#a-full-cache)).
+  Code bytes are reused only after `jit_generations::fence` and `passed`: every thread acked a dispatch boundary with no generated frames
+  (`cpu.jit_call_depth == 0` in `run_block`) or is parked in a syscall that C++ runs. So:
+  - Every publication goes through `publish_block` or `adopt_staged`, which record the block's pc in its chunk (`note_chunk_publication`). A block
+    published another way is never retired by recycling, and anything chained to it would jump into reused bytes.
+  - An object that generated code addresses and that is made per compile is recorded in its block's chunk and reused or freed when the chunk
+    drains, never when the block retires (Carry profiles and Lean budgets through `new_carry_profile` / `new_lean_budget`, a retired block's
+    out-edges in `note_chunk_retirement`). A new kind needs the same.
+  - `compact_side_tables` changes banks under the table lock and moves entries in slices. Under that same lock a live block's
+    `side_bank` selects its words, flag dependencies, register pass and partial-entry stubs together. Stamp fresh entries before `collect_edges` reads the register layout and again at publication,
+    including staged copies and ST side-exit stubs. A new reference to those tables must not survive an unlock without a fresh lookup.
+    Restart a shard if its bucket count changes; skip current entries, including a replacement published between slices.
+    `jit_mt_publication` checks rehash, bank transitions, invalidation, partial entries and edge lifetime.
+  - Only drained edge cells can be destroyed. Generated code names the edge's atomic target word, never its slot in `mt_edges_`.
+    Each edge independently owns its bookkeeping and retains its word's slab; sealing a lease drops only the compiler's owner. Check `reclaimed` under
+    the lease lock; a concurrent lease can leave another sweep pending. A compaction also empties `retired_pcs_` (the recompile count
+    can miss older retirements). `finish_compaction` sweeps dead `mt_targets_` outside the table lock, then prunes `code_index_`
+    by `kPruneSlicePages` per hold. A new per-pc table that outlives its blocks needs a prune, not an unbounded exclusive walk.
+  - A direct-call or patch record that names a code offset must be purged when its chunk is recycled, as `recycle_code_chunks` does for
+    `pending_call_sites_` and `direct_call_sites_`.
+  - A compile that rewinds to a saved offset must not take a new lease in between (the disk-cache proof compile never does).
+  - Code shared by every block (the cold stubs) is pinned through `pin_code_range`.
+  - A sealed chunk has an immutable pc list until the next lease, even if a request to replace the lease failed. No
+    compiler may emit into its remaining tail. A new lease also resets the staged retry cursor; a temporary miss
+    belongs to the caller, not the entire cache. A cleared epoch makes the batch eligible, but reset the bytes,
+    fault sites and associated objects only for the chunk being handed out.
+  - One lazy shared-MT worker owns a round, including post-fence compaction. It never acknowledges a guest's epoch.
+    Keep ST and thread-creation fallback synchronous. Under `recycler_mutex_` exclude a second owner and forbid
+    inheriting an active round at fork. Reset the idle thread and condition variable in the child; never join a
+    vanished parent thread. Join before reaping, destruction and exec, without compiler, table or lease locks.
+    Only final teardown may stop a migration early; the reaper drops both banks in that case.
+  - Each slice locks the core compiler before the table, then the lease if needed. A serialized compiler must not
+    span a bank flip or a moved edge slot. Give table and compiler waiters a turn outside all three locks. Recheck
+    each candidate under the table lock; invalidation or retranslation may have replaced it. While the batch is
+    out of the sealed list and not yet draining, `recycling_now_` makes a failed lease wait rather than renew.
+    `jit_cache_worker` (in `jit_mt_publication`) exercises handoff, both sides of the generation fence, a late
+    compiler, reset on lease, a staged retry cursor and worker lifetime across fork and shutdown.
+  `jit_generations` covers it (1 MiB budget, threads in syscalls, nested calls, code changes, signals, a fork); for more pressure run the
+  `--filter jit` set with `BIFROST_JIT_CACHE_MB=1`.
+- When recycling is blocked (a thread stays in generated frames past `kDrainPatience`, or nothing is sealed) or the instance does not
+  recycle, a full code cache is replaced as a whole: `Emulator::renew_jit` makes a fresh `FrostJIT` current and retires the old one, which
+  the reaper releases under the same rule (`Runtime/Generations.hpp` has the protocol). The object outlives its release because generated
+  code addresses its members. A helper that generated code calls finds its instance with
   `FrostJIT::running(emu)`, never `emu.jit()`, and a loop that dispatches blocks must follow the current
-  instance (`jit_call_helper` retargets). Never block for long inside generated frames: that pins a generation.
+  instance (`jit_call_helper` retargets). Never block for long inside generated frames: that holds up recycling and pins a generation.
 - Under chain-skip, Lean exits leave RDI/RSI undefined: every chain target must enter past its
   prologue's `mov rbx, rdi` and emulator store (`chain_entry`), and code on the way (MT chain slot, IBL
   probe) addresses the CPU through RBX. A new chain target or edge stub
@@ -425,16 +572,28 @@ A new history section can make an older "not measured" or "next section" line wr
   each native call's stack.
 - The persistent cache (`Runtime/CacheRecording.cpp`) reuses Lean bytes in later processes. An emitter
   that embeds a host address emits it as imm64 and calls `note_host_reloc` right after; a guest PC goes
-  through the imm64 form when `wide_guest_pc` says so; compile-time guest reads use `fetch_address`
-  (the proof compile shifts PCs). Undeclared host addresses make blocks unrecordable (they are caught,
+  through the imm64 form when `wide_guest_pc` says so. The MT self-loop entry check is the sole
+  four-byte guest PC field; keep its independent shifted proof and exact entry-compare encoding.
+  Replay may substitute only the block's own low PC bits. Compile-time guest reads use
+  `fetch_address` (the proof compile shifts PCs). Undeclared host addresses make blocks unrecordable (they are caught,
   not reused), so a missing declaration shows as `host-address` in `[JIT] disk cache unrecordable:`.
+  Only extend `typed_shape` when neither instruction selection nor unlabelled bytes depend on the shifted
+  PC or code base. Label guest PC fields at their emitters, never by value alone. Unknowns must retain
+  the second compile. Recording keeps ADR/ADRP and link addresses as `GUEST_PC_IMM`: never fold or
+  rematerialize that value as an ordinary immediate. The block's guest PC and backing-file offset must
+  agree in their low 12 bits on both record and install, so an ADRP delta is unchanged after remapping.
+  Compare the entire candidate with an independent shifted compile in verify mode;
+  rerun `jit_disk_cache` at both guest placements and check `typed_mismatches=0`.
   A new per-block side table needs the install path to fill it too (`install_cached`).
 - `cpu.pc` is not maintained across a patched chain edge (`defer_pc_store`: every chain-skip layout). A static exit
   stores it after its slot, so only the paths that leave generated code write it, and inside a chained block it holds an
   older block's PC. Code that needs it current must not assume the block start: an exit or helper call site sets it
   itself, and a block that calls out of generated code publishes a chain entry that stores its start PC first
   (`chain_entry_pc_off_`). `emit_call_abs` and `emit_call_rel32_placeholder` set `block_calls_out_`; a new way of
-  calling out (a raw `call`, a tail jump to C++) must set it too. The op list at the chain entry only chooses between the
+  calling out (a raw `call`, a tail jump to C++) must set it too. One recording exception: a recoverable fault exit
+  writes its relocated instruction PC before `jit_fault_step` and always leaves the frame. Without an inline entry PC
+  store it restores the previous `block_calls_out_`, never cancelling another helper's requirement.
+  The op list at the chain entry only chooses between the
   inline store and the stub after the block. Anything emitted between an exit's `mov eax, pc` and its frame return must
   keep RAX: it is the block function's return value. A new chain target that reads `cpu.pc` stores its own PC first.
 - A pinned register's update runs in its pin only for the exact adjacent shape `scan_pin_inplace` accepts (OP, an optional fused
@@ -448,8 +607,15 @@ A new history section can make an older "not measured" or "next section" line wr
   between the `LOAD_REG` and the last reader. An op compiled with a pinned destination (`scan_pin_dests`, `pin_dest_active_`) may not fault after writing
   it: a load's software-check tail keeps `page` as its scratch, never the pin. `dest == 0` means x0 there, so an emitter that takes `dest == 0` as "no
   result" must check `pin_dest_active_`. A written-first register is pinned for its fault-visible old value: do not drop its preload.
+- A loop's pins past R12-R15 (RSI, RDI: `PIN_REGS`, `NUM_SAVED_PIN_REGS`) are lost to any C call, so `loop_allows_extra_pins`
+  admits only plain integer ops and loads and stores that `compile_guarded_mem` takes (its cold paths preserve every register
+  or end the block), and the picker takes them only while every temporary still fits. Add an op to that list only if its
+  emitter never calls out and returns, never flushes `ALLOC_CALLER_SAVED_MASK` and never uses RSI or RDI as scratch.
+  `jit_extra_pins` covers it; `BIFROST_NO_EXTRA_PINS=1` turns off all pins past four.
+  After six pins, `select_arch_pins` admits only read-only values in R9/R11/R8. Keep its narrower op list free of calls,
+  memory stores, mid-block exits and fixed uses of those registers. Leave three scratch registers, four for an offset or tagged load.
 - No self-loop back-edge (`BRCOND` through `flush_all_vregs_but_pins`, `BRCOND_ZERO`, `BRCOND_BIT`) stores the loop pins
-  (R12-R15), so inside the body a pin can be ahead of `cpu.regs[]` although it is mapped clean. The body must read a pin
+  back to memory, so inside the body a pin can be ahead of `cpu.regs[]` although it is mapped clean. The body must read a pin
   through its mapping: the preload raises `max_vreg_`, because `load_vreg_to_reg` and `store_reg_to_vreg` trust
   `vreg_home_[v]` only for `v <= max_vreg_`. Exits taken before a pin's rewrite store every mapped architectural
   register, not only dirty ones (`emit_memory_fault_exit`, `emit_fp_interp_step`); keep that for any new mid-block exit.

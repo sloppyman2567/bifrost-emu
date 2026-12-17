@@ -390,6 +390,16 @@ void fill_error(uint8_t* rgba, int count) {
 
 }  // namespace
 
+static_assert(kRangeCount == ASTC_RANGE_COUNT, "the GPU decoder's table layout");
+
+void astc_unquantization_tables(uint32_t* color, uint32_t* weight) {
+    const Tables& tb = tables();
+    for (int r = 0; r < kRangeCount; r++) {
+        for (int v = 0; v < 256; v++) color[r * 256 + v] = tb.color[r][v];
+        for (int v = 0; v < 32; v++) weight[r * 32 + v] = tb.weight[r][v];
+    }
+}
+
 bool astc_footprint_valid(int w, int h) {
     static const int kFootprints[][2] = {{4, 4}, {5, 4}, {5, 5}, {6, 5}, {6, 6}, {8, 5}, {8, 6},
                                          {8, 8}, {10, 5}, {10, 6}, {10, 8}, {10, 10}, {12, 10}, {12, 12}};

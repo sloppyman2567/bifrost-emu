@@ -1,8 +1,9 @@
 // Android 15 input-method service for Asgard's single-user, no-installed-IME profile.
-// Host key events are independent of IME sessions. The desktop's text input
-// (committed text and composition) reaches the focused editor through its
-// RemoteInputConnection, as an installed IME's would: an editor with a live
-// InputConnection is bound to a host session, any other start stays NO_IME.
+// Host key events are independent of IME sessions, except Enter in an editor
+// with an action (enterAsAction). The desktop's text input (committed text and
+// composition) reaches the focused editor through its RemoteInputConnection, as
+// an installed IME's would: an editor with a live InputConnection is bound to a
+// host session, any other start stays NO_IME.
 import android.content.Context;
 import android.os.Binder;
 import android.os.Handler;
@@ -15,6 +16,7 @@ import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.util.SparseArray;
+import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import java.util.ArrayList;
@@ -36,6 +38,7 @@ final class FrameworkInputMethod {
     private Object tracker;
     private Client focused;  // the client whose editor receives host text
     private int binds;
+    private boolean enterPerformed;  // the held Enter went out as an editor action; the window poll thread's
 
     private final class Client implements IBinder.DeathRecipient {
         final IInterface endpoint;
@@ -97,6 +100,15 @@ final class FrameworkInputMethod {
 
     private Object result(String name) throws Exception { return bindResult.getField(name).get(null); }
 
+    private static EditorInfo copy(EditorInfo editor) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            editor.writeToParcel(parcel, 0);
+            parcel.setDataPosition(0);
+            return EditorInfo.CREATOR.createFromParcel(parcel);
+        } finally { parcel.recycle(); }
+    }
+
     // Clears `client`'s editor focus (and the host's text input if it held it).
     private void release(Client client) {
         client.connection = null;
@@ -114,15 +126,7 @@ final class FrameworkInputMethod {
         // There is one display. The launcher supplies the window token here;
         // full WindowManager focus arbitration is not available in this profile.
         client.window = (IBinder) a[2];
-        client.editor = null;
-        if (editor != null) {
-            Parcel parcel = Parcel.obtain();
-            try {
-                editor.writeToParcel(parcel, 0);
-                parcel.setDataPosition(0);
-                client.editor = EditorInfo.CREATOR.createFromParcel(parcel);
-            } finally { parcel.recycle(); }
-        }
+        client.editor = editor == null ? null : copy(editor);
         // An editor with a live InputConnection gets the host session; a focus
         // change to anything else ends it.
         Object connection = a[7];
@@ -150,6 +154,7 @@ final class FrameworkInputMethod {
             switch (method) {
                 case "invalidateInput":  // the app changed its text: older commands are stale
                     if (a[1] != null && client.connection != null) {
+                        if (a[0] != null) client.editor = copy((EditorInfo) a[0]);
                         client.connection = a[1];
                         client.sessionId = (Integer) a[2];
                     }
@@ -186,12 +191,56 @@ final class FrameworkInputMethod {
             sessionId = focused.sessionId;
         }
         try {
-            Object header = headerType.getConstructor(int.class).newInstance(sessionId);
             connectionType.getMethod(method, headerType, CharSequence.class, int.class)
-                    .invoke(connection, header, text, 1);  // 1: cursor after the text
+                    .invoke(connection, header(sessionId), text, 1);  // 1: cursor after the text
             return true;
         } catch (ReflectiveOperationException failure) {
             android.util.Log.w("AsgardInputMethod", "Text delivery failed", failure);
+            return false;
+        }
+    }
+
+    private Object header(int sessionId) throws ReflectiveOperationException {
+        return headerType.getConstructor(int.class).newInstance(sessionId);
+    }
+
+    // True when this event is not to be dispatched as a key: in an editor that names an action, Enter performs it once,
+    // as an on-screen keyboard does (LatinIME InputLogic, CODE_ENTER). TextView hands a hardware Enter to the app's
+    // editor listener on the press and again on the release, so a listener that does not check which acts twice (Azur
+    // Lane's login handler is one). A multi-line editor (IME_FLAG_NO_ENTER_ACTION), IME_ACTION_NONE, a modified Enter
+    // and no editor keep the key. So does an editor that names no action, unlike LatinIME: TextView always names one,
+    // so only an app's own view gets there, and BaseInputConnection would turn its held Enter into a tap.
+    boolean enterAsAction(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (code != KeyEvent.KEYCODE_ENTER && code != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+            enterPerformed = event.hasNoModifiers() && performEnterAction();
+        boolean consumed = enterPerformed;
+        if (event.getAction() == KeyEvent.ACTION_UP) enterPerformed = false;
+        return consumed;
+    }
+
+    private boolean performEnterAction() {
+        Object connection;
+        int sessionId, action;
+        synchronized (this) {
+            if (focused == null || focused.connection == null) return false;
+            EditorInfo editor = focused.editor;
+            if ((editor.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return false;
+            if (editor.actionLabel != null) action = editor.actionId;
+            else {
+                action = editor.imeOptions & EditorInfo.IME_MASK_ACTION;
+                if (action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED) return false;
+            }
+            connection = focused.connection;
+            sessionId = focused.sessionId;
+        }
+        try {
+            connectionType.getMethod("performEditorAction", headerType, int.class)
+                    .invoke(connection, header(sessionId), action);
+            return true;
+        } catch (ReflectiveOperationException failure) {
+            android.util.Log.w("AsgardInputMethod", "Editor action failed", failure);
             return false;
         }
     }
@@ -282,6 +331,12 @@ final class FrameworkInputMethod {
             case "addVirtualStylusIdForTestSession":
             case "setStylusWindowIdleTimeoutForTest":
                 throw new SecurityException("Privileged input-method operation: " + method);
+            // InputMethodManagerService: no stylus handwriting was delegated, so there is none to accept.
+            case "acceptStylusHandwritingDelegation": return false;
+            case "acceptStylusHandwritingDelegationAsync":
+                Class.forName(INTERNAL + "IBooleanListener").getMethod("onResult", boolean.class)
+                        .invoke(a[a.length - 1], false);
+                return null;
             default: throw new UnsupportedOperationException("input_method." + method);
         }
     }

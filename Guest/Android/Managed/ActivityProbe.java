@@ -3,6 +3,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.ResultReceiver;
+import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import java.lang.reflect.InvocationTargetException;
@@ -280,7 +281,7 @@ public final class ActivityProbe {
             check(result(invoke(manager, "startInputOrWindowGainedFocus", start)) == 15,
                     "invalid display result");
             start[1] = client;
-            Object[] async = Arrays.copyOf(start, 13); async[12] = 73;
+            Object[] async = Arrays.copyOf(start, 14); async[12] = 73; async[13] = false;
             invoke(manager, "startInputOrWindowGainedFocusAsync", async);
             check(callback.await(2, TimeUnit.SECONDS) && asyncResult.get() == 6
                     && asyncSequence.get() == 73, "async result/sequence");
@@ -294,13 +295,13 @@ public final class ActivityProbe {
             };
             Object tracker = invoke(manager, "getImeTrackerService");
             Object token = invoke(tracker, "onStart", "ime-probe", android.os.Process.myUid(), 1, 1, 1, false);
-            check(!(Boolean)invoke(manager, "showSoftInput", client, start[2], token, 0, 0, receiver, 0), "show fabricated keyboard");
+            check(!(Boolean)invoke(manager, "showSoftInput", client, start[2], token, 0, 0, receiver, 0, false), "show fabricated keyboard");
             check(visibility.get() == InputMethodManager.RESULT_UNCHANGED_HIDDEN, "show visibility result");
             visibility.set(-1);
-            check(!(Boolean)invoke(manager, "hideSoftInput", client, start[2], null, 0, receiver, 0), "hide return");
+            check(!(Boolean)invoke(manager, "hideSoftInput", client, start[2], null, 0, receiver, 0, false), "hide return");
             check(visibility.get() == InputMethodManager.RESULT_UNCHANGED_HIDDEN, "hide visibility result");
             check((Integer)invoke(manager, "getInputMethodWindowVisibleHeight", client) == 0, "IME inset height");
-            try { invoke(manager, "removeImeSurface"); throw new AssertionError("privileged method accepted"); }
+            try { invoke(manager, "removeImeSurface", 0); throw new AssertionError("privileged method accepted"); }
             catch (SecurityException expected) {}
             System.out.println("INPUT_METHOD_PROTOCOL_OK");
             // Host text input: an editor with a live InputConnection is bound to a host
@@ -309,7 +310,7 @@ public final class ActivityProbe {
             Object connection = services.local("ime-probe-connection",
                     "com.android.internal.inputmethod.IRemoteInputConnection", (method, a) -> {
                 int id = a[0].getClass().getField("mSessionId").getInt(a[0]);
-                delivered.add(method + ":" + id + ":" + a[1] + ":" + a[2]);
+                delivered.add(method + ":" + id + ":" + a[1] + (a.length > 2 ? ":" + a[2] : ""));
                 return null;
             });
             check(!input.textActive(), "text input starts inactive");
@@ -334,6 +335,30 @@ public final class ActivityProbe {
             invoke(session, "finishInput");
             check(!input.textActive() && !input.commit("z") && delivered.size() == 3,
                     "finishInput ends text input");
+            // Enter: an editor with an action performs it once; otherwise Enter stays a key.
+            KeyEvent down = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER);
+            KeyEvent up = new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER);
+            check(!input.enterAsAction(down) && !input.enterAsAction(up), "Enter without an editor is a key");
+            delivered.clear();
+            editor.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
+            invoke(manager, "startInputOrWindowGainedFocus", start);
+            check(input.enterAsAction(down) && input.enterAsAction(KeyEvent.changeTimeRepeat(down, 0, 1))
+                    && input.enterAsAction(up) && delivered.equals(Arrays.asList("performEditorAction:0:6")),
+                    "Done editor " + delivered);
+            check(!input.enterAsAction(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0,
+                    KeyEvent.META_SHIFT_ON)), "Shift+Enter is a key");
+            for (int options : new int[] {EditorInfo.IME_FLAG_NO_ENTER_ACTION | EditorInfo.IME_ACTION_DONE,
+                    EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_UNSPECIFIED}) {
+                editor.imeOptions = options;
+                invoke(manager, "startInputOrWindowGainedFocus", start);
+                check(!input.enterAsAction(down) && !input.enterAsAction(up), "Enter is a key for options " + options);
+            }
+            editor.imeOptions = 0;
+            editor.actionLabel = "Join"; editor.actionId = 1234;
+            invoke(session, "invalidateInput", editor, connection, 7);  // the editor and session id both move on
+            check(input.enterAsAction(down) && input.enterAsAction(up)
+                    && delivered.equals(Arrays.asList("performEditorAction:0:6", "performEditorAction:7:1234")),
+                    "labelled action " + delivered);
             System.out.println("INPUT_METHOD_HOST_TEXT_OK");
             System.out.println("FRAMEWORK_OK");
             System.exit(0);

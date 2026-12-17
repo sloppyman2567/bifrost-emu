@@ -1,6 +1,64 @@
 # Android runtime history
 
-Dated checkpoints and investigations moved out of [the Android runtime guide](../Android/ANDROID_RUNTIME.md), unchanged and in their original order. They record what was true at the time; the guide and `Source/System/Android/AGENTS.md` hold the current contracts.
+These investigations describe the builds tested at the time. For current behavior, see
+[the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md) and
+[the runtime working rules](../../Source/System/Android/AGENTS.md).
+
+### Solar Smash banner memory (2026-12-15)
+
+Solar Smash 2.7.5 ran on Android 15 with WebView 137.0.7151.72. Unity drew the
+game through EGL. Its Activity disabled hardware acceleration for the Android
+view tree above the game. At 3440 × 1384, four bytes per pixel took 19,043,840
+bytes, or 18.16 MiB after rounding to 4 KiB pages. [Chromium's software compositor](https://github.com/chromium/chromium/blob/137.0.7151.72/content/browser/android/synchronous_compositor_host.cc#L368-L467)
+sizes the buffer from the base canvas even when only a small banner is visible.
+
+**Returning to the menu stopped new allocations.** During play the cached
+LevelPlay banner configuration specified a 5,000 ms refresh interval. A
+December 14 trace measured a median 5.003 s between new buffers. Each of
+14 compositor hosts reused its own buffer on redraw. In a December 15 run
+with the original launcher, the same 13 buffers remained mapped across the
+game and renderer in the menu. Their combined proportional set size (PSS)
+was 236.13 MiB. Matching the backing device and inode avoids counting the
+same memory twice. The game process alone showed only part of each buffer.
+
+**Java references survived removal.** A separate run used the checkout
+executable and a temporary launcher that tracked WebView subclasses with
+weak references. The first heap snapshot found all 13 tracked views in
+InMobi's Open Measurement registry. By the menu snapshot, 18 of 19 tracked
+views had detached. Both registry lists still contained all 19 through
+`AdSessionContext.webView`. The last view had no recorded detach.
+The tracker requested garbage collection before each snapshot.
+
+A second path ran through an InMobi coroutine and a `WeakHashMap`. Each
+tracked view was a weak key, but its entry's value pointed back to that
+same view through `com.inmobi.media.io.c`. [Java's WeakHashMap documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/WeakHashMap.html)
+explains why that reference keeps the key alive while the map is reachable.
+The [Open Measurement guidance](https://interactiveadvertisingbureau.github.io/Open-Measurement-SDKAndroid/)
+describes when to finish a session. The snapshots identify the owners, but
+cannot tell us which cleanup call was missed or delayed. A matching run on
+stock Android is still needed.
+
+**Changing the window backing.** The build committed as `eb0f3b9b` drew
+software windows into a Surface. In one gameplay interval the number of
+full-window Chromium buffers grew from 11 to 13 while the sampled full-window
+gralloc count stayed at one. Anonymous memory also grew and was not attributed
+to those buffers. An offline control released the shared buffers when the app
+explicitly destroyed the corresponding WebViews.
+
+For a separate comparison, an offline Activity cycled through six local
+320 × 100 WebViews in a 3440 × 1384 window. It destroyed the first three
+after removal and held the next three before destroying them together.
+The table gives median **app process PSS** while the final three were held.
+It excludes the renderer. Each row compares launchers within one run order.
+
+| Launch order | Bitmap | Surface | Difference |
+|---|---:|---:|---:|
+| Bitmap first | 686.66 MiB | 646.24 MiB | −40.42 MiB |
+| Surface first | 664.62 MiB | 659.28 MiB | −5.34 MiB |
+
+Both paths finished all six cycles. With one pair per order and only two
+samples in the last bitmap interval, these figures do not establish a fixed
+saving per window. They also do not measure game frame times.
 
 ### Ad SDK framework gaps (2026-10-17)
 
@@ -81,7 +139,7 @@ holding a lock; microG's
 [AdRequestService](https://github.com/microg/GmsCore/blob/master/play-services-ads/core/src/main/kotlin/org/microg/gms/ads/AdRequestService.kt)
 answers through a synchronous listener callback. The Binder transport gave
 that callback to an app pool thread, which blocked on the same lock, so
-neither returned (see [Binder boundaries](../Android/ANDROID_BINDER.md#boundaries)).
+neither returned (see [Binder boundaries](../Development/Android/ANDROID_BINDER.md#boundaries)).
 With Linux's caller-thread targeting the answer now arrives in about 100 ms.
 microG implements no ad requests: it answers every one with "Not supported"
 (`CommonStatusCodes.INTERNAL_ERROR`), which GMA reports as error 8. GMA's
@@ -122,7 +180,7 @@ The `Managed` fixture checks the controller with a configured AAC decoder
 and the Spatializer; `ManagedPlayServices` checks that the ad request bind
 fails. When this was written ExoPlayer could not play: it needs Java
 `AudioTrack`, and AudioFlinger had no track creation (it has since, see
-[AudioTrack playback](../Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21); `generateAudioSessionId`
+[AudioTrack playback](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21); `generateAudioSessionId`
 and ExoPlayer itself were not rechecked), so GMA played the rewarded video in
 its WebView, whose audio uses AAudio.
 
@@ -475,7 +533,7 @@ Receive copyback failures close transferred descriptors. `socket_msg_layout`
 passes native Linux, JIT and interpreter checks for deliberately divergent FD
 numbers, duplicate transfers, shared mmap contents, seals and CLOEXEC. The
 `sendmmsg`/`recvmmsg` ancillary paths remain outside this fix. The renderer also
-exposed the halfword atomic encoding/result bug documented in [JIT.md](../JIT.md).
+exposed the halfword atomic encoding/result bug documented in [JIT.md](../Development/JIT.md).
 
 The managed EGL adapter exports the Android 15 public EGL symbol inventory.
 It filters host extensions to supported guest contracts, implements blob-cache
@@ -917,7 +975,7 @@ and priority sorting against
 [ComputerEngine](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/services/core/java/com/android/server/pm/ComputerEngine.java).
 Disabled providers and declarations for another process are skipped. Remote
 provider acquisition and provider startup in child processes were added
-later; see [microG processes](../Android/ANDROID_RUNTIME_REFERENCE.md#microg-processes-remote-providers-and-service-resolution-2026-10-17).
+later; see [microG processes](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#microg-processes-remote-providers-and-service-resolution-2026-10-17).
 
 Starting the previously omitted AndroidX WorkManager provider exposed its
 force-stop check: `PendingIntent.getBroadcast(..., FLAG_NO_CREATE, ...)`.
@@ -1040,7 +1098,7 @@ This supersedes the earlier managed-audio checkpoint's unknown null-object
 failure. Unity's aligned stack frame was broken by ignored AND-to-SP writes;
 logical immediates now honor SP/WSP in both engines. The next crash came from
 GLES returning a host mapped-buffer pointer to guest code; GLES now uses the
-existing guest-buffer map/unmap/flush policies. See [JIT.md](../JIT.md).
+existing guest-buffer map/unmap/flush policies. See [JIT.md](../Development/JIT.md).
 
 ActivityProbe now implements the newly observed calls explicitly:
 

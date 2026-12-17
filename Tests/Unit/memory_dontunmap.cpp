@@ -2,8 +2,11 @@
 // The host's own page-table move must leave the same guest-visible state as the copy that hosts without it take (contents,
 // permissions, userfaultfd bits on both ranges), and must not cost a scan of the pool: scanning and copying stalled every
 // thread that maps memory for 25-30 ms per collection (Subway Surfers' render thread, through its GL buffer maps).
+// Threads run while ART moves a pool, so a move must also never show them an empty page where Linux would not.
 #include "System/Memory/Memory.hpp"
+#include "Bifrost/Types.hpp"
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +14,8 @@
 #include <sstream>
 #include <string>
 #include <sys/mman.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 #ifndef MREMAP_DONTUNMAP
@@ -102,6 +107,105 @@ static Result run(bool host_moves) {
     return r;
 }
 
+constexpr uint8_t READ_WRITE = Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE;
+
+// A userfaultfd handler reads the destination as soon as the old range faults, while the move may still be running
+// (ART compacts linear alloc out of the shadow pool). The copy path holds the move open long enough to land inside it.
+static void destination_during_move() {
+    Memory m(false, Memory::WINDOW_SIZE_MIN);
+    m.set_host_page_moves(false);
+    m.enable_uffd_tracking();
+    const uint64_t pool = m.mmap_alloc(LIVE, 0, true, READ_WRITE), shadow = m.mmap_alloc(LIVE, 0, true, READ_WRITE);
+    for (uint64_t a = 0; a < LIVE; a += 64) m.store<uint64_t>(pool + a, a | 1);
+    check(m.uffd_register(pool, LIVE, true) == 0, "register the pool for the reader");
+    const uint64_t last = LIVE - PAGE;  // copied last
+    uint64_t seen = 0;
+    int64_t filled = 0;
+    std::thread handler([&] {
+        for (;;) {
+            try {
+                (void)m.load<uint64_t>(pool + last);
+            } catch (const UnmappedMemory& fault) {
+                if (fault.uffd) break;
+            }
+        }
+        seen = m.load<uint64_t>(shadow + last);
+        filled = m.uffd_fill(pool + last, shadow + last, PAGE, true);
+    });
+    check(m.mremap_dontunmap(pool, LIVE, shadow) == static_cast<int64_t>(shadow), "move under a reader");
+    handler.join();
+    check(seen == (last | 1), "a read of the destination during the move returns the moved data");
+    check(filled == static_cast<int64_t>(PAGE) && m.load<uint64_t>(pool + last) == (last | 1),
+          "a fill from the destination installs the moved data");
+}
+
+static void resolve_bus(int, siginfo_t* info, void*) {
+    if (!Memory::resolve_host_userfault(info->si_addr)) _exit(3);
+}
+
+// A thread that passed its page check before another emptied the page still makes the host access. Reading the window
+// directly is that thread: the host must hold it until the fill, not hand it the empty page.
+static void access_past_check() {
+    struct sigaction sa{};
+    sa.sa_sigaction = resolve_bus;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGBUS, &sa, nullptr);
+    Memory::enable_host_userfault();
+    constexpr uint64_t SIZE = 8 * PAGE;
+    for (const bool host_moves : {true, false}) {
+        Memory m(false, Memory::WINDOW_SIZE_MIN);
+        m.set_host_page_moves(host_moves);
+        m.enable_uffd_tracking();
+        const uint64_t pool = m.mmap_alloc(SIZE, 0, true, READ_WRITE), shadow = m.mmap_alloc(SIZE, 0, true, READ_WRITE);
+        const auto* raw = reinterpret_cast<const volatile uint64_t*>(m.direct_window() + pool);
+        auto filled_later = [&](uint64_t at, uint64_t from, bool copy) {
+            return std::thread([&m, at, from, copy] {
+                usleep(20000);
+                (void)m.uffd_fill(at, from, PAGE, copy);
+            });
+        };
+        for (int cycle = 0; cycle < 2; ++cycle) {  // the second move finds the host mapping in one piece again
+            m.store<uint64_t>(pool, 7 + cycle);
+            m.store<uint64_t>(pool + PAGE, 9);
+            check(m.uffd_register(pool, SIZE, true) == 0, "register before the move, as ART does linear alloc");
+            check(m.mremap_dontunmap(pool, SIZE, shadow) == static_cast<int64_t>(shadow), "move the registered pool");
+            if (!m.host_userfault_armed(pool)) {
+                std::puts("memory_dontunmap: no host userfaultfd here; stale accesses are not checked");
+                return;
+            }
+            std::thread copy = filled_later(pool, shadow, true);
+            check(raw[0] == 7u + cycle, "an access past its check waits for the copy");
+            copy.join();
+            std::thread zero = filled_later(pool + PAGE, 0, false);
+            check(raw[PAGE / 8] == 0, "an access past its check waits for the zero page");
+            zero.join();
+            check(m.uffd_register(pool, SIZE, false) == 0 && !m.host_userfault_armed(pool) && raw[2 * PAGE / 8] == 0,
+                  "an unregistered page is ordinary memory again");
+        }
+        // A registered range that is discarded, and one with nothing in it when registered (ART's object heap).
+        m.store<uint64_t>(pool, 11);
+        check(m.uffd_register(pool, SIZE, true) == 0 && !m.host_userfault_armed(pool), "a range with data is not armed");
+        m.madvise_dontneed(pool, PAGE);
+        check(m.host_userfault_armed(pool), "a discard arms the registered pages");
+        std::thread refill = filled_later(pool, shadow, true);
+        check(raw[0] == 8, "an access past its check waits after a discard");
+        refill.join();
+        check(m.uffd_register(pool, SIZE, false) == 0, "unregister");
+        m.madvise_dontneed(pool, SIZE);
+        check(m.uffd_register(pool, SIZE, true) == 0 && m.host_userfault_armed(pool + SIZE - PAGE),
+              "an empty range is armed as it is registered");
+        // Bifrost's own copy out of an armed range, and a new mapping over one, must not meet the registration.
+        const uint64_t grown = m.mremap_grow(pool, SIZE, 4 * SIZE);
+        check(grown && m.load<uint64_t>(grown) == 0 && !m.host_userfault_armed(pool), "mremap copies an armed range");
+        const uint64_t again = m.mmap_alloc(SIZE, 0, true, READ_WRITE);
+        check(m.uffd_register(again, SIZE, true) == 0, "register a fresh range");
+        m.madvise_dontneed(again, SIZE);
+        check(m.mmap_fixed_replace(again, SIZE, true, true) == again && !m.host_userfault_armed(again) &&
+                  *reinterpret_cast<const volatile uint64_t*>(m.direct_window() + again) == 0,
+              "a new mapping over an armed range is ordinary memory");
+    }
+}
+
 // Whether this host moves page tables with MREMAP_DONTUNMAP (Linux 5.7 and later).
 static bool host_has_dontunmap() {
     void* res = ::mmap(nullptr, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -122,6 +226,8 @@ int main() {
         check(moved.ms * 2 < copied.ms, "the host move costs less than half the copy");
     else
         std::puts("memory_dontunmap: this kernel has no MREMAP_DONTUNMAP; both runs copied");
+    destination_during_move();
+    access_past_check();  // last: arming stays enabled for the process
     std::puts("memory_dontunmap: ALL PASS");
     return 0;
 }

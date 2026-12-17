@@ -25,10 +25,13 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools/Android"))
 import file_digests
+import android_bionic_time
 import android_framework
 import android_google
 import android_microg
+import android_notify
 import android_paths
+import android_settings
 from android_processes import ProcessHost, media_folder, pictures_directory
 
 PRIORITIES = "??VDIWEFS"
@@ -49,10 +52,12 @@ LAUNCHER_SOURCES = ("ManagedLauncher.java", "ManagedZygote.java", "ActivityProbe
                     "Framework/FrameworkAppOps.java", "Framework/FrameworkSurfaces.java",
                     "Framework/FrameworkAudio.java", "Framework/FrameworkNotifications.java",
                     "Framework/FrameworkPower.java", "Framework/FrameworkWifi.java", "Framework/FrameworkNsd.java", "Framework/FrameworkAudioTracks.java", "Framework/FrameworkToasts.java",
-                    "Framework/FrameworkMediaStore.java",
+                    "Framework/FrameworkMediaStore.java", "Framework/FrameworkDocuments.java",
                     "Framework/FrameworkPermissions.java", "Framework/FrameworkUiMode.java",
                     "Framework/FrameworkBattery.java", "Framework/FrameworkVibrator.java",
                     "Framework/FrameworkKeyguard.java", "Framework/FrameworkClipboard.java",
+                    "Framework/FrameworkNotificationConsent.java",
+                    "Framework/FrameworkNotificationRelay.java",
                     "Framework/FrameworkAlarms.java", "Framework/FrameworkAccounts.java",
                     "Framework/FrameworkAccountStore.java", "Framework/FrameworkMediaSessions.java",
                     "Framework/FrameworkLocation.java", "Framework/FrameworkSettingsDefaults.java",
@@ -377,6 +382,26 @@ def resolution_environment(environ):
     return {"BIFROST_ANDROID_RESOLUTION": value}
 
 
+def theme_environment(environ):
+    """The guest variable for a fixed light or dark system theme; unset follows the desktop's colour scheme."""
+    theme = environ.get("BIFROST_ANDROID_THEME")
+    if theme in (None, ""):
+        return {}
+    if theme not in ("light", "dark"):
+        raise ValueError("BIFROST_ANDROID_THEME must be light or dark")
+    return {"BIFROST_ANDROID_THEME": theme}
+
+
+def notifications_environment(environ):
+    """The guest variable for the app's Notifications setting; unset or ask leaves the permission to the app's request."""
+    value = environ.get("BIFROST_ANDROID_NOTIFICATIONS")
+    if value in (None, "", "ask"):
+        return {}
+    if value not in ("allow", "block"):
+        raise ValueError("BIFROST_ANDROID_NOTIFICATIONS must be ask, allow or block")
+    return {"BIFROST_ANDROID_NOTIFICATIONS": value}
+
+
 def set_soname(path, soname):
     """Rewrite DT_SONAME in place; the new name must not be longer."""
     data = bytearray(path.read_bytes())
@@ -464,15 +489,17 @@ class LogdReceiver:
         self.sock.bind(str(path))
         path.chmod(0o666)
         self.sock.settimeout(0.2)
-        self.sink, self.running = sink, True
+        self.sink, self.deadline = sink, None
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
     def loop(self):
-        while self.running:
+        while self.deadline is None or time.monotonic() < self.deadline:
             try:
                 packet = self.sock.recv(65536)
             except socket.timeout:
+                if self.deadline is not None:
+                    return
                 continue
             except OSError:
                 return
@@ -490,8 +517,10 @@ class LogdReceiver:
             self.sink.flush()
 
     def close(self):
-        self.running = False
-        self.thread.join(timeout=1)
+        # Drain datagrams already in the socket, without a busy sender
+        # keeping the supervisor alive. The sink outlives this thread.
+        self.deadline = time.monotonic() + 0.2
+        self.thread.join()
         self.sock.close()
 
 
@@ -892,7 +921,7 @@ def image_properties(root, names, prefixes=()):
 
 def run_guest_tool(root, emu, guest_env, no_jit, binary, *args, timeout):
     """Run one image command-line tool (profman, dex2oat64) in the app root."""
-    environment = dict(os.environ, **READONLY_ENVIRONMENT,
+    environment = dict(android_settings.auxiliary_environment(os.environ), **READONLY_ENVIRONMENT,
                        BIFROST_GUEST_ENV=";".join(f"{k}={v}" for k, v in guest_env.items()))
     environment.pop("BIFROST_ROOT", None)
     command = [str(emu), *(["--no-jit"] if no_jit else []), "--android-runtime",
@@ -1264,7 +1293,38 @@ def link_or_copy(source, target, *, follow_symlinks=True):
     return target
 
 
-def prepare_root(app, metadata, code, installed_root, framework, art, adapters, dex, media_mask=15):
+def bionic_profile(settings, identity):
+    """Resolve the request before checking for a warm root. A missing kit rolls back just this app."""
+    requested = settings.get("bionic_time", "stock")
+    if requested == "stock":
+        return None, None
+    if requested != "inverse-v1" or identity["framework"] != android_bionic_time.FRAMEWORK_SHA256:
+        return None, "unsupported Android image or profile"
+    try:
+        payload = android_bionic_time.read_component(ROOT / android_bionic_time.COMPONENT)["libc.so"]
+    except (OSError, ValueError) as error:
+        return None, str(error)
+    identity["bionic_time"] = {"profile": requested, "sha256": android_bionic_time.LIBC_SHA256}
+    return payload, None
+
+
+def stage_bionic_profile(root, payload):
+    """Only replace the private staged name: the linked inode is shared by other apps."""
+    for relative, expected in android_bionic_time.BASE.items():
+        path = root / relative
+        if (path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve())
+                or file_hash(path) != expected):
+            raise ValueError("Unsupported base runtime for inverse-v1: " + relative)
+    dest = root / android_bionic_time.LIBC
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
+        temp.write(payload)
+        os.fchmod(temp.fileno(), stat.S_IMODE(dest.stat().st_mode) & ~0o222)
+    os.replace(temp.name, dest)
+    if file_hash(dest) != android_bionic_time.LIBC_SHA256:
+        raise ValueError("Failed staging inverse-v1 libc")
+
+
+def prepare_root(app, metadata, code, installed_root, framework, art, adapters, dex, media_mask=15, *, report=None):
     """Rebuild only the runtime; retain app data across starts and upgrades.
 
     Caller holds the package lock through preparation AND the live session.
@@ -1280,8 +1340,8 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
         if file_hash(adapters / name) != adapter_manifest["files"].get(name):
             raise ValueError("Modified managed runtime adapter: " + name)
     settings_key = settings_user_key(app.parent)
-    import android_settings
-    property_overrides = android_settings.properties(android_settings.load(app))
+    settings = android_settings.effective(app)
+    property_overrides = android_settings.properties(settings)
     # Both the app-facing detection (Unity logs and gates on this) and the
     # loader's driver name come from this property; the module above is
     # installed as /vendor/lib64/hw/vulkan.bifrost.so.
@@ -1296,6 +1356,11 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
                 "adapters": {n: adapter_manifest["files"][n] for n in adapter_names},
                 "launcher": file_hash(dex), "settings_key": hashlib.sha256(settings_key).hexdigest(),
                 "properties": property_overrides}
+    bionic, fallback = bionic_profile(settings, identity)
+    if report is not None:
+        report.update(bionic_time="inverse-v1" if bionic is not None else "stock", bionic_time_fallback=fallback)
+    if fallback:
+        print(f"{metadata['package']}: Android time conversion: stock (fallback: {fallback})", file=sys.stderr)
     managed = app / "managed"
     root = managed / "rootfs"
     if managed.is_symlink() or root.is_symlink():
@@ -1338,6 +1403,8 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
             "framework": identity["framework"], "microg": identity["microg"],
             "adapters": identity["adapters"], "media_mask": media_mask})
         link_runtime_image(image, fresh)
+        if bionic is not None:
+            stage_bionic_profile(fresh, bionic)
         android_settings.install_properties(fresh, property_overrides)
         local = fresh / "data/local/tmp"
         local.mkdir(parents=True, exist_ok=True)
@@ -1397,10 +1464,38 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
     return root, environment
 
 
+def managed_window(metadata, emu_args, environment):
+    # run applies saved settings again after start, including microG's own launcher-window.txt.
+    # Enforce the policy here for both standalone Settings and relayed sign-in, before building guest or host env.
+    if not metadata.get("system") and metadata["package"] != android_google.GMS:
+        return emu_args, environment
+    env = android_settings.auxiliary_environment(environment)
+    for key in ("BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION", "BIFROST_ANDROID_ROTATION"):
+        env.pop(key, None)
+    return android_settings.auxiliary_arguments(emu_args), env
+
+
+def managed_document_export(metadata, session, environment):
+    """Prototype opt-in for a real managed app session, never a system app or a headless launcher."""
+    variable = environment.pop("BIFROST_ANDROID_FILE_EXPORT", None)
+    if (variable != "1" or metadata.get("system") or metadata["package"] == android_google.GMS
+            or not (environment.get("DISPLAY") or environment.get("WAYLAND_DISPLAY"))):
+        return None
+    from android_document_picker import QtSaveFile
+    from android_documents import AsyncDocumentExport
+
+    def active_main(pid):
+        snapshot = session.snapshot()
+        return snapshot.get("state") == "running" and snapshot.get("pid") == pid and not session.stop.is_set()
+
+    return AsyncDocumentExport(QtSaveFile(metadata["package"], environment=environment), allowed_pid=active_main)
+
+
 def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                    window_plugin=None, emu_args=(), timeout=0, trace_apk=None, trace_after=0, trace_duration=15,
                    process_session=None):
     if process_session is None: raise ValueError("Managed launch requires an app process session")
+    emu_args, launch_env = managed_window(metadata, emu_args, os.environ)
     dex = launcher_dex(ROOT / "build/android-managed-launcher")
     process_session.update(phase="Checking media services")
     from asgard import decoder_mask
@@ -1410,24 +1505,26 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
     with ThreadPoolExecutor(1) as pool:
         network = pool.submit(host_network_environment)
         process_session.update(phase="Preparing Android runtime")
+        runtime_report = {}
         root, guest_env = prepare_root(app, metadata, code, installed_root,
                                       ROOT / "build/android-framework/rootfs",
                                       ROOT / "build/android-art/rootfs",
-                                      ROOT / "build/android-adapters", dex, media_mask)
-        guest_env = dict(guest_env, **network.result(), **window_mode_environment(os.environ),
-                         **resolution_environment(os.environ))
+                                      ROOT / "build/android-adapters", dex, media_mask, report=runtime_report)
+        guest_env = dict(guest_env, **network.result(), **window_mode_environment(launch_env),
+                         **resolution_environment(launch_env), **theme_environment(os.environ),
+                         **notifications_environment(os.environ))
         guest_env["PATH"] = "/system/bin:/apex/com.android.runtime/bin"
         session_preload = {"LD_PRELOAD": "/system/lib64/" + BINDER_ATTACH}
-    process_session.update(phase="Optimizing Android app code")
+    process_session.update(phase="Optimizing Android app code", **runtime_report)
     microg_dexopt(app.parent, root, emu, guest_env, no_jit)
     # A system app (microG) has no installed base.apk to compile; ART's JIT runs it.
     if not metadata.get("system"):
         dexopt(app / "managed", root, metadata, code, emu, guest_env, no_jit)
     process_session.update(phase="Starting Android app process")
-    # The Google accounts signed in on this device, with microG's registration for them.
-    android_google.import_shared(app.parent, root)
-    # The user's choice about letting microG create a Play Games profile (off until chosen).
-    android_google.apply_games_profile(app.parent, root)
+    # The Google accounts signed in on this device, with microG's registration for them, for microG's own app and an
+    # app switched on to use them; any other app's root has them taken out.
+    shares_google = android_google.prepare_session(app, root, bool(metadata.get("system")))
+    guest_env["BIFROST_ANDROID_GOOGLE_ACCOUNT"] = "1" if shares_google else "0"
     # An app's request for one of microG's Activities (this session is the system app's) or none.
     request = metadata.get("request") if metadata.get("system") else None
     if metadata.get("system"): android_google.stage_request(root, request)
@@ -1447,8 +1544,9 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                     "/system/bin/app_process64", "-Xuse-stderr-logger", *trace_args,
                     "-Djava.class.path=/data/local/tmp/launcher.dex", "/system/bin",
                     "ManagedLauncher", *installed_arguments(metadata, code)]
-        environment = dict(os.environ, **READONLY_ENVIRONMENT)
+        environment = dict(launch_env, **READONLY_ENVIRONMENT)
         environment.pop("BIFROST_ROOT", None)
+        document_export = managed_document_export(metadata, process_session, environment)
         # The persistent JIT cache (BIFROST_JIT_DISK_CACHE) keeps one directory and
         # budget per app, shared by the session's helper processes.
         environment.setdefault("BIFROST_JIT_CACHE_APP", metadata["package"])
@@ -1465,9 +1563,28 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
         # session for this package is live while the caller holds its lock.
         for name in ("logdw", "dnsproxyd"):
             (root / "dev/socket" / name).unlink(missing_ok=True)
-        with log_path.open("wb") as log, logd_path.open("wb") as sink, ExitStack() as services:
+        from android_sessions import APP_LOG_LIMIT, LOGD_LIMIT, BoundedLog
+        with BoundedLog(log_path, APP_LOG_LIMIT, pipe=True) as log, \
+            BoundedLog(logd_path, LOGD_LIMIT) as sink, ExitStack() as services:
+            selection = runtime_report["bionic_time"]
+            if reason := runtime_report["bionic_time_fallback"]:
+                selection += f" (fallback: {reason})"
+            log.write(f"Android time conversion: {selection}\n".encode())
+            log.flush()
+            def refuse_google():
+                print(f"{metadata['package']} asked for a Google window, but it may not use your Google account. To allow "
+                      f"it: asgard config {metadata['package']} google_account on, then start it again.", flush=True)
+                process_session.update(google_refused=True)
             relay = None if metadata.get("system") else android_google.ActivityRelay(
-                app.parent, root, android_google.session_options(emu, emu_args, no_jit, window_plugin))
+                app.parent, root, android_google.session_options(emu, emu_args, no_jit, window_plugin),
+                None if shares_google else refuse_google)
+            notifier = None
+            if not metadata.get("system"):   # a system app's session has no setting to show notifications under
+                import android_desktop
+                notifier = android_notify.Notifier(
+                    metadata.get("label"), metadata["package"], icon=app / "desktop-icon.png",
+                    entry=android_desktop.desktop_id(metadata["package"]),
+                    allowed=lambda: android_settings.effective(app).get("notifications", "ask") == "allow")
             process_host = services.enter_context(closing(ProcessHost(guest_root, emu,
                     list(emu_args) + (["--no-jit"] if no_jit else [])
                     + (["--android-window-plugin", str(window_plugin)] if window_plugin else []),
@@ -1475,7 +1592,8 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 media_mask=media_mask, activities=relay, task_session=process_session, state=app.parent,
                 activity_finished=completion, zygote=True,
                 media_destination=pictures_directory() / "Bifrost"
-                    / media_folder(metadata.get("label"), metadata["package"]))))
+                    / media_folder(metadata.get("label"), metadata["package"]),
+                settings=None if metadata.get("system") else app, notifier=notifier, document_export=document_export)))
             process_session.task_control = process_host.task
             environment = process_host.environment
             command[1:1] = ["--android-binder-broker", process_host.socket]
@@ -1487,7 +1605,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
             finally:
                 (root / "dev/socket/logdw").unlink(missing_ok=True)
                 if completion: completion()
-                else: android_google.publish_shared(app.parent, root)
+                elif shares_google: android_google.publish_shared(app.parent, root)
                 collect_trace(trace_directory, app / "managed/traces")
                 if trace_directory is not None: shutil.rmtree(trace_directory)
         if status:

@@ -1,7 +1,6 @@
 #include "System/VFS/Nodes/UserfaultNode.hpp"
 #include "System/Memory/Memory.hpp"
 #include <cstring>
-#include <vector>
 
 namespace arm64emu::yggdrasil {
 namespace {
@@ -136,20 +135,8 @@ int UffdNode::fill(uint64_t argp, Memory& mem, bool copy) {
     int64_t result;
     if (copy && (mode & COPY_MODE_WP)) {
         result = -EINVAL;  // mfill_atomic: WP copy needs a WP registration
-    } else if (copy) {
-        // Read the source page by page; a fault ends the copy early.
-        std::vector<uint8_t> data(len);
-        uint64_t readable = 0;
-        for (; readable < len; readable += PAGE) {
-            try {
-                mem.read(src + readable, data.data() + readable, PAGE);
-            } catch (const UnmappedMemory&) {
-                break;
-            }
-        }
-        result = readable ? mem.uffd_fill(dst, data.data(), readable) : -EFAULT;
     } else {
-        result = mem.uffd_fill(dst, nullptr, len);
+        result = mem.uffd_fill(dst, src, len, copy);
     }
     mem.write(result_at, &result, sizeof(result));
     if (result < 0) return static_cast<int>(result);

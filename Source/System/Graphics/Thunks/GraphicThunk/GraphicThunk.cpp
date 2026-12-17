@@ -27,6 +27,9 @@
 // EXPERIMENTAL. Only a small subset of GL/EGL/SDL2 entry points are
 // thunked — enough to run trivial programs (clear the screen, draw a
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 namespace arm64emu {
 namespace {
 // The calling thread's current EGL context tracker (owner disambiguates
@@ -97,6 +100,9 @@ GraphicThunk::~GraphicThunk() {
 #endif
 }
 bool GraphicThunk::enabled() const { return impl_ && impl_->enabled; }
+std::mutex* GraphicThunk::sdl_iconv_mutex_for_fork() { return impl_->sdl_iconv.mutex_for_fork(); }
+void GraphicThunk::clear_sdl_iconv() { impl_->sdl_iconv.clear(); }
+void GraphicThunk::abandon_sdl_iconv_after_fork() { impl_->sdl_iconv.abandon_unquiesced_child(); }
 // ── init() — allocate trampoline page, register known symbols ─────────
 bool GraphicThunk::init(Memory& mem) {
     if (!impl_->enabled) return false;
@@ -143,10 +149,6 @@ void GraphicThunk::register_function_(const std::string& lib,
                                        uint8_t flags,
                                        const thunk::Spec* spec) {
     auto* lt = impl_->find_or_create_lib_(lib);
-    // Check if already registered (idempotent).
-    for (const auto& e : lt->entries) {
-        if (e.name == sym) return;
-    }
     // symbol_id includes ID_BASE_GRAPHICS to
     // avoid collisions with AudioThunk/DisplayThunk IDs.
     uint32_t local_id = static_cast<uint32_t>(impl_->id_to_idx_.size());
@@ -264,6 +266,9 @@ void GraphicThunk::set_vk_proc_lookup(VkProcLookup lookup) {
 void GraphicThunk::set_sdl_thread_runner(SdlThreadRunner runner) {
     if (!impl_) return;
     impl_->sdl_thread_runner_ = std::move(runner);
+}
+void GraphicThunk::set_guest_executable_path(const std::string& path) {
+    impl_->guest_executable_path = &path;
 }
 // ── wake_sdl_semaphores — release SDL worker threads at guest exit ─────
 void GraphicThunk::wake_sdl_semaphores() {
@@ -385,6 +390,7 @@ void GraphicThunk::register_known_symbols_() {
         if (!sdl_handle && dbg().thunk_trace)
             fprintf(stderr, "[thunk] sdl: dlopen failed: %s\n", dlerror());
     }
+    impl_->sdl_iconv.bind(sdl_handle);
     impl_->keyboard_state_fn = sdl_handle ? dlsym(sdl_handle, "SDL_GetKeyboardState") : nullptr;
 
     // GLFW callback delivery needs the raw host state-query fns (the
@@ -458,6 +464,9 @@ void GraphicThunk::register_known_symbols_() {
         });
     }
 
+    // Keep the first row for each (soname, symbol) without rescanning the
+    // growing entry vectors. Both views point to static table strings.
+    std::unordered_map<std::string_view, std::unordered_set<std::string_view>> seen;
     for (const thunk::Spec& spec : thunk::specs) {
         // the table now also carries the DisplayThunk
         // families (VK/WL/X11/...). GraphicThunk only owns the graphic
@@ -548,6 +557,7 @@ void GraphicThunk::register_known_symbols_() {
         if (spec.policy == thunk::Policy::GET_PROC)   flags |= THUNK_GET_PROC;
 
         for (uint32_t i = 0; i < fd.n; i++) {
+            if (!seen[fd.sonames[i]].insert(spec.name).second) continue;
             register_function_(fd.sonames[i], spec.name, host_fn,
                                pointer_args, n_stack, n_float, flags, &spec);
         }

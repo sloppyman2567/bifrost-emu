@@ -51,7 +51,7 @@ static bool vec_cache_compatible_op(IROp op) {
         case IROp::SIMD_ST16:     // 16-byte guest store — cached fast path
         case IROp::SIMD_LD16:     // 16-byte guest load — cached fast path
         case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::MEMORY_BARRIER:
-        case IROp::IMM: case IROp::MOV:
+        case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
         case IROp::LOAD_REG: case IROp::STORE_REG:
         case IROp::LOAD_MEM: case IROp::STORE_MEM:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
@@ -93,8 +93,12 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             if (kind == NativeSimdKind::Extract || kind == NativeSimdKind::CompareFp ||
                 kind == NativeSimdKind::Select || kind == NativeSimdKind::MultiplyAdd ||
                 kind == NativeSimdKind::WidenThree || kind == NativeSimdKind::HalvingAdd ||
-                kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc)
+                kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc ||
+                kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift)
                 read((w >> 16) & 31);
+            // A halfword element by index names Vm in four bits (bit 20 belongs to the index).
+            if (kind == NativeSimdKind::SatMulHigh)
+                read((w >> 16) & (((w >> 24) & 1) && ((w >> 22) & 3) == 1 ? 15 : 31));
             if (kind == NativeSimdKind::Select || kind == NativeSimdKind::MultiplyAdd ||
                 kind == NativeSimdKind::AbsDiffAcc)
                 read(w & 31);
@@ -106,6 +110,20 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 kind == NativeSimdKind::NarrowFp ||
                 (kind == NativeSimdKind::HalfFp && !(w & 0x1000)))) read(w & 31);
             return true;
+        }
+        case IROp::SIMD_ABDL: {
+            const auto p = inst.abdl_params();
+            if (p.esize != 1 || p.subop != 1 || p.q || !has_sse41()) return false;
+            read(inst.src1); read(inst.src2); write(inst.dest); return true;
+        }
+        case IROp::SIMD_MUL_ELEM: {
+            const auto p = inst.mul_elem_params();
+            // Widening halfword multiply with an indexed lane uses XMM0-2
+            // only (reserved), and reads the old Vd only in accumulate forms.
+            if (p.esize != 2 || p.subop < 3 || p.subop > 8 || !has_sse41()) return false;
+            read(inst.src1); read(inst.src2);
+            if (p.subop >= 5) read(inst.dest);
+            write(inst.dest); return true;
         }
         case IROp::SIMD_CVTF:
             if (inst.cvtf_params().subop > 1) return false;
@@ -132,6 +150,10 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             read(inst.src1); read(inst.src2); write(inst.dest); return true;
         case IROp::SIMD_FP_UNARY:
             read(inst.src1); write(inst.dest); return true;
+        case IROp::SIMD_PERMUTE:  // ZIP/UZP/TRN: both sources, whole destination
+            read(inst.src1); read(inst.src2); write(inst.dest); return true;
+        case IROp::SIMD_INS:      // one element of Vn into Vd, the rest of Vd kept
+            read(inst.src1); read(inst.dest); write(inst.dest); return true;
         case IROp::SIMD_XTN: {
             const auto p = inst.xtn_params();
             // The interpreter forms stay boundaries: they run with the cache off.
@@ -259,6 +281,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     bool boundary = false, skip = false;
     for (size_t i = 0; i < block.insts.size(); ++i) {
         const auto& inst = block.insts[i];
+        vec_packed_fp_ |= inst.op == IROp::SIMD_FP_ARITH || inst.op == IROp::SIMD_FP_FMA;
         VectorEffects effects;
         if (!vec_inst_effects(inst, effects)) {
             boundary = true;
@@ -555,7 +578,7 @@ static bool fp_cache_compatible_op(IROp op) {
         case IROp::BL_CALL: case IROp::BLR_CALL:
         // GPR-only ops (mirrors vec_cache_compatible_op's integer whitelist):
         case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::MEMORY_BARRIER:
-        case IROp::IMM: case IROp::MOV:
+        case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
         case IROp::LOAD_MEM: case IROp::STORE_MEM:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
         case IROp::AND: case IROp::OR: case IROp::XOR:
@@ -692,6 +715,7 @@ bool FrostJIT::fp_cache_may_enable(const IRBlock& block) {
 
 void FrostJIT::vec_cache_reset() {
     vec_cache_active_ = false;
+    vec_packed_fp_ = false;
     vec_allocator_active_ = false;
     vec_fixed_count_ = 0;
     vec_evictions_ = vec_reloads_ = vec_spills_ = 0;
@@ -785,17 +809,17 @@ void FrostJIT::vec_cache_mark_dirty(int vreg) {
 // the ModRM reg/rm fields; R~/B~ extend them exactly like REX.R/REX.B.
 // L=0 (128-bit) always; pp: 0=no prefix, 1=66, 2=F3, 3=F2.
 void FrostJIT::emit_vex3(int map, bool w, int vvvv, int pp, int reg_field,
-                         int rm_field, bool rm_is_reg, uint8_t opcode) {
+                         int rm_field, bool rm_is_reg, uint8_t opcode, bool l256) {
     uint8_t b1 = 0;
     b1 |= (reg_field < 8) ? 0x80 : 0x00;  // VEX.R
     b1 |= 0x40;                            // VEX.X = 1
     b1 |= (!rm_is_reg || rm_field < 8) ? 0x20 : 0x00;  // VEX.B
     b1 |= static_cast<uint8_t>(map & 0x1F);
     emit_byte(0xC4); emit_byte(b1);
-    // byte2 = [W] [vvvv~] [L] [pp] — L=0 (128-bit), pp in bits 1-0.
+    // byte2 = [W] [vvvv~] [L] [pp] — L picks 128 or 256 bits, pp in bits 1-0.
     emit_byte(static_cast<uint8_t>((w ? 0x80 : 0) |
                                    (((~vvvv) & 0xF) << 3) |
-                                   (pp & 3)));
+                                   (l256 ? 4 : 0) | (pp & 3)));
     emit_byte(opcode);
     emit_byte(static_cast<uint8_t>((rm_is_reg ? 0xC0 : 0) |
                                    ((reg_field & 7) << 3) | (rm_field & 7)));
@@ -846,7 +870,7 @@ void FrostJIT::fp_load_operand(int xmm, int vreg, bool is_double) {
         // FP scheduler fills (anim kernel +27% cycles once nothing else broke the
         // chain). The full copy waits for nothing and is eliminated at rename.
         // No consumer reads a scratch register above the operand's width: every
-        // result is written with xorps+movss, movq or a narrow store.
+        // result is written with vinsertps, xorps+movss, movq or a narrow store.
         emit_rex_if_needed(xmm >= 8, false, xs >= 8);
         emit_byte(0x0F); emit_byte(0x28);
         emit_byte(modrm(3, xmm & 7, xs & 7));
@@ -892,6 +916,27 @@ int FrostJIT::fp_resolve_operand(int vreg, int scratch, bool is_double) {
     return scratch;
 }
 
+// Both operands in scratch XMM0-2 take the SSE form, which needs dest == x, so x is copied first when it isn't. A cached
+// operand (XMM3-15) takes VEX.LIG, which names three registers; a block that caches registers needs FMA3, so AVX is there.
+// The bits above the result then come from x, an input the op waits for anyway, and no consumer reads them.
+void FrostJIT::emit_fp_scalar(uint8_t opcode, bool is_double, int dest, int x, int y) {
+    if (x < 3 && y < 3) {
+        if (dest != x) {
+            emit_byte(0x0F); emit_byte(0x28); emit_byte(modrm(3, dest, x));  // movaps dest, x
+        }
+        emit_byte(is_double ? 0xF2 : 0xF3); emit_byte(0x0F); emit_byte(opcode);
+        emit_byte(modrm(3, dest, y));
+        return;
+    }
+    emit_vex3(1, false, x, is_double ? 3 : 2, dest, y, true, opcode);
+}
+
+void FrostJIT::emit_fp_ucomis(bool is_double, int x, int y) {
+    if (is_double) emit_byte(0x66);
+    emit_rex_if_needed(x >= 8, false, y >= 8);
+    emit_byte(0x0F); emit_byte(0x2E); emit_byte(modrm(3, x & 7, y & 7));
+}
+
 // Store XMM `xmm` into FP operand `vreg`. When pinned, this is a reg-reg
 // move into the pinned XMM (marked dirty); otherwise it stores to
 // cpu.v[vreg].lo like the non-cached codegen. The caller is responsible
@@ -902,10 +947,16 @@ void FrostJIT::fp_store_operand(int xmm, int vreg, bool is_double) {
     if (xd >= 0) {
         // The pinned XMM gets the result with every bit above it zero, as an
         // ARM scalar write leaves the register (interp write_fp_s/write_fp_d):
-        // single `xorps xd,xd; movss xd,xmm`, double `movq xd,xmm`. The vector
+        // single `vinsertps` or `xorps; movss`, double `movq`. The vector
         // cache keeps v_hi in the XMM, so fp_zero_hi then has nothing to do.
         // Callers pass scratch XMM0-2 and pins are XMM3-15, so xmm != xd.
-        if (!is_double) {
+        if (!is_double && vec_packed_fp_) {
+            // Use the scratch twice, not the old destination: copy lane 0
+            // and clear the other three in one instruction. Scalar-only
+            // blocks keep the zero idiom to avoid extra shuffle pressure.
+            emit_vex3(3, false, xmm, 1, xd, xmm, true, 0x21);
+            emit_byte(0x0e);                                        // vinsertps xd,xmm,xmm,0x0e
+        } else if (!is_double) {
             emit_rex_if_needed(xd >= 8, false, xd >= 8);
             emit_byte(0x0F); emit_byte(0x57);
             emit_byte(modrm(3, xd & 7, xd & 7));                     // xorps xd,xd

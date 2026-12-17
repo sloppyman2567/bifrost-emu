@@ -1,0 +1,205 @@
+# Performance
+
+How fast the JIT is on one PC. These numbers are for comparing builds on the same machine. They don't tell you how fast a game will run.
+
+## Image decoding and compression
+
+These December 15 tests compare each optimization with the build immediately
+before it. The percentages are median changes within matched pairs. The two
+JPEG tests have different baselines, so their percentages can't be added.
+
+| Workload | What changed in FrostJIT | CPU time saved | Where the result differed |
+|---|---|---:|---|
+| [RGB JPEG](../archive/perf/jpeg-indexed-widening-2026-12-15.md) | Keep indexed widening multiplies in vector registers | 3.98–5.62% | Grayscale results varied by input. |
+| [RGB JPEG](../archive/perf/jpeg-st3-2026-12-15.md) | Reuse shuffle masks for three-channel byte stores | 1.27–1.51% | Neither grayscale case improved consistently. |
+| [PNG](../archive/perf/png-unsigned-byte-widen-2026-12-15.md) | Keep unsigned byte differences in vector registers | 2.17–3.35% | Both wins used the Paeth filter. Sub and unfiltered controls showed little change. |
+| [DEFLATE](../archive/perf/deflate-branch-flags-2026-12-15.md) | Combine AND and flag updates, then preserve flags across eligible loads | 1.42–1.98% | A texture and a source archive improved. Repetitive tiles showed no clear difference. |
+
+The table measures thread CPU time. The isolated [RGB interleave loop](../archive/perf/jpeg-st3-2026-12-15.md)
+used 31.32% less CPU per pixel. That loop accounts for only a small part of a full JPEG decode.
+
+In [separate rotate tests](../archive/perf/zstd-rotate-2026-12-15.md),
+two hash loops used about 14–25% less CPU time. Whole zstd encode and decode
+runs changed by less than 1% in either direction. No game frame times were measured here.
+
+## Compiled workloads, December 14
+
+In [the December 14 comparison](../archive/perf/fresh-2026-12-14.md), FrostJIT led the three Linux JITs
+on both matrix sizes and the mixed integer and floating-point loop. On Android, Waydroid's
+ARM translator finished the 128×128 matrix batch in **157 ms** versus FrostJIT's **232 ms**.
+FrostJIT finished the mixed batch in **172 ms** versus Waydroid's **310 ms**. A newer build
+changed some of the Android results: see [the December 15 rerun](#android-binaries-on-bifrost-and-waydroid).
+
+The report includes native x86-64 controls, run ranges and CoreMark results. The older
+measurements below are separate sessions.
+
+## Linux CoreMark at `-O2`, one thread
+
+[Four valid runs per engine](../archive/perf/fresh-2026-12-14.md#linux-coremark-with-matched--o2-flags)
+on the Ryzen 7 5800X3D. Every JIT ran the same AArch64 ELF; the native x86-64
+reference used the same optimization level and iteration count.
+
+| Runtime | Median iterations/s | Native throughput |
+|---|---:|---:|
+| Native x86-64 | 38,606 | 100% |
+| FrostJIT | 22,673 | 58.73% |
+| Dynarmic (fastmem) | 9,805 | 25.40% |
+| ARMeilleure (HostMapped) | 6,828 | 17.69% |
+
+A [December 15 rerun](../archive/perf/linux-coremark-2026-12-15.md) of FrostJIT and native, at 400,000
+iterations (Dynarmic and ARMeilleure weren't rerun):
+
+| Guest build | Native x86-64 | FrostJIT | Native throughput |
+|---|---:|---:|---:|
+| `-O2` (`coremark-o2.elf`) | 38,338 | 22,463 | 58.59% |
+| `-O3` (`coremark.elf`) | 38,741 | 23,931 | 61.77% |
+
+The release-candidate results below used a different guest build and can't
+show how much faster FrostJIT became at matched flags.
+
+## CoreMark, one thread
+
+CoreMark (December 9, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
+seconds, pinned to one core. The development build was measured by itself on December 9. It is rc.3 plus 60 commits, among them twelve host registers
+and six-register loop pins. The rc.3, native and QEMU rows were measured on December 3; the rc.2 and rc.1 rows were measured on November 29, taking turns,
+while the desktop was in use, and the beta.3 row is from November 25. How it was measured: [rc.3](../archive/JIT-history.md#rc3-measurements-2026-12-03),
+[rc.2](../archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](../archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
+
+| Build | Median iterations/s |
+|---|---|
+| Native x86_64 (gcc 16.2.1, `-O2`) | 38,688 |
+| bifrost-emu after 2.0.0-rc.3 (JIT, development build) | 23,157 |
+| bifrost-emu 2.0.0-rc.3 (JIT) | 23,003 |
+| bifrost-emu 2.0.0-rc.2 (JIT) | 21,768 |
+| bifrost-emu 2.0.0-rc.1 (JIT) | 19,821 |
+| bifrost-emu 2.0.0-beta.3 (JIT, headless build) | 14,898 |
+| QEMU 11.1.3 user mode (TCG) | 8,028 |
+
+That's 59.9% of native speed and 2.9 times QEMU. It is 0.7% faster than rc.3, which was 5.7% faster than rc.2, which was 9.8% faster than rc.1. Runs differ by a few
+percent, and the development build and rc.3 weren't measured taking turns, so the 0.7% shows no change. Older versions of this page used a different build of CoreMark,
+so only compare numbers from the same table.
+
+## CoreMark, several threads
+
+Iterations per second for all threads together. These are rc.1's figures from November 25; rc.3 and rc.2 haven't been measured with several threads yet.
+
+| Threads | Native | bifrost-emu | QEMU | bifrost-emu / native |
+|---|---|---|---|---|
+| 1 | 38,647 | 19,133 | 7,648 | 50% |
+| 2 | 76,967 | 34,916 | 16,071 | 45% |
+| 4 | 151,774 | 68,021 | 31,713 | 45% |
+| 8 | 297,122 | 130,007 | 61,101 | 44% |
+| 16 | 404,756 | 136,246 | 67,004 | 34% |
+
+This CPU has eight cores with two threads each. Going from eight threads to sixteen helps native code but hardly helps Bifrost or QEMU. Beta.3 reached
+102,191 with eight threads, so rc.1 is 27% faster there.
+
+## Cross-engine checks, December 14
+
+For each test, all three JITs ran the same AArch64 binary on one core of the Ryzen 7 5800X3D.
+Dynarmic and ARMeilleure used custom Linux harnesses. Compare medians across a row, not with the older runs above.
+
+| Test | FrostJIT | Dynarmic | ARMeilleure | Native x86-64 |
+|---|---:|---:|---:|---:|
+| [CoreMark](../archive/perf/coremark-2026-12-14.md), `-O3` build, iterations/s (higher is better) | 22,330 | 9,848 | 5,433 | — |
+| [64×64 matrix](../archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 214.67 | 280.48 | 232.11 | 88.87 |
+| [128×128 matrix](../archive/perf/fp-mixed-2026-12-14.md#same-c-source-on-both-architectures), ms (lower is better) | 171.68 | 303.80 | 357.74 | 95.06 |
+| [Mixed integer and FP](../archive/perf/fp-mixed-2026-12-14.md#mixed-integer-memory-and-floating-point-work), ms (lower is better) | 146.09 | 328.00 | 239.95 | 43.68 |
+
+CoreMark used elapsed time and had no native run in this set. The other rows show warm thread CPU time per batch.
+Clang compiled the same C for each architecture, with native vectors limited to 128 bits. These comparisons predate
+FrostJIT's grouped fused multiply-adds. See [the separate follow-ups and handwritten loops](../archive/perf/fp-mixed-2026-12-14.md)
+for where the results changed and where ARMeilleure led.
+
+## Android binaries on Bifrost and Waydroid
+
+In [four interleaved rounds on December 15](../archive/perf/android-frostjit-waydroid-2026-12-15.md),
+native x86-64 Android CoreMark in Waydroid reached 33,701 iterations/s. FrostJIT reached
+**19,622 (58.2% of native)** and Waydroid's `libndk_translation` reached **19,015 (56.4%)**.
+FrostJIT was ahead in every round. Both translators ran the same dynamic ARM64 binary, and the native
+build used the same source and compiler settings for x86-64. The two translators use different
+loaders and Bionic libraries, so this doesn't isolate the JIT.
+
+The same run timed smaller loops, in median milliseconds per batch (lower is better):
+
+| Work per iteration or batch | FrostJIT | libndk | FrostJIT time vs libndk |
+|---|---:|---:|---:|
+| Four dependent FP64 fused multiply-adds | 429.6 | 431.8 | −0.5% |
+| Eight independent FP32 fused multiply-adds | 174.2 | 114.7 | +52.0% |
+| Eight independent four-lane FP32 NEON FMLAs | 65.1 | 62.9 | +3.5% |
+| Doom loop: indexed vector multiply and negate twice | 132.1 | 267.8 | −50.7% |
+| 4×4 FP32 tile: 16 indexed vector FMAs | 266.3 | 470.2 | −43.4% |
+| 4,096 complete 64×64 FP32 products | 239.4 | 231.1 | +3.6% |
+| 512 complete 128×128 FP32 products | 219.8 | 160.5 | +36.9% |
+| Mixed C: hash, memory, scalar FP and NEON | 144.3 | 313.5 | −54.0% |
+
+On [December 14](../archive/perf/waydroid-2026-12-14.md), with an older build, FrostJIT reached
+17,034 (51.74% of native) against libndk's 18,540 (56.31%), and libndk was 1.74 times as fast on
+independent NEON operations.
+
+In a [separate December 15 comparison](../archive/perf/android-coremark-cache-2026-12-15.md),
+using a fresh offline native Bionic control each round, FrostJIT reached **19,031 iter/s** with the disk
+cache off, **13,799** while recording and **17,990** on replay. Replay was 5.21% slower than cache-off
+by paired median. This measures sustained CoreMark throughput, not launch time or game FPS.
+
+## Translating code
+
+How long it takes to translate about 500,000 blocks of code, before and after several threads could do it at once (median of seven runs):
+
+| Threads | Before | 2.0.0-rc.1 |
+|---|---|---|
+| 1 | 2.49 s | 2.09 s |
+| 2 | 3.53 s | 1.09 s |
+| 4 | 3.71 s | 0.59 s |
+| 8 | 3.99 s | 0.39 s |
+| 16 | 4.14 s | 0.41 s |
+
+"Before" is the version just before this change, with Carry already on, not beta.3. Compared with it, starting the Android runtime spends 12% less time translating
+and uses 10% fewer CPU cycles. That comparison did not time game launches. The [Melon Sandbox test](#melon-sandbox-startup)
+below measured a different change.
+
+## Graphics registration at startup
+
+Bifrost now checks for duplicate graphics functions as it registers them in each library.
+The [short process tests](../archive/perf/graphics-startup-2026-12-15.md) measured launch through
+exit. With the disk cache off, the dynamically linked Android program went from 75.52 to
+70.62 ms. With a merged cache it went from 58.05 to 53.46 ms. These timings include
+the program's own work.
+
+## Small programs
+
+Each benchmark with the interpreter and with the JIT in rc.2, pinned to one core (median of three runs, November 29). The JIT times include translating.
+
+| Benchmark | Interpreter | JIT | Speedup |
+|---|---|---|---|
+| fib(35) | 6.74 s | 0.056 s | ~120x |
+| memcpy 256 MiB | 202 MiB/s | ~12,750 MiB/s | ~63x |
+| qsort 100K ints | 4.25 s | 0.063 s | ~67x |
+| matrix 256×256 | 12.0 MFLOPS | ~1,286 MFLOPS | ~107x |
+| bench_mips (800M instructions) | ~53 MIPS | ~4,545 MIPS | ~86x |
+
+You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2 and PCLMULQDQ when the CPU
+has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](../Apps/doom3.md).
+
+## Melon Sandbox startup
+
+In [three offline launch pairs](../archive/perf/melon-startup-2026-12-14.md),
+the median first frame arrived in 16.75 s with an empty JIT disk cache and
+13.33 s with a populated one. A separate profile found zlib decompression
+was the busiest individual routine in the wait after the window opened.
+Timing began after the Binder broker was ready and ended at Unity's first presentation.
+The test compared empty and populated caches only. It did not measure the default cache-off
+mode, menu readiness or gameplay stutter.
+
+## Software windows and Solar Smash
+
+Software windows now draw into an Android Surface. In [two comparisons with a local WebView workload](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15),
+the app used less memory with the Surface path, but the size of the difference varied between runs.
+The graphics queue still needs buffers. Solar Smash also retained separate Chromium buffers as ads refreshed.
+
+## Game-style kernels
+
+Nine kernels rebuilt from engine shapes (hash, a VM loop, an audio mixer, collision, particles, culling, animation blending,
+skinning and 4x4 matrix multiplication) take about 3.9 times as long as an x86-64 build of the same source, as a geometric
+mean. The worst is culling at about 13 times. They are a reconstruction that isn't in the tree, so they can't be re-run from a
+checkout. Details: [the 2026-12-04 checkpoint](../archive/JIT-history.md#common-neon-forms-out-of-the-interpreter-2026-12-04).

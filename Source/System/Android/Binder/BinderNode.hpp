@@ -142,6 +142,7 @@ private:
     uint32_t max_threads_ = 15;
     uint64_t mapping_ = 0, mapping_size_ = 0;
     uint64_t queued_bytes_ = 0;
+    bool refusal_reported_ = false;  // its first transaction refused for a limit printed the limits line (command)
     Memory* memory_ = nullptr;
     int arena_fd_ = -1;
     uint32_t sender_uid_ = 0;
@@ -174,7 +175,8 @@ private:
     int translate_objects(BinderNode&, Event&, Memory&, const bf_binder_transaction&, int tid,
                           FdTable&, bool accepts_fds = false, uint64_t buffers_size = 0, const TransactionInput* input = nullptr);
     int death_command(uint32_t, const uint8_t*, int);
-    void prune_death(Handle&);
+    void prune_handle(std::map<uint32_t, Handle>::iterator);
+    void forget_if_unused(std::shared_ptr<Object>);
     void notify_death(const std::shared_ptr<BinderDeath>&);
     void close_buffer_fds(uint64_t);
     int reference_command(uint32_t, const uint8_t*);

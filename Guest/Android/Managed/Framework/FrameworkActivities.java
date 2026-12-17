@@ -15,6 +15,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Binder;
@@ -92,6 +93,7 @@ final class FrameworkActivities {
     private Instrumentation instrumentation;
     private Application application;
     private volatile boolean background;
+    private final java.util.concurrent.atomic.AtomicBoolean choosingDocument = new java.util.concurrent.atomic.AtomicBoolean();
     private long nextTaskPoll;
     boolean isBackground() { return background; }
 
@@ -199,6 +201,7 @@ final class FrameworkActivities {
         this.instrumentation = instrumentation;
         this.application = application;
         main = new Handler(Looper.getMainLooper());
+        FrameworkNotificationConsent.resumedActivity = this::resumedTop;
         remote.attach(application, main);
         Record record = new Record(root, info, intent, token, null, null, -1);
         record.reported = new Configuration(root.getResources().getConfiguration());
@@ -217,6 +220,20 @@ final class FrameworkActivities {
             if (main == null) throw new UnsupportedOperationException("activity_task.startActivity");
         }
         ComponentName component = intent.getComponent();
+        if (FrameworkDocuments.requested(intent) && requestCode >= 0 && resultTo != null) {
+            if (background || resumedTop() == null || find(resultTo) != top()
+                    || android.os.SystemClock.elapsedRealtime() - lastInput > BROWSER_INPUT_WINDOW_MS)
+                return START_INTENT_NOT_RESOLVED;
+            if (!choosingDocument.compareAndSet(false, true)) {
+                documentResult(resultTo, resultWho, requestCode, null);
+            } else {
+                Thread worker = new Thread(() -> chooseDocument(intent, resultTo, resultWho, requestCode),
+                        "AsgardDocumentPicker");
+                worker.setDaemon(true);
+                worker.start();
+            }
+            return START_SUCCESS;
+        }
         if (homeIntent(intent)) {
             FrameworkProcessRuntime.host(new org.json.JSONObject().put("operation", "home"));
             return START_SUCCESS;
@@ -284,6 +301,40 @@ final class FrameworkActivities {
         return START_SUCCESS;
     }
 
+    // Waiting for a desktop save dialog must not occupy either Android's UI thread or the host supervisor.
+    private void chooseDocument(Intent intent, IBinder token, String who, int request) {
+        Intent result = null;
+        try {
+            result = FrameworkDocuments.select(intent, () -> {
+                Record caller = find(token);
+                return caller != null && caller == top() && !caller.activity.isFinishing();
+            });
+        } catch (Exception refused) {
+            System.out.println("APP_DOCUMENT_EXPORT_UNAVAILABLE");
+        } finally {
+            choosingDocument.set(false);
+        }
+        documentResult(token, who, request, result);
+    }
+
+    private void documentResult(IBinder token, String who, int request, Intent chosen) {
+        main.post(() -> {
+            Record caller = find(token);
+            if (caller == null || caller != top() || caller.activity.isFinishing()) {
+                if (chosen != null) FrameworkDocuments.abandon(chosen);
+                return;
+            }
+            try {
+                method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
+                        Intent.class, String.class).invoke(caller.activity, who, request,
+                        chosen == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, chosen, "bifrost");
+            } catch (Exception error) {
+                if (chosen != null) FrameworkDocuments.abandon(chosen);
+                throw new RuntimeException("Unable to deliver document result", error);
+            }
+        });
+    }
+
     // The web page an ACTION_VIEW Intent asks for, or null: an http(s) URL for
     // the default browser (or Chrome by name), and the Play Store's web page
     // for a market: link or a Play URL addressed to the store. Intents that
@@ -302,10 +353,11 @@ final class FrameworkActivities {
     }
 
     // GrantPermissionsActivity: RESULT_OK with each requested name and its
-    // grant. This profile has no permission UI, so a permission not granted
-    // at install time stays denied, as when the user declines. Like the
-    // controller's translucent Activity, the caller pauses, receives the
-    // result, then resumes.
+    // grant. The only permission with a question is POST_NOTIFICATIONS
+    // (FrameworkNotificationConsent); any other not granted at install time
+    // stays denied, as when the user declines. Like the controller's
+    // translucent Activity, the caller pauses, receives the result, then
+    // resumes.
     // Activity.requestPermissions records its request (mHasCurrentPermissionsRequest)
     // only after startActivityForResult returns; on Android the result
     // arrives later from another process. A request made off the main thread
@@ -335,6 +387,20 @@ final class FrameworkActivities {
     private void grantResult(String[] names, Record caller, String resultWho, int requestCode)
             throws Exception {
         if (caller == null) return;
+        // The question for POST_NOTIFICATIONS is an ordinary dialog over the caller, which stays resumed while it is
+        // up; the result follows the answer. A dismissed question denies once. An Activity that finished meanwhile
+        // gets no result.
+        PackageInfo installed = packages.installedPackage();
+        if (installed != null && FrameworkNotificationConsent.request(caller.activity, installed, names, () -> {
+            if (caller.activity.isFinishing()) return;
+            try { deliverGrants(names, caller, resultWho, requestCode); }
+            catch (Exception error) { throw new RuntimeException("Unable to deliver permission result", error); }
+        })) return;
+        deliverGrants(names, caller, resultWho, requestCode);
+    }
+
+    private void deliverGrants(String[] names, Record caller, String resultWho, int requestCode)
+            throws Exception {
         int[] grants = new int[names.length];
         for (int i = 0; i < names.length; i++)
             grants[i] = packages.checkPermission(names[i], application.getApplicationInfo().uid,
@@ -356,6 +422,15 @@ final class FrameworkActivities {
     private void launch(ActivityInfo info, Intent intent, IBinder resultTo, String resultWho,
             int requestCode) throws Exception {
         Record caller = resultTo != null && requestCode >= 0 ? find(resultTo) : null;
+        // The SDK's local resolution Activity pauses the game before requesting the remote
+        // Google window. That request is already denied for this session; return its
+        // canceled result without pausing the caller or starting a doomed Activity.
+        if ("com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity".equals(info.name)
+                && "0".equals(System.getenv("BIFROST_ANDROID_GOOGLE_ACCOUNT"))) {
+            System.out.println("APP_ACTIVITY_GOOGLE_CANCELED " + info.name);
+            if (caller != null) deliverRemote(resultTo, resultWho, requestCode, Activity.RESULT_CANCELED, null);
+            return;
+        }
         Record below = top();
         // The caller pauses before the new Activity is created.
         if (below != null && resumedState(below.activity)) pause(below.activity);
@@ -388,6 +463,7 @@ final class FrameworkActivities {
                 resume(activity);
                 show(activity);
                 System.out.println("APP_ACTIVITY_RESUMED " + info.name);
+                FrameworkNotificationConsent.activityResumed();
             }
             // Once the new Activity is visible, the ones it covers stop.
             for (Record revealed : ensureVisibility()) setVisible(revealed.activity, true);
@@ -498,6 +574,34 @@ final class FrameworkActivities {
         if (record == null) return false;
         record.resultCode = resultCode;
         record.resultData = data;
+        return true;
+    }
+
+    // ActivityClientController.isTopOfTask: the topmost Activity that is not finishing.
+    synchronized boolean isTopOfTask(IBinder token) {
+        for (int i = stack.size() - 1; i >= 0; --i)
+            if (!stack.get(i).activity.isFinishing()) return stack.get(i).token == token;
+        return false;
+    }
+
+    // Task.shouldUpRecreateTaskLocked: Up needs a new task when the parent's affinity is not this Activity's.
+    synchronized boolean shouldUpRecreateTask(IBinder token, String affinity) {
+        Record record = find(token);
+        return record != null && (record.info.taskAffinity == null || !record.info.taskAffinity.equals(affinity));
+    }
+
+    // ActivityClientController.finishActivityAffinity: the Activity and those directly below it with its affinity
+    // finish. The caller marks itself finished from the answer; the others are finished here.
+    boolean finishAffinity(IBinder token) {
+        List<Record> below = new ArrayList<>();
+        synchronized (this) {
+            Record record = find(token);
+            if (record == null) return false;
+            for (int i = stack.indexOf(record) - 1; i >= 0
+                    && java.util.Objects.equals(stack.get(i).info.taskAffinity, record.info.taskAffinity); --i)
+                below.add(stack.get(i));
+        }
+        for (Record each : below) each.activity.finish();
         return true;
     }
 
@@ -889,6 +993,16 @@ final class FrameworkActivities {
 
     private synchronized Record top() {
         return stack.isEmpty() ? null : stack.get(stack.size() - 1);
+    }
+
+    // The Activity on top while it is resumed (FrameworkNotificationConsent puts its question over it), or null.
+    private Activity resumedTop() {
+        try {
+            Record record = top();
+            return record != null && resumedState(record.activity) ? record.activity : null;
+        } catch (Exception error) {
+            return null;
+        }
     }
 
     synchronized boolean contains(IBinder token) { return find(token) != null; }

@@ -6,11 +6,11 @@
 
 Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 
-[Website](https://sloppyman2567.github.io/bifrost-emu/) · [Install](Docs/INSTALL.md) · [What has been run](Docs/COMPATIBILITY.md) · [Screenshots](Docs/SCREENSHOTS.md) · [Changelog](Docs/CHANGELOG.md)
+[Website](https://sloppyman2567.github.io/bifrost-emu/) · [Install](Docs/Players/INSTALL.md) · [Play an APK](Docs/Players/ANDROID_APK.md) · [What has been run](Docs/Players/COMPATIBILITY.md) · [Screenshots](Docs/Players/SCREENSHOTS.md) · [Changelog](Docs/Project/CHANGELOG.md)
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
-[![Version: 2.0.0-rc.3](https://img.shields.io/badge/version-2.0.0--rc.3-green.svg)](Docs/CHANGELOG.md)
-[![Android games: 15 of 19 playable](https://img.shields.io/badge/Android%20games-15%20of%2019%20playable-brightgreen.svg)](Docs/COMPATIBILITY.md)
+[![Version: 2.0.0](https://img.shields.io/badge/version-2.0.0-green.svg)](Docs/Project/CHANGELOG.md)
+[![Android games: 16 of 19 playable](https://img.shields.io/badge/Android%20games-16%20of%2019%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
 <img src="Docs/Images/SpongeBob-2026-11-29/gameplay-loop.webp" alt="SpongeBob: Krusty Cook-Off played on an ultrawide monitor at 60 FPS (Android)" width="100%">
@@ -23,47 +23,39 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 
 ## What it is
 
-Give bifrost-emu an `.apk` or an ARM64 program and it runs it on your PC, using your own graphics card, sound and controller.
-There is no phone, no emulated device and no virtual machine to set up. It translates the program while it runs.
-
-| | |
-|---|---|
-| Bifrost | Runs ARM64 Linux programs: command-line tools, SDL and OpenGL games, Vulkan games. |
-| Asgard | Its Android layer. `bifrost-emu game.apk` installs a game and starts it, and `asgard launcher` opens a library of what you installed. |
-
-> [!NOTE]
-> This is a release candidate. Most games tried so far play well, but it isn't production grade yet, so expect
-> some rough edges, especially with Android apps.
-> [What has been run](Docs/COMPATIBILITY.md) says which.
+Bifrost translates ARM64 code as it runs. You don't need a phone or a virtual machine.
+For Android games, **Asgard** handles installation, settings and the game library.
+For ARM64 Linux programs, use **bifrost-emu** directly.
 
 ## Quick start
 
-You need an x86_64 Linux PC with SSE4.1 and FMA3, about 1.3 GB to download and about 1.3 GB of disk for the Android part.
+Already installed? [Open a game in Asgard](Docs/Players/ANDROID_APK.md).
+
+For Android, you'll need x86_64 Linux with SSE4.1 and FMA3, Git, Make and Python 3.12+.
+Allow about 1.3 GB for the Android download. [Check requirements or choose another install method](Docs/Players/INSTALL.md).
 
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu
-make bootstrap       # installs what it needs, builds, downloads the Android runtime; under ~/.local
+make bootstrap
+export PATH="$HOME/.local/bin:$PATH"
+asgard launcher
 ```
 
-`sh install.sh` asks instead: the emulator alone (then whether to add a Linux rootfs) or the emulator with Asgard.
+Already built and provisioned the checkout? Run `make install-local` (option **3** in `sh install.sh`) to copy it to `~/.local` without an AppImage, a rebuild, or a download.
 
-Add `~/.local/bin` to your `PATH`. If a download stops, run the command again: it resumes. Then:
+Drop an APK, APKM, APKS or XAPK into the library, select the game and choose **Play**.
+To install and play directly, run `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
 
-```bash
-bifrost-emu game.apk              # installs and runs an Android app (.apk, .apkm, .apks, .xapk)
-asgard launcher                   # a library of the apps you installed
-bifrost-emu ./program-arm64       # runs an ARM64 Linux program
-bifrost-emu --setup-rootfs        # once, if a Linux program needs shared libraries
-```
-
-Updating, removing, Debian packages and immutable systems such as Bazzite are in [Install and update](Docs/INSTALL.md).
+**Only running ARM64 Linux programs?** Use `sh install.sh` instead of `make bootstrap` and choose **1**.
+Use the same PATH line. For a static binary, run `bifrost-emu ./program-arm64`. For a dynamically linked
+program, use `bifrost-emu --setup-rootfs` (about 4 MB) if you need the Linux libraries, then run `bifrost-emu ./program-arm64`.
 
 ## Does my game run?
 
-15 of the 19 Android games tried so far are playable on bifrost-emu, according to the people who played them: SpongeBob Krusty
-Cook-Off, Azur Lane, Arknights, Umamusume (Global), Subway Surfers, Goat Simulator and more. Zenless Zone Zero and Solar Smash run but can
-crash, and Roblox and TrickCal don't work yet. On the Linux side, 4 of 5 games are playable, including Neverball and Doom 3. The full list,
-with versions, frame rates and known problems, is [What has been run](Docs/COMPATIBILITY.md).
+Players report **16 of 19 Android games** and **4 of 5 Linux games** playable.
+Solar Smash can still freeze if you maximize the window while pressing Play.
+Zenless Zone Zero can crash at login. Roblox and TrickCal are blocked.
+[Check the tested versions and known issues](Docs/Players/COMPATIBILITY.md) before downloading a game.
 
 ## Good to know
 
@@ -71,25 +63,25 @@ with versions, frame rates and known problems, is [What has been run](Docs/COMPA
 |---|---|
 | Android is experimental | Google Play services come from microG. Google sign-in works in Zenless Zone Zero, Arknights and Azur Lane (maintainer-reported), and Hungry Shark World connects through Play Games; other games' Play Games sign-in may still fail. Media decoding and many system services are partial or missing. |
 | ARM64 only | An app that ships only 32-bit ARM or x86 code cannot start. |
-| x86_64 Linux only | Other distributions should work, but only Ubuntu 24.04 is tested in CI; see the [support matrix](Docs/SUPPORT.md). |
+| x86_64 Linux only | Other distributions should work, but only Ubuntu 24.04 is tested in CI; see the [support matrix](Docs/Players/SUPPORT.md). |
 
 > [!WARNING]
-> Read the [security model](Docs/SECURITY.md) before running a program you do not trust.
+> Read the [security model](Docs/Project/SECURITY.md) before running a program you do not trust.
 
 ## Learn more
 
-| I want to | Read |
-|---|---|
-| Install, update or remove | [Install and update](Docs/INSTALL.md) |
-| Manage Android apps, settings and saves | [APK guide](Docs/Android/ANDROID_APK.md) |
-| Run Linux programs that need libraries | [Rootfs guide](Docs/ROOTFS.md) |
-| See what is planned | [Roadmap](Docs/roadmap.md) and [changelog](Docs/CHANGELOG.md) |
-| Build it, change settings, report a bug or contribute | [Build, configure and contribute](Docs/BUILDING.md) |
-| Understand how it works | [Source layout](Docs/ARCHITECTURE.md), [JIT guide](Docs/JIT.md), [profiling](Docs/PROFILING.md), [speed](Docs/PERFORMANCE.md) |
-| Use it from my own program | [Embedding](Docs/EMBEDDING.md) |
-| Run the tests | [Test guide](Docs/TESTS.md) |
+[All guides](Docs/README.md) · [Controls and display](Docs/Players/Controls.md) · [Saves and updates](Docs/Players/Saves.md)
+
+- [Install, update or remove Bifrost](Docs/Players/INSTALL.md)
+- [Install a game, change settings or troubleshoot Asgard](Docs/Players/ANDROID_APK.md)
+- [Set up libraries for Linux programs](Docs/Development/ROOTFS.md#installing-one)
+- [Roadmap](Docs/Project/roadmap.md) and [changelog](Docs/Project/CHANGELOG.md)
+
+### For developers
+
+[Build and contribute](Docs/Development/BUILDING.md) · [Source layout](Docs/Development/ARCHITECTURE.md) · [Developer guides and references](Docs/Development/README.md)
 
 ## License
 
 The original code is under the [Unlicense](LICENSE). Reused Android material keeps its own licence, and so do third-party
-fixtures and game assets: see [LICENSES/](LICENSES/README.md) and the [third-party notes](Docs/THIRD_PARTY.md).
+fixtures and game assets: see [LICENSES/](LICENSES/README.md) and the [third-party notes](Docs/Project/THIRD_PARTY.md).

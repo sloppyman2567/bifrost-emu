@@ -17,6 +17,7 @@
 #include <deque>
 #include <dlfcn.h>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #if defined(__SSE2__)
@@ -72,8 +73,10 @@ PadCursorMode current_pad_cursor_mode() {
   X(GetDisplayForWindow) X(GetDisplayBounds) X(GetCurrentDisplayMode) X(GetTicksNS) X(GetSystemTheme) \
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
   X(PushEvent) X(GetScancodeFromName) X(GetKeyFromScancode) X(SetWindowAspectRatio) X(GetModState) X(SetWindowFullscreen) \
+  X(AddEventWatch) X(RemoveEventWatch) \
   X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
-  X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct)
+  X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
+  X(GetClipboardText) X(SetClipboardText) X(free)
 // libSDL3.so.0 from the system; else the copy Tools/Fetch/fetch-sdl3.py builds for hosts without SDL3:
 // <prefix>/lib/bifrost beside an installed emulator, or Tools/sdl3/lib in the checkout above the executable.
 void *open_sdl3() {
@@ -139,6 +142,9 @@ AppFit g_fit;
 class WaylandPixels;
 // Every live layer, so a changed fit repositions them without waiting for the app to redraw.
 std::vector<WaylandPixels *> g_layers;
+// A scale event can refit a layer while the renderer updates or releases it. Guard the list and its
+// layers' geometry, but never hold this across an SDL poll, EGL call or Wayland roundtrip.
+std::mutex g_layer_geometry_mu;
 // Maps a layer's pixel-sized buffers onto the parent window's desktop
 // coordinates, as SDL does for the primary surface. wp_viewporter scales by
 // any (fractional) ratio; without it, an integer ratio uses the core buffer
@@ -269,7 +275,7 @@ int android_key(SDL_Scancode key) {
 }
 #endif
 #if defined(BIFROST_USE_SDL3)
-// Popup layers receive straight-alpha 0xAARRGGBB rows from the guest renderer.
+// Legacy popups, solid dim layers and host overlays supply straight-alpha ARGB.
 inline uint32_t premultiply(uint32_t p) {
   const uint32_t a = p >> 24;
   if (a == 255) return p;
@@ -350,8 +356,18 @@ inline void premultiply_rows(uint32_t *out, const uint32_t *in, size_t n) {
 class PixelLayer {
 public:
   virtual ~PixelLayer() = default;
+  // Android RGBA is already premultiplied. Only exchange R and B for an ARGB destination.
+  static void copy_row(uint32_t *out, const uint32_t *in, size_t n, bool rgba) {
+    if (!rgba) return premultiply_rows(out, in, n);
+    for (size_t i = 0; i < n; ++i) {
+      const uint32_t p = in[i];
+      out[i] = (p & 0xff00ff00u) | ((p & 255) << 16) | ((p >> 16) & 255);
+    }
+  }
+
   // `changed` is the part of argb that differs from the last show (null: all of it).
-  virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed) = 0;
+  virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
+                   int32_t rgba_stride = 0) = 0;
   virtual uintptr_t native_layer() const = 0;
 };
 // A desynchronized subsurface with shared-memory buffers. Its empty input
@@ -387,13 +403,19 @@ public:
     subsurface_ = wl_subcompositor_get_subsurface(subcompositor_, surface_, parent_);
     wl_subsurface_set_desync(subsurface_);
     scale_.attach(surface_, compositor_version_);
-    g_layers.push_back(this);
+    {
+      std::lock_guard lock(g_layer_geometry_mu);
+      g_layers.push_back(this);
+    }
     wl_region *none = wl_compositor_create_region(compositor_);
     wl_surface_set_input_region(surface_, none);
     wl_region_destroy(none);
   }
   ~WaylandPixels() override {
-    g_layers.erase(std::remove(g_layers.begin(), g_layers.end(), this), g_layers.end());
+    {
+      std::lock_guard lock(g_layer_geometry_mu);
+      g_layers.erase(std::remove(g_layers.begin(), g_layers.end(), this), g_layers.end());
+    }
     for (auto &buffer : buffers_) release(buffer);
     scale_.reset();
     if (subsurface_) wl_subsurface_destroy(subsurface_);
@@ -408,42 +430,45 @@ public:
   }
   bool ready() const { return surface_ != nullptr; }
   wl_surface* surface() const { return surface_; }
-  void buffer_transform(int32_t transform) { scale_.buffer_transform(transform); }
+  void buffer_transform(int32_t transform) {
+    std::lock_guard lock(g_layer_geometry_mu);
+    scale_.buffer_transform(transform);
+  }
   uintptr_t native_layer() const override { return reinterpret_cast<uintptr_t>(surface_); }
   void below(uintptr_t sibling) {
     if (sibling) { wl_subsurface_place_below(subsurface_, reinterpret_cast<wl_surface*>(sibling)); wl_surface_commit(parent_); }
   }
   // The last geometry again, after the window's fit changed.
-  void refit() {
-    if (surface_ && last_w_ > 0) {
-      geometry(last_x_, last_y_, last_w_, last_h_, last_scaled_);
+  void refit_locked(const PixelRatio &owner) {
+    if (ratio_ == owner && surface_ && last_w_ > 0) {
+      geometry_locked(last_x_, last_y_, last_w_, last_h_, last_scaled_);
       wl_surface_commit(surface_); wl_display_flush(display_);
     }
   }
   // A frame of w x h app pixels at (x, y); `scaled` when the buffer behind it has another size (EGL layers only).
   void geometry(int32_t x, int32_t y, int32_t w, int32_t h, bool scaled = false) {
-    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h; last_scaled_ = scaled;
-    // Desktop units per app pixel: the window's pixel ratio divided by the fit scale.
-    const double fit = g_fit.scale.load();
-    const double ratio = ratio_->load() / fit;
-    scale_.apply(w, h, ratio, scaled);
-    const double window_ratio = ratio_->load();
-    const int32_t dx = int32_t(std::lround((x * fit + g_fit.x.load()) / window_ratio));
-    const int32_t dy = int32_t(std::lround((y * fit + g_fit.y.load()) / window_ratio));
-    if (dx != x_ || dy != y_) {
-      wl_subsurface_set_position(subsurface_, dx, dy);
-      wl_surface_commit(parent_);
-      x_ = dx; y_ = dy;
-    }
+    std::lock_guard lock(g_layer_geometry_mu);
+    geometry_locked(x, y, w, h, scaled);
+  }
+  // Only show() commits a surface it drew, and a paused video sends it no next frame: apply a new size to the pixels
+  // held, stretched until one comes. Not to another cut of the frame (a layer scrolled partly off), which stretching
+  // would distort, nor to a native window's surface, which is EGL's to commit.
+  void apply_to_held(int32_t w, int32_t h) {
+    std::lock_guard lock(g_layer_geometry_mu);
+    if (!holds_shape(w, h)) return;
+    wl_surface_commit(surface_); wl_display_flush(display_);
   }
   void hide() {
+    std::lock_guard lock(g_layer_geometry_mu);
     if (!surface_) return;
+    held_w_ = held_h_ = 0;
     wl_surface_attach(surface_, nullptr, 0, 0);
     wl_surface_commit(surface_); wl_display_flush(display_);
   }
 
   // Only what the target buffer lacks is copied: the change, and what changed while the other buffer was shown.
-  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed) override {
+  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
+           int32_t rgba_stride = 0) override {
     wl_display_dispatch_queue_pending(display_, queue_);  // buffer releases
     Buffer *target = nullptr;
     for (auto &buffer : buffers_)
@@ -457,12 +482,15 @@ public:
     copy.unite(change);
     auto *out = static_cast<uint32_t *>(target->data);
     for (int32_t row = copy.y0; row < copy.y1; ++row)
-      premultiply_rows(out + size_t(row) * w + copy.x0, argb + size_t(row) * w + copy.x0, size_t(copy.width()));
+      copy_row(out + size_t(row) * w + copy.x0, argb + size_t(row) * (rgba_stride ? rgba_stride : w) + copy.x0,
+               size_t(copy.width()), rgba_stride != 0);
     target->stale = {};
     for (auto &buffer : buffers_)
       if (&buffer != target) buffer.stale.unite(change);
     target->busy = true;
-    geometry(x, y, w, h);
+    std::lock_guard lock(g_layer_geometry_mu);
+    held_w_ = w; held_h_ = h;
+    geometry_locked(x, y, w, h);
     wl_surface_attach(surface_, target->buffer, 0, 0);
     // Damage says what differs from the buffer shown before, which held everything but `change`.
     if (compositor_version_ >= 4) {
@@ -475,6 +503,29 @@ public:
     return 0;
   }
 private:
+  // The caller holds g_layer_geometry_mu while referring to the last frame or submitting its geometry.
+  void geometry_locked(int32_t x, int32_t y, int32_t w, int32_t h, bool scaled = false) {
+    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h; last_scaled_ = scaled;
+    // Desktop units per app pixel: the window's pixel ratio divided by the fit scale.
+    const double fit = g_fit.scale.load();
+    const double ratio = ratio_->load() / fit;
+    // Held pixels of another size are stretched to the frame, which needs a destination at a ratio of 1 too.
+    const bool stretched = holds_shape(w, h) && (w != held_w_ || h != held_h_);
+    scale_.apply(w, h, ratio, scaled || stretched);
+    const double window_ratio = ratio_->load();
+    const int32_t dx = int32_t(std::lround((x * fit + g_fit.x.load()) / window_ratio));
+    const int32_t dy = int32_t(std::lround((y * fit + g_fit.y.load()) / window_ratio));
+    if (dx != x_ || dy != y_) {
+      wl_subsurface_set_position(subsurface_, dx, dy);
+      wl_surface_commit(parent_);
+      x_ = dx; y_ = dy;
+    }
+  }
+  // Whether the pixels held have a w x h frame's shape, to within 1% (a resized layer rounds each side).
+  bool holds_shape(int32_t w, int32_t h) const {
+    const int64_t a = int64_t(w) * held_h_, b = int64_t(h) * held_w_;
+    return held_w_ > 0 && std::llabs(a - b) * 100 <= a;
+  }
   // stale: the part of the pixels that changed since this buffer last held them (all of a new buffer).
   struct Buffer { wl_buffer *buffer = nullptr; void *data = nullptr; size_t size = 0; int32_t w = 0, h = 0; bool busy = false;
                   PixelBox stale; };
@@ -515,6 +566,7 @@ private:
   SurfaceScale scale_;
   Buffer buffers_[2];
   int32_t x_ = INT32_MIN, y_ = INT32_MIN; // desktop coordinates
+  int32_t held_w_ = 0, held_h_ = 0;  // the pixels show() last put up; 0 for none, as on a native window's surface
   int32_t last_x_ = 0, last_y_ = 0, last_w_ = 0, last_h_ = 0; // app pixels
   bool last_scaled_ = false;
 };
@@ -630,7 +682,8 @@ public:
     if (shown) XMapWindow(display_, window_); else XUnmapWindow(display_, window_);
     XFlush(display_);
   }
-  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *) override {
+  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *,
+           int32_t rgba_stride = 0) override {
     if (!window_) {
       XSetWindowAttributes settings{};
       settings.colormap = colormap_;
@@ -649,7 +702,10 @@ public:
     if (!argb) { XFlush(display_); return 0; }
     pixels_.resize(size_t(w) * h);
     const uint32_t keep = alpha_ ? 0xffffffffu : 0xffffffu;
-    for (size_t i = 0; i < pixels_.size(); ++i) pixels_[i] = premultiply(argb[i]) & keep;
+    for (int row = 0; row < h; ++row)
+      copy_row(pixels_.data() + size_t(row) * w, argb + size_t(row) * (rgba_stride ? rgba_stride : w),
+               w, rgba_stride != 0);
+    if (!alpha_) for (auto &pixel : pixels_) pixel &= keep;
     XImage *image = XCreateImage(display_, visual_, unsigned(depth_), ZPixmap, 0,
                                  reinterpret_cast<char *>(pixels_.data()), unsigned(w), unsigned(h), 32, w * 4);
     if (!image) return -ENOMEM;
@@ -702,6 +758,7 @@ public:
   int resize(int32_t width, int32_t height, bool) override {
     if (!window_ || width <= 0 || height <= 0) return -EINVAL;
     pixels_->geometry(0, 0, width, height);
+    pixels_->apply_to_held(width, height);
     egl_.resize(window_, width, height, 0, 0);
     return 0;
   }
@@ -718,6 +775,7 @@ public:
     const int32_t shown_w = swap ? layer.buffer_h : layer.buffer_w, shown_h = swap ? layer.buffer_w : layer.buffer_h;
     pixels_->buffer_transform(wayland_buffer_transform(layer.transform));
     pixels_->geometry(layer.x, layer.y, layer.w, layer.h, shown_w != layer.w || shown_h != layer.h);
+    pixels_->apply_to_held(layer.w, layer.h);
     egl_.resize(window_, layer.buffer_w, layer.buffer_h, 0, 0);
     return 0;
   }
@@ -817,6 +875,33 @@ public:
     return 0;
 #else
     (void)cursor;
+    return -ENOTSUP;
+#endif
+  }
+  int poll_clipboard(std::string &text) override {
+#if defined(BIFROST_USE_SDL3)
+    if (!window_ || !clipboard_stale_ || !(sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS)) return 0;
+    clipboard_stale_ = false;
+    // Reads from the client that owns it; SDL bounds how long it waits for the data.
+    char *raw = sdl_.GetClipboardText();
+    if (!raw) return fail("GetClipboardText");
+    const size_t length = std::strlen(raw);
+    const bool carried = length > 0 && length <= BIFROST_WINDOW_CLIPBOARD_MAX;
+    if (carried) text.assign(raw, length);
+    sdl_.free(raw);
+    return carried ? 1 : 0;
+#else
+    (void)text;
+    return -ENOTSUP;
+#endif
+  }
+  int set_clipboard(const std::string &text) override {
+#if defined(BIFROST_USE_SDL3)
+    if (!window_) return -ENODEV;
+    if (!(sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS)) return -EACCES;
+    return sdl_.SetClipboardText(text.c_str()) ? 0 : fail("SetClipboardText");
+#else
+    (void)text;
     return -ENOTSUP;
 #endif
   }
@@ -1025,6 +1110,8 @@ public:
     window_ = configured ? sdl_.CreateWindowWithProperties(props) : nullptr;
     sdl_.DestroyProperties(props);
     if (!window_) { sdl_.QuitSubSystem(SDL_INIT_VIDEO); return fail("window creation"); }
+    sdl_.AddEventWatch(watch_window, this);
+    declare_window_geometry();
     if (!update_ratio(width_, height_)) { close(); return fail("window size query"); }
     panel_long_ = std::max(width, height); panel_short_ = std::min(width, height);
     open_panel_w_ = open_panel_h_ = 0;
@@ -1056,6 +1143,7 @@ public:
     mouse_fingers_ = 0;
     visible_ = true;
     dark_ = false;
+    clipboard_stale_ = false;
     gestures_ = {};
     pending_.clear();
     for (Pad &pad : pads_) sdl_.CloseGamepad(pad.handle);
@@ -1073,6 +1161,7 @@ public:
         if (shape) sdl_.DestroyCursor(shape);
         shape = nullptr;
       }
+      sdl_.RemoveEventWatch(watch_window, this);
       sdl_.DestroyWindow(window_);
       window_ = nullptr;
       sdl_.QuitSubSystem(SDL_INIT_VIDEO);
@@ -1155,12 +1244,12 @@ public:
     return popup_layer_show(id, x, y, w, h, argb, nullptr);
   }
   int update_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
-                   int32_t cx, int32_t cy, int32_t cw, int32_t ch) override {
+                   int32_t cx, int32_t cy, int32_t cw, int32_t ch, int32_t rgba_stride) override {
     const PixelBox changed = PixelBox::of(cx, cy, cw, ch);
-    return popup_layer_show(id, x, y, w, h, argb, &changed);
+    return popup_layer_show(id, x, y, w, h, argb, &changed, rgba_stride);
   }
   int popup_layer_show(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb,
-                       const PixelBox *changed) {
+                       const PixelBox *changed, int32_t rgba_stride = 0) {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return -ENODEV;
     auto &layer = popups_[id];
@@ -1184,9 +1273,9 @@ public:
       }
       if (!layer) { popups_.erase(id); return -ENOTSUP; }
     }
-    return layer->show(x, y, w, h, argb, changed);
+    return layer->show(x, y, w, h, argb, changed, rgba_stride);
 #else
-    (void)id; (void)x; (void)y; (void)w; (void)h; (void)argb; (void)changed;
+    (void)id; (void)x; (void)y; (void)w; (void)h; (void)argb; (void)changed; (void)rgba_stride;
     return -ENOTSUP;
 #endif
   }
@@ -1326,6 +1415,13 @@ private:
         save_size();  // now: a game may kill its own process while it closes, and close() then never runs
         out.type = BIFROST_WINDOW_CLOSE; return 1;
       }
+      // The desktop clipboard may have changed: Wayland offers it to a window as it gains focus, and a change made
+      // while focused arrives as an update (our own sets are marked as ours). poll_clipboard reads it.
+      if (e.type == SDL_EVENT_CLIPBOARD_UPDATE) {
+        clipboard_stale_ = clipboard_stale_ || !e.clipboard.owner;
+        continue;
+      }
+      if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED && e.window.windowID == id) clipboard_stale_ = true;
       if (gamepad_event(e, id, out.time_ms)) {
         if (pending_.empty()) continue;
         out = {};
@@ -1335,6 +1431,13 @@ private:
         if (pending_.empty()) continue;
         out = {};
         return 0;
+      }
+      // A new scale or desktop size need not change the pixel size. Refit the existing surfaces without an app resize.
+      if ((e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) &&
+          e.window.windowID == id) {
+        int32_t pixel_w, pixel_h;
+        update_ratio(pixel_w, pixel_h);
+        continue;
       }
       // Also sent when the window moves to a display with another scale.
       if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && e.window.windowID == id) {
@@ -1736,10 +1839,12 @@ private:
       pending_.insert(pending_.end(), gesture_out_.begin(), gesture_out_.end());
       return used;
     };
-    auto view = [&](float x, float y, float &ax, float &ay) {
+    auto view = [&](float x, float y, float &ax, float &ay, bool require_inside = false) {
       int pixel_w = 0, pixel_h = 0;
       if (!app_point(x, y, ax, ay, pixel_w, pixel_h)) return false;
-      gestures_.set_view(fixed_w_ ? fixed_w_ : pixel_w, fixed_w_ ? fixed_h_ : pixel_h);
+      const int app_w = fixed_w_ ? fixed_w_ : pixel_w, app_h = fixed_w_ ? fixed_h_ : pixel_h;
+      if (require_inside && !(ax >= 0 && ay >= 0 && ax < app_w && ay < app_h)) return false;
+      gestures_.set_view(app_w, app_h);
       return true;
     };
     float ax = 0, ay = 0;
@@ -1770,8 +1875,10 @@ private:
       else gestures_.drag_move(cursor_x_, cursor_y_, now, gesture_out_);
       return queue_and_return(true);
     case SDL_EVENT_MOUSE_WHEEL: {
+      // A wheel step over a letterbox bar must not be clamped onto the panel. Ignore it rather than touching
+      // the active pair's positions or idle deadline; those fingers still lift normally.
       if (e.wheel.windowID != id || e.wheel.which == SDL_TOUCH_MOUSEID || mouse_fingers_ ||
-          !view(e.wheel.mouse_x, e.wheel.mouse_y, ax, ay)) return true;
+          !view(e.wheel.mouse_x, e.wheel.mouse_y, ax, ay, /*require_inside=*/true)) return true;
       cursor_x_ = ax; cursor_y_ = ay;
       const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;  // up is positive
       const float dx = e.wheel.x * flip, dy = e.wheel.y * flip;
@@ -1887,15 +1994,20 @@ private:
         !sdl_.GetWindowSize(window_, &logical_w, &logical_h) ||
         pixel_w <= 0 || pixel_h <= 0 || logical_w <= 0 || logical_h <= 0)
       return false;
-    ratio_->store(double(pixel_w) / logical_w);
+    std::lock_guard lock(g_layer_geometry_mu);
+    const double density = double(pixel_w) / logical_w;
+    const bool changed = ratio_->exchange(density) != density;
+    bool refit = changed && width_ == pixel_w && height_ == pixel_h;
     if (fixed_w_) {
       // Uniform scale into the window, centered when the compositor ignores the aspect hint.
       const double fit = std::min(double(pixel_w) / fixed_w_, double(pixel_h) / fixed_h_);
+      const double x = (pixel_w - fixed_w_ * fit) / 2, y = (pixel_h - fixed_h_ * fit) / 2;
+      refit = changed || g_fit.scale.load() != fit || g_fit.x.load() != x || g_fit.y.load() != y;
       g_fit.scale.store(fit);
-      g_fit.x.store((pixel_w - fixed_w_ * fit) / 2);
-      g_fit.y.store((pixel_h - fixed_h_ * fit) / 2);
-      for (WaylandPixels *layer : g_layers) layer->refit();
+      g_fit.x.store(x);
+      g_fit.y.store(y);
     }
+    if (refit) for (WaylandPixels *layer : g_layers) layer->refit_locked(ratio_);
     return true;
   }
   void clear_binding() noexcept {
@@ -1903,6 +2015,33 @@ private:
     wl_window_ = nullptr;
     wl_fns_.reset();
     binding_ = {};
+  }
+  // The window's bounds are its own surface: declare them (xdg_surface.set_window_geometry). SDL does not on a compositor
+  // with wp_viewporter, and undeclared they are that surface plus every subsurface (xdg-shell), so a video or popup layer
+  // reaching past the window grows or moves it: KWin pushed a maximised window down. Only on the xdg_surface SDL made,
+  // which carries its wl_surface's user data (SDL_waylandwindow.c); libdecor's, round its title bar, declares its own.
+  void declare_window_geometry() {
+    const auto props = sdl_.GetWindowProperties(window_);
+    auto proxy = [&](const char *name) { return static_cast<wl_proxy *>(sdl_.GetPointerProperty(props, name, nullptr)); };
+    wl_proxy *xdg = proxy(SDL_PROP_WINDOW_WAYLAND_XDG_SURFACE_POINTER);
+    // Without its toplevel role the request is a protocol error.
+    if (!xdg || !proxy(SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER)) return;
+    wl_proxy *surface = proxy(SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER);
+    int w = 0, h = 0;
+    if (!surface || wl_proxy_get_user_data(xdg) != wl_proxy_get_user_data(surface) ||
+        !sdl_.GetWindowSize(window_, &w, &h) || w <= 0 || h <= 0)
+      return;
+    constexpr uint32_t kSetWindowGeometry = 3;  // ThirdParty/WaylandXML/xdg-shell.xml, xdg_surface
+    wl_proxy_marshal_flags(xdg, kSetWindowGeometry, nullptr, wl_proxy_get_version(xdg), 0, 0, 0, w, h);
+  }
+  // SDL sends a new size from inside its configure handler, before it acknowledges it: declared here, the bounds are
+  // part of the same commit. Declaring them again on any other window event covers a window shown anew.
+  static bool SDLCALL watch_window(void *data, SDL_Event *event) {
+    auto &self = *static_cast<SdlAndroidWindowBackend *>(data);
+    if (self.window_ && event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST &&
+        event->window.windowID == self.sdl_.GetWindowID(self.window_))
+      self.declare_window_geometry();
+    return true;
   }
   // Managed SurfaceView layers are subsurfaces; nothing else draws into the
   // SDL window's own surface then (its wl_egl_window may exist but stays
@@ -1930,6 +2069,7 @@ private:
   uint32_t mouse_fingers_ = 0; // bit per mouse finger reported down
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open
+  bool clipboard_stale_ = false;  // the desktop clipboard may have changed since poll_clipboard last read it
   // Wheel, pinch and middle-drag gestures: their synthetic fingers wait in pending_ for the next polls.
   WheelGestures gestures_;
   std::deque<AndroidWindowEvent> pending_;

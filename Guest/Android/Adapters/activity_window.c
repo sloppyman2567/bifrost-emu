@@ -274,9 +274,22 @@ JNIEXPORT void JNICALL Java_ActivityProbe_releaseSurface(JNIEnv *env, jclass typ
     release_surface((void *)(uintptr_t)window);
 }
 
-// Framework popup windows (dialogs, popup menus): ops 9/10 copy straight-alpha
-// ARGB rows drawn by FrameworkWindows into a host layer above every surface.
-// Only the changed rectangle differs from the popup's last show.
+// The Image owns the direct RGBA plane for the duration of this synchronous call.
+// Return a negative errno or the visible pixel hint and optional count (op 34).
+JNIEXPORT jlong JNICALL Java_FrameworkWindows_showImage(JNIEnv *env, jclass type, jint id, jint x, jint y,
+        jint width, jint height, jobject plane, jint row_bytes, jint left, jint top, jint w, jint h,
+        jint previous, jboolean count) {
+    (void)type;
+    if (!plane || width <= 0 || height <= 0 || row_bytes < 4LL * width || row_bytes % 4) return -22;
+    void *pixels = (*env)->GetDirectBufferAddress(env, plane);
+    if (!pixels || (*env)->GetDirectBufferCapacity(env, plane) < (height - 1LL) * row_bytes + 4LL * width)
+        return -22;
+    int64_t record[7] = {id, x, y, width, height, (int64_t)(uintptr_t)pixels, row_bytes / 4};
+    int64_t changed[6] = {left, top, w, h, previous, count};
+    return bifrost_window(34, (long)record, (long)changed);
+}
+
+// Solid dim layers still use straight-alpha ARGB rows (op 9).
 JNIEXPORT jint JNICALL Java_FrameworkWindows_showPopup(JNIEnv *env, jclass type, jint id, jint x,
         jint y, jint width, jint height, jintArray pixels, jint changed_x, jint changed_y,
         jint changed_width, jint changed_height) {
@@ -306,6 +319,15 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_openWindow(JNIEnv *e, jclass c, jint
 JNIEXPORT jint JNICALL Java_ManagedLauncher_pollWindow(JNIEnv *e, jclass c, jlongArray a) {
     return Java_ActivityProbe_pollWindow(e, c, a);
 }
+// One gamepad already connected as an op-3 device record, or a record whose first word is 0.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_connectedGamepad(JNIEnv *env, jclass type, jlongArray out) {
+    (void)type;
+    uint64_t data[55];
+    if ((*env)->GetArrayLength(env, out) != 55) return -22; // EINVAL
+    long result = bifrost_window(33, (long)data, 0);
+    if (result == 0) (*env)->SetLongArrayRegion(env, out, 0, 55, (const jlong *)data);
+    return (jint)result;
+}
 // The open window's display: pixel width, pixel height and density dpi.
 JNIEXPORT jint JNICALL Java_ManagedLauncher_windowMetrics(JNIEnv *env, jclass type, jlongArray out) {
     (void)type;
@@ -331,6 +353,27 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_displaySize(JNIEnv *env, jclass type
 JNIEXPORT jlong JNICALL Java_ManagedLauncher_displayPeriod(JNIEnv *env, jclass type) {
     (void)env; (void)type;
     return (jlong)bifrost_window(30, 0, 0);
+}
+// New desktop clipboard text into `out`, which holds BIFROST_WINDOW_CLIPBOARD_MAX bytes (op 31): its length, 0 for
+// none, or a negative errno.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_takeClipboard(JNIEnv *env, jclass type, jbyteArray out) {
+    (void)type;
+    const jsize capacity = (*env)->GetArrayLength(env, out);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, out, 0);
+    if (!bytes) return -12; // ENOMEM
+    long result = bifrost_window(31, (long)bytes, capacity);
+    (*env)->ReleaseByteArrayElements(env, out, bytes, result > 0 ? 0 : JNI_ABORT);
+    return (jint)result;
+}
+// The app's copy for the desktop clipboard, UTF-8 (op 32); empty takes back what the app put there.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_shareClipboard(JNIEnv *env, jclass type, jbyteArray utf8) {
+    (void)type;
+    const jsize length = (*env)->GetArrayLength(env, utf8);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, utf8, 0);
+    if (!bytes) return -12; // ENOMEM
+    long result = bifrost_window(32, (long)bytes, length);
+    (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
+    return (jint)result;
 }
 // The desktop's colour scheme: 2 dark, 1 light, 0 when the host cannot tell (op 27).
 JNIEXPORT jint JNICALL Java_ManagedLauncher_systemTheme(JNIEnv *env, jclass type) {

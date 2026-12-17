@@ -1,10 +1,12 @@
 /* Guest-visible SDL structs/FP returns and GL/Vulkan pointer marshalling.
  * Scripts/Testing/run_thunk_compat.sh supplies small host probes for GL/Vulkan. */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 static uint64_t thunk_dlopen(const char *path) {
     register uint64_t x0 __asm__("x0") = (uintptr_t)path;
@@ -98,8 +100,150 @@ static int input_test(uint64_t lib) {
     return 0;
 }
 
+/* SDL2 reset, partial-progress writeback and status values are the same
+ * through the thunk as for a native SDL2 conversion descriptor. */
+static int sdl_iconv_test(uint64_t lib) {
+    void *(*open_conv)(const char*,const char*)=sym(lib,"SDL_iconv_open");
+    size_t (*convert)(void*,const char**,size_t*,char**,size_t*)=sym(lib,"SDL_iconv");
+    int (*close_conv)(void*)=sym(lib,"SDL_iconv_close");
+    void *failed=(void*)(uintptr_t)-1;
+    CHECK(open_conv("not-an-encoding", "UTF-8")==failed);
+    void *cd=open_conv("UTF-16LE","UTF-8"), *back=open_conv("UTF-8","UTF-16LE");
+    CHECK(cd && back && cd!=failed && back!=failed && cd!=back);
+    static const char utf8[]="A\xc3\xa9\xf0\x9f\x99\x82";
+    static const unsigned char utf16[]={0x41,0,0xe9,0,0x3d,0xd8,0x42,0xde};
+    char out[12], rev[12];
+    memset(out,0x6b,sizeof(out)); memset(rev,0x6b,sizeof(rev));
+    const char *in=utf8; char *output=out;
+    size_t in_count=sizeof(utf8)-1, out_count=3;
+    CHECK(convert(cd,&in,&in_count,&output,&out_count)==(size_t)-2);
+    CHECK(in==utf8+1 && in_count==6 && output==out+2 && out_count==1);
+    CHECK(out[0]=='A' && out[1]==0 && out[2]==0x6b);
+    out_count=sizeof(out)-2;
+    CHECK(convert(cd,&in,&in_count,&output,&out_count)==0);
+    CHECK(in==utf8+7 && in_count==0 && output==out+8 && out_count==4);
+    CHECK(!memcmp(out,utf16,sizeof(utf16)) && out[8]==0x6b);
+    CHECK(convert(cd,NULL,NULL,NULL,NULL)==0);
+    const char *empty=NULL;
+    CHECK(convert(cd,&empty,NULL,NULL,NULL)==0);
+    in=out; in_count=sizeof(utf16); output=rev; out_count=sizeof(rev);
+    CHECK(convert(back,&in,&in_count,&output,&out_count)==0);
+    CHECK(output==rev+7 && out_count==5 && in==out+8 && in_count==0);
+    CHECK(!memcmp(rev,utf8,sizeof(utf8)-1) && rev[7]==0x6b);
+
+    const char bad[]="A\xff", short_seq[]="A\xe2\x82";
+    for (unsigned i=0;i<2;i++) {
+        const char *original=i ? short_seq : bad;
+        in=original; in_count=i ? 3 : 2; output=out; out_count=sizeof(out);
+        memset(out,0x6b,sizeof(out));
+        CHECK(convert(cd,&in,&in_count,&output,&out_count)==(size_t)(i ? -4 : -3));
+        CHECK(in==original+1 && in_count==(i ? 2u : 1u));
+        CHECK(output==out+2 && out_count==sizeof(out)-2 && out[0]=='A' && out[2]==0x6b);
+        CHECK(convert(cd,NULL,NULL,NULL,NULL)==0);
+    }
+    CHECK(close_conv(cd)==0 && close_conv(back)==0);
+    puts("SDL iconv conversion/reset regression passed");
+    return 0;
+}
+
+static int sdl_base_path_and_ceil_test(uint64_t lib) {
+    char *(*base_path)(void) = sym(lib, "SDL_GetBasePath");
+    void (*free_path)(void*) = sym(lib, "SDL_free");
+    double (*round_up)(double) = sym(lib, "SDL_ceil");
+    char executable[4096];
+    ssize_t n = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+    CHECK(n > 0 && (size_t)n < sizeof(executable) - 1);
+    executable[n] = '\0';
+    char *separator = strrchr(executable, '/');
+    CHECK(separator && executable[0] == '/');
+    separator[1] = '\0';
+
+    char *a = base_path(), *b = base_path();
+    CHECK(a && b && a != b && !strcmp(a, executable) && !strcmp(b, executable));
+    a[0] = '!';
+    free_path(a);
+    CHECK(!strcmp(b, executable));
+    free_path(b);
+
+    CHECK(round_up(3.25) == 4.0 && round_up(-3.25) == -3.0);
+    CHECK(round_up(0x1.00000001p+0) == 2.0);
+    double minus_zero = round_up(-0.25);
+    CHECK(minus_zero == 0.0 && signbit(minus_zero));
+    CHECK(isinf(round_up(INFINITY)) && isnan(round_up(NAN)));
+    puts("SDL guest base path and double ceil regression passed");
+    return 0;
+}
+
+/* SDL2 Linux LP64 public callback prefix. The state after type is
+ * deliberately owned by the guest instead of an SDL-created host stream. */
+typedef struct Stream Stream;
+struct Stream {
+    int64_t (*size)(Stream*);
+    int64_t (*seek)(Stream*,int64_t,int);
+    size_t (*read)(Stream*,void*,size_t,size_t);
+    size_t (*write)(Stream*,const void*,size_t,size_t);
+    int (*close)(Stream*);
+    uint32_t type;
+    unsigned char bytes[8];
+    int64_t length, position;
+};
+static int64_t (*guest_rw_size)(Stream*);
+static unsigned rw_closed;
+static int64_t rw_size_callback(Stream *s) { return s->length; }
+static int64_t rw_seek_callback(Stream *s,int64_t off,int whence) {
+    // A nested ordinary SDL call requires separate guest callback frames.
+    const int64_t anchor=whence==SEEK_CUR ? s->position :
+                         whence==SEEK_END ? guest_rw_size(s) : 0;
+    if(off < -anchor || off > s->length - anchor) return -1;
+    return s->position=anchor+off;
+}
+static size_t rw_read_callback(Stream *s,void *out,size_t size,size_t count) {
+    if(!size) return 0;
+    size_t available=(size_t)(s->length-s->position)/size;
+    if(count>available) count=available;
+    if(count) memcpy(out,s->bytes+s->position,size*count);
+    s->position+=size*count;
+    return count;
+}
+static size_t rw_write_callback(Stream *s,const void *in,size_t size,size_t count) {
+    if(!size) return 0;
+    size_t available=(size_t)(s->length-s->position)/size;
+    if(count>available) count=available;
+    if(count) memcpy(s->bytes+s->position,in,size*count);
+    s->position+=size*count;
+    return count;
+}
+static int rw_close_callback(Stream *s) { ++rw_closed; free(s); return 0; }
+static int sdl_rwops_test(uint64_t lib) {
+    guest_rw_size=sym(lib,"SDL_RWsize");
+    int64_t (*seek)(Stream*,int64_t,int)=sym(lib,"SDL_RWseek");
+    int64_t (*tell)(Stream*)=sym(lib,"SDL_RWtell");
+    size_t (*read)(Stream*,void*,size_t,size_t)=sym(lib,"SDL_RWread");
+    size_t (*write)(Stream*,const void*,size_t,size_t)=sym(lib,"SDL_RWwrite");
+    int (*close)(Stream*)=sym(lib,"SDL_RWclose");
+    uint16_t (*le16)(Stream*)=sym(lib,"SDL_ReadLE16");
+    uint32_t (*le32)(Stream*)=sym(lib,"SDL_ReadLE32");
+    uint32_t (*be32)(Stream*)=sym(lib,"SDL_ReadBE32");
+    Stream *s=calloc(1,sizeof(*s)); CHECK(s);
+    *s=(Stream){rw_size_callback,rw_seek_callback,rw_read_callback,rw_write_callback,
+        rw_close_callback,0,{0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88},8,0};
+    CHECK(guest_rw_size(s)==8 && le16(s)==0x2211 && tell(s)==2);
+    CHECK(seek(s,0,SEEK_SET)==0 && le32(s)==0x44332211 && tell(s)==4);
+    CHECK(be32(s)==0x55667788 && le16(s)==0 && tell(s)==8);
+    CHECK(seek(s,-4,SEEK_END)==4);
+    unsigned char out[8]={0};
+    CHECK(read(s,out,2,2)==2 && !memcmp(out,"\x55\x66\x77\x88",4));
+    CHECK(seek(s,-1,SEEK_CUR)==7 && write(s,"ab",1,2)==1 && s->bytes[7]=='a');
+    CHECK(close(s)==0 && rw_closed==1);
+    puts("SDL custom RWops and endian reads regression passed");
+    return 0;
+}
+
 static int sdl_test(void) {
     uint64_t lib=thunk_dlopen("libSDL2.so"); CHECK(lib);
+    CHECK(sdl_iconv_test(lib)==0);
+    CHECK(sdl_base_path_and_ceil_test(lib)==0);
+    CHECK(sdl_rwops_test(lib)==0);
     Surface *(*create)(uint32_t,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormat");
     Surface *(*from)(void*,int,int,int,int,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceWithFormatFrom");
     Surface *(*from_masks)(void*,int,int,int,int,uint32_t,uint32_t,uint32_t,uint32_t)=sym(lib,"SDL_CreateRGBSurfaceFrom");
@@ -188,6 +332,28 @@ static int sdl_test(void) {
         s=from_masks(pixels,4,4,32,16,0xff0000,0xff00,0xff,0xff000000);
         CHECK(s && s->format->amask==0xff000000 && s->pixels==pixels);
         free_surface(s);
+    }
+    /* A right/bottom sprite crop borrows its parent's pitch, not bytes
+     * after the final pixel. Exercise both constructors and read/write sync. */
+    for (int mask_format=0;mask_format<2;mask_format++) {
+        uint32_t *atlas=high_pixels+1024-32;
+        for (uint32_t i=0;i<32;i++) atlas[i]=0xff000000u | i;
+        uint32_t *crop=atlas+20;
+        Surface *view=mask_format
+            ? from_masks(crop,4,2,32,32,0xff0000,0xff00,0xff,0xff000000)
+            : from(crop,4,2,32,32,0x16362004);
+        CHECK(view && view->pixels==crop && view->pitch==32 && view->w==4 && view->h==2);
+        crop[11]=0xff012345;
+        Surface *copy=duplicate(view); CHECK(copy);
+        CHECK(((uint32_t*)copy->pixels)[0]==0xff000014);
+        CHECK(((uint32_t*)((uint8_t*)copy->pixels+copy->pitch))[3]==0xff012345);
+        free_surface(copy);
+        CHECK(fill(view,NULL,0xff765432)==0);
+        free_surface(view);
+        for (uint32_t i=0;i<32;i++) {
+            uint32_t expected=((i>=20 && i<24) || i>=28) ? 0xff765432u : (0xff000000u | i);
+            CHECK(atlas[i]==expected);
+        }
     }
     CHECK(munmap(high_pixels,4096)==0);
     int (*init)(uint32_t)=sym(lib,"SDL_Init");

@@ -30,9 +30,18 @@
 #include <cstdio>
 #include <cstdlib>
 namespace arm64emu {
-// When true, BL instructions use the old behavior (end block at BL)
-// instead of BL_CALL (call within block). Set by translate_block when
-// re-translating a block whose BL_CALL targets aren't translated yet.
+// When writing reusable machine code a guest address cannot be folded into
+// arithmetic or re-materialized as a scalar immediate.
+static uint16_t load_guest_pc(IRBlock& block, uint64_t value) {
+    if (!block.keep_guest_pc) return load_imm(block, value);
+    const uint16_t dest = g_alloc.alloc();
+    IRInst inst = IRInst::make_imm(dest, value, 0);
+    inst.op = IROp::GUEST_PC_IMM;
+    block.insts.push_back(inst);
+    return dest;
+}
+
+// Use a terminal guest branch instead of a host call within the block.
 thread_local bool bl_call_disabled_ = false;
 thread_local bool blr_call_disabled_ = false;
 // ── translate_to_ir ────────────────────────────────────────────────────
@@ -416,13 +425,14 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         // folder / peephole optimize the result.
         //
         //   imms == 0       → Rd = Rm                       (1 MOV)
+        //   Rn == Rm        → Rd = ROR(Rm, imms)
         //   otherwise       → Rd = (Rn << (W-imms)) | (Rm >> imms)
         //                                                  (SHL+SHR+OR)
         //
         // 32-bit EXTR additionally needs a ZEXT to clear the high 32
         // bits (handled by the trailing zext_if_32bit at the end).
         case InstClass::EXTR: {
-            uint16_t rn_v = load_arm_reg(block, d.rn);
+            uint16_t rn_v = d.rn != d.rm ? load_arm_reg(block, d.rn) : 0;
             uint16_t rm_v = load_arm_reg(block, d.rm);
             int width = d.sf ? 64 : 32;
             int lsb = d.imms;  // ARM encodes the extraction point in imms
@@ -430,6 +440,12 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             if (lsb == 0) {
                 // Rd = Rm (low 64 bits of the concatenation).
                 result = rm_v;
+            } else if (d.rn == d.rm) {
+                // ROR immediate is the same-source EXTR alias.
+                uint16_t amount = load_imm(block, static_cast<uint64_t>(lsb));
+                result = g_alloc.alloc();
+                emit_gpr_shift(block, IROp::ROR, result, rm_v, amount,
+                               GprShiftParams{static_cast<uint8_t>(width)});
             } else {
                 // Pass the explicit width so W-form shifts stay inside 32
                 // bits (ARM masks operands to the operation width; the
@@ -730,13 +746,13 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         case InstClass::B: case InstClass::BL: {
             if (d.cls == InstClass::BL) {
                 if (!bl_call_disabled_) {
-                    uint16_t lr = load_imm(block, cur_pc + 4);
+                    uint16_t lr = load_guest_pc(block, cur_pc + 4);
                     store_arm_reg(block, 30, lr);
                     uint64_t target = cur_pc + d.imm;
                     emit_bl_call(block, target, cur_pc);
                     return false;
                 }
-                uint16_t lr = load_imm(block, cur_pc + 4);
+                uint16_t lr = load_guest_pc(block, cur_pc + 4);
                 store_arm_reg(block, 30, lr);
                 uint64_t target = cur_pc + d.imm;
                 emit_brcond_fallthru(block, target, cur_pc);
@@ -756,7 +772,7 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             // Snapshot Rn before STORE_REG X30, including BLR X30.
             uint16_t target = load_arm_reg(block, d.rn);
             if (d.cls == InstClass::BLR) {
-                uint16_t lr = load_imm(block, cur_pc + 4);
+                uint16_t lr = load_guest_pc(block, cur_pc + 4);
                 store_arm_reg(block, 30, lr);
                 if (!bl_call_disabled_) {
                     // Native call-within-block for indirect calls (function
@@ -836,12 +852,12 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         }
         // ── ADR / ADRP ──────────────────────────────────────────────
         case InstClass::ADR: {
-            uint16_t r = load_imm(block, cur_pc + d.imm);
+            uint16_t r = load_guest_pc(block, cur_pc + d.imm);
             store_arm_reg(block, d.rd, r);
             return false;
         }
         case InstClass::ADRP: {
-            uint16_t r = load_imm(block, (cur_pc & ~0xFFFULL) + d.imm);
+            uint16_t r = load_guest_pc(block, (cur_pc & ~0xFFFULL) + d.imm);
             store_arm_reg(block, d.rd, r);
             return false;
         }

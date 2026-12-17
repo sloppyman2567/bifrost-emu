@@ -94,7 +94,7 @@ struct Packet {
   // The rest of the panel's figures (StatsOverlay), so the desktop HUD shows what a native window draws.
   double process_percent{-1};
   uint64_t panel_vram_used{}, panel_vram_total{};
-  bool panel_vram_known{}, ram_known{};
+  bool panel_vram_known{}, ram_known{}, nvidia_vram{};
   char app[160]{}, panel_gpu[160]{};
   float frame_ms[kFrameHistory]{};  // the graph's frame times, oldest first
   unsigned frame_count{};
@@ -112,6 +112,7 @@ static OverlayStats overlay_stats(const Packet &p, bool active) {
   stats.sensors.ram_known = p.ram_known; stats.sensors.ram_used = p.used_ram; stats.sensors.ram_total = p.total_ram;
   stats.emulator_ram = p.ram;
   stats.vram_known = p.panel_vram_known; stats.vram_used = p.panel_vram_used; stats.vram_total = p.panel_vram_total;
+  stats.nvidia_vram = p.nvidia_vram;
   if (active) stats.frame_ms.assign(p.frame_ms, p.frame_ms + p.frame_count);
   return stats;
 }
@@ -261,10 +262,18 @@ static std::string cpu_name() {
   return "unavailable";
 }
 
-// Match an EGL renderer's DRM render node to Vulkan's physical device. Never
-// report the first GPU's memory on a multi-GPU machine. Device-local heaps on
-// integrated GPUs are shared system RAM, so they are not reported as VRAM.
-static uint64_t egl_vram(void *egl, std::string &drm) {
+static void *host_gl() { static void *handle = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL); return handle; }
+static void *host_egl() { static void *handle = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL); return handle; }
+
+static bool extension_present(const char *list, const char *name) {
+  if (!list) return false;
+  const size_t length = strlen(name);
+  for (const char *at = list; (at = strstr(at, name)); at += length)
+    if ((at == list || at[-1] == ' ') && (at[length] == '\0' || at[length] == ' ')) return true;
+  return false;
+}
+
+static bool egl_drm_node(void *egl, struct stat &st, bool allow_primary) {
   using Current = void *(*)();
   using Query = unsigned (*)(void *, int, intptr_t *);
   using String = const char *(*)(void *, int);
@@ -275,18 +284,51 @@ static uint64_t egl_vram(void *egl, std::string &drm) {
   auto string = reinterpret_cast<String>(proc ? proc("eglQueryDeviceStringEXT") : nullptr);
   intptr_t device = 0;
   void *display = current ? current() : nullptr;
-  if (!display || !query || !string) return 0;
-  using DisplayString = const char *(*)(void *, int);
-  auto display_string = reinterpret_cast<DisplayString>(dlsym(egl, "eglQueryString"));
+  if (!display || !query || !string) return false;
+  auto display_string = reinterpret_cast<String>(dlsym(egl, "eglQueryString"));
   const char *client_extensions = display_string ? display_string(nullptr, 0x3055) : nullptr;
-  if (!client_extensions || (!strstr(client_extensions, "EGL_EXT_device_query") &&
-                             !strstr(client_extensions, "EGL_EXT_device_base"))) return 0;
-  if (!query(display, 0x322c, &device)) return 0;
-  const char *device_extensions = string(reinterpret_cast<void *>(device), 0x3055);
-  if (!device_extensions || !strstr(device_extensions, "EGL_EXT_device_drm_render_node")) return 0;
-  const char *node = string(reinterpret_cast<void *>(device), 0x3377);
+  if (!extension_present(client_extensions, "EGL_EXT_device_query") &&
+      !extension_present(client_extensions, "EGL_EXT_device_base")) return false;
+  if (!query(display, 0x322c, &device) || !device) return false;
+  const char *extensions = string(reinterpret_cast<void *>(device), 0x3055);
+  const char *node = nullptr;
+  if (extension_present(extensions, "EGL_EXT_device_drm_render_node"))
+    node = string(reinterpret_cast<void *>(device), 0x3377);  // EGL_DRM_RENDER_NODE_FILE_EXT
+  if (!node && allow_primary && extension_present(extensions, "EGL_EXT_device_drm"))
+    node = string(reinterpret_cast<void *>(device), 0x3233);  // EGL_DRM_DEVICE_FILE_EXT
+  return node && !stat(node, &st) && S_ISCHR(st.st_mode);
+}
+
+std::string detail::nvidia_drm_pci(const std::string &device) {
+  if (device.empty()) return {};
+  std::istringstream vendor(read_text(device + "/vendor", 32));
+  std::string id;
+  if (!(vendor >> id) || id != "0x10de") return {};
+  return canonical_pci_bus_id(device.substr(device.find_last_of('/') + 1));
+}
+
+detail::NvidiaTarget detail::nvidia_egl_target(void *egl, void *gl, void *display, DrmDevicePath sysfs_device) {
+  if (!egl || !gl || !display) return {};
+  using Current = void *(*)();
+  auto current = reinterpret_cast<Current>(dlsym(egl, "eglGetCurrentContext"));
+  const auto current_display = reinterpret_cast<Current>(dlsym(egl, "eglGetCurrentDisplay"));
+  if (!current || !current() || !current_display || current_display() != display) return {};
+  using GetString = const unsigned char *(*)(unsigned);
+  auto string = reinterpret_cast<GetString>(dlsym(gl, "glGetString"));
+  const char *vendor = string ? reinterpret_cast<const char *>(string(0x1f00)) : nullptr;  // GL_VENDOR
+  if (!vendor || strcmp(vendor, "NVIDIA Corporation")) return {};
+  const char *name = reinterpret_cast<const char *>(string(0x1f01));  // GL_RENDERER
+  struct stat node{};
+  return {true, egl_drm_node(egl, node, true) ? nvidia_drm_pci(sysfs_device(node.st_rdev)) : "",
+          name ? name : ""};
+}
+
+// Match an EGL renderer's DRM render node to Vulkan's physical device. Never
+// report the first GPU's memory on a multi-GPU machine. Device-local heaps on
+// integrated GPUs are shared system RAM, so they are not reported as VRAM.
+static uint64_t egl_vram(void *egl, std::string &drm) {
   struct stat st{};
-  if (!node || stat(node, &st) || !S_ISCHR(st.st_mode)) return 0;
+  if (!egl_drm_node(egl, st, false)) return 0;
   drm = drm_device(st.st_rdev);
   void *vk = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
   if (!vk) return 0;
@@ -340,8 +382,7 @@ static uint64_t egl_vram(void *egl, std::string &drm) {
 static bool gpu_info(std::string &name, uint64_t &vram, std::string &device, bool want_vram) {
   // This runs on a presenting thread with its GL context current. Every entry
   // is resolved from the host DSO, never from guest thunks or SDL2/SDL3 globals.
-  static void *gl = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
-  static void *egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+  auto gl = host_gl(), egl = host_egl();
   using Current = void *(*)();
   auto egl_current = egl ? reinterpret_cast<Current>(dlsym(egl, "eglGetCurrentContext")) : nullptr;
   auto glx_current = gl ? reinterpret_cast<Current>(dlsym(gl, "glXGetCurrentContext")) : nullptr;
@@ -398,14 +439,16 @@ static std::string host_vulkan_name() {
   return name;
 }
 
-// The guest's own graphics API, for an Android window's backend label: a successful eglMakeCurrent means the app
-// draws with OpenGL ES, a successful vkCreateDevice that it draws with Vulkan. The last one wins, since an app that
-// tries one API and falls back to the other presents with the one it kept. Read as a hint by the title and overlay,
-// so a word-sized store is enough.
-static const char *g_guest_api = nullptr;
+// The guest's own graphics API, for an Android window's backend label. An EGL swap is OpenGL ES. A frame handed
+// over as pixels (Android Surface) is labelled Vulkan while the app holds a Vulkan device, whatever GL contexts it
+// also makes current (its Java views can draw with GL beside a Vulkan game). With no device, as after a Vulkan probe
+// that fell back, it is OpenGL ES once a context was current. Only a hint for the title and overlay.
+static std::atomic<int> g_vk_devices{0};
+static std::atomic<bool> g_gl_used{false};
 static std::string api_label(const std::string &backend) {
   if (backend.rfind("Android", 0) != 0 || backend.find(" (") != std::string::npos) return backend;
-  return g_guest_api ? backend + " (" + g_guest_api + ")" : backend;
+  if (backend != "Android EGL" && g_vk_devices.load(std::memory_order_relaxed) > 0) return backend + " (Vulkan)";
+  return g_gl_used.load(std::memory_order_relaxed) ? backend + " (OpenGL ES)" : backend;
 }
 
 struct State {
@@ -425,7 +468,9 @@ struct State {
   uint64_t used_vram = 0, vram_sample = 0;
   bool vram_known = false;
   unsigned vram_attempts = 0;  // capacity lookups (they create a Vulkan instance), bounded
-  uint64_t device_ns = 0;
+  uint64_t device_ns = 0, nvidia_egl_ns = 0;
+  void *last_egl_display = nullptr, *probed_egl_display = nullptr;
+  detail::NvidiaTarget nvidia_egl;
   OverlayImage overlay;
   uint64_t overlay_seq = 0, overlay_taken = 0;
   ~State() {
@@ -486,15 +531,23 @@ static void start_helper(State &state) {
     }).detach();
   }
 }
-static void record_present(State &state, const char *backend, uint64_t now) {
+static void record_present(State &state, const char *backend, uint64_t now, void *egl_display = nullptr) {
   state.backend = backend;
   if (!state.clock.frames && dbg().render_log)
     fprintf(stderr, "[render] bifrost-emu %s: rendering started (%s)\n",
             VERSION, backend);
   state.clock.present(now);
+  const bool stats = enabled();
+  state.last_egl_display = egl_display;
+  if (stats && egl_display && state.backend == "Android EGL" &&
+      (!state.nvidia_egl_ns || now - state.nvidia_egl_ns >= 1000000000ULL)) {
+    state.nvidia_egl = detail::nvidia_egl_target(host_egl(), host_gl(), egl_display, drm_device);
+    state.probed_egl_display = egl_display;
+    state.nvidia_egl_ns = now;
+  }
   // The renderer name only needs a current context, so ask until one is; the capacity lookup is bounded.
   const bool want_vram = !state.vram && state.vram_attempts < 4;
-  if (enabled() && (state.gpu.empty() || want_vram) &&
+  if (stats && (state.gpu.empty() || want_vram) &&
       gpu_info(state.gpu, state.vram, state.device, want_vram) && want_vram)
     ++state.vram_attempts;
 }
@@ -556,15 +609,33 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   packet.gpu_percent = sensors.gpu_percent; packet.gpu_temp = sensors.gpu_temp;
   packet.used_ram = sensors.ram_known ? sensors.ram_used : 0;
   packet.ram_known = sensors.ram_known; packet.process_percent = sensors.process_percent;
-  // The GPU's own counters cover the whole machine, as other monitors show; else this process's share.
+  // The GPU's own counters cover the whole GPU, as other monitors show; else this process's share.
   packet.panel_vram_known = sensors.vram_known || packet.vram_known;
   packet.panel_vram_used = sensors.vram_known ? sensors.vram_used : packet.used_vram;
   packet.panel_vram_total = sensors.vram_known ? sensors.vram_total : packet.vram;
-  // A Vulkan-only guest has no GL renderer string, so ask the host Vulkan loader once: the
-  // device it reports is the one the emulator forwards the guest's rendering to. The kernel
-  // driver name stays the last resort.
+  // Android Surface pixel uploads also carry CPU Canvas/video and must not inherit an EGL identity.
+  const detail::NvidiaTarget no_gpu;
+  const auto &nvidia = state.native && state.backend == "Android EGL" && state.last_egl_display &&
+                       state.last_egl_display == state.probed_egl_display ? state.nvidia_egl : no_gpu;
+  if (nvidia.nvidia) {
+    const auto reading = [&] {
+      if (nvidia.pci.empty()) return NvidiaReading{};
+      static NvmlSampler nvml;
+      return nvml.snapshot(now, nvidia.pci);
+    }();
+    // Don't pair the NVIDIA temperature/VRAM with generic measurements guessed from another render device.
+    const auto drm_pci = detail::canonical_pci_bus_id(state.device.substr(state.device.find_last_of('/') + 1));
+    if (nvidia.pci.empty() || nvidia.pci != drm_pci || !host_sensors.sample_is_for(state.device))
+      packet.gpu_percent = SensorReading::unavailable;
+    packet.gpu_temp = reading.temperature;
+    packet.vram = packet.panel_vram_total = reading.vram_total;
+    packet.used_vram = packet.panel_vram_used = reading.vram_used;
+    packet.vram_known = packet.panel_vram_known = reading.vram_known;
+    packet.nvidia_vram = true;
+  }
+  // The historical fallback is a name hint only, never a source of NVML device identity.
   static const std::string host_gpu = host_vulkan_name();
-  const std::string &gpu_name = !state.gpu.empty() ? state.gpu
+  const std::string &gpu_name = !nvidia.name.empty() ? nvidia.name : !state.gpu.empty() ? state.gpu
                               : !host_gpu.empty() ? host_gpu : sensors.gpu_driver;
   snprintf(packet.panel_gpu, sizeof(packet.panel_gpu), "%s", gpu_name.c_str());
   snprintf(packet.cpu, sizeof(packet.cpu), "%s", cpu.c_str());
@@ -595,8 +666,9 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
              packet.fps, packet.w, packet.h, (unsigned long long)packet.frames,
              packet.ram / 1e6, packet.total_ram / 1e6);
     title = state.decorated = state.title + suffix + " | " + cpu + " | " +
-        (gpu_name.empty() ? "unavailable" : gpu_name) + " | VRAM " +
-        detail::vram_text(packet.used_vram, packet.vram, packet.vram_known);
+        (gpu_name.empty() ? "unavailable" : gpu_name) + (packet.nvidia_vram ? " | VRAM (whole GPU) " : " | VRAM ") +
+        (packet.nvidia_vram && !packet.vram_known ? "unavailable" :
+         detail::vram_text(packet.used_vram, packet.vram, packet.vram_known));
   }
   packet.separate = dbg().window_stats_window;
   // A native window draws its own overlay (overlay_native); the desktop HUD helper is for the others.
@@ -613,12 +685,12 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   return title;
 }
 
-void note_present(void *key, const char *backend) {
+void note_present(void *key, const char *backend, void *egl_display) {
   if (!key) return;
   std::lock_guard<std::mutex> lock(mu);
   auto &state = windows[key];
   state.native = true;
-  record_present(state, backend, now_ns());
+  record_present(state, backend, now_ns(), egl_display);
 }
 
 std::string update_native(void *key, const WindowInfo &info) {
@@ -740,8 +812,9 @@ void forget(void *window) {
   }
 }
 void api(const std::string &name, const uint64_t *a, uint64_t result) {
-  if (name == "eglMakeCurrent" && result) g_guest_api = "OpenGL ES";
-  else if (name == "vkCreateDevice" && result == 0) g_guest_api = "Vulkan";
+  if (name == "eglMakeCurrent" && result) g_gl_used.store(true, std::memory_order_relaxed);
+  else if (name == "vkCreateDevice" && static_cast<int32_t>(result) == 0) g_vk_devices.fetch_add(1, std::memory_order_relaxed);
+  else if (name == "vkDestroyDevice" && a[0]) g_vk_devices.fetch_sub(1, std::memory_order_relaxed);
 #if defined(BIFROST_USE_SDL2)
   if (enabled() && (name == "SDL_PollEvent" || name == "SDL_PumpEvents" ||
                     name == "glfwPollEvents")) {
@@ -1077,7 +1150,8 @@ int ui_main(int fd) {
       }
       snprintf(line, sizeof(line), "EMULATOR RAM %.0f / %.0f MB SYSTEM TOTAL", p.ram / 1e6, p.total_ram / 1e6);
       text(renderers[i], line, y);
-      snprintf(line, sizeof(line), "VRAM %s - EXPERIMENTAL",
+      snprintf(line, sizeof(line), p.nvidia_vram ? "VRAM (WHOLE GPU) %s" : "VRAM %s - EXPERIMENTAL",
+               p.nvidia_vram && !p.vram_known ? "unavailable" :
                detail::vram_text(p.used_vram, p.vram, p.vram_known).c_str());
       text(renderers[i], line, y + 24);
       auto reading = [](double value, const char *unit) {

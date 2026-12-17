@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Build the project site (GitHub Pages: home, install, games, screenshots and JIT pages) from files in the repository.
+"""Build the project site (GitHub Pages: home, install, games, screenshots, changelog and JIT pages) from files in the repository.
 
 The pages take the version from Include/Bifrost/Version.hpp, the summary and table of programs from
-Docs/COMPATIBILITY.md, the screenshots from Docs/SCREENSHOTS.md and the CoreMark and bench_* tables from
-Docs/PERFORMANCE.md; the plain-language copy of each page is its own
-file here (home.html, install.html, games.html, screenshots.html, jit.html) and layout.html holds the sidebar.
+Docs/Players/COMPATIBILITY.md, the screenshots from Docs/Players/SCREENSHOTS.md and the CoreMark and bench_* tables from
+Docs/Development/PERFORMANCE.md; the plain-language copy of each page is its own
+file here (home.html, install.html, games.html, screenshots.html, changelog.html, jit.html) and layout.html holds the sidebar.
 Each table row's status is checked against Scripts/Android/compatibility.json, and the build fails
 rather than publish a page that disagrees with it. Writes one index.html per page, sitemap.xml
 (submitted in Search Console: a project page's robots.txt is not read, only the domain root's) and
-the screenshots (WebP; needs Pillow) to the output directory (default build/site), with the icon and
-social preview from Assets/Branding and the Search Console verification files kept beside this
+the screenshots (WebP; needs Pillow) to the output directory (default build/site), with the icon from
+Assets/Branding, the Asgard preview and the Search Console verification files kept beside this
 script (google<token>.html, unchanged).
 
 Environment: SITE_URL (default from GITHUB_REPOSITORY, else the project's Pages address).
@@ -28,7 +28,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/sloppyman2567/bifrost-emu"
 DESCRIPTION = ("Free, open-source emulator that runs Android games from an APK and ARM64 Linux apps on x86_64 Linux. "
-               "JIT, Android 15 and your own GPU. Release candidate.")
+               "JIT, Android 15 and your own GPU. Experimental source build v{version}.")
 
 
 def site_url():
@@ -98,15 +98,25 @@ def table_rows(text, where):
 
 
 def games(compat):
-    page = (ROOT / "Docs/COMPATIBILITY.md").read_text()
+    source = ROOT / "Docs/Players/COMPATIBILITY.md"
+    page = source.read_text()
     summary = re.search(r"\*\*(\d+) Android games recorded \((\d{4}-\d{2}-\d{2})\): (\d+) playable\*\*.*?(?=\n\n)", page, re.S)
     if not summary:
-        raise SystemExit("Docs/COMPATIBILITY.md summary line not understood")
-    full = table_rows(page, "Docs/COMPATIBILITY.md")
+        raise SystemExit("Docs/Players/COMPATIBILITY.md summary line not understood")
+    full = table_rows(page, "Docs/Players/COMPATIBILITY.md")
     rows, statuses, playable = [], [], []
-    # The page lives in Docs/, so its relative links are rewritten to be relative to the repository root.
+    # The rendered rows use repository-relative paths, not paths relative to the source page.
     def from_root(cell):
-        return re.sub(r"\]\((?![a-z]+://|#|Docs/)", "](Docs/", cell)
+        def repo_link(match):
+            target = (source.parent / match[1]).resolve().relative_to(ROOT)
+            return f"]({target.as_posix()}"
+        return re.sub(r"\]\((?![a-z][a-z0-9+.-]*:|/|#|Docs/)([^\s)]+)", repo_link, cell)
+
+    def add_row(name, platform, state, metadata, result):
+        rows.append(f'      <tr data-status="{state}" data-platform="{platform}">'
+                    f'<td class="name"><span class="title">{name}</span><small>{metadata}</small></td>'
+                    f'<td><span class="pill {state}">{LABELS[state]}</span></td>'
+                    f'<td class="note">{result}</td></tr>')
 
     for program, kind, status in full:
         program, kind, status = from_root(program), from_root(kind), from_root(status)
@@ -114,11 +124,29 @@ def games(compat):
         statuses.append((normalized(plain(program)), state))
         if state == "playable":  # names for the home page, without versions
             playable += [re.sub(r"\s+\d+(\.\d+)+$", "", name.strip()) for name in plain(program).split(", ")]
-        # Easy to scan: the platform alone, and the full notes (engine, frame rates, known issues) on request.
-        platform = kind.split(",")[0].strip()
-        rows.append(f'      <tr><td class="name">{inline(program)}</td><td class="kind">{inline(platform)}</td>'
-                    f'<td><span class="pill {state}">{LABELS[state]}</span></td><td class="note"><details><summary>Details'
-                    f'</summary><p>{inline(kind)}. {inline(status)}</p></details></td></tr>')
+        if not kind.startswith("Android"):
+            result = re.sub(r"^User-(confirmed|reported) ", "", status)
+            add_row(inline(program), "Linux", state, inline(kind), inline(result[:1].upper() + result[1:]))
+
+    # Launcher records distinguish editions and individual games grouped in the guide.
+    # Use their actual observations once, rather than repeating the guide's account.
+    linux_rows = rows
+    rows = []
+    for app in compat["apps"].values():
+        name = html.escape(app["name"])
+        if app.get("page"):
+            name = f'<a href="{REPO}/blob/main/{html.escape(app["page"])}">{name}</a>'
+        version = f' · v{html.escape(app["tested_version"])}' if app.get("tested_version") else ""
+        metadata = f'Android{version} · {html.escape(app["checked"])}'
+        result = html.escape(app["evidence"])
+        notes = app.get("notes", [])
+        for note in notes:
+            result += f'<p class="small">{html.escape(note)}</p>'
+        if app.get("settings", {}).get("window_mode") == "keep" and not any("Window:" in n for n in notes):
+            result += '<p class="small">Window: Keep the app’s shape.</p>'
+        state = app["status"] if app["status"] in LABELS else "starts"
+        add_row(name, "Android", state, metadata, result)
+    rows.extend(linux_rows)
     # Every playable, flaky or blocked app on record has a row, and the row agrees with it.
     for package, app in compat["apps"].items():
         if app["status"] not in ("playable", "flaky", "blocked"):
@@ -126,20 +154,20 @@ def games(compat):
         name = normalized(app["name"])
         found = [state for row, state in statuses if name in row]
         if not found:
-            raise SystemExit(f"Docs/COMPATIBILITY.md has no row for {app['name']} ({package}, {app['status']})")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md has no row for {app['name']} ({package}, {app['status']})")
         if app["status"] == "playable" and "playable" not in found:
-            raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json playable")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json playable")
         if app["status"] == "flaky" and "flaky" not in found:
-            raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json flaky")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json flaky")
         if app["status"] == "blocked" and found[0] not in ("blocked", "playable"):
-            raise SystemExit(f"Docs/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json blocked")
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json blocked")
     text = " ".join(summary.group(0).split())
     return summary, inline(text), "\n".join(rows), playable
 
 
 def performance():
-    """The CoreMark (one and several threads) and bench_* tables of Docs/PERFORMANCE.md for the JIT page; the build fails rather than show figures it misread."""
-    body = (ROOT / "Docs/PERFORMANCE.md").read_text()
+    """The CoreMark (one and several threads) and bench_* tables of Docs/Development/PERFORMANCE.md for the JIT page; the build fails rather than show figures it misread."""
+    body = (ROOT / "Docs/Development/PERFORMANCE.md").read_text()
     when = re.search(r"CoreMark \(([A-Z][a-z]+ \d{1,2}, \d{4})\), measured on (an? [^,]+?) with", body)
     def table(header):
         match = re.search(rf"^{re.escape(header)}\n\|[-|]+\|\n((?:\|.*\|\n)+)", body, re.M)
@@ -148,12 +176,12 @@ def performance():
     threads = table("| Threads | Native | bifrost-emu | QEMU | bifrost-emu / native |")
     bench = table("| Benchmark | Interpreter | JIT | Speedup |")
     if not when or len(coremark) < 3 or not threads or not bench or not all(re.fullmatch(r"[\d,]+", value) for _, value in coremark):
-        raise SystemExit("Docs/PERFORMANCE.md CoreMark or bench_* table not understood")
+        raise SystemExit("Docs/Development/PERFORMANCE.md CoreMark or bench_* table not understood")
     values = [int(value.replace(",", "")) for _, value in coremark]
     def only(word):
         found = [value for (build, _), value in zip(coremark, values) if word in build]
         if len(found) != 1:
-            raise SystemExit(f"Docs/PERFORMANCE.md CoreMark table needs exactly one {word} row")
+            raise SystemExit(f"Docs/Development/PERFORMANCE.md CoreMark table needs exactly one {word} row")
         return found[0]
     qemu, native = only("QEMU"), only("Native")
     reference = lambda build: "QEMU" in build or "Native" in build
@@ -172,8 +200,9 @@ def performance():
 
 
 def screenshots(output, url):
-    """The screenshots of Docs/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
-    one (a gameplay loop) is copied as it is. Also the home page's figure for the first gameplay loop ("" without one)."""
+    """The screenshots of Docs/Players/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
+    one (a gameplay loop) is copied as it is. Each still tile links to its image, since the tile crops it. Also the home page's
+    figure for the first gameplay loop ("" without one)."""
     try:
         from PIL import Image
     except ImportError:
@@ -181,9 +210,10 @@ def screenshots(output, url):
     shots, hero = [], ""
     images = output / "images"
     images.mkdir(parents=True, exist_ok=True)
+    catalog = ROOT / "Docs/Players/SCREENSHOTS.md"
     for src, alt, caption in re.findall(r'<img src="([^"]+)" alt="([^"]+)"[^>]*><br><sub>([^<]+)</sub>',
-                                        (ROOT / "Docs/SCREENSHOTS.md").read_text()):
-        source = ROOT / "Docs" / src
+                                        catalog.read_text()):
+        source = catalog.parent / src
         stem = source.parent.name.lower() + "-" + source.stem
         with Image.open(source) as image:
             animated = getattr(image, "is_animated", False)
@@ -199,12 +229,14 @@ def screenshots(output, url):
         figure = '<figure class="wide">' if animated else "<figure>"
         if animated and not hero:  # shown at the top of the home page, so not lazy
             hero = (f'  <figure class="wide hero-shot"><img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
-                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"></figure>')
-        shots.append(f'    {figure}<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
-                     f'height="{height}" loading="lazy" decoding="async"><figcaption>{html.escape(caption)}'
-                     f"</figcaption></figure>")
+                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"><figcaption>{html.escape(caption)}</figcaption></figure>')
+        picture = (f'<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
+                   f'height="{height}" loading="lazy" decoding="async">')
+        if not animated:  # a tile is cropped to 16:9, so it links to the whole picture
+            picture = f'<a href="{url}images/{stem}.webp">{picture}</a>'
+        shots.append(f"    {figure}{picture}<figcaption>{html.escape(caption)}</figcaption></figure>")
     if not shots:
-        raise SystemExit("Docs/SCREENSHOTS.md has no screenshots")
+        raise SystemExit("Docs/Players/SCREENSHOTS.md has no screenshots")
     return "\n".join(shots), hero
 
 
@@ -214,16 +246,17 @@ def main():
     args = parser.parse_args()
     compat = json.loads((ROOT / "Scripts/Android/compatibility.json").read_text())
     version = re.search(r'VERSION\s*=\s*"([^"]+)"', (ROOT / "Include/Bifrost/Version.hpp").read_text()).group(1)
+    description = DESCRIPTION.format(version=version)
     url = site_url()
     if args.output.exists():
         shutil.rmtree(args.output)
     args.output.mkdir(parents=True)
     summary, summary_html, rows, playable = games(compat)
     shots, gameplay = screenshots(args.output, url)
-    # The project icon (tab icon and header mark) and the social preview card (link previews).
+    shutil.copyfile(Path(__file__).with_name("asgard-library.png"), args.output / "images/asgard-library.png")
+    preview = url + "images/asgard-library.png"
     branding = ROOT / "Assets/Branding"
     shutil.copyfile(branding / "bifrost-emu-icon.svg", args.output / "icon.svg")
-    shutil.copyfile(branding / "social-preview.png", args.output / "social-preview.png")
     icon = re.sub(r"<title>.*?</title>\s*", "", (branding / "bifrost-emu-icon.svg").read_text().strip())
     icon = icon.replace("<svg ", '<svg aria-hidden="true" ', 1)
     site = {"@type": "WebSite", "@id": url + "#website", "name": "bifrost-emu", "alternateName": "Bifrost", "url": url,
@@ -232,9 +265,9 @@ def main():
         "@type": "SoftwareApplication", "@id": url + "#software", "name": "bifrost-emu",
         "alternateName": "Bifrost", "applicationCategory": "UtilitiesApplication", "applicationSubCategory": "Emulator",
         "operatingSystem": "Linux (x86_64)", "softwareRequirements": "x86_64 Linux with SSE4.1 and FMA3",
-        "softwareVersion": version, "description": DESCRIPTION, "url": url, "downloadUrl": REPO,
+        "softwareVersion": version, "description": description, "url": url, "downloadUrl": REPO,
         "installUrl": url + "install/", "codeRepository": REPO, "license": "https://unlicense.org/",
-        "isAccessibleForFree": True, "image": url + "social-preview.png",
+        "isAccessibleForFree": True, "image": preview,
         "featureList": ["Run Android games and apps from an APK on Linux", "Run ARM64 (AArch64) Linux programs on x86_64",
                         "JIT compiler from ARM64 to x86_64", "OpenGL and Vulkan on the host GPU",
                         "Gamepad, keyboard and mouse input, with a gamepad touch cursor for touch-only apps"],
@@ -251,27 +284,33 @@ def main():
     panel = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
              'stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/>'
              '<path d="M9.5 4v16"/></svg>')
-    pages = (("", "Home"), ("install/", "Install"), ("games/", "Games"), ("screenshots/", "Screenshots"), ("jit/", "JIT"))
+    pages = (("", "Home"), ("install/", "Install"), ("games/", "Games"), ("screenshots/", "Screenshots"),
+             ("changelog/", "Changelog"))
+    technical = (("jit/", "How it works"),)  # in the sidebar beside the project links, not among the pages a player looks for
 
     def render(name, title, path, description, structured, **values):
-        nav = "".join(f'<a href="{url}{target}"{" aria-current=\"page\"" if target == path else ""}>{label}</a>'
-                      for target, label in pages)
+        def links(entries):
+            return "".join(f'<a href="{url}{target}"{" aria-current=\"page\"" if target == path else ""}>{label}</a>'
+                           for target, label in entries)
         main = string.Template(Path(__file__).with_name(name).read_text()).substitute(url=url, repo=REPO, **values)
         page = string.Template(Path(__file__).with_name("layout.html").read_text()).substitute(
             title=html.escape(title), description=html.escape(description), canonical=url + path, url=url, repo=REPO,
-            og_image=url + "social-preview.png", icon=icon, nav=nav, panel=panel, json_ld=json.dumps(structured, separators=(",", ":")).replace("</", "<\\/"),
-            version=html.escape(version), main=main)
+            og_image=preview, icon=icon, nav=links(pages[:3]), more=links(pages[3:] + technical), panel=panel,
+            json_ld=json.dumps(structured, separators=(",", ":")).replace("</", "<\\/"), version=html.escape(version), main=main)
         target = args.output / path / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(page)
     names = "\n".join(f"    <li>{html.escape(name)}</li>" for name in playable)
-    render("home.html", "Run Android Games and ARM64 Apps on Linux | bifrost-emu", "", DESCRIPTION, json_ld,
+    render("home.html", "Run Android Games and ARM64 Apps on Linux | bifrost-emu", "", description, json_ld,
            version=html.escape(version), games=summary.group(1), playable=summary.group(3), summary=summary_html,
            playable_names=names, gameplay=gameplay)
-    install_description = ("Install bifrost-emu on Linux: one command builds the emulator and Android runtime, plus Debian, "
+    install_description = ("Install bifrost-emu on Linux: build the emulator and Android runtime from source, plus Debian, "
                            "Ubuntu and Bazzite steps to run Android APKs and ARM64 apps.")
     render("install.html", "Install bifrost-emu: Android APK Emulator for Linux", "install/", install_description,
            page_ld("WebPage", "Install bifrost-emu", "install/", install_description))
+    changelog_description = "What changed in bifrost-emu: short release notes for Asgard, FrostJIT, and ARM64 Linux apps."
+    render("changelog.html", "Bifrost Release Notes | bifrost-emu", "changelog/", changelog_description,
+           page_ld("CollectionPage", "bifrost-emu release notes", "changelog/", changelog_description))
     shots_description = ("Screenshots of Android games and Linux apps running on bifrost-emu, an ARM64 emulator for "
                          "x86_64 Linux, captured from real sessions.")
     render("screenshots.html", "bifrost-emu Screenshots: Android Games on Linux", "screenshots/", shots_description,
@@ -291,7 +330,7 @@ def main():
     games_description = lead + joined(listed) + "."
     render("games.html", "Android Games That Run on Linux: bifrost-emu List", "games/", games_description,
            page_ld("CollectionPage", "bifrost-emu game compatibility", "games/", games_description),
-           summary=summary_html, checked=summary.group(2), rows=rows)
+           games=summary.group(1), playable=summary.group(3), checked=summary.group(2), rows=rows)
     # Search Console's HTML-file verification: served as downloaded, next to the page.
     for verification in sorted(Path(__file__).parent.glob("google*.html")):
         if not re.fullmatch(r"google[0-9a-f]{16}\.html", verification.name) or \
@@ -300,8 +339,8 @@ def main():
         shutil.copyfile(verification, args.output / verification.name)
     # The date of the newest commit to anything the pages are built from (the build date when git is unavailable).
     try:
-        today = subprocess.run(["git", "log", "-1", "--format=%cs", "--", "README.md", "Docs/COMPATIBILITY.md", "Docs/PERFORMANCE.md",
-                                "Docs/SCREENSHOTS.md", "Scripts/Android/compatibility.json",
+        today = subprocess.run(["git", "log", "-1", "--format=%cs", "--", "README.md", "Docs/Players/COMPATIBILITY.md", "Docs/Development/PERFORMANCE.md",
+                                "Docs/Players/SCREENSHOTS.md", "Scripts/Android/compatibility.json",
                                 "Include/Bifrost/Version.hpp", "Docs/Images", "Assets/Branding", "Tools/Site"],
                                cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
         datetime.date.fromisoformat(today)
@@ -309,7 +348,7 @@ def main():
         today = datetime.date.today().isoformat()
     (args.output / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "".join(f"  <url><loc>{url}{path}</loc><lastmod>{today}</lastmod></url>\n" for path, _ in pages)
+        + "".join(f"  <url><loc>{url}{path}</loc><lastmod>{today}</lastmod></url>\n" for path, _ in pages + technical)
         + "</urlset>\n")
     print(f"Wrote {args.output.relative_to(ROOT) if args.output.is_relative_to(ROOT) else args.output} for {url}")
 

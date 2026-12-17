@@ -1,42 +1,25 @@
-// AudioThunk.hpp — AudioThunk: forward guest audio calls to host.
+// AudioThunk.hpp — AudioThunk: stand-ins for guest audio libraries.
 //
-// AudioThunk is the audio counterpart to GraphicThunk.
-// It intercepts guest dlsym calls for libasound (ALSA), libpulse (PulseAudio),
-// libSDL2 (audio subsystem), and libopenal, and forwards them to the host's
-// equivalent libraries.
+// AudioThunk is the audio counterpart to GraphicThunk. When the guest has no
+// real copy of an audio library, the dynamic linker resolves its symbols here:
+// libasound (ALSA), libpulse (PulseAudio simple), libSDL2 (audio subset),
+// libopenal, libaaudio and libOpenSLES. Host audio libraries are never called;
+// every stand-in feeds the Audio mixer.
 //
 // Like GraphicThunk, AudioThunk:
 //   - Allocates a guest trampoline page (16 bytes per registered symbol).
 //   - Each trampoline traps via __NR_bifrost_thunk (case 0x1000).
-//   - The host's dispatch() reads args from x0..x7, calls the host function,
-//     writes the return value to x0.
+//   - dispatch() reads args from x0..x7, runs the stand-in, writes the
+//     return value to x0.
 //
-// Supported libraries (partial):
-//   - libasound.so.2 (ALSA): snd_pcm_open, snd_pcm_close, snd_pcm_hw_params_*,
-//     snd_pcm_writei, snd_pcm_readi, snd_pcm_drain, snd_pcm_drop, snd_pcm_pause.
-//   - libpulse.so.0 (PulseAudio): pa_simple_new, pa_simple_write,
-//     pa_simple_drain, pa_simple_free.
-//   - libSDL2.so (audio subset): SDL_OpenAudioDevice, SDL_CloseAudioDevice,
-//     SDL_PauseAudioDevice, SDL_QueueAudio, SDL_GetQueuedAudioSize,
-//     SDL_DequeueAudio, SDL_AudioInit, SDL_AudioQuit.
-//   - libopenal.so.1 (OpenAL): alcOpenDevice, alcCloseDevice, alcCreateContext,
-//     alcMakeContextCurrent, alcDestroyContext, alGenSources, alDeleteSources,
-//     alSourcePlay, alSourceStop, alSourceQueueBuffers, alSourceUnqueueBuffers,
-//     alBufferData, alGenBuffers, alDeleteBuffers.
-//
-// Pointer-arg translation: the thunk does NOT translate pointer args.
-// Audio APIs use guest-allocated structs (snd_pcm_hw_params_t is opaque
-// and dynamically sized; pa_sample_spec is a small struct). The guest
-// would need to allocate these in shared memory, which is a non-trivial
-// change to the dynamic linker. For now, we thunk only the entry points
-// that take simple integer/pointer args (handle, format enum, count) and
-// stub out the rest. Real audio playback still goes through /dev/dsp
-// (the Audio class) — AudioThunk is for guests that explicitly use ALSA/
-// PulseAudio/SDL2/OpenAL APIs.
+// Each API is a subset: register_known_symbols_() (AudioThunk.cpp) is the list.
+// Guest structs the stand-ins read (SDL_AudioSpec, pa_sample_spec) are
+// copied out of guest memory; opaque ALSA parameter objects are fake handles.
 //
 // The thunk is on by default; BIFROST_NO_THUNK_AUDIO=1 disables it, and
 // then resolve() returns 0 and dispatch() is a no-op.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -52,6 +35,10 @@ class Audio;
 using AudioCbRunner = std::function<uint64_t(CPU&, uint64_t fn,
                                              const int64_t* iargs, size_t n)>;
 using AudioCbCpuFactory = std::function<std::unique_ptr<CPU>()>;
+// Dedicated Linux SDL worker only. False means the callback did not finish,
+// so the worker must not queue the partly-written PCM.
+using SdlAudioWorkerRunner = std::function<bool(CPU&, uint64_t fn,
+    const int64_t* iargs, size_t n, const std::atomic<bool>& running)>;
 // Forward-declare the pimpl.
 struct AudioThunkImpl;
 class AudioThunk {
@@ -77,7 +64,8 @@ public:
     // (owned by Emulator); an empty runner/factory leaves callbacks on the
     // inline fallback path.
     void wire(Audio* engine, AudioCbRunner runner,
-              AudioCbCpuFactory cpu_factory = {});
+              AudioCbCpuFactory cpu_factory = {},
+              SdlAudioWorkerRunner sdl_worker_runner = {});
     // Start the callback worker once an SDL/AAudio callback stream exists.
     // Wiring may call this before any stream is open; that call is a no-op.
     // The worker uses a separate CPU with its own guest TLS block, while

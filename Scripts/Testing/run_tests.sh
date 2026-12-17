@@ -14,7 +14,7 @@
 #   ./Scripts/Testing/run_tests.sh --unit       # only unit tests (Tests/Unit/)
 #   ./Scripts/Testing/run_tests.sh --toybox     # only toybox integration tests
 #   ./Scripts/Testing/run_tests.sh --no-jit     # run under interpreter
-#   ./Scripts/Testing/run_tests.sh --guest-ld   # dynamic programs use their guest ld.so
+#   ./Scripts/Testing/run_tests.sh --native-ld  # compare dynamic programs using the old built-in linker
 #   ./Scripts/Testing/run_tests.sh --fwd        # run with BIFROST_ENABLE_FWD=1
 #   ./Scripts/Testing/run_tests.sh --no-chain-skip # run with BIFROST_NO_CHAIN_SKIP=1
 #   ./Scripts/Testing/run_tests.sh --verbose    # show full output of each test
@@ -37,7 +37,7 @@
 #   Benchmarks      omitted with --quick
 #   Interactive     stdin-driven tests
 # Rootfs-dependent tests require a rootfs; --strict rejects missing fixtures. On a new machine, make check-fresh
-# provisions everything and runs all of it (Docs/TESTS.md).
+# provisions everything and runs all of it (Docs/Development/TESTS.md).
 #
 # Exit code: 0 if all tests pass, 1 if any fail.
 
@@ -107,6 +107,7 @@ while [ $# -gt 0 ]; do
         --bench)        RUN_BENCH=1; RUN_ALL=0 ;;
         --no-jit)       EMU_FLAGS+=(--no-jit) ;;
         --guest-ld)     EMU_FLAGS+=(--guest-ld) ;;
+        --native-ld)    EMU_FLAGS+=(--native-ld) ;;
         --fwd)          RUN_ENV+=(BIFROST_ENABLE_FWD=1) ;;
         --no-chain-skip) RUN_ENV+=(BIFROST_NO_CHAIN_SKIP=1) ;;
         --verbose|-v)   VERBOSE=1 ;;
@@ -278,6 +279,7 @@ UNIT_TESTS=(
     "ldp_stp|Tests/Unit/jit_ldp_stp.elf||5|PASS"
     "madd|Tests/Unit/jit_madd.elf||5|PASS"
     "maddl|Tests/Unit/jit_maddl.elf||10|maddl: PASS"
+    "jit_mulh_shift|Tests/Unit/jit_mulh_shift.elf||10|jit_mulh_shift: PASS"
     "fcmp_branch|Tests/Unit/jit_fcmp_branch.elf||20|fcmp_branch: PASS"
     "fcmp_loop_exit|Tests/Unit/jit_fcmp_loop_exit.elf||20|fcmp_loop_exit: 1092 runs, PASS"
     "neon|Tests/Unit/jit_neon.elf||5|PASS"
@@ -290,6 +292,7 @@ UNIT_TESTS=(
     "vector_cold_step|Tests/Unit/jit_vector_cold_step.elf||5|vector_cold_step: ALL PASS"
     "simd_fminmax_zero|Tests/Unit/jit_simd_fminmax_zero.elf||10|ALL PASS"
     "fp_scalar_fminmax|Tests/Unit/jit_fp_scalar_fminmax.elf||10|ALL PASS"
+    "jit_fp_frint_current|Tests/Unit/jit_fp_frint_current.elf||10|ALL PASS"
     "native_simd_alias|Tests/Unit/jit_native_simd_alias.elf||5|ALL PASS"
     "simd_unary_fp|Tests/Unit/jit_simd_unary_fp.elf||5|simd_unary_fp: ALL PASS"
     "simd_fp_indexed|Tests/Unit/jit_simd_fp_indexed.elf||5|simd_fp_indexed: ALL PASS"
@@ -299,6 +302,8 @@ UNIT_TESTS=(
     "jit_addsub_sp_operand|Tests/Unit/jit_addsub_sp_operand.elf||10|jit_addsub_sp_operand: ALL PASS"
     "jit_unallocated_dp_register|Tests/Unit/jit_unallocated_dp_register.elf||10|jit_unallocated_dp_register: ALL PASS"
     "round_away|Tests/Unit/jit_round_away.elf||5|round_away: ALL PASS"
+    "jit_fcvt_unsigned|Tests/Unit/jit_fcvt_unsigned.elf||20|jit_fcvt_unsigned: 120000 cases, ALL PASS"
+    "jit_fcvt_fixed|Tests/Unit/jit_fcvt_fixed.elf||20|jit_fcvt_fixed: ALL PASS"
     "doom_gap|Tests/Unit/jit_doom_gap.elf||10|doom_gap: ALL PASS"
     # An exec'd fork child drops the parent's memory instead of copying it (host /proc measurement).
     "fork_exec_memory|Scripts/Testing/test_fork_exec_memory.sh||75|fork_exec_memory: ALL PASS|HOST_JIT"
@@ -306,8 +311,9 @@ UNIT_TESTS=(
     "fork_stuck_report|Scripts/Testing/test_fork_stuck_report.sh||60|fork_stuck_report: ALL PASS|HOST_JIT"
     # A malformed PT_INTERP file ends the launch with an "interpreter:" error instead of a host fault.
     "interp_elf_validation|Scripts/Testing/test_interp_elf_validation.sh||60|interp_elf_validation: ALL PASS|HOST_JIT"
+    "elf_bss_only|Scripts/Testing/test_elf_bss_only.sh||60|elf_bss_only: ALL PASS|HOST_JIT"
     "jit_cache|Scripts/Testing/test_jit_cache.sh||65|jit_cache: ALL PASS|HOST_JIT"
-    # A full code cache is replaced as a whole while threads sleep in syscalls, nest calls, rewrite code and take signals.
+    # A full code cache recycles its chunks (or is replaced) while threads sleep in syscalls, nest calls, rewrite code and take signals.
     "jit_generations|Scripts/Testing/test_jit_generations.sh||120|jit_generations: ALL PASS|HOST_JIT"
     # The persistent JIT cache: reuse across launches, verify, damage, budget, concurrent writers, pruning.
     "jit_disk_cache|Scripts/Testing/test_jit_disk_cache.sh||120|jit_disk_cache: ALL PASS|HOST_JIT"
@@ -322,6 +328,7 @@ UNIT_TESTS=(
     "exec_jit|Scripts/Testing/test_exec_jit.sh||60|PASS the pipeline still computes the right answer|HOST_JIT"
     "fallback_profile|Scripts/Testing/test_fallback_profile.sh||60|fallback_profile: ALL PASS|HOST_JIT"
     "guest_cwd|Scripts/Testing/test_guest_cwd.sh||60|PASS an absolute cd back out works|HOST_JIT"
+    "stdio_offsets|Scripts/Testing/test_stdio_offsets.sh||60|stdio_offsets: ALL PASS|HOST_JIT"
     "jit_profiler|Scripts/Testing/test_jit_profiler.sh||60|jit_profiler: ALL PASS|HOST_JIT"
     # BIFROST_PROF's per-thread waiting report charges sleeping, futex, poll, io and computing threads to the right column.
     "wait_profile|Scripts/Testing/test_wait_profile.sh||60|wait_profile: ALL PASS|HOST_JIT"
@@ -333,7 +340,8 @@ UNIT_TESTS=(
     "jit_carry_follow|Scripts/Testing/test_jit_carry_follow.sh||240|jit_carry_follow: ALL PASS|HOST_JIT"
     # BIFROST_PROF prints a [stall] line for a second-long call on a busy thread (futex address, caller, time of day), not for idle ones.
     "wait_stall|Scripts/Testing/test_wait_stall.sh||90|wait_stall: ALL PASS|HOST_JIT"
-    # The AArch64 syscall name table matches the kernel's header, and BIFROST_SYSCALL_TRACE names the socket calls by their real numbers.
+    # The AArch64 syscall name table matches the kernel's header, and BIFROST_SYSCALL_TRACE names the socket calls by their real numbers
+    # and shows the paths execve and openat read.
     "syscall_names|Scripts/Testing/test_syscall_names.sh||60|syscall_names: ALL PASS|HOST_JIT"
     # BIFROST_PROF=tracy[:TARGET] is accepted by every build; with a Tracy build present it also starts only for the target.
     "tracy_profile|Scripts/Testing/test_tracy_profile.sh||180|tracy_profile: ALL PASS|HOST_JIT"
@@ -344,7 +352,9 @@ UNIT_TESTS=(
     # MREMAP_DONTUNMAP of a 1 GiB pool: the host page-table move matches the copy and costs less than half of it.
     "memory_dontunmap|Scripts/Testing/test_memory_dontunmap.sh||120|memory_dontunmap: ALL PASS|HOST_JIT"
     "late_tls|Scripts/Testing/test_late_tls.sh||60|late TLS regression: PASS|HOST_JIT"
+    "missing_symbol|Scripts/Testing/test_missing_symbol.sh||120|missing_symbol: ALL PASS|HOST_JIT"
     "rootfs_profile|Scripts/Testing/test_rootfs_profile.sh||60|PASS uninstall removes the profile|HOST_JIT"
+    "linux_exec_linker|Scripts/Testing/test_linux_exec_linker.sh||90|linux_exec_linker: ALL PASS|HOST_JIT"
     "sdl_surface_format|Scripts/Testing/test_sdl_surface_format.sh||60|ALL PASS: copied SDL surface formats and palettes|HOST_JIT"
     "window_stats|Scripts/Testing/test_window_stats.sh||150|window_stats regression: ALL PASS|HOST_JIT"
     "jit_emitter_slow_paths|Scripts/Testing/test_jit_emitter_slow_paths.sh||90|jit_emitter_slow_paths: ALL PASS|HOST_JIT"
@@ -353,7 +363,12 @@ UNIT_TESTS=(
     "jit_unmap_reuse_race|Tests/Unit/jit_unmap_reuse_race.elf||30|jit_unmap_reuse_race: ALL PASS"
     "jit_selfloop_writeback|Tests/Unit/jit_selfloop_writeback.elf||15|jit_selfloop_writeback: ALL PASS"
     "jit_selfloop_pins|Tests/Unit/jit_selfloop_pins.elf||15|jit_selfloop_pins: ALL PASS"
+    # Self-loops with RSI and RDI pinned beside R12-R15; replay compiles loops without pins, so it checks itself.
+    "jit_extra_pins|Tests/Unit/jit_extra_pins.elf||15|jit_extra_pins: ALL PASS"
+    "jit_countdown|Tests/Unit/jit_countdown.elf||15|jit_countdown: ALL PASS"
     "jit_pin_inplace|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS"
+    # A register copied after umov wrote its source keeps that value when the source changes.
+    "jit_fwd_direct_write|Tests/Unit/jit_fwd_direct_write.elf||15|jit_fwd_direct_write: 61/61 checks passed"
     "jit_dispatch_cache|Tests/Unit/jit_dispatch_cache.elf||15|jit_dispatch_cache: ALL PASS"
     "jit_call_helpers|Tests/Unit/jit_call_helpers.elf||15|jit_call_helpers: ALL PASS"
     "jit_call_depth|Tests/Unit/jit_call_helpers.elf 20000 deep||15|jit_call_helpers: ALL PASS deep calls"
@@ -379,7 +394,8 @@ UNIT_TESTS=(
     "simd_widen_reduce|Tests/Unit/jit_simd_widen_reduce.elf||5|checks passed"
     "simd_fp_lanes|Tests/Unit/jit_simd_fp_lanes.elf||10|forms passed"
     # Generated from Tools/CodeGen/native_simd.txt (make nativegen / nativegen-expect).
-    "native_simd_gen|Tests/Unit/jit_native_simd_gen.elf||30|encodings passed"
+    # The interpreter can take over 30 seconds to check both FPCR.DN modes.
+    "native_simd_gen|Tests/Unit/jit_native_simd_gen.elf||90|encodings passed"
     # Inline native SIMD: every USHL/SSHL count byte and aliased Vd.
     "native_simd_inline|Tests/Unit/jit_native_simd_inline.elf||10|native_simd_inline: ALL PASS"
     "simd_reserved_forms|Tests/Unit/jit_simd_reserved_forms.elf||10|checks passed"
@@ -441,9 +457,12 @@ UNIT_TESTS=(
     # blocking call so shutdown completes. A hang fails via the timeout.
     "test_exit_blocked|Tests/Unit/test_exit_blocked.elf||10"
     # Dedicated signal-delivery regression: rt_sigaction
-    # aliasing, sigsuspend pre-suspend mask restore, and cross-thread
+    # aliasing, sigsuspend pre-suspend mask restore, sigsuspend waiting
+    # through an ignored pending signal, and cross-thread
     # delivery through the per-CPU pending queue + per-CPU signal frames.
     "test_signal_semantics|Tests/Unit/test_signal_semantics.elf||20|ALL PASS"
+    "test_signalfd|Tests/Unit/test_signalfd.elf||20|signalfd: ALL PASS"
+    "test_sig_restart|Tests/Unit/test_sig_restart.elf||20|ALL PASS"
     "test_sigreturn_context|Tests/Unit/test_sigreturn_context.elf||20|ALL PASS"
     "test_thread_fault_signal|Tests/Unit/test_thread_fault_signal.elf||20|ALL PASS"
     # rt_sigqueueinfo/rt_tgsigqueueinfo keep the caller's siginfo; a crash handler's re-raise to its own
@@ -455,6 +474,8 @@ UNIT_TESTS=(
     "test_posix_timers|Tests/Unit/test_posix_timers.elf||30|ALL PASS"
     # FUTEX_CMP_REQUEUE takes nr_requeue from the timeout slot, not val3.
     "test_futex_requeue|Tests/Unit/test_futex_requeue.elf||15|4/4 checks passed"
+    # A lone thread's timed futex wait sleeps, times out and takes signals.
+    "test_futex_timed|Tests/Unit/test_futex_timed.elf||20|7/7 checks passed"
     # fork() with live guest threads: the child must not inherit joinable
     # host std::threads for threads that no longer exist.
     "test_fork_threads|Tests/Unit/test_fork_threads.elf||20|ALL PASS"
@@ -521,6 +542,9 @@ UNIT_TESTS=(
     # exit_group while other threads wait in pause(), select(), poll(), sigsuspend() and a condvar; a hang is the failure.
     "test_exit_waits|Tests/Unit/test_exit_waits.elf||15|exit_waits: ALL PASS"
     "test_exit_waits_worker|Tests/Unit/test_exit_waits.elf worker||15|exit_waits: ALL PASS"
+    "test_fork_fatal_exit|Tests/Unit/test_fork_fatal_exit.elf||15|fork_fatal_exit: ALL PASS"
+    "test_jit_const_rev|Tests/Unit/test_jit_const_rev.elf||15|jit_const_rev: ALL PASS"
+    "test_jit_loop_pin|Tests/Unit/test_jit_loop_pin.elf||30|jit_loop_pin: ALL PASS"
     "test_memory_permissions|Tests/Unit/test_memory_permissions.elf||30|ALL PASS"
     "jit_host_fault|Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
     "jit_nzcv_fault|Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
@@ -1386,7 +1410,8 @@ if [ "$RUN_UNIT" = "1" ]; then
     OLD_RUN_ENV=("${RUN_ENV[@]}")
     RUN_ENV=("BIFROST_JIT_SOFTWARE_GUARD=1" "${RUN_ENV[@]}")
     run_category "Unit tests (software guards)" \
-        "jit_pin_inplace_software_guard|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS|JIT"
+        "jit_pin_inplace_software_guard|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS|JIT" \
+        "jit_neon_struct_software_guard|Tests/Unit/jit_neon_struct.elf||15|jit_neon_struct: ALL PASS|JIT"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
 [ "$RUN_INTEGRATION" = "1" ] && run_category "Integration tests" "${INTEGRATION_TESTS[@]}"

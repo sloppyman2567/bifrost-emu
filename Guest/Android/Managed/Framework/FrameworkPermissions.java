@@ -1,7 +1,8 @@
 // PermissionManagerService ("permissionmgr") and PermissionCheckerService
 // ("permission_checker") over FrameworkPackages' install-time grants: normal
 // permissions requested in the manifest are granted, runtime permissions stay
-// denied and no user has ever answered a permission dialog. PermissionManager
+// denied, except POST_NOTIFICATIONS, which follows the user's answer
+// (FrameworkNotificationConsent); no other permission dialog exists. PermissionManager
 // and PermissionCheckerManager use ServiceManager.getServiceOrThrow, so without
 // these services getSystemService returns null and PackageManager.checkPermission
 // dereferences it. Semantics follow Android 15's PermissionManagerService.

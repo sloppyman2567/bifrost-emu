@@ -176,6 +176,12 @@ public final class FrameworkSurfaceBuffersProbe {
                         "an RGB_565 buffer was not refused with ENOTSUP");
             }
         }
+        // A visible region wider or taller than one present converts is skipped by the frame thread, not thrown from it.
+        check(FrameworkSurfaces.presentable(1, 1) && FrameworkSurfaces.presentable(4096, 2160) && FrameworkSurfaces.presentable(3840, 4096),
+                "a region within 4096 was refused");
+        check(!FrameworkSurfaces.presentable(5120, 2880) && !FrameworkSurfaces.presentable(4097, 1) && !FrameworkSurfaces.presentable(1, 4097),
+                "a region over 4096 was accepted");
+        check(!FrameworkSurfaces.presentable(0, 10) && !FrameworkSurfaces.presentable(10, -1), "an empty region was accepted");
         System.out.println("FRAMEWORK_SURFACE_BUFFERS_OK checks=" + checks);
         System.out.println("FRAMEWORK_OK");
     }

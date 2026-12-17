@@ -4,10 +4,12 @@
 # No LTO: the project's JIT and its helpers are not built or tested with it.
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all optimize=-lto
 
-# The Makefile only supplies its own flags (-ISource, -std=c++17, -O3, ...) when CXXFLAGS is unset, and
+# The Makefile only supplies its own flags (-ISource, -std=c++20, -O3, ...) when CXXFLAGS is unset, and
 # the package build environment sets it, so pass the hardening flags and then the project's.
-export CXXFLAGS := $(shell dpkg-buildflags --get CPPFLAGS) $(shell dpkg-buildflags --get CXXFLAGS) \
-    -O3 -std=c++17 -pthread -Wall -Wextra -IInclude -ISource -MMD -MP
+# Older make versions do not pass exported variables to $(shell ...) during expansion.
+host_flags := DEB_BUILD_MAINT_OPTIONS="$(DEB_BUILD_MAINT_OPTIONS)" dpkg-buildflags
+export CXXFLAGS := $(shell $(host_flags) --get CPPFLAGS) $(shell $(host_flags) --get CXXFLAGS) \
+    -O3 -std=c++20 -pthread -Wall -Wextra -IInclude -ISource -MMD -MP
 
 SETUP := debian/bifrost-emu/usr/share/bifrost/setup
 
@@ -34,12 +36,14 @@ override_dh_auto_clean:
 
 override_dh_auto_install:
 	install -D -m 0755 bifrost-emu debian/bifrost-emu/usr/bin/bifrost-emu
+	install -D -m 0644 libbifrost-desktop.so debian/bifrost-emu/usr/lib/bifrost/libbifrost-desktop.so
 	# The scripts "bifrost-emu --setup-rootfs" runs; it copies this tree to a per-user cache first,
 	# because they download and build next to themselves.
 	install -d $(SETUP)/Scripts/Setup $(SETUP)/Tools/Fetch $(SETUP)/Tests/Apps
 	install -m 0755 Scripts/Setup/*.sh Scripts/Setup/*.py $(SETUP)/Scripts/Setup/
 	install -m 0755 Tools/Fetch/fetch-glibc-toolchain.sh Tools/Fetch/fetch-musl-toolchain.sh $(SETUP)/Tools/Fetch/
 	install -m 0755 Tests/Apps/toybox $(SETUP)/Tests/Apps/toybox
+	$(MAKE) install-linux-app ROOTFS_SETUP_DIR=$(SETUP) LINUX_APP_BIN_DIR=debian/bifrost-emu/usr/bin
 	# bifrost-emu-asgard: what "asgard-setup" needs to provision and install Asgard (see Scripts/Setup/install-asgard.py).
 	install -D -m 0755 debian/asgard-setup debian/bifrost-emu-asgard/usr/bin/asgard-setup
 	for d in Scripts/Android Tools/Android Tools/CodeGen Guest/Android Include ThirdParty/GLRegistry; do \
@@ -56,9 +60,18 @@ override_dh_auto_install:
 	install -D -m 0644 Tests/Unit/android_jni/bridge.c debian/bifrost-emu-asgard/usr/share/bifrost/setup/Tests/Unit/android_jni/bridge.c
 	# (install-asgard.py itself is in bifrost-emu's Scripts/Setup, which this package depends on.)
 
+override_dh_installdocs:
+	dh_installdocs
+	install -D -m 0644 Docs/Players/ANDROID_APK.md \
+	    debian/bifrost-emu-asgard/usr/share/doc/bifrost-emu-asgard/Players/ANDROID_APK.md
+	if test -f Docs/Development/Android/ANDROID_APK_REFERENCE.md; then \
+	    install -D -m 0644 Docs/Development/Android/ANDROID_APK_REFERENCE.md \
+	        debian/bifrost-emu-asgard/usr/share/doc/bifrost-emu-asgard/Development/Android/ANDROID_APK_REFERENCE.md; \
+	fi
+
 override_dh_installexamples:
 	dh_installexamples bifrost.toml.sample
 	chmod 0644 debian/bifrost-emu/usr/share/doc/bifrost-emu/examples/bifrost.toml.sample
 
 override_dh_installchangelogs:
-	dh_installchangelogs Docs/CHANGELOG.md
+	dh_installchangelogs Docs/Project/CHANGELOG.md

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run the matching launcher and, on AppImage installs, the bundled Python.
+set -eu
+case $0 in
+    */*) here=${0%/*} ;;
+    *) here=. ;;
+esac
+here=$(CDPATH= cd -- "$here" && pwd)
+share="$here/../share/bifrost"
+program="$share/setup/Scripts/Setup/bifrost-app.py"
+if [ ! -f "$program" ]; then
+    echo "bifrost-app: launcher files are missing from $share/setup" >&2
+    exit 1
+fi
+python="$share/runtime/python/bin/python3"
+if [ ! -x "$python" ]; then
+    python=$(command -v python3) || { echo "bifrost-app: Python 3 is required" >&2; exit 1; }
+fi
+exec "$python" -B "$program" "$@"

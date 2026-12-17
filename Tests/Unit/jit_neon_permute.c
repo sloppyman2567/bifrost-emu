@@ -211,6 +211,51 @@ static void test_uzp2_16b(void) {
     CHECK(memcmp(out, exp, 16) == 0, "uzp2 v.16b");
 }
 
+// Keep both inputs resident; overlap Vd with Vn, Vm and both. Signed pack
+// instructions must preserve the high bit of every field and leave QC alone.
+static void test_uzp_cached_aliases(void) {
+    uint8_t a[16], b[16], out[4][16], exp[4][16];
+    for (int i = 0; i < 16; ++i) {
+        a[i] = (uint8_t)(0x80 + 37 * i);
+        b[i] = (uint8_t)(0xff - 23 * i);
+    }
+    for (int i = 0; i < 16; ++i) {
+        const uint8_t *src = i < 8 ? a : b;
+        int j = i % 8;
+        exp[0][i] = src[2 * j];
+        exp[1][i] = src[2 * j + 1];
+        exp[2][i] = src[4 * (j / 2) + (j % 2)];
+        exp[3][i] = a[4 * (j / 2) + (j % 2) + 2];
+    }
+    uint64_t saved, fpsr;
+    unsigned n = 8;
+    __asm__ volatile (
+        "mrs %[saved], fpsr\n"
+        "msr fpsr, xzr\n"
+        "ldr q4, [%[a]]\n"
+        "ldr q5, [%[b]]\n"
+        "1: mov v0.16b, v4.16b\n"
+        "mov v1.16b, v5.16b\n"
+        "mov v2.16b, v4.16b\n"
+        "mov v3.16b, v5.16b\n"
+        "uzp1 v0.16b, v0.16b, v1.16b\n"
+        "uzp2 v1.16b, v2.16b, v1.16b\n"
+        "uzp1 v3.8h, v2.8h, v3.8h\n"
+        "uzp2 v2.8h, v2.8h, v2.8h\n"
+        "subs %w[n], %w[n], #1\n"
+        "b.ne 1b\n"
+        "stp q0, q1, [%[out]]\n"
+        "stp q3, q2, [%[out], #32]\n"
+        "mrs %[f], fpsr\n"
+        "msr fpsr, %[saved]\n"
+        : [saved]"=&r"(saved), [f]"=r"(fpsr), [n]"+&r"(n)
+        : [a]"r"(a), [b]"r"(b), [out]"r"(out)
+        : "v0","v1","v2","v3","v4","v5","cc","memory"
+    );
+    CHECK(!memcmp(out, exp, sizeof(out)) && !(fpsr & (UINT64_C(1) << 27)),
+          "cached uzp1/uzp2 bytes and halfwords, aliased destinations, no QC");
+}
+
 static void test_uzp1_4s(void) {
     uint32_t a[4], b[4], out[4], exp[4];
     for (int i = 0; i < 4; i++) { a[i] = (uint32_t)(0x1000 + i); b[i] = (uint32_t)(0x2000 + i); }
@@ -439,6 +484,7 @@ int main(void) {
     test_uzp2_8h();
     test_uzp1_16b();
     test_uzp2_16b();
+    test_uzp_cached_aliases();
     test_uzp1_4s();
     test_uzp2_4s();
     test_trn1_8h();

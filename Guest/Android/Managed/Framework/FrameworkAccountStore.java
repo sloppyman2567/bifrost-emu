@@ -2,7 +2,8 @@
 // guest process (the session, microG's service and Activity processes) runs
 // its own AccountManagerService proxy, so the data lives in one JSON file
 // under /data/system/users/0 that they update under a cross-process lock and
-// publish atomically; Asgard reads and imports the same file on the host.
+// publish atomically, owner-only (it holds sign-in tokens, unencrypted); Asgard
+// reads and imports the same file on the host.
 import android.accounts.Account;
 import android.util.AtomicFile;
 import java.io.File;
@@ -183,6 +184,9 @@ final class FrameworkAccountStore {
         AtomicFile atomic = new AtomicFile(file);
         FileOutputStream output = atomic.startWrite();
         try {
+            // Closed to other host users before the tokens go in; the rename keeps the mode.
+            try { android.system.Os.fchmod(output.getFD(), 0600); }
+            catch (android.system.ErrnoException ignored) { /* the guest VFS may not keep modes */ }
             output.write(bytes);
             atomic.finishWrite(output);
         } catch (IOException error) {

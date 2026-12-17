@@ -1,6 +1,2135 @@
 # JIT history
 
-Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
+Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
+
+## Respect guest rounding in FRINTI and FRINTX (2026-12-16)
+
+Both engines rounded these instructions to nearest-even even after a guest
+changed FPCR.RMode. FRINTX also missed FPSR.IXC. The scalar JIT now keeps
+nearest-even inline when FPCR permits it, with the exact step for other modes,
+flush-to-zero and NaNs. The interpreter and the vector helper share the guest
+rounding, signed zero and cumulative flag handling.
+
+Comparing the interpreter alone would miss the bug. QEMU matched both engines
+in the original 720-case check, the 3,520-case regression (including aliases),
+and 7,680 generated cases with randomized signs, exponents and fractions.
+All 2,520 loop fixtures matched too, including 13 JIT mode checks per fixture.
+The new binary did not reuse the old disk records and replayed 3,075 new records
+with identical output.
+
+An unconditional scalar interpreter step was over 13× slower in a tight
+round-and-add loop. The guarded candidate kept the default mode close to
+baseline: median thread CPU over ten matched pairs was 53.72→54.61 ms for
+FRINTI, 53.18→53.25 ms for FRINTX and 53.27→52.60 ms for the FRINTN control.
+Non-default scalar rounding takes the exact step. No game timing was measured.
+
+## Translate Linux SDL audio callbacks (2026-12-16)
+
+The dedicated Linux SDL audio worker used the interpreter even when the game
+used FrostJIT. A private run showed about 90% of callback CPU time in Vorbis
+decoding. While a callback decoded audio, the game could wait at `SDL_LockAudio`
+before it ever reached the graphics swap. The worker now uses FrostJIT's
+multithreaded dispatcher with the callback return address and a bounded check
+between dispatches. Locking and the ownership of the callback buffer did not
+change. The inline path, Android audio, and `--no-jit` still interpret.
+
+An offline SDL fixture, not a game launch, decoded the same music and coin
+files on the Ryzen 7 5800X3D using glibc 2.44 and the dummy audio device. Each of
+four alternating pairs started a fresh process and compared 32 buffers of 2,048
+frames. The guest and mixer ingress matched all 262,144 bytes every time.
+
+| Callback wall time | Interpreter worker | FrostJIT worker |
+| --- | ---: | ---: |
+| First callback, range | 133.07–136.49 ms | 15.25–15.91 ms |
+| Later callbacks, median | 17.30 ms | 0.368 ms |
+| Later callbacks, p95 | 27.13 ms | 0.749 ms |
+| Later callbacks, maximum | 35.41 ms | 1.012 ms |
+| Maximum sampled audio lock, range | 82.98–86.38 ms | 0.020–0.028 ms |
+
+None of the 124 later callbacks in either build exceeded the 46.44 ms buffer
+period in this fixture. The revised worker wasn't run in Neverball, so these
+numbers don't establish a gameplay or FPS gain.
+
+## Relocate the multithreaded self-loop stop PC (2026-12-15)
+
+A multithreaded self-loop compares its own guest PC with a callback sentinel on
+entry. The recording proof used to reject that block because the shifted compile
+changed the embedded low 32 bits. The emitter now labels that four-byte field.
+The proof checks both instructions and all other bytes; the installer checks the
+compare's encoding and fills in the new block's own PC. Untyped fields still
+need the existing proof. Normal JIT emission and the epoch poll are unchanged.
+
+In the file-backed fixture, the five-instruction guest loop installed a 269-byte
+translation at `0x1000000c` and `0x700000000c`. The previous byte comparison
+rejected it at both addresses. The fixture checks the loop result and confirms
+the loop's own relocation record instead of relying on cache hits from libc.
+The disk-cache suite and JIT verifier passed.
+
+On the Ryzen 7 5800X3D (CPU 3), paired warm-cache Android SQLite and zlib
+controls did not resolve a timing change. SQLite (26 pairs) was +1.17% guest
+thread CPU and +0.76% wall by paired median; zlib was -0.76% CPU and -1.00%
+wall. This restores cache coverage; it is not a measured startup win.
+
+## Group static branch targets in multithreaded code (2026-12-15)
+
+Generated direct jumps and calls still load a single atomic target. A code lease now allocates
+the words in groups of 16, so eight fit on one 64-byte cache line. The indirect branch table,
+single-thread jumps, preemption checks and publication rules did not change.
+
+The comparison used the same ARM64 SQLite 3.44.3 binary (Android NDK r30, Clang `-O2`, API 21)
+on a Ryzen 7 5800X3D, pinned to CPU 3, disk cache off. An in-memory 192-row inventory ran
+updates, grouped and window queries, a join, sorting, deletion and rollback. One sleeping
+thread enabled the multithreaded JIT path; this was not a contention benchmark. After 16
+warm-ups, the harness measured thread CPU for 430 batches. Each batch had to match the native
+control’s row digest (`8f68d4fc4c9c223f`). Baseline and candidate alternated
+order in fresh processes. Percentages are medians of paired changes, not ratios of medians.
+
+| Guest thread CPU | Before | After | Paired change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| SQLite, multithreaded path | 662.57 ms | 609.50 ms | -7.89% | 9/10 |
+| Same workload with performance counters | 702.47 ms | 673.22 ms | -5.04% | 8/10 |
+| SQLite, single-thread control (170 batches) | 239.05 ms | 232.78 ms | +0.12% | 3/6 |
+
+Whole-process user cycles fell 4.53% in the counter run (9/10 pairs); retired user
+instructions changed by +0.04%. In separate AMD IBS runs of 500 batches, 486 of 1,808
+sampled loads branching between translated blocks missed L1 data cache before the change,
+compared with 287 of 1,882 after it. These samples include indirect branches; they are
+not percentages of time. An Android zlib mixed-input control was inconclusive: 6/8
+faster pairs, with the middle half of paired changes spanning -13.39% to +5.99%.
+
+The JIT compile timer in eight separate 100-batch SQLite pairs went from 133.68 to
+139.06 ms (paired +2.80%, 4/8 faster, middle half -6.40% to +9.90%). This did not
+resolve a compile-time change. A 24-pair repeat was +0.49% paired (116.945 vs 117.040 ms,
+10/24 faster, middle half -2.55% to +4.30%). With about 24,100 edges, estimated JIT metadata grew
+from 6.3 to 7.0 MiB, including 2.0 to 2.8 MiB of edge storage. Median emitted code
+was 4.67 versus 4.68 MB; both builds reported zero fallbacks.
+The extra storage covers shared ownership, alignment and partially filled groups. In a
+separate 1 MiB code-cache stress test, the median observed peak for edge storage across
+three runs of `jit_cache_generations` rose from 0.5 to 0.6 MiB. Both finished at a median
+of 0.3 MiB. For `jit_cache_pressure`, the median sampled peak rose from 0.4 to 0.7 MiB
+and the exit estimate from 0.2 to 0.4 MiB. These are 10 ms samples and rounded allocator
+estimates, not hard limits or process RSS.
+
+The compaction test retains one target while removing the other 15 edge records in its
+group. The target keeps its address, value and cold exit until the final owner releases it.
+Publication, fork, small-budget recycling, disk replay and shifted verification passed.
+This measures a compiled database workload, not game startup or frame rate.
+
+## Drop the redundant mask before NEON word narrowing (2026-12-15)
+
+Plain 32-to-16-bit XTN and XTN2 already discard the upper bits with a
+left shift before sign extension and packing. Skip the four host
+instructions that built and applied a mask. Saturating variants and
+FPSR.QC are unchanged.
+
+On the Ryzen 7 5800X3D (CPU 3), the fixed-input Android narrowing kernel
+used 13.02% less thread CPU by paired median (20/20). Its compiled block
+went from 414 to 391 bytes. The 1080p RGB565 pipeline also emitted 23
+fewer bytes in its encoder block but showed no repeatable end-to-end
+change (+0.75% paired CPU, 10/20); the unaffected 16-to-8-bit control
+was flat. Fixed input and output agreed with native and QEMU. A mismatch
+in the original generated-input setup was present in both emulator builds
+and was not used for timing.
+
+The focused narrowing oracle passed 48 forms, including aliases and
+saturation controls. The selected suite passed 116 differential fixtures,
+15 threaded runs and one active-optimization run.
+
+## Reuse a pinned address across tagged NEON memory operations (2026-12-15)
+
+Some single-threaded self-loops load and store a Q register at the same guest
+base, with FP work in between. Reusing a live, unchanged base avoids spilling
+the temporary. Both memory instructions still normalize and check the address
+and retain their original fault sites and recovery.
+
+On a Ryzen 7 5800X3D (CPU 3, performance governor), a compiled Android
+add/FMA kernel used 8.60% less thread CPU by paired median in 16 runs, winning
+14 pairs. Its add and FMA bodies each lost three executed host instructions
+and 13 bytes. A separately compiled affine workload did not improve clearly
+(1.93% less CPU, 9/16 wins); the out-of-place control was effectively flat.
+These are kernel timings, not a game or application speedup. Outputs matched
+QEMU and, for finite cases, native XMM-only references.
+
+The focused independent check matched 450 ordinary executions against QEMU.
+The final predicate kept all measured hot bytes identical and passed
+116 differential fixtures, 15 threaded checks and one active-optimization
+check. The selected regression run excluded seven explicit fault or
+invalid-access fixtures; the independent review checked emitted recovery
+paths, not runtime faults. Original memory guards were unchanged.
+
+## Fold single-use immediate TST masks (2026-12-15)
+
+A materialized mask used only by TST can become the host instruction's
+immediate. Masks below 128 use byte TEST (no false sign bit). W tests
+use the low 32 bits; X tests require the exact sign-extended imm32. The
+register form and guest NZCV bookkeeping are unchanged otherwise.
+
+In the unchanged Android r30 CoreMark guest, the published `crcu16` block
+at image offset `0x3f64` shrank from 648 to 585 bytes and 179 to 169 decoded
+x86 instructions. The only instruction changes were ten constant loads
+and register tests replaced by ten byte-immediate tests. A static wrapper
+around those exact guest `crcu16` bytes used 61.015 vs 60.636 ms thread CPU
+for 3.5 million calls; median paired change −0.64%, faster in 18 of 20 pairs
+(Ryzen 7 5800X3D, CPU 3, disk cache off; QEMU and a scalar model agreed).
+A second 20-pair wrapper run repeated the paired median reduction (−0.69%,
+13/20 faster). The 245,000-iteration whole CoreMark run had +1.93% median
+paired throughput (3/6 wins), then +2.47% in four repeats (4/4, −2.47%
+paired process CPU), all five CRCs checked. The spread is too wide to
+promise a whole-program gain. A 24 MB zstd documentation corpus used
+0.84% less paired process CPU (7/10, equal compressed bytes), and the
+wrapper's full-process compile timer was flat (6.155 vs 6.185 ms,
+1,172 blocks each).
+
+The independent W/X NZCV corpus and the JIT differential, threaded and
+persistent-cache suites passed. The cache relocation and countdown
+fault-frame checks were included.
+
+## Skip dead flag saves in recorded arithmetic (2026-12-15)
+
+Use the existing dead-NZCV scan when recording and checking a shifted block, but stop at
+any memory access. In the [Android r30](perf/android-coremark-cache-2026-12-15.md)
+`crcu16` body, `TST; CSEL` often leads through only shifts and XORs to another `TST`.
+The three records together need 5 flag packs instead of 16, 1,227 bytes instead of
+1,370. No change to the uncached path, fault recipes, limits or record format.
+
+Ryzen 7 5800X3D, CPU 3, Clang 21 `-O3`, separate populated caches against `a8a059f1`.
+A 3.5-million-call loop around the same compiled `crcu32` used 3.89% less thread CPU
+(8/8 pairs). A second build varying code placement with 16 different C preambles
+kept the gain (median 3.39%, both run orders per preamble). Calling the unmodified
+`core_bench_state` 50,000 times used 2.63% and 5.19% less CPU on 32- and 128-byte
+inputs (12/12 each), but was flat at 666 bytes. All digests matched the native control.
+
+The fixed 9×9 matrix caller slowed 1.51% (18/24 slower on repeat); 32×32 improved
+3.54%. Both inner loops were unchanged apart from relocated addresses. Across
+16 preambles both differences fell within 0.1% by median. The fixed regression
+still matters. Whole 220k Android CoreMark was inconclusive (+0.57% paired,
+4/6 faster). In 32 additional diagnostic pairs, first-record compile time was
+45.97 vs 45.99 ms and replay 9.65 vs 9.50 ms. No general speedup claimed.
+
+## Reuse the pinned countdown in disk records (2026-12-15)
+
+The experimental disk cache used to restore the per-trip NZCV store and zero-bit test in
+[the two Android matrix loops](#keep-single-thread-countdown-flags-out-of-memory-2026-12-14).
+Apply the same single-thread scheduling rule when recording and checking a shifted address.
+Each recorded loop keeps both load guards. The hot path loses four instructions per trip;
+the complete blocks grow by 91 bytes each, including entry and fault handling. No change
+to cache-off code generation, the record format or Carry thresholds.
+
+Ryzen 7 5800X3D, CPU 3, Android NDK r30 Clang 21 `-O3`, separate warm caches.
+Against 29ad1843, six counterbalanced CoreMark pairs at 220,000 iterations went from
+17,179 to 17,711 median iterations/s. Median paired gain: 2.25% (six wins, 0.85–3.74%).
+All five CRCs matched. Whole-process CPU time fell 1.53% in the median pair (four wins).
+
+On 0fcba53b, isolated `matrix_test` batches used the same seven- and ten-instruction
+inner loops as that binary. After 1,000 warmups, the 9×9, 16×16 and 32×32 batches
+(18,000, 5,000 and 600 calls) took 12.6%, 15.8% and 23.2% less thread CPU time
+by paired median. All 12 pairs per size improved; result hashes matched a native control.
+For short 9×9 processes (1,000 warmups and one more call), median process CPU time
+was 89.66 vs 89.65 ms on first record and 60.15 vs 59.83 ms on replay. No clear
+startup change. These measurements do not cover games.
+
+`jit_countdown fault` checks both loads on trips one through four, including the guest PC,
+fault address, registers and NZCV. The disk-cache suite exercises recording, reuse and
+comparison with fresh code. The separate moved-address test still passes.
+
+## Keep guarded disk hits eligible for Carry (2026-12-15)
+
+A cached ARM64 block with two word loads, a compare and a forward branch had
+a 22-byte stub at the end of its 453 bytes. A chained entry wrote the block PC
+there and jumped back to byte 40. The two fault exits already wrote the actual
+instruction PC (block start and start + 4) before calling `jit_fault_step`.
+The extra stub prevented the replay installer from counting entries at byte 40.
+
+When recording a guard with no inline entry PC store, keep the prior call-out
+requirement across that one helper. The recorded block now has 431 bytes. A
+different helper can still require the PC stub. No change to page checks,
+registered fault sites, the guest PC relocation, thresholds or cache format.
+Keeping the inline case unchanged matters: an earlier trial bypassed an existing
+common entry and lost 140 eligible records on the compare workload below.
+The final change lost none, and touched none of the 91 records containing
+both this fault helper and another helper call (5,962 matched records).
+
+### Warm replay, not cache-off performance
+
+Compared against b4c4350a on a Ryzen 7 5800X3D, CPU 3, alternating build order,
+separate experimental disk caches enabled with Carry and default thresholds.
+One short recording per build before timing. No game or frame-time measurement.
+Percentages are medians of the paired changes, not ratios of rounded medians.
+
+* Android NDK r30 Clang 21 `-O3` CoreMark, same ARM64 ELF (`3f225922e78c`),
+  220,000 iterations, four pairs in AB, BA, BA, AB order: **14,485 → 17,415
+  iterations/s**, +19.18% (+13.49, +22.90, +26.55, +15.46%). All five CRCs
+  matched in every timed run. A separate short diagnostic saw 1,055 → 2,072
+  budgeted blocks and 41 → 73 promotions. The 3,000-iteration recording
+  and diagnostics were too short for scores and are excluded.
+* Compiled C byte-table scan, 137 bits, eight pairs: `-Oz` has a guarded byte
+  load and forward exit before an unconditional back edge, 49.02 → 24.19 ns
+  per call (−52.09%, 8/8). With promotion deferred beyond the run, the
+  reduction was 9.16%. A separate 256-function `-Oz` bank with outlined
+  calls took 44.66% less time (10/10). The `-Os` form was nearly flat
+  (25.31 → 25.05 ns); the shapes are not interchangeable.
+* Across 128 distinct compiled comparison bodies, equal and unequal keys
+  took 17.33% and 15.19% less time; mixed keys took 13.87% less (12/12
+  each). With every call checking a fallback token, 5.14% less (11/12).
+  A different mixed integer/FP workload across four seeds matched QEMU
+  and was flat (cache hits +0.26% time, cache off −0.17%, 12 pairs each).
+
+### Cost and verification
+
+A short 128-function list workload, about 6,050 translated blocks, 12 pairs:
+median aggregate compilation time while recording 51.34 → 51.215 ms, files
+2.62% smaller. Replay installation took **9.705 → 10.33 ms** (+4.20% paired,
+slower in 10/12); first call per function 7.99 → 8.36 µs. Roughly 1,336 →
+2,481 blocks got a counter but only two promoted in either build. Short
+workloads can pay this cost without seeing a throughput gain.
+
+The new load case in `jit_carry_follow` distinguishes a proven replay hit from
+a promotion. Tested both load PCs and saved registers/flags across the
+single- to multithread transition, software checks and native fault recovery,
+including file-backed SIGBUS. The disk suite checked shifted proofs and
+relocation across 4 GiB. Old and new builds used distinct fingerprints in
+one cache directory. Carry, publication, invalidation, pressure and generation
+tests passed, as did 119 differential fixtures and 19 threaded oracle runs.
+
+## Pass registers from hot Carry side exits (2026-12-14)
+
+A hot scalar loop still writes its full architectural state when a side branch leaves it.
+It now publishes each guest register once. The slot can offer the host copies that
+survive the branch's flags pack and take the target's register entry. A revoked link,
+a target with a different layout and a memory fault still use the existing safe paths.
+This changes neither the set of loops Carry forms nor the disk cache format.
+
+Tested on a Ryzen 7 5800X3D, CPU 3, performance governor, disk cache off, against
+8195a617. An Android NDK C harness called the same ARM64 Android `libz.so` used in
+the Melon Sandbox startup profile. It inflated three 128 KiB streams through the
+ordinary ABI with nonzero input/output pointer tags and an idle guest worker. Each
+call checked the decoded size and Adler-32; output digests matched QEMU. Times are
+main-thread CPU time after warmup, alternating order.
+
+| Stream | Stock median | New median | Median paired change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Backreferences, 160 inflates | 92.10 ms | 85.35 ms | −7.66% | 14/15 |
+| Backreferences, 300 inflates | 174.81 ms | 160.32 ms | −8.75% | 11/11 |
+| Dynamic literal-heavy, 160 inflates | 86.93 ms | 87.71 ms | +0.36% | 6/15 |
+| Fixed literal-heavy, 1,100 inflates | 213.24 ms | 213.98 ms | −0.47% | 8/15 |
+| Dynamic literal-heavy, one guest thread | 79.74 ms | 79.82 ms | +0.60% | 7/15 |
+
+A longer dynamic-literal control was +1.67% in 11 pairs (middle half −1.71% to +2.17%).
+With 12 trials in balanced three-way order, removing duplicate stores but withholding
+the copied registers was −0.38% paired (6/12). The full change was −6.93% against
+stock and −5.87% against cleanup alone, both 12/12. Other streams did not show
+clear changes. Register passing accounts for the backreference result.
+
+The separate NDK r30 mixed integer/FP/NEON workload was −0.94% paired (10/16,
+middle half −1.75% to +1.35%; all four seeds matched QEMU). This is not a
+measured mixed-workload gain. No launch or gameplay frame time was measured.
+
+The backreference stream's hot `inflate_fast` block at guest 0x11648 shrank from
+838 to 794 host code bytes, removing four duplicate guest register stores on each
+edge to 0x11690 and 0x12188. A live MT jump cell for 0x11674 moved from the ordinary
+entry to the one after two loads: x12 in R13 and x30 in R14. The literal-heavy
+version of the loop shrank from 824 to 759 bytes; fewer duplicate exit writes did
+not give a repeatable timing gain. An early trial restricted to unconditional loops
+matched the short compiled scanner but did not reach this zlib path: its terminal
+guest instruction at 0x116c8 is `b.cc`.
+
+Both versions compiled the same four hot-header variants on the backreference input.
+Across 15 matched timed compiles the final header's median increased from 20.83 to
+21.52 µs, a paired +0.70 µs; all header invocations together were +0.36 µs paired.
+The literal-stream controls showed no clear increase in total header compile time.
+A separate compiled three-exit scanner's 8-record run improved 2.18% in 10/12
+pairs; longer scans showed no clear change.
+
+Verified with 119 differential fixtures and 19 threaded oracles. The hot region
+tests additionally check 256 precise fault exits, ordinary and side exits, direct
+entries into the middle, and 64 revoke/remap rounds. Differential replay itself
+does not select these MT regions.
+
+## Keep the LDADD result in a register (2026-12-14)
+
+A successful native `LDADD` with a fault exit can pass the old value directly
+from RCX. For example, after `lock xadd [rax],ecx` the compiled sum loop now
+uses `mov r14,rcx` instead of a stack store, reload and copy. The access checks,
+fault site, locked operation and subword extensions are unchanged. Subtracting
+user-mode instruction counts at 1 and 101 million updates gave 28.00 versus
+26.00 host instructions per iteration.
+
+These are synthetic counter tests, not game timings. Both builds included
+the CAS correction on top of 3f48e0fe. Clang compiled the same C atomic
+fetch-add loops with `-O3 -fno-unroll-loops -march=armv8-a+lse`. Both used
+`LDADDAL`, even when the C code discarded the old value. Workers ran on
+separate physical cores of a Ryzen 7 5800X3D, starting with CPU 3. The JIT disk
+cache was off. Timings cover the loop after warm-up, not process startup.
+Each run checked final values and, where used, the sum of all old values.
+
+Median paired throughput changes, with alternating order:
+
+| Counter | Workers | Sum old values | Discard old values | Pairs per loop |
+| --- | ---: | ---: | ---: | ---: |
+| Shared | 4 | +21.68% | +11.03% | 10 |
+| Shared | 8 | +12.33% | +8.11% | 10 |
+| Private | 1 | −1.66% | +1.39% | 12 |
+| Private | 4 | +0.87% | +3.20% | 12 |
+
+The shared loops won all 40 pairs. The private single-thread sum was slower
+in 11 of 12 longer pairs; the middle half ranged from −2.08% to −0.86%.
+
+A separate control placed both versions of the single-thread sum at the
+same 17 loop offsets modulo 64, six pairs per offset. Padding ran only
+before the loop, not on the back edge. Across 102 pairs the median was
+−0.21% (41 faster); per-offset medians ranged from −1.57% to +0.52%.
+Placement affects the result but doesn't rule out a small private-counter
+slowdown. The release adds no padding.
+
+Adding eight rounds of independent xorshift work per update left one-thread
+throughput flat but roughly doubled shared throughput at four and eight
+workers in eight more pairs each. This sensitivity to the work between
+updates rules out a single speedup estimate. The combined CAS and LDADD
+build passed 119 differential fixtures and 19 threaded checks.
+
+## Read the current expected value for CAS (2026-12-14)
+
+On 3f48e0fe, a retry loop copied the value it loaded into X1, then ran
+`CASAL X1,X4,[X5]`. The copy updated R12, but the emitter loaded the expected
+value from the stale X1 slot in memory. The host comparison failed and returned
+the old value. The guest compared that result with its original load, saw a
+match and left the loop without incrementing the counter.
+
+The reduced case in `test_lse_inline` starts X1 at 5 and memory at 41. Before
+the fix the old value was 41 and memory stayed at 41. Reading the current
+mapping instead gave 41 and 42, matching QEMU. A separate `CAS XZR` check
+compares against zero rather than SP. Both checks failed on the original
+build and passed with the fix.
+
+In `test_atomic_stress` built with AArch64 GCC `-O2 -march=armv8.1-a+lse`,
+eight threads each incremented a shared counter 3,000 times. One original
+run ended at 10,579. Disabling either self-loops or in-place pin writes
+restored the expected count. The fixed build reached 24,000 in all four
+runs with both optimizations on.
+
+## Broadcast cached NEON lanes directly (2026-12-14)
+
+In the compiled Android mixed loop at 0x86c, `dup v23.4s, v18.s[0]` went from
+`movdqa xmm0,xmm6; pshufd xmm0,xmm0,0; movdqa xmm12,xmm0` (14 bytes) to
+`vpshufd xmm12,xmm6,0` (6 bytes). The shuffle reads the source before writing the
+destination. The two-lane 32-bit form still clears the upper half, and byte, halfword
+and uncached forms are unchanged.
+
+Against 0b151b1b on Ryzen 7 5800X3D, CPU 3, disk cache off, the median paired change
+in guest thread CPU time was −0.54% (11 of 16 faster). Across four separate counter
+runs per build, median retired host instructions fell 0.89% and cycles fell 0.14% for
+the whole process. This is a code-size reduction, not a demonstrated speedup.
+
+The checkout build matched the timed binary byte for byte. All four mixed seeds matched
+QEMU outside the timestamps. The generated native SIMD and alias tests and a separate
+check of every affected lane with equal and distinct registers matched QEMU, including
+with the vector cache disabled.
+
+## Fold positive CMN constants into a compare (2026-12-14)
+
+When only the flags of `ADDS` survive, `cmp x,-k` gives the same N, Z and V as adding k and
+sets x86 carry to the inverse of ARM carry. The emitter and fold-ahead scan both require
+`1 <= k <= INT32_MAX`. This excludes zero (wrong carry) and the W signed minimum (wrong
+overflow), and keeps the negative representable as a sign-extended imm32. The fault recipe
+still uses the original ARM addition. A live sum still needs an add.
+
+In Android CoreMark's state parser, `cmn w11,#11; b.ls` at 0x3b48 went from
+`mov eax,11; add r15d,eax; cmc; jbe` to `cmp r15d,-11; jbe`. Both exit paths lost two
+more carry flips. Counting both tails, the observed 0x39b4 and 0x3aa8 translations shrank
+from 386 to 377 and 331 to 322 bytes. The two previously measured CRC blocks kept their size.
+
+Against e6f9c51c on Ryzen 7 5800X3D, CPU 3, four alternating pairs of the Android r30 Clang 21
+`-O3` ELF (245,000 iterations, disk cache off) retired 1.49% fewer host instructions in every
+pair. Median throughput was 18,707 vs 19,126 iterations/s. Paired throughput changes were
+−0.55%, +2.38%, +2.10% and +1.05%; median paired cycles fell 0.67%. All five CRCs matched.
+The instruction reduction was consistent; the timings don't establish a general speedup.
+
+`jit_imm_flags_zext` checks a direct unsigned branch followed by a flag read with both widths,
+including zero and the imm8 boundary. `jit_nzcv_fault` covers recovery after a CMN.
+
+## Keep allocated registers across immediate shifts (2026-12-14)
+
+The immediate shift path used the same flag helper as the variable-count fallback. That
+evicted RAX, RCX and RDX, although the encoded count needs no fixed register. Use the
+register-preserving flag helper for immediate counts only. NZCV still gets saved when
+live, and the variable-count path is unchanged. The GCC 16.2 `-O2` and Clang 23.1.5
+`-O3` select-and-shift fixtures each lost two stack spills and two reloads. Two hot
+`crcu16` translations lost 26 static frame references between them.
+
+On Ryzen 7 5800X3D, CPU 3, two counterbalanced pairs of the same NDK r30 Clang 21
+`-O3` Android CoreMark ELF (245,000 iterations, disk cache off) went from 17,478 to
+19,052 median iterations/s against 60be965c (+9.01% median paired). Retired instructions
+fell 0.83% and cycles 7.72%. All five CRCs matched in every run. Two earlier pairs without
+the unzip change also won (+5.49% and +9.94%). The Linux GCC `-O2` control did not show a
+clear gain; its hot guest translations were unchanged. No game performance claim.
+
+## Use shifts and packs for cached NEON unzip (2026-12-14)
+
+Cached `UZP1`/`UZP2` on full-width byte or halfword vectors sign-extends the selected
+halves and packs them in source order. The selected values already fit the destination
+lanes, so the pack cannot saturate. The two sources are read before the destination is
+written, including when they alias. This replaces mask building and shuffles with five
+XMM instructions for `UZP1` or three for `UZP2`, down from eleven. Narrow and uncached
+forms are unchanged. The separate table-lookup candidate is not in this change.
+
+On Ryzen 7 5800X3D, CPU 3, sixteen counterbalanced pairs against 81797813 measured
+guest thread CPU time on plain C fade, quantization and alpha compositing kernels.
+The median paired reductions were 34.54%, 46.43% and 22.67% for GCC 16.2, and
+36.92%, 52.18% and 10.83% for Clang 23.1.5, both at `-O3`. The unchanged
+table-lookup control was effectively flat. One Clang intrinsic loop uses `ADDP`
+after the unzip where GCC uses `ADD`; the former took 0.51–2.08% longer across
+four loop placements. These are cache-resident kernels, not game frame times.
+
+The checkout binary matched the benchmarked trial byte for byte. The unzip
+alias and QC regression matched QEMU with default, immediate Carry, Carry-off
+and vector-cache-off settings. Eight focused checks, 119 differential fixtures
+and 19 threaded oracle runs passed.
+
+## Keep single-thread countdown flags out of memory (2026-12-14)
+
+Android NDK r30 CoreMark's two hot integer matrix loops (`0x2eb4`, `0x2f7c`) saved NZCV after
+`SUBS` and tested the saved zero bit at `B.NE`. Lean now moves the pinned decrement past the
+independent integer arithmetic so x86 can branch directly. The disassembly loses four instructions
+and 21 bytes in each hot loop. Both load guards stay in place. The cold guard keeps incoming flags on
+the first pass or reconstructs the previous subtraction's exact flags on later passes. Multithreaded
+blocks, Carry side exits and disk recording keep the original lowering.
+
+Compared with 0e463807 on a Ryzen 7 5800X3D, CPU 3, six counterbalanced pairs of the same dynamic
+Android binary at 245,000 iterations went from 17,595 to 18,043 median iterations/s. The median paired
+gain was 2.56% (six wins, +0.47% to +4.07%). All five CRCs matched. A separate cycle-sampling comparison
+put the two blocks at 14.1% of baseline samples and 10.4% with the change. AMD IBS found few
+data-cache misses in either version. Neither measurement is a claim about game frame times.
+
+`jit_countdown` matches the two original AArch64 loops and checks the sum, indices, counter and
+published NZCV for 36 cases. It passed under QEMU, the interpreter and both JIT builds, including
+with self-loop chaining disabled. The integrated build passed 12 focused runs, 119 differential
+fixtures and 19 threaded oracle runs.
+
+## Clear upper lanes on mixed FP writes (2026-12-14)
+
+The compiler-generated Android mixed integer/FP/NEON loop replaced six pairs of `xorps; movss`
+with six 128-bit `vinsertps` instructions. The VEX form reads only the scratch result, not the
+old destination. Applying this to every scalar block slowed two scalar controls, so only blocks
+with packed FP arithmetic or fused multiply-add use it.
+
+Against 309cd807 on a Ryzen 7 5800X3D, CPU 3, 16 alternating pairs reduced median warm batch
+time from 163.040 to 155.848 ms (14 wins; median paired change −6.275 ms). Whole-run user
+instructions fell from 4.559 to 4.446 billion. Eight paired runs each of cull, collide, anim
+and skin with and without vectorization gave median paired changes from −0.36% to +0.59%.
+Outputs matched QEMU. These are kernel measurements, not game frame times.
+
+The rebuilt checkout with the precise-fault fix, flag-preserving shifts and mixed FP write
+change was also tested against 309cd807. On the same compiled Android mixed binary, 16
+counterbalanced CPU 3 pairs reduced median warm batch time from 165.129 to 146.707 ms
+(11.2% less time, 16 wins; median paired change −18.090 ms). Whole-run user instructions
+fell from 4.559 to 4.181 billion. All 32 result buffers matched QEMU; the integrated build
+passed 118 differential fixtures and 19 threaded oracle runs.
+
+## Read adjacent disk translations together (2026-12-14)
+
+A warm run of the static AArch64 zstd CLI spent 2.61 ms of 3.21 ms of lookup time reading
+records. After two adjacent requests, read up to 8 KiB starting with the second record.
+Keep equal-age records in input order during compaction rather than sorting the payload
+by hash. Each thread keys its buffer by the opened index and file descriptor. The index
+format, CRC, instruction and dependency checks are unchanged.
+
+Sixteen alternating pairs on a Ryzen 7 5800X3D, CPU 3, used the same checkout build
+relinked with the baseline or candidate cache code. The change was based on `88f5b279`.
+The checked-in zstd 1.6.0 compressed that revision's 50,313-byte CacheRecording.cpp
+on stdin with `-f -T1 -q -c -1 -`. Every output matched QEMU byte for byte.
+Median process wall times (ms), with a separate JIT cache per build and pair:
+
+| Cache | Before | After | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Off | 59.927 | 59.633 | 12/16 |
+| Empty | 70.166 | 70.030 | 9/16 |
+| Warm segments | 48.699 | 46.178 | 15/16 |
+| Warm after merge | 48.160 | 45.420 | 16/16 |
+
+Merge preparation was not timed as a warm launch. Three candidate preparations
+needed a second process because the first exited before the background merge finished.
+In a separate compacted-cache sample, pread calls fell from 3,965 to 489 for 3,965 and
+3,958 hits respectively, but read volume rose from 3.38 to 3.78 MB. Scattered access
+can waste read-ahead. This measures CLI startup and compression, not Android frame times
+or an empty OS file cache. The disk-cache suite passed, including relocation, damaged
+records and concurrent writers. A scratch test reopened a different file on the same
+descriptor and thread and checked that no buffered record crossed opens.
+
+## Keep guest-directed signals off the recycler (2026-12-14)
+
+The worker inherited the creating thread's signal mask. A host handler on the worker could queue a signal
+without interrupting a blocked guest syscall. Block asynchronous signals before creating the worker, leave
+host faults and abort alone, then restore the caller's mask even if creation fails. If blocking fails, recycle
+on the caller instead.
+
+The worker test failed on the inherited mask before the fix. It checks the actual thread at entry, forces a
+creation failure, checks the caller's mask and delivers a process signal during a wait. In four separate ARM64
+guest runs, each after 79 recycling rounds at 1 MiB, SIGUSR1 ran the guest handler and interrupted poll with EINTR.
+This checks the recycler, not every host thread.
+
+## Select the current register layout before linking edges (2026-12-14)
+
+Between compaction slices the serialized compiler could collect a new block's edges using a register layout
+from the old tables. Publication set the correct bank on the block, but the edges already held the wrong layout.
+`collect_edges` now marks the bank before reading the layout. The `jit_cache_compaction` test reuses an index
+in both tables with different layouts and checks the outgoing edge before publication.
+
+## Use one guarded trip for FMA countdowns (2026-12-14)
+
+The exponent check in `f146e748` rejected even infinity times one. Instead run the first trip with normal
+grouped or individual guards. If a guard fails, its cold return sets a private frame slot before resuming
+at the original continuation. A later clean pair cannot clear it. Helpers can overwrite scratch, so reload
+the latch into XMM1 only after the guarded trip. The fast arm never uses XMM1 for arithmetic. Both arms
+share the original SUBS, NZCV handling, vector writeback, chaining, stop/epoch checks and backedge.
+A fresh entry resets the slot and proves the current values again, including after an interrupt.
+
+A successful trip means there is no NaN in any accumulator. A NaN cannot disappear within the chain.
+With invariant multiplicands the exact fused product is finite or an infinity of fixed sign for each
+instruction and lane. A finite product cannot make an existing infinity NaN even if it would overflow
+when rounded separately. Once an infinite product occurs the accumulator stays at that infinity: a later
+opposite infinite product would already have triggered replay on the first trip. This also excludes
+zero times infinity. No product is evaluated separately, and there is no speculative extra FP work.
+
+On a Ryzen 7 5800X3D, the eight-FMA XMM diagnostic previously emitted 38 hot instructions with 16
+copies (`e623747a`), then 13 without copies on the finite path (`f146e748`). Repeats without replay now
+take 12 instructions: PTEST/JNE, eight FMAs, SUB/JNE. Whole block sizes including replay: 2909, 3109,
+3013 bytes. The first trip still pays for the copies and guards.
+
+Repeated entries, 12 counterbalanced triples on CPU 3, thread CPU time per entry in ns, output checks
+against QEMU. All three builds include the same unrelated local changes. The last column is the median
+paired change from the exponent check. This hand-written loop is a diagnostic, not game frame timing.
+
+| Inputs | Trips | e623747a | f146e748 | First trip guarded | Change |
+|---|---:|---:|---:|---:|---:|
+| Finite | 1 | 5.90 | 6.13 | 5.90 | −3.7% |
+| Finite | 4 | 10.61 | 7.92 | 7.22 | −8.7% |
+| Finite | 16 | 29.57 | 18.79 | 17.45 | −7.3% |
+| Finite | 64 | 114.89 | 63.46 | 62.33 | −1.8% |
+| Finite | 4096 | 6561 | 3815 | 3718 | −2.5% |
+| +∞ × 1 | 1 | 5.87 | 6.10 | 5.87 | −3.7% |
+| +∞ × 1 | 4 | 10.61 | 12.21 | 7.23 | −40.7% |
+| +∞ × 1 | 16 | 29.57 | 34.02 | 17.47 | −48.6% |
+| +∞ × 1 | 64 | 114.83 | 124.83 | 62.30 | −50.1% |
+| +∞ × 1 | 4096 | 6558 | 7412 | 3715 | −49.9% |
+
+The quiet-NaN and signaling-NaN mixtures still replayed, within 0.3% of `f146e748` at each count.
+A separate post-trip scan cost 9–12% on short finite entries. Testing the frame slot on every backedge
+cost 4% on long finite entries. Keeping the latch in XMM1 between trips avoided both costs.
+
+Six additional counterbalanced triples against both builds used the same guest binaries, with QEMU
+outputs as the oracle. Compared with `f146e748`, compiled C 64², 128² and mixed workloads changed by
++0.26%, −0.80% and +0.38%. Long finite NEON changed by +0.21% (−41.26% vs `e623747a`).
+The separate indexed 4×4 tile changed by −0.04% (+4.9% vs `e623747a` despite identical loop bytes).
+There is no demonstrated speedup on compiled matrices or games.
+
+The ST/MT fixture checks exact bits on stable and opposite infinities, invalid products, signaling NaN
+and a late indexed single after clean pairs. Signal stress interrupted the selected loop and mixed replay.
+Pre-existing guest rounding, flush-mode and FPSR discrepancies with QEMU are not fixed by this change;
+the FPCR/FPSR edge corpus matched the unmodified JIT.
+
+## Use the broadcast register for indexed vector FMA pairs (2026-12-14)
+
+For two independent by-element FMLA/FMLS results, FMA213 writes over the temporary broadcast,
+not a guest pin. The indexed FP32 inner loop of Clang's four-row 128×128 multiply dropped from
+49 to 39 executed x86 instructions per backedge: four instead of eight register copies, two
+NaN checks instead of four. The hot body shrank from 270 to 216 bytes; including cold replay
+the whole block grew from 2,242 to 2,350 bytes.
+
+On a Ryzen 7 5800X3D, eight counterbalanced rounds timed the same C source built for AArch64
+and native x86 with 128-bit vectors. A warm batch of 512 products took a median 95.18 ms native,
+162.73 ms without grouping, 172.61 ms with the original grouping and 131.08 ms with indexed pairs
+(72.6% of native throughput). The new version beat both JIT controls in all eight rounds.
+Relative to the original grouping, paired median thread CPU time also fell by 13.5% at 96×96
+and 15.9% at 160×160. At 64×64 the compiler unrolled heavily and spilled registers; there was
+no clear gain. Outputs matched QEMU and a scalar fused reference for two input seeds.
+
+The sampled Solar Smash translation replay found one qualifying Unity block among 42,382 starts.
+Its promoted form used register mirrors and kept individual checks. The matrix result does not
+establish a gameplay speedup.
+
+## Share NaN checks across adjacent vector fused operations (2026-12-14)
+
+A full-width FMLA/FMLS chain updating one accumulator can test the last result: another fused update
+cannot turn a NaN lane back into a number. Two independent non-indexed results instead share one
+unordered compare. Keeping the original operands pinned until that check lets the cold path replay
+each instruction in order. A trial that saved the old accumulator and updated its pin in place
+didn't consistently help. No wider vectors or relaxed FP rules were needed.
+
+On a Ryzen 7 5800X3D, 12 counterbalanced runs of register-only loops measured by thread CPU time
+put the eight-FMA FP32 loop at 2.713 to 1.631 ns per iteration (34.0% to 56.6% of native throughput)
+and an indexed 4×4 matrix kernel at 5.750 to 3.765 ns (63.4% to 96.9%). The references used
+128-bit vectors. These are specific kernels, not a full matrix multiply or a game frame.
+
+Keeping the original sequence for recovery costs space. Across five sets of 512 short functions each,
+including a half-width control, emitted bytes rose from 2,542,249 to 2,661,033 (+4.7%). First-touch
+wall time was effectively flat (−0.5% median paired, 18 of 32 faster). In the deliberately exceptional
+set, a signaling NaN on every call made 32 warm single-trip sweeps 8.8% slower at the median.
+Mixed-lane and alias tests matched the previous JIT. Its existing signed-zero and FPSR differences
+from QEMU in mixed FP tests are not fixed here.
+
+## Batch disk-cache compaction writes (2026-12-14)
+
+The compactor still keeps the same records in the same order. It checksums each rewritten
+header and body, collects up to 256 KiB of output at a time, then writes the index, syncs
+the file and renames it as before. A record at least as large as the batch is written on
+its own. A failed write still leaves the old cache in place.
+
+On a Ryzen 7 5800X3D, nine counterbalanced pairs merged the same 235,000 records under
+a 256 MiB budget. Median completion time fell from 610 to 360 ms; process CPU time fell
+from 488 to 226 ms. Write calls fell from 235,003 to 866. The compacted files were
+byte-identical across all 18 runs. The disk-cache suite passed recording, warm reuse,
+relocation verification, corruption recovery, tight budgets and competing writers.
+This measures a background disk merge, not first launch or gameplay.
+
+Four separate offline microG Settings controls on the RX 7600 took 2,845 ms to the first
+GPU frame with caching off, 4,001 ms when recording to an empty cache and 2,458 ms when
+using the populated cache, as medians. The private cache budget was 256 MiB; these
+controls forced immediate compaction to exercise it rather than using the normal
+15-second delay. The recorded launch still needs work. No game or user account was used.
+
+## What still makes an empty disk cache slow (2026-12-14)
+
+Sampled one in 101 calls to finish recording in a scratch build running offline microG
+Settings. Of 1,792 samples on the app's main thread, the second, shifted compilation
+used 68% of sampled recording time. Submitting the finished record used 8%. This
+breaks down the recording stage, not all time before the first frame.
+
+A scratch allowlist for more straight-line integer operations almost quintupled
+single-emission records in the small dispatch fixture (512 to 2,317 in separate
+runs) but lifted coverage in microG only from about 153k to 156k records. A separate
+verify launch checked 155,191 single-emission candidates and found no mismatches
+against the shifted compiler. Four matched cold launches with normal delayed
+compaction had medians of 3,988 ms baseline and 4,004 ms candidate to the first GPU
+frame; two of four were faster, and the median paired change was +0.2%. The wider
+allowlist is not included.
+
+A separate sample of 1,364 rejected block shapes had 422 with an interior ADRP,
+337 ending in BL, and 163 ending in BLR. These three account for about two-thirds
+of the rejected shapes in that sample. ADRP writes a page-relative address, and BL
+and BLR write the return PC to X30. The next single-emission path needs to preserve
+that address information through IR and code generation; simply widening the
+allowlist cannot prove those values relocate. Keep the shifted compiler as the
+verification reference, including loads on both sides of the 4 GiB boundary.
+
+### Keep PC-derived values relocatable (2026-12-14)
+
+The recorder keeps ADR/ADRP and BL/BLR link values as relocatable immediates
+instead of folding them into ordinary constants. The recorder and installer
+both require the block's file offset and PC to agree in their low 12 bits.
+Terminal calls keep their existing branch behavior, including reading the
+old X30 before BLR X30 writes its link. Ordinary compilation and the cache's
+default setting stay unchanged. Shape checks and the shifted-compile fallback
+remain in place.
+
+Six alternating pairs on the Ryzen 7 5800X3D and RX 7600 used offline microG
+Settings, a warm Asgard broker, an empty private 256 MiB JIT cache for each
+launch, and the normal compaction delay. Median app-process start to
+`APP_WINDOW_GPU` fell from 3,692 to 3,499 ms (candidate faster in all six;
+median paired change −4.86%). Median time to the window-open marker fell
+from 2,445 to 2,326 ms. Three uncontended warm pairs were effectively flat (+0.4% paired median).
+
+A separate verbose verify run found zero shifted-compile mismatches in
+220,916 single-emission candidates and zero stored-record mismatches;
+48 differently shaped blocks were counted separately. `jit_disk_cache`
+passed with the address arithmetic and direct/indirect return-address
+checks below and above 4 GiB; both placements also passed under QEMU.
+
+### Promote disk-cache hits sooner (2026-12-14)
+
+An eligible reused Lean block now promotes to Carry on entry 5,120 instead of
+16,384. A fresh translation still defaults to 2,048, and the explicit
+`BIFROST_CARRY_AFTER` override is unchanged. A file-backed forward branch
+stayed Lean at entry 5,119 and promoted with zero budget left on entry 5,120.
+An override of 257 moved the same boundary to 256/257. The disk-cache and
+Carry regression suites passed.
+
+Four alternating warm microG Settings pairs on the RX 7600 went from
+2264 to 2253 ms to the first GPU frame, with two wins for each threshold.
+Separate verbose runs promoted 489 / 489 blocks at 16,384 and
+1,196 / 1,195 at 5,120. JIT compile time across those six-second launches was
+668.35 / 640.19 ms and 682.69 / 667.51 ms respectively.
+That confirms earlier promotion, not a repeatable startup or gameplay win.
+
+### Remember Carry hotness between launches (2026-12-14)
+
+An eligible cached block that earns Carry at the full default budget journals
+a small hint by backing-file offset and threading mode. Compaction carries the
+hint on the checksummed Lean record. Later launches validate the record as
+before, then give up to 128 remembered blocks a 256-entry budget instead of
+5,120. The Carry code is recompiled in the normal dispatcher and is not saved.
+Explicit thresholds and verification do not replay the history.
+
+The targeted test saw no promotion at 5,119 on first reuse, then promotion at
+5,120. After a restart it saw no promotion at 255 and promotion at 256.
+Cache merge/reopen retained the hint; damage to the journal checksum fell
+back without early promotion. The disk-cache and Carry regressions passed.
+
+Six alternating warm runs on the RX 7600 measured offline microG Settings from
+process start to its first GPU frame. The median moved from
+2263 to 2213 ms, faster in 4/6 pairs (median paired change
+-1.78%). A separate verbose restart gave 128 blocks shorter entry
+budgets. These are launch measurements, not gameplay frame timings.
+
+## Reuse normalized addresses for adjacent Q accesses (2026-12-14)
+
+In six held-out Android pairs against the pair-only build, this cut 128×128 matrix time by 5.82% and 64×64 time by 1.12%; the mixed loop was flat. The 128×128 loop went from nine masks to four and kept all nine gates. Tag-off hot code was byte-identical in both checked loops.
+
+## Share tagged vector pair address guards (2026-12-14)
+
+On the Ryzen 7 5800X3D, 10 matched pairs with compiler-generated NDK r30 workloads cut median paired time by 4.4% for the Android mixed loop and 6.0% for the 64×64 matrix. The 128×128 matrix loop had no eligible Q pairs and was unchanged in disassembly. These are kernel timings on the then-current local build, not game FPS.
+
+## Keep registers live in selected Carry loops (2026-12-14)
+
+In an isolated replay of the 14-instruction Melon Sandbox IL2CPP probe loop at RVA `0x4750000`, median paired thread CPU time changed by **+0.44%, +0.66%, −9.98%, −18.97%** at 40%, 70%, 85% and 95% synthetic table occupancy respectively (16 alternating pairs per case versus the pre-change build, QEMU-checked results). These are lookup costs, not game frame times. The lighter two cases kept the ordinary path after profiling. Profiling adds a translation even on rejection. Across 24 paired runs, median total translation CPU time for this header went from 27.1 to 40.4 µs at 40% occupancy and from 27.6 to 43.0 µs at 85% occupancy.
+
+## Record eligible Lean blocks from one emission (2026-12-13)
+
+On b4c44da0 with a 256 MiB private cache, four paired offline microG Settings launches used a warm Asgard broker,
+unmodified system SDL and a virtual display on the RX 7600. From app_process64 spawn to APP_WINDOW_GPU, cold recorder
+medians went from 4,163 to 3,839 ms. Each pair saved 294–455 ms. The immediate warm launches measured 2,337 vs
+2,346 ms; a cache-off control was about 2,695 ms in both builds. This reduces, but does not remove, the cost of
+recording. It does not establish a warm speedup, first input time or gameplay benefit.
+
+A separate cold run took the single-emission path for 140,498 of 249,524 records. A fresh verify process checked
+140,562 candidates against shifted recompilation with zero disagreements. In a scratch mutation test, moving a
+candidate guest PC by four bytes produced 240 disagreements in 515 candidates. Record format v5 is unchanged.
+
+## Keep incoming flags when a scalar SIMD word can still trap (2026-12-13)
+
+The successor scan used to look past any `FP_SCALAR` other than compares and flag readers. With bit 30 set the
+decoder can assign that class before execution rejects the encoding. After `cmp x9, #1` with x9 zero, a branch
+to `.inst 0xffffffff` followed by another compare delivered SIGILL with NZCV = 0 instead of 8. The scan now stops
+at this class when bit 30 is set. Some valid scalar SIMD instructions also stop it; the scalar FP allocation path
+and execution of the instructions themselves are unchanged.
+
+The added `jit_nzcv_fault` probe failed without the guard. With it QEMU, the interpreter and the JIT agreed over
+84,701 faults. In a cold compilation replay the guard left the Melon and Neverball samples unchanged; Unity and
+SuperTux 2 together lost six proofs and grew by 226 bytes including alignment. No game timing claim.
+
+## Separate block frame planning from emission (2026-12-13)
+
+`Compiler/BlockFrame.cpp` takes over the final operand scan and cache selection from `translate_block`.
+The call stays after IR validation and dumps, before Carry profile setup and the prologue. Frame sizing,
+the retry reset bound, vector-before-FP order, register planning, emission and publication are unchanged.
+
+Against 9044e0d6, a same-address replay matched all 26,439,712 emitted bytes for 72,727 Melon loading PCs.
+Unity, Neverball and SuperTux2 matched too, including the same missing Unity body. The checks included chain
+and loop offsets, flag dependencies, verification stores and inline ranges. Tests covered both frame layouts,
+tagged and plain addressing, Carry, pins and cache switches, 118 differential and 19 threaded cases, 26 focused
+tests, disk cache reuse, the multi-latch host test and 21 QEMU comparisons in each of two modes.
+
+Across three release link layouts on a Ryzen 7 5800X3D, median paired cold lookup time changed by −0.35% in
+48 Melon pairs (bootstrap interval −1.55% to +0.04%) and +0.01% in 30 Unity pairs (−0.36% to +0.74%).
+Neither showed a clear wall-time or p99 regression. This was a source split, not a gameplay optimization.
+
+## Keep short tagged scans with multiple backedges together (2026-12-13)
+
+A three-backedge Melon header scan previously split into 6, 4 and 4 guest instructions. The bounded same-page region
+keeps the eligible repeats local without skipping the lease checks. If the next iteration would overwrite the flags before
+any consumer or fault, a proven recipe reconstructs them only on expiration; without a recipe, the poll keeps the packed
+flags. Deferred repeats and the terminal edge commit flags before the dispatcher can deliver a pending signal.
+
+Against the standalone NZCV fix on a Ryzen 7 5800X3D, the unchanged header-scan replay took 17.23% less time across
+16 matched pairs, and the nonzero-tag version took 14.19% less. Both won every pair. Lookup, field-copy, plain metadata
+and short CoreMark controls showed no clear time change. These are headless replay results, not frame times.
+
+The suite passed 118 differential and 19 threaded checks and the cache suites. The dedicated host test verifies the
+state at the direct return from a taken backedge, including live flags, dead-on-repeat flags and the FP fallback, in
+both frame layouts. Expanded synchronous-fault and mixed-search checks matched QEMU.
+
+## Preserve NZCV when a loop faults before setting new flags (2026-12-13)
+
+An access at the head of a loop can fault before the next flag-setting instruction. The signal handler must see the
+flags from the last executed backedge. Treat faultable memory operations as uses of incoming NZCV during loop
+liveness analysis, even when the successful path would overwrite those flags before explicitly reading them.
+
+A targeted regression faults the second iteration of load, store and multi-backedge loops, checking the handler's
+guest PC, address, flags and counter. The old release fails all three new cases immediately; the fix matches QEMU
+across the expanded 84,700-fault suite. This is a correctness fix, independent of region formation.
+
+## Cumulative Melon cold compile and code replays (2026-12-13)
+
+Clean release builds at `07223b2e` and `1a4e8e6a` were compared directly on a Ryzen 7 5800X3D.
+The baseline already includes the fresh-register invalidation optimization. The replay of 72,727 tagged Melon
+addresses took 6.79% less wall time (40 alternating pairs, 38 wins; 95% interval 5.73–7.72% less).
+Median times were 335.70 and 311.70 ms. User cycles fell 7.09%, per-lookup p99 fell 4.22%, and emitted code
+fell from 27,424,511 to 26,433,435 bytes. The 40,000-address Unity control took 7.20% less wall time (16/16).
+No guest code ran in those cold compilation measurements.
+
+Separate headless execution replays used the unchanged Melon functions on controlled inputs, with 16 matched
+pairs across two cores. Median elapsed time fell 14.96% for the module scan, 11.18% for the field copy, and
+7.51% and 6.75% for the two record lookups. Results matched QEMU and the independent lookup oracle. Tagged
+metadata timing was weaker (2.01% less, 10/16); a separate placement sweep measured 2.07% less. The plain
+metadata control was 2.17% slower in its original layout and 0.34% slower in the placement sweep, with no
+consistent increase in process cycles across layouts. These per-path results cannot be added or treated as
+FPS, startup or frame-time gains. A controlled whole-game comparison of these endpoints did not run because
+the RX 7600 was already busy before launch.
+
+## Initialize scratch stack offsets once per compiler (2026-12-13)
+
+In a cold replay of 72,727 distinct tagged IL2CPP addresses on a093d556, the compiler cleared 3,392,624 slot
+entries and reassigned 640,578. There were only 3,266 stack-slot lookups. Offsets depend on the register number,
+not the block. The frame scan stays, as does the lazy sentinel for v32. Forced Carry also exercised 727 direct
+reads from exit code. All 26,433,435 emitted bytes matched in the default trace at common host addresses.
+
+On a Ryzen 7 5800X3D, 72 paired cold replays across three link layouts took 1.01% less wall time
+(median paired change; 48 wins; bootstrap interval −1.75% to −0.41%). Per-lookup p99 was inconclusive.
+The Unity executable-section control took 0.84% less time across 72 pairs. In 18 GNU pairs each, Neverball
+took 0.54% less time and SuperTux2 was inconclusive. These are translation times, not execution or FPS.
+A separate version also removed write-only LRU timestamps. It shrank each compiler by 16 KiB on this host,
+but gave up the IL2CPP gain and increased lookup p99 by 1.41% against fixed slots alone. Left out.
+
+Tests: common-address output checks on four corpora and seven Melon control modes, including no chain-skip
+and software guards; 118 differential, 19 threaded and 26 focused tests; disk-cache suite; 20 QEMU compares
+under each of two configurations. A host check covered v33 through v4095 on the core and a new worker, plus v32 reset,
+invalidation and the switch to multithreading on the core.
+
+## Share the guard for tagged integer pairs (2026-12-13)
+
+Same-instruction tagged GPR LDP, STP and LDPSW reuse the checked effective address and one full-span bounds and page check.
+The two native accesses and their fault sites stay separate. The 16-byte shared guard is emitted only on tagged cores.
+
+On the Ryzen 7 5800X3D, the unchanged Melon metadata comparison replay took 5.74% less time across eight placement variants
+(12 of 16 paired wins) and 6.35% less on a second core (eight of eight). Retired instructions fell about 8%. The tagged
+header scan, lookup and field-copy replays also improved; the plain comparison showed no repeatable change. These are
+replay results, not measurements of menu frame times or startup time. The clean release passed 118 differential fixtures,
+19 threaded oracles, 13,491 targeted guard checks, userfaultfd, tagged fault, recycling and disk-cache checks.
+
+## Drop the consumed branch scratch before reusing RAX (2026-12-13)
+
+In a cold replay of 72,727 distinct tagged IL2CPP addresses from a loading trace, 6,801 stack stores saved only the
+value just tested by a terminal zero or bit branch. Neither exit read it. Releasing that scratch after TEST or BT
+removed 6,738 four-byte stores and 63 seven-byte stores. Loop alignment added 144 bytes, so emitted code fell
+from 27,430,117 to 27,402,868 bytes. These are static sites, not dynamic executions. Cold replay and a branch loop
+showed no clear time change. Test: `jit_branch_flags` checks the taken and fall-through results, NZCV and source.
+
+## Build next-use lists on first demand (2026-12-13)
+
+Of 72,831 compile attempts for 72,727 tagged IL2CPP PCs, 72,379 had neither pins nor register mirrors. Those recorded
+576,318 scratch reads but only one block consulted the lists. A prototype rechecked the pin mask during eviction and
+missed this very block: temporary operand pins are not planning pins. Use the list state instead. Across 22 paired
+replays, all 264,047 next-use queries and emitted bytes then matched. On a Ryzen 7 5800X3D, the 64 default Melon
+cold replay pairs saved 1.14% median time through publication (43 faster; 95% bootstrap interval 0.60 to 1.76%).
+Unity, Neverball and SuperTux 2 control samples also favored the change. Immediate Carry used the eager path and
+showed no clear difference. These are translation replays, not gameplay timings.
+
+## Reuse last-use information without register mirrors (2026-12-13)
+
+The 72,727-PC tagged IL2CPP cold replay needed no register mirrors. The 72,831 compile attempts, including retries,
+avoided clearing 820,310 lists and inserting 433,473 values. With the empty vector-plan skip in both builds, median paired
+time through publication fell 1.08% (35/48 faster, 95% bootstrap interval 0.49–1.82%) on a Ryzen 7 5800X3D. Neither
+batch alone established an improvement to p99. Branches with implicit readers keep the existing release order.
+These results cover compilation, not playing the game.
+
+## Skip empty FP and vector cache plans (2026-12-13)
+
+The stack-slot scan ruled out both planners in 71,633 of 72,831 compile attempts in a replay of 72,727 previously unseen
+Melon Sandbox IL2CPP PCs. A separate check ran the original planners and found no cache admitted in those cases.
+On a Ryzen 7 5800X3D with Android tagged addressing, 24 alternating pairs went from 312.70 to 302.37 ms median through
+publication (3.63% median paired saving); separate links saved 2.98% in 16 pairs. The latter p99 result was inconclusive.
+Emitted bytes and selected block metadata matched with host addresses held constant. These are cold JIT costs, not frame times.
+
+## Skip IR scans without candidates (2026-12-13)
+
+The atomic check also records whether a register destination repeats and whether the block has a ZEXT.
+Skip both dead-store scans without a repeated destination, and skip width analysis without a ZEXT.
+Clear stale inputs of folded immediates during backward liveness. Don't compact an unchanged instruction list.
+BIFROST_NO_DSE still disables only the second dead-store pass.
+
+On top of 07223b2e plus local changes, a headless Android-tagged replay compiled 72,727 distinct IL2CPP addresses
+from a Melon Sandbox load in their first-seen order. The compiler retried 104 blocks at code chunk boundaries.
+Of 72,831 optimizer calls, 41,400 needed no dead-store scan and 52,979 needed no width analysis. On a Ryzen 7
+5800X3D, optimizer time fell from 37.64 to 29.96 ms in 12 alternating pairs with stage clocks. Without stage clocks,
+median lookup through publication fell from 321.43 to 309.48 ms (33/36 pairs faster); per-lookup p99 fell from
+14.09 to 13.89 us (25/36). These are compilation measurements, not frame times or the duration of an in-game freeze.
+
+All emitted sizes matched per address. IR bytes and counters matched on the replay and 158,321 decoded blocks
+from IL2CPP, libunity, Neverball and SuperTux 2 under six forwarding/DSE configurations. The isolated optimizer
+saved 13–18% on those samples. Verification passed 118 differential and 19 threaded checks plus 12 focused tests.
+
+## High multiply and variable shifts (2026-12-13)
+
+In a sampled IL2CPP bit-count loop's tail, SHLX avoids spilling and reloading a byte to
+free CL. That function ran 7.66% faster (18/18 pairs) in a headless replay. The change
+also keeps one operand of UMULH/SMULH in its assigned register instead of forcing RCX.
+This preserves live flags and spills only live values displaced by RAX and RDX.
+
+On a Ryzen 7 5800X3D, replaying the original lookup with synthetic tables at 40/70/85%
+occupancy in threaded, tagged-address mode cut median paired time 3.58/4.94/5.06%
+(48 of 54 pairs faster). Batch p99 changed by −2.52/−2.56/−5.41%. These are 2,000-lookup
+batch averages, not individual calls or game frames. Actual table occupancy is unknown.
+
+## Keeping the field temporary in a register (2026-12-13)
+
+A sampled IL2CPP copy wrote its temporary to guest CPU state 17 times on the hot path. One pin
+reduces that to one store on exit. The promoted block fell from 2,671 to 2,238 emitted bytes.
+On a Ryzen 7 5800X3D, the unchanged 39-instruction block replay with TBI and threaded execution
+ran faster in 20/20 paired trials: median time −7.66% on CPU 5 and −8.93% on CPU 3, process
+instructions −5.01%. The separate module-scan control changed +0.06% (16 pairs). No loading
+or gameplay gain measured. Dropping R12 at fault exit failed the four new register checks.
+Allowing Carry register entry and the pin simultaneously corrupted a live base register.
+
+## Tagged stack offsets without a mask load (2026-12-13)
+
+The displaced stack accesses in the header walk's prologue and epilogue fetched a mask for
+each access. Reuse the gate scratch for the low-byte count after LEA. The pointer, gate,
+software checks, recovery and non-BMI2 path are unchanged. The byte write avoids the size
+of a full immediate but can introduce partial-register dependencies on other hosts.
+
+Against the preceding tagged-loop change, on a Ryzen 7 5800X3D the 20,000-scan replay
+took 2.42% less time (median paired, 24/32 faster, four guest addresses) and 2.00% fewer
+process cycles despite 3.17% more instructions. Nonzero heap tags saved 1.60% (13/16).
+A synthetic STP/LDP loop with TBI enabled saved 20.44% with an ordinary SP and 20.30%
+with a nonzero top byte (8/8 each). Plain mode changed by −0.23%. No frame-time claim.
+
+Moving tag removal to the slow path saved more on the scan but cost 203% on the tagged-SP
+loop. A full-width count slowed a length-10 filter by 2.63%; the byte count instead measured
+−1.66% and −0.97% on lengths 10 and 11 (24 pairs each). QEMU, default and header-mask runs
+matched across all 256 SP tags and 8,192 second-page LDP faults. Intentionally truncating
+that LDP to 28 bits selected a mapped alias and the probe correctly failed with zero faults.
+
+## Tagged scalar accesses and short loop exits (2026-12-13)
+
+A headless replay called an unchanged ARM64 ELF program-header callback with 307 synthetic modules,
+2,991 headers and a hit in the last module. It exercises a stripped-down scan, not an exception, a whole
+unwind or a frame. Forty pinned, counterbalanced triples across four guest addresses on a Ryzen 7 5800X3D
+timed 20,000 scans each. Median times were 182.92 ms before, 177.71 ms with tagged-loop alignment, moved
+fault tails and in-place NZCV reconstruction, and 166.08 ms with zero-offset BZHI, inverted integer-loop exit
+and short epoch back edge too. Median paired savings were 8.36% over the original (39/40) and 5.45% over
+layout alone (40/40). Whole-process retired branches fell 6.4%; branch misses did not improve. Setting
+nonzero top bytes on the header pointers retained an 8.41% gain over the original in a separate 16 triples.
+
+An epoch jump on its own slowed several array checks. With the combined changes the tagged early-exit
+array checks at lengths 10–13 were 3–12% faster than layout alone. A plain length-11 result of +3.62%
+split 4/8 each way and did not repeat (−0.13%, 16 pairs); the other plain medians stayed within 0.5%.
+Results depend on layout, host, tag mode and workload; no gameplay or other-host speedup is implied.
+Checked against QEMU for all data tags, scalar widths, loop exits and fault NZCV, with the mask fallback
+also forced. Differential, threaded, recycling and persistent-cache checks passed.
+
+## Keep hot dispatch entries across larger retirements (2026-12-13)
+
+Two earlier offline Melon Sandbox starts reached the first-use prompt. The main thread fell 9,884 and 13,359
+retirements behind. Each time it cleared its local caches and looked up 5,510 and 4,828 unchanged native entries
+in the same long swap gap, waiting 57 and 58 ms on those reads. Those were not gameplay measurements.
+
+Headless checks replayed those counts against a populated cache, not the game. With 16,384 slots instead of
+4,096, neither replay needed any of those shared lookups. In six paired trials per case without a competing
+writer, the median time to drain the ring and revisit those entries fell from 411 to 149 us and from 362 to
+147 us. With only 128 entries to revisit it rose from 6 to 33 us and from 6 to 45 us. These comparisons forced
+each size before enabling the larger ring by default for shared code caches of at least 128 MiB. They do not
+predict a frame rate or the duration of a whole cleanup. The threshold is a rollout choice, not a measured
+break-even point. `BIFROST_JIT_LARGE_RETIRE_RING=0` restores the old capacity.
+
+Each large ring adds 128 KiB to the shared core until quiescent release. A thread a full ring behind must still
+wipe its caches: the writer may have replaced the first unread address before it advances the head. The
+publication test covers this interleaving, both capacities and a change of owner with a lower cursor.
+
+## Give the cache recycler its own turn (2026-12-13)
+
+Slicing metadata work reduced waits for publishers but made the calling thread do the entire round. It could still hold
+a guest function and so could not acknowledge the new epoch before returning. With no spare chunks a real compiler could
+run out the 100 ms drain grace while the caller was still compacting. A lazy MT worker now retires and compacts, taking
+the compiler and table locks for one slice at a time. It never acknowledges an epoch. A failed lease now closes the old
+tail even if a smaller block would fit there. A temporary first-lease miss no longer exhausts the generation. Both
+conditions reproduced in a host probe. A late first lease also sets the rewind cursor for a staged retry.
+
+All comparisons below are headless against the previous sliced-table patch on the same working tree. These are medians
+of per-run statistics, not guarantees. With a full 512 MiB buffer, 1,097,192 synthetic entries and a registered owner
+returning through `translate_entry`, the caller returned in 35.6 us instead of 169.61 ms; the longest concurrent
+serialized lookup went from 169.58 to 0.28 ms. A separate lease probe saw the grace expire in all eight baseline runs and
+none of the eight paired worker runs. First safe lease: 173.56 to 24.79 ms; clearing only the chosen chunk cut the reset
+itself from 3.27 ms to 40 us. The batch still took 181.64 instead of 169.61 ms while serving 1,468 instead of 46 peer
+lookups. Peak RSS was 4.8 MiB higher. Fork still waits for a complete round. Stopping an obsolete worker between slices
+avoids finishing a migration just to discard it, but destruction still has to free the tables.
+
+A separate 1,029,120-entry probe drove a staged publisher and reader throughout the round. Copying the immutable list
+of sealed pcs outside the lock, migrating 1,024 buckets instead of 2,048 and pruning 48 pages instead of 96 gave shorter
+maximum holds in 8/8 pairs (0.453 to 0.271 ms); a 1,536-bucket trial had longer p99 waits. With a fixed 1,400 operations
+per client the last finisher improved in 5/6 pairs (208.94 to 194.02 ms). Under no-sleep saturation, fixed 1,500 operations
+on one publisher and two readers, the total grew in 4/4 pairs (32.89 to 34.27 ms) and publisher maximum rose from
+0.36 to 0.49 ms. This targets latency, not universal throughput.
+
+In eight alternating `jit_mt_compile.elf 8 4000 4` pairs with 8 MiB and four compilers, the maximum `translate_block`
+time fell in seven pairs (1.338 to 0.857 ms). Median temporary lease waits went from 732 to 0; one worker run still
+had 465. Process elapsed was mixed (497.6 vs 493.4 ms). No post-change game comparison was made.
+
+The tiny-cache control revealed a different problem: at 2 MiB eight threads could consume the remaining space while
+the worker slept for a waiting compiler. Below 4 MiB the worker now yields once instead. In three subsequent pairs the
+2 MiB worker logged 0, 7,068 and 0 temporary misses instead of 91,560, 84,374 and 79,220 before tuning. Across 15 final
+pairs (1, 2, 4, 8, 16 MiB) both versions produced correct guest results with no overflows, budget fallbacks or renewals.
+
+## Rebuild cache metadata between publications (2026-12-13)
+
+A game trace showed one 70.1 ms table wait during side-table compaction. The recycler now switches to fresh side tables
+and rebases the surviving blocks a slice at a time. A prototype that snapshotted every shard's keys and looked them up again
+shortened the stalls but took 304 ms for a 185 ms round. The bucket cursor avoids that second walk. It restarts a growing shard
+and skips entries already in the new bank. The new bit fits in the existing 152-byte block entry on this host.
+
+Compared with the same local tree at `7dcbe625` before this change. A synthetic host probe preloaded 1,029,120 entries in
+512 MiB, retired 137,216 via the real recycler and checked the remaining 891,904 plus every staged publication. One publisher
+and one reader each requested 30 us of sleep between operations. Medians of eight alternating pairs: the longest table hold
+fell from 113.76 to 0.53 ms, the longest publisher wait from 113.75 to 0.54 ms and the longest lookup wait from 113.75 to
+0.49 ms. The full round took 191.34 vs 191.02 ms. With a fixed 1,400 publications and 1,400 reads, all six pairs finished
+earlier (median 294.86 to 218.43 ms). These measure table contention, not displayed frames.
+
+This trades some throughput under saturation for shorter stops. With two readers and a publisher running without sleeps
+until the round ended (192,000 entries, 128 MiB, four pairs), the median round grew from 38.45 to 47.29 ms; the longest
+publication wait fell from 22.29 to 1.54 ms, but one reader's p99 grew from 1.5 to 76 us. Shortening the backoff did not help
+the tails. In eight alternating `jit_mt_compile.elf 8 4000 4` pairs with four compilers and 8 MiB, the maximum translation time
+fell in every pair (medians 5.87 to 1.52 ms). Total table wait increased from 236 to 265 ms across threads. Elapsed time was
+mixed (527 vs 531 ms). Both versions produced the same results. No post-change game comparison was made.
+
+## Carry through a direct call and a proven return (2026-12-12)
+
+In the baseline CoreMark profile the blocks at 0x402b6c and 0x402bdc after the calls to
+`core_state_transition` accounted for 6.93% of cycle samples, including the caller's work.
+Carry now follows one direct call in a promoted path. It can keep the callee prefix even when the
+return is too far away. It follows a return only when the intervening IR proves X30 unchanged.
+The existing chain-skip frame stays in place. A stop at either edge exits to the dispatcher.
+The translation counts in separate verbose runs were two calls and two returns for the long call loop,
+five and two for the nested benchmark, and no followed returns for either single-file zstd operation.
+
+Compared with `ecdec88f` on the Ryzen 7 5800X3D, CPU 3. Medians from separate processes with
+`perf stat` user counters, five runs per build for the call fixtures in ABBAABBAAB order and three
+in ABBAAB order for the other workloads. The long loop ran the fixture's 60 million iterations on
+each of two guest threads. The nested test used `jit_call_helpers.elf 10000000 single`.
+zstd used the inputs and repetitions below. Wall times include startup. CoreMark ran 350,000
+iterations per run and reports its own rate. The desktop was active and separate tests overlapped
+some CoreMark runs. Code placement was not varied.
+
+| Workload | User cycles, billions, before / after | Median before / after |
+|---|---|---|
+| Long call loop | 1.832 / 0.972 | 445.5 / 244.8 ms |
+| Nested calls | 0.893 / 0.788 | 225.7 / 202.4 ms |
+| zstd compress | 18.14 / 18.05 | 4.276 / 4.351 s |
+| zstd decompress | 9.58 / 9.71 | 2.249 / 2.276 s |
+| CoreMark | 66.27 / 65.72 | 21,937 / 22,732 iterations/s |
+
+CoreMark's median branch misses fell from 161.5 to 67.0 million, but median cycles fell only 0.84%.
+All six scores validated with CRC `0x382f`. Neither zstd timing improved. No Android game was measured.
+
+The host publication test checks single- and multithreaded code with a caller, continuation and callee
+on different pages, callback stops, nested depth, a replaced LR, RET X19 and invalidation. The guest
+register-passing fixture checks the fault PC, address and LR inside a warmed callee. It passed under
+QEMU, the interpreter and the JIT. The selected suite passed 85 tests after rebuilding an outdated
+syscall trace fixture. The zstd regression and `make verify` (117 differential fixtures and 19 threaded
+oracle runs) passed. Verification mode alone does not enable call following.
+
+## Carry keeps intermediate writes across direct branches (2026-12-12)
+
+A promoted path can now cross the old 32-instruction cut up to 64 guest instructions. The loop probe still stops
+at 64. Explicit `BIFROST_JIT_BLOCK_LIMIT` values set the base limit for both tiers. The existing exit budget,
+direct branch profile and IR density limits stay in force. No new entry type or patching rules.
+
+The earlier non-loop experiments deferred all writes or preloaded pins. This one only defers a write when a later
+one overwrites it and the intervening observers are exits or memory accesses. The use scan keeps the temporary
+through the last observer, extending its life by at most four IR ops. The allocator may spill it. At a fault or
+taken exit the saved op index selects the live writes and the saved layout gives each source's register or frame
+slot. A clean register entry still agrees with memory. Self-loops retain their existing pin logic.
+
+Compared with `c43486f1` on CPU 3 of the Ryzen 7 5800X3D. Five runs per build (ABBAABBAAB), medians,
+`perf stat` user cycles and instructions. CoreMark ran 350,000 iterations each time. The zstd 1.6.0 CLI ran
+level 3 with one thread and asynchronous I/O off. The input and repetition counts match the constant-offset
+comparison below. Elapsed time includes starting the process for zstd. CoreMark reports its timed loop.
+
+| Workload | Instructions, billions, before / after | Cycles, billions, before / after | Median before / after |
+|---|---|---|---|
+| zstd decompress | 35.43 / 33.81 | 11.00 / 9.52 | 2.571 / 2.235 s |
+| zstd compress | 46.19 / 44.80 | 19.37 / 18.15 | 4.529 / 4.251 s |
+| CoreMark | 208.60 / 205.45 | 68.15 / 65.61 | 22,509 / 23,034 iterations/s |
+
+All ten CoreMark runs validated with CRC `0x382f`. The decode times separated (2.448–3.774 s before,
+2.213–2.269 s after). Compression and CoreMark times overlapped.
+
+The desktop was in use. One baseline decode took 3.774 s. The comparison includes it. The two builds
+have different code placement, so the size of the gain may change with layout. The sum of emitted block
+sizes in separate perf maps grew by 0.7% for one decode, 0.8% for one compression and 0.9% for a short
+4,000-iteration CoreMark run. That includes replaced blocks and is not a resident memory measurement.
+
+The new `jit_reg_pass` case overwrites w3 with a load after a conditional exit. Its code dump moves the
+first write off the continuing path and into both the fault and branch exits. A throwaway build that omitted
+recovery for just that function failed both checks. The real build, interpreter and QEMU passed. A temporary
+set of 128 generated arithmetic, load and branch paths matched QEMU before and after a second thread started,
+with Carry thresholds 0, 2 and 8. The focused suite passed 75 tests. `make verify` passed 117 differential
+fixtures and 19 threaded oracle runs. Differential replay alone disables the new paths.
+
+The zstd regression passed. With promotion after two entries, zstd compressed the archive byte-for-byte like a
+native build of the same revision at levels 1, 3, 9 and 15 and decoded the native archives exactly. Host zstd
+also decoded a four-worker guest compression. No Android game, other host CPU or persistent-cache speed test.
+
+## Constant offsets in direct memory operands (2026-12-12)
+
+The warmed zstd decode block at `0x470da8` used a separate `lea` for each of three stack loads and a stack store.
+It now uses displacements on the accesses themselves. The generated block shrank from 737 to 719 bytes.
+The page-check scratch is also unnecessary for covered stores and for covered loads into a pin or an XMM.
+The loop pin picker still budgets for checked accesses. The guest state and fault recovery contracts are unchanged.
+
+Compared with `0b8a8837` on a Ryzen 7 5800X3D, CPU 3, performance governor. Three runs per build in ABBAAB order,
+medians of user instructions and cycles from perf stat. The guest zstd 1.6.0 ran single-threaded with asynchronous
+I/O off. Input was `git archive 0b8a8837 Source Include Scripts Guest` (11,397,120 bytes), repeated as 48 files for
+level 3 compression or 128 copies of a host level 3 archive for decompression. Each run used one process and
+discarded output. CoreMark used 350,000 iterations.
+
+| Workload | Instructions, billions, before / after | Cycles, billions, before / after |
+|---|---|---|
+| zstd compress | 47.53 / 46.19 | 18.31 / 18.55 |
+| zstd decompress | 37.06 / 35.43 | 10.87 / 10.67 |
+| CoreMark | 216.46 / 208.60 | 66.72 / 66.82 |
+
+A second compression input included Docs (66,027,520 bytes, ten copies, BAABBA).
+Instructions fell from 31.09 to 30.02 billion and cycles from 11.86 to 11.76 billion.
+The instruction reduction repeated, but the cycle ranges overlapped on every workload.
+CoreMark's median score fell from 22,616 to 21,956 iterations/s. All six runs validated with CRC `0x382f`.
+The machine was in use and code placement wasn't varied. There is no established throughput gain.
+
+Separate checks compared zstd output with the same revision compiled for x86-64 and decoded both inputs
+with the host CLI. The zstd regression passed. The new displaced faults in `jit_host_fault` passed on the JIT,
+the interpreter and QEMU. A temporary probe compared negative and positive offsets, width changes, a load
+overwriting its base and tagged addresses across those engines and software guards. All 71 selected tests
+passed, as did 117 differential fixtures and 19 threaded oracle runs. No game was measured.
+
+## Read-only loop pins (2026-12-11)
+
+The December 9 trial still counted temporaries after their results reached a pin. For pins past six the picker now
+discounts a result when its pin can hold it through the last read. Only read-only registers qualify. Flag preparation
+uses RAX, RCX and RDX. The multithreaded self-loop poll uses RAX, so the R11 scratch used to chain separate blocks
+doesn't interfere. The fault loop in `jit_extra_pins` keeps x23 in R8 in the multithreaded code dump.
+
+Compared with the allocator from `4b8010f3` in the same build, CoreMark's matrix loops at `0x401de0` and `0x401f84`
+load x19, x20 and x21 once on entry. The bodies went from 16 and 21 host instructions to 13 and 18 without stack spills.
+On `coremark.elf 0 0 0 350000` both runs validated with crcfinal 0x382f. Whole-process user instructions fell from
+221.311 to 216.460 billion (2.19%). User cycles went from 65.923 to 65.671 billion in one pair, too little evidence
+to claim a speedup.
+
+`jit_extra_pins` passed 64 checks in the JIT, interpreter and QEMU, also with the JIT's extra pins, in-place updates,
+RORX, Carry or chain skip disabled separately, immediate Carry, IR validation and software guards. A temporary probe
+matched QEMU for 300 randomized integer loops before and after starting a second thread. `make verify` passed.
+Differential replay disables pins, so the loop checks and code dumps matter here. The SDL/GL build passed 125 selected
+tests covering the JIT, BusyBox and Toybox. Six focused headless checks passed after building the library separately
+(`jit_mt_publication` timed out compiling it on the first run). No game or second host was measured.
+
+## A reader could miss a retired block (2026-12-11)
+
+A thread checked how far behind it was before reading the ring of retired addresses. While it was reading, another thread
+could write enough entries to replace the oldest address. The reader then erased the wrong entry and marked the old address
+as handled. A later check couldn't tell anything had gone wrong.
+
+The test in `jit_mt_publication` saves the reader's position with 4,095 entries waiting, then writes two more before the
+reader continues. The old code left the first block in the last-block cache, inline cache and indirect branch table. The
+reader now checks again after reading and clears all three caches if it fell a full ring behind. It still keeps unrelated
+entries when the writer stays within the ring.
+
+The writer stores the address before it advances the counter. A second test stops it between those two steps. At that
+point the counter is exactly 4,096 ahead and the first address is already gone. Changing the check to allow that gap
+made this test fail. Both frame layouts passed with the fix. No game failure has been traced to this race.
+
+## Letting other threads publish during recycling (2026-12-11)
+
+Arknights on a Ryzen 5 9600X, one traced cache fill per build. The baseline was 1ec5cfbb. Both runs used the SDL and GL
+release build with temporary timers around recycling, guest futex calls and blocking host locks, plus frame tracing and
+perf scheduler events. The frame interval is between swaps on Unity's surface. These runs measured loading, not battle FPS.
+
+| At the first rebuild | Before | After |
+|---|---:|---:|
+| Live blocks | 983,505 | 981,215 |
+| Time walking blocks | 92.58 ms | 44.22 ms |
+| Time scanning edges | 16.13 ms | skipped |
+| Rebuild under the table lock | 112.91 ms | 47.02 ms |
+| Longest blocking write wait that began during retirement | 174.83 ms | 0.94 ms |
+| Frame interval containing the rebuild | 203.52 ms | 132.70 ms |
+
+The recycler took the lock back before sleeping writers woke. All six observed writers that blocked during retirement
+were still waiting when the rebuild started. With a short break for queued writers, all 51 recorded waits ended before
+the rebuild. The table still stays locked during the rebuild itself. Unity's main thread waited 47 ms there.
+
+Walking four shards together lets the CPU fetch independent map nodes. The first rebuild used to scan about 1.6 million
+edges and keep them all because the batch had yet to drain. Later rebuilds still remove edges from completed drains.
+
+In an intermediate run an audio thread waited 211 ms to start a second round. A successful lease during retirement
+no longer requests another round. If the compile lock is busy, the request stays pending for a later translation.
+Only one round ran in the final trace. The code index cleanup and edge sweep continued after the rebuild.
+
+## Removing an incoming edge in constant time (2026-12-11)
+
+The shared JIT prepends edges to each target's list. Retiring the oldest sources first used to search from the head once per
+edge, under the exclusive table lock. Each published edge now points back to the pointer that leads to it. The next link shares
+space with the target pointer used before publication. `MtEdge` stayed at 72 bytes on x86-64. The chunk still owns a retired
+edge until all threads have left its code. `jit_mt_publication` checks the links after removing sources out of order.
+
+On a Ryzen 5 9600X, a static AArch64 guest created and joined a thread to switch on MT publication, then called 16,384
+consecutive single-instruction branches in address order. Branch i went to return instruction i modulo the target count in a
+second 64 KiB range. Only the first range was unmapped. Median guest elapsed time for that `munmap` in milliseconds across nine
+runs per build, alternating which build ran first, with the SDL and GL release build of 4974473a as the baseline.
+
+| Targets | Before | After |
+|---:|---:|---:|
+| 1 | 235.665 | 1.334 |
+| 16 | 53.390 | 1.381 |
+| 256 | 4.812 | 1.413 |
+| 4,096 | 1.490 | 1.371 |
+| 16,384 | 1.804 | 1.728 |
+
+The sparse runs overlap. This measures source retirement on a synthetic workload. Game frame times and the separate
+side-table rebuild were not measured here.
+
+## Bit-field extracts with rorx; a seventh loop pin did not pay (2026-12-09)
+
+Question: CoreMark's matrix kernel runs at IPC 4.7, so each host instruction in its loops costs cycles. The two hot scalar loops (guest `0x401f84`,
+the bit-extract tail, and `0x401de0`, the multiply loop) against the guest code and a gcc 16.2 `-O3` x86-64 build of the same source (built in a
+temp directory; different compiler, so counts are indicative). Instructions per pass:
+
+| Loop | Guest | Native `-O3` | JIT |
+|---|---|---|---|
+| `0x401f84` | 11 | 16 | 23 |
+| `0x401de0` | 8 | 10 | 16 |
+
+The JIT's extras per pass: three reloads of the invariants x19, x20 and x21 from the CPU struct (nine candidates for six pins), two `lea` that form
+window base + guest base + scaled index (no x86 address holds all three), and one or two register copies (`ubfx` writes a copy of its source, `madd`
+is three-operand). The two loops are 57% of the kernel's instructions (63.8k and 58.9k of 216.3k per iteration); entry and exit work is 7% and 10% of
+their blocks, so the bodies dominate. They are single-block self-loops, so cross-block register work does not reach them.
+
+Seventh pin, tried and reverted: R9 added to `PIN_REGS` (the December 11 entry revisits R8 and R11). Host
+instructions per iteration 638,725 to 638,076 (-0.10%). `BIFROST_CODE_DUMP` shows both hot loops still at six pins with the three reloads: the
+picker declines a seventh pin where it would leave too few temporaries, so only a few other loops took it.
+
+`rorx`: a zero-extending field above bit 0 (`ubfx`) whose source is still needed was `mov d,s; shr d,lsb; and d,mask`; with BMI2 it is
+`rorx d,s,lsb; and d,mask`, gated on `CpuFeatures` and off with `BIFROST_NO_RORX=1`. Instructions 638,725 to 633,039 per iteration (-0.89%,
+deterministic; the loop-`0x401f84` body is 21 instead of 23). Cycles, 12 code placements (a throwaway `TMPPAD` of int3 bytes before every block, 0 to
+61 bytes), two runs each, alternating, `perf stat` on one core, CoreMark 120,000 iterations: median -0.82%, mean -0.82% +/- 0.88 (sd), fewer cycles in
+9 of 12 (placements from -2.4% to +0.6%; the same config run twice differs by a median 0.52%, at most 2.04%). All 48 runs kept the CRC.
+
+Address forms, measured on the same host (L1-resident pointer chase, cycles per dependent load): `[rax]` 4.01, `[r10+rax]` 4.01, `[rax+8]` 4.00,
+`[r10+rax+8]` 5.01, `lea rax,[rax+8]; [r10+rax]` 5.01. Indexed addressing is free; a base + index + displacement load costs one cycle more, so
+folding a constant offset into the address saves the instruction (3.2% of CoreMark's executed ops are such `lea`s) and no latency.
+
+Checked: `jit_bfm_extract` (3,102,720 checks) in the JIT, under `BIFROST_JIT_VERIFY` and with `BIFROST_NO_RORX=1`, and it runs 315k fewer
+instructions with `rorx` on; on an emulated Haswell (`test_host_cpu_models.sh` and the same test, QEMU decodes the hand-assembled VEX bytes);
+`verify_jit.sh` 117 differential fixtures and 19 threaded oracle runs; the JIT-filtered `run_tests.sh --strict` 108 of 109 (`jit_mt_publication`
+timed out in the run that rebuilt the host library and passed alone in 3 s); unit, toybox and real-world 303 of 305 with 2 skipped
+(`fork_stuck_report` greps the process name and passed under a `bifrost-emu` link; `test_fork_lock_contention` timed out, left alone). Not run: a game;
+a host without BMI2 (`BIFROST_NO_RORX=1` takes the same code path, and `Haswell,-bmi2` was not tried: the host libraries are built for BMI2); Intel and Zen 5.
+
+## Loops pin six registers when nothing in them calls out (2026-12-08)
+
+`PIN_REGS` is R12-R15 and then RSI and RDI. The extra two are taken only when `loop_allows_extra_pins` admits every op of the
+loop (plain integer ops, and loads and stores that `compile_guarded_mem` takes) and the picker's estimate still fits every
+temporary. `BIFROST_NO_EXTRA_PINS=1` gives the old four, so every comparison below is one binary against itself.
+
+CoreMark `0 0 0 200000` (crc 0x4983), Ryzen 7 5800X3D, core 3:
+
+- Instructions -1.66% (14 of 14 pairs). Both matrix loops (`0x401de0`, `0x401f84`) take six.
+- Cycles at the build's own code placement: mean +0.00% +/- 0.84. Over 12 placements (int3 padding before each block, a
+  throwaway build): median -1.40%, mean -1.50% +/- 1.28, fewer in 10 of 12.
+
+ART bootstrap, 20 pairs: instructions -0.19%, cycles -0.46% (mean -0.38% +/- 0.41). Of 900 loop translations there, 365 had more
+than four candidate registers, 358 of them qualified and 329 took five or six. The six `bench_*` programs: instructions within
+0.02%, cycles within noise.
+
+Checked: `jit_extra_pins` (62 checks, also under `BIFROST_NO_EXTRA_PINS`, `CARRY=0`, `CARRY_AFTER=0`, `NO_CHAIN_SKIP`,
+`NO_PIN_INPLACE`, `IR_VALIDATE`, software guards, `--no-jit` and QEMU); it fails 2 checks on a build that skips storing RSI/RDI
+at a memory fault exit. A throwaway fuzzer of random single-block loops against QEMU (30,000 loop runs, half with a second
+thread; in one seed 121 of 250 loops took five or six pins). `make verify`, 141 unit, 19 window-free integration and dynamic and
+65 toybox and real-world tests, ART bootstrap 25 times. Not run: a game, an Intel or Zen 5 host. FP, SIMD, atomics and calls
+keep a loop at four.
+
+## Region planning: what Solar Smash's block edges cost (2026-12-08)
+
+Analysis for the region plan in the guide; nothing was built. Data: the 2026-12-02 trace and IBS samples of one Solar Smash run
+(a build from before twelve registers), re-read with a copy of that day's script that splits samples by what the instruction
+touches. "Integer registers" means loads and stores of `cpu.regs`/`sp`. Share of the game process's samples:
+
+| Cycle samples | Entry | Exit | Cold | Body |
+|---|---|---|---|---|
+| All | 12.3% | 5.9% | 3.3% | 64.8% |
+| Integer registers | 7.8% | under 0.3% | under 0.3% | 5.7% |
+| Vector registers | 0.5% | 0.5% | under 0.3% | 0.7% |
+| Jumps, calls, returns | under 0.3% | 1.7% | 2.1% | 9.2% |
+| Other CPU struct, pc, flags | 0.4% | 1.4% | under 0.3% | 6.2% |
+
+In sampled instructions (not cycles) entry is 3.4% and its integer register loads 0.7%, so most of the 7.8% is likely the stall of
+arriving at a block, charged to its first loads. That is an inference, not a measurement. Vector state is small in this run.
+
+The same day's model, cycles saved with 99% of block entries covered (114,084 blocks; 90% is 19,659):
+
+| Edges joined | Keeping 10 registers | At 90% of entries |
+|---|---|---|
+| Direct branches | 4.4% | 2.7% |
+| and returns paired with their call | 6.4% | 4.2% |
+| and an indirect branch's usual target | 10.7% | 6.9% |
+
+Keeping 6 registers gave 10.2% and keeping all 31 gave 12.1% on the last row. The model removes all of a joined edge's entry and
+exit samples whatever the register count, and those include register loads, so the small spread does not show that the gain needs
+no registers. 39.7% of entries end in an indirect branch; for 47.1% of those one target takes 90% or more.
+
+What shapes the plan:
+
+- Paths first: among each profile's 200 hottest blocks, multi-block loops held 1.4% (SpongeBob loading, 2026-11-24) and
+  3.8% to 5.2% (Solar Smash, 2026-11-28) of all JIT samples; those 200 blocks were under 40% of the samples.
+- No new profiling on entries: Tier-2 was removed partly for its cost. Next-executing-tail selection counts only likely path
+  starts and then takes the path that runs next, which an emulator can record by interpreting
+  ([Duesterwald and Bala, ASPLOS 2000](https://prolangs.cs.vt.edu/refs/docs/Duesterwald-asplos00.pdf)).
+- Calls and returns: leaf inlining was measured as a loss on 2026-08-15 (the callee's FP registers contended with the caller's
+  in the ten-register pool), so step 2 has to watch for that.
+- Longer blocks already measured on kernels (2026-12-05, `BIFROST_JIT_BLOCK_LIMIT=128` against 32 over 12 code placements:
+  collide -18.6% time, skinning -17.7%, audio mix -12.4%, CoreMark flat). Not measured in a game.
+- Not adding pins or deferred stores: both were tried for non-loop blocks and lost (2026-11-24). (Soft pins, removed on
+  2026-11-29 over a Solar Smash crash, were never shown to cause it: the crash came back without them.)
+
+Registers, from the same trace (8.0 million block entries sampled, integer registers a run of consecutive executed blocks
+reads or writes; touching is an upper bound on what must be held at once):
+
+| Blocks in a row | Guest instructions (median) | Registers touched (median) | 7 or fewer | 9 or fewer | More than 12 |
+|---|---|---|---|---|---|
+| 1 | 8 | 6 | 63.2% | 77.3% | 12.2% |
+| 2 | 19 | 10 | 34.4% | 48.3% | 29.1% |
+| 4 | 39 | 14 | 12.9% | 22.5% | 59.4% |
+| 8 | 79 | 17 | 5.5% | 9.5% | 79.3% |
+
+A guarded Android access takes up to three scratch registers (`compile_guarded_mem`: `effective`, `temp`, `page`), which leaves
+roughly seven of ten, or nine of twelve, for guest values. Only 5.6% of entries are into blocks of 32 or more instructions
+(median block 8), so raising the block limit can remove few edges in this game.
+
+Judgment, not measurement: for this game's CPU cycles, expect under 1% from longer blocks, about 2% to 4% with calls and
+returns, and about 4% to 7% with indirect targets too, against the model's 10.7%. Frame rate may not move at all (on 2026-11-28
+a change that removed 14% of the instructions in one scene gave 2% more frames).
+
+Not known: how much a path compiler captures of the model's edges (paths copy join points and stop at limits), the code-cache
+growth from copied paths (the cache was 92% full after two minutes of this game on 2026-11-28), and translation time.
+
+## Twelve allocatable registers: RSI and RDI (2026-12-08)
+
+`ALLOC_REGS` grew from ten registers to twelve. RSI and RDI come last, so the allocator reaches them only when the other
+ten are taken. They are caller-saved: the sites that listed RAX, RCX, RDX, R8, R9 and R11 by hand now use
+`ALLOC_CALLER_SAVED_MASK`, and the slow paths of `emit_load_mem`/`emit_store_mem` move the address to RDX before they
+load RDI and RSI. They are not loop pins and not register-passing hosts.
+
+Checked twice, with RSI and RDI first in the order (so almost every block uses them) and with the final order: `make
+verify`; 140 unit tests matching the JIT, SIMD, FP, atomics, thread and exec names; 19 integration and dynamic tests
+without windows; 65 toybox and real-world tests; `sequence_fuzz.py` seeds 1, 7 and 11 (4,800 sequences each); the window-free
+ART bootstrap 15 times; CoreMark under `BIFROST_JIT_VERIFY`. All passed apart from two things HEAD does too: the `fcvtzu`
+case in the roadmap (seed 1), and one logged `PC DIVERGENCE` in CoreMark's block at `0x407eac`, not traced.
+`jit_emitter_slow_paths` now uses RSI and RDI as address, source and destination and checks the address the load helper
+gets; with the ordering undone it fails 448 cases, all with the address in RSI or RDI. The test guide says guest code does
+not reach these slow paths today (not rechecked), so the ordering protects a path nothing currently takes.
+
+Speed, against a clean build of `75079b3c`, Ryzen 7 5800X3D, `performance` governor, alternating pairs, user-mode counters:
+
+- Instructions: CoreMark +0.02%, six `bench_*` programs -0.05% to +0.04%, ART bootstrap inside run-to-run noise.
+- CoreMark cycles, 23 pairs: median +0.21% (95% bootstrap -0.49% to +0.44%). No difference.
+- ART bootstrap cycles, 55 pairs: median +0.20% (-0.03% to +0.79%), mean +0.56%. No gain; a cost of about half a percent
+  is neither shown nor ruled out.
+
+Evictions made because every register was taken, counted as they ran (a throwaway counter in temporary copies):
+
+| Workload | Reloaded later, 10 registers | 12 registers |
+|---|---|---|
+| CoreMark (20,000 iterations) | 8 | 0 |
+| `bench_*` | 0 to 56 | 0 to 27 |
+| ART bootstrap | 879,304 | 257,578 |
+
+So twelve registers remove most of the shortage in ART's code, but there was little of it: the saving is about 1.2 million
+loads and stores in a run of 6.7 billion instructions. CoreMark fills the pool often (5.7 million times) with values that are never
+read again.
+
+A game is different. The maintainer played Solar Smash once on each counting build the same day (one counter file shared by
+every process of the session, `perf stat` instructions over the whole session). A counted event is six host instructions, which
+are taken out of the shares below; the counters were 14.9% of all instructions with ten registers and 1.8% with twelve.
+
+| Solar Smash | 10 registers, 86 s | 12 registers, 76 s |
+|---|---|---|
+| Pool full | 7.12 billion | 1.23 billion |
+| Pushed out and reloaded later | 2.92 billion | 0.28 billion |
+| Those reloads, share of instructions | 0.69% | 0.049% |
+| With the stores | 1.24% | 0.089% |
+
+So the game runs short far more often than ART or CoreMark do, and two more registers remove more than nine tenths of it,
+about 0.6 to 1.2% of its instructions (some of the stores are write-backs the block exit would make anyway). One run each with
+different play, and the counters slowed the ten-register build more, so rates per second are not comparable. Neither session
+logged a fatal error. The game's cycles and frame times were not measured.
+
+The 2026-11-28 Solar Smash row "in code with spills or reloads 15.2%" is not a measure of this shortage. The flag marks a
+whole operation whose code has any register load, store or eviction, vector registers included (`compile_ir_inst`). That row
+did not show on its own that the game's integer allocator runs short; the counts above do.
+
+Not measured: a game's cycles or frame times, an Intel or Zen 5 host, `test_fork_lock_contention`.
+
+## Register shifts on bytes and halfwords are native (2026-12-05)
+
+`SQSHL`, `SRSHL`, `SQRSHL` and their unsigned forms on `.8b`, `.16b`, `.4h` and `.8h` called the C++ helper
+`run<SatRoundShift>`; only `SRSHL`/`URSHL` on `.2s`/`.4s` were inline. A decoder run (below) counted 128,699,224 calls of
+`SRSHL .8h` and 776 of `UQSHL .8h`, and nothing else (a throwaway counter in a copy of the helper, outside the repo); every
+call had the same count in all eight lanes. `perf` put the helper at 25.0% of the decoder process's samples.
+
+Now `NativeSIMDInline.cpp` widens eight lanes to dwords in YMM0-2 (`vpmovsx`/`vpmovzx`), shifts left with `vpsllvd`
+and right with `vpsravd`, rounds with `(y + 1) >> 1` for `y = n >> ~b` (zero for a positive count), clamps for the
+saturating forms with `vpmin`/`vpmax` and sets QC from a `vptest` of what was clamped, then narrows with a pack and
+runs `vzeroupper`. `.16b` makes two passes and borrows XMM3, so `native_simd_cache_compatible` refuses it (a boundary
+for the vector cache, as the helper was). `emit_vex3` gained an `l256` argument. Needs AVX2; hosts without it keep the helper.
+
+Android's `c2.android.avc.decoder` on a 60-frame 1080p H.264 test clip, HEAD's build against the change, 5800X3D, three
+alternating rounds of eight passes, first pass left out:
+
+- time per pass: 1.76-1.85 s before, 0.69-0.77 s after.
+- CPU time of the whole run (including starting the runtime): 43.5-43.8 s before, 24.3-24.7 s after.
+- `perf` samples in the decoder process for eight passes: 55,601 before, 26,437 after, with no helper left in the profile.
+
+That is more than the helper's own 25%: the call also writes every cached vector back and the result returns through
+memory. The split between those costs was not measured. The guide used to say that a helper call stops a block from
+caching vectors; it is a boundary (`vec_cache_may_enable`), and the guide now says so.
+
+Checked against `qemu-aarch64`: the 60 decoded frames' CRCs equal the host ffmpeg's; a throwaway program of 392 cases
+(every form, exhaustive operands for byte and halfword lanes at all 256 counts, random operands, FPSR.QC, low and high
+registers, every aliasing pattern; 41.4 million executions) matched in the old JIT, the new JIT, with
+`BIFROST_NO_VEC_CACHE=1` and with `BIFROST_NO_AVX2=1`; `sequence_fuzz.py` with an extra pool of these words (seeds 1
+and 2, 9,600 sequences) found no mismatch. `jit_native_simd_gen` covers all 42 vector forms. `make verify`,
+`run_tests.sh --strict` with `--filter jit` (65) and `simd|neon` (45), `make generated-check` and `ManagedServiceBatch`
+with the JIT (855 checks) passed.
+
+Not measured: any app or game, NewPipe playing 1080p on screen, an Intel or Zen 5 host. Left on the helper: the saturating
+word forms, 64-bit lanes and the scalar forms (none ran in the decoder).
+
+## Integer vector extracts, selects, widening math and multiply-add work in place (2026-12-05)
+
+The inline bodies in `NativeSIMDInline.cpp` copied each cached operand into
+XMM0-2, worked there with two-operand SSE and copied the result back. `EXT`,
+`BSL`/`BIT`/`BIF`, `SSHLL`/`USHLL`/`SHLL` (so `SXTL`/`UXTL`), the widening
+add, subtract, multiply and multiply-accumulate forms, and 16- and 32-bit lane
+`MLA`/`MLS`/`MUL` now name the cached registers in VEX forms when every operand
+is held (`vpalignr`, `vpmovsx`/`vpmovzx`, `vpxor`/`vpand`). Byte-lane multiplies
+and the uncached paths are unchanged. No new CPU gate: the cache needs FMA3.
+
+Nine-kernel set (the 2026-12-03 sources, clang, static), HEAD's build against the
+change, 5800X3D, one pinned core, per-frame user counts from the difference of a
+long and a short run, median of 5 alternating runs, one code placement:
+
+- audio mixer: instructions -11.0%, cycles -5.3% (run spread 2.7%).
+- collision: instructions -13.7%, cycles -7.9% (spread 7.2%).
+- skinning: instructions -9.9%, cycles -0.1%: the copies removed there were free.
+- hash, VM, particles, culling, animation, matrices: instructions unchanged,
+  cycles within 0.8%.
+
+Checksums equal `qemu-aarch64`'s. A throwaway differential of 2232 cases (every
+changed form, offsets and shifts, low and high registers, every aliasing pattern)
+matched `qemu-aarch64` in the old JIT, the new one, the interpreter, with
+`BIFROST_CARRY=0`, `BIFROST_CARRY_AFTER=0` and `BIFROST_NO_VEC_CACHE`; its
+register-to-register vector copies in translated code went from 7058 to 483.
+`make verify`, `run_tests.sh --strict` with `--filter jit` (65) and `simd|neon`
+(45) and `ManagedServiceBatch` with the JIT (855 checks) passed.
+
+Not measured: any game, other code placements, an Intel or Zen 5 host, CoreMark.
+
+## Scalar float math and immediate shifts read their operands in place (2026-12-05)
+
+Scalar FP operations copied each cached operand into XMM0/XMM1 with `movaps`
+before a two-operand SSE instruction. `FP_BINOP` (min/max and by-element
+included), `FCMP`, `FSQRT`, `FABS`, `FNEG`, `FCVT` and `FRINT` (not FRINTA) now
+read the pins and use the VEX.LIG three-operand forms (`emit_fp_scalar`). The
+bits above a VEX scalar result come from the first source (the instruction
+reference's `DEST[127:32] := SRC1[127:32]`), an input the operation already
+waits for, so no false dependency appears. The JIT already requires FMA3, and a
+block only caches registers with it, so there is no new CPU gate.
+
+Immediate vector shifts outside the cache took the register apart: two 64-bit
+loads, `vinserti128`, a 256-bit shift, `vextracti128` and two stores on AVX2
+hosts, or two 64-bit SSE halves. Cached and uncached shifts now share one
+128-bit path through `load_vec`/`store_vec`, and a cached plain shift is
+`vpsll`/`vpsrl`/`vpsra` straight into the destination's pin. An orphaned copy of
+the old shift notes in `SIMD/Memory.cpp` is gone.
+
+Measured on the nine-kernel set of the 2026-12-03 analysis (clang
+`-O3 -ffp-contract=off`, static, headless builds of d8d08d9e and the change,
+pinned to one core of a Ryzen 7 5800X3D, minimum of repeated alternating runs):
+
+- 7 runs each: cull -16.0%, matmul -12.3%, particles -5.0%, the other six within 0.9%.
+  Whole run `instructions:u` -5.2%, `cycles:u` -5.0% (one `perf stat` each).
+- Across 12 code placements (a throwaway padding knob in both builds, 3 runs
+  each), median changes: cull -14.7% (-15.4 to -11.0), matmul -12.7% (-15.2 to
+  -10.9), particles -3.5% (-5.4 to -2.8), the other six within 0.5%. One
+  checksum per kernel everywhere, equal to `qemu-aarch64`'s.
+
+Checked: a throwaway differential of 791 cases (every changed scalar operation
+and every compare condition through branch, select and `mrs`, aliased operands,
+more registers than the cache pins, every shift-by-immediate op, width and Q on
+special and random values) matched `qemu-aarch64` with the interpreter, the old
+JIT and the new one, also with `BIFROST_NO_VEC_CACHE`, without both caches and
+with `BIFROST_CARRY=0`. Its translated code went from 1,257 `movaps` to 17.
+`make verify` (116 fixtures, 18 threaded oracle runs), `run_tests.sh --strict`
+with `--filter jit`, `simd`, `fp` and `fcvt` (65, 34, 17 and 7 tests), and
+`ManagedServiceBatch` with the JIT passed.
+
+Not measured: any game, an Intel or Zen 5 host, CoreMark. Integer vector
+operations that copy before a two-operand instruction were unchanged here; the
+section above covers part of them.
+
+## The `zstd` store-forwarding lead was a false reading (2026-12-04)
+
+`ls_bad_status2.stli_other` does not count failed forwards. Native probes on the
+5800X3D: a failed forward in a dependent chain (4-byte store, 8-byte load) costs
+about 18 cycles (19.1 against 1.1 an iteration) and counts 1 to 4 events; an
+8-byte load at +8 inside a 16-byte store forwards and still counts 1; a 4 KiB
+alias counted 0.27 in one loop at no visible cost and 0 in another; reloading an
+address from memory before a load that misses counted 0.08 with nothing to
+forward. perf shows the same IBS record for a failing and a forwarding load.
+Samples of the counter land on the instruction after a failing load.
+
+A throwaway ptrace tracer (Capstone, taking read or write from the mnemonic
+because its access flags call several vector stores reads) single-stepped 80
+windows of 20,000 instructions of `zstd --single-thread` and checked each load
+against the last 64 stores; it classified the probe shapes correctly. In
+translated code, 342,173 loads at -1 and 342,745 at -3: none partially
+overlapped a store and none read inside a wider one. It did find 2 and 85
+partial overlaps among about 24,500 loads of the emulator's own C++ per run, and
+6 among 251,769 in the host's zstd 1.5.7 at -1. Had the 1.46 events per 100
+instructions at -1 been failed forwards, thousands would show. The hottest
+samples sit on guest memory loads with no related store. What fires the counter
+there, and whether it costs anything, is not established. Not covered: stores
+more than 64 back, one page at two addresses, other programs; about 1.5 M of
+14,560 M instructions were traced at -1.
+
+The gap to native `zstd` is mostly more instructions: 2.69 times as many at -1
+(IPC 3.34 against 3.16) and 2.78 times at -3 (2.50 against 2.01). Executed host
+instructions in translated code, from the same traces:
+
+| Kind | -1 | -3 |
+|---|---|---|
+| Guest register loads and stores | 27.4% | 21.3% |
+| Arithmetic and vector work | 16.3% | 19.7% |
+| Register moves, extensions, constants | 13.9% | 13.8% |
+| `lea` | 10.8% | 10.9% |
+| The program's own loads and stores | 10.2% | 10.0% |
+| Guest flags | 5.7% | 6.0% |
+| Branches and jumps | 5.7% | 5.7% |
+| Compares and tests | 4.0% | 4.1% |
+| Spill slots | 3.4% | 4.4% |
+| Push, pop, other CPU fields, rest | 2.5% | 4.3% |
+
+## Integer programs, and a store-forwarding lead (2026-12-04)
+
+Measured on the build with the `umov` fix below, Ryzen 7 5800X3D, pinned to core 3,
+desktop in use (browser open). Guests: `Tests/Apps/zstd-aarch64` 1.6.0
+(`--single-thread`), the toybox fixture, `coremark.elf`. Input: generated
+lowercase words separated by spaces, no newlines (so `sort` measured nothing).
+
+QEMU cycles over ours, best of three, start-up included: zstd -1 2.47, -3 1.74,
+-12 1.78, -d 2.88, sha256sum
+2.66, sha1sum 1.53, md5sum 1.94, wc 2.15, grep 2.67, a toybox shell loop 3.67,
+CoreMark 2.91.
+
+Marginal cost per guest instruction (4 MiB input minus 1 MiB; guest counts from
+`--no-jit -v`, host counts best of five):
+
+| Program | Guest instr/byte | Host instr/guest | Cycles/guest |
+|---|---|---|---|
+| md5sum | 43.0 | 2.51 | 0.51 |
+| sha1sum | 66.8 | 2.71 | 0.62 |
+| wc | 20.8 | 2.83 | 0.68 |
+| zstd -1 | 38.3 | 2.87 | 0.85 |
+| sha256sum | 126.4 | 2.96 | 0.73 |
+| grep -c | 17.2 | 3.24 | 0.85 |
+| zstd -d | 13.0 | 3.26 | 0.97 |
+| zstd -3 | 42.7 | 3.29 | 1.36 |
+
+Against the host's zstd 1.5.7 on a 128 MiB input (not the guest's version): at -1
+4.36 G cycles against 1.71 G, at -3 7.53 G against 3.36 G.
+`ls_bad_status2.stli_other`: 212 M against 45 M at -1, 330 M against 88 M at -3,
+97.8% of the -1 samples in generated code. This was read as failed store
+forwarding, which it is not: see the section above.
+
+## A register copied after `umov` followed its source (2026-12-04)
+
+Found while profiling integer programs: the static AArch64 `zstd` 1.6.0 in
+`Tests/Apps` segfaulted compressing a 16 MB text at level 12 (512 KB was
+enough); QEMU compressed it. It needed Carry's exit follow, and a flip limit in
+a throwaway build put it on the eighth flip, block `0x42c664` of the row match
+finder. Its IR tested a constant for `cbz x8`: after `umov` wrote x5 directly,
+`mov x8, x5` recorded x8 as x5's own vreg, and the later `mov w5, #0x3f` left
+that entry in place and marked the vreg constant. Carry only put the three in
+one block. A direct guest probe fails without Carry and passes with
+`BIFROST_NO_FWD=1`. `STORE_REG` now drops what was forwarded from the stored
+register's own vreg. `umov` and `smov` are the two ops the translator hands a
+guest destination; all four `smov` forms in the test went to the interpreter
+(`BIFROST_FALLBACK_PROFILE`), though the IR has a native op for them.
+
+Checked: `jit_fwd_direct_write` (61 checks, same on QEMU) failed 9 on the build
+before; `zstd --single-thread` -12 and -19 output is byte-identical to QEMU's.
+Translation cost: the ART JNI bootstrap runs 0.30% more instructions (6.928 to
+6.949 G, means of six alternating runs); scanning on every store, without the
+`own_vregs` mask, cost 0.61%.
+
+## `jit_mt_publication`'s signal-return miss was the preemption ticker (2026-12-04)
+
+The multithreaded signal-return check expected the handler's `ret` to chain
+through the signal trampoline on every repeat after the first. An MT
+indirect-branch probe misses when the epoch has moved since the dispatcher's
+grant, and the ticker moves it every millisecond, so a tick landing in that
+window leaves at the trampoline. That is preemption working: the next dispatch
+finishes with the expected state. The test now retries such a miss (MT only,
+only when the epoch moved) and still requires two chained returns. No emulator
+code changed.
+
+Checked with a temporary harness repeating the check: 3 misses in 20,000 runs,
+all with the epoch moved during that dispatch; with a thread advancing the epoch
+without pause, 198 of 200 runs missed. The fixed check ran 30,000 times in each
+of MT and ST with no failure.
+
+## Tagged addresses: Android refused again, memory calls untag (2026-12-04)
+
+`fa35da7d` accepted `PR_SET_TAGGED_ADDR_CTRL` in every guest. In Android
+processes Bionic's startup then tagged every heap pointer `0xb4` (a probe
+against the pinned runtime: `malloc(32)` untagged on the build before,
+`0xb400...` after), and `mprotect` on a heap page failed with ENOMEM because
+the memory-management calls used the tagged value. `munmap` and `madvise`
+returned success and did nothing. Android refuses both prctls again; the five
+calls untag as `mm/` does. Disabling the ABI no longer turns data TBI off, a
+Linux `execve` clears both, and PR_GET rejects nonzero arguments. Private
+futex keys keep the tag: `get_futex_key` uses the address as passed.
+qemu-aarch64 11.1.3 differs there and in ignoring a tagged
+`MADV_DONTNEED`, so the kernel sources were the reference for both.
+
+The persistent cache's fingerprint holds `data_tbi()` and is computed once per
+instance, so an instance kept across a change (no fresh JIT available) could
+have reloaded records of the other setting; `disk_cache_ready` now stops using
+it. Found by reading the code, not reproduced.
+
+Checked: a 62-call tagged-pointer sweep built static with glibc and with NDK
+r30 Bionic (all pass on both engines); NDK CoreMark `-O2` and `-O3` validate
+(about 15,200 and 15,600 iterations/s, one run each, nothing to compare with);
+`make verify`; `test_android_bionic.sh`; 98 of 100 selected JIT tests and 29 of
+29 selected interpreter tests. The two JIT failures were
+`test_fork_lock_contention` (known) and `jit_mt_publication`, killed at its
+limit while rebuilding the headless library. Looping that test's binary gave
+no hang, and 2 failures in about 2,400 runs: with multithreading on, the
+second warmed signal return stopped at the trampoline instead of chaining, and
+the next dispatch finished with the expected state. Not run: games, Android
+apps, graphics or Binder paths with tagged pointers, a real arm64 kernel.
+
+## Shuffles, element inserts and single vector accesses stay native (2026-12-03, finished 2026-12-04)
+
+Two causes found in game-style kernels. ZIP/UZP/TRN and INS (element) were
+vector cache boundaries: the memory path built its `pshufb` masks from
+immediates every time, and an insert was a GPR read-modify-write of `cpu.v`.
+Single-lane LD1/ST1 went through the software guard (`emit_memory_guard`,
+about 22 host instructions a lane), and a single Q load or store never took
+the unguarded mode. Now both shuffles and inserts work between the pinned XMMs,
+and the lane forms share the guarded 16-byte emitter (`compile_guarded_vector`).
+
+Measured on 2026-12-03 per frame against HEAD `2a362770`: collide -55.7%
+cycles (-52.6% host instructions), skinning -45.5% (-50.4%), anim -12.6%
+(-17.2%). The first build put the 16-byte check's two scratch values in one
+register; `jit_guard_stubs` and `jit_window_bounds` caught it.
+
+That run also reported culling about 14% slower with an unchanged instruction
+count. On 2026-12-04 it did not reproduce. The hot block (58 guest, 2,928 host
+instructions) is byte for byte the same in both builds, apart from addresses.
+The two binaries saved that day gave 366.2M and 362.8M cycles over 2,000
+frames (medians of 7). Per frame, taken as the difference of 9,000 and 3,000
+frame runs, four builds with and without the change lay between 102.7k and
+106.9k cycles, and one binary varied by up to 4% between rounds. Padding every
+block to move placement spread medians by 2.4%. The method of that day took the
+difference of 300 and 900 frame runs, each carrying about 156M cycles of start-up
+whose swing (4.9M over 12 runs) is some 8% of the difference. The 117k-119k
+values themselves did not recur and are not explained.
+
+Finished on 2026-12-04: `jit_neon_struct` faults every single-lane size and
+`ldr q`/`str q` at a page edge, onto missing and read-only pages, with a dirty
+cached vector, and checks the replayed instruction. It passes on QEMU, the JIT,
+the JIT with software guards and the interpreter; a build with the lane index
+flipped fails 39 of its checks. `sequence_fuzz.py` with its pool biased to
+ZIP/UZP/TRN and INS ran 12,000 sequences of up to 24 instructions with no
+mismatch against QEMU. The Tracy build compiles and runs; its new zone names
+were not viewed, as no capture tool was at hand.
+
+Not measured: games, and these page edges under Android pointer tags.
+
+## Common NEON forms out of the interpreter (2026-12-04)
+
+A sweep ran one representative of 8,334 data-processing and FP/SIMD instruction
+forms, taken from 1,344 guest libraries (a form needed 20 uses in at least two),
+in a three-instruction loop under `BIFROST_FALLBACK_PROFILE`. 96 plain ARMv8.0
+FP/SIMD forms ran in the interpreter (92,926 static uses of 14.4 million FP/SIMD
+words). One such instruction in a nine-instruction loop took it from 1.2 ns to
+41-91 ns a pass, and a loop of three `sqadd.4s`, demoted to `interp_only`, ran
+at 307 ns where QEMU took about 20.
+
+Now native, as `native_simd.txt` kinds: SQADD/UQADD/SQSUB/UQSUB (32 and 64-bit
+vector, all scalar), SQSHL/SRSHL/SQRSHL and the U forms by register, scalar SSHL
+and USHL Dd, SQDMULH/SQRDMULH (vector, scalar, by element),
+SQDMULL/SQDMLAL/SQDMLSL, SUQADD/USQADD/SQABS/SQNEG, SQSHL/UQSHL/SQSHLU by
+immediate, ADDP Dd, the scalar FP pairwise ops, FMAXV/FMINV/FMAXNMV/FMINNMV,
+vector SCVTF/UCVTF/FCVTZS/FCVTZU with fraction bits, and UCVTF/FCVTZU .2d.
+Inline: SatAddSub .2s/.4s, SatMulHigh vector, SRSHL/URSHL .2s/.4s (AVX2),
+FADDP, ADDP Dd and the .2s/.4s fixed-point conversions. Scalar
+FCVTNU/PU/MU/AU no longer fall back either. Every row was checked before it was
+added: each word it accepts fell back before and runs under QEMU, so no row
+displaces a `simd_dp.txt` lowering or accepts an unallocated encoding.
+
+After: 22 baseline forms still fall back (8,695 static uses): TBL with three or
+four registers and TBX (6), FCVT between half and single or double (3), vector
+CLZ (5) and 8 others (64-bit shifts by immediate such as `sshr .2d, #63`,
+scalar `sshr`/`sli` Dd, scalar compares, `facgt`). AES and SHA also still fall
+back; `AT_HWCAP` does not advertise them.
+
+| One instruction among eight `add`s, ns a pass | Before | After |
+|---|---|---|
+| `faddp s` | 47.8 | 1.26 |
+| `scvtf .4s, #15` | 56.1 | 1.14 |
+| `fcvtpu x, s` | 43.3 | 2.06 |
+| `sqadd .4s` | 90.6 | 1.63 |
+| three `sqadd .4s` alone | 307 | 2.29 |
+| (native sibling, eight `add`s and `add .4s`) | 1.13 | 1.15 |
+
+Nine game-style kernels rebuilt from engine shapes and kept outside the tree
+(hash, VM loop, audio mixer, collide, particles, cull, anim, skinning, matmul),
+per steady-state frame, cycles against native: the audio mixer went from 189 to
+6.6 times (host instructions per guest instruction 116 to 6.1). The other eight
+moved within noise against the binary before this change (cycles within 4%,
+instructions within 1%). Checksums equal native for all nine. Timed inside the
+program (three interleaved runs, `taskset -c 3`, governor `performance`, load
+about 2 to 4): hash 1.62, vm 0.61, audiomix 6.9, collide 5.0, particles 3.7,
+cull 13.3, anim 8.8, skinning 3.3, matmul 3.9 times native; geometric mean 3.9,
+3.6 without the audio mixer. Those figures also include the then-uncommitted
+shuffle, element insert and lane-load changes, which are what moved skinning,
+collide and anim.
+
+Checked: `jit_native_simd_gen` now adds 64 integer-corner inputs per encoding
+and hashes FPSR.QC with v2; all 3,909 accepted encodings equal QEMU 11.1.3 in the
+JIT, in the interpreter and through the helper host test. It pins the register
+fields, so `sequence_fuzz.py` was run with its pool biased to the new words
+(random registers, element indices and immediates, mixed with other FP/SIMD
+words): 9,600 sequences of up to 12 and, with the conversions added, 12,000 of
+up to 24 instructions, no mismatch in either engine against QEMU. The new
+`jit_fcvt_unsigned` checks 120,000 conversions against integer arithmetic on the
+input bits (QEMU passes it too). The new FP paths share the limits of the other
+native FP code: FPCR rounding modes, FZ and the IEEE exception flags are not
+modelled.
+
+`generated-check`, `make verify` (115 differential fixtures, 18 threaded oracle
+runs), the strict `jit|simd|fp` filter (105 of 105), the strict toybox and
+real-program suites (65 of 65) and the ART JNI bootstrap passed. Both new
+fixtures also pass on a headless build made with GCC 13.3 in Ubuntu 24.04, there
+again with AVX2 detection forced off (a throwaway copy; SRSHL/URSHL then take
+the helper), and on `qemu-x86_64 -cpu Haswell` with the full build. A CPU model
+without AVX2 could not be emulated here: this distribution's own libraries need
+it. Clang accepts the changed files (syntax check only).
+
+Not measured: games, Android media decoding, another physical machine and
+`--fpcr` fuzzing. The kernels are not in the tree.
+
+## The nine game-style kernels, rebuilt and re-measured (2026-12-03)
+
+The set of 2026-11-23 was a reconstruction and was not kept, so its 4.8 times
+native could not be re-run. Nine kernels were written again from the shapes that
+section names: `hash` (open addressing, probe and lookup), `vm` (a bytecode over
+eight registers), `audiomix` (16-bit PCM to float, clamps, back to int),
+`collide` (sphere against a box), `particles` (structure of arrays, gravity,
+drag, bounce), `cull` (six planes, early out), `anim` (two keyframes blended per
+bone), `skinning` (four bones a vertex, matrix times vector) and `matmul` (4x4,
+512 times a frame, chained). One source, clang 23.1.5, built for AArch64
+(static) and for x86-64-v3, `-O3 -ffp-contract=off` on both, so the checksums
+can be compared; they were equal in every run.
+
+Method: `taskset -c 3`, three interleaved native and guest runs, medians; per
+kernel 50 warm-up frames, then 300 timed frames with `clock_gettime` in the
+program, so translation is not in the figure. The guest is this tree's root
+`bifrost-emu` (2.0.0-rc.3, built 2026-12-03 05:56, HEAD `ef271d0a`; the four
+uncommitted Source edits are Tracy zones, inert without `BIFROST_PROF=tracy`).
+The governor was `powersave`: `performance` needs a password here.
+
+| Kernel | Native ns/frame | Guest ns/frame | Times native |
+|---|---|---|---|
+| hash | 17,692 | 29,413 | 1.66 |
+| vm | 11,820 | 7,308 | 0.62 |
+| audiomix | 1,625 | 304,892 | 187.7 |
+| collide | 1,507 | 14,146 | 9.4 |
+| particles | 9,242 | 34,911 | 3.8 |
+| cull | 1,990 | 24,258 | 12.2 |
+| anim | 9,335 | 100,874 | 10.8 |
+| skinning | 9,614 | 83,706 | 8.7 |
+| matmul | 9,491 | 38,696 | 4.1 |
+
+Geometric mean over the nine: 6.8 times native, 14.7% of native. Without the
+audio mixer, 4.5 times, 22.2%. The 4.8 times of 2026-11-23 is not a number to
+compare against: different source, another machine state, and the commits in
+between.
+
+Two rows are not the JIT's steady state:
+
+- **The audio mixer's block runs in the interpreter.** `[JIT] code-shape`
+  reports `interp_only=1`, and `BIFROST_FALLBACK_PROFILE` names its body: the
+  hot pcs execute vector fixed-point converts such as `scvtf v9.4s, v9.4s, #15`
+  (`0x4f31e529`). Neither generated table matches that form: `simd::classify`
+  returns `UNKNOWN`, and `fpfixed::classify` knows only the SIMD-scalar form
+  `0x5f...` (`scvtf d9, d9, #15`). So each one is a `CALL_INTERP`, and the block
+  trips `BlockAnalysis.cpp`'s demotion: 17 pcs run 89,600 times each. The same
+  source built with `-fno-vectorize -fno-slp-vectorize` has no such op and
+  runs 45.2 us a frame in the guest, 27 times the 1.6 us vectorised native
+  build; the native no-vector build was not measured, so that pair is
+  incomplete. Lowering the vector form would reach this kernel; the other eight
+  do not hit it.
+- **`vm` is 0.62 times native:** the guest is faster than native. Not explained;
+  the native build's four-way switch code is the likely place, and it was
+  not investigated.
+
+Checked: the checksums are equal in every run. Native run to run stayed within
+10% of its median except `skinning` (9.47-10.77 us, 13%) and `cull` (1.79-2.10
+us).
+
+The native reference is real code, not a loop the compiler removed: the audio
+mixer stays linear at 1,648 to 1,699 ns a frame from 300 to 4,800 frames (32 G
+instructions over 5,100). But the ratio moves with the machine. A later run of
+the same build put native at 1,933 ns a frame, so the same guest time reads 158
+times, not 188: 187.7 is the top of a 158 to 188 range, not a fixed number.
+
+Not measured: CoreMark again, games, another machine, code placement, the audio
+mixer's native no-vector build. The nine kernels are not in the tree, so the set
+cannot be re-run from a checkout; it has to be written again.
+
+## rc.3 measurements (2026-12-03)
+
+The figures of [PERFORMANCE.md](../Development/PERFORMANCE.md) for 2.0.0-rc.3. The build is this checkout's (`bifrost-emu 2.0.0-rc.3`, HEAD `2a362770`,
+built 2026-12-03), full SDL/GL configuration; nothing was rebuilt or reverted for the run, and no `BIFROST_` switch was set.
+`Tests/Unit/coremark.elf 0 0 0 250000` (250,000 iterations, so every run lasts over ten seconds; `crclist` 0xe714 and `crcfinal` 0x5275
+in every run, which QEMU 11.1.3 also prints at that count), pinned to core 3 with the governor on `performance`, three rounds. Native is
+upstream `eembc/coremark` at `1f483d5` built `gcc 16.2.1 -O2`, 400,000 iterations, three rounds on the same core. QEMU is 11.1.3 user
+mode on the same guest binary, one round.
+
+| Round | rc.3 it/s | Native it/s |
+|---|---|---|
+| 1 | 22,839 | 38,688 |
+| 2 | 23,330 | 38,892 |
+| 3 | 23,003 | 38,458 |
+
+Medians: 23,003 against native 38,688, so 59.5% of native and +5.7% over rc.2's 21,768. QEMU measured 8,028, so rc.3 is 2.86 times it.
+The same binary at the 200,000 iterations the runner uses lasts 8.6-8.7 s a run, under CoreMark's ten-second floor, and measured 23,071;
+native at 600,000 measured 38,797, so the iteration count moves the rate by under 0.5%.
+
+Host instructions, one round each with `perf stat -e instructions:u,cycles:u` on the same core: a 300,000-iteration run retires 194.6 G
+(649k an iteration, 129.8 G at 200,000, as the commit itself measured) at 3.36 IPC, against native's 131.2 G at 400,000 (328k an
+iteration) at 2.87 IPC. The JIT retires 1.98 times as many instructions and takes 1.69 times the time, because translated code retires
+them faster.
+
+Not re-measured: CoreMark with several threads, the `bench_*` programs, translation time, and interpreter mode (250,000 iterations there
+would take about 18 minutes).
+
+## Carry goes on through short straight jumps (2026-12-03)
+
+The first step suggested after the kept loop (next section) was to drop its per-pass NZCV store. It was skipped: the scratch build
+there measured -1.04% cycles for the loop alone and -1.19% with the store dropped, so the store is worth about 0.15%, and dropping
+it soundly needs lazy flags across the back edge or a recompute at the exit. The step taken instead joins acyclic edges: a Carry
+block goes on through an unconditional `b` (`jump_tail_length`, `kCarryJumpTail`). The main CoreMark win is the shared
+`str x3, [x5]; ret` ending of `core_state_transition`, which now runs in each block that jumps to it.
+
+How the rule was found, all on a 5800X3D pinned to core 6, instructions:u and cycles:u, base `fc4a475c`:
+
+- Following every `b` (except into the block's own start, code it holds, or a native libc routine) cost `bench_fib` +0.85%
+  instructions and about +2% cycles: followed jumps closed short loops (self-loops 11 -> 15) that ran a few passes per entry.
+  Refusing a path that branches back to the block's start or to the target fixed that.
+- With no length cap: CoreMark 200,000 iterations -1.43% instructions, cycles median -0.27%; ART JNI bootstrap (five runs each)
+  +0.96% instructions, +1.7% cycles median, compile time +1.2%. The extra was translation (emulator samples +2.2%, spread over
+  `optimize_ir`, `decode`, `translate_mem`, `translate_to_ir`; the walk itself 6 samples): every block that jumps to a tail
+  translates its own copy. JIT code samples fell 0.7%.
+- A cap sweep (instructions; CoreMark with `-v`, whose base is 149.484G, so only comparable within the column):
+
+  | Cap | CoreMark (-v) | bench_fib | ART bootstrap (3 runs) | Jumps followed in ART |
+  |---|---|---|---|---|
+  | none | 146.636G | 1.11145G | 6.915-6.936G | 1,597 |
+  | 4 | 148.153G | 1.11618G | 6.843-6.856G | 240 |
+  | 8 | 147.902G | 1.11284G | 6.851-6.857G | 464 |
+  | 16 | 146.682G | 1.11147G | 6.870-6.873G | 849 |
+  | 32 | 146.639G | 1.11148G | 6.895-6.897G | 1,326 |
+
+  Base: fib 1.1158G, ART 6.844-6.855G.
+- At cap 16, `bench_sort` ran 0.36% fewer instructions but +1.72% cycles (seven runs, median; best +1.94%). musl's smoothsort
+  `sift` reaches its loop head `0x55cc` through `b` from two paths: `0x566c` after `sub w19, w19, #1` and `0x5670` after
+  `sub w19, w19, #2`. Each block copied the head, and the `0x5670` copy, where `b.le` at `0x55d4` (w19 <= 1) is mostly taken,
+  flipped that branch. The decision is shared per branch pc, so the 10-instruction retranslation of `0x5670` left at `0x55d8` at
+  every pass that went on (samples at `0x55d8`: 2 -> 74); the single `0x55cc` block of the base had seen both paths and never
+  flipped. With `BIFROST_NO_CARRY_FOLLOW=1` in both builds the cap-16 build was neutral (-0.14% median). A tail with a forward
+  conditional branch is now refused, which keeps every copied branch out of a shared decision.
+
+Final rule, cap 16 and straight tails, against the same base:
+
+| | Instructions | Cycles |
+|---|---|---|
+| CoreMark 200,000 iterations (cycles: seven rounds alternating base, cap 16 alone, final) | 131.659G -> 129.849G (-1.38%) | median -1.56%, best -1.41% (cap 16 alone: -1.82%, -1.63%; ranges overlap) |
+| `bench_fib`, three runs | -0.38% | median -0.93%, best -1.24% |
+| `bench_sort`, three runs | +0.02% | median -0.97%, best +0.42% |
+| ART JNI bootstrap, five runs, all passed | 6.849G -> 6.854G (+0.08%) | median +0.16%, ranges overlap; compile time +0.55% |
+
+`memcpy`, `matrix`, `mips`, `dispatch` and `directbl` stayed within 0.07% in instructions and moved both ways in cycles by up
+to 2% (three runs). In ART 394-397 jumps were followed. All CoreMark runs gave CRC 0x4983. One CoreMark run of the five-pair A/B
+took 53.6G cycles against 38.2-38.5G for the others and was left out of the comparison.
+
+A followed run is counted on the last entry of `inlined_ranges_`. Leaf inlining also appends there, but it turns Carry
+formation off (`side_exits_allowed`), so no leaf is inlined inside a followed run; a fix for that case was dropped as
+unreachable. A call ends the walk, which matches blocks only while chain-skip ends them at calls. With `BIFROST_NO_CHAIN_SKIP=1`
+the copy goes on past the call, and its exits can lie below the block's start. The old unsigned `branch_off` dropped the profile
+of such a block: the unsigned build follows the jump in `jit_carry_follow jump` with chain-skip off but flips nothing. With the
+signed offset it flips the branch.
+
+Checked: `jit_carry_follow` (32 checks), `make verify` (114 differential fixtures, 18 threaded oracle runs) and
+`run_tests.sh --strict --filter 'jit|carry|native_libc|side_exit|selfloop|fork_jit|mt_'`, 66 of 66 on the final build.
+An earlier run of that filter failed `carry_report`, which also fails on the base binary (1 of 20 runs there, 2 of 20 on this
+one). It runs with Carry off, and its sampled loop sometimes shows only 2 or 3 of its 4 blocks and 4 registers. Not tested:
+any game, and the headless build. Loops of several blocks are still not formed: a jump whose path leads back to the block's
+start is refused.
+
+## Carry keeps the loops its follow closes (2026-12-02)
+
+The region model (`Docs/Development/JIT.md`, retaining guest state across regions) puts about 45% of CoreMark's modeled saving in loops made of
+several blocks (25.1% of cycles with loops in regions, 13.7% acyclic). Joining the two blocks of `core_state_transition`'s digit loop
+(`0x402900` and `0x40299c`) was modeled at -1.0% ops and -1.2% cycles. Carry follow should already form that loop: following the
+`b.ne` at `0x402918` makes `0x402900` branch back to itself. It formed and then came apart, for two reasons:
+
+- The profile counted entries. A self-loop's back edge jumps past the entry's budget check, and an exit is taken at most once per
+  entry, so the exit most runs leave the loop by looked like the hot side and following it broke the loop. The back edge now spends
+  the budget too (`emit_selfloop_backedge`) and leaves through its own exit when it is spent; `carry_trip` divides by passes.
+- `carry_trip` toggled the shared follow decision. Block `0x402908`, translated before the flip, tripped asking for the same follow
+  (57@4, 903@10) and its toggle erased the loop's (trip log with only the first fix: `0x402900` pick=2 with 0@4 138@c 735@18, then
+  `0x402908` pick=1, then `0x402900` pick=-1 with 136@c 149@18). The trip now sets the decision from the exit's `flipped` bit.
+
+CoreMark 250,000 iterations, `taskset -c 6`, five alternating pairs, all validated, base `75807435`:
+
+| | Instructions | Cycles (mean) | Cycles (best) | Iterations/s |
+|---|---|---|---|---|
+| base | 165.472G | 48.469G | 48.259G | 22,905 |
+| fixed | 164.506G (-0.58%) | 48.210G (-0.53%) | 47.830G (-0.89%) | 23,030 (+0.55%) |
+
+At 30,000 iterations with `-v`, executed blocks fell from 1,133,498,819 to 1,100,621,350; carry follow profiled/trips/flips went
+from 104/98/36 to 98/93/29. Against the model, on a scratch binary at 200,000 iterations: keeping the loop gave -0.52% instructions
+and -1.04% cycles, and also dropping the per-pass NZCV store (an unsound switch) gave -1.09% and -1.19%, so the model's -1.2%
+matches a loop that keeps everything in registers. The kept loop still stores NZCV on every pass: `flags_loop_carried_` is set
+because the target of its mid-block `cbz` exit is not proven flag-dead. Removing that needs lazy flags across the back edge or a
+recompute at the exit. Leaving loop blocks unprofiled also kept the loop, but executed more blocks (1,110,940,366 at 30,000
+iterations) and was dropped.
+
+Bench programs, three runs each, minimum cycles: `mips`, `memcpy`, `sort`, `matrix`, `dispatch` and `directbl` moved within
+0.01% in instructions and within 1% in cycles, both ways. `fib` rose 0.55% in instructions, and its cycles stayed within noise
+(seven runs, medians +0.4%, ranges overlap). Three trips measured its branch `0x400954` taken 655, 723 and 733 times in 1,024. The
+old toggle undid the first one's follow at the second and refused the third at the two-flip limit; now the follow stays, and that
+path executes 2.5% more blocks (28.77M to 29.48M). Whether "taken more than half the time" is the right rule for recursive code
+was not looked into. ART JNI bootstrap, five runs each: all passed, instructions flat (medians 6.600G and 6.599G), cycles medians
+3.752G to 3.730G with overlapping ranges; flips 587 to 547.
+
+`jit_carry_follow` gained `loop` and `loop-mt` modes (`close_loop`, and `close_mid`, which enters past the head): the base binary
+flips the branch twice in both, and a scratch build with either fix alone flips it twice too; with both it is flipped once. Running
+`close_mid` before the head was ever translated cut the head's translation at `close_mid`'s entry and the loop never formed, so
+the fixture calls `close_loop` once first. Checked: `make verify` (114 differential fixtures, 18 threaded oracle runs) and
+`run_tests.sh --strict` over the JIT filter, 66/66. Not covered: no game was run, and the `loop-mt` mode has one active thread
+(the second only makes the code multithreaded). `matrix_test`'s hot loops are nested (inner self-loops at `0x401f84` and
+`0x401de0`), so they need regions that hold a loop inside a loop.
+
+## Recycling forgets the per-pc tables of freed code (2026-12-02)
+
+Recycling freed the code but kept three per-pc tables for every pc ever translated (previous sections): `code_index_` listed a
+retired pc until an invalidation visited its granules, `retired_pcs_` held every retired pc for the `recompiles` count, and
+`mt_targets_` kept a record for every chain target, since an in-flight compile may hold a pointer to one. The side-table
+compaction (when the side tables have doubled) now prunes all three: `code_index_` drops pcs not in `blocks_` (the rule
+invalidation already used), `retired_pcs_` is emptied, and `sweep_edge_targets_locked` erases records with no in-edge, no block
+and a `touched` epoch older than `jit_generations::passed_epoch()`. `edge_target` stamps `touched` at each lookup and
+`reset_edge_targets` stamps every record, so a compile that found a record before the sweep has passed a dispatch boundary,
+and so has ended, before the record can go.
+
+Window-free A/B against the recycling commit (`df56935d`), three alternating runs each, medians, Ryzen 7 5800X3D:
+
+| Workload | Wall | RSS | JIT metadata |
+|---|---|---|---|
+| ART bootstrap, 512 MiB | 1.034 -> 1.042 s | 193 -> 194 MB | 16.4 -> 16.5 MiB |
+| ART bootstrap, 8 MiB | 1.185 -> 1.203 s (ranges overlap) | 148 -> 147 MB | 13.1 -> 10.8 MiB |
+| 1M cold blocks, 1 thread, 16 MiB | 6.78 -> 6.67 s | 216 -> 158 MB | 74 -> 17 MiB |
+| 1M cold blocks, 8 threads, 16 MiB | 1.887 -> 1.575 s | 306 -> 185 MB | 151 -> 21 MiB |
+| 1M cold blocks, 8 threads, 128 MiB | 2.05 -> 2.06 s | 563 -> 523 MB | 265 -> 211 MiB |
+
+The 8-thread 16 MiB run swept 1.29M records. At 128 MiB the gain is smaller: with 14 rounds the tables are pruned only a few
+times, and the end state holds what grew since the last compaction. The worst compile stayed at 1.7-2.5 ms. Against the
+renewal commit (`c7c366bf`) the 8-thread 16 MiB case is now 1.31 -> 1.58 s instead of 1.31 -> 1.89 s.
+
+Checked: `run_tests.sh --strict --filter jit` 62/62 with `BIFROST_JIT_CACHE_MB=1` and 61/62 at the default budget, the one
+failure being the `exec_jit` line-count flake fixed in the commit before (it failed 1 of 30 on `df56935d` too); `make verify`;
+`jit_cache` now requires `records_swept` above zero at 1 MiB. Not run: any game or windowed app, a cache filling at 512 MiB.
+
+## An exact back-reference index, and a million cold Lean blocks (2026-12-02)
+
+Workload: a static AArch64 musl program of 316,800 generated C functions (gcc `-O2 -fwrapv`, no loops), each called once,
+so every block is translated and run once. `BIFROST_CARRY=0`, one guest thread, `-v`. QEMU gives the same exit code.
+
+- 1,010,089 blocks, 7,112,025 guest instructions: 7.04 instructions per block (the `code-shape` line; executed
+  instructions over translated blocks, minus an empty program's, gives the same). 244 MB of code, 34.3 bytes per guest
+  instruction, RSS ~695 MB.
+- Compile time 6.60-6.79 s (6.5-6.7 us per block, ~0.94 us per guest instruction) over six runs, 88% of wall time.
+- One compile per run took 0.32-0.38 s. `perf` put it in `add_back_ref`: at 1,000,000 entries the index was cleared and
+  rebuilt from every live block (libc heap code, node allocation and vector growth), dropping nothing because no block had
+  been retired. With 883,710 blocks (index 892,487 entries, under the cap) the worst compile was 62 ms.
+
+Fix: the index is kept exact instead. A retired block leaves its targets' lists (one sorted pass per target), a replaced
+entry drops its references in `publish_block` and stub registration, and lists saved across a retirement are put back
+without the blocks it took (`restore_back_refs`). The cap and rebuild are gone. Same workload, three alternating pairs:
+compile 6.60-6.61 s -> 6.16-6.22 s, worst compile 334-342 ms -> 58-64 ms, wall 7.44-7.54 s -> 7.01-7.07 s, index size
+and RSS unchanged. The workload retires nothing, so the speed-up says nothing about the retire path's cost; its
+correctness rests on the JIT tests. With a 16 MiB cache (110 recycling rounds, 954,182 blocks retired, one run each) the
+index ended at 56,837 entries instead of 83,016, RSS 221 MB instead of 300 MB.
+
+The remaining ~60 ms worst compile is `back_refs_` growing its bucket array: `perf` (10 kHz) found bursts in its
+`_M_insert_unique_node` at 1.2, 2.5 and 5.0 s of about 8, 26 and 38 ms, one per doubling; the last, near 520k entries, is
+the 59 ms compile. Only single-threaded guests are affected: `add_back_ref` returns at once when MT is active, so
+multithreaded programs (every Android app) never had the old rebuild either.
+
+## A full code cache recycles its oldest chunks (2026-12-02)
+
+Before, a full cache was replaced as a whole (`renew_jit`) and every hot block was translated again: Solar Smash filled two
+512 MiB caches, and 87% of the second one's blocks re-translated pcs of the first. Now the shared instance leases 256 KiB
+chunks to every compiler, core included, and when a sixteenth of the budget is left it retires the blocks of the oldest eighth
+of the sealed chunks and reuses their bytes once every thread has passed an epoch fence (guide: [A full cache](../Development/JIT.md#a-full-cache)).
+Renewal stays as the fallback (a thread in generated frames past 100 ms, nothing sealed, per-thread JITs).
+
+The first version retired a whole batch under one hold of the table lock. Measured with a throwaway timer around the round
+(8 threads, the 1M-block program below, 16 MiB cache): 160 rounds held the locks 555 ms in all, 3.5 ms on average and 10.4 ms
+at most, 0.57 us per retired block, while the other threads waited 2,398 ms for the lock. At 128 MiB the worst compile stall
+was 88-90 ms; a 512 MiB batch is about 250,000 blocks, about 140 ms at that rate. So in MT code the round now retires 1,024
+blocks per hold (`kRetireSlice`, about 0.6 ms), checking each victim again under that hold, and `recycling_now_` keeps a lease
+that fails meanwhile from renewing. Worst stall at 128 MiB: 1.9-2.1 ms. Slicing did not change throughput: the table lock is
+near saturated by publications at 8 threads, so the retire work queues behind it either way (lock wait 3.7-4.0 s sliced,
+2.1-2.4 s unsliced).
+
+Window-free A/B against HEAD (`c7c366bf`, renewal), wall time, three alternating runs each, medians, Ryzen 7 5800X3D:
+
+| Workload | HEAD | Recycling |
+|---|---|---|
+| ART bootstrap, 512 MiB (never fills) | 1.044 s | 1.045 s |
+| ART bootstrap, 8 MiB (41 rounds, 82k blocks retired) | 1.325 s | 1.199 s |
+| 1M cold blocks, 1 thread, 16 MiB (151 rounds) | 6.640 s | 6.879 s |
+| 1M cold blocks, 8 threads, 16 MiB (160 rounds) | 1.312 s | 1.943 s (sliced 1.89-1.92 s) |
+| 1M cold blocks, 8 threads, 128 MiB (14 rounds) | 1.575 s | 1.97 s (sliced 1.94-1.95 s) |
+
+Recycling wins where hot code would be translated again (ART at 8 MiB, -9.5%) and loses where every block is new and runs
+once, since a renewal drops such code for free: +3.6% on one thread, +25-48% with eight threads all compiling. CPU time
+barely moves (user 8.5-8.6 s against 8.0-8.2 s at 16 MiB); the threads wait on the table lock.
+
+Memory: the per-pc tables now outlive the code. At 128 MiB with 8 threads the JIT metadata was 266 MiB against 95 MiB
+(`retired_pcs_` 28 MiB for 681k pcs, `mt_targets_` records 80 against 18 MiB, edges waiting for compaction 58 against 21 MiB,
+code index 19 against 5 MiB), RSS 563 MB against 370 MB. They grow with every distinct pc ever translated, which in this
+program is every block; a game that mostly translates the same code again grows far less. `retired_pcs_` only feeds the
+`recompiles` count. (Compaction prunes them since: see "Recycling forgets the per-pc tables of freed code".)
+
+Checked: `run_tests.sh --strict --filter jit` (62 of 62) at the default budget and with `BIFROST_JIT_CACHE_MB=1` exported,
+`make verify` (114 differential fixtures, 18 threaded oracle runs), before and after slicing; all A/B runs exited 0 with the
+same executed-instruction counts in single-thread runs. Not run: any game or app with a window, a cache that fills at the
+default 512 MiB, per-thread JITs (`BIFROST_NO_SHARED_JIT`), and a recycle racing an `invalidate_all` between slices (reasoned
+from the code: later slices find no blocks).
+
+## Scalar SSA removed (2026-12-02)
+
+`IR/SSA/` (837 lines), `Tests/Host/ir_ssa.cpp`, the `test-ir-ssa` rule and its place in `make verify`, `IRBlock::ssa_optimized` and the
+`BIFROST_LEAN_SSA` / `BIFROST_NO_SSA` switches are gone. Since 2026-11-23 (below) the pass ran on no block unless `BIFROST_LEAN_SSA=1`
+was set; the gate in `optimize_ir` never looked at Carry, so Carry blocks never ran it either, and the multi-block graph had had no user
+since Tier-2 was removed. What it bought when it ran is in the 2026-11-23 section: 0.64% fewer CoreMark instructions for a third of
+translation time. The Carry region design in the guide does not use it. Forwarding (`fwd_enabled`) now depends only on the request and
+on the block having no atomics, which is what it was whenever SSA did not run.
+
+Checked: full build (`USE_SDL2=1 USE_THUNK_GL=1 all lib`; the three `-Wstringop-overflow` warnings in `NativeStructure.cpp` come from the
+unchanged file and appear on the previous commit too), `make verify` (114 differential fixtures, 18 threaded oracle runs) and
+`run_tests.sh --strict --filter jit` (61 of 62; `jit_mt_publication` timed out while the header change made its library build a full
+rebuild, and passed alone) and `window_bounds`. No game was run; generated code does not change when the switch is off.
 
 ## Soft pins: loop-invariant registers beside the pins (2026-11-29)
 
@@ -44,7 +2173,7 @@ R8/R9/R11 more often (not checked), any game, and the translation time the retri
 
 ## rc.2 measurements (2026-11-29)
 
-The figures of [PERFORMANCE.md](../PERFORMANCE.md) for 2.0.0-rc.2. Both builds from `git archive` of their commits (HEAD 9895a413 before the version
+The figures of [PERFORMANCE.md](../Development/PERFORMANCE.md) for 2.0.0-rc.2. Both builds from `git archive` of their commits (HEAD 9895a413 before the version
 bump, and the `v2.0.0-rc.1` tag), full SDL/GL configuration, so no uncommitted work was in either. `Tests/Unit/coremark.elf 0 0 0 250000` (250,000 iterations
 so every run lasts over ten seconds; crc 0x5275 every time), pinned to core 5 with `perf stat -e instructions:u,cycles:u`, three rounds taking turns. The
 desktop was in use (two browsers and the compositor, load average about 5), so iterations per second carry that noise; instructions do not.
@@ -753,7 +2882,7 @@ Not changed: guest memory and the code buffer keep THP. A host that wants no hug
 
 ## Several threads translate at once (2026-11-25)
 
-MT compiles no longer wait for each other ([guide](../JIT.md#several-compilers-at-once)). Ryzen 5800X3D; a Debian VM and browsers were open.
+MT compiles no longer wait for each other ([guide](../Development/JIT.md#several-compilers-at-once)). Ryzen 5800X3D; a Debian VM and browsers were open.
 
 - **Translate-only guest test** (throwaway: N threads, each calling 200,000/N distinct generated functions once, about 500,000 blocks). Wall time, median of seven alternating
   runs, governor on `performance`, same checksums. *Before* is `62007bdf`, *parallel* the first working version of the same day, *now* the committed one:
@@ -799,7 +2928,7 @@ each of that mode on the old and on the new build did not repeat it, so its caus
 
 ## CoreMark, native and multithreaded (2026-11-25)
 
-The figures of [PERFORMANCE.md](../PERFORMANCE.md). CoreMark v1.01, `-O2 -DPERFORMANCE_RUN=1 -DUSE_PTHREAD -DMULTITHREAD=N`, seeds `0x0 0x0 0x66`: native with gcc 16.2.1
+The figures of [PERFORMANCE.md](../Development/PERFORMANCE.md). CoreMark v1.01, `-O2 -DPERFORMANCE_RUN=1 -DUSE_PTHREAD -DMULTITHREAD=N`, seeds `0x0 0x0 0x66`: native with gcc 16.2.1
 (no `-march`), the guest with gcc 11.2.1 (musl, static). Correction (2026-11-29): `Tests/Unit/coremark.elf` reports GCC 15.2.0 and `-O2 -static -O3
 -DPERFORMANCE_RUN=1 -lrt` itself. Native built with exactly those flags (gcc 16.2.1, static) ran 37,485 / 38,157 / 38,458 it/s pinned (400,000
 iterations, CRC 0x65c5), the same range, so the comparison stands. The compilers differ by several versions, so part of the gap to native is theirs. 400,000 iterations native, 200,000
@@ -865,7 +2994,7 @@ Found by joining IBS op samples of CoreMark to the live translations: 57% of the
 loops 47.6k ops per iteration copied a pin to a scratch register to read it, 18.9k moved a result into a pin, 46.8k stored a guest register and 31.4k
 loaded one (of 743k in all). Read-only analysis first, no change to the pass order.
 
-Changes (guide: [Loop pins](../JIT.md#loop-pins)): `scan_pin_reads` (readers name the pinned register), `scan_pin_dests` (results and loads go straight
+Changes (guide: [Loop pins](../Development/JIT.md#loop-pins)): `scan_pin_reads` (readers name the pinned register), `scan_pin_dests` (results and loads go straight
 into the pin, `finish_pin_dest` corrects an emitter that chose another register), written-first registers may be pinned, and the pressure estimate in
 `select_arch_pins` no longer counts pin copies, constants or operands that die in the op, and counts a guarded access's scratch registers instead.
 The fourth pin (R15) had stayed empty in the hot matrix loops. A loop head `ldr x0, [x0]` is now `mov r12, [r10+r12]`.
@@ -888,7 +3017,7 @@ fewer registers it found 69 of 1,600 on that build. `make verify`, 136 JIT-relat
 
 Not done or not tested: RSI and RDI as more pins (the matrix loop still reloads three invariants and stores one temporary), games, other CPUs, AVX-512
 hosts. Two bugs were found and not fixed: a fault in a `subs; b.cond` loop shows stale NZCV in the signal frame (known, guide), and a guest process hangs in
-`exit_group` while another thread is in `pause()` (interpreter too, not a JIT matter; [roadmap](../roadmap.md#linux-games-linker-rootfs-and-performance)).
+`exit_group` while another thread is in `pause()` (interpreter too, not a JIT matter; [roadmap](../Project/roadmap.md#linux-games-linker-rootfs-and-performance)).
 
 ## NZCV at a cbz/tbz exit that precedes the loop's first flag setter (2026-11-25)
 
@@ -985,7 +3114,7 @@ one run each. `-v` adds about 15%, so its rate (8,524) is not one.
 
 ## Carry: flag stores at exits, covered guards across exits, the hot side of an exit (2026-11-24)
 
-Three changes to Carry's mid-block exits (design in `Docs/JIT.md`, "Following the hot side of an exit"), asked for after a profile of CoreMark under
+Three changes to Carry's mid-block exits (design in `Docs/Development/JIT.md`, "Following the hot side of an exit"), asked for after a profile of CoreMark under
 `BIFROST_CARRY=1` put guest state moves at 40.6% of body time, memory with guards at 17.2%, flag setting at 10.8% and the entry code at 4.3%.
 
 CoreMark, 20,000 iterations, one pinned core, host instructions (deterministic to four digits), `BIFROST_CARRY=1`:
@@ -1070,7 +3199,7 @@ benchmarks above.
 ## Register passing between chained blocks (2026-11-24)
 
 The piece the Carry formation write-up below left open: a successor that receives the registers its predecessor holds in host registers skips the
-loads of them (design and rules in `Docs/JIT.md`, "Register passing"). Behind `BIFROST_CARRY=1`; `BIFROST_NO_REG_PASS=1` turns it off.
+loads of them (design and rules in `Docs/Development/JIT.md`, "Register passing"). Behind `BIFROST_CARRY=1`; `BIFROST_NO_REG_PASS=1` turns it off.
 
 CoreMark, 20,000 iterations, one pinned core, five alternating pairs of the same binary with `BIFROST_CARRY=1` and with `BIFROST_CARRY=1
 BIFROST_NO_REG_PASS=1`: host instructions 17.777 G to 17.585 G (-1.08%, the same to five digits in every run); cycles 4.716 G to 4.486 G
@@ -1105,7 +3234,7 @@ partial coverage and passing a register across a block that does not touch it. S
 
 ## Carry formation behind BIFROST_CARRY, and what did not help (2026-11-24)
 
-With every conditional kind a mid-block exit, `translate_block` can go on past a forward conditional branch (design in `Docs/JIT.md`, "Carry
+With every conditional kind a mid-block exit, `translate_block` can go on past a forward conditional branch (design in `Docs/Development/JIT.md`, "Carry
 formation"). CoreMark, 40,000 iterations, one pinned core, five alternating runs of the same binary with and without `BIFROST_CARRY=1`, loops with exits
 already on: host instructions 36.555 G to 35.828 G (-2.0%); cycles best-of-five 9.841 G to 9.402 G (-4.5%); iterations per second best-of-five 18,265
 to 19,130 (+4.7%). The validated 200,000-iteration run keeps all CRCs. With `-v` it forms 320 blocks with exits on CoreMark (28 without).
@@ -1143,7 +3272,7 @@ definition (the dead-store pass clears at each branch and memory op), the flag p
 ## Loops with CBZ/CBNZ exits become one block (2026-11-24)
 
 First piece of the Carry plan that changes code: the primitive every merge needs, a conditional exit out of the middle of a block (design in
-`Docs/JIT.md`, "Loops with CBZ/CBNZ exits"). CoreMark's list loop (`0x400f58`: `ldr x2,[x2]; cbz x2,exit; ldr x3,[x2,#8]; ldrsh w5,[x3,#2];
+`Docs/Development/JIT.md`, "Loops with CBZ/CBNZ exits"). CoreMark's list loop (`0x400f58`: `ldr x2,[x2]; cbz x2,exit; ldr x3,[x2,#8]; ldrsh w5,[x3,#2];
 cmp w5,w28; b.ne 400f58`) used to be two blocks, so its pointer and key were stored and reloaded each iteration; it is now one block with `x2` and
 `x28` in R12 and R13. A first version skipped `optimize_ir` for such blocks (it assumes a branch ends the block) and came out 1.8% worse in
 instructions, because every `STORE_REG` was followed by a reload of the same register; the optimizer's dead-store pass already clears its pending
@@ -1561,7 +3690,7 @@ pixel conversion of the CRI Mana video decoder), about 11% with the interpreter'
 state traffic is 24% (GPR loads and stores 13.9, vector 3.4, other cpu fields 3.8, PC 1.9, NZCV 1.0), guards 10.3, flag packing 7.2, chain
 jumps 6.5, register copies 2.1. By block size most ops are in long blocks: 53% in blocks of 8 or more guest instructions (state 15%), 30% in 4 to 7
 (24%), 17% in 1 to 3 (state 31% plus chaining 17%). A rebuilt runtime took 105 s before the game started; see the
-[changelog](../CHANGELOG.md).
+[changelog](../Project/CHANGELOG.md).
 
 **Umamusume Global** (5.25 M samples): generated code 83%, the emulator's C++ 12% (no interpreter function above 0.3%). Uops: integer ALU and
 other 29.7, guards 10.5, guest memory 8.5, GPR state loads and stores 15.2 (all state traffic about 23), address arithmetic 7.9, chain jumps
@@ -1623,7 +3752,7 @@ x86 build of the same C (328,013 instructions per iteration, gcc 16.2.1 `-O2`), 
 the compiler: the AArch64 guest is the shorter program. 31% of CoreMark's executed ops are in eight self-loop blocks. Reading the
 hottest, `matrix_mul_matrix` (guest 0x401de0, 8 ARM instructions, 29 host per iteration against 10 in the native loop):
 8 register copies, 3 loop-invariant state loads (only R12-R15 are pins), 3 dead-looking state stores and 4 guard instructions.
-Mechanism: [the guide](../JIT.md#loop-pins).
+Mechanism: [the guide](../Development/JIT.md#loop-pins).
 
 Microbenchmark (the 29 executed instructions transcribed into an inline-asm harness with hand-optimised variants of the same
 dataflow, results compared, one pinned core, median of 16 loop alignments because placement alone moved a variant by 15 to
@@ -1661,7 +3790,7 @@ points on this loop), the three invariant loads and the stores of `x5`/`x6` (not
 
 Chosen from the game profile of the same day: in Minecraft Weekend the hottest translated block was the guest's `memset`
 (a 64-byte `stp q0,q0` loop, about 19% of the translated-code samples, about 8% of the process). The mechanism and its
-contract are in [the guide](../JIT.md#host-native-memcpy-memmove-and-memset).
+contract are in [the guide](../Development/JIT.md#host-native-memcpy-memmove-and-memset).
 
 Microbenchmark (a static musl guest calling the three routines through function pointers, one pinned core, Ryzen 7
 5800X3D, nanoseconds per call, native path off -> on; `BIFROST_NO_NATIVE_LIBC=1` is the off column):
@@ -2216,7 +4345,7 @@ measurement of a game. Split a kernel's ratio into guest instructions over nativ
 loop is 4.5 times the instructions of the x86 build, which vectorized across planes) and host instructions per guest instruction
 (the JIT: 5 to 15 for these kernels, 52 and 96 before this change). The first part is not the JIT's to fix. Skinning is still
 14.5 host instructions per guest instruction after the change, and the scalar FP loops pay the block-boundary cost of
-[the vector cache](../JIT.md#planned-codegen-retaining-guest-state-across-regions).
+[the vector cache](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions).
 
 Tried and dropped: writing a cached single-precision result with one `insertps xd, xmm, 0x0E` instead of `pxor`/`movss`/`movaps`.
 It was 5% faster on the audio mixer and 14% slower on cull (34.2 to 39.8 times native), with the rest unchanged.
@@ -3872,7 +6001,7 @@ its NaN-heavy inputs: they take the documented NaN cold step. A loop of finite
 FMADD/FNMSUB records no fallback, and one with a NaN addend records it only
 there. By-element SQDMULH/SQRDMULH/SQDML*L and FMULX remain CALL_INTERP.
 `jit_simd_base_forms` covers 139 forms and 30 reserved encodings against QEMU
-(see [TESTS.md](../TESTS.md)). References: QEMU's
+(see [TESTS.md](../Development/TESTS.md)). References: QEMU's
 [estimate and FRECPX helpers](https://github.com/qemu/qemu/blob/master/target/arm/tcg/vfp_helper.c)
 and [helper-a64.c](https://github.com/qemu/qemu/blob/master/target/arm/tcg/helper-a64.c);
 Arm [URECPE](https://www.scs.stanford.edu/~zyedidia/arm64/urecpe_advsimd.html).

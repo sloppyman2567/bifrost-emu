@@ -197,29 +197,30 @@ int main(int argc, char** argv) {
     chk(ANativeWindow_getHeight(win) > 0, "getHeight positive");
     chk(ANativeWindow_getFormat(win) == 1 /* WINDOW_FORMAT_RGBA_8888 */,
         "getFormat RGBA8888");
+    // As on Android (libnativewindow, libgui): setBuffersGeometry sets the format and the buffers' user size,
+    // never the window's. getWidth/getHeight query NATIVE_WINDOW_WIDTH/HEIGHT, which Surface::query passes to the
+    // queue (its default size); getFormat is the set format, or the queue's default when it is 0.
     int base_width = ANativeWindow_getWidth(win);
     int base_height = ANativeWindow_getHeight(win);
     chk(ANativeWindow_setBuffersGeometry(win, 640, 480, 0) == 0,
         "setBuffersGeometry");
-    chk(ANativeWindow_getWidth(win) == 640, "width updated to 640");
-    chk(ANativeWindow_getHeight(win) == 480, "height updated to 480");
+    chk(ANativeWindow_getWidth(win) == base_width && ANativeWindow_getHeight(win) == base_height,
+        "buffer geometry leaves the window's size");
+    // Android reads the size as unsigned and fails only when it allocates; the emulator refuses it here.
     chk(ANativeWindow_setBuffersGeometry(win, -1, 480, 0) == -22,
         "negative geometry rejected");
     chk(ANativeWindow_setBuffersGeometry(win, 0, 480, 0) == -22,
         "half-zero geometry rejected");
     chk(ANativeWindow_setBuffersGeometry(win, 640, 0, 0) == -22,
         "other half-zero geometry rejected");
-    chk(ANativeWindow_getWidth(win) == 640 && ANativeWindow_getHeight(win) == 480,
-        "invalid geometry preserves dimensions");
-    chk(ANativeWindow_setBuffersGeometry(win, 320, 240, 2) == -95,
-        "unsupported format rejected");
+    chk(ANativeWindow_setBuffersGeometry(win, 320, 240, 2) == 0 &&
+        ANativeWindow_getFormat(win) == 2 /* WINDOW_FORMAT_RGBX_8888 */,
+        "RGBX_8888 accepted and reported");
     chk(ANativeWindow_setBuffersGeometry(win, 0, 0, 0) == 0,
         "zero geometry restores base settings");
     chk(ANativeWindow_getWidth(win) == base_width &&
         ANativeWindow_getHeight(win) == base_height && ANativeWindow_getFormat(win) == 1,
         "base dimensions and format restored");
-    chk(ANativeWindow_setBuffersGeometry(win, 640, 480, 0) == 0,
-        "restore EGL test geometry");
     ANativeWindow_acquire(win);
     ANativeWindow_release(win);
 
@@ -322,11 +323,11 @@ int main(int argc, char** argv) {
     LOAD(hgl, glClearColor_t, glClearColor);
     LOAD(hgl, glClear_t, glClear);
     LOAD(hgl, glReadPixels_t, glReadPixels);
-    glViewport(0, 0, 640, 480);
+    glViewport(0, 0, base_width, base_height);
     glClearColor(0.15f, 0.35f, 0.75f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     unsigned char pixel[4] = {0};
-    glReadPixels(320, 240, 1, 1, 0x1908 /* RGBA */, 0x1401 /* UNSIGNED_BYTE */, pixel);
+    glReadPixels(base_width / 2, base_height / 2, 1, 1, 0x1908 /* RGBA */, 0x1401 /* UNSIGNED_BYTE */, pixel);
     chk(pixel[0] >= 36 && pixel[0] <= 40 && pixel[1] >= 87 && pixel[1] <= 91 &&
         pixel[2] >= 189 && pixel[2] <= 193, "rendered pixel matches clear color");
     chk(eglSwapBuffers(dpy, surf) != 0, "eglSwapBuffers (presents)");
@@ -339,11 +340,12 @@ int main(int argc, char** argv) {
         usleep(16667);
     }
 
+    // With no buffer size set, the window's buffers are the queue's default size.
     EGLint qw = 0, qh = 0;
-    chk(eglQuerySurface(dpy, surf, EGL_WIDTH, &qw) && qw == 640,
-        "eglQuerySurface width == 640");
-    chk(eglQuerySurface(dpy, surf, EGL_HEIGHT, &qh) && qh == 480,
-        "eglQuerySurface height == 480");
+    chk(eglQuerySurface(dpy, surf, EGL_WIDTH, &qw) && qw == base_width,
+        "eglQuerySurface width is the window's");
+    chk(eglQuerySurface(dpy, surf, EGL_HEIGHT, &qh) && qh == base_height,
+        "eglQuerySurface height is the window's");
 
     // ── EGL exports beyond the original subset (Android libEGL.map.txt) ──
     eglQueryString_t eglQueryString; eglGetConfigAttrib_t eglGetConfigAttrib;
@@ -421,11 +423,17 @@ int main(int argc, char** argv) {
     // A second Android surface has independent backing and buffer geometry.
     ANativeWindow* layer = ANativeWindow_fromSurface((void*)0x1234, (void*)0x6789);
     chk(layer && layer != win, "second surface has distinct identity");
+    int layer_width = ANativeWindow_getWidth(layer), layer_height = ANativeWindow_getHeight(layer);
     chk(ANativeWindow_setBuffersGeometry(layer, 128, 96, 1) == 0, "layer geometry");
-    chk(ANativeWindow_getWidth(win) == 640 && ANativeWindow_getWidth(layer) == 128,
-        "layer resize does not resize primary");
+    chk(ANativeWindow_getWidth(win) == base_width && ANativeWindow_getWidth(layer) == layer_width &&
+        ANativeWindow_getHeight(layer) == layer_height,
+        "layer buffer geometry resizes neither surface");
     EGLSurface layer_surface = eglCreateWindowSurface(dpy, cfgs[0], (void*)layer, NULL);
     chk(layer_surface != EGL_NO_SURFACE, "second EGL window surface");
+    // The layer's buffers take its user size (Surface::dequeueBuffer: mReqWidth, else mUserWidth).
+    chk(eglQuerySurface(dpy, layer_surface, EGL_WIDTH, &qw) && qw == 128 &&
+        eglQuerySurface(dpy, layer_surface, EGL_HEIGHT, &qh) && qh == 96,
+        "layer EGL surface has the layer's buffer size");
     chk(eglMakeCurrent(dpy, layer_surface, layer_surface, ctx), "make layer current");
     glViewport(0, 0, 128, 96);
     glClearColor(0.75f, 0.15f, 0.35f, 1.0f);

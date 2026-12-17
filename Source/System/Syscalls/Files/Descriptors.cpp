@@ -6,6 +6,7 @@
 // Dispatched from syscall_fs() (FileSystem.cpp). Guest descriptors are
 // resolved through the FdTable; VFS nodes handle synthetic files.
 #include "System/Core/Emulator.hpp"
+#include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/Signals.hpp"
@@ -15,6 +16,7 @@
 #include "System/VFS/VFS.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/Nodes/Node.hpp"
+#include "System/VFS/Nodes/StdioNode.hpp"
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -52,6 +54,12 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         case 63: { // read
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
+            if (emu.has_linux_signalfds()) {
+                if (auto* signal = dynamic_cast<yggdrasil::SignalFdNode*>(node.get())) {
+                    signal->read_guest(emu, cpu, a1, a2);
+                    return 0;
+                }
+            }
             // Sanity-check the buffer size: real Linux caps read() at
             // SSIZE_MAX (~2 GiB on 64-bit). A buggy/malicious guest
             // passing a2 = SIZE_MAX would otherwise OOM the host.
@@ -64,16 +72,17 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             while (true) {
                 r = node->read(UINT64_MAX, tmp.data(), a2);
                 if (r != -EINTR) break;
-                // Pre-set cpu.regs[0] = -EINTR so the signal frame (if a
-                // signal is delivered) saves -EINTR. After sigreturn,
-                // cpu.regs[0] will be restored to -EINTR.
-                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-                // Drain signals. If a signal was delivered to a real
-                // handler, return immediately (the handler is set up to
-                // run; cpu.regs[0] = signo). Otherwise, check if SIGINT
-                // was ignored — if so, inject a newline so the shell
-                // prints a new prompt (mimicking bash/dash behavior).
-                if (emu.handle_eintr(cpu)) return 0;  // handler will run
+                // Only an interrupted Linux pipe/FIFO read can restart here.
+                // Do not classify nodes on successful reads, or replay bytes
+                // already transferred. Other descriptors keep their behavior.
+                struct stat st;
+                if (!emu.android_runtime() && node->fstat(&st) == 0 && S_ISFIFO(st.st_mode)) {
+                    if (emu.handle_restartable_eintr(cpu, a0)) return 0;
+                } else {
+                    cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
+                    if (emu.handle_eintr(cpu)) return 0;
+                }
+                // No handler was set up. Keep the interactive SIGINT policy.
                 if (cpu.sigint_ignored) {
                     // SIGINT was received but the guest has it set to
                     // SIG_IGN (e.g., toybox sh in interactive mode).
@@ -329,6 +338,12 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             // Resolved via FdTable. iovcnt is capped at IOV_MAX (1024).
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
+            if (emu.has_linux_signalfds()) {
+                if (auto* signal = dynamic_cast<yggdrasil::SignalFdNode*>(node.get())) {
+                    signal->readv_guest(emu, cpu, a1, a2);
+                    return 0;
+                }
+            }
             uint64_t iov = a1;
             uint64_t cnt = std::min<uint64_t>(a2, 1024);  // IOV_MAX
             ssize_t total = 0;
@@ -371,9 +386,12 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         case 67: { // pread64(fd, buf, count, offset) — AArch64 67
             // pread64 (67) reads into a single buffer (preadv64 is the iovec form). Resolved via FdTable so
             // virtual fds (memfd-backed /proc/*, /dev/fb0) work.
+            // A negative explicit offset is invalid, including the Node's -1 sequential I/O sentinel.
+            if (static_cast<int64_t>(a3) < 0) { ret_err(EINVAL); return 0; }
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            if (a2 == 0) { ret_host(0); return 0; }
+            // Check the inherited fd even for a zero-length call; preserve the no-op on other VFS nodes.
+            if (a2 == 0 && !dynamic_cast<const yggdrasil::StdioNode*>(node.get())) { ret_host(0); return 0; }
             // Sanity-check the buffer size (same as read/write).
             if (a2 > static_cast<uint64_t>(SSIZE_MAX)) {
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EFAULT));
@@ -486,11 +504,14 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 68: { // pwrite64(fd, buf, count, offset) — AArch64 68
             // Resolved via FdTable so virtual fds work.
+            // A negative explicit offset is invalid, including the Node's -1 sequential I/O sentinel.
+            if (static_cast<int64_t>(a3) < 0) { ret_err(EINVAL); return 0; }
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            if (a2 == 0) { ret_host(0); return 0; }
+            // Check the inherited fd even for a zero-length call; preserve the no-op on other VFS nodes.
+            if (a2 == 0 && !dynamic_cast<const yggdrasil::StdioNode*>(node.get())) { ret_host(0); return 0; }
             std::vector<uint8_t> buf(a2);
-            try { mem_.read(a1, buf.data(), a2); } catch (...) {
+            try { if (a2) mem_.read(a1, buf.data(), a2); } catch (...) {
                 ret_err(EFAULT); return 0;
             }
             ssize_t r = node->write(static_cast<uint64_t>(a3), buf.data(), a2);
@@ -539,7 +560,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                     // previously applied via F_SETFL). Fall back to the
                     // yggdrasil::Node's stored flags if there's no host fd (virtual
                     // VNodes like /dev/fb0, memfd-backed /proc/*).
-                    if (hfd >= 0) {
+                    if (hfd >= 0 && (!emu.has_linux_signalfds() || !dynamic_cast<yggdrasil::SignalFdNode*>(node.get()))) {
                         int r = ::fcntl(hfd, F_GETFL);
                         ret_host(open_flags_to_guest(r < 0 ? node->flags() : r));
                     } else {
@@ -550,7 +571,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 case F_SETFL: {  // 4 — set file status flags (O_NONBLOCK etc.)
                     int settable = open_flags_to_host(static_cast<int>(a2)) &
                                    (O_APPEND | O_NONBLOCK | O_ASYNC | O_DIRECT | O_NOATIME);
-                    if (hfd >= 0) {
+                    if (hfd >= 0 && (!emu.has_linux_signalfds() || !dynamic_cast<yggdrasil::SignalFdNode*>(node.get()))) {
                         // Host first: on failure guest state must not change.
                         int r = ::fcntl(hfd, F_SETFL, settable);
                         if (r < 0) { ret_errno(); return 0; }
@@ -648,6 +669,14 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 case F_ADD_SEALS: // 1033, integer bitmask (not a guest pointer)
                 case F_GET_SEALS: { // 1034
                     if (hfd < 0) { ret_err(EINVAL); return 0; }
+                    int r = ::fcntl(hfd, cmd, static_cast<int>(a2));
+                    if (r < 0) { ret_errno(); return 0; }
+                    ret_host(r);
+                    return 0;
+                }
+                case F_SETPIPE_SZ:    // 1031, integer size: the host rounds it and applies pipe-max-size
+                case F_GETPIPE_SZ: {  // 1032 (crash dumpers resize their argument pipe)
+                    if (hfd < 0) { ret_err(EBADF); return 0; }  // Linux answers EBADF for anything but a pipe
                     int r = ::fcntl(hfd, cmd, static_cast<int>(a2));
                     if (r < 0) { ret_errno(); return 0; }
                     ret_host(r);

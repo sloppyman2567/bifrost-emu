@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <mutex>
 #include <shared_mutex>
@@ -28,7 +29,9 @@ void FrostJIT::init_compiler_state() {
     for (int i = 0; i < 4096; i++) {
         vreg_home_[i] = -1;
         vreg_dirty_[i] = false;
-        vreg_slot_[i] = 0;
+        // Scratch offsets depend only on the virtual register, never on
+        // the block or frame size. Carry exits use the same table.
+        vreg_slot_[i] = i > 32 ? -8 * (i - 32) : 0;
         vreg_last_use_[i] = 0;
     }
     for (int i = 0; i < NUM_HOST_REGS; i++) reg_vreg_[i] = -1;
@@ -55,30 +58,67 @@ FrostJIT::FrostJIT(FrostJIT& core) {
     no_fma3_ = core.no_fma3_;
     no_avx2_ = core.no_avx2_;
     cold_stubs_ready_ = core.cold_stubs_ready_;
-    std::copy(&core.guard_stub_[0][0][0], &core.guard_stub_[0][0][0] + 16 * 4 * 2, &guard_stub_[0][0][0]);
+    pair_stubs_ready_ = core.pair_stubs_ready_;
+    std::memcpy(guard_stub_, core.guard_stub_, sizeof guard_stub_);
     fault_exit_stub_ = core.fault_exit_stub_;
     frame_exit_stub_ = core.frame_exit_stub_;
     disk_cache_checked_ = true;  // no persistent cache here
     init_compiler_state();
 }
 
-// A chunk of the code buffer for one compiler. The stubs every block shares precede the first one.
-bool FrostJIT::lease_code_chunk(size_t& start) {
+// A chunk of the code buffer for one compiler: the next unused one, or, once the budget is used up, one that recycling
+// freed (Runtime/CodeRecycling.cpp). The caller's previous chunk is sealed: nothing more is written there.
+bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end, bool* waiting) {
+    if (waiting) *waiting = false;
     std::lock_guard<std::mutex> lock(lease_mutex_);
+    if (recycles_code_ && previous_end) seal_code_chunk_locked((previous_end - 1) / kCodeChunk);
     start = code_next_lease_.load(std::memory_order_relaxed);
-    if (!code_buf_ || start > code_buf_limit_ || code_buf_limit_ - start < kCodeChunk) return false;
-    const size_t next = start + kCodeChunk;
-    code_next_lease_.store(next, std::memory_order_relaxed);
-    if (next > code_capacity_) {
-        code_capacity_ = std::min(code_buf_limit_, std::max(next, code_capacity_ * 2));
-        code_cache_growths.fetch_add(1, std::memory_order_relaxed);
+    if (code_buf_ && start <= code_buf_limit_ && code_buf_limit_ - start >= kCodeChunk) {
+        const size_t next = start + kCodeChunk;
+        code_next_lease_.store(next, std::memory_order_relaxed);
+        if (next > code_capacity_) {
+            code_capacity_ = std::min(code_buf_limit_, std::max(next, code_capacity_ * 2));
+            code_cache_growths.fetch_add(1, std::memory_order_relaxed);
+        }
+    } else if (!recycles_code_ || !reuse_code_chunk_locked(start)) {
+        if (recycles_code_) {
+            const bool pending = recycling_now_ ||
+                                 (draining_chunks_.empty() ? !sealed_chunks_.empty()
+                                                           : std::chrono::steady_clock::now() - drain_started_ < kDrainPatience);
+            if (waiting) *waiting = pending;
+            recycle_waited_ |= pending;
+            // A batch already being retired or draining needs an actual epoch boundary,
+            // not another round of wakeups on every failed lease.
+            if (!recycling_now_ && draining_chunks_.empty() && !sealed_chunks_.empty())
+                recycle_wanted_.store(true, std::memory_order_relaxed);
+        }
+        return false;
+    }
+    if (recycles_code_) {
+        code_chunks_[start / kCodeChunk].state = CodeChunk::Open;
+        // Retire the next batch while a sixteenth of the budget is left, so that it has drained before it is needed.
+        const size_t total = code_chunks_.size();
+        const size_t next = code_next_lease_.load(std::memory_order_relaxed);
+        const size_t left = free_chunks_.size() + (next < code_buf_limit_ ? (code_buf_limit_ - next) / kCodeChunk : 0);
+        if (left <= std::max<size_t>(1, total / 16) && !recycling_now_ && draining_chunks_.empty())
+            recycle_wanted_.store(true, std::memory_order_relaxed);
     }
     return true;
 }
 bool FrostJIT::take_code_lease() {
+    // Even a failed lease seals the previous chunk. Keep independently
+    // recycled leases on separate slabs; already-issued edges retain theirs.
+    mt_edge_slab_.reset();
     size_t start = 0;
-    if (!core_->lease_code_chunk(start)) return false;
-    code_buf_used_ = start;
+    if (!core_->lease_code_chunk(start, code_lease_end_, &lease_waiting_)) {
+        // Even a failed request sealed the previous chunk. A smaller subsequent block
+        // cannot be emitted into its remaining space while the worker retires it.
+        code_buf_used_ = code_lease_end_ = 0;
+        return false;
+    }
+    // A first lease can now arrive after staging began. A forced retry must rewind
+    // only this lease's unpublished bytes, never the old (or empty) cursor.
+    staged_start_ = code_buf_used_ = start;
     code_lease_end_ = start + kCodeChunk;
     return true;
 }
@@ -109,8 +149,10 @@ int FrostJIT::set_up_compilers(Emulator& emu) {
     if (!cold_stubs_ready_ && fault_sites_ && guest_memory_ && window_base_ && !dbg().fault_trace) emit_cold_stubs();
     make_executable();
     if (code_buf_overflow_) return 0;
-    code_lease_end_ = std::min(code_buf_limit_, (code_buf_used_ / kCodeChunk + 1) * kCodeChunk);
-    code_next_lease_.store(code_lease_end_, std::memory_order_relaxed);
+    if (!recycles_code_) {  // a recycling core already compiles in a leased chunk
+        code_lease_end_ = std::min(code_buf_limit_, (code_buf_used_ / kCodeChunk + 1) * kCodeChunk);
+        code_next_lease_.store(code_lease_end_, std::memory_order_relaxed);
+    }
     return wanted;
 }
 
@@ -198,7 +240,6 @@ bool FrostJIT::compile_entry_parallel(Emulator& emu, uint64_t pc, BlockEntry& ou
             core->release_compiler(compiler, pc);
         }
     } claim{this, compiler, pc};
-    if (compiler->code_lease_end_ == 0 && !compiler->take_code_lease()) code_budget_exhausted_ = true;
     {
         std::lock_guard<std::mutex> log(compiler->compile_invalidations_mu_);
         compiler->compile_invalidations_.clear();
@@ -237,7 +278,7 @@ bool FrostJIT::compile_entry_parallel(Emulator& emu, uint64_t pc, BlockEntry& ou
 
 // What a publication needs that can be found or made before the table is locked.
 void FrostJIT::prepare_publication(uint64_t pc) {
-    staged_self_ = &core_->mt_targets_.at(pc);
+    staged_self_ = &core_->edge_target(pc);
     staged_nodes_.emplace(pc, staged_entry_);
     staged_node_ = staged_nodes_.extract(pc);
 }
@@ -251,6 +292,7 @@ void FrostJIT::adopt_staged(FrostJIT& compiler, uint64_t pc, BlockEntry& out) {
     const uint32_t deps = static_cast<uint32_t>(flag_dep_table_.size());
     const uint32_t passes = static_cast<uint32_t>(reg_pass_.size()), stubs = static_cast<uint32_t>(reg_stubs_.size());
     for (BlockEntry* entry : {&compiler.staged_node_.mapped(), &out}) {
+        entry->side_bank = side_bank_;
         entry->code_words_off += words;
         entry->flag_deps_off += deps;
         if (entry->reg_pass) entry->reg_pass += passes;
@@ -269,6 +311,7 @@ void FrostJIT::adopt_staged(FrostJIT& compiler, uint64_t pc, BlockEntry& out) {
     compiler.mt_edges_.clear();
     compiler.staged_ = false;
     note_published(pc, compiler.staged_node_.mapped());
+    if (recycles_code_) note_chunk_publication(pc, compiler.staged_node_.mapped(), compiler);
     const BlockEntry& entry = blocks_.insert_node(std::move(compiler.staged_node_));
     if (!compiler.staged_linked_) return;
     blocks_translated++;

@@ -13,7 +13,7 @@ export DEBIAN_FRONTEND=noninteractive
 . /etc/os-release
 [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] ||
     { echo "error: the AppImage is built in Ubuntu 24.04, not $PRETTY_NAME" >&2; exit 1; }
-PACKAGES="build-essential pkg-config python3 curl ca-certificates xz-utils file patchelf
+PACKAGES="build-essential pkg-config python3 git curl ca-certificates xz-utils file patchelf
     libegl-dev libffi-dev libgl-dev libsdl2-dev libwayland-dev libx11-dev
     cmake ninja-build libxkbcommon-dev wayland-protocols libwayland-bin libxext-dev libxcursor-dev libxi-dev
     libxrandr-dev libxfixes-dev libdrm-dev libgbm-dev libudev-dev libxss-dev libxtst-dev libdecor-0-dev
@@ -47,6 +47,7 @@ make -j"$(nproc)" USE_SDL2=1 USE_THUNK_GL=1 USE_MEDIA=0 all >>"$OUT"/build.log 2
 
 mkdir -p "$OUT"/bin "$OUT"/lib/bifrost "$OUT"/tools/bin "$OUT"/tools/lib "$OUT"/licenses
 install -m 755 bifrost-emu "$OUT"/bin/
+install -m 644 libbifrost-desktop.so "$OUT"/lib/bifrost/
 cp -a Tools/sdl3/lib/libSDL3.so* "$OUT"/lib/bifrost/
 # SDL2 from its release, not Ubuntu's: Ubuntu's links ALSA, PulseAudio, libsamplerate, X11, Wayland and libdecor
 # directly, so a desktop without one of them could not start the emulator. SDL's own build loads them when present.

@@ -1,13 +1,17 @@
 # Texture codec
 
-Pure CPU codecs that let a guest use texture formats the host GPU lacks. Today: ASTC LDR (2D) to BC7. No Vulkan or
-guest-memory types here; the Vulkan thunk calls these.
+Codecs that let a guest use texture formats the host GPU lacks. Today: ASTC LDR (2D) to BC7, on the CPU and as GPU compute
+shaders. No Vulkan or guest-memory types here; the Vulkan thunk calls these and runs the shaders.
 
 ## Ownership
 
 - `AstcDecode.*`: one ASTC LDR block to RGBA8, from the Khronos Data Format Specification's ASTC chapter.
 - `Bc7Encode.*`: RGBA8 4x4 block to BC7; `Bc7Tables.hpp` holds the partition and anchor tables.
 - `AstcToBc7.*`: a whole image region, decoded and encoded in strips across threads.
+- `Shaders/`: the GPU versions, `astc_decode.comp` (one texel per invocation, to RGBA8) and `bc7_mode6.comp` (one block per
+  invocation). `Tools/CodeGen/spirvgen.py` compiles them into `Include/Generated/TextureCodecSpirv.hpp` with each source's
+  SHA-256; `make spirvgen` regenerates (needs `glslc` and `spirv-val`), `make spirvgen-check` (in `generated-check`)
+  compares the hashes and needs neither.
 
 ## Local Contracts
 
@@ -31,6 +35,12 @@ guest-memory types here; the Vulkan thunk calls these.
   BC7 blocks. `Bc7Cache` keeps finished transcodes under a 128-bit hash of the blocks (four multiply-xorshift lanes) and the
   shape (size, footprint, colour space), least recently used out first, never holding an entry above a quarter of its capacity. All functions
   are reentrant (static tables only).
+- `astc_decode.comp` is a port of `AstcDecode.cpp` and must stay bit-exact with it, magenta included: change them together.
+  It takes the unquantization tables from `astc_unquantization_tables`, never a copy. `bc7_mode6.comp` follows the encoder's
+  mode-6 path (two starts, refits, per-endpoint p-bits, alpha 255 kept) in float, so about 1% of blocks differ from the CPU's
+  in their last bits; it is the fast path, with no partitioned modes (cartoon-style images lose up to about 6 dB against the
+  CPU's default). A shader that needs more than its push constants and three storage buffers needs the thunk's
+  `run_gpu` changed too.
 
 ## Work Guidance
 
@@ -42,7 +52,9 @@ guest-memory types here; the Vulkan thunk calls these.
 - `make test-astc-bc7-transcode`: hand-built ASTC blocks, trit/quint and unquantization properties, a fuzz, every BC7
   mode packed and decoded by an independent decoder, and the strip transcoder over all 14 footprints. It is not
   compared with ARM's reference decoder or a GPU's ASTC path; multi-partition and dual-plane blocks are checked only
-  for self-consistency.
+  for self-consistency. It does not run the shaders.
+- The shaders run in `vulkan_astc` (guest, through the thunk). Their bit-exactness against the CPU codec was checked
+  with a harness outside the repository; no repository test compares them on random blocks.
 
 ## Child DOX Index
 

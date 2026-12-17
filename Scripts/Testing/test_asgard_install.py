@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -50,6 +51,8 @@ class AsgardInstallTests(unittest.TestCase):
         self.addCleanup(lambda: (self.checkout / "build/android-art/rootfs/apex").chmod(0o755))
         (self.checkout / "Scripts/Setup").mkdir(parents=True)
         shutil.copy2(INSTALLER, self.checkout / "Scripts/Setup/install-asgard.py")
+        helper = INSTALLER.with_name("checkout_build.py")
+        shutil.copy2(helper, self.checkout / "Scripts/Setup" / helper.name)
         self.prefix = self.work / "prefix"
         self.tree = self.prefix / "share/bifrost/asgard"
         self.microg = self.checkout / "build/microg"
@@ -152,6 +155,31 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("share/bifrost/asgard/Scripts/Android/asgard.py", wrapper.read_text())
         self.assertFalse(list(self.prefix.rglob(".*.new.*")))                     # no temporary files left
 
+    def test_standalone_install_can_pair_the_checkout_desktop_core_without_another_copy(self):
+        (self.checkout / "bifrost-emu").write_bytes(b"checkout build")
+        name = "libbifrost-desktop.so"
+        companion = self.checkout / name
+        companion.write_bytes(b"paired desktop core")
+        self.run_installer(env={"BIFROST_BUILT_EMULATOR": None})
+        self.assertEqual((self.tree / name).read_bytes(), companion.read_bytes())
+        self.prefix = self.work / "paired-prefix"
+        self.tree = self.prefix / "share/bifrost/asgard"
+        installed = self.prefix / "lib/bifrost" / name
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(b"installed emulator core")
+        self.run_installer(env={"BIFROST_BUILT_EMULATOR": None})
+        self.assertFalse((self.tree / name).exists())
+        self.assertEqual(installed.read_bytes(), b"installed emulator core")
+
+    def test_explicitly_different_emulator_does_not_copy_checkout_desktop_core(self):
+        (self.checkout / "bifrost-emu").write_bytes(b"checkout build")
+        name = "libbifrost-desktop.so"
+        (self.checkout / name).write_bytes(b"paired desktop core")
+        emulator = self.work / "not-the-checkout-build"
+        emulator.write_bytes(b"another emulator build")
+        self.run_installer(env={"BIFROST_BUILT_EMULATOR": str(emulator)})
+        self.assertFalse((self.tree / name).exists())
+
     def test_the_wrapper_prefers_the_python_the_appimage_installed(self):
         self.run_installer()
         wrapper = self.prefix / "bin/asgard"
@@ -202,6 +230,21 @@ class AsgardInstallTests(unittest.TestCase):
     def test_an_unchanged_install_copies_nothing(self):
         self.run_installer()
         self.assertIn("0 to copy", self.run_installer())
+
+    def test_offline_reuses_built_files_without_downloading(self):
+        self.forbid_downloads()
+        self.run_installer("--offline")
+        self.assertEqual((self.tree / "build/microg" / GMS).read_bytes(), RELEASE[GMS])
+
+    def test_offline_rejects_missing_or_corrupt_apks_before_writing(self):
+        self.forbid_downloads()
+        apk = self.microg / GMS
+        apk.unlink()
+        self.assertIn("cannot install offline", self.run_installer("--offline", expect=1))
+        self.assertFalse(self.prefix.exists())
+        apk.write_bytes(b"\0" * len(RELEASE[GMS]))
+        self.assertIn("SHA-256 mismatch", self.run_installer("--offline", expect=1))
+        self.assertFalse(self.prefix.exists())
 
     def test_dry_run_writes_nothing(self):
         before = self.snapshot()
@@ -455,6 +498,41 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("1 to copy", self.run_installer())
         self.assertEqual((self.tree / "Tools/android-tools/apksigner.jar").stat().st_mtime_ns, newer.stat().st_mtime_ns)
 
+    def test_optional_time_component_repairs_same_size_damage_and_drops_stale_copies(self):
+        folder = Path("build/android-bionic-time")
+        source = self.checkout / folder
+        source.mkdir()
+        payload = {"libc.so": b"fast", "NOTICE": b"license"}
+        pins = {}
+        for name, data in payload.items():
+            (source / name).write_bytes(data)
+            pins[name] = (len(data), hashlib.sha256(data).hexdigest())
+        tool = Path("Tools/Android/android_bionic_time.py")
+        (self.checkout / tool).write_text((REPOSITORY / tool).read_text() + f"\nFILES = {pins!r}\n")
+        self.run_installer()
+        target = self.tree / folder / "libc.so"
+        stamp = target.stat()
+        target.write_bytes(b"oops")
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.run_installer()
+        self.assertEqual(target.read_bytes(), b"fast")
+        (source / "NOTICE").write_bytes(b"invalid")
+        self.assertIn("fallback", self.run_installer())
+        self.assertFalse(target.exists())
+        self.assertFalse((target.parent / "NOTICE").exists())
+        (source / "NOTICE").write_bytes(payload["NOTICE"])
+        self.run_installer()
+        self.assertTrue(target.exists())
+        source.rename(source.with_name("without-component"))
+        self.run_installer()
+        self.assertFalse(target.exists())
+        # A stock-only AppImage places an empty directory over any previous staging copy.
+        source.mkdir()
+        self.assertNotIn("fallback", self.run_installer())
+        self.assertFalse(target.exists())
+        (source / "NOTICE").write_bytes(payload["NOTICE"])
+        self.assertIn("fallback", self.run_installer())  # incomplete is not the same as absent
+
     def test_verify_finds_same_size_edits_that_size_and_time_cannot(self):
         self.run_installer()
         target = self.tree / "Tools/android-tools/aapt2"
@@ -531,6 +609,52 @@ class AsgardInstallTests(unittest.TestCase):
         os.utime(emulator, None)                                                         # now newer than every source
         self.assertNotIn("is older than", self.run_installer(env={"BIFROST_BUILT_EMULATOR": str(emulator)}))
 
+    @unittest.skipUnless(shutil.which("git"), "Git is needed for a checkout")
+    def test_checkout_advisory_uses_linked_binary_contents_before_dry_run(self):
+        source = self.checkout / "Source/Part.cpp"
+        source.parent.mkdir()
+        source.write_text("int original = 1;\n")
+        (self.checkout / "Makefile").write_text("")
+        docs = self.checkout / "README.md"
+        docs.write_text("Read me.\n")
+        built = self.checkout / "bifrost-emu"
+        built.write_bytes(b"existing compiled payload")
+        work = self.checkout
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                            "-c", "commit.gpgsign=false", *args], cwd=work, capture_output=True, check=True)
+        def stamp():
+            # Emulate the first complete link with an object newer than its source.
+            obj = work / "Part.o"
+            obj.write_bytes(b"compiled part")
+            subprocess.run([sys.executable, "-B", "Scripts/Setup/checkout_build.py", "stamp",
+                            "bifrost-emu", "no-previous-link", "Part.o"], cwd=work, check=True)
+        git("init")
+        git("add", "Source/Part.cpp", "Makefile", "README.md")
+        git("commit", "-m", "original")
+        stamp()
+        docs.write_text("Docs update.\n")
+        git("commit", "-am", "docs only")
+        (self.checkout / "personal.txt").write_text("not a build input")
+        self.assertNotIn("different recorded source files", self.run_installer("--dry-run"))
+        source.write_text("int original = 2;\n")
+        os.utime(source, ns=(built.stat().st_mtime_ns, built.stat().st_mtime_ns))
+        git("commit", "-am", "same version source update")
+        before = self.snapshot()
+        output = self.run_installer("--dry-run")
+        self.assertIn("has different recorded source files", output)
+        self.assertIn("Run make first", output)
+        self.assertEqual(self.snapshot(), before)
+        source.write_text("int original = 3;\n")
+        stamp()  # a dirty build: committing the same bytes does not make it stale
+        git("commit", "-am", "same source as dirty build")
+        self.assertNotIn("different recorded source files", self.run_installer("--dry-run"))
+        built.write_bytes(b"replaced binary")
+        os.utime(built, None)
+        output = self.run_installer("--dry-run")
+        self.assertIn("could not be verified", output)
+        self.assertNotIn("different recorded source files", output)
+
     def test_the_makefile_exports_its_build_target_as_the_built_emulator(self):
         include = self.work / "show.mk"
         include.write_text("show:\n\t@echo \"[$$BIFROST_BUILT_EMULATOR]\"\n")
@@ -539,13 +663,18 @@ class AsgardInstallTests(unittest.TestCase):
         named = self.make("-f", "Makefile", "-f", str(include), "show", "TARGET=elsewhere/bifrost-emu")
         self.assertIn("[elsewhere/bifrost-emu]", named.stdout)
 
-    def provisioning_stub(self, status=0, makefile=True):
-        """A checkout (it has a Makefile) whose android_provisioning.py records how it was run and exits with `status`."""
+    def provisioning_stub(self, status=0, makefile=True, stale=()):
+        """A checkout (it has a Makefile) whose android_provisioning.py records how it was run and exits with `status`.
+        Asked with --check --json, it reports the `stale` titles as out of date."""
         ran = self.work / "provisioning-ran"
         if makefile:
             (self.checkout / "Makefile").write_text("")
         (self.checkout / "Scripts/Android/android_provisioning.py").write_text(
-            f"import sys\nopen({str(ran)!r}, 'a').write(' '.join(sys.argv[1:]) + '|')\nsys.exit({status})\n")
+            f"import json, sys\nopen({str(ran)!r}, 'a').write(' '.join(sys.argv[1:]) + '|')\n"
+            f"if '--json' in sys.argv:\n"
+            f"    print(json.dumps({{'missing': [{{'title': t, 'command': 'rebuild', 'state': 'out of date'}}"
+            f" for t in {list(stale)!r}]}}))\n    sys.exit(0)\n"
+            f"sys.exit({status})\n")
         return ran
 
     def test_a_checkout_is_built_before_it_is_installed(self):
@@ -575,8 +704,16 @@ class AsgardInstallTests(unittest.TestCase):
     def test_no_build_installs_what_is_built_and_runs_no_build(self):
         ran = self.provisioning_stub(status=3)
         self.run_installer("--no-build")
-        self.assertFalse(ran.exists())
+        self.assertEqual(ran.read_text(), "--check --json|")                    # asked what is stale, built nothing
         self.assertTrue(self.tree.is_dir())
+
+    def test_an_install_that_does_not_build_refuses_an_out_of_date_part(self):
+        self.provisioning_stub(stale=["App launcher"])
+        for option in ("--no-build", "--offline"):
+            with self.subTest(option=option):
+                output = self.run_installer(option, expect=1)
+                self.assertIn("App launcher is out of date  ->  rebuild", output)
+                self.assertFalse(self.prefix.exists())                          # stopped before anything was written
 
     def test_a_setup_tree_without_a_makefile_has_nothing_to_build_from(self):
         ran = self.provisioning_stub(status=3, makefile=False)
@@ -742,6 +879,114 @@ class AsgardInstallTests(unittest.TestCase):
         self.run_installer(expect=1)
         self.run_installer("--uninstall", expect=1)
         self.assertTrue((self.checkout / "Scripts/Android/asgard.py").exists())
+
+
+class SourceInstallerPathTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="bifrost-install-path.")
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.checkout = self.work / "source"
+        (self.checkout / "Scripts/Setup").mkdir(parents=True)
+        (self.checkout / "Makefile").touch()
+        shutil.copyfile(REPOSITORY / "install.sh", self.checkout / "install.sh")
+        self.tools = self.work / "tools"
+        self.tools.mkdir()
+        for tool in ("dirname", "id", "uname", "grep"):
+            (self.tools / tool).symlink_to(shutil.which(tool))
+        self.prefix = self.work / r"new install's \folder"
+
+    @staticmethod
+    def executable(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\nexit 97\n")
+        path.chmod(0o755)
+
+    def install_plan(self, *path, mode="--emulator"):
+        result = subprocess.run([shutil.which("sh"), self.checkout / "install.sh", mode, "--reuse-build",
+                                 "--dry-run", "--prefix", self.prefix],
+                                cwd=self.work, capture_output=True, text=True,
+                                env={**os.environ, "container": "test", "PATH": os.pathsep.join(map(str, (*path, self.tools)))})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_uses_full_paths_and_reports_both_shadowed_commands(self):
+        shadow = self.work / "old install's bin"
+        for name in ("bifrost-emu", "asgard"):
+            self.executable(shadow / name)
+        output = self.install_plan(shadow.name, self.prefix / "bin", mode="--asgard")
+        for name, argument in (("bifrost-emu", "game.apk"), ("asgard", "launcher")):
+            warning = next(line for line in output.splitlines() if line.startswith(f"{name} on PATH"))
+            self.assertEqual(shlex.split(warning)[6], f"{shadow / name}.")
+            first_step = next(line for line in output.splitlines() if line.startswith("  '") and f" {argument}  #" in line)
+            self.assertEqual(shlex.split(first_step, comments=True), [str(self.prefix / "bin" / name), argument])
+        self.assertFalse(self.prefix.exists())
+
+    def test_does_not_mistake_an_alias_to_the_install_for_an_older_copy(self):
+        emulator = self.prefix / "bin/bifrost-emu"
+        self.executable(emulator)
+        alias = self.work / "alias"
+        alias.symlink_to(emulator.parent, target_is_directory=True)
+        output = self.install_plan(alias, emulator.parent)
+        self.assertNotIn("bifrost-emu on PATH", output)
+        self.assertIn("./program-arm64  #", output)
+
+    def test_the_menu_installs_from_a_checkout_that_lost_its_executable_bits(self):
+        # A copy or an editor can drop the mode, and git says nothing where core.fileMode is off.
+        calls = self.work / "calls"
+        for name in ("install-deps", "install-rootfs"):
+            (self.checkout / f"Scripts/Setup/{name}.sh").write_text(
+                f"#!/usr/bin/env bash\nprintf '%s\\n' \"{name} $*\" >> '{calls}'\n")
+        for name, body in (("make", f"printf '%s\\n' \"make $*\" >> '{calls}'"), ("nproc", "echo 2"),
+                           ("pkg-config", "exit 0")):
+            (self.tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (self.tools / name).chmod(0o755)
+        (self.tools / "bash").symlink_to(shutil.which("bash"))
+        build = ["make -j2", f"make install PREFIX={self.prefix}"]
+        emulator = ["install-deps --no-asgard --yes", *build]
+        android = ["install-deps --yes", *build, f"make provision-asgard PREFIX={self.prefix}"]
+        rootfs = [f"install-rootfs --prefix {self.prefix}"]
+        # Enter takes the plain emulator; both menu choices offer its rootfs; --asgard asks nothing.
+        for options, answers, steps in (((), "\n\n", emulator + rootfs), ((), "2\n\n", android + rootfs),
+                                        (("--asgard",), "", android)):
+            with self.subTest(options=options, answers=answers):
+                calls.write_text("")
+                result = subprocess.run(
+                    [shutil.which("sh"), self.checkout / "install.sh", *options, "--prefix", self.prefix],
+                    cwd=self.work, input=answers, capture_output=True, text=True,
+                    env={**os.environ, "container": "test", "PATH": str(self.tools)})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(calls.read_text().splitlines(), steps)
+
+    def test_choice_3_offers_to_build_android_files_that_are_out_of_date(self):
+        calls = self.work / "calls"
+        (self.tools / "make").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{calls}'\n")
+        (self.tools / "make").chmod(0o755)
+        (self.tools / "env").symlink_to(shutil.which("env"))
+        check, copy = "install-check INSTALL_EXISTING=1", f"install PREFIX={self.prefix} INSTALL_EXISTING=1"
+        asgard = f"install-asgard PREFIX={self.prefix} ASGARD_OFFLINE="
+        # The stand-in for the setup check exits 1 when something is out of date.
+        for stale, answers, status, steps in ((0, "3\n", 0, [check, asgard + "1", copy]),
+                                              (1, "3\n\n", 0, [check, asgard + "0", copy]),
+                                              (1, "3\nn\n", 1, [check])):
+            with self.subTest(stale=stale, answers=answers):
+                (self.tools / "python3").write_text(f"#!/bin/sh\necho 'App launcher (out of date)'\nexit {stale}\n")
+                (self.tools / "python3").chmod(0o755)
+                calls.write_text("")
+                result = subprocess.run(
+                    [shutil.which("sh"), self.checkout / "install.sh", "--prefix", self.prefix],
+                    cwd=self.work, input=answers, capture_output=True, text=True,
+                    env={**os.environ, "container": "test", "PATH": str(self.tools)})
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual(calls.read_text().splitlines(), steps)
+                self.assertEqual("Build them now?" in result.stdout, bool(stale))
+
+    def test_reports_missing_command_and_prints_absolute_rootfs_setup(self):
+        output = self.install_plan()
+        self.assertIn("bifrost-emu is not on PATH", output)
+        step = next(line for line in output.splitlines() if line.startswith("  '") and " --setup-rootfs  #" in line)
+        self.assertEqual(shlex.split(step, comments=True), [str(self.prefix / "bin/bifrost-emu"), "--setup-rootfs"])
+        self.assertFalse(self.prefix.exists())
 
 
 if __name__ == "__main__":

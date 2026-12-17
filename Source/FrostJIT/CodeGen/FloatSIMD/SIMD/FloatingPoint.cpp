@@ -7,6 +7,211 @@
 #include <cstdint>
 #include <cstring>
 namespace arm64emu {
+// The only admitted tail is SUBS Xn,Xn,#1; B.NE head. LOAD_REG and
+// STORE_REG also represent FP traffic, so check the register bank explicitly.
+static bool fma_countdown(const IRInst* tail, uint64_t pc, uint64_t head) {
+    const auto& load = tail[0];
+    const auto& one = tail[1];
+    const auto& sub = tail[2];
+    const auto& store = tail[3];
+    const auto& branch = tail[4];
+    return load.op == IROp::LOAD_REG && !load.is_fp_load() && load.src1 < 31 &&
+           load.arm_pc == pc && load.dest > 32 &&
+           one.op == IROp::IMM && one.imm_value() == 1 && one.arm_pc == pc &&
+           one.dest > 32 && one.dest != load.dest &&
+           sub.op == IROp::SUBS && sub.addsub_params().is_sub && sub.addsub_params().bits == 64 &&
+           sub.arm_pc == pc && sub.src1 == load.dest && sub.src2 == one.dest && sub.dest > 32 &&
+           store.op == IROp::STORE_REG && !store.is_fp_store() && store.arm_pc == pc &&
+           store.dest == load.src1 && store.src1 == sub.dest &&
+           branch.op == IROp::BRCOND && branch.arm_pc == pc + 4 &&
+           branch.brcond_params().cond == 1 && branch.branch_target() == head;
+}
+
+// A completed guarded trip with no NaN proves every later trip safe.
+// Per lane, all products are invariant. Exact finite products cannot
+// turn a non-NaN accumulator into NaN, even after overflow. If a product
+// is infinite, all infinite products for this accumulator have the same
+// sign or the first trip would have ended in a sticky NaN. That infinity
+// persists. Invalid products (0 * infinity) and NaN inputs also stick.
+unsigned FrostJIT::compile_fma_loop() {
+    const auto& ops = *cur_insts_;
+    if (!vec_allocator_active_ || !defer_guards_ || !has_fma3() || !has_sse41() ||
+        rp_entry_ || rp_mirrors_ || !skip_fixups_.empty() || code_buf_used_ != block_body_start_off_ ||
+        ops.size() < 9 || ops.size() > 21) return 0;
+    const size_t end = ops.size() - 5;
+    if (!fma_countdown(&ops[end], current_start_pc_ + 4 * end, current_start_pc_)) return 0;
+    uint32_t inputs = 0, outputs = 0;
+    const auto resident = [&](unsigned v) { return vec_xmm(v) >= VEC_XMM_START && vec_valid_[v]; };
+    for (size_t k = 0; k < end; ++k) {
+        const auto& op = ops[k];
+        if (op.op != IROp::SIMD_FP_FMA || op.arm_pc != current_start_pc_ + 4 * k ||
+            !op.fp_fma_params().q || op.fp_fma_params().esize != 4 ||
+            !resident(op.dest) || !resident(op.src1) || !resident(op.src2)) return 0;
+        inputs |= (1u << op.src1) | (1u << op.src2);
+        outputs |= 1u << op.dest;
+    }
+    if ((inputs & outputs) || arch_pin_[ops[end].src1] < 0) return 0;
+    clobber_flags();
+    // Each real entry starts with a guarded trip, never a dry run.
+    // Only a deferred replay sets the latch. Reserve a private spill
+    // slot like the LL/SC bucket; it survives calls, unlike XMM scratch.
+    const int32_t failed = -8 * ++num_stack_slots_;
+    emit_byte(0xC7); emit_modrm_disp(0, RBP, failed); emit_u32(0);
+    const auto guarded_start = code_buf_used_;
+    const size_t start = deferred_fp_steps_.size();
+    for (size_t k = 0; k < end;) {
+        cur_op_index_ = k;
+        if (const unsigned n = compile_packed_fp_group()) k += n;
+        else compile_simd_floating_point_(ops[k++]);
+    }
+    cur_op_index_ = 0;
+    // MOVD zeroes the upper lanes. The ordinary integer countdown and
+    // epoch/stop checks leave XMM1 intact, including on the fast path.
+    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x6E); emit_modrm_disp(1, RBP, failed);
+    const auto normal = emit_jmp_rel32_placeholder();
+    // Route each cold return through its own sticky store before
+    // resuming at the original PC. A later clean pair cannot clear it.
+    for (size_t i = start; i < deferred_fp_steps_.size(); ++i) {
+        auto& step = deferred_fp_steps_[i];
+        const auto resume = step.resume;
+        step.resume = code_buf_used_;
+        emit_byte(0xC6); emit_modrm_disp(0, RBP, failed); emit_byte(1);
+        const auto back = emit_jmp_rel32_placeholder();
+        patch_jmp_rel32(back, static_cast<int32_t>(resume - (back + 5)));
+    }
+    block_body_start_off_ = code_buf_used_;
+    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x38); emit_byte(0x17); emit_byte(0xC9);
+    const auto guarded = emit_jcc_rel32_placeholder(5);
+    patch_jcc_rel32(guarded, static_cast<int32_t>(guarded_start - (guarded + 6)));
+    for (size_t k = 0; k < end; ++k) {
+        const auto& op = ops[k];
+        const auto p = op.fp_fma_params();
+        int m = vec_xmm(op.src2);
+        if (p.lane >= 0) {
+            emit_vex3(1, false, 0, 1, 2, m, true, 0x70);
+            emit_byte(static_cast<uint8_t>(p.lane * 0x55));
+            m = 2;
+        }
+        emit_vex_fma(vec_xmm(op.dest), vec_xmm(op.src1), m, false, p.subop == 1);
+    }
+    patch_jmp_rel32(normal, static_cast<int32_t>(code_buf_used_ - (normal + 5)));
+    return end;
+}
+
+// Keep all original operands in their pins until the whole group passes.
+// A NaN accumulator stays NaN through later fused adds/subtracts in the
+// same lane. Independent destinations instead need one unordered compare
+// of the two tentative results. No memory, helper or interior entry allowed.
+unsigned FrostJIT::compile_packed_fp_group() {
+    if (!vec_allocator_active_ || !defer_guards_ || !has_fma3() || !skip_fixups_.empty()) return 0;
+    const auto& ops = *cur_insts_;
+    const size_t i = cur_op_index_;
+    if (i + 1 >= ops.size()) return 0;
+    const IRInst& a = ops[i];
+    const IRInst& b = ops[i + 1];
+    const auto resident = [&](unsigned v) { return vec_xmm(v) >= VEC_XMM_START && vec_valid_[v]; };
+    if (a.op == IROp::SIMD_FP_ARITH && b.op == IROp::SIMD_FP_ARITH) {
+        // Same-width packed products with independent destinations use the
+        // existing two-result NaN guard. Until it succeeds, both results
+        // live in scratch and an exceptional result can replay either op
+        // in original order with wholly original inputs.
+        const auto x = a.fp_arith_params(), y = b.fp_arith_params();
+        if (rp_mirrors_ || b.arm_pc != a.arm_pc + 4 || a.dest == b.dest ||
+            b.src1 == a.dest || b.src2 == a.dest ||
+            x.subop != 2 || y.subop != 2 || x.lane >= 0 || y.lane >= 0 ||
+            !x.q || !y.q || x.esize != y.esize || (x.esize != 4 && x.esize != 8))
+            return 0;
+        const uint32_t operands = (1u << a.dest) | (1u << a.src1) | (1u << a.src2) |
+                                  (1u << b.dest) | (1u << b.src1) | (1u << b.src2);
+        unsigned demand = 0, missing = 0;
+        for (uint32_t pending = operands; pending; pending &= pending - 1) {
+            const int v = __builtin_ctz(pending);
+            const int slot = vec_xmm(v);
+            demand += slot < 0 || slot >= VEC_XMM_START + vec_fixed_count_;
+            missing += !resident(v);
+        }
+        // At most one missing operand. Reserve both operations' sources
+        // and original destinations before a reload or eviction.
+        if (missing > 1 || demand > static_cast<unsigned>(VEC_XMM_END - VEC_XMM_START + 1 - vec_fixed_count_))
+            return 0;
+        if (missing) vec_prepare_operands(operands, 0);
+        clobber_flags();
+        const bool dbl = x.esize == 8;
+        emit_vex_fp_binop(0, vec_xmm(a.src1), vec_xmm(a.src2), 0x59, dbl);
+        emit_vex_fp_binop(2, vec_xmm(b.src1), vec_xmm(b.src2), 0x59, dbl);
+        emit_vex_fp_binop(1, 0, 2, 0xC2, dbl);
+        emit_byte(3); // vcmpunordps/pd
+        const auto guard = emit_simd_fp_nan_guard(a, x.esize, true, true);
+        deferred_fp_steps_[guard.site].replay_count = 2;
+        emit_vex3(1, false, 0, 0, vec_xmm(a.dest), 0, true, 0x28);
+        emit_vex3(1, false, 0, 0, vec_xmm(b.dest), 2, true, 0x28);
+        vec_cache_mark_dirty(a.dest);
+        vec_cache_mark_dirty(b.dest);
+        finish_simd_fp_guard(guard);
+        return 2;
+    }
+    if (a.op != IROp::SIMD_FP_FMA || b.op != IROp::SIMD_FP_FMA) return 0;
+    const bool pair = a.dest != b.dest;
+    const int width = a.fp_fma_params().esize;
+    if (width != 4 && width != 8) return 0;
+    unsigned n = 0;
+    for (; n < (pair ? 2u : 4u) && i + n < ops.size(); ++n) {
+        const auto& op = ops[i + n];
+        if (op.op != IROp::SIMD_FP_FMA || op.arm_pc != a.arm_pc + n * 4 ||
+            !resident(op.dest) || !resident(op.src1) || !resident(op.src2)) break;
+        const auto p = op.fp_fma_params();
+        if (!p.q || p.esize != width) break;
+        if (!pair && op.dest != a.dest) break;
+        if (n && (op.src1 == a.dest || op.src2 == a.dest)) break;
+    }
+    if (n < 2) return 0;
+    // A group skips the main loop's per-op mirror release and takes
+    // one GPR snapshot for every replayed FMA. Only do so when the
+    // whole span leaves the same GPR ownership and recovery contract.
+    if (rp_mirrors_) {
+        for (size_t k = i; k < i + n; ++k)
+            if (!kills_per_op_[k].empty()) return 0;
+        for (const CarryWrite& w : carry_writes_)
+            if (w.store < static_cast<int>(i + n) && w.through >= static_cast<int>(i)) return 0;
+    }
+    clobber_flags();
+    const bool dbl = width == 8;
+    if (!pair || a.fp_fma_params().lane < 0) emit_vex3(1, false, 0, 0, 0, vec_xmm(a.dest), true, 0x28);
+    if (pair && b.fp_fma_params().lane < 0) emit_vex3(1, false, 0, 0, 2, vec_xmm(b.dest), true, 0x28);
+    for (unsigned j = 0; j < n; ++j) {
+        const auto& op = ops[i + j];
+        const auto p = op.fp_fma_params();
+        int m = vec_xmm(op.src2);
+        if (p.lane >= 0) {
+            const int broadcast = pair && !j ? 0 : 2;
+            emit_vex3(1, false, dbl ? m : 0, 1, broadcast, m, true,
+                      dbl ? (p.lane ? 0x15 : 0x14) : 0x70);
+            if (!dbl) emit_byte(static_cast<uint8_t>(p.lane * 0x55));
+            if (pair) {
+                // VFMADD213 / VFNMADD213 overwrite the scratch broadcast
+                // with (+/- lane * src1) + old_dest. Every pin survives replay.
+                emit_vex3(2, dbl, vec_xmm(op.src1), 1, broadcast, vec_xmm(op.dest),
+                          true, p.subop == 1 ? 0xAC : 0xA8);
+                continue;
+            }
+            m = 2;
+        }
+        emit_vex_fma(pair && j ? 2 : 0, vec_xmm(op.src1), m, dbl, p.subop == 1);
+    }
+    emit_vex_fp_binop(1, 0, pair ? 2 : 0, 0xC2, dbl);
+    emit_byte(3); // vcmpunordps/pd
+    const auto guard = emit_simd_fp_nan_guard(a, width, true, true);
+    deferred_fp_steps_[guard.site].replay_count = n;
+    emit_vex3(1, false, 0, 0, vec_xmm(a.dest), 0, true, 0x28);
+    vec_cache_mark_dirty(a.dest);
+    if (pair) {
+        emit_vex3(1, false, 0, 0, vec_xmm(b.dest), 2, true, 0x28);
+        vec_cache_mark_dirty(b.dest);
+    }
+    finish_simd_fp_guard(guard);
+    return n;
+}
+
 bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
     switch (inst.op) {
         case IROp::SIMD_SCALAR_DUP: {

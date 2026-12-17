@@ -27,7 +27,23 @@ final class FrameworkLocation implements FrameworkServices.Call {
         getCurrentLocation,
         registerLocationListener,
         registerLocationPendingIntent,
-        unregisterLocationListener
+        unregisterLocationListener,
+        registerGnssStatusCallback,
+        unregisterGnssStatusCallback,
+        registerGnssNmeaCallback,
+        unregisterGnssNmeaCallback,
+        addGnssMeasurementsListener,
+        removeGnssMeasurementsListener,
+        addGnssAntennaInfoListener,
+        removeGnssAntennaInfoListener,
+        addGnssNavigationMessageListener,
+        removeGnssNavigationMessageListener,
+        addProviderRequestListener,
+        removeProviderRequestListener,
+        getProviderProperties,
+        isGeocodeAvailable,
+        reverseGeocode,
+        sendExtraCommand
     }
 
     @Override public String[] methods() {
@@ -64,7 +80,7 @@ final class FrameworkLocation implements FrameworkServices.Call {
             throw new SecurityException("Requires INTERACT_ACROSS_USERS");
     }
 
-    @Override public Object invoke(String method, Object[] a) {
+    @Override public Object invoke(String method, Object[] a) throws Exception {
         Contract contract;
         try { contract = Contract.valueOf(method); }
         catch (IllegalArgumentException unknown) { throw new UnsupportedOperationException("location." + method); }
@@ -85,6 +101,36 @@ final class FrameworkLocation implements FrameworkServices.Call {
             case registerLocationPendingIntent: requireLocation(method); return null;
             // Nothing can have been registered.
             case unregisterLocationListener: return null;
+            // LocationManagerService without a GNSS manager: every GNSS registration is accepted and silent.
+            case registerGnssStatusCallback: case unregisterGnssStatusCallback:
+            case registerGnssNmeaCallback: case unregisterGnssNmeaCallback:
+            case addGnssMeasurementsListener: case removeGnssMeasurementsListener:
+            case addGnssAntennaInfoListener: case removeGnssAntennaInfoListener:
+            case addGnssNavigationMessageListener: case removeGnssNavigationMessageListener:
+            case removeProviderRequestListener: return null;
+            case addProviderRequestListener:
+                if (!packages.granted("android.permission.INTERACT_ACROSS_USERS"))
+                    throw new SecurityException("Requires INTERACT_ACROSS_USERS");
+                return null;
+            case getProviderProperties:
+                if (!PASSIVE.equals(a[0]))
+                    throw new IllegalArgumentException("provider \"" + a[0] + "\" does not exist");
+                // PassiveLocationProvider.PROPERTIES.
+                return new android.location.provider.ProviderProperties.Builder()
+                        .setPowerUsage(android.location.provider.ProviderProperties.POWER_USAGE_LOW)
+                        .setAccuracy(android.location.provider.ProviderProperties.ACCURACY_FINE).build();
+            case isGeocodeAvailable: return false;
+            // Without a geocode provider the request fails with no message.
+            case reverseGeocode:
+                Class.forName("android.location.provider.IGeocodeCallback").getMethod("onError", String.class)
+                        .invoke(a[1], new Object[] {null});
+                return null;
+            case sendExtraCommand:
+                if (!permitted() || !packages.granted("android.permission.ACCESS_LOCATION_EXTRA_COMMANDS"))
+                    throw new SecurityException("Requires a location permission and ACCESS_LOCATION_EXTRA_COMMANDS");
+                java.util.Objects.requireNonNull(a[0], "provider");
+                java.util.Objects.requireNonNull(a[1], "command");
+                return null;
             default: throw new UnsupportedOperationException("location." + method);
         }
     }

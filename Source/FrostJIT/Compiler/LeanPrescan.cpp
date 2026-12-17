@@ -10,6 +10,63 @@
 #include <cstdint>
 #include <vector>
 namespace arm64emu {
+// SUBS Xn, Xn, #1; <independent integer calculations>; B.NE loop.
+// Move all four IR ops together, before liveness/fusion scans. Only loads
+// before the setter can leave the block early; each has a guard snapshot.
+void FrostJIT::schedule_countdown(std::vector<IRInst>& ops) {
+    if (ops.size() < 7 || !loop_allows_extra_pins(ops)) return;
+    const auto& branch = ops.back();
+    if (branch.op != IROp::BRCOND || branch.aux || branch.brcond_params().cond != 1 ||
+        branch.branch_target() != current_start_pc_) return;
+    const size_t end = ops.size() - 1;
+    size_t sub = end;
+    bool loads = false, mul = false;
+    for (size_t i = 0; i < end; ++i) {
+        const IRInst& op = ops[i];
+        switch (op.op) {
+            case IROp::IMM: case IROp::SEXT: case IROp::ZEXT: case IROp::SHL:
+            case IROp::ADD: case IROp::UBFM: break;
+            case IROp::LOAD_REG: if (op.is_fp_load()) return; break;
+            case IROp::STORE_REG: if (op.is_fp_store()) return; break;
+            case IROp::LOAD_MEM:
+                if (sub != end) return;
+                loads = true;
+                break;
+            case IROp::SUBS:
+                if (sub != end || i < 2 || i + 2 >= end || op.addsub_params().bits != 64) return;
+                sub = i;
+                break;
+            case IROp::MUL: mul |= sub != end; break;
+            default: return;
+        }
+    }
+    if (!loads || !mul || sub == end) return;
+    const auto& load = ops[sub - 2];
+    const auto& one = ops[sub - 1];
+    const auto& dec = ops[sub];
+    const auto& store = ops[sub + 1];
+    const int reg = load.src1;
+    if (load.op != IROp::LOAD_REG || reg == 0 || reg > 30 || arch_pin_[reg] < 0 ||
+        one.op != IROp::IMM || one.imm_value() != 1 || store.op != IROp::STORE_REG ||
+        store.dest != reg || store.src1 != dec.dest || dec.src1 != load.dest || dec.src2 != one.dest ||
+        load.dest <= 32 || one.dest <= 32 || dec.dest <= 32 ||
+        load.arm_pc != dec.arm_pc || one.arm_pc != dec.arm_pc || store.arm_pc != dec.arm_pc) return;
+    for (size_t i = 0; i < end; ++i) {
+        if (i >= sub - 2 && i <= sub + 1) continue;
+        const auto& op = ops[i];
+        if ((op.op == IROp::STORE_REG && op.dest == reg) ||
+            (op.op == IROp::LOAD_REG && op.src1 == reg)) return;
+        for (int v : {op.dest, op.src1, op.src2, op.aux})
+            if (v == load.dest || v == one.dest || v == dec.dest || v == reg) return;
+    }
+    std::rotate(ops.begin() + sub - 2, ops.begin() + sub + 2, ops.begin() + end);
+    // The entry loads precede this snapshot; every internal backedge skips it.
+    // As for LDXR, reserve a disjoint slot in the frame's 64-byte allowance.
+    countdown_pin_ = arch_pin_[reg];
+    countdown_slot_ = -8 * ++num_stack_slots_;
+    emit_store(RBP, countdown_slot_, countdown_pin_);
+}
+
 // W-form fusion and sign-extending loads, for Lean blocks
 // alike: both are decided from op i and its only reader at i + 1, through the
 // last-use table of the unit being compiled, and need no materializer.
@@ -18,13 +75,19 @@ void FrostJIT::scan_w32_and_sext_loads(const std::vector<IRInst>& insts) {
     // W-form fusion: the translator follows each 32-bit ALU result with
     // ZEXT 32. When that ZEXT is the result's only reader, the op can
     // write the 32-bit x86 form instead (low 32 bits are identical for
-    // ADD/SUB/AND/OR/XOR/IMUL, and the 32-bit write clears bits 63:32).
+    // ADD/SUB/AND/OR/XOR/IMUL/NOT, and the 32-bit write clears bits 63:32).
     zext32_fused_.assign(n, 0);
     for (size_t i = 0; i + 1 < n; i++) {
         const IRInst& op = insts[i];
         switch (op.op) {
             case IROp::ADD: case IROp::SUB: case IROp::AND:
-            case IROp::OR:  case IROp::XOR: case IROp::MUL: break;
+            case IROp::OR:  case IROp::XOR: case IROp::MUL:
+            case IROp::NOT: break;
+            // W-form BMI2 shifts write 32 bits even when the masked count is
+            // zero. The immediate path emits the zero extension in that case.
+            case IROp::SHL: case IROp::SHR: case IROp::SAR:
+                if (op.gpr_shift_params().width != 32 || !has_bmi2() || dbg().no_bmi2_shift) continue;
+                break;
             // CMOV r32 clears bits 63:32 even when it does not move; the
             // CSET form's movzx always does.
             case IROp::CSEL: break;
@@ -209,7 +272,14 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts) {
             if (u <= from) continue;
             // An in-place update of `a` reads its old value as the pin; as its other operand `v` is a plain one.
             const bool updates = pin_inplace_[u] && insts[u].src1 == v;
-            if (!updates && !pin_readable(insts[u], v)) return false;
+            // MULH copies an operand into RAX but never rehomes it.
+            // Only RAX/RDX are clobbered, and neither can be a pin.
+            // Avoid copying a live pin into RAX just to spill and reload
+            // that copy after the multiply in a promoted direct loop.
+            const bool high_product = insts.back().op == IROp::BRCOND_FALLTHRU &&
+                (insts[u].op == IROp::UMULH || insts[u].op == IROp::SMULH) &&
+                insts[u].aux != v && insts[u].dest != v;
+            if (!updates && !high_product && !pin_readable(insts[u], v)) return false;
             last = std::max<size_t>(last, u);
         }
         for (size_t k = from + 1; k < last; k++)
@@ -249,7 +319,7 @@ void FrostJIT::scan_covered_guards(const std::vector<IRInst>& insts) {
         if (op.op == IROp::BRCOND_SKIP) return;
     const auto straight_line = [](IROp op) {
         switch (op) {
-            case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
+            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
             case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR:
             case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::NOT: case IROp::NEG:
             case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:

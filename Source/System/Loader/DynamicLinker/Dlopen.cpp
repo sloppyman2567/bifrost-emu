@@ -465,6 +465,8 @@ uint64_t DynamicLinker::load_library_from_data(CPU& cpu,
                             std::string name = read_guest_cstr(mem_, nobj.strtab_addr + s.st_name);
                             if (!name.empty()) addr = resolve_symbol(name);
                         }
+                        if (addr == 0 && A == 0)
+                            addr = missing_function_stub_(nobj, sym, type == R_AARCH64_JUMP_SLOT_);
                         if (addr) mem_.store<uint64_t>(target, addr + A);
                     } else if (type == R_AARCH64_TLS_TPREL_) {
                         TlsIndex index{};
@@ -539,6 +541,7 @@ uint64_t DynamicLinker::load_library_from_data(CPU& cpu,
                             std::string name = read_guest_cstr(mem_, nobj.strtab_addr + s.st_name);
                             if (!name.empty()) addr = resolve_symbol(name);
                         }
+                        if (addr == 0 && A == 0) addr = missing_function_stub_(nobj, sym, true);
                         if (addr) mem_.store<uint64_t>(target, addr + A);
                     } else if (type == R_AARCH64_TLSDESC_) {
                         // Mirror the startup JMPREL path: Qt places TLSDESC

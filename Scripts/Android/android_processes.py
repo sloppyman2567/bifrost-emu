@@ -1,5 +1,6 @@
 """Supervise Android service VMs in the calling app's Binder realm: forked by a session Zygote, or fresh."""
 import array
+from collections import deque
 import fcntl
 import json
 import os
@@ -17,11 +18,15 @@ import tempfile
 import threading
 import time
 
+import android_settings
+from android_sessions import BoundedLog, CHILD_LOG_LIMIT, COMPLETED_CHILD_LOGS, HELPER_LOG_LIMIT
+
 
 URL = re.compile(r'https?://[^\s\x00-\x1f\x7f]{1,2000}\Z')
 OPEN_INTERVAL = 1.0
 SAME_LINK_WINDOW = 30.0
 PROCESS_NAME = re.compile(r'[A-Za-z0-9_.:-]{1,63}\Z')
+NOTIFICATION_PACKAGE = re.compile(r'[A-Za-z0-9_.]{1,255}\Z')
 TRACE_OPTION = '-Dbifrost.apk.trace.dir='
 # Shared storage inside an app's root, and the folders MediaStore keeps images in (FrameworkMediaStore).
 MEDIA_STORAGE = ('storage', 'emulated', '0')
@@ -237,8 +242,14 @@ class ZygoteChild:
 class ProcessHost:
     def __init__(self, root, emu, emu_args, environment, dex, logs, art_options=(), media_mask=None,
                  activities=None, task_session=None, state=None, activity_finished=None, zygote=False,
-                 media_destination=None):
+                 media_destination=None, settings=None, notifier=None, document_export=None):
         self.root, self.emu = Path(root), str(emu)
+        # Shows the app's notifications on the desktop (android_notify.Notifier); None, for a system app's session, refuses them.
+        self.notifier = notifier
+        self.document_export = document_export
+        # The app's settings directory (android_settings): notification_consent reads and saves its Notifications choice.
+        # None, for a system app's session, refuses it.
+        self.settings = None if settings is None else Path(settings)
         # Where finished MediaStore images go on the host (~/Pictures/Bifrost/<app>); None refuses publish_media.
         self.media_destination = media_destination
         # Runs Activities of other apps' packages that the guest asks for (android_google.ActivityRelay).
@@ -248,7 +259,11 @@ class ProcessHost:
         self.task_visible = None
         self.home_active = False
         self.last_url = [-SAME_LINK_WINDOW, None]
-        self.emu_args, self.environment = list(emu_args), dict(environment)
+        self.environment = dict(environment)  # returned to the main app
+        if document_export is not None:
+            self.environment['BIFROST_GUEST_ENV'] = (self.environment.get('BIFROST_GUEST_ENV', '')
+                                                     + ';ASGARD_DOCUMENT_EXPORT=1').lstrip(';')
+        self.emu_args = android_settings.auxiliary_arguments(emu_args)
         self.dex, self.logs = dex, Path(logs)
         self.art_options = list(art_options)
         self.logs.mkdir(parents=True, exist_ok=True)
@@ -256,6 +271,7 @@ class ProcessHost:
         self.environment['BIFROST_GUEST_ENV'] = (self.environment.get('BIFROST_GUEST_ENV', '')
                                                  + ';ASGARD_PROCESS_TOKEN=' + self.token).lstrip(';')
         self.children, self.lock = {}, threading.Lock()
+        self.completed_logs = deque()
         self.stopped = threading.Event()
         self.temporary = tempfile.TemporaryDirectory(prefix='asgard-processes-')
         self.broker = None
@@ -264,12 +280,15 @@ class ProcessHost:
         else:
             self.socket = str(Path(self.temporary.name) / 'binder')
             log_path = self.logs / 'broker.log'
-            self.broker_log = log_path.open('ab')
-            start = self.broker_log.tell()
-            self.broker = subprocess.Popen([self.emu, '--asgard-broker', self.socket,
-                                           '--asgard-service-parent', str(os.getpid())],
-                                          stdout=self.broker_log, stderr=subprocess.STDOUT,
-                                          env=self.environment)
+            self.broker_log = BoundedLog(log_path, HELPER_LOG_LIMIT, pipe=True)
+            try:
+                self.broker = subprocess.Popen([self.emu, '--asgard-broker', self.socket,
+                                               '--asgard-service-parent', str(os.getpid())],
+                                              stdout=self.broker_log, stderr=subprocess.STDOUT,
+                                              env=self.child_environment())
+            except BaseException:
+                self.broker_log.close()
+                raise
             deadline = time.monotonic() + 5
             while not Path(self.socket).exists():
                 if self.broker.poll() is not None or time.monotonic() > deadline:
@@ -277,7 +296,7 @@ class ProcessHost:
                               if self.broker.returncode is not None else
                               'Asgard Binder broker did not open ' + self.socket + ' within 5 seconds')
                     self.close()
-                    raise RuntimeError(reason + ':\n' + log_tail(log_path, start))
+                    raise RuntimeError(reason + ':\n' + log_tail(log_path))
                 time.sleep(.02)
         if media_mask is not None:
             from asgard import ROOT, ensure_media
@@ -306,10 +325,10 @@ class ProcessHost:
 
     def child_environment(self):
         """The supervisor's capability stays with the session process."""
-        environment = dict(self.environment)
+        environment = android_settings.auxiliary_environment(self.environment)
         environment['BIFROST_GUEST_ENV'] = ';'.join(
             item for item in environment.get('BIFROST_GUEST_ENV', '').split(';')
-            if item and not item.startswith('ASGARD_PROCESS_TOKEN='))
+            if item and not item.startswith(('ASGARD_PROCESS_TOKEN=', 'ASGARD_DOCUMENT_EXPORT=')))
         return environment
 
     def start_zygote(self):
@@ -326,14 +345,19 @@ class ProcessHost:
         self.zygote_listener.bind(str(path))
         path.chmod(0o600)
         self.zygote_listener.listen(1)
-        self.zygote_log = (self.logs / 'zygote.log').open('ab')
+        self.zygote_log = BoundedLog(self.logs / 'zygote.log', HELPER_LOG_LIMIT, pipe=True)
         # Bound to this supervisor like the broker; its children end with it (zygote_launcher.c).
         command = [self.emu, *self.emu_args, '--android-runtime', '--android-zygote',
                    '--asgard-service-parent', str(os.getpid()), '--android-binder-broker', self.socket,
                    '--rootfs', str(self.root), '/system/bin/bifrost-zygote', '-Xuse-stderr-logger', *self.art_options,
                    '-Djava.class.path=' + self.dex, 'ManagedZygote', '/dev/socket/asgard_zygote', self.zygote_token]
-        self.zygote = subprocess.Popen(command, stdout=self.zygote_log, stderr=subprocess.STDOUT,
-                                       env=self.child_environment(), start_new_session=True)
+        try:
+            self.zygote = subprocess.Popen(command, stdout=self.zygote_log, stderr=subprocess.STDOUT,
+                                           env=self.child_environment(), start_new_session=True)
+        except BaseException:
+            self.zygote_log.close()
+            self.zygote_listener.close()
+            raise
         threading.Thread(target=self.accept_zygote, name='AsgardZygote', daemon=True).start()
 
     def accept_zygote(self):
@@ -433,7 +457,10 @@ class ProcessHost:
             name = request.get('name')
             if type(name) is not str or not PROCESS_NAME.match(name):
                 name = 'app_process'
-            log = (self.logs / (key + '.log')).open('ab')
+            log_path = self.logs / (key + '.log')
+            if log_path in self.completed_logs:
+                self.completed_logs.remove(log_path)
+            log = BoundedLog(log_path, CHILD_LOG_LIMIT, pipe=True)
             art_options = []
             for option in self.art_options:
                 if option.startswith('-Dbifrost.apk.trace.dir='):
@@ -455,7 +482,7 @@ class ProcessHost:
                     command, stdout=log, stderr=subprocess.STDOUT, env=self.child_environment(),
                     start_new_session=True)
             except BaseException:
-                log.close()
+                self.remember_child_log(log)
                 if isolated:
                     fcntl.lockf(self.leases, fcntl.LOCK_UN, 1, uid - 99000)
                 raise
@@ -475,21 +502,89 @@ class ProcessHost:
                     pass
         process.wait(timeout=5)
 
+    def remember_child_log(self, log):
+        """Called while holding the process lock, after its last writer has exited."""
+        log.close()
+        if log.name in self.completed_logs:
+            self.completed_logs.remove(log.name)
+        self.completed_logs.append(log.name)
+        while len(self.completed_logs) > COMPLETED_CHILD_LOGS:
+            old = self.completed_logs.popleft()
+            try:
+                directory = os.open(self.logs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.unlink(old.name, dir_fd=directory)
+                finally:
+                    os.close(directory)
+            except OSError:
+                pass  # don't affect an app over an inaccessible log
+
     def reap(self):
         with self.lock:
             for key, child in list(self.children.items()):
                 status = child['process'].poll()
                 if status is None:
                     continue
-                child['log'].close()
+                self.remember_child_log(child['log'])
                 if isinstance(child['process'], ZygoteChild):
                     child['process'].close()
                 if child['isolated']:
                     fcntl.lockf(self.leases, fcntl.LOCK_UN, 1, child['uid'] - 99000)
                 del self.children[key]
 
+    def notification_consent(self, answer=None):
+        """The app's Notifications setting (ask, allow or block); an answer saves what the user chose in Android's question."""
+        if self.settings is None:
+            raise ValueError('Notification settings are unavailable')
+        import android_settings
+        current = android_settings.effective(self.settings).get('notifications', 'ask')
+        if answer is None:
+            return dict(value=current)
+        # Only an answer to the question is saved, and only while nobody has chosen: the app can never put the setting
+        # back to ask or change what the user set (in the library, `asgard config` or an earlier answer).
+        if answer not in ('allow', 'block'):
+            raise ValueError('Invalid notification answer')
+        if current != 'ask':
+            raise ValueError('The notification setting is already decided')
+        android_settings.save(self.settings, {**android_settings.load(self.settings), 'notifications': answer})
+        return dict(value=answer)
+
+    @staticmethod
+    def notification_key(request):
+        package, number, tag = request.get('package'), request.get('id'), request.get('tag')
+        if (not isinstance(package, str) or not NOTIFICATION_PACKAGE.match(package) or type(number) is not int
+                or not -2 ** 31 <= number < 2 ** 31 or tag is not None and (not isinstance(tag, str) or len(tag) > 128)):
+            raise ValueError('Invalid notification key')
+        return package, number, tag
+
+    def notify(self, request):
+        """An app's notification for the desktop. The notifier cleans the text and checks the setting; this only queues it."""
+        if self.notifier is None:
+            raise ValueError('Desktop notifications are unavailable')
+        key = self.notification_key(request)
+        title, text = request.get('title', ''), request.get('text', '')
+        importance, timeout = request.get('importance', 3), request.get('timeout', 0)
+        if (not isinstance(title, str) or not isinstance(text, str) or type(importance) is not int
+                or type(timeout) is not int or not 0 <= importance <= 5 or timeout < 0):
+            raise ValueError('Invalid notification')
+        self.notifier.post(key, title, text, importance, timeout)
+        return {}
+
+    def notify_cancel(self, request):
+        if self.notifier is None:
+            raise ValueError('Desktop notifications are unavailable')
+        if request.get('all') is True:
+            package = request.get('package')
+            if not isinstance(package, str) or not NOTIFICATION_PACKAGE.match(package):
+                raise ValueError('Invalid notification key')
+            self.notifier.cancel_all(package)
+        else:
+            self.notifier.cancel(self.notification_key(request))
+        return {}
+
     def serve(self, client):
         client.settimeout(5)
+        descriptor = None
         try:
             peer = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             if peer[1] != os.getuid():
@@ -516,6 +611,37 @@ class ProcessHost:
                 if self.media_destination is None:
                     raise ValueError('Saving pictures to the host is unavailable')
                 response = publish_media(self.root, request['path'], self.media_destination)
+            elif request['operation'] in ('document_begin', 'document_poll', 'document_abandon',
+                                           'document_open', 'document_commit', 'document_poll_commit',
+                                           'document_cancel_commit', 'document_cancel'):
+                export = getattr(self, 'document_export', None)
+                if export is None:
+                    raise PermissionError('Document export is unavailable')
+                operation, key, pid = request['operation'], request.get('id'), peer[0]
+                if operation == 'document_begin':
+                    response = export.begin(pid, request.get('name'), request.get('mime'))
+                elif operation == 'document_poll':
+                    response = export.poll(pid, key)
+                else:
+                    response = {}
+                    if operation == 'document_abandon':
+                        export.cancel_selection(pid, key)
+                    elif operation == 'document_open':
+                        descriptor = export.start(pid, key)
+                    elif operation == 'document_commit':
+                        response = export.submit_commit(pid, key)
+                    elif operation == 'document_poll_commit':
+                        response = export.poll_commit(pid, key)
+                    elif operation == 'document_cancel_commit':
+                        response = export.cancel_commit(pid, key)
+                    else:
+                        export.cancel(pid, key)
+            elif request['operation'] == 'notification_consent':
+                response = self.notification_consent(request.get('value'))
+            elif request['operation'] == 'notify':
+                response = self.notify(request)
+            elif request['operation'] == 'notify_cancel':
+                response = self.notify_cancel(request)
             elif request['operation'] == 'home':
                 response = self.home()
             elif request['operation'] == 'am':
@@ -541,7 +667,16 @@ class ProcessHost:
         except (ValueError, KeyError, TypeError, OSError, RuntimeError, EOFError) as error:
             response = dict(error=str(error))
         data = json.dumps(response).encode()
-        client.sendall(struct.pack('!I', len(data)) + data)
+        packet = struct.pack('!I', len(data)) + data
+        if descriptor is None:
+            client.sendall(packet)
+        else:
+            try:
+                sent = client.sendmsg([packet],
+                                      [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [descriptor]))])
+                client.sendall(packet[sent:])
+            finally:
+                os.close(descriptor)
 
     def loop(self):
         while not self.stopped.is_set():
@@ -560,6 +695,10 @@ class ProcessHost:
 
     def close(self):
         self.stopped.set()
+        if self.document_export is not None:
+            self.document_export.close()
+        if self.notifier is not None:
+            self.notifier.close()
         if self.activities is not None:
             self.activities.close()
         if hasattr(self, 'listener'):
@@ -569,7 +708,7 @@ class ProcessHost:
         with self.lock:
             for child in self.children.values():
                 self.terminate(child)
-                child['log'].close()
+                self.remember_child_log(child['log'])
                 if isinstance(child['process'], ZygoteChild):
                     child['process'].close()
             self.children.clear()

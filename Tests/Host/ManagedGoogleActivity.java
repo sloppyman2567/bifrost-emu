@@ -35,6 +35,34 @@ public final class ManagedGoogleActivity extends Activity {
     private static final String GMS = "com.google.android.gms";
     private static final String SIGN_IN = "org.microg.gms.auth.signin.AuthSignInActivity";
 
+    public static final class ResolutionCaller extends Activity {
+        @Override public void onCreate(Bundle state) {
+            super.onCreate(state);
+            startActivityForResult(new Intent().setClassName(getPackageName(),
+                    "com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity"), 17);
+        }
+
+        @Override protected void onActivityResult(int request, int result, Intent data) {
+            super.onActivityResult(request, result, data);
+            System.out.println("MANAGED_GOOGLE_RESOLUTION_RESULT " + request + " " + result);
+            new Handler(getMainLooper()).postDelayed(this::finish, 100);
+        }
+
+        @Override protected void onPause() {
+            System.out.println("MANAGED_GOOGLE_RESOLUTION_CALLER_PAUSE");
+            super.onPause();
+        }
+    }
+
+    public static final class Resolution extends Activity {
+        @Override public void onCreate(Bundle state) {
+            super.onCreate(state);
+            System.out.println("MANAGED_GOOGLE_RESOLUTION_LAUNCHED");
+            setResult(RESULT_OK);
+            finish();
+        }
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         startActivityForResult(new Intent().setClassName(GMS, SIGN_IN), 7);

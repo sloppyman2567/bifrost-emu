@@ -6,7 +6,7 @@ Usage:
   ./Scripts/Setup/install-asgard.py --prefix DIR    # DIR/share/bifrost/asgard and DIR/bin/asgard
   ./Scripts/Setup/install-asgard.py --system        # /usr/local (needs root)
   ./Scripts/Setup/install-asgard.py --dry-run       # list what would be built and what would change, write nothing
-  ./Scripts/Setup/install-asgard.py --no-build      # install only what is already built; stop if anything is missing
+  ./Scripts/Setup/install-asgard.py --no-build      # install only what is already built; stop if any is missing or old
   ./Scripts/Setup/install-asgard.py --verify        # also compare file contents, not just size and time
   ./Scripts/Setup/install-asgard.py --check-prefix  # only check that the prefix can be installed to
   ./Scripts/Setup/install-asgard.py --uninstall     # remove it from the chosen prefix
@@ -15,6 +15,7 @@ In a checkout, the install first builds what the checkout lacks or has out of da
 Java changed, the adapters after theirs, a framework tree older than its scripts, anything not yet downloaded:
 `make android-provision`, which keeps what is current), so updating is `git pull` and this. That runs as the
 checkout's owner when this runs as root, so `sudo make install-asgard` leaves no root-owned files in build/.
+--no-build and --offline build nothing, and stop before writing when a built part is out of date.
 The pinned microG APKs are downloaded here when they are missing or the wrong size; --dry-run only reports
 them. The marker also records the emulator build this install belongs with (BIFROST_BUILT_EMULATOR, which the Makefile
 exports, or the checkout's bifrost-emu), so that `asgard` can warn when another build runs it. The install is a self-contained copy of what Asgard reads (about 1 GiB: scripts, signing/dex tools,
@@ -24,7 +25,7 @@ plus <prefix>/bin/asgard. Run it again after updating the checkout: only files t
 manifests record) are copied, the manifests last, each replaced atomically so a running
 session keeps the file it opened, and files that no longer exist in the checkout are removed.
 App state is not part of the install: it lives in ~/.local/share/bifrost/android, or in
-BIFROST_ANDROID_STATE (see Docs/Android/ANDROID_APK.md).
+BIFROST_ANDROID_STATE (see Docs/Players/ANDROID_APK.md).
 """
 import argparse
 import compileall
@@ -43,6 +44,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.dont_write_bytecode = True  # importing android_microg must not write into the checkout
+
+try:
+    # The AppImage payload carries only this script, not the checkout helper.
+    if sys.version_info < (3, 11) or not Path(__file__).with_name("checkout_build.py").is_file():
+        raise ImportError
+    from checkout_build import freshness
+except ImportError:
+    freshness = None
 
 ROOT = Path(__file__).resolve().parents[2]
 MARKER = ".asgard-install"
@@ -63,6 +72,8 @@ FILES = [
     ("build/android-managed-launcher", ()),
     ("build/microg", ("tmp*",)),  # tmp*: what a killed download leaves behind
 ]
+DESKTOP_REGISTRY = Path("libbifrost-desktop.so")  # optional source-build companion
+BIONIC_PROFILE = Path("build/android-bionic-time")  # optional; never fetched automatically
 MICROG = "build/microg"
 # How to create what is missing from an unprovisioned checkout.
 PROVISIONING = {
@@ -111,14 +122,37 @@ def scan(base, patterns):
                     yield Path(child.name) / relative, child_info
 
 
-def source_plan(pending=None):
+def source_plan(pending=None, *, desktop_companion=False):
     """{relative path: lstat} of every file, link and directory that belongs in the install.
     `pending` ({name: (size, why)}) adds the microG APKs a real run would download first."""
     plan = {}
+    candidate = ROOT / BIONIC_PROFILE
+    if candidate.exists() or candidate.is_symlink():
+        component = checkout_tool("android_bionic_time")
+        try:
+            # A stock-only AppImage stages an empty directory to clear a previous build.
+            empty = not candidate.is_symlink() and candidate.is_dir() and not any(candidate.iterdir())
+            payload = {} if empty else component.read_component(candidate)
+        except (OSError, ValueError) as error:
+            print(f"Android time conversion: stock (fallback: {error})", file=sys.stderr)
+        else:
+            if payload:
+                plan[BIONIC_PROFILE] = candidate.lstat()
+            for name in payload:
+                plan[BIONIC_PROFILE / name] = (candidate / name).lstat()
     for name, patterns in FILES:
         if (ROOT / name).exists():
             for relative, info in scan(ROOT / name, patterns):
                 plan[Path(name) / relative] = info
+    if desktop_companion:
+        emulator = ROOT / "bifrost-emu"
+        candidate = ROOT / DESKTOP_REGISTRY
+        named = os.environ.get("BIFROST_BUILT_EMULATOR")
+        paired = ROOT / named if named else emulator
+        if (emulator.is_file() and candidate.is_file() and not candidate.is_symlink()
+                and paired.is_file() and (paired.resolve() == emulator.resolve()
+                or sha256(paired) == sha256(emulator))):
+            plan[DESKTOP_REGISTRY] = candidate.lstat()
     if pending:
         plan.setdefault(Path(MICROG), SimpleNamespace(st_mode=stat.S_IFDIR | 0o755))
         for name, (size, _) in pending.items():
@@ -161,7 +195,7 @@ def differs(relative, info, destination, verify, digest_changed=frozenset()):
         return True
     if installed.st_mtime_ns != info.st_mtime_ns:
         return True
-    return verify and sha256(ROOT / relative) != sha256(target)
+    return (verify or relative.parent == BIONIC_PROFILE) and sha256(ROOT / relative) != sha256(target)
 
 
 def writable(path):
@@ -184,6 +218,13 @@ def remove(path):
 def installed_extras(destination, wanted):
     """Installed paths under the synced trees that the checkout no longer provides."""
     stale = []
+    optional = destination / BIONIC_PROFILE
+    if optional.is_symlink():
+        raise ValueError("Refusing redirected Android time component")
+    if BIONIC_PROFILE not in wanted:
+        for name in ("libc.so", "NOTICE"):
+            if (optional / name).is_file() or (optional / name).is_symlink():
+                stale.append(BIONIC_PROFILE / name)
     for name, _ in FILES:
         top = destination / name
         if not top.is_dir() or top.is_symlink():
@@ -367,12 +408,30 @@ def owner_options():
             "extra_groups": os.getgrouplist(owner.pw_name, info.st_gid)}
 
 
+def provisioning_script():
+    """This checkout's android_provisioning.py, or None in a setup tree that has nothing to build from."""
+    script = ROOT / "Scripts/Android/android_provisioning.py"
+    return script if script.is_file() and (ROOT / "Makefile").is_file() else None
+
+
+def stale_provisioning():
+    """[(problem, how to fix it)] for built parts that no longer match their sources, for the installs that don't build
+    first. Such a part passes missing_provisioning() and then stops every app at launch."""
+    script = provisioning_script()
+    if script is None:
+        return []
+    result = subprocess.run([sys.executable, "-B", str(script), "--check", "--json"], cwd=ROOT,
+                            stdout=subprocess.PIPE, text=True, check=True, **owner_options())
+    return [(f"{step['title']} is out of date", step["command"])
+            for step in json.loads(result.stdout)["missing"] if step["state"] == "out of date"]
+
+
 def build_missing(dry_run):
     """Build what this checkout lacks or has out of date, with Scripts/Android/android_provisioning.py: the same steps
     as `make android-provision` and `asgard setup`, each of which keeps what is current. An installed copy's setup tree
     has no sources and no Makefile, and is left to the check in missing_provisioning()."""
-    script = ROOT / "Scripts/Android/android_provisioning.py"
-    if not script.is_file() or not (ROOT / "Makefile").is_file():
+    script = provisioning_script()
+    if script is None:
         return
     command = [sys.executable, "-B", str(script)] + (["--check"] if dry_run else [])
     sys.stdout.flush()
@@ -380,7 +439,7 @@ def build_missing(dry_run):
     if result.returncode and not dry_run:
         sys.exit("error: could not build what this checkout needs for Android (the reason is above); nothing was "
                  "installed.\n  Fix that and run this again: steps already done are kept, and an interrupted "
-                 "download resumes.\n  --no-build installs what is built and stops at what is missing.")
+                 "download resumes.\n  --no-build installs what is built and stops at what is missing or out of date.")
 
 
 def paired_emulator():
@@ -388,13 +447,17 @@ def paired_emulator():
     its build target; the package's wrapper names /usr/bin/bifrost-emu) or else the checkout's own bifrost-emu. It is the
     build `make install` copies, not whatever is installed now, so that updating only Asgard is noticed too (see
     Scripts/Android/android_pairing.py)."""
-    named = os.environ.get("BIFROST_BUILT_EMULATOR")
-    path = (ROOT / named) if named else ROOT / "bifrost-emu"  # an absolute `named` keeps itself
+    path = paired_emulator_path()
     try:
         with path.open("rb") as stream:
             return path, hashlib.file_digest(stream, "sha256").hexdigest()
     except OSError:
         return None
+
+
+def paired_emulator_path():
+    named = os.environ.get("BIFROST_BUILT_EMULATOR")
+    return (ROOT / named) if named else ROOT / "bifrost-emu"  # an absolute name stays absolute
 
 
 SOURCE_SUFFIXES = (".cpp", ".hpp", ".h", ".c", ".inc")
@@ -409,6 +472,27 @@ def newer_source(emulator):
                 if name.endswith(SOURCE_SUFFIXES) and (Path(directory) / name).stat().st_mtime_ns > limit:
                     return Path(directory) / name
     return None
+
+
+def warn_about_paired_build():
+    if not (ROOT / "Makefile").is_file() or os.environ.get("BIFROST_INSTALL_PREFLIGHT_DONE") == "1":
+        return
+    executable = paired_emulator_path()
+    if not executable.is_file():
+        return
+    if freshness and (ROOT / ".git").exists() and not executable.resolve().is_relative_to(ROOT):
+        return  # an explicitly named installed binary is not this checkout's build
+    result = freshness(ROOT, executable) if freshness else None
+    if result is None:
+        # Preserve the older timestamp note for a source archive. Staged
+        # release installers without a Makefile never enter this branch.
+        newer = newer_source(executable)
+        message = f"is older than {newer.relative_to(ROOT)}" if newer else ""
+    else:
+        message, _ = result
+    if message:
+        print(f"note: {executable} {message.rstrip('.')}. Run make first, then update Bifrost and "
+              "repeat the Asgard install in the same prefix.", file=sys.stderr)
 
 
 def microg_tool():
@@ -472,21 +556,35 @@ def qt_widgets():
     return False
 
 
-def install(prefix, verify, dry_run, build=True):
+def install(prefix, verify, dry_run, build=True, offline=False):
+    warn_about_paired_build()
     if build:
         build_missing(dry_run)
     missing = missing_provisioning()
+    advice = "make provision-asgard runs every step"
+    if not missing and not build:
+        missing = stale_provisioning()
+        advice = "make android-provision rebuilds them; then install again"
     if missing:
         print("error: this checkout is not fully provisioned for Android:", file=sys.stderr)
         for problem, how in missing:
             print(f"  {problem}" + (f"  ->  {how}" if how else ""), file=sys.stderr)
-        print("  (make provision-asgard runs every step)", file=sys.stderr)
+        print(f"  ({advice})", file=sys.stderr)
         sys.exit(1)
     check_prefix(prefix, writing=not dry_run)
     tree = prefix / "share/bifrost/asgard"
     microg = microg_tool()
     pending = microg_problems(microg)
-    if dry_run:
+    if offline:
+        if pending:
+            sys.exit("error: cannot install offline; missing or unusable microG APKs: "
+                     + ", ".join(f"{name} ({why})" for name, (_, why) in pending.items())
+                     + "\n  Run python3 Tools/Android/android_microg.py, then try again.")
+        for _, name, _, sha256, _ in microg.PACKAGES.values():
+            with (ROOT / MICROG / name).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
+                    sys.exit(f"error: pinned microG SHA-256 mismatch: {name}")
+    elif dry_run:
         for name, (size, why) in pending.items():
             print(f"would download microG {name} ({size / 2**20:.1f} MiB): {why}")
     else:
@@ -498,7 +596,11 @@ def install(prefix, verify, dry_run, build=True):
     if not dry_run:
         tree.mkdir(parents=True, exist_ok=True)
         write_marker(tree, complete=False)
-    changed, removed = sync(tree, source_plan(pending), verify, dry_run)
+    # An ordinary Bifrost install already supplies the same companion in
+    # lib/bifrost. A standalone Asgard install can pair with the checkout build
+    # via its own managed tree rather than modifying that other install.
+    companion = not (prefix / "lib/bifrost" / DESKTOP_REGISTRY).is_file()
+    changed, removed = sync(tree, source_plan(pending, desktop_companion=companion), verify, dry_run)
     if dry_run:
         return
     try:  # only a label: absent without git or outside a checkout (an installed package's setup tree)
@@ -507,10 +609,6 @@ def install(prefix, verify, dry_run, build=True):
     except OSError:
         revision = ""
     pair = paired_emulator()
-    newer = newer_source(pair[0]) if pair and (ROOT / "Makefile").is_file() else None
-    if newer:
-        print(f"note: {pair[0]} is older than {newer.relative_to(ROOT)}. Run make first, then install again, so that the "
-              "emulator and Asgard come from the same sources.", file=sys.stderr)
     emulator = {"sha256": pair[1], "path": str(pair[0])} if pair else None
     write_marker(tree, complete=True, source_revision=revision or None, updated_at=int(time.time()), emulator=emulator)
     if changed or removed:
@@ -518,7 +616,7 @@ def install(prefix, verify, dry_run, build=True):
         compileall.compile_dir(tree / "Tools/Android", quiet=2)
     wrapper = write_wrapper(prefix)
     print(f"Asgard installed in {tree}\nCommand: {wrapper}\n"
-          "bifrost-emu app.apk finds it automatically (see Docs/Android/ANDROID_APK.md).")
+          "bifrost-emu app.apk finds it automatically (see Docs/Players/ANDROID_APK.md).")
     if not qt_widgets():
         print("note: the desktop launcher (asgard launcher) needs PySide6 or PyQt6, neither of which is installed for this\n"
               "  Python: Scripts/Setup/install-deps.sh installs PyQt6, or pip install PySide6.\n"
@@ -561,7 +659,8 @@ def main():
     where.add_argument("--prefix", type=Path, help="install under DIR/share/bifrost and DIR/bin")
     parser.add_argument("--dry-run", action="store_true", help="list what would change and write nothing")
     parser.add_argument("--no-build", action="store_true",
-                        help="do not build what is missing or out of date first; stop at what is missing")
+                        help="do not build first; stop if anything is missing or out of date")
+    parser.add_argument("--offline", action="store_true", help="use existing files only; never build or download")
     parser.add_argument("--verify", action="store_true", help="compare contents as well as size and time")
     parser.add_argument("--check-prefix", action="store_true",
                         help="check that this prefix can be installed to, change nothing and stop")
@@ -574,7 +673,7 @@ def main():
         elif args.uninstall:
             uninstall(prefix)
         else:
-            install(prefix, args.verify, args.dry_run, build=not args.no_build)
+            install(prefix, args.verify, args.dry_run, build=not (args.no_build or args.offline), offline=args.offline)
     except PermissionError as error:
         sys.exit(f"error: {error}\n  Run it as the user (or with sudo) that owns {prefix}.")
 

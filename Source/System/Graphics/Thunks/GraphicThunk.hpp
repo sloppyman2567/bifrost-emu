@@ -63,6 +63,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -87,6 +88,11 @@ public:
     // Whether thunking is enabled (BIFROST_THUNK_GRAPHICS=1 env var).
     // When false, resolve() always returns 0 and dispatch() is a no-op.
     bool enabled() const;
+    // The process lifecycle keeps SDL conversion descriptors coherent over
+    // fork and closes the old image's descriptors on exec.
+    std::mutex* sdl_iconv_mutex_for_fork();
+    void clear_sdl_iconv();
+    void abandon_sdl_iconv_after_fork();
     // ── Lifecycle ────────────────────────────────────────────────────
     // Initialize the thunk: allocate the guest trampoline page and
     // register the known GL/EGL/SDL2 entry points. Idempotent —
@@ -182,6 +188,8 @@ public:
     using SdlThreadRunner = std::function<uint64_t(
         CPU& cpu, uint32_t op, uint64_t a0, uint64_t a1, uint64_t a2)>;
     void set_sdl_thread_runner(SdlThreadRunner runner);
+    // Borrow the current guest-visible executable path for SDL_GetBasePath.
+    void set_guest_executable_path(const std::string& path);
     // ── SDL shutdown wakeup ────────────────────────────────────────────
     // SDL_CreateThread spawns REAL host threads that run the
     // guest thread function. When the guest calls exit_group, only the
@@ -239,6 +247,7 @@ private:
     // it from dispatch()", nullopt continues to the next stage
     // (GraphicThunk/SpecialPolicies.cpp, Callbacks.cpp, FloatABI.cpp).
     std::optional<int64_t> dispatch_special_policies_(CPU& cpu, const SymbolEntry& entry);
+    std::optional<uint64_t> call_guest_rwops_(CPU& cpu, const SymbolEntry& entry);
     std::optional<int64_t> dispatch_guest_callbacks_(CPU& cpu, const SymbolEntry& entry);
     std::optional<int64_t> dispatch_float_abi_(CPU& cpu, const SymbolEntry& entry);
     // Per-library registration helpers (GraphicThunk/GraphicThunk.cpp).

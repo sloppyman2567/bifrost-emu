@@ -2,16 +2,18 @@
 
 Sign-in is microG's own UI (GmsCore's LoginActivity: Google's embedded setup page in a
 WebView), run as a session of the provisioned com.google.android.gms system app. Accounts are
-stored by the guest account service in each root; this module keeps one copy of them, with the
-device registration microG made for them, under <state>/.google and imports it into every app
-root at launch, so one sign-in serves every app. A root that signs in or out during a session
-publishes its accounts when the session ends.
+stored by the guest account service in each root; this module keeps one copy of the Google accounts, with the
+device registration microG made for them, under <state>/.google and imports it at launch into the root of microG's
+own app and of every app switched on to use it (the google_account setting), so one sign-in serves them. Such a root
+publishes its sign-in when a session changed it; a root switched off has it taken out. An app can read its root's
+copy, since the account service runs in its processes.
 
 An app that starts one of microG's Activities (Google Sign-In, the account chooser, a consent
 screen) reaches the same session through ActivityRelay: the guest stages the Intent in its
 cache, the relay runs that Activity as the system app's session in a window of its own, and the
 result (plus the shared accounts) goes back to the app.
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -43,6 +45,10 @@ ACTIVE = ("preparing", "running", "stopping", "starting")
 CLASS = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.]*\Z")
 SHARED = ".google"
 ACCOUNTS = "data/system/users/0/bifrost-accounts.json"
+# The per-app switch (android_settings). Without a saved choice only an app that already holds the account may use it.
+SETTING = "google_account"
+# What microG keeps in a root beside the accounts; all of it leaves a root switched off.
+MICROG_DATA = tuple(f"data/{user}/0/{package}" for user in ("user", "user_de") for package in (GMS, "com.android.vending"))
 # What ties an account to the device microG registered it from (its check-in identity, the
 # services configuration and the account caches). Settings such as the attestation toggle
 # (com.google.android.gms_preferences.xml) stay per root.
@@ -61,7 +67,7 @@ GAMES_PROFILE_NOTICE = """Allowing this lets microG create a Google Play Games p
 that has none, the first time a game signs in to Play Games with it. microG asks Google for a
 gamer tag, sets the profile hidden and not discoverable, and the account then has a Play Games
 profile at Google until you delete it in Play Games settings. Nothing is created unless an
-account without a profile signs in to a game. It applies to every account and app on this device."""
+account without a profile signs in to a game. It applies to every account, and every app you let use one."""
 
 
 def app_directory(state):
@@ -74,7 +80,7 @@ def prepare(state, activity=LOGIN_ACTIVITY, request=None, requester=None):
     `request` is the host directory of an app's staged request for that Activity and `requester`
     the app (package and label) that asked, which Asgard shows while the window is open."""
     directory = app_directory(state)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     from android_sessions import publish
     publish(directory / "package.json", {
         "schema_version": 1, "package": GMS, "label": "Google account", "system": True,
@@ -91,8 +97,104 @@ def digest(path):
 
 
 def stamp(root):
-    """Content hash of the files that carry accounts, as a mapping."""
-    return {name: digest(root / name) for name in IDENTITY}
+    """Content hash of what carries the sign-in, as a mapping. Of the account file only the Google accounts count:
+    the rest of it is the app's own."""
+    entries = google_accounts(root / ACCOUNTS)
+    found = {name: digest(root / name) for name in IDENTITY if name != ACCOUNTS}
+    found[ACCOUNTS] = None if entries is None else hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+    return found
+
+
+def google_accounts(path):
+    """The Google accounts saved in an account file, secrets included; None without a readable file."""
+    try:
+        document = json.loads(read_regular(path))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict) or document.get("version") != 1 or not isinstance(document.get("accounts"), list):
+        return None
+    return [entry for entry in document["accounts"] if isinstance(entry, dict) and entry.get("type") == ACCOUNT_TYPE]
+
+
+def below(root, name):
+    """root/name, refused when a link the guest made leads its directory elsewhere: the host rewrites and removes there."""
+    path = root / name
+    if os.path.realpath(path.parent) != os.path.normpath(os.path.join(os.path.realpath(root), os.path.dirname(name))):
+        raise OSError(f"Refusing a redirected app directory: {path.parent}")
+    return path
+
+
+def set_google_accounts(path, entries, keep_others=True):
+    """Make `entries` the Google accounts of the account file at `path`, keeping its other accounts unless told not to,
+    under the lock the guest's account service takes (FrameworkAccountStore)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.lockf(descriptor, fcntl.LOCK_EX)
+        try:
+            document = json.loads(read_regular(path))
+            others = [entry for entry in document["accounts"]
+                      if not (isinstance(entry, dict) and entry.get("type") == ACCOUNT_TYPE)]
+            revision = int(document.get("revision", 0))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            others, revision = [], 0
+        _copy_text(path, {"version": 1, "revision": revision + 1, "accounts": (others if keep_others else []) + entries})
+    finally:
+        os.close(descriptor)
+
+
+def holds_sign_in(root):
+    """Whether an app root has a Google account in it."""
+    return bool(google_accounts(root / ACCOUNTS))
+
+
+def allowed(app):
+    """Whether the app in directory `app` may use the device's Google sign-in: its saved switch, and without one only an
+    app that already holds the account, as every app got it before there was a switch."""
+    choice = android_settings.load(app).get(SETTING)
+    return holds_sign_in(app / "managed/rootfs") if choice is None else choice
+
+
+def withdraw(root):
+    """Take the device's sign-in out of an app root that may not have it: its Google accounts and what microG keeps
+    there (registration, caches, preferences). Other accounts stay, and a root that never received it is left alone."""
+    root = Path(root)
+    if not (root / MARKER).exists() and not holds_sign_in(root): return False
+    for name in MICROG_DATA:
+        path = below(root, name)
+        if path.is_symlink() or path.is_file(): path.unlink()
+        elif path.is_dir(): shutil.rmtree(path)
+    if is_regular(root / ACCOUNTS): set_google_accounts(below(root, ACCOUNTS), [])
+    below(root, MARKER).unlink(missing_ok=True)  # last: until here a failure is tried again
+    return True
+
+
+def prepare_session(app, root, system=False):
+    """Before a session of `app`: put the sign-in into the root of microG's own app (`system`) or of an app that may use
+    it, and take it out of any other. Returns whether this session shares it."""
+    if not (system or allowed(app)):
+        withdraw(root)
+        return False
+    settings = android_settings.load(app)
+    if not system and settings.get(SETTING) is None:  # it had the account already: keep that as its choice
+        android_settings.save(app, {**settings, SETTING: True})
+    import_shared(app.parent, root)
+    # The user's choice about letting microG create a Play Games profile (off until chosen).
+    apply_games_profile(app.parent, root)
+    return True
+
+
+def switch_saved(app):
+    """After an app's settings were saved: take the sign-in out of one now switched off, at once unless it is running
+    (its next launch does). Returns False when it has to wait."""
+    if android_settings.load(app).get(SETTING) is not False: return True
+    from android_package import app_lock
+    try:
+        with app_lock(app, blocking=False):
+            withdraw(app / "managed/rootfs")
+    except ValueError:
+        return False
+    return True
 
 
 def read_accounts(path):
@@ -158,9 +260,10 @@ def _copy(source, target):
 
 
 def import_shared(state, root):
-    """Bring the shared accounts into an app root before its session starts."""
+    """Bring the shared sign-in into an app root that may use it; the root keeps its other accounts."""
     shared = Path(state) / SHARED
-    if not (shared / ACCOUNTS).is_file(): return False
+    entries = google_accounts(shared / ACCOUNTS)
+    if entries is None: return False
     current = stamp(shared)
     marker = root / MARKER
     try:
@@ -169,7 +272,8 @@ def import_shared(state, root):
         pass
     for name in IDENTITY:
         source, target = shared / name, root / name
-        if source.is_file(): _copy(source, target)
+        if name == ACCOUNTS: set_google_accounts(below(root, name), entries)
+        elif source.is_file(): _copy(source, target)
         else: target.unlink(missing_ok=True)
     _copy_text(marker, current)
     return True
@@ -177,9 +281,22 @@ def import_shared(state, root):
 
 def _copy_text(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_name(path.name + ".tmp")
-    pending.write_text(json.dumps(value, sort_keys=True) + "\n")
-    pending.replace(path)
+    # A temporary file is owner-only, as the account file this may replace must stay.
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(json.dumps(value, sort_keys=True) + "\n")
+            stream.flush()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def shared_directory(state):
+    """The shared copy's directory, closed to other users from the start."""
+    directory = Path(state) / SHARED
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
 
 
 def games_profile_allowed(state):
@@ -192,7 +309,7 @@ def games_profile_allowed(state):
 
 
 def set_games_profile(state, allowed):
-    _copy_text(Path(state) / SHARED / GAMES_PROFILE, {"version": 1, "allow_create_player": bool(allowed)})
+    _copy_text(shared_directory(state) / GAMES_PROFILE, {"version": 1, "allow_create_player": bool(allowed)})
 
 
 def apply_games_profile(state, root):
@@ -233,17 +350,21 @@ def apply_games_profile(state, root):
 
 
 def publish_shared(state, root):
-    """Publish a root's accounts if its session changed them."""
+    """Publish a root's sign-in if its session changed it. Only Google accounts are shared."""
     current = stamp(root)
     marker = root / MARKER
     try:
-        if json.loads(marker.read_text()) == current: return False
+        imported = json.loads(marker.read_text())
     except (OSError, ValueError):
-        pass
-    if not (root / ACCOUNTS).is_file(): return False
-    shared = Path(state) / SHARED
+        imported = None
+    if imported == current: return False
+    entries = google_accounts(root / ACCOUNTS)
+    # Nothing was brought in and nothing signed in here: there is nothing to sign out of either.
+    if entries is None or (imported is None and not entries): return False
+    shared = shared_directory(state)
     for name in IDENTITY:
-        if (root / name).is_file(): _copy(root / name, shared / name)
+        if name == ACCOUNTS: set_google_accounts(shared / name, entries, keep_others=False)
+        elif (root / name).is_file(): _copy(root / name, shared / name)
         else: (shared / name).unlink(missing_ok=True)
     _copy_text(marker, stamp(shared))
     return True
@@ -302,7 +423,6 @@ def session_options(emu, emu_args, no_jit, window_plugin):
     options, arguments = ["--emu", str(emu)], list(emu_args)
     for index, argument in enumerate(arguments):
         if argument == "--android-binder-broker": options += ["--binder-broker", arguments[index + 1]]
-        elif argument.startswith(("--window-stats", "--no-window-stats")): options.append(argument)
     if no_jit: options.append("--no-jit")
     if window_plugin: options += ["--android-window-plugin", str(window_plugin)]
     return options
@@ -318,8 +438,10 @@ def alive(pid):
 class ActivityRelay:
     """Runs the microG Activities that an app's guest asks for, one window each."""
 
-    def __init__(self, state, root, options):
-        self.state, self.root, self.options = Path(state), Path(root).resolve(), list(options)
+    def __init__(self, state, root, options, refuse=None):
+        """`refuse` is given for an app that may not use the Google account: it reports a request instead of opening a
+        window, which would run with the account and answer the app."""
+        self.state, self.root, self.options, self.refuse = Path(state), Path(root).resolve(), list(options), refuse
         self.stopped, self.threads, self.lock = threading.Event(), [], threading.Lock()
         self.last = None  # supervisor PID of the last session this relay started
 
@@ -348,6 +470,9 @@ class ActivityRelay:
             request = json.loads(read_regular(directory / "request.json"))
             package, _, name = request["component"].partition("/")
             if package != GMS or not CLASS.match(name): raise ValueError("Not a Play services Activity")
+            if self.refuse:
+                self.refuse()
+                raise PermissionError("This app is not allowed to use the Google account (setting google_account)")
             self.session(directory, name)
             nested = directory / "nested.json"
             if is_regular(nested): result.update(json.loads(read_regular(nested)))
@@ -379,8 +504,13 @@ class ActivityRelay:
         while self.last is not None and alive(self.last) and time.monotonic() < deadline: time.sleep(.1)
         if control(app).get("state") in ACTIVE: raise RuntimeError("A Google window is already open")
         prepare(self.state, activity, directory, self.requester(directory))
-        # This process carries the game's saved settings. The Google window keeps its own size: it must not save over the game's.
-        environment = {k: v for k, v in os.environ.items() if k not in android_settings.WINDOW_ENVIRONMENT}
+        # Don't pass the game's window settings through the new supervisor.
+        environment = android_settings.auxiliary_environment(os.environ)
+        for name in android_settings.WINDOW_ENVIRONMENT:
+            environment.pop(name, None)
+        # microG's sign-in consent screen (signin_confirm.xml) paints a white card but takes its text colours from the
+        # system theme, so at night the text all but vanishes. The Google window opens light unless a theme is fixed.
+        if not environment.get("BIFROST_ANDROID_THEME"): environment["BIFROST_ANDROID_THEME"] = "light"
         started = android_package.start_background(GMS, self.state, self.options, environment)
         pid, stopping, ended = started.get("supervisor_pid"), False, None
         self.last = pid

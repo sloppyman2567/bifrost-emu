@@ -12,6 +12,7 @@
 // This file is a friend of Emulator (see core/emulator.h) so it can
 // access private state: threads_, threads_mu_, next_tid_, alive_threads_.
 #include "System/Core/Emulator.hpp"
+#include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "System/Core/CrashReport.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/DebugFlags.hpp"
@@ -21,6 +22,7 @@
 #include "System/Loader/DynamicLinker.hpp"  // allocate_thread_tls (SDL threads)
 #include "System/Loader/GuestLibcSymbol.hpp"
 #include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/PersistentCache.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"    // GraphicThunk::wake_sdl_semaphores (stop_sdl_threads)
 #include "System/Audio/AudioThunk.hpp"
@@ -87,8 +89,8 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
     // for table mutations, released before block execution.
     // Opt out via BIFROST_NO_SHARED_JIT=1 for per-thread JIT (lock-free,
     // 64 MiB per thread).
-    // Shared mode re-reads the current instance on every dispatch: a full code cache is replaced
-    // by a fresh FrostJIT (Emulator::renew_jit).
+    // Shared mode re-reads the current instance on every dispatch: a full code cache that cannot
+    // recycle its chunks is replaced by a fresh FrostJIT (Emulator::renew_jit).
     FrostJIT* own_jit = gt->jit.get();
     bool use_jit = (own_jit != nullptr || emu->jit_.get() != nullptr);
     constexpr uint64_t HANG_LIMIT = 50'000'000;
@@ -306,6 +308,14 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
     cpu.rseq_registered = false;
     cpu.rseq_addr = 0;
     cpu.rseq_sig = 0;
+    // A host-fork child has no main() below a worker's host thread: after a group exit, returning would end only this
+    // thread, and the emulator's own threads (each child starts a debugger service) would keep the dead process alive,
+    // so the parent's wait never returns. End it as the guest ended: by its fatal signal, else with its code.
+    if (emu->host_fork_child() && emu->group_exit_requested()) {
+        PersistentCache::flush_all();  // _exit skips the atexit flush
+        Emulator::exit_by_guest_signal();  // returns when no signal killed the guest
+        ::_exit(emu->group_exit_code_.load(std::memory_order_acquire));
+    }
     emu->decrement_alive_threads();
     // Final action: mark reapable, then return. Must be the LAST statement
     // (reap_finished_threads may join and drop the last shared_ptr).
@@ -900,11 +910,17 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     // descriptor table, the JIT list and the guest memory index. Try them all and release on any failure, so no lock is waited
     // for while another is held and threads that nest them in a different order cannot deadlock with the fork.
     std::unique_lock<std::mutex> comm_lock(comm_mu_, std::defer_lock);
+    std::unique_lock<std::mutex> linux_children_lock(linux_children_mu_, std::defer_lock);
+    std::unique_lock<std::mutex> signal_lock(signals_.mutex_for_fork(), std::defer_lock);
     std::array<std::unique_lock<std::mutex>, FUTEX_SHARDS> futex_locks;
     for (size_t i = 0; i < FUTEX_SHARDS; ++i)
         futex_locks[i] = std::unique_lock<std::mutex>(futex_shards_[i].mu, std::defer_lock);
     std::unique_lock<std::mutex> threads_lock(threads_mu_, std::defer_lock);
     std::unique_lock<std::mutex> sdl_threads_lock(sdl_threads_mu_, std::defer_lock);
+    auto* graphics = dyn_linker_ ? graphics_.thunk() : nullptr;
+    std::unique_lock<std::mutex> sdl_iconv_lock;
+    if (auto* mu = graphics ? graphics->sdl_iconv_mutex_for_fork() : nullptr)
+        sdl_iconv_lock = std::unique_lock<std::mutex>(*mu, std::defer_lock);
     std::unique_lock<std::mutex> descriptors_lock(fds_.mutex_for_fork(), std::defer_lock);
     std::unique_lock<std::mutex> timers_lock(timers_.mutex_for_fork(), std::defer_lock);
     std::unique_lock<std::mutex> jit_list_lock(jit_.mutex_for_fork(), std::defer_lock);
@@ -932,14 +948,15 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     const auto release_all = [&] {
         unlock_jits();
         for (auto* lock : {&memory_lock}) if (lock->owns_lock()) lock->unlock();
-        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &sdl_threads_lock, &threads_lock, &comm_lock})
+        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &sdl_iconv_lock, &sdl_threads_lock, &threads_lock, &comm_lock, &signal_lock, &linux_children_lock})
             if (lock->owns_lock()) lock->unlock();
         for (auto& lock : futex_locks) if (lock.owns_lock()) lock.unlock();
     };
     const auto try_all = [&] {
-        bool held = comm_lock.try_lock();
+        bool held = linux_children_lock.try_lock() && signal_lock.try_lock() && comm_lock.try_lock();
         for (size_t i = 0; held && i < FUTEX_SHARDS; ++i) held = futex_locks[i].try_lock();
-        held = held && threads_lock.try_lock() && sdl_threads_lock.try_lock() && descriptors_lock.try_lock() &&
+        held = held && threads_lock.try_lock() && sdl_threads_lock.try_lock() &&
+               (!sdl_iconv_lock.mutex() || sdl_iconv_lock.try_lock()) && descriptors_lock.try_lock() &&
                timers_lock.try_lock() && jit_list_lock.try_lock() && memory_lock.try_lock() && lock_jits();
         if (!held) release_all();
         keep_jit = held && !jits_locked.empty();
@@ -952,6 +969,8 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
             if (std::chrono::steady_clock::now() >= deadline) {
                 // Never worse than before: the locks that were always taken, and a child that may inherit the rest.
                 fprintf(stderr, "[fork] could not quiesce all locks within 3 s; forking without them\n");
+                linux_children_lock.lock();
+                signal_lock.lock();
                 comm_lock.lock();
                 for (auto& lock : futex_locks) lock.lock();
                 break;
@@ -963,9 +982,22 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     const pid_t forking_pid = ::getpid();
     pid_t child_pid = ::fork();
     debugger_->fork_return(child_pid == 0);
+    if (sdl_iconv_lock.owns_lock()) sdl_iconv_lock.unlock();
+    else if (child_pid == 0 && graphics) graphics->abandon_sdl_iconv_after_fork();
     if (child_pid < 0) {
         return -1;
     }
+    if (child_pid > 0 && !android_runtime_) linux_children_.insert_or_assign(child_pid, false);
+    if (child_pid == 0) {
+        linux_children_.clear();
+        recently_reaped_linux_children_.fill({});
+        linux_child_observers_.clear();
+        observed_discarded_linux_children_.clear();
+        recently_reaped_linux_child_ = 0;
+        linux_child_exit_pending_.store(false, std::memory_order_relaxed);
+    }
+    signal_lock.unlock();
+    linux_children_lock.unlock();
     if (child_pid == 0) {
         tracy_fork_child();
         host_fork_child_ = true;
@@ -1046,6 +1078,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         parent_cpu.pending_head.store(parent_cpu.pending_tail.load());
         shared_sigpending_.store(0);
         shared_siginfo_valid_ = 0;
+        shared_linux_realtime_.clear();
         vfs_.set_self_pid(child_tid, fork_parent_pid_);
         mem_.uffd_drop_registrations();
         if ((flags & BIFROST_CLONE_CHILD_SETTID) && ctid_ptr) {
@@ -1082,10 +1115,12 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         // can throw and destroying them calls std::terminate. Leak the
         // handles instead — a forked child normally execve()s immediately,
         // and a child that doesn't gets a clean single-threaded state
-        // (alive_threads_=0 re-enables the single-thread futex fast path).
+        // (alive_threads_=0 re-enables the single-thread futex paths).
         // threads_mu_ and sdl_threads_mu_ are still held from before the fork (unlocked here), or, after the
         // fallback above, locked here as they always were.
         if (!threads_lock.owns_lock()) threads_lock.lock();
+        for (auto& fd : linux_signalfds_)
+            if (auto node = fd.lock()) node->after_fork_child();
         (void)new std::vector<std::shared_ptr<GuestThread>>(std::move(threads_));
         threads_lock.unlock();
         if (!sdl_threads_lock.owns_lock()) sdl_threads_lock.lock();

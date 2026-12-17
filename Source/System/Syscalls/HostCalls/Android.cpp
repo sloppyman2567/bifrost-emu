@@ -20,6 +20,28 @@
 #include <string>
 #include <vector>
 namespace arm64emu {
+// Return a one-based visible pixel index, or zero if transparent. Count all
+// visible pixels in the high word only for the first-show diagnostic. After
+// a blank frame only the damaged rectangle can have become visible.
+static int64_t popup_visibility(const uint32_t *rows, int w, int h, int stride, frost::PixelBox dirty,
+                                int64_t previous, bool count) {
+    if (!count && previous > 0 && previous <= w * h) {
+        const int at = previous - 1;
+        if (rows[(at / w) * stride + at % w] >> 24) return previous;
+    }
+    if (previous) dirty = frost::PixelBox::of(0, 0, w, h);
+    int64_t first = 0, total = 0;
+    for (int y = dirty.y0; y < dirty.y1; ++y) {
+        for (int x = dirty.x0; x < dirty.x1; ++x) {
+            if (!(rows[y * stride + x] >> 24)) continue;
+            if (!first) first = y * w + x + 1;
+            if (!count) return first;
+            ++total;
+        }
+    }
+    return (total << 32) | first;
+}
+
 int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
     switch (num) {
         case 0x100E: { // Native APK launcher event/input-queue adapter.
@@ -36,23 +58,28 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (!result && !manager.open_host_window()) result = -ENODEV;
                 if (!result) manager.looper_prepare(cpu.tid, 1);
                 ret_host(result);
-            } else if (cpu.regs[0] == 3) {
+            } else if (cpu.regs[0] == 3 || cpu.regs[0] == 33) {
                 // Private managed-window ABI: 55 64-bit words, up to eight
                 // touch pointers. Floats occupy the low 32 bits; no host
-                // pointers cross this boundary.
+                // pointers cross this boundary. 33, before app code runs, takes
+                // only the gamepads already connected, one record per call.
+                const bool startup = cpu.regs[0] == 33;
                 uint64_t data[55]{};
                 const uint64_t address = cpu.regs[1];
                 try { emu.mem().check_access(address, sizeof(data), Memory::GUEST_PROT_WRITE); }
                 catch (const EmuError&) { ret_host(-EFAULT); return 0; }
-                manager.pump_host_events(nullptr);
-                // Java's MessageQueue owns a different platform Looper.
-                // Dispatch callbacks registered through the app's adapter on
-                // this same UI thread, without blocking its Handler.
-                manager.looper_poll(cpu, 0, nullptr, nullptr, nullptr, false);
+                if (!startup) {
+                    manager.pump_host_events(nullptr);
+                    // Java's MessageQueue owns a different platform Looper.
+                    // Dispatch callbacks registered through the app's adapter on
+                    // this same UI thread, without blocking its Handler.
+                    manager.looper_poll(cpu, 0, nullptr, nullptr, nullptr, false);
+                }
                 data[1] = manager.quit_requested();
                 data[2] = manager.width(); data[3] = manager.height();
                 uint64_t event = 0;
-                if (!manager.queue_get_event(manager.input_queue_handle(), &event, true)) {
+                if (startup ? manager.take_gamepad_connection(&event)
+                            : !manager.queue_get_event(manager.input_queue_handle(), &event, true)) {
                     data[0] = manager.event_type(event);
                     data[5] = manager.event_source(event);
                     data[6] = manager.event_device_id(event);
@@ -69,9 +96,11 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                         data[13] = length;
                         std::memcpy(&data[14], text, length);
                     } else if (data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_VISIBILITY) ||
-                               data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_THEME)) {
-                        // The window's visibility (word 4 = 1 visible, 0 not) or the desktop's colour scheme (1 dark,
-                        // 0 light); word 12 the host's time (CLOCK_MONOTONIC ns).
+                               data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_THEME) ||
+                               data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_CLIPBOARD)) {
+                        // The window's visibility (word 4 = 1 visible, 0 not), the desktop's colour scheme (1 dark,
+                        // 0 light) or new desktop clipboard text (op 31 takes it); word 12 the host's time
+                        // (CLOCK_MONOTONIC ns).
                         data[4] = manager.motion_action(event);
                         data[12] = manager.motion_event_time(event);
                     } else if (data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_DEVICE)) {
@@ -168,37 +197,37 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 8) { // Managed audio: started host output streams.
                 ret_host(static_cast<int64_t>(emu.audio().active_streams()));
             }
-            else if (cpu.regs[0] == 9) { // Framework popup window: id, x, y, w, h, ARGB rows; x2: changed x, y, w, h or 0.
+            else if (cpu.regs[0] == 9 || cpu.regs[0] == 34) {
+                // 9: packed straight ARGB (dim layers and old launchers). 34: a locked
+                // premultiplied RGBA Image plane, with a row stride in pixels.
+                const bool image = cpu.regs[0] == 34;
                 try {
-                    int64_t record[6];
-                    emu.mem().read(cpu.regs[1], record, sizeof(record));
-                    const int64_t w = record[3], h = record[4];
-                    if (record[0] < 0 || record[0] > UINT32_MAX || w <= 0 || h <= 0 ||
-                        w > 8192 || h > 8192 || std::abs(record[1]) > 65536 || std::abs(record[2]) > 65536) {
+                    int64_t record[7]{}, changed[6]{};
+                    emu.mem().read(cpu.regs[1], record, (image ? 7 : 6) * sizeof(int64_t));
+                    const int64_t w = record[3], h = record[4], stride = image ? record[6] : w;
+                    if (record[0] < 0 || record[0] > UINT32_MAX || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
+                        record[1] < -65536 || record[1] > 65536 || record[2] < -65536 || record[2] > 65536 ||
+                        stride < w || stride > 16384 || (image && (!cpu.regs[2] || (record[5] & 3)))) {
                         ret_host(-EINVAL); return 0;
                     }
-                    // The rows are the guest's own memory: hand the popup the host address of
-                    // that range instead of copying a whole frame out of it first.
-                    const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
-                    const uint8_t *rows = emu.mem().guest_to_host_ptr(
-                            static_cast<uint64_t>(record[5]), Memory::GUEST_PROT_READ, bytes);
+                    if (cpu.regs[2]) emu.mem().read(cpu.regs[2], changed, (image ? 6 : 4) * sizeof(int64_t));
+                    // Image.Plane need not include padding after its last row.
+                    const size_t bytes = ((h - 1) * stride + w) * 4;
+                    const auto *rows = reinterpret_cast<const uint32_t *>(emu.mem().guest_to_host_ptr(
+                            static_cast<uint64_t>(record[5]), Memory::GUEST_PROT_READ, bytes));
                     if (!rows) { ret_host(-EFAULT); return 0; }
-                    // Only that part of the rows changed since this popup's last show; 0 (older
-                    // callers, dim layers) means all of them. The layer clips it to w x h.
-                    if (cpu.regs[2]) {
-                        int64_t changed[4];
-                        emu.mem().read(cpu.regs[2], changed, sizeof(changed));
-                        const frost::PixelBox box = frost::PixelBox::of(changed[0], changed[1], changed[2], changed[3]).clipped(
-                                int32_t(w), int32_t(h));
-                        ret_host(manager.update_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
-                                                      int32_t(record[2]), int32_t(w), int32_t(h),
-                                                      reinterpret_cast<const uint32_t *>(rows),
-                                                      box.x0, box.y0, box.width(), box.height()));
-                    } else {
-                        ret_host(manager.show_popup(static_cast<uint32_t>(record[0]), int32_t(record[1]),
-                                                    int32_t(record[2]), int32_t(w), int32_t(h),
-                                                    reinterpret_cast<const uint32_t *>(rows)));
+                    const uint32_t id = record[0];
+                    const int32_t x = record[1], y = record[2];
+                    if (!cpu.regs[2]) { ret_host(manager.show_popup(id, x, y, w, h, rows)); return 0; }
+                    const auto box = frost::PixelBox::of(changed[0], changed[1], changed[2], changed[3]).clipped(w, h);
+                    int64_t visible = 0;
+                    if (image) {
+                        visible = popup_visibility(rows, w, h, stride, box, changed[4], changed[5] != 0);
+                        if (!visible) { ret_host(0); return 0; }
                     }
+                    const int result = manager.update_popup(id, x, y, w, h, rows, box.x0, box.y0,
+                                                            box.width(), box.height(), image ? stride : 0);
+                    ret_host(result ? result : visible);
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 10) { // Framework popup window removed.
@@ -228,6 +257,24 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 30) { // Managed display: the display clock's period in nanoseconds.
                 if (!manager.ready()) { ret_host(-ENODEV); return 0; }
                 ret_host(static_cast<uint64_t>(manager.vsync_period_ns()));
+            }
+            else if (cpu.regs[0] == 31) { // Managed clipboard: new desktop text into x1 (x2 bytes); its length, 0 none.
+                if (cpu.regs[2] < BIFROST_WINDOW_CLIPBOARD_MAX) { ret_host(-EINVAL); return 0; }
+                try { emu.mem().check_access(cpu.regs[1], BIFROST_WINDOW_CLIPBOARD_MAX, Memory::GUEST_PROT_WRITE); }
+                catch (const EmuError&) { ret_host(-EFAULT); return 0; }
+                std::string text;
+                const int result = manager.take_clipboard(text);
+                if (result != 1) { ret_host(result); return 0; }
+                emu.mem().write(cpu.regs[1], text.data(), text.size());
+                ret_host(text.size());
+            }
+            else if (cpu.regs[0] == 32) { // Managed clipboard: the app's copy, x2 bytes of UTF-8 at x1 (0 clears it).
+                if (cpu.regs[2] > BIFROST_WINDOW_CLIPBOARD_MAX) { ret_host(-EINVAL); return 0; }
+                try {
+                    std::string text(cpu.regs[2], '\0');
+                    if (!text.empty()) emu.mem().read(cpu.regs[1], &text[0], text.size());
+                    ret_host(manager.share_clipboard(std::move(text)));
+                } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 27) { // Managed display: the desktop's colour scheme, 2 dark, 1 light, 0 unknown.
                 if (!manager.ready()) { ret_host(-ENODEV); return 0; }
@@ -390,19 +437,8 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                     const uint8_t* source = emu.mem().guest_to_host_ptr(
                             static_cast<uint64_t>(r[13]), Memory::GUEST_PROT_READ, static_cast<size_t>(size));
                     if (!source) { ret_host(-EFAULT); return 0; }
-                    static thread_local std::vector<uint32_t> argb;
-                    argb.resize(static_cast<size_t>(w * h));
-                    for (int64_t row = 0; row < h; ++row) {
-                        const uint8_t* in = source + (top + row - crop_top) * r[15] +
-                                                    (left - crop_left) * r[16];
-                        uint32_t* out = argb.data() + row * w;
-                        for (int64_t col = 0; col < w; ++col, in += 4)
-                            out[col] = (static_cast<uint32_t>(in[3]) << 24) |
-                                       (static_cast<uint32_t>(in[0]) << 16) |
-                                       (static_cast<uint32_t>(in[1]) << 8) |
-                                       static_cast<uint32_t>(in[2]);
-                    }
-                    ret_host(manager.present_pixels(handle, r[1], r[2], w, h, argb.data()));
+                    ret_host(manager.present_rgba(handle, r[1], r[2], w, h,
+                            source + (top - crop_top) * r[15] + (left - crop_left) * r[16], r[15]));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else ret_host(-EINVAL);

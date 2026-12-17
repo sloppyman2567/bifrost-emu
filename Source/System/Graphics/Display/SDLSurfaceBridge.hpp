@@ -23,7 +23,9 @@ private:
         SDL_Surface* host = nullptr;
         uint64_t meta = 0, pixels = 0, owned_pixels = 0, window = 0;
         size_t pixel_bytes = 0;
-        // From-surfaces retain their pixel pointer for their entire lifetime.
+        // The host retains this padded mirror, but the caller owns only the
+        // active row bytes of its view. The guest's pitch can include neighbors.
+        size_t external_row_bytes = 0;
         std::vector<uint8_t> external_host_pixels;
     };
     static constexpr size_t kMetaBytes = 4096;
@@ -35,7 +37,8 @@ private:
     void push(Memory& mem, Surface& s);
     void publish(Memory& mem, Surface& s, bool write_pixels);
     uint64_t wrap(Memory& mem, SDL_Surface* host, uint64_t window = 0,
-                  uint64_t external_guest = 0, std::vector<uint8_t> external = {});
+                  uint64_t external_guest = 0, std::vector<uint8_t> external = {},
+                  size_t external_row_bytes = 0);
     void erase(Memory& mem, uint64_t guest, bool free_host);
 };
 } // namespace arm64emu

@@ -46,7 +46,32 @@ static void* identity_worker(void* unused) {
         return (void*)1;
     return 0;
 }
+static void* binder_lifetime_worker(void* context) {
+    int fd = *(const int*)context;
+    int32_t version = 0;
+    if (ioctl(fd, BF_BINDER_VERSION, &version) < 0) return (void*)(intptr_t)errno;
+    if (version != 8) return (void*)(intptr_t)EPROTO;
+    if (ioctl(fd, BF_BINDER_THREAD_EXIT, 0) < 0) return (void*)(intptr_t)errno;
+    return 0;
+}
+static int binder_thread_lifetime(void) {
+    int fd = open("/dev/binder", O_RDWR | O_CLOEXEC);
+    CHECK(fd >= 0);
+    // Keep one endpoint open, but never have more than one worker active.
+    for (int i = 0; i < 1100; ++i) {
+        pthread_t thread;
+        void* result;
+        CHECK(!pthread_create(&thread, 0, binder_lifetime_worker, &fd));
+        CHECK(!pthread_join(thread, &result));
+        if (result) fprintf(stderr, "Binder lifetime: worker %d failed with errno %d\n", i + 1, (int)(intptr_t)result);
+        CHECK(!result);
+    }
+    close(fd);
+    puts("PROCESS_THREAD_LIFETIME_OK");
+    return 0;
+}
 int main(int argc,char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "lifetime")) return binder_thread_lifetime();
     CHECK(getpid()==syscall(SYS_gettid));
     leader=getpid();CHECK(signal(SIGUSR1,receive_signal)!=SIG_ERR);
     pthread_t thread;void* worker_result;

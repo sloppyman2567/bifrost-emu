@@ -10,6 +10,7 @@ trap 'rm -rf -- "$logs"' EXIT
 failed=0
 count=0
 threaded=0
+active=0
 shopt -s nullglob
 sources=("$fixtures"/jit_*.c)
 if ((${#sources[@]} == 0)); then echo 'FAIL: no JIT fixture sources'; exit 1; fi
@@ -37,7 +38,8 @@ for source in "${sources[@]}"; do
     fi
     if [[ "$name" == jit_mt_loops || "$name" == jit_mt_compile || "$name" == jit_host_fault || "$name" == jit_llsc_native || "$name" == jit_cache_generations ||
        "$name" == jit_dispatch_cache_growth || "$name" == jit_unmap_reuse_race || "$name" == jit_side_exit ||
-       "$name" == jit_reg_pass || "$name" == jit_carry_follow || "$name" == jit_nzcv_fault || "$name" == jit_wild_pointer ]]; then
+       "$name" == jit_reg_pass || "$name" == jit_carry_follow || "$name" == jit_nzcv_fault || "$name" == jit_wild_pointer ||
+       "$name" == jit_extra_pins ]]; then
         # These fixtures exercise concurrent publication/invalidation or faults.
         # Shared-memory differential replay is deliberately unsafe here.
         run_check "$name" threaded-oracle 60 "$fixture"
@@ -57,6 +59,12 @@ for source in "${sources[@]}"; do
     esac
     run_check "$name" verify "$limit" "$fixture" "${args[@]}"
     count=$((count+1))
+    if [[ "$name" == jit_simd_fp_indexed ]]; then
+        # Differential replay disables packed-group emission. Run normally
+        # as well to exercise the paired FMUL fallback under pressure.
+        run_check "$name" active-oracle "$limit" "$fixture"
+        active=$((active+1))
+    fi
     if ((${#args[@]})) && [[ "$name" != jit_android_semantics ]]; then
         # Keep the original concurrent workloads and their full loop counts.
         run_check "$name" threaded-oracle 60 "$fixture"
@@ -64,4 +72,4 @@ for source in "${sources[@]}"; do
     fi
 done
 ((failed == 0)) || exit 1
-echo "JIT verification passed: $count differential fixtures, $threaded threaded oracle runs."
+echo "JIT verification passed: $count differential fixtures, $threaded threaded oracle runs, $active active-optimization oracle runs."

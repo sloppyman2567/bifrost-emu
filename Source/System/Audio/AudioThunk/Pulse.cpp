@@ -35,7 +35,7 @@ std::optional<int64_t> AudioDispatch::pulse() {
         tr((int64_t)h); return (int64_t)h;
     }
     if (name == "pa_simple_write") {
-        std::lock_guard<std::recursive_mutex> g(I.mu);
+        std::unique_lock<std::recursive_mutex> g(I.mu);
         auto it = I.pulse_streams_.find(R(0));
         int64_t rc = -EIO;
         if (it != I.pulse_streams_.end() && I.engine) {
@@ -57,18 +57,30 @@ std::optional<int64_t> AudioDispatch::pulse() {
             // Blocking semantics like writei above: pa_simple is a
             // synchronous API — wait out a full ring (bounded) instead
             // of dropping. Empty acceptance after the budget is -EAGAIN.
-            size_t acc = it->second.engine_stream
-                ? stream_write_wait(it->second.engine_stream,
-                                    it->second.fmt, it->second.rate,
-                                    it->second.ch, tmp.data(), bytes)
+            // Wait without I.mu: latency and drain must not queue behind it.
+            const AudioThunkImpl::PulseSimple stream = it->second;
+            g.unlock();
+            size_t acc = stream.engine_stream
+                ? stream_write_wait(stream.engine_stream, stream.fmt, stream.rate,
+                                    stream.ch, tmp.data(), bytes)
                 : 0;
-            if (!it->second.engine_stream) rc = -EIO;
+            if (!stream.engine_stream) rc = -EIO;
             else if (acc == 0 && bytes != 0) rc = -EAGAIN;
             else rc = 0;
         }
         tr(rc); return rc;
     }
-    if (name == "pa_simple_drain" || name == "pa_simple_flush") { tr(0); return 0; }
+    // The simple stream's engine stream; 0 for an unknown handle or one not written yet.
+    auto playing = [&](uint64_t handle) {
+        std::lock_guard<std::recursive_mutex> g(I.mu);
+        auto it = I.pulse_streams_.find(handle);
+        return it == I.pulse_streams_.end() || !I.engine ? 0 : it->second.engine_stream;
+    };
+    if (name == "pa_simple_drain") {  // waits without I.mu, so other streams keep playing
+        if (const int estream = playing(R(0))) I.engine->stream_drain(estream);
+        tr(0); return 0;
+    }
+    if (name == "pa_simple_flush") { tr(0); return 0; }
     if (name == "pa_simple_free") {
         std::lock_guard<std::recursive_mutex> g(I.mu);
         auto it = I.pulse_streams_.find(R(0));
@@ -79,7 +91,12 @@ std::optional<int64_t> AudioDispatch::pulse() {
         }
         tr(0); return 0;
     }
-    if (name == "pa_simple_get_latency") { tr(0); return 0; }
+    if (name == "pa_simple_get_latency") {  // pa_usec_t
+        const int estream = playing(R(0));
+        const int64_t usec = estream
+            ? std::chrono::duration_cast<std::chrono::microseconds>(I.engine->stream_delay(estream)).count() : 0;
+        tr(usec); return usec;
+    }
     if (name == "pa_strerror") {
         std::lock_guard<std::recursive_mutex> g(I.mu);
         static uint64_t pbuf = 0;

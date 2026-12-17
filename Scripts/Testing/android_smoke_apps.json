@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "repository": "https://f-droid.org/repo",
+  "archive": "https://f-droid.org/archive",
+  "apps": [
+    {"package": "org.fossify.notes", "kind": "Views (Kotlin)", "version": "1.7.0", "file": "org.fossify.notes_13.apk", "size": 9528948, "sha256": "5a56e0e39cc488e1f3b947d3801006d3b7450ec73c67f03195c64c5fd3b6bced"},
+    {"package": "com.shub39.grit", "kind": "Jetpack Compose", "version": "6.5.2", "file": "com.shub39.grit_6520.apk", "size": 9793885, "sha256": "02f70df856cc53127d56d6856552fb716b4cb2ebe3e3719ec71fc0463d4987df"},
+    {"package": "de.baumann.browser", "kind": "WebView", "version": "25", "file": "de.baumann.browser_160.apk", "size": 3625533, "sha256": "4e07d185f11ea24204e01c497291abbf9eaa21372f00682e8e9faa23f96a329c"},
+    {"package": "org.schabi.newpipe", "kind": "Views and media", "version": "0.29.3", "file": "org.schabi.newpipe_1017.apk", "size": 16980865, "sha256": "576228432fd261ab3d34b30ea9d5a23b3d53022e18c98f5b5e2e18b885988f05"},
+    {"package": "io.github.friesi23.mhabit", "kind": "Flutter", "version": "1.27.25", "file": "io.github.friesi23.mhabit_214.apk", "size": 110618575, "sha256": "048b2375eb44b7c335a1ed63a9d59d5702c7fc0fc2984cdec3827dab5b7fa609"},
+    {"package": "com.awakeonlanmobile", "kind": "React Native", "version": "1.0.2", "file": "com.awakeonlanmobile_10000202.apk", "size": 16336149, "sha256": "a5539c04a357c7ca0f669584b215a2156d698d157e421c965d918314d6f8e7be"},
+    {"package": "com.shatteredpixel.shatteredpixeldungeon", "kind": "libGDX game", "version": "4.0.3", "file": "com.shatteredpixel.shatteredpixeldungeon_932.apk", "size": 30529891, "sha256": "acfdc61aabd69ce02d75b21c5b07eb1519f6a001f1c65b13e876e6ce5ac2961d"},
+    {"package": "io.gitlab.derjosef.jigsaw", "kind": "Godot game", "version": "1.3.0", "file": "io.gitlab.derjosef.jigsaw_10302.apk", "size": 18582408, "sha256": "157966586ee135b7615b7fb71d5d6776cc7a71e3e35966f67e7f64aade78fc33"},
+    {"package": "net.minetest.minetest", "kind": "C++ game engine", "version": "5.18.1", "file": "net.minetest.minetest_5180001.apk", "size": 43564723, "sha256": "6244e68e0d40caec7864b852aea1a15b8b43d650a6ea21d2e76b925b4d89dfac"},
+    {"package": "app.organicmaps", "kind": "native OpenGL maps", "version": "2026.11.11-39-FDroid", "file": "app.organicmaps_26111139.apk", "size": 65658285, "sha256": "c94a9125f90419002911f9b8204fbea57f19c961d8199f47cd2ebf033ae6583d"}
+  ]
+}

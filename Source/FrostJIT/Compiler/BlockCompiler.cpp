@@ -5,7 +5,8 @@
 //   1. Decodes ARM64 instructions via the shared decoder.
 //   2. Translates each to IR ops (IR/Translate/).
 //   3. Optimizes the IR (IR/Passes/Optimize.cpp).
-//   4. Runs Lean's pre-scans (LeanPrescan.cpp; the fold-ahead, FP-load,
+//   4. Plans the frame and vector caches (BlockFrame.cpp), emits the
+//      prologue and runs Lean's pre-scans (LeanPrescan.cpp; fold-ahead, FP-load,
 //      lazy-load and scaled-add scans are inline here).
 //   5. Compiles each IR op to x86 via compile_ir_inst() (FrostJIT.cpp,
 //      CodeGen/).
@@ -13,6 +14,7 @@
 //   7. Returns a function pointer to the compiled block.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
+#include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
@@ -47,6 +49,7 @@ extern thread_local bool blr_call_disabled_;
 uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*) {
     ProfTranslateGuard prof_g;
     BIFROST_ZONE("translate block");
+    BIFROST_ZONE_CPU_TIME(start_pc);
     struct CompileTimer {
         FrostJIT* jit;
         std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -62,6 +65,15 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     } compile_timer{core_};
     block_words_.clear();
     if (!code_buf_) return nullptr;
+    // The first lease of a parallel compiler can also arrive while a full cache drains.
+    // Do not poison the entire generation for a temporary miss, or reuse a sealed tail.
+    if (!code_lease_end_ && !record_oracle_ && !take_code_lease()) {
+        if (lease_waiting_) {
+            core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
+            return nullptr;
+        }
+        core_->code_budget_exhausted_ = true;
+    }
     if (core_->code_budget_exhausted_.load(std::memory_order_relaxed)) {
         core_->renewal_wanted_.store(true, std::memory_order_relaxed);  // retried: a renewal may have been refused
         BlockEntry fallback;
@@ -79,8 +91,8 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // jit_call_helper return address on the stack — corrupting the host
     // call chain (busybox id hung in do_wait after printing its output).
     // Chain-skip is on by default, so BL_CALL runs only under
-    // BIFROST_NO_CHAIN_SKIP=1; otherwise BL ends the block and the call edge
-    // dispatches via chain slots.
+    // BIFROST_NO_CHAIN_SKIP=1; otherwise BL uses a chain slot unless Carry
+    // follows it inside this frame.
     bl_call_disabled_ = chain_skip_enabled();
     // Bisection gates: BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL disable the
     // native call-within-block for that form only (BL/BLR falls back to a
@@ -94,8 +106,19 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // caller's recording state, which every exit restores.
     struct RecordingScope { bool& flag; bool saved; ~RecordingScope() { flag = saved; } }
         recording_scope{recording_, recording_};
-    if (!record_oracle_ && disk_cache_ready(emu)) {
+    // A spent Lean budget retires the entry. Reinstalling or recording the
+    // same Lean block at that PC would prevent the requested Carry compile.
+    const bool may_count = dbg().carry && dbg().carry_after > 0 && !recording_ && !record_oracle_ && !dbg().jit_verify;
+    const bool carry_hot = may_count && core_->carry_hot_starts_.may_contain(start_pc) &&
+                           with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
+    if (!record_oracle_ && !carry_hot && disk_cache_ready(emu)) {
         if (auto cached = install_cached(emu, start_pc)) return cached;
+        // Installing a cached body can also seal the compiler's last chunk.
+        if (!code_lease_end_) {
+            if (lease_waiting_) core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
+            else core_->renewal_wanted_.store(true, std::memory_order_relaxed);
+            return nullptr;
+        }
         begin_recording(start_pc);
     }
     // W^X: toggle the code buffer to writable before emitting x86 code.
@@ -123,11 +146,13 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     indirect_exit_ = false;
     has_selfloop_slot_ = false;
     selfloop_stop_hoisted_ = false;
+    countdown_pin_ = -1;
     selfloop_patch_off_ = 0;
     selfloop_jcc_off_ = 0;
     selfloop_target_off_ = 0;
     selfloop_reconcile_after_ = false;
     block_has_side_exit_ = false;
+    carry_loop_side_reg_pass_ = false;
     carry_exits_.clear();
     carry_profile_ = nullptr;
     lean_budget_ = nullptr;
@@ -149,6 +174,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     chain_entry_pc_off_ = 0;
     block_calls_out_ = false;
     rp_mirrors_ = false;
+    carry_writes_.clear();
     rp_entry_ = false;
     rp_entry_layout_ = 0;
     rp_entry_n_ = 0;
@@ -162,6 +188,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     late_fall_pc_ = 0;
     frame_return_off_ = SIZE_MAX;
     num_stack_slots_ = 0;
+    vreg_slot_[32] = 0;  // XZR is not a scratch register; preserve its lazy sentinel
     vec_cache_reset();
     regalloc_stats_reset();
     allocation_events_.clear();
@@ -170,14 +197,12 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     profile_body_begin_ = SIZE_MAX;
     profile_ranges_.clear();
     // Only clear the vreg arrays up to the previous block's max_vreg_+1,
-    // not all 4096 entries. This saves ~12KB of writes per block
-    // translation when blocks are small (typical: max_vreg_ ≈ 33-100).
+    // not all 4096 entries. Most blocks use only a few dozen vregs.
     int clear_limit = prev_max_vreg_ + 1;
     if (clear_limit > 4096) clear_limit = 4096;
     for (int i = 0; i < clear_limit; i++) {
         vreg_home_[i] = -1;
         vreg_dirty_[i] = false;
-        vreg_slot_[i] = 0;
         vreg_last_use_[i] = 0;  // reset LRU timestamps
     }
     for (int i = 0; i < NUM_HOST_REGS; i++) reg_vreg_[i] = -1;
@@ -186,6 +211,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     size_t block_start = code_buf_used_;
     // ── Translate ARM64 → IR ─────────────────────────────────────
     IRBlock ir_block;
+    ir_block.keep_guest_pc = recording_;
     struct ReuseInsts {  // a block's IR keeps the memory of the one before
         std::vector<IRInst>& kept; std::vector<IRInst>& used;
         ReuseInsts(std::vector<IRInst>& k, std::vector<IRInst>& u) : kept(k), used(u) { used.swap(kept); used.clear(); }
@@ -196,7 +222,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // Grow simple blocks beyond the old fixed cap, but stop dense IR
     // before scratch/frame growth becomes excessive. Calls retain their
     // independent limits. The diagnostic cap permits matched A/B runs.
-    const int max_block_insts = dbg().jit_block_limit;
+    const int lean_limit = dbg().jit_block_limit ? dbg().jit_block_limit : 32;
     // limit the number of CALL_INTERP fallbacks per
     // block. Each CALL_INTERP invalidates all cached vregs, and each
     // subsequent clobber_flags() drops non-dirty vregs from RAX/RCX/RDX.
@@ -250,19 +276,24 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     std::vector<uint64_t> side_exit_pcs;
     // Lean first, Carry when hot (Carry/HotSide.cpp): with BIFROST_CARRY_AFTER above 0 a block gets Carry's translation only after it ran
     // that many entries as a Lean block. Recording and verification compiles never use Carry, so they never count either.
-    const bool lean_first = dbg().carry && dbg().carry_after > 0 && !recording_ && !record_oracle_ && !dbg().jit_verify;
-    const bool carry_hot = lean_first && core_->carry_hot_starts_.may_contain(start_pc) &&
-                           with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
+    const bool lean_first = may_count && !recording_;
     const bool carry_now = dbg().carry && (!lean_first || carry_hot);
+    // On the timeline: which translation this is (its text names the guest pc; a pc seen again is a translation made again).
+    BIFROST_ZONE_RENAME(carry_now ? "translate carry" : "translate lean");
     // Carry formation (on unless BIFROST_CARRY=0): past any forward conditional branch the block goes on along its fall-through, the taken side
     // becomes a mid-block exit, and the guest registers stay in host registers across what used to be a block edge.
     const bool carry_formation = carry_now && side_exits_allowed;
+    // Only a promoted path can grow through more block boundaries. Keep
+    // the original loop probe, IR density, call and side-exit limits.
+    const int max_block_insts = carry_hot && carry_formation && !dbg().jit_block_limit ? 64 : lean_limit;
     int carry_exits = 0;
     // A block translated again after its profile (Carry/HotSide.cpp), or given Carry once it is hot, goes on through code that has a block of
     // its own by now, as a first translation does: otherwise the later translation, made when more of the code exists, comes out shorter.
-    bool merge_known = carry_hot, profile_done = false;
+    bool merge_known = carry_hot, profile_done = false, repeat_selected = false;
     if (carry_formation && core_->carry_tripped_.may_contain(start_pc)) with_table([&](const FrostJIT& t) {
-        merge_known = merge_known || t.carry_rounds_.count(start_pc) != 0;
+        const auto found = t.carry_rounds_.find(start_pc);
+        merge_known = merge_known || found != t.carry_rounds_.end();
+        repeat_selected = found != t.carry_rounds_.end() && found->second == kCarryRepeatSelected;
         profile_done = t.carry_done_.count(start_pc) != 0;
     });
     // What the table says about a pc: no block starts there, or one does, and is a loop tail of this block with that many
@@ -283,14 +314,40 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     };
     uint64_t split_skip_pc = 0;  // a followed branch's target: its code is copied even when a block starts there
     bool followed_run = false;
-    // A loop body up to twice the cap stays one block (selfloop_extent).
+    uint64_t first_run_end = 0;  // once a branch or jump was followed: the end of the run that starts at start_pc
+    // Whether the block already holds the instruction at pc: the run from start_pc and each followed range, the current one up to cur_pc.
+    auto block_holds = [&](uint64_t pc) {
+        if (pc >= start_pc && pc < (followed_run ? first_run_end : cur_pc + 4)) return true;
+        for (size_t i = 0; i < inlined_ranges_.size(); ++i) {
+            const uint64_t from = inlined_ranges_[i].first;
+            const uint64_t end = i + 1 == inlined_ranges_.size() && followed_run
+                ? cur_pc + 4 : from + static_cast<uint64_t>(inlined_ranges_[i].second) * 4;
+            if (pc >= from && pc < end) return true;
+        }
+        return false;
+    };
+    // Follow at most one direct call. The callee and continuation each
+    // start a dependency range, including the RET in the callee's range.
+    bool followed_call = false;
+    uint64_t return_pc = 0;
+    auto can_follow = [&](uint64_t pc) {
+        if (!pc || block_holds(pc) || !window_base_ || !guest_memory_ ||
+            (!dbg().no_native_libc && emu.native_libc().find(pc) != NativeLibcKind::None) ||
+            bifrost::DebugFlags::in_ranges(dbg().block_trace, pc)) return false;
+        const uint64_t at = fetch_address(pc);
+        if ((at & 3) || at > guest_memory_->window_size() - 4) return false;
+        const auto flags = guest_memory_->direct_page_flags()[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
+        constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+        return (flags & (need | Memory::GUEST_PAGE_UFFD_MISSING)) == need;
+    };
+    // A loop body up to twice the Lean cap stays one block (selfloop_extent).
     int block_cap = max_block_insts;
     bool loop_probed = false;
     auto within_cap = [&] {
         if (instr_count < block_cap) return true;
         if (loop_probed) return false;
         loop_probed = true;
-        const int n = selfloop_extent(start_pc, cur_pc, instr_count, 2 * max_block_insts);
+        const int n = selfloop_extent(start_pc, cur_pc, instr_count, 2 * lean_limit);
         if (n > instr_count) block_cap = n;
         return instr_count < block_cap;
     };
@@ -300,19 +357,19 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
         if (instr_count > 0 && cur_pc >= loop_tail_end && cur_pc != split_skip_pc && !merge_known) {
             // A previously compiled tail can make a short loop depend on entry order: splitting here hides its back-edge from the loop
             // optimizer. When that tail branches directly back to this block, recompile the bounded loop as one block (it may then
-            // reach twice the cap, as selfloop_extent allows). The table's facts are only a growth hint: the actual words are
+            // reach twice the Lean cap, as selfloop_extent allows). The table's facts are only a growth hint: the actual words are
             // translated as usual, with contiguous code_words_, instruction counts and all complexity caps.
             // The same holds when the loop is cut into more than two pieces, for instance by a block before the loop that ran into it
             // and stopped at the cap: then the words themselves must show the branch back to this block (selfloop_extent).
             const int32_t tail_len = block_at(cur_pc);
             if (tail_len != kNoBlock) {
-                int loop_len = tail_len > 0 ? 0 : selfloop_extent(start_pc, cur_pc, instr_count, 2 * max_block_insts);
+                int loop_len = tail_len > 0 ? 0 : selfloop_extent(start_pc, cur_pc, instr_count, 2 * lean_limit);
                 // A loop whose inner branches all leave it (they become mid-block exits) counts too.
                 if (tail_len <= 0 && loop_len <= instr_count && side_exits_allowed && !side_exit_scanned) {
                     side_exit_scanned = true;
-                    loop_len = side_exit_loop_extent(start_pc, 2 * max_block_insts, side_exit_pcs);
+                    loop_len = side_exit_loop_extent(start_pc, 2 * lean_limit, side_exit_pcs);
                 }
-                if (tail_len > 0 && tail_len <= 2 * max_block_insts - instr_count) {
+                if (tail_len > 0 && tail_len <= 2 * lean_limit - instr_count) {
                     loop_tail_end = cur_pc + static_cast<uint64_t>(tail_len) * 4;
                     block_cap = std::max(block_cap, instr_count + tail_len);
                     loop_probed = true;
@@ -424,6 +481,80 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                 // IR is discarded — it lived only in leaf_block).
             }
         }
+        // ── Carry through an unconditional jump ──────────────────────
+        // A `b` emits nothing and the block goes on at its target, as at a followed branch, so the edge joins the block and the
+        // tail it jumps to is copied in. Only a short straight tail is: it must end (a return, call, indirect branch or backward
+        // branch) within kCarryJumpTail instructions and the room the block has left, because every block that jumps there
+        // translates its own copy (with no cap, Android start-up ran about 1% more instructions), and hold no forward conditional
+        // branch (jump_tail_length says why). Not to the block's own start (that is the loop's back edge), code the block already
+        // holds, a loop head (the block would copy its first pass), a path that branches back to the block's start (the jump would
+        // close a loop, and a loop of a few passes per entry loses more at its entry and exits than it saves: bench_fib) or a
+        // registered native libc routine (its native entry exists only at a block start).
+        if (carry_formation && d.cls == InstClass::B && instr_count + 2 < block_cap) {
+            const uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
+            if (target != start_pc && !block_holds(target) &&
+                (dbg().no_native_libc || emu.native_libc().find(target) == NativeLibcKind::None) &&
+                jump_tail_length(target, start_pc, std::min(kCarryJumpTail, block_cap - instr_count - 1)) >= 0) {
+                block_words_.push_back(inst);
+                instr_count++;
+                ir_block.count = instr_count;
+                if (followed_run) ++inlined_ranges_.back().second;
+                else first_run_end = cur_pc + 4;
+                cur_pc = target;
+                split_skip_pc = target;
+                followed_run = true;
+                has_inlined_leaf = true;
+                inlined_ranges_.emplace_back(target, 0);
+                core_->carry_jumps_followed.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+        }
+        // Carry if-conversion: TBZ/TBNZ; MOV Qd,Qa; B join; MOV Qd,Qb; B join.
+        // Only two whole-register copies, no memory, no flags and a shared destination.
+        if (carry_formation && carry_hot && !has_inlined_leaf && !block_stats_ && !dbg().need_store_pc() &&
+            !bifrost::DebugFlags::in_ranges(dbg().block_trace, cur_pc) && d.rt != 31 &&
+            (d.cls == InstClass::TBZ || d.cls == InstClass::TBNZ) && d.imm == 12 &&
+            instr_count + 5 < block_cap && g_alloc.next < 250 && ir_block.insts.size() < 506 &&
+            (cur_pc & (Memory::PAGE_SIZE - 1)) <= Memory::PAGE_SIZE - 24 &&
+            can_follow(cur_pc + 4) && can_follow(cur_pc + 8) && can_follow(cur_pc + 12) &&
+            can_follow(cur_pc + 16) && can_follow(cur_pc + 20)) {
+            uint32_t w[5] = {inst};
+            bool valid = true;
+            try {
+                for (int j = 1; j < 5; ++j) w[j] = emu.mem().fetch_inst(fetch_address(cur_pc + 4 * j));
+            } catch (...) { valid = false; }
+            auto copy = [](uint32_t op) {
+                return (op & 0xffe0fc00u) == 0x4ea01c00u && ((op >> 5) & 31) == ((op >> 16) & 31);
+            };
+            const uint32_t dest = w[1] & 31, a = (w[1] >> 5) & 31, b = (w[3] >> 5) & 31;
+            if (valid && copy(w[1]) && copy(w[3]) && (w[3] & 31) == dest &&
+                w[2] == 0x14000003u && w[4] == 0x14000001u && dest != a && dest != b && a != b) {
+                // Sign-extend the selected bit, broadcast the mask, and use
+                // BSL (mask ? one : zero). Neither arm reads the destination.
+                const uint16_t value = load_arm_reg(ir_block, d.rt);
+                const uint16_t mask = g_alloc.alloc();
+                BfParams bp{};
+                bp.immr = bp.imms = d.imm_u & 63;
+                bp.sf = true;
+                emit_bf_typed(ir_block, IROp::SBFM, mask, value, bp, cur_pc);
+                SimdDupParams dup{};
+                dup.esize = 8;
+                dup.q = true;
+                emit_dup(ir_block, dest, mask, dup, cur_pc);
+                const unsigned one = d.cls == InstClass::TBNZ ? b : a;
+                const unsigned zero = d.cls == InstClass::TBNZ ? a : b;
+                const uint32_t bsl = 0x6e601c00u | (zero << 16) | (one << 5) | dest;
+                ir_block.insts.push_back(IRInst::make_native_simd(bsl, cur_pc));
+                // Track the contiguous source span, including both arms, for
+                // invalidation. As with other Carry branches, not for replay.
+                for (uint32_t word : w) block_words_.push_back(word);
+                instr_count += 5;
+                ir_block.count = instr_count;
+                cur_pc += 20;
+                block_has_side_exit_ = true;
+                continue;
+            }
+        }
         bool will_call_interp = jit_analysis::instr_will_call_interp(d);
         if (will_call_interp && call_interp_count >= MAX_CALL_INTERP_PER_BLOCK && instr_count > 0) {
             // Split here — the next instruction starts a new block.
@@ -438,7 +569,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                                    d.cls == InstClass::TBNZ || d.cls == InstClass::Bcond)) {
             if (!side_exit_scanned) {
                 side_exit_scanned = true;
-                const int n = side_exit_loop_extent(start_pc, 2 * max_block_insts, side_exit_pcs);
+                const int n = side_exit_loop_extent(start_pc, 2 * lean_limit, side_exit_pcs);
                 if (n > 0) {
                     block_cap = std::max(block_cap, n);
                     loop_probed = true;
@@ -451,7 +582,32 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
                 ++carry_exits;
             }
         }
-        bool ends = translate_to_ir(ir_block, d, cur_pc);
+        const size_t before = ir_block.insts.size();
+        const bool room = instr_count + 1 < block_cap;
+        const bool take_call = d.cls == InstClass::BL && !followed_call && carry_hot && carry_formation &&
+            chain_skip_enabled() && !no_bl_call_ && !dbg().no_chain && !dbg().need_store_pc() && room &&
+            can_follow(cur_pc + static_cast<uint64_t>(d.imm));
+        const bool take_return = return_pc && d.cls == InstClass::RET && d.rn == 30 && room && can_follow(return_pc);
+        bool ends = false;
+        if (take_return) {
+            follow_to = return_pc;
+            return_pc = 0;
+            ir_block.insts.push_back(IRInst::make_brcond_fallthru(follow_to, cur_pc, FollowedEdge::Return));
+            core_->carry_returns_followed.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            ends = translate_to_ir(ir_block, d, cur_pc);
+            if (take_call && ends && ir_block.insts.back().op == IROp::BRCOND_FALLTHRU) {
+                // Chain-skip BL emits the architectural LR write followed by
+                // a direct branch. Keep both, but continue at the target.
+                follow_to = ir_block.insts.back().fallthru_params().target;
+                ir_block.insts.back() = IRInst::make_brcond_fallthru(follow_to, cur_pc, FollowedEdge::Call);
+                ends = ir_block.ends_with_branch = false;
+                followed_call = true;
+                return_pc = cur_pc + 4;
+                core_->carry_calls_followed.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        if (follow_to) block_has_side_exit_ = true;
         // A B.cond right after an FP_CMP is one only as an exit of a loop that then stays one block: the compare leaves
         // SUB-convention host flags for it instead of the raw ucomis flags it fuses with a block-ending branch (FP_CMP in
         // FloatArithmetic.cpp checks the branch's aux), which costs a few instructions per compare. Outside a loop that cost
@@ -490,6 +646,10 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
             ends = false;
             block_has_side_exit_ = true;
         }
+        if (return_pc && !take_call) {
+            for (size_t i = before; i < ir_block.insts.size(); ++i)
+                if (!carry_preserves_lr(ir_block.insts[i])) { return_pc = 0; break; }
+        }
         if (will_call_interp) call_interp_count++;
         // Track BL_CALL count for block splitting (BLR_CALL too — both
         // keep the block alive past the call and grow register pressure).
@@ -515,6 +675,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
             if (follow_to) {
                 // The code from here is not contiguous with the block start: like an inlined leaf, it is a range of its own
                 // for invalidation, and the block's next pc is where the last instruction left cur_pc.
+                if (!followed_run) first_run_end = cur_pc + 4;
                 cur_pc = follow_to;
                 split_skip_pc = follow_to;
                 followed_run = true;
@@ -697,71 +858,34 @@ if (demote_interp) {
                 static_cast<unsigned long long>(start_pc), instr_count);
         dump_ir(ir_block);
     }
-    // ── Compute stack size and pre-allocate vreg slots ────────────
-    // Pre-scan IR to find all scratch vregs (33+) and assign each a
-    // fixed stack slot. This avoids the lazy allocation mismatch between
-    // the pre-computed stack size and the runtime slot counter.
-    //
-    // max_vreg is not capped: blocks with many ARM instructions (e.g., __multf3's 82-instr block) have vregs up to 317+,
-    // and a vreg whose slot is allocated lazily beyond the pre-allocated stack frame would corrupt the stack.
-    int max_vreg = 33;
-    for (auto& inst : ir_block.insts) {
-        if (inst.dest > max_vreg) max_vreg = inst.dest;
-        if (inst.src1 > max_vreg) max_vreg = inst.src1;
-        if (inst.src2 > max_vreg) max_vreg = inst.src2;
-        // No op keeps a vreg in aux today (SIMD ops store element and lane numbers there), but a vreg the
-        // pre-scan misses gets a LAZY slot (-8 * num_stack_slots_++) past the pre-allocated frame
-        // (vreg_stack_slot in RegisterAllocator.cpp), and under chain-skip's fixed 32 KB frame that writes past
-        // the frame. Defensive: cover it, so an op that does put a vreg in aux needs no new scan.
-        if (inst.aux > max_vreg) max_vreg = inst.aux;
-    }
-    // Bounds-check: vreg arrays are fixed-size (4096). A pathological block
-    // could exceed this, silently overflowing vreg_slot_[] / vreg_home_[] /
-    // vreg_dirty_[]. Cap max_vreg and emit a warning to stderr the first
-    // time this happens (the block will still run via CALL_INTERP fallback
-    // for the overflowed vregs, which is correct but slow).
-    static bool vreg_overflow_warned_ = false;
-    if (max_vreg >= 4096) {
-        if (!vreg_overflow_warned_) {
-            fprintf(stderr, "[%s] frostJIT: vreg overflow (max=%d >= 4096) — "
-                    "block will use interpreter fallback for overflowed vregs. "
-                    "This is a bug; please report the guest binary.\n",
-                    CODENAME, max_vreg);
-            vreg_overflow_warned_ = true;
-        }
-        max_vreg = 4095;
-    }
-    prev_max_vreg_ = 4095;  // until this compile ends well: one that stops early leaves mappings the next must clear
-    // Pre-assign stack slots: vreg 33 → slot -8, vreg 34 → slot -16, etc.
-    for (int v = 33; v <= max_vreg; v++) {
-        vreg_slot_[v] = -8 * (v - 32);
-    }
-    num_stack_slots_ = max_vreg - 32;
-    if (num_stack_slots_ < 1) num_stack_slots_ = 1;
-    uint32_t stack_bytes = static_cast<uint32_t>(num_stack_slots_ * 8 + 64) & ~15U;
-    // ── Vector register cache pre-scan ─────────────────────────────
-    // Lean allocates vectors on demand under pressure, with a stable hot
-    // loop core. Incompatible operations synchronize the vector file locally.
-    vec_cache_may_enable(ir_block);
-    // Scalar-FP cache (lo-only): only when the vec cache is NOT active for
-    // this block — the two are exclusive (both pin into XMM3-15 and share
-    // cpu.v_lo, so a block is either vector-cached or scalar-FP-cached).
-    if (!vec_cache_active_) fp_cache_may_enable(ir_block);
+    // Plan from the final IR, before Carry sets up its profile and the
+    // prologue chooses between the block's frame and the shared chain frame.
+    const uint32_t stack_bytes = prepare_block_frame(ir_block);
+    // Profile only promoted, contiguous integer loops. A hot header
+    // alone does not tell us how many passes execute per entry.
+    static_assert(kCarryMaxExits < 8);  // high bit of flipped marks a loop probe
+    const bool repeat_candidate = carry_hot && carry_formation && mt_active() &&
+            !dbg().no_chain && !dbg().no_carry_follow &&
+            !ir_block.insts.empty() && ir_block.insts.back().op == IROp::BRCOND_FALLTHRU &&
+            !block_words_.empty() && (block_words_.back() & 0xfc000000u) == 0x14000000u &&  // B, not BL
+            block_has_side_exit_ && !has_inlined_leaf && !block_stats_ && !dbg().no_pin &&
+            !dbg().jit_slow_stores && !dbg().need_store_pc() && !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+            (dbg().no_native_libc || emu.native_libc().find(start_pc) == NativeLibcKind::None) &&
+            hot_carry_loop(ir_block.insts, start_pc);
     // The profile of a block with exits Carry formed (Carry/HotSide.cpp), unless it had its rounds.
     if (carry_formation && !dbg().no_carry_follow && block_has_side_exit_ && !profile_done) {
         int n = 0;
         bool fits = true;
         for (const CarryExit& e : carry_exits_)
-            if (e.eligible) { ++n; fits &= e.pc >= start_pc && e.pc - start_pc < UINT32_MAX; }
+            if (repeat_candidate || e.eligible) { ++n; fits &= static_cast<int64_t>(e.pc - start_pc) == static_cast<int32_t>(e.pc - start_pc); }
         if (n > 0 && n <= kCarryMaxExits && fits) {
-            carry_profiles_.emplace_back();
-            core_->carry_profiled.fetch_add(1, std::memory_order_relaxed);
-            carry_profile_ = &carry_profiles_.back();
+            carry_profile_ = new_carry_profile();
             carry_profile_->block_pc = start_pc;
+            if (repeat_candidate) carry_profile_->flipped = kCarryRepeatProfile;
             carry_profile_->budget = kCarryProfileBudget;
             for (const CarryExit& e : carry_exits_) {
-                if (!e.eligible) continue;
-                carry_profile_->branch_off[carry_profile_->exits] = static_cast<uint32_t>(e.pc - start_pc);
+                if (!repeat_candidate && !e.eligible) continue;
+                carry_profile_->branch_off[carry_profile_->exits] = static_cast<int32_t>(e.pc - start_pc);
                 if (e.flipped) carry_profile_->flipped |= static_cast<uint8_t>(1u << carry_profile_->exits);
                 ++carry_profile_->exits;
             }
@@ -778,7 +902,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // block's frame — and this block may itself have been chained into
     // from a predecessor whose frame is identical. The 32 KB ceiling
     // (max_vreg 4095 × 8 B) is never exceeded: vreg_slot_ offsets for a
-    // block are always ≤ its own max_vreg, and the pre-scan below caps at
+    // block are always ≤ its own max_vreg, and prepare_block_frame caps at
     // 4095. Disabled mode keeps the old per-block frame.
     emit_u32(chain_skip_enabled() ? kChainSkipFrameBytes : stack_bytes);
     emit_byte(0x48); emit_byte(0x89); emit_byte(0xFB); // mov rbx, rdi
@@ -812,25 +936,52 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // Only blocks expected to call out get it inline: these ops' emitters
     // stay inside generated code (guarded accesses reach helpers only through
     // exits that set cpu.pc themselves). The list is a size prediction, not
-    // the contract: a block that calls out without the inline store gets the
-    // same store in a stub after its code (see block_calls_out_ below).
+    // the contract: a call needing the entry PC still gets a stub. A recorded
+    // fault exit stores its own PC (see emit_memory_fault_exit).
     chain_entry_pc_off_ = SIZE_MAX;
-    // Register passing (BIFROST_CARRY, RegisterPassing.cpp): a block that is not a loop (its pins own R12-R15) and whose entry runs
+    // Register passing (BIFROST_CARRY, RegisterPassing.cpp): a block that is not a loop (a loop's pins own their registers) and whose entry runs
     // nothing a register entry would skip (the block trace, a native libc diversion) loads the guest registers it
     // reads first at its entry, and a chain edge whose predecessor already holds them enters past those loads (statistics count past them).
+    // Straight-line scalar copies often overwrite the same temporary for
+    // each field. Let the existing pin path keep it across accesses: each
+    // deferred guard snapshots its current value for a precise fault exit.
+    // Decide BEFORE selecting register entry: it owns the same host regs.
+    int copy_pin = -1;
+    if (ir_block.insts.size() >= 24 && fault_sites_ && guest_memory_ && window_base_ &&
+        !dbg().no_pin && !dbg().no_pin_inplace && !dbg().jit_verify && !dbg().jit_slow_stores &&
+        !dbg().need_store_pc() && !recording_ && !record_oracle_) {
+        unsigned writes[31]{};
+        for (size_t i = 0; i < ir_block.insts.size(); ++i) {
+            const IRInst& op = ir_block.insts[i];
+            if (op.op == IROp::BR && i + 1 == ir_block.insts.size()) break;
+            if (op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM ||
+                (op.op == IROp::LOAD_REG && !op.is_fp_load())) continue;
+            if (op.op != IROp::STORE_REG || op.is_fp_store() || op.dest >= 31 ||
+                i == 0 || ir_block.insts[i - 1].op != IROp::LOAD_MEM ||
+                op.src1 <= 32 || op.src1 >= 4096 || op.src1 != ir_block.insts[i - 1].dest) {
+                copy_pin = -1;
+                break;
+            }
+            if (++writes[op.dest] >= 6) copy_pin = op.dest;
+        }
+    }
+    // Only hot, contiguous scalar regions can promote an unconditional
+    // repeat. Decide once: pin ownership, register entry, and the stop
+    // sentinel check must agree on which backedges skip the prologue.
+    bool loop_block = false;
+    if (!ir_block.insts.empty()) {
+        const IRInst& last = ir_block.insts.back();
+        loop_block = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
+                     last.branch_target() == start_pc;
+        if (repeat_selected && repeat_candidate) loop_block = true;
+    }
     bool rp_possible = false;
     {
-        bool loop_block = false;
-        if (!ir_block.insts.empty()) {
-            const IRInst& last = ir_block.insts.back();
-            loop_block = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
-                         last.branch_target() == start_pc;
-        }
         const bool rp_eligible = !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ && !record_oracle_ &&
                                  !dbg().jit_verify && !dbg().jit_slow_stores &&
                                  !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
                                  !(!dbg().no_native_libc && fault_sites_ && emu.native_libc().find(start_pc) != NativeLibcKind::None);
-        rp_possible = carry_now && rp_eligible;
+        rp_possible = carry_now && rp_eligible && copy_pin < 0;
         if (rp_possible) {
             rp_prepare_hints(ir_block, start_pc);
             rp_select_entry(ir_block, start_pc);
@@ -839,16 +990,15 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // A Lean block that Carry would translate differently (a register entry, or formation outside a loop: a loop that stays one
         // block comes out the same) counts its entries towards its Carry translation (emit_carry_budget_check, carry_promote).
         if (lean_first && !carry_hot && (rp_eligible || (side_exits_allowed && !loop_block))) {
-            lean_budgets_.push_back(static_cast<int32_t>(dbg().carry_after));
-            lean_budget_ = &lean_budgets_.back();
-            core_->lean_budgeted.fetch_add(1, std::memory_order_relaxed);
+            lean_budget_ = new_lean_budget();
+            *lean_budget_ = static_cast<int32_t>(dbg().carry_after);
         }
     }
     if (defer_pc_store()) {
         bool may_call_out = false;
         for (const IRInst& inst : ir_block.insts) {
             switch (inst.op) {
-                case IROp::NOP: case IROp::IMM: case IROp::MOV:
+                case IROp::NOP: case IROp::IMM: case IROp::GUEST_PC_IMM: case IROp::MOV:
                 case IROp::LOAD_REG: case IROp::STORE_REG:
                 case IROp::LOAD_MEM: case IROp::STORE_MEM:
                 case IROp::ADD: case IROp::SUB: case IROp::MUL:
@@ -924,9 +1074,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     vec_emit_prologue_loads();
     // ── Phase 2 loop-carried arch GPR pinning (self-loop blocks) ──────
     // For a self-loop block (last op BRCOND/BRCOND_ZERO/BRCOND_BIT taken to
-    // our own start_pc), up to four arch GPRs — first of all the loop-carried
+    // our own start_pc), up to nine arch GPRs — first of all the loop-carried
     // ones, READ before they are WRITTEN in each iteration — are PINNED to fixed
-    // callee-saved regs (R12-R15) for the whole loop (select_arch_pins). The prologue preloads them from
+    // host regs for the whole loop (select_arch_pins). The prologue preloads them from
     // cpu.regs[] once (cold/chain entry); STORE_REG refreshes the pin each
     // iteration; the self-loop back-edge jumps to block_body_start_off_ PAST
     // these preloads, so the pinned values survive in the registers —
@@ -958,13 +1108,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         keep_store_dest_ = false;
         bool no_selfloop = (mt_active() && dbg().no_chain) ||
             dbg().no_selfloop;
-        bool is_selfloop = false;
-        if (!ir_block.insts.empty()) {
-            const IRInst& last = ir_block.insts.back();
-            is_selfloop = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO ||
-                           last.op == IROp::BRCOND_BIT) && last.branch_target() == start_pc;
-        }
-        if (is_selfloop && !no_selfloop && !dbg().no_pin &&
+        if (loop_block && !no_selfloop && !dbg().no_pin &&
             !dbg().jit_verify) {
             // Pinning is disabled under BIFROST_JIT_VERIFY: verify mode
             // un-patches the self-loop slot, so the taken back-edge returns
@@ -987,6 +1131,28 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 keep_store_dest_ = true;
             }
         }
+        if (copy_pin >= 0) {
+            arch_pin_[copy_pin] = PIN_REGS[0];
+            pinned_host_regs_ = 1u << PIN_REGS[0];
+            keep_store_dest_ = true;
+        }
+    }
+    // A repeat owns its pinned layout. Only the side edges which publish
+    // canonical GPRs may advertise that edge's surviving host copies.
+    const bool eligible_side_pass = loop_block && keep_store_dest_ && chain_skip_enabled() &&
+        !dbg().no_reg_pass && !recording_ && !record_oracle_ && !carry_profile_;
+    if (eligible_side_pass) {
+        // The conditional class already repeats with pins. It receives no
+        // new region formation: only its existing, promoted and short
+        // scalar loops with ordinary side exits can pass those copies.
+        const bool hot_conditional_loop = carry_hot && carry_formation && mt_active() &&
+            block_has_side_exit_ && instr_count <= 40 && !block_stats_ &&
+            !dbg().need_store_pc() && !dbg().jit_slow_stores &&
+            ir_block.insts.back().op != IROp::BRCOND_FALLTHRU &&
+            !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+            (dbg().no_native_libc || emu.native_libc().find(start_pc) == NativeLibcKind::None) &&
+            loop_allows_extra_pins(ir_block.insts);
+        carry_loop_side_reg_pass_ = (repeat_selected && repeat_candidate) || hot_conditional_loop;
     }
     rp_mirrors_ = rp_possible && !keep_store_dest_;
     if (!rp_mirrors_) rp_clear_hints();
@@ -1009,26 +1175,108 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             if (a > max_vreg_) max_vreg_ = a;
         }
     }
+    if (loop_block && keep_store_dest_ && !mt_active() && !rp_entry_ && !carry_profile_ &&
+        inlined_ranges_.empty() && carry_exits_.empty() &&
+        !dbg().jit_slow_stores && !dbg().no_chain && cold_stubs_ready_)
+        schedule_countdown(ir_block.insts);
     // A published MT self-loop checks the callback sentinel once per entry here, past the pin preloads and before
     // the body start the back edge jumps to, so an iteration pays no compare for it.
-    if (!ir_block.insts.empty() && mt_active() && !dbg().no_selfloop && !dbg().no_chain) {
-        const IRInst& last = ir_block.insts.back();
-        if ((last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
-            last.branch_target() == start_pc) {
-            emit_selfloop_stop_entry_check(start_pc);
-            selfloop_stop_hoisted_ = true;
-        }
+    if (loop_block && mt_active() && !dbg().no_selfloop && !dbg().no_chain) {
+        emit_selfloop_stop_entry_check(start_pc);
+        selfloop_stop_hoisted_ = true;
     }
     // Record the block body start offset (after prologue). Used for
     // self-loop chaining: the selfloop slot is patched to jmp here.
     block_body_start_off_ = code_buf_used_;
+    // Borrow a pinned, unchanged tagged guest base across a Q load / FP /
+    // Q store. Keep both normalization operations and both memory guards;
+    // only avoid copying the same base into a scratch vreg that can spill.
+    if (loop_block && keep_store_dest_ && data_tbi() && !mt_active() &&
+        !rp_entry_ && !rp_mirrors_ && !recording_ && !record_oracle_ &&
+        !dbg().jit_verify && !dbg().jit_slow_stores && !has_brcond_skip &&
+        inlined_ranges_.empty() && carry_exits_.empty()) {
+        auto& ops = ir_block.insts;
+        for (size_t i = 0; i + 2 < ops.size(); ++i) {
+            auto& seed = ops[i];
+            auto& load = ops[i + 1];
+            const uint16_t addr = seed.dest, arch = seed.src1;
+            if (seed.op != IROp::LOAD_REG || seed.is_fp_load() || addr <= 32 ||
+                arch >= 31 || arch_pin_[arch] < 0 || load.op != IROp::SIMD_LD16 ||
+                load.src1 != addr || load.arm_pc != seed.arm_pc ||
+                load.ld16_params().count > 1 || load.ld16_params().offset) continue;
+
+            bool has_fp = false;
+            size_t j = i + 2;
+            const auto in_between = [&](const IRInst& op) {
+                // These ops cannot update the base or enter the interval from
+                // elsewhere. FP's semantic fallback keeps the guest pin layout.
+                switch (op.op) {
+                    case IROp::NOP:
+                        return true;
+                    case IROp::IMM: case IROp::ADD: case IROp::SUB:
+                        return op.dest > 32;
+                    case IROp::SUBS: case IROp::ADDS:
+                        // Here zero is the discarded compare result, not a
+                        // plain arithmetic write to architectural x0.
+                        return op.dest == 0 || op.dest > 32;
+                    case IROp::LOAD_REG:
+                        return !op.is_fp_load() && op.dest > 32;
+                    case IROp::STORE_REG:
+                        return !op.is_fp_store() && op.dest != arch;
+                    case IROp::SIMD_LOGICAL:
+                        return true;
+                    case IROp::SIMD_FP_ARITH: case IROp::SIMD_FP_FMA:
+                        has_fp = true;
+                        return true;
+                    default:
+                        return false;
+                }
+            };
+            // Bound compile work; beyond this short window leave the original
+            // vreg and its allocator decisions alone.
+            while (j < ops.size() && j - i <= 16 && in_between(ops[j])) ++j;
+            if (!has_fp || j >= ops.size() || j - i > 16) continue;
+            auto& store = ops[j];
+            if (store.op != IROp::SIMD_ST16 || store.src1 != addr ||
+                store.st16_params().count > 1 || store.st16_params().offset) continue;
+
+            // Clang can emit this same store with or without a writeback.
+            size_t update = SIZE_MAX;
+            if (j + 3 < ops.size()) {
+                const auto& step = ops[j + 1];
+                const auto& add = ops[j + 2];
+                const auto& write = ops[j + 3];
+                if (step.op == IROp::IMM && step.imm_value() == 16 &&
+                    add.op == IROp::ADD && add.src1 == addr && add.src2 == step.dest &&
+                    write.op == IROp::STORE_REG && !write.is_fp_store() &&
+                    write.dest == arch && write.src1 == add.dest &&
+                    step.arm_pc == store.arm_pc && add.arm_pc == store.arm_pc &&
+                    write.arm_pc == store.arm_pc)
+                    update = j + 2;
+            }
+
+            // Track actual scratch operands (including nonstandard operand
+            // fields), not just src1/src2, before liveness is built.
+            bool only_known_readers = true;
+            visit_scratch_reads(ops, [&](uint16_t v, size_t k) {
+                if (v == addr && k != i + 1 && k != j && k != update)
+                    only_known_readers = false;
+            });
+            for (size_t k = 0; k < ops.size(); ++k)
+                if (k != i && ops[k].dest == addr) only_known_readers = false;
+            if (!only_known_readers) continue;
+            load.src1 = store.src1 = arch;
+            if (update != SIZE_MAX) ops[update].src1 = arch;
+            seed = IRInst::make(IROp::NOP, 0, 0, 0, 0, seed.arm_pc);
+        }
+    }
     // ── Compute liveness: for each vreg, find the last op that uses it ──
     // This lets us free host regs of dead vregs immediately after their
     // last use, instead of keeping them cached until eviction. Without
     // this, the register allocator treats all vregs as live until the end
     // of the block, causing unnecessary spills when register pressure is
-    // high (e.g., 5+ live vregs but 10 host regs, with 4+ dead vregs
-    // occupying the other regs).
+    // high (e.g., a few live vregs while dead ones occupy the rest of the
+    // host regs).
     //
     // Only scratch vregs (33+) are tracked for killing. ARM reg vregs
     // (0-31) represent architectural state that must be flushed to
@@ -1047,42 +1295,29 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         size_t n = ir_block.insts.size();
         std::fill_n(vreg_last_use_op_.begin(), vreg_last_use_high_ + 1, -1);
         reset_vreg_uses();
-        int highest_used = 31;  // highest vreg the scan below recorded
-        for (size_t i = 0; i < n; i++) {
-            const IRInst& inst = ir_block.insts[i];
-            if (inst.op != IROp::LOAD_REG) {
-                // src1/src2 are vregs (for LOAD_REG, src1 is ARM reg index).
-                // Bounds-check: vreg space is 0-4095. A block with vregs
-                // >=4096 indicates a translator bug; cap to avoid OOB.
-                if (inst.src1 > 31 && inst.src1 < 4096) {
-                    vreg_last_use_op_[inst.src1] = static_cast<int>(i);
-                    note_vreg_use(inst.src1, static_cast<uint16_t>(i));
-                    if (inst.src1 > highest_used) highest_used = inst.src1;
-                }
-                if (inst.src2 > 31 && inst.src2 < 4096) {
-                    vreg_last_use_op_[inst.src2] = static_cast<int>(i);
-                    note_vreg_use(inst.src2, static_cast<uint16_t>(i));
-                    if (inst.src2 > highest_used) highest_used = inst.src2;
-                }
-            }
-            // No op keeps a vreg in aux today; SIMD ops store a small element index (< 33, filtered out).
-            if (inst.aux > 31 && inst.aux < 4096) {
-                vreg_last_use_op_[inst.aux] = static_cast<int>(i);
-                note_vreg_use(inst.aux, static_cast<uint16_t>(i));
-                if (inst.aux > highest_used) highest_used = inst.aux;
-            }
-        }
+        // Only pins and register mirrors need the full use lists before
+        // emission. The last-use table itself is needed for every block.
+        const bool eager_uses = rp_mirrors_ || pinned_host_regs_ != 0;
+        int highest_used = 31;
+        visit_scratch_reads(ir_block.insts, [&](uint16_t v, size_t i) {
+            vreg_last_use_op_[v] = static_cast<int>(i);
+            if (eager_uses) note_vreg_use(v, static_cast<uint16_t>(i));
+            if (v > highest_used) highest_used = v;
+        });
+        if (rp_mirrors_ && block_has_side_exit_ && !has_brcond_skip && !no_opt_ && fault_sites_)
+            plan_carry_writes(ir_block.insts);
         vreg_last_use_high_ = highest_used;
-        // Build kills_per_op_: for each op i, the list of scratch vregs
-        // whose last use is i (dest is excluded at kill time in the loop).
-        // Only slots up to highest_used were written: scanning all 4096 per
-        // block was about half of this function's own time.
-        if (kills_per_op_.size() < n) kills_per_op_.resize(n);
-        for (size_t i = 0; i < n; i++) kills_per_op_[i].clear();
+        // Carry can extend a value to an implicit observer, and releasing
+        // a mirror can rebind a register. Preserve ordered lists in that case.
+        // Otherwise only an explicit input can die at this op.
         kill_ops_ = n;
-        for (int v = 32; v <= highest_used; v++) {
-            if (vreg_last_use_op_[v] >= 0) {
-                kills_per_op_[vreg_last_use_op_[v]].push_back(static_cast<uint16_t>(v));
+        if (rp_mirrors_) {
+            if (kills_per_op_.size() < n) kills_per_op_.resize(n);
+            for (size_t i = 0; i < n; i++) kills_per_op_[i].clear();
+            for (int v = 32; v <= highest_used; v++) {
+                if (vreg_last_use_op_[v] >= 0) {
+                    kills_per_op_[vreg_last_use_op_[v]].push_back(static_cast<uint16_t>(v));
+                }
             }
         }
         // ── Fold-lookahead pre-scan ─────────────────────────────────
@@ -1113,14 +1348,16 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 case IROp::SUBS: case IROp::ADDS: {
                     // CMP/SUBS/ADDS with an immediate (FrostJIT.cpp ADDS/SUBS): the
                     // 32-bit form takes any constant, the 64-bit one needs imm32 fit.
-                    // CMN (ADDS without a result) keeps the generic path.
                     const bool no_result = nx.dest == 0 ||
                         (nx.dest > 32 && nx.dest < 4096 &&
                          vreg_last_use_op_[nx.dest] <= static_cast<int>(i + 1));
-                    if (nx.op == IROp::ADDS && no_result) break;
+                    if (nx.op == IROp::ADDS && no_result && !jit_analysis::can_fold_cmn(im.imm_value())) break;
                     fold_ahead_kind_[i] = nx.addsub_params().bits == 32 ? 2 : 1;
                     break;
                 }
+                case IROp::TST:
+                    fold_ahead_kind_[i] = nx.tst_params().sf ? 1 : 2;
+                    break;
                 case IROp::CCMP:  // CCMP/CCMN #imm (Arithmetic.cpp): same widths
                     fold_ahead_kind_[i] = nx.ccmp_params().sf ? 1 : 2;
                     break;
@@ -1182,6 +1419,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     scan_pin_inplace(ir_block.insts);
     scan_pin_dests(ir_block.insts);
     scan_pin_reads(ir_block.insts);
+    // Every write to a copy pin is an adjacent LOAD_MEM + STORE_REG
+    // folded by scan_pin_dests. Keep all unpinned writes eager.
+    if (copy_pin >= 0) keep_store_dest_ = false;
     // A clean copy of a guest register is read at the LOAD_REGs of it: the allocator must see those uses, or it evicts the copy first.
     // A register loaded only to be handed on is wanted until the exit, which keeps a result's hint from taking its host register.
     if (rp_mirrors_) {
@@ -1251,6 +1491,16 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         for (const IRInst& inst : ir_block.insts) {
             bool consumer = false;
             switch (inst.op) {
+                // A synchronous fault exposes the incoming NZCV to the
+                // signal handler even when the successful path overwrites
+                // it before any explicit reader. Match emit_memory_guard.
+                case IROp::LOAD_MEM: case IROp::STORE_MEM:
+                case IROp::SIMD_LD16: case IROp::SIMD_ST16:
+                case IROp::SIMD_STRUCT_MEM: case IROp::SIMD_STRUCT_LANE:
+                case IROp::ATOMIC: case IROp::LDXR_FAST:
+                case IROp::STXR_FAST: case IROp::STLR_FAST:
+                    consumer = true;
+                    break;
                 case IROp::FP_CMP:
                     consumer = inst.fp_cmp_params().conditional;
                     break;
@@ -1258,6 +1508,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 case IROp::ADCS: case IROp::SBCS: case IROp::CCMP:
                 case IROp::FP_CSEL: case IROp::BRCOND: case IROp::BRCOND_SKIP:
                     consumer = true;
+                    break;
+                case IROp::BRCOND_FALLTHRU:
+                    consumer = inst.fallthru_params().edge != FollowedEdge::None;  // a callback stop sees the flags
                     break;
                 case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
                     // A mid-block exit leaves with NZCV visible to its target; the branch that ends the block is the loop's own edge.
@@ -1311,6 +1564,22 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         }
         if (lazy_load_vreg_ >= 0 && inst.op != IROp::SUBS) materialize_lazy_load();
         if (scaled_vreg_ >= 0 && inst.op != IROp::ADD && inst.op != IROp::LOAD_REG) materialize_scaled();
+        // These adjacent vector ops have no GPR inputs, results or side exits.
+        if ((inst.op == IROp::SIMD_FP_FMA || inst.op == IROp::SIMD_FP_ARITH) &&
+            !dbg().need_store_pc() && !dbg().jit_verify &&
+            !dbg().jit_slow_stores && !recording_ && !record_oracle_ && !allocation_profile_active_ &&
+            !profile_sections_active_ && !nzcv_lazy_.active) {
+            if (inst.op == IROp::SIMD_FP_FMA && !i && loop_block && !dbg().no_selfloop && !dbg().no_chain) {
+                if (unsigned count = compile_fma_loop()) {
+                    i += count - 1;
+                    continue;
+                }
+            }
+            if (unsigned count = compile_packed_fp_group()) {
+                i += count - 1;
+                continue;
+            }
+        }
         // Folded into an in-place update of a pinned register (scan_pin_inplace): the producer emits it all.
         if (i < pin_skip_.size() && pin_skip_[i]) continue;
         IRInst in_place;
@@ -1363,14 +1632,25 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         if (inst.op != IROp::IMM) jit_consts_.erase(inst.dest);
         // Free host regs of vregs whose last use was this op. Dead vregs
         // are freed immediately, making room for new vregs without eviction.
-        if (i < kill_ops_) {
-            for (uint16_t v : kills_per_op_[i]) {
-                // Don't kill the dest of this op — it's a new definition
-                // and still live (handles dest == src1 in-place modify).
-                if (v != inst.dest) {
-                    rp_release(v);
-                }
+        if (rp_mirrors_) {
+            for (uint16_t v : kills_per_op_[i])
+                if (v != inst.dest) rp_release(v);
+        } else {
+            // Use the original inputs, not a rewritten pin or fold. Match
+            // the liveness scan: LOAD_REG has an architectural register
+            // number, not a scratch input. Keep in-place results alive.
+            auto release = [&](uint16_t v) {
+                if (v > 31 && v <= vreg_last_use_high_ && v != inst.dest &&
+                    vreg_last_use_op_[v] == static_cast<int>(i))
+                    kill_vreg(v);
+            };
+            if (inst.op != IROp::LOAD_REG) {
+                release(inst.src1);
+                if (inst.src2 != inst.src1) release(inst.src2);
             }
+            if (inst.aux > 31 && (inst.op == IROp::LOAD_REG ||
+                    (inst.aux != inst.src1 && inst.aux != inst.src2)))
+                release(inst.aux);
         }
         // Dead-scratch-dest drop: if THIS op's dest is a scratch vreg
         // (33+) whose last use is at-or-before this op — never read as a
@@ -1439,7 +1719,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // point). Blocks without inlined leaves keep the cheap formula.
         uint64_t next_pc = has_inlined_leaf ? cur_pc : start_pc + ir_block.count * 4;
         late_fall_pc_ = next_pc;  // loaded below, on the right side of the slot
-        // Fall-through (the block limit, dbg().jit_block_limit, hit before any block-ender): the next
+        // Fall-through (the block limit hit before any block-ender): the next
         // PC is statically known, so this block is chainable to it.
         if (!unchainable_end_ && chain_target_pc_ == 0) {
             chain_target_pc_ = next_pc;
@@ -1604,11 +1884,20 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     note_profile_sections(block_start, epilogue_off, recovery_start);
     if (code_buf_overflow_) {
         rewind_codegen(block_start);
-        // The chunk is full, not the buffer: once more in a fresh one. A block is far smaller than a chunk.
-        if (core_ != this && code_lease_end_ - block_start < kCodeChunk && take_code_lease()) {
+        // The chunk is full, not the buffer: once more in a fresh one. A block is far smaller than a chunk. Never for a
+        // disk-cache proof compile: its caller rewinds to where it began, which would be in the chunk this lease seals.
+        if ((core_ != this || recycles_code_) && !record_oracle_ && code_lease_end_ - block_start < kCodeChunk && take_code_lease()) {
             discard_staged();
             make_executable();
             return translate_block(emu, start_pc);
+        }
+        // A proof compile that does not fit leaves the block unrecorded; the budget is not the reason. Recycling is freeing
+        // chunks: interpret for now and translate again once one is free (no fallback entry, no renewal).
+        if (record_oracle_ || lease_waiting_) {
+            discard_staged();
+            if (!record_oracle_) core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
+            make_executable();
+            return nullptr;
         }
         // The budget is fixed for this JIT. Cache the failure so every
         // subsequent call does not repeat decode/IR/codegen before stepping.
@@ -1766,7 +2055,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
 void FrostJIT::publish_translation(uint64_t start_pc, const BlockEntry& entry) {
     publish_block(start_pc, entry);
     blocks_translated++;
-    if (mt_active()) { link_mt_block(start_pc, mt_targets_.at(start_pc), blocks_[start_pc]); return; }
+    if (mt_active()) { link_mt_block(start_pc, edge_target(start_pc), blocks_[start_pc]); return; }
     // Maintain the back-reference index: this block's fall-through and
     // taken slots target T, so chain_back_references(T) finds it in O(k)
     // when T is translated later (e.g. a loop whose back-edge target is

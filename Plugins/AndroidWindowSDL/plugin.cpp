@@ -67,10 +67,26 @@ int32_t set_cursor(void *instance, int32_t cursor) {
   try { return static_cast<AndroidWindowBackend *>(instance)->set_cursor(cursor); }
   catch (...) { return -EIO; }
 }
+int32_t poll_clipboard(void *instance, const char **utf8, uint32_t *length) {
+  static std::string text;  // valid until the next call, as the ABI allows
+  try {
+    const int result = static_cast<AndroidWindowBackend *>(instance)->poll_clipboard(text);
+    if (result == 1) { *utf8 = text.c_str(); *length = static_cast<uint32_t>(text.size()); }
+    return result;
+  } catch (const std::bad_alloc &) { return -ENOMEM; }
+  catch (...) { return -EIO; }
+}
+int32_t set_clipboard(void *instance, const char *utf8, uint32_t length) {
+  if (!utf8 || length > BIFROST_WINDOW_CLIPBOARD_MAX) return -EINVAL;
+  try { return static_cast<AndroidWindowBackend *>(instance)->set_clipboard(std::string(utf8, length)); }
+  catch (const std::bad_alloc &) { return -ENOMEM; }
+  catch (...) { return -EIO; }
+}
 const bifrost_android_window_plugin_v2 api = {
     BIFROST_ANDROID_WINDOW_ABI_V2, sizeof(api), "sdl3-egl-plugin",
     create, destroy, open, close, resize, binding, poll, show_popup, remove_popup,
-    set_text_input, poll_text, set_task_visible, set_cursor};
+    set_text_input, poll_text, set_task_visible, set_cursor, nullptr,
+    poll_clipboard, set_clipboard};
 }
 extern "C" __attribute__((visibility("default")))
 const bifrost_android_window_plugin_v2 *bifrost_android_window_plugin_get_api(uint32_t host_abi) {

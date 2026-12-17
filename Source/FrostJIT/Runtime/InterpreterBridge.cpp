@@ -213,10 +213,9 @@ void jit_thunk_svc(arm64emu::Emulator* emu, arm64emu::CPU* cpu) {
 // entirely.
 //
 // Semantics mirror the interpreter's SVC_IMM case (BranchSystem.cpp):
-// advance cpu.pc to the return address (svc_pc+4) BEFORE the call so a
-// signal delivered inside a blocking syscall saves the right PC (the
-// frame's saved PC must be the return address, else rt_sigreturn
-// re-executes the SVC and re-enters the blocking syscall forever). The
+// advance cpu.pc to the return address (svc_pc+4) BEFORE the call so
+// blocking syscalls returning EINTR save that return PC. The shared
+// signal path can save the SVC PC for a Linux restartable syscall. The
 // syscall may change cpu.pc (execve, rt_sigreturn, signal delivery) —
 // the caller reloads PC from cpu.pc after the call, which the vDSO
 // clock / emit_call_interp paths already do.

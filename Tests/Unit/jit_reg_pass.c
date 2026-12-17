@@ -13,6 +13,9 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+// A mid-block exit and a fault both need the previous x3. Only a
+// successful load on the continuing path overwrites it.
+extern uint64_t replace_after_branch(const uint64_t *p, uint64_t seed, uint64_t take);
 // x0 = a, x1 = b, x2 = n.
 extern uint64_t chain(uint64_t a, uint64_t b, uint64_t n);
 // x0 = n, x1 = seed.
@@ -113,6 +116,12 @@ static uint64_t partial_c(uint64_t n, uint64_t a, uint64_t b, uint64_t c) {
 static const uint64_t values[] = {0, 1, 2, 0x7fffffffffffffffull, 0x8000000000000000ull, 0xffffffffffffffffull, 0x123456789abcdefull, 77};
 
 static void run_all(int rounds) {
+    for (unsigned i = 0; i < 4096; ++i) {
+        const uint64_t seed = UINT64_C(0xfedcba9876543210) + i;
+        const unsigned take = i % 8 == 0;
+        const uint64_t want = take ? (uint32_t)(seed + 17) : values[2];
+        CHECK(replace_after_branch(values + 2, seed, take) == want, "replace_after_branch(%u)", i);
+    }
     for (int round = 0; round < rounds; ++round) {
         for (unsigned i = 0; i < sizeof values / sizeof *values; ++i) {
             const uint64_t a = values[i], b = values[(i * 3 + round) % (sizeof values / sizeof *values)];
@@ -131,7 +140,9 @@ static void run_all(int rounds) {
 
 // A fault inside walk_sum: the registers of the signal frame are those of the finished iterations.
 static sigjmp_buf resume;
-static uint64_t fault_addr, fault_x0, fault_x1, fault_x2, fault_x3;
+extern uint64_t call_load(const uint64_t *);
+extern const char call_resume[], load_pc[];
+static uint64_t fault_addr, fault_x0, fault_x1, fault_x2, fault_x3, fault_lr, fault_pc;
 static void on_segv(int sig, siginfo_t *info, void *ctx) {
     (void)sig;
     const ucontext_t *uc = ctx;
@@ -140,8 +151,18 @@ static void on_segv(int sig, siginfo_t *info, void *ctx) {
     fault_x1 = uc->uc_mcontext.regs[1];
     fault_x2 = uc->uc_mcontext.regs[2];
     fault_x3 = uc->uc_mcontext.regs[3];
+    fault_lr = uc->uc_mcontext.regs[30];
+    fault_pc = uc->uc_mcontext.pc;
     siglongjmp(resume, 1);
 }
+// Keep the field scratch (w3) live across the whole copy. A failed load
+// must show the preceding field, but a failed store must show the new one.
+extern void copy_fields(const uint32_t *src, uint32_t *dst);
+__asm__(".text\n.align 4\n.global copy_fields\n.type copy_fields,%function\n"
+        "copy_fields:\n.set field_off,0\n.rept 20\n"
+        " ldr w3,[x0,#field_off]\n str w3,[x1,#field_off]\n"
+        ".set field_off,field_off+4\n.endr\n ret\n.size copy_fields,.-copy_fields\n");
+
 static void fault_case(void) {
     const long page = sysconf(_SC_PAGESIZE);
     uint8_t *region = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -165,6 +186,43 @@ static void fault_case(void) {
         CHECK(fault_x2 == 40, "x2 at the fault: %llu", (unsigned long long)fault_x2);
         CHECK(fault_x3 == base[per_page - 1], "x3 at the fault: %llx", (unsigned long long)fault_x3);
     }
+    if (!sigsetjmp(resume, 1)) {
+        replace_after_branch(base + per_page, UINT64_C(0xfffffffffffffffe), 0);
+        CHECK(0, "replace_after_branch did not fault");
+    } else {
+        CHECK(fault_addr == (uint64_t)(base + per_page) && fault_x3 == 15,
+              "deferred w3 at fault: %llx", (unsigned long long)fault_x3);
+    }
+    // Warm the caller before making the same load fault inside its callee.
+    for (unsigned i = 0; i < 4096; ++i)
+        CHECK(call_load(base) == base[0] + 1, "wrong value after return");
+    if (!sigsetjmp(resume, 1)) {
+        call_load(base + per_page);
+        CHECK(0, "call_load did not fault");
+    } else {
+        CHECK(fault_pc == (uintptr_t)load_pc && fault_lr == (uintptr_t)call_resume &&
+              fault_addr == (uintptr_t)(base + per_page), "wrong callee PC, LR or address");
+    }
+    uint32_t src[20], dst[20];
+    for (unsigned i = 0; i < 20; ++i) src[i] = 0xf1230000u + i;
+    for (unsigned i = 0; i < 8192; ++i) copy_fields(src, dst);
+    CHECK(!memcmp(src, dst, sizeof src), "wrong copy after promotion");
+    uint32_t *edge = (uint32_t *)(region + page) - 12;
+    memcpy(edge, src, 12 * sizeof *edge);
+    if (!sigsetjmp(resume, 1)) {
+        copy_fields(edge, dst);
+        CHECK(0, "copy load did not fault");
+    } else {
+        CHECK(fault_pc == (uintptr_t)copy_fields + 12 * 8 && fault_addr == (uintptr_t)(region + page) &&
+              fault_x3 == src[11], "bad copy load state: %llx", (unsigned long long)fault_x3);
+    }
+    if (!sigsetjmp(resume, 1)) {
+        copy_fields(src, edge);
+        CHECK(0, "copy store did not fault");
+    } else {
+        CHECK(fault_pc == (uintptr_t)copy_fields + 12 * 8 + 4 && fault_addr == (uintptr_t)(region + page) &&
+              fault_x3 == src[12], "bad copy store state: %llx", (unsigned long long)fault_x3);
+    }
     signal(SIGSEGV, SIG_DFL);
     munmap(region, 2 * page);
 }
@@ -178,6 +236,7 @@ int main(void) {
     for (int i = 0; i < 4; ++i) pthread_create(&threads[i], NULL, worker, NULL);
     run_all(3);
     for (int i = 0; i < 4; ++i) pthread_join(threads[i], NULL);
+    fault_case();  // repeat with the multithreaded JIT
     if (failures) { printf("jit_reg_pass: %d FAILURES\n", failures); return 1; }
     puts("jit_reg_pass: ALL PASS");
     return 0;
@@ -317,3 +376,19 @@ __asm__(".text\n.align 4\n.global chain\n.type chain,%function\nchain:\n"
         " b.ne 1b\n"
         "9: eor x0, x4, x5\n eor x0, x0, x6\n ret\n"
         ".size partial,.-partial\n");
+
+__asm__(".text\n.align 4\n.global replace_after_branch\n.type replace_after_branch,%function\n"
+        "replace_after_branch:\n"
+        " add w3, w1, #17\n"
+        " cbnz x2, 1f\n"
+        " ldr x3, [x0]\n"
+        "1: mov x0, x3\n"
+        " ret\n.size replace_after_branch,.-replace_after_branch\n");
+
+__asm__(".text\n.align 4\n.global call_load\n.type call_load,%function\n"
+        "call_load: mov x9, x30\n"
+        " bl 1f\n"
+        ".global call_resume\ncall_resume: add x0, x0, #1\n"
+        " ret x9\n"
+        "1: .global load_pc\nload_pc: ldr x0, [x0]\n"
+        " ret\n.size call_load,.-call_load\n");

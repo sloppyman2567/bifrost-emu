@@ -2,7 +2,7 @@
 
 Installed version: 5.12.0 (`com.tiltingpoint.spongebob`, pulled from the user's
 phone). Runtime contracts and the bug history behind each checkpoint are in
-[the Android runtime guide](../Android/ANDROID_RUNTIME.md).
+[the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md).
 
 As of 2026-11-01 the user plays cooking levels, reaching level 16, at about 60 FPS on 2.0.0-alpha.3. As of 2026-10-14
 they complete levels, open Settings and Help Center, and the main HUD stays after closing Settings. Play renders
@@ -37,7 +37,7 @@ GPU at 18-22%. These are momentary readings, not a benchmark or a claim of susta
 | 11:57:54 | Cooking, end of a level | 60.0 | 4291 MB | 4.6 GB |
 | 12:00:17 | Restaurant progress | 59.9 | 4921 MB | 4.8 GB |
 
-The title bar's RAM is the whole session by PSS ([window stats](../window-stats.md)). No other game was running.
+The title bar's RAM is the whole session by PSS ([window stats](../Development/window-stats.md)). No other game was running.
 
 Lobby and progression HUD:
 
@@ -70,7 +70,7 @@ Help Center article rendered inside the game:
 These images document visible gameplay and UI states. They do not establish
 working rewarded ads, purchases, Google Play-dependent features or complete
 WebView input. Upcoming compatibility, performance, ads and usability targets
-are in the [next-release roadmap](../roadmap.md#next-release-priorities).
+are in the [next-release roadmap](../Project/roadmap.md#next-release-priorities).
 
 ## Fixed: character drawn incompletely after equipping (2026-10-12)
 
@@ -95,7 +95,7 @@ logged instruction bytes; the emulated `/proc/self/maps` has no file names):
 a NULL class at `+0x135`, a garbage array allocation, and a Boehm free-list
 link containing the text `mscorlib`. Two threads had allocated the same
 object. The cause was a replayed STLR store releasing the GC allocation lock
-held by another thread; see [the JIT guide](../JIT.md#guest-memory-barriers).
+held by another thread; see [the JIT guide](../Development/JIT.md#guest-memory-barriers).
 The crash is rare in the game (a 240 s unattended run did not reproduce it);
 the guest fixtures reproduce it in most runs.
 

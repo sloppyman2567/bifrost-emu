@@ -7,9 +7,12 @@
 //   4. Closing the write end causes read() on the read end to return 0 (EOF).
 //   5. read() on an empty pipe with the write end open blocks (returns -EINTR
 //      when interrupted by a signal).
+//   6. F_SETPIPE_SZ/F_GETPIPE_SZ resize a pipe; a file answers EBADF.
 //
 // Build: make cross SRC=Tests/Apps/test_pipe.c OUT=Tests/Apps/test_pipe.elf
 // Run:   ./bifrost-emu Tests/Apps/test_pipe.elf
+#define _GNU_SOURCE
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,7 +89,19 @@ int main(void) {
     CHECK(n == 0, "read on pipe with closed write end returns 0 (EOF)");
     close(pipefd3[0]);
 
-    // 5. Final summary.
+    // 5. Resizing (crash dumpers do this before writing to their helper).
+    int pipefd4[2];
+    pipe(pipefd4);
+    int size = fcntl(pipefd4[1], F_SETPIPE_SZ, 256 * 1024);
+    CHECK(size >= 256 * 1024 && fcntl(pipefd4[0], F_GETPIPE_SZ) == size, "F_SETPIPE_SZ resizes the pipe");
+    close(pipefd4[0]);
+    close(pipefd4[1]);
+    int file = open("/proc/self/exe", O_RDONLY);
+    errno = 0;
+    CHECK(file >= 0 && fcntl(file, F_GETPIPE_SZ) == -1 && errno == EBADF, "a file has no pipe size (EBADF)");
+    close(file);
+
+    // 6. Final summary.
     char summary[128];
     int len = snprintf(summary, sizeof(summary),
                        "passes=%d failures=%d\n", passes, failures);

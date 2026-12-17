@@ -36,6 +36,8 @@ enum bifrost_android_window_text_kind {
     BIFROST_WINDOW_TEXT_COMPOSING = 2 /* the composition in progress; empty clears it */
 };
 #define BIFROST_WINDOW_TEXT_MAX 255u
+/* The longest desktop clipboard text carried either way (poll_clipboard, set_clipboard). */
+#define BIFROST_WINDOW_CLIPBOARD_MAX (256u * 1024u)
 /* Pointer shapes for set_cursor: the nearest of the host toolkit's own system
  * cursors; an app's own bitmap cursor is not carried. */
 enum bifrost_android_window_cursor {
@@ -148,6 +150,18 @@ typedef struct bifrost_android_window_plugin_v2 {
      * plugin reports nothing for it, and releases held buttons and centers
      * axes when focus goes. */
     int32_t (*poll_gamepad)(void *instance, bifrost_android_window_gamepad_v2 *out);
+    /* Optional: present when struct_size covers both and both are non-null.
+     * The desktop clipboard's plain text (UTF-8), only while the window has
+     * keyboard focus. poll_clipboard is nonblocking apart from reading the
+     * owner's data: 1 = the clipboard may have changed (the window gained
+     * focus, or another client set it) and utf8/length hold its text, valid
+     * until the next call into the plugin; 0 = nothing to report; negative
+     * errno = failure. An empty clipboard, text with a NUL and text over
+     * BIFROST_WINDOW_CLIPBOARD_MAX bytes are not reported. set_clipboard
+     * replaces the text (length 0 clears it; utf8 is NUL-terminated):
+     * 0, -EACCES without focus, or another negative errno. */
+    int32_t (*poll_clipboard)(void *instance, const char **utf8, uint32_t *length);
+    int32_t (*set_clipboard)(void *instance, const char *utf8, uint32_t length);
 } bifrost_android_window_plugin_v2;
 /* Smallest valid v2 descriptor: every required callback, no optional ones. */
 #define BIFROST_ANDROID_WINDOW_PLUGIN_V2_MIN_SIZE \

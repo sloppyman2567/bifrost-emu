@@ -37,6 +37,10 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
     auto& brk_start_ = emu.brk_start_;
     auto& brk_mu_ = emu.brk_mu_;
     auto& graphics_ = emu.graphics_;
+    // arm64 Linux strips the tag from the address of munmap, mremap (the old one), mprotect, msync and
+    // madvise (untagged_addr in mm/), whether or not the caller enabled the tagged-address ABI. mmap's
+    // hint, brk and mremap's new address stay as passed.
+    if (num == 215 || num == 216 || num == 226 || num == 227 || num == 233) a0 = Memory::untagged_address(a0);
     switch (num) {
         case 222: { // mmap
             // a0=addr, a1=length, a2=prot, a3=flags, a4=fd, a5=offset
@@ -319,8 +323,8 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // still unmapped.
             if (a1) {
                 const uint64_t hi = (a0 + a1 + Memory::PAGE_MASK) & ~uint64_t(Memory::PAGE_MASK);
-                if (cpu.clear_child_tid >= a0 && cpu.clear_child_tid < hi)
-                    cpu.clear_child_tid = 0;
+                const uint64_t tid_word = Memory::untagged_address(cpu.clear_child_tid);
+                if (tid_word >= a0 && tid_word < hi) cpu.clear_child_tid = 0;
             }
             // Unmapped bytes are gone — drop JIT translations of the range
             // so a later reuse of these addresses can't run stale code.

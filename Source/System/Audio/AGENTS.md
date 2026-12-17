@@ -7,7 +7,26 @@
   AAudio callbacks run on the Bionic adapter's own pthread, preserving Bionic TLS;
   the host pump skips streams claimed by that guest thread. Bounded callback
   waits must allow group exit to complete.
-- With no host device (SDL could not open one, or a headless build) `Audio` drains unpaused streams at the device rate, like
+- Only the dedicated Linux SDL worker can opt into FrostJIT dispatch. It uses
+  the callback return sentinel on its own guest CPU and restores its dispatch
+  state. Never give this path to inline calls that borrow an active guest CPU.
+  Keep the stream marked active through completion or cancellation; a
+  cancelled or incomplete callback must not queue its PCM. `linux_audio`
+  checks callback buffer size, lock and pause in both engines.
+- The mixer output is always 48 kHz stereo float (`Audio::kOutputRate`): no guest stream may choose or change it (the
+  first stream used to, and a mono 8 kHz sound then silenced the right side of everything after it). Each push converts
+  to stereo (`StereoDownmix.hpp`, Android's `ChannelMix.h` gains) and then to 48 kHz (`StreamResampler.hpp`, windowed
+  sinc, state kept across writes, output length exact). The default channel order is Android's by count; ALSA streams pass
+  `alsa_speakers`, SDL devices `sdl_speakers`, AAudio a positional channel mask. PulseAudio streams take the default
+  order, which differs from PulseAudio's own default map above two channels.
+- Stream counts and `stream_buffer_info` are in the caller's input frames, from the counters, never converted from the
+  ring fill (SDL's queued size must equal what was queued). `stream_buffer_info` holds a few frames of capacity back so
+  that a write of the space it offers always fits.
+- `stream_delay` is the ring plus a model of the host buffer (a callback's frames play after the period already playing);
+  SDL2 shows nothing of the sound server's latency. `stream_drain` waits for it and gives up on a stream that stops
+  advancing. ALSA `snd_pcm_drain`/`snd_pcm_delay`/close and `pa_simple_drain`/`pa_simple_get_latency` use them. Never
+  hold the thunk's `mu` across a drain or a blocking write: delay queries from another thread would queue behind it.
+- With no host device (SDL could not open one, or a headless build) `Audio` drains unpaused streams at the output rate, like
   a silent device (`drain_without_device_locked_`), so writers neither hang nor run unpaced. A device takes over
   through the mixer; both credit frames with `consume_frames_locked_`. `audio_test` covers it on a host without sound.
 - `AAudioStream_write` follows AOSP's legacy `AudioStreamTrack::write`: a positive timeout blocks until every frame is written
@@ -47,4 +66,6 @@
   service answers tied to supported state rather than unconditional success.
 - Validate host callback stress/frame counters and the managed Bionic AAudio
   thread and OpenSL ES player tests in JIT/interpreter. Host tests alone
-  do not validate Android TLS.
+  do not validate Android TLS. `make test-audio-frame-counters` covers the mixer (output format, conversion,
+  delay and drain) and `test_linux_audio` the ALSA and Pulse drain and delay arms. `SDL_AUDIODRIVER=disk` captures
+  what the host device would play.

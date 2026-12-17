@@ -41,6 +41,7 @@ ROOTFS="${1:-$PROJECT_ROOT/rootfs}"
 TOOLCHAIN_GLIBC="Tools/aarch64-linux-gnu-cross"
 TOOLCHAIN_MUSL="Tools/aarch64-linux-musl-cross"
 SYSROOT="${AARCH64_SYSROOT:-}"
+RUNTIME_READY="${2:-}"
 
 echo "Setting up rootfs at: $ROOTFS"
 mkdir -p "$ROOTFS"/{lib,lib64,usr/lib,usr/lib64,usr/bin,usr/sbin,etc,bin,sbin,tmp,proc,dev,sys,var/run,var/log,var/tmp,root,home,run,dev/pts,dev/shm}
@@ -48,7 +49,9 @@ mkdir -p "$ROOTFS"/{lib,lib64,usr/lib,usr/lib64,usr/bin,usr/sbin,etc,bin,sbin,tm
 # ── Copy glibc libraries ──────────────────────────────────────────────
 # A distro-provided AArch64 sysroot is useful in CI and offline builds.
 # Copy its architecture-specific runtime libraries into the guest rootfs.
-if [ -n "$SYSROOT" ]; then
+if [ "$RUNTIME_READY" = --runtime-ready ]; then
+    ln -sf ../lib/ld-linux-aarch64.so.1 "$ROOTFS/lib64/ld-linux-aarch64.so.1"
+elif [ -n "$SYSROOT" ]; then
 	if [ ! -f "$SYSROOT/lib/ld-linux-aarch64.so.1" ]; then
 		echo "Error: AARCH64_SYSROOT has no lib/ld-linux-aarch64.so.1: $SYSROOT" >&2
 		exit 1
@@ -116,7 +119,7 @@ else
 fi
 
 # ── Copy musl libraries (if available) ────────────────────────────────
-if [ -d "$TOOLCHAIN_MUSL/aarch64-linux-musl/lib" ]; then
+if [ "$RUNTIME_READY" != --runtime-ready ] && [ -d "$TOOLCHAIN_MUSL/aarch64-linux-musl/lib" ]; then
     echo "Copying musl libraries from $TOOLCHAIN_MUSL ..."
     # musl libc.so is both the dynamic linker and libc
     src="$TOOLCHAIN_MUSL/aarch64-linux-musl/lib/libc.so"
@@ -172,8 +175,8 @@ EOF
 cat > "$ROOTFS/etc/os-release" <<'EOF'
 NAME="Bifrost Linux"
 ID=bifrost
-VERSION_ID=2.0.0-rc.3
-PRETTY_NAME="Bifrost Linux 2.0.0-rc.3 (AArch64 Emulator)"
+VERSION_ID=2.0.0
+PRETTY_NAME="Bifrost Linux 2.0.0 (AArch64 Emulator)"
 HOME_URL="https://github.com/sloppyman2567/bifrost-emu"
 EOF
 

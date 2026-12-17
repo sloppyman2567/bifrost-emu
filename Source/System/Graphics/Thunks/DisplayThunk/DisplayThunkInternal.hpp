@@ -149,11 +149,23 @@ struct DisplayThunkImpl {
     void* vk_unmap_host_ = nullptr;
     // Guest instance API version, requested through VkApplicationInfo at
     // vkCreateInstance, encoded (major << 8) | minor. A device-level core
-    // command newer than that must not be called by its core name (the
-    // driver may give the loader a null slot for it, and the host dies at
-    // pc=0); vk_version_allows decides what such a call reaches.
-    // Multi-instance guests are rare; the most recent create wins.
+    // command newer than its device's instance must not be called by its core
+    // name (the driver may give the loader a null slot for it, and the host
+    // dies at pc=0); vk_version_allows decides what such a call reaches.
+    // This is the most recent create's: the bound of a device whose own
+    // instance is not known (see below).
     uint32_t vk_instance_api_version_ = 0x0100u;   // 1.0
+    // The bound of a device is the version of the instance it was created
+    // from, kept from vkCreateDevice to vkDestroyDevice. An engine may create
+    // a second instance to probe (Umamusume JP asks for 1.3 and destroys it)
+    // while a device of its 1.1 instance lives on. All under vk_routes_mu.
+    std::unordered_map<uint64_t, uint32_t> vk_instance_versions_;  // instance → encoded apiVersion
+    std::unordered_map<uint64_t, uint64_t> vk_physical_owner_;     // physical device → the instance that enumerated it
+    std::unordered_map<uint64_t, uint32_t> vk_device_versions_;    // device → its instance's version
+    // What the driver itself says: vkGetDeviceProcAddr(device, core name) is NULL when the loader's slot for the command
+    // is null, and calling the core entry then dies at pc=0. The version bound above predicts that; this is the check that
+    // cannot be wrong. Asked once per device and command, under vk_routes_mu, and dropped with the device.
+    std::unordered_map<uint64_t, std::unordered_map<std::string, bool>> vk_driver_has_;  // device → command → has a core entry
     // Extension routes (VulkanExtensionRoutes.cpp). A core command newer than
     // the instance reaches the host through an extension the device enabled,
     // by that extension's name (vkCreateRenderPass2 on a 1.1 instance with
@@ -164,8 +176,17 @@ struct DisplayThunkImpl {
     std::unordered_map<uint64_t, uint64_t> vk_route_owner_;  // command buffer / queue → device
     std::mutex vk_routes_mu;
     // After a successful vkCreateDevice: `info` is the host VkDeviceCreateInfo
-    // the device was created with.
-    void vk_routes_register(uint64_t device, const uint8_t* info);
+    // the device was created with, on `physical_device`.
+    void vk_routes_register(uint64_t device, uint64_t physical_device, const uint8_t* info);
+    // vkCreateInstance's handle with the version it asked for; the physical
+    // devices vkEnumeratePhysicalDevices gave for an instance; vkDestroyInstance.
+    void vk_instance_created(uint64_t instance, uint32_t version);
+    void vk_physical_devices_noted(uint64_t instance, const uint64_t* devices, uint32_t count);
+    void vk_instance_released(uint64_t instance);
+    // Whether the driver gave `device` a core entry for `command` (true when it cannot be asked), and the entry of the
+    // extension that adds the command, found by asking when the core entry is missing (nullptr: none).
+    bool vk_driver_has(uint64_t device, const std::string& command);
+    void* vk_driver_alias(uint64_t device, const std::string& command);
     void vk_routes_release(uint64_t device);
     void vk_routes_note_owned(uint64_t device, const uint64_t* objects, uint32_t count);
     void vk_routes_forget_owned(const uint64_t* objects, uint32_t count);

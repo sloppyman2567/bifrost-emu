@@ -26,7 +26,7 @@ bool SDL_SetWindowFullscreen(SDL_Window *window, bool fullscreen) {
 SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *window) {
     (void)window;
     const char *state = getenv("BIFROST_TEST_SDL_WINDOW_FLAGS");
-    SDL_WindowFlags flags = SDL_WINDOW_INPUT_FOCUS;
+    SDL_WindowFlags flags = state && strstr(state, "unfocused") ? 0 : SDL_WINDOW_INPUT_FOCUS;
     if (state && strstr(state, "minimized")) flags |= SDL_WINDOW_MINIMIZED;
     if (state && strstr(state, "hidden")) flags |= SDL_WINDOW_HIDDEN;
     if (state && strstr(state, "occluded")) flags |= SDL_WINDOW_OCCLUDED;
@@ -34,6 +34,21 @@ SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *window) {
     if (fake_fullscreen || (state && strstr(state, "fullscreen"))) flags |= SDL_WINDOW_FULLSCREEN;
     return flags;
 }
+/* BIFROST_TEST_SDL_CLIPBOARD is the desktop clipboard's text; a copy is logged as "copy TEXT". */
+char *SDL_GetClipboardText(void) {
+    const char *text = getenv("BIFROST_TEST_SDL_CLIPBOARD");
+    const size_t size = strlen(text ? text : "") + 1;
+    char *copy = malloc(size);
+    if (copy) memcpy(copy, text ? text : "", size);
+    return copy;
+}
+bool SDL_SetClipboardText(const char *text) {
+    char line[256];
+    snprintf(line, sizeof(line), "copy %s", text);
+    record(line);
+    return true;
+}
+void SDL_free(void *memory) { free(memory); }
 /* BIFROST_TEST_SDL_THEME is the desktop's colour scheme: dark, unknown, or (unset) light. */
 SDL_SystemTheme SDL_GetSystemTheme(void) {
     const char *theme = getenv("BIFROST_TEST_SDL_THEME");
@@ -71,6 +86,8 @@ int SDL_PeepEvents(SDL_Event *events, int count, SDL_EventAction action, Uint32 
 }
 SDL_Keymod SDL_GetModState(void) { return getenv("BIFROST_TEST_SDL_SHIFT") ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE; }
 bool SDL_PushEvent(SDL_Event *event) { return event != NULL; }
+bool SDL_AddEventWatch(SDL_EventFilter filter, void *userdata) { (void)filter; (void)userdata; return true; }
+void SDL_RemoveEventWatch(SDL_EventFilter filter, void *userdata) { (void)filter; (void)userdata; }
 SDL_Scancode SDL_GetScancodeFromName(const char *name) { (void)name; return SDL_SCANCODE_UNKNOWN; }
 SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode code, SDL_Keymod mods, bool event) {
     (void)code; (void)mods; (void)event; return SDLK_UNKNOWN;
@@ -293,6 +310,19 @@ bool SDL_PollEvent(SDL_Event *event) {
     if (!strncmp(mode, "once:", 5)) {
         if (!strcmp(mode, delivered_mode)) return false;
         snprintf(delivered_mode, sizeof(delivered_mode), "%s", mode);
+        /* Keep the buffer size while changing the desktop units and pixel density. */
+        if ((!strncmp(mode + 5, "scale1", 6) || !strncmp(mode + 5, "scale2", 6)) && windows[0]) {
+            struct fake_window *w = windows[0];
+            int scale = mode[10] - '0';
+            w->width = w->width * w->scale / scale; w->height = w->height * w->scale / scale;
+            w->scale = scale;
+            event->type = scale == 1 ? SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED : SDL_EVENT_WINDOW_RESIZED;
+            event->window.windowID = 1;
+            if (event->type == SDL_EVENT_WINDOW_RESIZED) {
+                event->window.data1 = w->width; event->window.data2 = w->height;
+            }
+            return true;
+        }
         const bool up = !strncmp(mode + 5, "f11-up", 6);
         if (sscanf(mode + 5, "pixels:%dx%d", &event->window.data1, &event->window.data2) == 2) {
             event->type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED; event->window.windowID = 1;
@@ -310,12 +340,18 @@ bool SDL_PollEvent(SDL_Event *event) {
     }
     /* theme is the event SDL sends when the desktop's colour scheme changed (it names no window). */
     if (!strcmp(mode, "theme")) { event->type = SDL_EVENT_SYSTEM_THEME_CHANGED; return true; }
+    /* clipboard: another program set the desktop clipboard; clipboard-own: this one did. */
+    if (!strncmp(mode, "clipboard", 9)) {
+        event->type = SDL_EVENT_CLIPBOARD_UPDATE; event->clipboard.owner = !strcmp(mode, "clipboard-own");
+        return true;
+    }
     /* window:NAME is a state event of the window itself, window-other:NAME of another one. */
     if (!strncmp(mode, "window:", 7) || !strncmp(mode, "window-other:", 13)) {
         static const struct { const char *name; SDL_EventType type; } names[] = {
             {"shown", SDL_EVENT_WINDOW_SHOWN}, {"hidden", SDL_EVENT_WINDOW_HIDDEN},
             {"minimized", SDL_EVENT_WINDOW_MINIMIZED}, {"restored", SDL_EVENT_WINDOW_RESTORED},
             {"occluded", SDL_EVENT_WINDOW_OCCLUDED}, {"exposed", SDL_EVENT_WINDOW_EXPOSED},
+            {"focus", SDL_EVENT_WINDOW_FOCUS_GAINED},
         };
         const bool other = mode[6] == '-';
         const char *name = strchr(mode, ':') + 1;
@@ -334,6 +370,9 @@ bool SDL_PollEvent(SDL_Event *event) {
             event->type = SDL_EVENT_MOUSE_WHEEL; event->wheel.windowID = 1;
             event->wheel.mouse_x = 400; event->wheel.mouse_y = 300;
             event->wheel.y = (float)atof(strchr(what, ':') + 1);
+            if (!strncmp(what, "wheel-at:", 9) &&
+                sscanf(what + 9, "%f,%f,%f,%f", &event->wheel.mouse_x, &event->wheel.mouse_y,
+                       &event->wheel.x, &event->wheel.y) != 4) return false;
             if (strstr(what, "flipped")) event->wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
         } else if (!strncmp(what, "middle-down", 11) || !strncmp(what, "middle-up", 9)) {
             event->type = what[7] == 'd' ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;

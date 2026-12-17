@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Code-cache generations: a 1 MiB budget makes the shared JIT fill and be replaced hundreds of times
-# while threads sleep in syscalls, run nested calls, rewrite code and take signals (the fixture checks
-# every result). The default layout must release every retired generation; the ordinary-frame layout
-# (BIFROST_NO_CHAIN_SKIP=1, native nested calls everywhere) pins its generations, so the cap on
-# unreleased instances keeps it at the old behaviour (interpreter fallback) and only correctness is checked.
+# Code-cache recycling and generations: a 1 MiB budget makes the shared JIT reuse its chunks hundreds of
+# times while threads sleep in syscalls, run nested calls, rewrite code and take signals (the fixture checks
+# every result). The default layout must recycle without being replaced, and release any instance it did
+# replace; the ordinary-frame layout (BIFROST_NO_CHAIN_SKIP=1, native nested calls everywhere) keeps its
+# threads in generated frames, so a drain never finishes, the instance is replaced once and the cap on
+# unreleased instances keeps it at the old behaviour (interpreter fallback): only correctness is checked.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
@@ -26,12 +27,15 @@ for layout in ('skip','ordinary'):
     rows=re.findall(r'generations: retired=(\d+) released=(\d+) blocked_by_threads=(\d+)',log)
     assert rows,(layout,'No generation counters')
     retired,released,_blocked=map(int,rows[-1])
+    recycled=re.findall(r'recycling: rounds=(\d+)',log)
+    assert recycled,(layout,'No recycling counters')
+    rounds=int(recycled[-1])
     if layout=='skip':
+        assert rounds>=20,('too few recycling rounds',rounds)
         # Every retired generation is released (the last one may still be queued when the line prints).
-        assert retired>=20,('too few renewals',retired)
         assert released>=retired-1,('retired generations not released',retired,released)
     else:
-        assert retired>=1,('no renewal',retired)
-    print(f'{layout}: correct results, {retired} generations retired, {released} released')
+        assert rounds+retired>=1,('the cache never filled',rounds,retired)
+    print(f'{layout}: correct results, {rounds} recycling rounds, {retired} generations retired, {released} released')
 print('jit_generations: ALL PASS')
 PY

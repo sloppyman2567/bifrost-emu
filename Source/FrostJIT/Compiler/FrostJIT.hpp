@@ -23,8 +23,11 @@
 //         caller-saved, so every C call that returns into generated code
 //         pushes and pops it.
 //   RBP = the block's frame (stack slots of spilled vregs).
-//   RAX, RCX, RDX, R8, R9, R11 and R12-R15 are allocatable (ALLOC_REGS);
-//   a self-loop pins up to four guest registers in R12-R15 (PIN_REGS).
+//   RAX, RCX, RDX, R8, R9, R11, R12-R15, RSI and RDI are allocatable (ALLOC_REGS; RSI and RDI
+//   carry the arguments only until the prologue has stored them);
+//   a self-loop pins up to four guest registers in R12-R15, and two more in RSI and RDI when
+//   nothing in it can call out (PIN_REGS). Simple loops can also keep three
+//   read-only values in R9, R11 and R8 (INVARIANT_PIN_REGS).
 //   The Emulator* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
 // ── Guest state in CPU ──────────────────────────────────────────────────
@@ -57,6 +60,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <pthread.h>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -164,8 +168,8 @@ public:
     // path even on FMA3-capable CPUs (debugging).
     const CpuFeatures& cpu_features() const { return cpu_features_; }
     bool has_fma3() const { return cpu_features_.has_fma3() && !no_fma3_; }
-    // AVX2 (256-bit VEX SIMD) gating, mirroring has_fma3().
-    // Override via BIFROST_NO_AVX2=1 to force the 128-bit SSE2 path.
+    // AVX2 instruction gating (variable vector shifts), mirroring has_fma3().
+    // Override via BIFROST_NO_AVX2=1 to keep AVX2 instructions out of the code.
     bool has_avx2() const { return cpu_features_.has_avx2() && !no_avx2_; }
     // vDSO clock fast-path range (set by Emulator::enable_jit()).
     void set_vdso_range(uint64_t base, uint64_t size) { vdso_base_ = base; vdso_size_ = size; }
@@ -188,6 +192,9 @@ public:
     // ABM, which returns a bit index and is undefined for zero;
     // emit_clz64_reg uses BSR explicitly there.
     bool has_lzcnt() const { return cpu_features_.lzcnt; }
+    // BMI2 (rorx: a rotate that writes a third register and leaves the flags alone). Not implied by FMA3: Piledriver has
+    // FMA3 without BMI2, and rorx would SIGILL there.
+    bool has_bmi2() const { return cpu_features_.bmi2; }
     // crypto instruction set detection.
     bool has_aesni()     const { return cpu_features_.has_aesni(); }
     bool has_pclmulqdq() const { return cpu_features_.has_pclmulqdq(); }
@@ -290,16 +297,29 @@ public:
     // 89% of the resulting misses found an empty set. Retirements now publish their pcs here and each
     // thread erases exactly those entries when it next syncs. The preemption epoch still advances on
     // every retirement, so running MT code leaves the retired translation at its next back-edge or
-    // probe, and a thread that falls more than RETIRE_RING entries behind (it did not dispatch for
-    // seconds) takes the old full wipe.
-    static constexpr size_t RETIRE_RING = 4096;  // power of two
+    // probe. A thread that falls a full ring behind, even while draining it, drops its local caches.
+    static constexpr size_t RETIRE_RING = 4096;
+    static constexpr size_t LARGE_RETIRE_RING = 4 * RETIRE_RING;
+    static_assert((RETIRE_RING & (RETIRE_RING - 1)) == 0);
     std::atomic<uint64_t> retire_ring_[RETIRE_RING]{};
     std::atomic<uint64_t> retire_head_{0};
-    static thread_local uint64_t tls_retire_seen_;
+    // Only the shared core can select the larger ring. Its storage stays fixed from
+    // start_code_recycling until the reaper has excluded both dispatch and publication.
+    std::unique_ptr<std::atomic<uint64_t>[]> large_retire_ring_;
+    struct RetireHistory {
+        std::atomic<uint64_t>* slots;
+        size_t capacity;
+    };
+    RetireHistory retire_history() {
+        if (large_retire_ring_) return {large_retire_ring_.get(), LARGE_RETIRE_RING};
+        return {retire_ring_, RETIRE_RING};
+    }
+    // Constant initialization is visible at every dispatch site: no out-of-line TLS init check.
+    inline static thread_local uint64_t tls_retire_seen_ = 0;
     void invalidate_dispatch_cache(int reason) {
         cache_bumps_[reason].fetch_add(1, std::memory_order_relaxed);
-        // Reason 0 is a block retirement: its pcs go through retire_ring_, so the "drop everything"
-        // generation stays put and the caches keep their other entries.
+        // Reason 0 records retired PCs in retire_history() without bumping the full-cache
+        // generation. Readers that can replay the history keep their other entries.
         if (reason != 0) {
             cache_generation_.store(next_cache_generation_.fetch_add(1, std::memory_order_relaxed),
                                     std::memory_order_release);
@@ -311,7 +331,9 @@ public:
     // Every retired pc, with the table lock held, so one producer at a time.
     void note_retired_pc(uint64_t pc) {
         const uint64_t head = retire_head_.load(std::memory_order_relaxed);
-        retire_ring_[head & (RETIRE_RING - 1)].store(pc, std::memory_order_relaxed);
+        // A reader that sees this PC must also see at least the preceding head update.
+        const auto history = retire_history();
+        history.slots[head & (history.capacity - 1)].store(pc, std::memory_order_release);
         retire_head_.store(head + 1, std::memory_order_release);
     }
     void ibl_erase(uint64_t pc) {
@@ -320,28 +342,33 @@ public:
         IblEntry* e = &table->entries[(pc >> 2) & table->mask];
         if (e->pc == pc) e->pc = ~0ULL;
     }
-    void drain_retired_pcs() {
-        const uint64_t head = retire_head_.load(std::memory_order_acquire);
-        uint64_t seen = tls_retire_seen_;
-        if (__builtin_expect(seen == head, 1)) return;
+    void drain_retired_pcs(uint64_t head) {
+        const uint64_t first = tls_retire_seen_;
+        if (__builtin_expect(first == head, 1)) return;
         if (__builtin_expect(!tls_inline_cache_, 0)) { tls_retire_seen_ = head; return; }
-        if (__builtin_expect(head - seen > RETIRE_RING, 0)) {  // fell behind: drop everything
-            clear_inline_cache();
-            tls_last_block_ = LastBlockCache{};
-            if (tls_ibl_) reset_ibl(tls_ibl_->generation);
-            tls_retire_seen_ = head;
-            return;
+        const auto history = retire_history();
+        if (head - first < history.capacity) {
+            for (uint64_t i = first; i != head; ++i) {
+                const uint64_t pc = history.slots[i & (history.capacity - 1)].load(std::memory_order_acquire);
+                if (tls_last_block_.pc == pc) tls_last_block_ = LastBlockCache{};
+                inline_cache_erase(pc);
+                ibl_erase(pc);
+            }
+            // A writer can overwrite our first slot before it publishes the new head. If any
+            // load saw a replacement, its acquire pairs with the slot's release, so the head
+            // is already at least first + capacity. Equality is enough to lose a PC.
+            const uint64_t latest = retire_head_.load(std::memory_order_relaxed);
+            if (latest - first < history.capacity) {
+                tls_retire_seen_ = head;
+                return;
+            }
+            head = latest;
         }
-        for (; seen != head; ++seen) {
-            const uint64_t pc = retire_ring_[seen & (RETIRE_RING - 1)].load(std::memory_order_relaxed);
-            if (tls_last_block_.pc == pc) tls_last_block_ = LastBlockCache{};
-            inline_cache_erase(pc);
-            ibl_erase(pc);
-        }
+        wipe_local_dispatch_caches(tls_cache_generation_);
         tls_retire_seen_ = head;
     }
     void sync_dispatch_cache() {
-        drain_retired_pcs();
+        drain_retired_pcs(retire_head_.load(std::memory_order_acquire));
         const uint64_t generation = cache_generation_.load(std::memory_order_acquire);
         if (tls_cache_owner_ == this && tls_cache_generation_ == generation) return;
         // Never attribute another JIT owner's pending diagnostic counts here.
@@ -500,8 +527,8 @@ public:
     // dispatched through a different FrostJIT instance and threw its whole cache away.
     std::atomic<uint64_t> dispatch_wipes_gen_{0}, dispatch_wipes_owner_{0};
     // Which call site bumped the dispatch-cache generation: retire, invalidate_all, the MT clear,
-    // flush_cache, watchdog. Reported on the dispatch-cache line.
-    static std::atomic<uint64_t> cache_bumps_[5];
+    // flush_cache, watchdog, a freed chunk after compiles waited for one. Reported on the dispatch-cache line.
+    static std::atomic<uint64_t> cache_bumps_[6];
     static std::atomic<uint64_t> dispatch_caches_;  // ensure_inline_cache is static
     static size_t inline_cache_set(uint64_t pc) {
         return ((pc >> 2) ^ (pc >> 17)) & tls_inline_cache_mask_;
@@ -619,39 +646,83 @@ public:
     // empty cell instead, so its generated code can `jmp [cell]` with no emptiness test (the cold exit
     // follows the jump); every writer and reader still sees 0 for "empty".
     struct MtCell {
-        std::atomic<uint64_t> word{0};
+        using Word = std::atomic<uint64_t>;
+        std::shared_ptr<Word> word;  // aliases a slot retained by this edge
         uint64_t cold = 0;  // set while the edge is emitted, before it is published
-        void store(uint64_t v, std::memory_order order = std::memory_order_seq_cst) { word.store(v ? v : cold, order); }
+        void store(uint64_t v, std::memory_order order = std::memory_order_seq_cst) { word->store(v ? v : cold, order); }
         uint64_t exchange(uint64_t v, std::memory_order order = std::memory_order_seq_cst) {
-            const uint64_t old = word.exchange(v ? v : cold, order);
+            const uint64_t old = word->exchange(v ? v : cold, order);
             return old == cold ? 0 : old;
         }
         uint64_t load(std::memory_order order = std::memory_order_seq_cst) const {
-            const uint64_t v = word.load(order);
+            const uint64_t v = word->load(order);
             return v == cold ? 0 : v;
         }
     };
-    static_assert(offsetof(MtCell, word) == 0);
+    static_assert(MtCell::Word::is_always_lock_free && sizeof(MtCell::Word) == sizeof(uint64_t));
     struct EdgeTarget;
     struct MtEdge {
         MtCell target;
         uint64_t source_pc = 0, target_pc = 0;
         uint64_t layout = 0;         // RegLayout its slot leaves (register passing)
-        EdgeTarget* to = nullptr;    // the record of target_pc
         MtEdge* next_out = nullptr;  // the source's next edge (BlockEntry::edges)
-        MtEdge* next_in = nullptr;   // the next edge to the same target (EdgeTarget::in)
+        // Publication consumes the compiler's target pointer and starts the incoming list link in its place.
+        union {
+            EdgeTarget* pending_target = nullptr;
+            MtEdge* next_in;
+        };
+        MtEdge** prev_link = nullptr;  // points to EdgeTarget::in or the preceding edge's next_in
+        // Both list operations require the table lock and the target's shard lock.
+        void link_in(MtEdge*& head) {
+            next_in = head;
+            if (head) head->prev_link = &next_in;
+            prev_link = &head;
+            head = this;
+        }
+        void unlink_in() {
+            *prev_link = next_in;
+            if (next_in) next_in->prev_link = prev_link;
+            prev_link = nullptr;
+            next_in = nullptr;
+        }
         uint32_t slot = 0;  // code offset the edge was emitted for
         std::atomic<bool> live{true};  // written under the table lock
         bool cold_entry = false;
+        bool reclaimed = false;  // its source's chunk was reused: the next compaction frees it (under lease_mutex_)
     };
     void retire_blocks_locked(const std::vector<uint64_t>& victims);
+    // A branch reads just one word. Group these on their own cache lines rather
+    // than fetching the incoming/outgoing links and the rest of the edge too.
+    // Only the compiler writing this code lease allocates from its slab. Copies
+    // of the aliasing owner follow the usual staged -> published -> reclaimed
+    // lifetime; moving entries or sealing a chunk cannot move a live word.
+    // A slow-to-drain edge keeps only the words, never other edge records.
+    struct MtEdgeSlab {
+        static constexpr size_t kSize = 16;
+        alignas(64) MtCell::Word words[kSize]{};
+        std::atomic<size_t>& count;
+        explicit MtEdgeSlab(std::atomic<size_t>& n) : count(n) { count.fetch_add(1, std::memory_order_relaxed); }
+        ~MtEdgeSlab() { count.fetch_sub(1, std::memory_order_relaxed); }
+    };
+    std::atomic<size_t> mt_edge_slabs_{0};  // on the core; outlives the slabs and its compilers
+    std::shared_ptr<MtEdgeSlab> mt_edge_slab_;
+    size_t mt_edge_next_ = 0;
+    std::unique_ptr<MtEdge> new_mt_edge();
     SegmentedArray<std::unique_ptr<MtEdge>> mt_edges_;
     // A guest pc as a target of multithreaded edges: the edges of published blocks to it, and its translation in blocks_. A
     // compile finds the records it needs (or makes them) before it locks the table, so that publication follows pointers.
-    // Written under the table lock and the record's own (mt_targets_.mutex_of): either is enough to read. Records are never
-    // removed while the JIT runs, and whatever removes an entry from blocks_ clears `block`.
-    struct EdgeTarget { MtEdge* in = nullptr; const BlockEntry* block = nullptr; };
+    // Written under the table lock and the record's own (mt_targets_.mutex_of): either is enough to read. Whatever removes an
+    // entry from blocks_ clears `block`. A compile holds the records it found until it publishes or gives up, so a record
+    // goes (sweep_edge_targets) only when nothing links to it and every thread has passed an epoch after `touched`.
+    struct EdgeTarget {
+        MtEdge* in = nullptr;
+        const BlockEntry* block = nullptr;
+        uint64_t touched = 0;  // jit_generations::g_epoch when edge_target last returned it
+    };
     LockedMap<EdgeTarget> mt_targets_;
+    EdgeTarget& edge_target(uint64_t pc);  // the record of pc, made if missing; call it on the core
+    void reset_edge_targets();             // empties every record, which keeps its address
+    size_t sweep_edge_targets();  // needs no table lock: each record's own mutex and the epoch rule decide
     size_t compile_edge_mark_ = 0;  // mt_edges_ size when this compile began
     void collect_edges(BlockEntry& entry);
     void link_mt_edge(MtEdge& edge, const BlockEntry* target);
@@ -684,6 +755,9 @@ public:
     void flush_cache();
     std::atomic<uint64_t> code_cache_growths{0};
     std::atomic<uint64_t> code_cache_overflows{0};
+    // Chunk recycling (Runtime/CodeRecycling.cpp): batches retired, chunks reused, blocks retired, side-table compactions.
+    std::atomic<uint64_t> recycle_rounds{0}, recycle_chunks{0}, recycle_blocks{0}, recycle_compactions{0}, recycle_waits{0};
+    std::atomic<uint64_t> recycle_records_swept{0};  // mt_targets_ records erased by compactions
     std::atomic<uint64_t> code_cache_budget_fallbacks{0};
     void dump_code_cache_stats();
     // Host heap held by per-block bookkeeping (Runtime/MemoryStats.cpp).
@@ -721,12 +795,15 @@ public:
     // every block. Rare — full O(N) scan.
     void invalidate_all();
     // ── Generations (Runtime/Generations.{hpp,cpp}) ─────────────────
-    // A full code cache is replaced as a whole: Emulator::renew_jit publishes a fresh
-    // FrostJIT and calls retire() on this one. Its code stays valid until the reaper finds
+    // A full code cache that cannot recycle its chunks (Runtime/CodeRecycling.cpp) is replaced
+    // as a whole: Emulator::renew_jit publishes a fresh FrostJIT and calls retire() on this one. Its code stays valid until the reaper finds
     // every thread past it; release_resources() then frees the code mapping and the
     // per-block metadata and leaves the object (generated code addresses its members).
     // Only the emulator's shared instance is renewable.
-    void set_renewable(bool on) { renewable_ = on; }
+    void set_renewable(bool on) {
+        renewable_ = on;
+        if (on) start_code_recycling();
+    }
     uint64_t unguarded_access_count() const { return unguarded_accesses.load(std::memory_order_relaxed); }
     bool renewable() const { return renewable_; }
     bool retired() const { return retired_.load(std::memory_order_acquire); }
@@ -799,7 +876,7 @@ public:
     // pushes + 6 pops + mov rbp,rsp + sub rsp + mov rbx,rdi + mov r14,rsi
     // + mov rsp,rbp). Correctness rests on: cpu.regs[] being current at
     // every guest-instruction boundary (STORE_REG writes it directly), and
-    // the frame holding only SSA scratch vregs (def-before-use per block,
+    // the frame holding only block-local scratch vregs (def-before-use per block,
     // so cross-block home overlap is harmless). The chain slot moves BEFORE
     // the callee-saved restore; the cold exit (mov rsp,rbp; pop×6; ret) is
     // only reached when the slot is unpatched.
@@ -848,7 +925,9 @@ private:
     static constexpr size_t kCodeChunk = 256 * 1024;
     std::atomic<size_t> code_next_lease_{0};
     std::mutex lease_mutex_;
-    bool lease_code_chunk(size_t& start);   // on the core
+    // On the core. previous_end is zero for a first request. A failure returns its own
+    // wait decision so another compiler cannot overwrite it while draining a batch.
+    bool lease_code_chunk(size_t& start, size_t previous_end, bool* waiting = nullptr);
     bool take_code_lease();                 // this compiler's next chunk
     bool renewable_ = false;
     std::atomic<bool> renewal_wanted_{false}, retired_{false}, released_{false};
@@ -871,7 +950,7 @@ private:
     size_t memory_fault_stub_ = 0; // current IR op, zero when software-only
     bool struct_guard_emitted_ = false; // SIMD_STRUCT_MEM's guard was emitted ahead of the cache switch-off
     bool compile_guarded_mem(const IRInst& inst);
-    bool compile_guarded_vec16(const IRInst& inst);
+    bool compile_guarded_vector(const IRInst& inst);  // single LD16/ST16 and single-lane LD1/ST1
     void emit_memory_fault_exit(const IRInst& inst, bool recoverable);
     // Lean guarded accesses keep only the bounds and sticky software-check
     // tests inline. The software page checks and the recoverable fault exit
@@ -898,6 +977,7 @@ private:
     void emit_nzcv_recompute(bool from_memory);  // flags from the recipe into RFLAGS, then the pack; RAX, RCX, RDX clobbered
     void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
     struct GuardState {
+        size_t op_index;  // which Carry writes are visible on this exit
         int reg_vreg[16];
         uint16_t dirty_mask;
         NzcvRecompute nzcv;
@@ -916,7 +996,8 @@ private:
         bool gated;  // sw_jump is the gate: the tail first checks the real bound
         std::vector<size_t> cold;  // jcc placeholders targeting the fault exit
         GuardState state;
-        bool covered = false;  // no gate compare of its own (guard_cover_): the tail is the fault exit alone
+        bool covered = false;  // no gate compare of its own: the tail is the fault exit alone
+        size_t pair_end = 0;   // pair or adjacent Q access: normalized scratch is live only here
     };
     bool defer_guards_ = false;
     std::vector<DeferredGuard> deferred_guards_;
@@ -925,7 +1006,8 @@ private:
     // the recoverable fault exit. A persistent-cache recording keeps the full
     // tails, since a call out of the block has no meaning in another process.
     bool cold_stubs_ready_ = false;
-    uint32_t guard_stub_[16][4][2] = {};
+    bool pair_stubs_ready_ = false;  // width-16 scalar pair gates on tagged cores
+    uint32_t guard_stub_[16][5][2] = {};
     uint32_t fault_exit_stub_ = 0;
     uint32_t frame_exit_stub_ = 0;
     void emit_cold_stubs();
@@ -977,6 +1059,7 @@ private:
         size_t branch, resume;
         GuardState state;
         size_t extra = 0;  // a second branch to the same step (scalar min/max), 0 when unused
+        unsigned replay_count = 0; // replay the original guarded sequence on an exceptional result
     };
     std::vector<DeferredFpStep> deferred_fp_steps_;
     // A conditional exit out of the middle of a block (CBZ/CBNZ whose IR `aux` is 1): the test and a jcc stay in the hot path, and the
@@ -988,6 +1071,8 @@ private:
         size_t branch; uint64_t target; GuardState state;
         bool flags_in_host = false, flags_from_sub = false, flags_match_pstate = false, need_cmc = false;
         uint64_t branch_pc = 0;  // the guest branch (CarryExit lookup)
+        bool dispatch_only = false;  // callback stop at a followed call or return
+        size_t depth_branch = SIZE_MAX;
     };
     struct SideExitSlot { uint64_t target; size_t slot; uint64_t layout; };  // layout: RegLayout the exit passes (register passing)
     std::vector<DeferredSideExit> deferred_side_exits_;
@@ -995,11 +1080,14 @@ private:
     std::unordered_map<uint64_t, std::vector<SideExitSlot>> side_exit_table_;  // block pc -> its exits, until published
     std::unordered_map<uint64_t, std::vector<uint64_t>> side_stubs_;      // block pc -> the stub keys in blocks_
     bool block_has_side_exit_ = false;
+    bool carry_loop_side_reg_pass_ = false;  // expose only canonical copies at a promoted MT region's normal side edges
     // ── Following the hot side of a mid-block exit (BIFROST_CARRY; Carry/HotSide.cpp) ──────────────────────────
-    // A block with exits Carry formed starts with a profile: an entry budget and a count of taken exits per exit. When the budget runs out the
-    // block leaves for the dispatcher before running (carry_trip), the first exit taken more than half of the time is flipped (the block goes
-    // on at the branch's target, and the exit leaves on the other side), and the block is retired so the next dispatch translates it again.
-    // The decision is stored by branch pc (carry_follow_taken_); a block that had its rounds is translated without profile code (carry_done_).
+    // A block with exits Carry formed starts with a profile: a budget of passes (entries, and back edges of a block that loops to itself) and
+    // a count of taken exits per exit. When the budget runs out the block leaves for the dispatcher before running (carry_trip), the branch
+    // of the first exit taken more than half of the time is set to be followed the other way round from this translation (the block goes on
+    // along the exit's side, and the exit leaves on the other), and the block is retired so the next dispatch translates it again. The
+    // decision is stored by branch pc (carry_follow_taken_), shared by every block that holds the branch, so a trip sets it and never
+    // toggles it; a block that had its rounds is translated without profile code (carry_done_).
     struct CarryExit {
         uint64_t pc;      // the guest branch
         uint64_t cont;    // where the code goes on after the exit (pc + 4, or the branch target when the exit was flipped)
@@ -1017,11 +1105,12 @@ private:
     }
 public:
     static constexpr int kCarryMaxExits = 6;
-    static constexpr int32_t kCarryProfileBudget = 1024;  // entries a profiled block runs before its decision
+    static constexpr int32_t kCarryProfileBudget = 1024;  // passes a profiled block runs before its decision (entries and back edges)
+    static constexpr int kCarryJumpTail = 16;             // longest tail a Carry block copies in through an unconditional jump
     struct CarryProfile {
-        int32_t budget = 0;                   // entries left
+        int32_t budget = 0;                   // passes left: each entry, and each back edge of a block that loops to itself
         uint32_t taken[kCarryMaxExits] = {};  // times each exit was taken
-        uint32_t branch_off[kCarryMaxExits] = {};  // each exit's branch pc minus the block's
+        int32_t branch_off[kCarryMaxExits] = {};   // each exit's branch pc minus the block's (negative past a call after a backward jump)
         uint64_t block_pc = 0;
         uint8_t exits = 0;
         uint8_t flipped = 0;                  // bit i: exit i is already a flipped one
@@ -1047,6 +1136,81 @@ private:
     PcFilter<11> carry_tripped_;  // the blocks in carry_rounds_ (and so carry_done_) and the branches in carry_follow_taken_
     std::deque<int32_t> lean_budgets_;         // addressed by generated code: never freed before the JIT
     int32_t* lean_budget_ = nullptr;           // this compile
+    CarryProfile* new_carry_profile();         // reused from a recycled chunk when one is free
+    int32_t* new_lean_budget();
+    // ── Code chunk recycling (Runtime/CodeRecycling.cpp) ─────────────────────────────────────────────────────────────────
+    // The shared instance reuses its oldest chunks instead of being replaced when its budget runs out. A batch of sealed chunks
+    // has its blocks retired (retire_blocks_locked) and its bytes are leased again once every thread has passed the epoch of
+    // that retirement (jit_generations::fence). The core leases chunks like any compiler, so no block spans two of them.
+    // What generated code in a chunk addresses (Carry profiles, Lean budgets, the out-edges of its blocks) is reused or freed
+    // with its bytes; the indexed side tables are rebuilt from the live blocks when they have doubled.
+    struct CodeChunk {
+        enum State : uint8_t { Unused, Open, Sealed, Draining, Free };
+        State state = Unused;
+        bool pinned = false;                  // holds the cold stubs every block shares: never recycled
+        uint64_t drain_epoch = 0;
+        // Publication under the table lock adds pcs to open chunks only. After sealing the
+        // pc list is immutable until reset under lease_mutex_. Retirement may still add edges.
+        std::vector<uint64_t> pcs;            // blocks published here, some since replaced or retired
+        std::vector<CarryProfile*> profiles;  // what those blocks' code addresses
+        std::vector<int32_t*> budgets;
+        std::vector<MtEdge*> edges;           // out-edges of its retired blocks, unlinked from their targets
+    };
+    bool recycles_code_ = false;              // the core of the renewable instance
+    std::vector<CodeChunk> code_chunks_;      // one per chunk of the budget; states under lease_mutex_
+    std::deque<uint32_t> sealed_chunks_;      // oldest first
+    std::vector<uint32_t> free_chunks_, draining_chunks_;
+    std::vector<CarryProfile*> free_carry_profiles_;  // under lease_mutex_, as the two below
+    std::vector<int32_t*> free_lean_budgets_;
+    std::atomic<bool> recycle_wanted_{false};
+    // A lease failed while a batch can be retired or has been draining for less than kDrainPatience: a compile interprets
+    // for now instead of asking for a renewal. A thread that stays in generated frames blocks a drain for as long as it
+    // does, and then the old path (interpreter fallback, renewal) is cheaper than failing compile after compile.
+    static constexpr std::chrono::milliseconds kDrainPatience{100};
+    bool lease_waiting_ = false;  // this compiler's last lease failed temporarily, not a shared snapshot
+    // One lazily created worker per shared MT instance. It never runs generated code or registers
+    // as a guest. Idle workers wait for a low-water request; no polling or work at ordinary dispatch.
+    std::mutex recycler_mutex_;
+    std::condition_variable recycler_wake_;
+    pthread_t recycler_thread_{};
+    bool recycler_started_ = false, recycler_busy_ = false;
+    std::atomic<bool> recycler_stop_{false};  // also checked between slices on final teardown
+    void run_recycler();
+    void run_recycle_round();
+    bool recycle_waited_ = false;  // under lease_mutex_, as the start below: such a compile happened since the last drain
+    bool recycling_now_ = false;   // under lease_mutex_: a round is retiring its batch (neither sealed nor draining)
+    // Block candidates a round checks per hold of the table lock in multithreaded code.
+    static constexpr size_t kRetireSlice = 512;
+    std::chrono::steady_clock::time_point drain_started_{};
+    size_t side_tables_after_compaction_ = 0;
+    bool has_reclaimed_edges_ = false;  // under lease_mutex_, set only once a chunk has drained
+    std::atomic<unsigned> table_waiters_{0};  // contended table readers and writers, for the gaps between slices
+    void yield_to_table_waiters();
+    std::pair<size_t, size_t> cold_stubs_range_{0, 0};  // {offset, bytes}
+    void start_code_recycling();
+    // The chunk generated code at `code` lies in, or SIZE_MAX outside the buffer.
+    size_t code_chunk_of(const void* code) const {
+        const auto* at = static_cast<const uint8_t*>(code);
+        if (!code_buf_ || at < code_buf_ || at >= code_buf_ + code_chunks_.size() * kCodeChunk) return SIZE_MAX;
+        return static_cast<size_t>(at - code_buf_) / kCodeChunk;
+    }
+    void seal_code_chunk_locked(size_t chunk);
+    bool reuse_code_chunk_locked(size_t& start);
+    void finish_drain_locked();
+    void pin_code_range(size_t start, size_t end);
+    void note_chunk_publication(uint64_t pc, const BlockEntry& entry, FrostJIT& compiler);
+    void note_chunk_retirement(const BlockEntry& entry);
+    void compact_side_tables();
+    bool side_tables_due_locked() const;
+    // A single recycler owns the two banks; each slice excludes a serialized compiler and table writers.
+    void finish_compaction();
+    static constexpr size_t kPruneSlicePages = 48;  // code index pages pruned per hold of the table lock
+public:
+    // After a compile, with no table or compiler lock held. MT hands off to a worker.
+    void recycle_code_chunks();
+    void stop_recycler();  // reaping, destruction or exec; never an unquiesced fork child
+    bool recycle_wanted() const { return recycles_code_ && recycle_wanted_.load(std::memory_order_relaxed); }
+private:
     std::atomic<uint64_t> lean_budgeted{0};    // budgets made, on the core
     std::unordered_set<uint64_t> carry_hot_;   // under blocks_mutex_: block pcs translated with Carry from now on
     PcFilter<14> carry_hot_starts_;            // the pcs in carry_hot_
@@ -1055,6 +1219,9 @@ private:
     // Retires the block at pc so the next dispatch translates it again, keeping the predecessors it is chained from (under the table lock).
     void retire_for_retranslation_locked(uint64_t pc);
     std::atomic<uint64_t> side_exit_blocks{0};  // blocks translated with a mid-block exit (-v)
+    std::atomic<uint64_t> carry_calls_followed{0}, carry_returns_followed{0};
+    static bool carry_preserves_lr(const IRInst& op);
+    std::atomic<uint64_t> carry_jumps_followed{0};  // unconditional jumps a Carry translation went on through (-v)
     static constexpr uint64_t kSideExitKeyBit = 1ull << 63;
     static uint64_t side_exit_key(uint64_t pc, size_t index) { return kSideExitKeyBit | (pc << 8) | index; }
     // Scan from the block start for a loop whose only inner branches are CBZ/CBNZ exits (see translate_block).
@@ -1258,6 +1425,8 @@ private:
         // Differential verification compares NZCV after a block; an exit that
         // legitimately left stale flags in pstate must not be compared.
         bool skips_dead_flag_store = false;
+        bool side_bank = false;  // which set of recorded words, flag dependencies and register layouts owns these offsets
+        bool learn_disk_carry = false;  // a cached Lean block with the full, default entry budget
     };
     static_assert(CODE_BUF_SIZE <= UINT32_MAX, "BlockEntry code offsets are 32-bit");
     using BlockMap = std::unordered_map<uint64_t, BlockEntry>;
@@ -1271,6 +1440,9 @@ private:
     void note_published(uint64_t pc, const BlockEntry& entry);  // what every publication records beside blocks_
     void publish_block(uint64_t pc, const BlockEntry& entry);
     void write_perf_map(uint64_t pc, const BlockEntry& entry);  // BIFROST_PERF_MAP
+    // A fork child gets its own perf-<pid>.map, starting with the parent's lines from the fork (its inherited blocks).
+    static void perf_map_before_fork();      // with the fork's JIT locks held
+    static void perf_map_after_fork_child();
     // Back-reference index: maps target_pc → list of source_pcs whose
     // chain_target_pc equals target_pc. Maintained incrementally at
     // translate-time (each block adds itself to its target's back-ref
@@ -1278,6 +1450,8 @@ private:
     // number of back-refs (typically 1-3), instead of O(N) scanning
     // all blocks. This makes it cheap enough to call on every cache
     // hit, not just at translate-time.
+    // Kept exact: a block leaves its targets' lists when it is retired or
+    // replaced (drop_back_refs), so the index never needs a rebuild.
     std::unordered_map<uint64_t, std::vector<uint64_t>> back_refs_;
     // Direct BL call sites (see emit_call_rel32_placeholder): code offsets
     // of the patchable `call rel32` slot, keyed by BL target pc, recorded
@@ -1304,9 +1478,9 @@ private:
     struct FlagDepScratch { uint64_t pc; std::vector<uint32_t> words; };
     std::vector<FlagDepScratch> flag_deps_scratch_;
     bool flag_scan_active_ = false;   // public Lean compiles only
-    // The host flags were loaded from cpu.pstate and nothing has changed them
-    // since, so storing them back would rewrite what pstate already holds.
-    // Set by a BRCOND that loads its flags; cleared by every flag setter.
+    // Host flags and cpu.pstate agree. A branch can load these flags from
+    // memory, or a flag-neutral native load can keep them after publishing.
+    // Every flag setter clears this.
     bool flags_match_pstate_ = false;
     bool host_flags_match_pstate() const {
         return flags_in_host_ && flags_match_pstate_ && flag_scan_active_;
@@ -1317,7 +1491,8 @@ private:
     // One past the highest recorded call slot; rewind_codegen purges records
     // in a discarded tail only when this lies beyond the rewind point.
     size_t call_site_end_ = 0;
-    // Retired Lean PCs, so a later publication counts as a recompile.
+    // Retired Lean PCs, so a later publication counts as a recompile. Recycling empties it at each compaction, so the count
+    // misses a pc retired before the last one.
     Sharded<std::unordered_set<uint64_t>> retired_pcs_;
     // MT Lean compiles publish under the exclusive lock. Where they are
     // serialized (compile_mutex_) they run under the shared one, otherwise
@@ -1364,21 +1539,26 @@ private:
     // Chain every cached block whose chain slot targets `target_pc`,
     // found through back_refs_ in O(k). No entry means no block targets it.
     void chain_back_references(uint64_t target_pc);
-    // Record that `src_pc`'s chain slot targets `target_pc`. Past the size
-    // cap the index is rebuilt from blocks_ with unpatched slots only, so
-    // no live reference is ever dropped.
+    // Record that `src_pc`'s chain slot targets `target_pc`.
     void add_back_ref(uint64_t target_pc, uint64_t src_pc);
+    // Remove the sorted `srcs` from `target_pc`'s list; an emptied list goes.
+    void drop_back_refs(uint64_t target_pc, const uint64_t* srcs, size_t count);
+    // Remove the references a table entry added for its own slots, before it
+    // is replaced (publish_block, stub registration). Single-thread only.
+    void drop_out_back_refs(uint64_t src_pc, const BlockEntry& entry);
+    // Put back the predecessors saved before a retirement, minus any it retired.
+    void restore_back_refs(uint64_t target_pc, std::vector<uint64_t> predecessors);
     // ── Persistent-cache recording (Runtime/CacheRecording.cpp) ─────
     // A recording compile logs every 64-bit immediate it emits; the sites
     // that embed host addresses name what they point at (note_host_reloc),
     // and constants a 32-bit form could hold take imm64 (wide_guest_pc), so the
-    // bytes can be relocated in a later process. A second compile of the
+    // bytes can be relocated in a later process. Outside typed_shape, a second compile of the
     // block at guest PCs shifted by compile_pc_bias_ proves which fields
     // depend on the guest address. Normal compiles emit the same bytes as
     // without the cache.
-    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge };
+    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc, SelfloopPc32 };
     struct Imm64Field {
-        uint32_t offset;   // code-buffer offset of the 8 immediate bytes
+        uint32_t offset;   // code-buffer offset of the immediate (4 bytes only for SelfloopPc32)
         uint64_t value;
         HostReloc kind;
         uint32_t edge;     // index among this compile's edges (HostReloc::Edge)
@@ -1409,8 +1589,10 @@ private:
     struct BlockProfileCounts { uint64_t v[8]; };
     PersistentCache* disk_cache_ = nullptr;
     bool disk_cache_checked_ = false;
+    bool disk_cache_tbi_ = false;  // data_tbi() in the opened cache's fingerprint
     struct { uint64_t file_key = 0, file_offset = 0; } record_origin_;
     size_t record_flagdep_mark_ = 0, record_call_end_ = 0;
+    bool record_needs_proof_ = false;  // a PC whose emitter is not eligible for typed recording
     bool record_unrecordable_ = false;
     CompileCapture* oracle_out_ = nullptr;
     bool disk_cache_ready(Emulator& emu);
@@ -1419,7 +1601,8 @@ private:
     void capture_compile(CompileCapture& c, uint64_t start_pc, size_t block_start,
                          const BlockEntry& entry, bool inlined_leaf);
     void discard_oracle_effects(size_t edge_mark, size_t flagdep_mark);
-    int build_record(const CompileCapture& a, const CompileCapture& b, std::vector<uint8_t>& out);
+    bool typed_shape(const CompileCapture& a) const;
+    int build_record(const CompileCapture& a, const CompileCapture* proof, std::vector<uint8_t>& out);
     void finish_recording(Emulator& emu, uint64_t start_pc, size_t block_start,
                           const BlockEntry& entry, bool inlined_leaf);
     bool verify_against_store(uint64_t start_pc, const std::vector<uint8_t>& fresh);
@@ -1457,18 +1640,20 @@ private:
     // the limit loaded into `scratch` for a width without an entry (never gated).
     static constexpr int kJccA = 7, kJccAE = 3;
     int emit_window_bound_cmp(int idx, uint64_t width, int scratch, bool gate);
-    // Android data TBI (Memory::data_address): clear bits 63:56 of the final
+    // Guest data TBI (Memory::data_address; Android, or a Linux guest that
+    // enabled prctl(PR_SET_TAGGED_ADDR_CTRL)): clear bits 63:56 of the final
     // data address in `reg` before its bound check and access. `reg` must be a
     // scratch copy; the guest register keeps its tag. Emits nothing without
     // TBI, and clobbers host flags otherwise. With `window_valid` (WIN_REG holds
     // the window base here) it is one `and reg, [WIN_REG + JIT_UNTAG_MASK_OFF]`;
     // without it, `shl reg, 8; shr reg, 8`, which needs no register.
     bool data_tbi() const { return guest_memory_ && guest_memory_->data_top_byte_ignore(); }
-    // Plain scalar loads and stores without the gate compare (compile_guarded_mem): a Linux guest (no Android pointer tags) in the
-    // shared JIT, before any userfaultfd exists. Guest pages fault through host protection as always, and an address past the window
-    // reaches the host's memory beyond it: a wild pointer faults only if nothing is mapped there (redirect_memory_fault takes any
-    // SIGSEGV at a registered site). An address within Memory::WINDOW_GUARD_GAP below 2^64 wraps into the PROT_NONE gap below the
-    // base and always faults. Emulator::require_jit_guards replaces the JIT when the guest opens a userfaultfd.
+    // Plain scalar loads and stores without the gate compare (compile_guarded_mem): a guest without data TBI (a Linux program
+    // that has not enabled the tagged-address ABI) in the shared JIT, before any userfaultfd exists. Guest pages fault through
+    // host protection as always, and an address past the window reaches the host's memory beyond it: a wild pointer faults only
+    // if nothing is mapped there (redirect_memory_fault takes any SIGSEGV at a registered site). An address within
+    // Memory::WINDOW_GUARD_GAP below 2^64 wraps into the PROT_NONE gap below the base and always faults.
+    // Emulator::require_jit_guards replaces the JIT when the guest opens a userfaultfd.
     bool access_unguarded() const;  // CodeGen/Integer/Memory.cpp
     std::atomic<uint64_t> unguarded_accesses{0};  // accesses compiled without the gate compare (-v), on the core
     void emit_untag_data_address(int reg, bool window_valid = false);
@@ -1502,7 +1687,7 @@ private:
     void emit_or_reg(int dst, int src);
     void emit_xor_reg(int dst, int src);
     void emit_imul_reg(int dst, int src);
-    // ADD/SUB/AND/OR/XOR/IMUL reg and emit_alu_imm use REX.W unless
+    // ADD/SUB/AND/OR/XOR/IMUL/NOT reg and emit_alu_imm use REX.W unless
     // alu_w32_ is set (W-form op fused with its ZEXT 32; see zext32_fused_).
     void emit_alu_rex(bool r, bool x, bool b);
     bool alu_w32_ = false;
@@ -1533,7 +1718,7 @@ private:
     // then `ret` + 4 NOPs as a SECOND chain slot (taken-path chaining).
     // Records the slot offset in taken_chain_patch_off_ and sets
     // has_taken_chain_slot_. The caller sets taken_chain_target_pc_ first.
-    void emit_taken_path_epilogue();
+    void emit_taken_path_epilogue(uint64_t canonical_layout = 0);
     void emit_call_stop_guard();
     void emit_call_depth_guard();
     void emit_call_depth_leave();
@@ -1612,12 +1797,12 @@ private:
     // the default arm_cond_to_x86() mapping (which assumes SUB convention)
     // is correct for all conditions.
     // Uses RAX and RCX as scratch (caller must ensure they're free).
-    // Memory access (direct-window path). `untagged`: addr_reg already holds
-    // the final untagged address (off must be 0); otherwise data TBI untags
-    // addr_reg + off in a scratch index register.
+    // Direct-window access. With a prepared address the caller has handled
+    // checks and tags. Any remaining offset is an x86 displacement.
+    // Otherwise form addr_reg + off before untagging and checking it.
     void emit_load_mem(int dst, int addr_reg, int32_t off, int w, bool sign_ext,
-                       bool untagged = false);
-    void emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, bool untagged = false);
+                       bool prepared = false);
+    void emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, bool prepared = false);
     // Move a 64-bit immediate into RAX, using the 32-bit zero-extend form
     // when the value fits in 32 bits (smaller code).
     void emit_mov_imm_to_rax(uint64_t val);
@@ -1636,18 +1821,17 @@ private:
     // spilled if dirty.
     //
     // Scratch x86 regs available for allocation:
-    //   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11
-    //   Callee-saved (preserved by C calls): R12, R13, R15
+    //   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11, RSI, RDI
+    //   Callee-saved (preserved by C calls): R12, R13, R14, R15
     // Persistent: RBX=CPU, R10=window, RBP=frame. R14 is allocatable
     // (emu lives in CPU::jit_emu, see emit_load_emu).
     //
-    // The pool includes R12/R13/R15 (callee-saved). This gives 9
-    // registers instead of 6, and vregs cached in callee-saved regs
+    // The pool includes callee-saved registers: vregs cached in them
     // survive CALL_INTERP without spilling — the C calling convention
     // preserves them across calls. This dramatically reduces eviction
     // traffic in SIMD-heavy blocks that fall back to the interpreter
     // frequently.
-    static constexpr int NUM_ALLOC_REGS = 10;
+    static constexpr int NUM_ALLOC_REGS = 12;
     // Translation complexity budgets.
     // These bound scratch/frame growth, not the precise peak live set.
     // Retain the original 32-instruction allowance for dense instructions.
@@ -1663,21 +1847,28 @@ private:
     // register-pressure evictions, so its hot blocks never exceed 9 live
     // vregs); kept as a strict allocator capacity increase for
     // pressure-heavy blocks that DO exceed 9 live vregs.
-    static constexpr int ALLOC_REGS[10] = {RAX, RCX, RDX, R8, R9, R11, R12, R13, R15, R14};
+    // RSI and RDI come last, so the allocator reaches them only when the ten before them are taken. Like R8, R9 and R11 they
+    // are caller-saved: a memory access or a helper call flushes ALLOC_CALLER_SAVED_MASK before it loads them as arguments.
+    // Their byte forms (SIL, DIL) need a REX prefix.
+    static constexpr int ALLOC_REGS[12] = {RAX, RCX, RDX, R8, R9, R11, R12, R13, R15, R14, RSI, RDI};
     // Phase 2 (self-loop pinning): loop-carried, loop-invariant and (for
     // their stores) written-first arch GPR vregs are
-    // PINNED to fixed callee-saved host regs for the whole loop. The pin pool
-    // is a subset of ALLOC_REGS (R12/R13/R14/R15): callee-saved (survives
-    // memory-op C calls), OUTSIDE the flag-prep clobber set (RAX/RCX/RDX/R8)
-    // and the MEM_CLOBBER set (RAX/RCX/RDX/R8/R9/R11), and never written
-    // directly by any codegen path (only ever touched via the alloc pool —
-    // so excluding them from the pool guarantees they hold only pinned
-    // values). The prologue preloads each pinned vreg from cpu.regs[] before
+    // PINNED to fixed host regs for the whole loop. The pin pool is a subset
+    // of ALLOC_REGS, outside the flag-prep clobber set (RAX/RCX/RDX). The
+    // first NUM_SAVED_PIN_REGS (R12-R15) are callee-saved and survive C calls.
+    // RSI and RDI do not: a loop gets them only when nothing in it can call out
+    // and come back (loop_allows_extra_pins). Otherwise codegen writes them
+    // only as call arguments on paths that have stored every mapped register,
+    // so excluding them from the pool leaves them to the pinned values.
+    // The prologue preloads each pinned vreg from cpu.regs[] before
     // the body, STORE_REG refreshes the pin, and the back-edge jmp to
     // body_start preserves it — eliminating the store→load round trip that
     // every loop iteration otherwise pays for its loop-carried arch values.
-    static constexpr int PIN_REGS[4] = {R12, R13, R14, R15};
-    static constexpr int NUM_PIN_REGS = 4;
+    static constexpr int PIN_REGS[6] = {R12, R13, R14, R15, RSI, RDI};
+    static constexpr int NUM_PIN_REGS = 6;
+    static constexpr int NUM_SAVED_PIN_REGS = 4;
+    // Only for read-only values in loops whose emitters leave these registers alone.
+    static constexpr int INVARIANT_PIN_REGS[] = {R9, R11, R8};
     // ── Register passing (BIFROST_CARRY; RegisterPassing.cpp) ────────────────────────────────
     // A chain edge may pass guest registers in host registers: the predecessor leaves clean copies at its slot, and a successor
     // whose entry loads are all covered by them is entered past those loads. A guest register has one canonical host register
@@ -1736,6 +1927,15 @@ private:
     uint8_t rp_pref_[4096] = {};
     std::vector<uint16_t> rp_pref_set_;
     int rp_dest_hint_ = -1;
+    // An overwritten GPR write can be needed only at an intervening
+    // side exit or fault. Its source stays live through the last such site.
+    struct CarryWrite {
+        int store, through;
+        uint16_t guest, source;
+    };
+    std::vector<CarryWrite> carry_writes_;
+    void plan_carry_writes(const std::vector<IRInst>& ops);
+    void emit_carry_writes(size_t at);
     void rp_prepare_hints(const IRBlock& block, uint64_t start_pc);
     int rp_take_hint(int excl1, int excl2);
     int rp_pred_hosts(uint64_t pc, int8_t host_of[31]);
@@ -1747,7 +1947,8 @@ private:
     void rp_unbind_temp(int temp);
     void rp_unbind_all();
     void rp_release(int temp);
-    uint64_t rp_capture_layout() const;
+    uint64_t rp_capture_layout(bool canonical_side_exit = false) const;
+    uint64_t rp_carry_side_layout(uint64_t target_pc);
     // The entry a chain slot of `source` at code offset `slot` should jump to in `target`.
     const uint8_t* chain_target_for(const BlockEntry& source, size_t slot, const BlockEntry& target) const;
     const uint8_t* chain_target_for(uint64_t layout, const BlockEntry& target) const;  // `layout`: what the slot leaves
@@ -1774,13 +1975,36 @@ private:
     uint32_t rp_stub_first_ = 0;
     int rp_pred_layouts(uint64_t pc, std::vector<uint64_t>& layouts);
     SegmentedArray<RegPass> reg_pass_;
-    const RegPass* reg_pass_of(const BlockEntry& e) const { return e.reg_pass ? &reg_pass_[e.reg_pass - 1] : nullptr; }
+    // Only while compacting. New publications append to the current bank. Until a block is migrated,
+    // readers under blocks_mutex_ resolve all its offsets in the old bank, never a mixture of the two.
+    struct PreviousTables {
+        decltype(code_words_) words;
+        decltype(flag_dep_table_) deps;
+        decltype(reg_pass_) passes;
+        decltype(reg_stubs_) stubs;
+    };
+    std::unique_ptr<PreviousTables> previous_tables_;
+    bool side_bank_ = false;
+    const PreviousTables* previous_of(const BlockEntry& entry) const {
+        return entry.side_bank == side_bank_ ? nullptr : previous_tables_.get();
+    }
+    const FlagDep& flag_dep_of(const BlockEntry& entry, unsigned index) const {
+        const auto* old = previous_of(entry);
+        return (old ? old->deps : flag_dep_table_)[entry.flag_deps_off + index];
+    }
+    const RegPass* reg_pass_of(const BlockEntry& e) const {
+        if (!e.reg_pass) return nullptr;
+        const auto* old = previous_of(e);
+        return &(old ? old->passes : reg_pass_)[e.reg_pass - 1];
+    }
     uint32_t add_reg_pass(const RegPass& info) {
         reg_pass_.push_back(info);
         return static_cast<uint32_t>(reg_pass_.size());
     }
     mutable std::atomic<uint64_t> rp_edges_passed_{0}, rp_edges_partial_{0}, rp_edges_plain_{0};  // chain edges patched to the register entry, and to the plain one while the target had one
     void select_arch_pins(const std::vector<IRInst>& instructions);
+    // Whether a self-loop of these ops may pin registers that a C call clobbers.
+    bool loop_allows_extra_pins(const std::vector<IRInst>& instructions) const;
     bool rematerialize_vreg(int v, int reg);
     regalloc_stats_t regalloc_stats_;
     void regalloc_stats_reset() { regalloc_stats_ = {}; }
@@ -1813,13 +2037,17 @@ private:
     // R12/R13/R14/R15 are callee-saved → preserved across calls.
     static constexpr bool is_caller_saved(int r) {
         return r == RAX || r == RCX || r == RDX ||
+               r == RSI || r == RDI ||
                r == R8  || r == R9  || r == R11 ||
                r == R10;  // WIN_REG is caller-saved too
     }
+    // The allocatable registers a C call clobbers: what every memory access with a slow path, atomic, SIMD helper and
+    // interpreter step flushes and invalidates before it sets up its arguments.
+    static constexpr uint16_t ALLOC_CALLER_SAVED_MASK =
+        (1u << RAX) | (1u << RCX) | (1u << RDX) | (1u << RSI) | (1u << RDI) |
+        (1u << R8)  | (1u << R9)  | (1u << R11);
     // Bitmask of all caller-saved host regs (used as a fast `mask` arg).
-    static constexpr uint16_t CALLER_SAVED_MASK =
-        (1u << RAX) | (1u << RCX) | (1u << RDX) |
-        (1u << R8)  | (1u << R9)  | (1u << R11) | (1u << R10);
+    static constexpr uint16_t CALLER_SAVED_MASK = ALLOC_CALLER_SAVED_MASK | (1u << R10);
     // vreg → x86 reg (or -1 if spilled to stack).
     int vreg_home_[4096];
     // x86 reg → vreg currently in it (or -1).
@@ -1835,16 +2063,17 @@ private:
     // Global LRU counter — incremented on each vreg access. Wraps at 2^32
     // (takes ~4 billion accesses per block — effectively never wraps).
     uint32_t regalloc_lru_counter_ = 0;
-    // vreg → stack slot offset (or 0 if not yet spilled).
+    // Fixed RBP offsets for scratch v33+; XZR (v32) keeps the per-block lazy sentinel.
     int32_t vreg_slot_[4096];
     // Number of stack slots used.
     int num_stack_slots_ = 0;
+    int32_t llsc_bucket_slot_ = 0;  // nonzero only for the paired STXR at the retry tail
     // Phase 2 loop-carried pinning (per-compile, reset at block start):
-    //   arch_pin_[a]   — host reg pinned to arch GPR vreg a (1-31), -1 if not
+    //   arch_pin_[a]   — host reg pinned to arch GPR vreg a (0-30), -1 if not
     //                    pinned. The pinned vreg's value lives in that reg for
     //                    the WHOLE loop; STORE_REG refreshes it, the back-edge
     //                    preserves it, and body_start reuses it (no reload).
-    //   pinned_host_regs_ — bitmask of PIN_REGS actually reserved this
+    //   pinned_host_regs_ — bitmask of host registers reserved this
     //                    compile; the allocator skips them, so they can never
     //                    be claimed by scratch vregs.
     //   keep_store_dest_  — when true, STORE_REG keeps `dest` cached after the
@@ -1929,6 +2158,7 @@ private:
     void flush_all_vregs_exit();
     void flush_arch_vregs_keep();
     void store_dirty_unpinned_arch_regs();  // self-loop back-edge writeback
+    bool selfloop_pins_in_place() const;    // false: the body cannot be re-entered from here
     void flush_all_vregs_but_pins();        // before a two-path conditional branch
     void invalidate_all_vregs();
     // ── Targeted flush/invalidate ───────────────────
@@ -2081,6 +2311,8 @@ private:
     bool compile_ir_simd(const IRInst& inst);
     // SIMD op families (CodeGen/FloatSIMD/SIMD/*.cpp); each returns false for ops it does not own.
     bool compile_simd_arithmetic_(const IRInst& inst);
+    unsigned compile_fma_loop();
+    unsigned compile_packed_fp_group();
     bool compile_simd_floating_point_(const IRInst& inst);
     bool compile_simd_moves_(const IRInst& inst);
     bool compile_simd_memory_(const IRInst& inst);
@@ -2088,6 +2320,9 @@ private:
     bool compile_simd_lane_(const IRInst& inst);       // SIMD_STRUCT_LANE: single-lane LD1/ST1
     bool compile_simd_shifts_(const IRInst& inst);
     bool compile_simd_elements_(const IRInst& inst);
+    // ZIP/UZP/TRN between pinned XMMs (vector cache); xd may alias xa or xb.
+    void emit_permute_cached(uint8_t opc6, int esize, bool q, int xd, int xa, int xb,
+                             const uint8_t maskA[16], const uint8_t maskB[16]);
     bool compile_simd_widening_(const IRInst& inst);
     // Inline SSE/AVX2 bodies for SIMD_NATIVE_EXTRA kinds (CodeGen/Native/
     // NativeSIMDInline.cpp). The predicate is exact: the emitter succeeds
@@ -2120,6 +2355,7 @@ private:
     void emit_mask(int xmm, uint64_t c);
     void emit_mask16(int xmm, const uint8_t m[16]);
     void emit_simd_qc_unless_equal(int xa, int xb, bool q);
+    void emit_simd_qc_if_nonzero(int xmm, bool ymm = false);
     // ── ALU / memory / branch codegen ────────
     // Three sub-dispatchers split out of compile_ir_inst() for
     // readability. Each is a member function so it has full access to
@@ -2142,6 +2378,7 @@ private:
     //   Memory.cpp    — LOAD_MEM/STORE_MEM/LOAD_REG/STORE_REG
     //   Branch.cpp — BRCOND_ZERO/BRCOND_BIT/BRCOND/
     //                            BRCOND_FALLTHRU/CALL_INTERP/SVC
+    const IRInst* fold_ands_imm(size_t imm_op) const;
     int compile_ir_alu(const IRInst& inst);
     int compile_ir_mem(const IRInst& inst);
     int compile_ir_branch(const IRInst& inst);
@@ -2175,18 +2412,22 @@ private:
     // stale pstate is never consumed before the next flag-setter
     // re-establishes host flags. (Branch.cpp BRCOND case.)
     bool flags_loop_carried_ = false;
+    int countdown_pin_ = -1;
+    int32_t countdown_slot_ = 0;
+    void schedule_countdown(std::vector<IRInst>& ops);
+    void emit_countdown_flags(bool guard);
     // ── Liveness-based register freeing ─────────────────────────────
-    // kills_per_op_[i] = list of scratch vregs whose last use is IR op i
-    // (and that are not the dest of op i). After compiling op i, each
-    // vreg in this list is killed via kill_vreg, freeing its host reg for
-    // reuse without eviction. Only scratch vregs (33+) are tracked — ARM
-    // reg vregs (0-31) represent architectural state that must be flushed
-    // at the epilogue, so they must not be killed early.
-    // Holds kill_ops_ lists (0 outside the compile loop); the rest keep their memory for the next block.
+    // Register mirrors need an ordered list of values to release at each
+    // op. A side-exit observer can extend liveness beyond the last named
+    // input, and release can rebind a value to an architectural register.
+    // Without mirrors, use the original explicit inputs and last-use table.
+    // Both paths exclude the destination at release, not during lookup.
+    // kill_ops_ counts active IR ops in either case (zero outside emission).
+    // Only the mirror path builds and reads these lists.
     std::vector<std::vector<uint16_t>> kills_per_op_;
     size_t kill_ops_ = 0;
     // Index of the IR op currently being compiled (set in translate_block's
-    // compile loop). Lets codegen query kills_per_op_[cur_op_index_] to
+    // compile loop). Lets codegen query the last-use table to
     // decide whether a source vreg is dead AFTER this op (no later reader),
     // which permits skipping the flush→reload sandwich for scratch vregs
     // already cached in the target host reg.
@@ -2196,8 +2437,8 @@ private:
     std::vector<IRInst> ir_insts_scratch_;
     // vreg_last_use_op_[v] = index of the IR op that LAST reads scratch
     // vreg `v` as a source (src1/src2/aux), or -1 if `v` is never read as
-    // a source in this block. Populated by the same use-scan that builds
-    // kills_per_op_. The compile loop uses it for the dead-scratch-dest
+    // a source in this block. Carry can extend it to a side-exit observer.
+    // The compile loop also uses it for the dead-scratch-dest
     // drop: a dest whose last use is at-or-before its own defining op is
     // dead immediately, so its host mapping can be dropped without a spill.
     // Exact because IR scratch vregs are block-local with unique-per-
@@ -2205,9 +2446,22 @@ private:
     // in addition to src1/src2.
     std::vector<int> vreg_last_use_op_ = std::vector<int>(4096, -1);
     int vreg_last_use_high_ = -1;  // the highest entry a block wrote
-    // vreg_uses_[v] = sorted (ascending) list of IR op indices that READ
-    // vreg `v` as a source (src1/src2/aux), built by the same use-scan as
-    // kills_per_op_/vreg_last_use_op_. Powers Belady's-optimal register
+    // Read scratch operands from the original IR, before emitter rewrites.
+    // LOAD_REG names an architectural register; aux uses the same bounds
+    // as the liveness scan even for values that are not vregs.
+    template<class Visit>
+    static void visit_scratch_reads(const std::vector<IRInst>& insts, Visit visit) {
+        for (size_t i = 0; i < insts.size(); ++i) {
+            const IRInst& inst = insts[i];
+            if (inst.op != IROp::LOAD_REG) {
+                if (inst.src1 > 31 && inst.src1 < 4096) visit(inst.src1, i);
+                if (inst.src2 > 31 && inst.src2 < 4096) visit(inst.src2, i);
+            }
+            if (inst.aux > 31 && inst.aux < 4096) visit(inst.aux, i);
+        }
+    }
+    // Pins and mirrors need their use lists during planning. Other blocks
+    // build them only at the first eviction query. Powers Belady's-optimal
     // eviction (alloc_reg/alloc_reg_excluding): when a host reg is needed,
     // evict the cached vreg whose NEXT use is furthest in the future — dead
     // vregs (no remaining read) are evicted first since a dead eviction
@@ -2282,19 +2536,19 @@ private:
         return true;
     }
     // Returns true if scratch vreg `v` has its LAST use at the current op
-    // (i.e. it is dead once the current op is emitted) and is NOT the dest
-    // of the current op. Used by the flush-skip fast paths in UBFM/SBFM/
+    // (including in-place sources; only release excludes the destination).
+    // Used by the flush-skip fast paths in UBFM/SBFM/
     // LOAD_MEM/STORE_MEM: a dead scratch vreg already in the destination
     // host reg needs neither a spill (no later reader) nor a reload.
     bool vreg_last_use_this_op(int v) const;
-    // Index of the first IR op that reads vreg `v` at-or-after op `cur`
+    // Index of the first IR op that reads vreg `v` strictly after op `cur`
     // (the current compile position, cur_op_index_), or -1 if `v` has no
     // remaining read (dead). Used by Belady's-optimal eviction in
     // alloc_reg/alloc_reg_excluding: the candidate with the furthest next
     // use (or none at all) is evicted first. Exact for straight-line basic
     // blocks — vreg_uses_ is built by the same block use-scan as
-    // kills_per_op_, so the "future" is fully known at codegen time.
-    int next_use_after(int v, size_t cur) const;
+    // vreg_last_use_op_, so the "future" is fully known at codegen time.
+    int next_use_after(int v, size_t cur);
     // Optimized variant of load_vreg_to_reg for ops that clobber a set of
     // host regs. Avoids the flush→reload sandwich (`mov dst,slot; mov
     // slot,dst`) when the previous op left `v` cached in `dst`:
@@ -2351,8 +2605,8 @@ private:
     size_t  chain_entry_off_ = 0;        // offset of chain-skip entry point
     // Deferred PC store (defer_pc_store): a static chain-skip exit stores
     // cpu.pc after its slot, so a patched edge skips it and cpu.pc is stale
-    // inside the successor. A block that calls out of generated code (a C++
-    // helper may read cpu.pc: slow memory paths raise guest signals with it)
+    // inside the successor. A block with a call that needs the entry PC
+    // (unlike a recorded fault exit that writes its own instruction PC)
     // publishes chain_entry_pc_off_ instead, which stores its own start pc
     // first; the others publish chain_entry_off_. The store is inline before
     // chain_entry_off_ when the block's ops predict a call, else in a stub
@@ -2394,6 +2648,7 @@ private:
     bool vec_valid_[32];      // reserved destinations need not contain a value yet
     bool vec_written_this_block_[32];  // pinned reg written by ANY op in this block (fp-cache pre-scan)
     bool vec_cache_active_ = false;
+    bool vec_packed_fp_ = false;  // block mixes in packed FP arithmetic
     int  vec_pinned_count_ = 0;
     int  vec_pinned_[32];     // pinned vector regs, in assignment order
     // Lean keeps a stable loop core and uses the remaining XMMs on
@@ -2495,9 +2750,14 @@ private:
     // Resolve FP operand `vreg` to the XMM that holds its value: the pinned
     // XMM if cached (no code emitted), else `scratch` after loading
     // v[vreg].lo into it. For ops whose arithmetic can take any XMM
-    // (FMADD family) this avoids the redundant copy fp_load_operand emits
-    // for pinned operands.
+    // (scalar arithmetic, compares, conversions, FMA factors) this avoids
+    // the copy fp_load_operand emits for pinned operands.
     int  fp_resolve_operand(int vreg, int scratch, bool is_double);
+    // Scalar op `opcode` (0F map, F3 or F2 by width) as XMM `dest` = x OP y, with x and y from fp_resolve_operand or
+    // fp_load_lane. Cached operands are read where they are (VEX three-operand).
+    void emit_fp_scalar(uint8_t opcode, bool is_double, int dest, int x, int y);
+    // UCOMISS/UCOMISD x, y for any pair of XMM registers.
+    void emit_fp_ucomis(bool is_double, int x, int y);
     // Zero v[vreg].hi (pxor xmm0, xmm0 + movsd [hi], xmm0). No GPR touched.
     // v_hi is never cached in fp-cache blocks, so this is always a memory
     // store. MUST be called after the lo result is stored.
@@ -2508,9 +2768,10 @@ private:
     void emit_vmovq_xmm_to_gpr(int gpr, int xmm);
     // VEX 3-byte emission for the cached SIMD paths (map: 1=0F, 2=0F38,
     // 3=0F3A; vvvv = NDS source reg (0 for reserved); pp: 0=none, 1=66,
-    // 2=F3, 3=F2; W selects the instruction's 64-bit form where applicable).
+    // 2=F3, 3=F2; W selects the instruction's 64-bit form where applicable;
+    // l256 the YMM form, after which the emitter owes a VZEROUPPER).
     void emit_vex3(int map, bool w, int vvvv, int pp, int reg_field,
-                   int rm_field, bool rm_is_reg, uint8_t opcode);
+                   int rm_field, bool rm_is_reg, uint8_t opcode, bool l256 = false);
     void emit_vex_fma(int dest, int src1, int src2, bool is_double, bool is_sub);
     void emit_vex_fp_binop(int dest, int src1, int src2,
                            uint8_t op_byte, bool is_double);
@@ -2519,10 +2780,9 @@ private:
     // SHL/SHR/SAR/ROR/NOT/NEG/IMUL to preserve flag correctness.
     // `dead`: the flags are provably overwritten before any observer, so the
     // register state is updated exactly as for a store but none is emitted.
-    // `rdx_only`: the caller allocates registers through the allocator afterwards,
-    // so only RDX (the one register emit_materialize_flags overwrites; it saves and
-    // restores RAX and never touches RCX) is flushed and invalidated.
-    void clobber_flags(bool dead = false, bool rdx_only = false);
+    // `preserve_gprs`: the caller uses no untracked fixed scratch. Packing
+    // NZCV needs only RAX, saved if mapped or holding the next PC.
+    void clobber_flags(bool dead = false, bool preserve_gprs = false);
     // True when NZCV is dead on entry to guest `pc` (a statically known exit
     // target): the first instructions at `pc` overwrite all four flags before
     // anything that could read them, fault or branch. Records the words the
@@ -2534,6 +2794,11 @@ private:
     // ends with a branch back to start_pc when the first control transfer at
     // or after `pc` is one within `limit` instructions of the start, else 0.
     int selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int limit);
+    // A formation hint, like selfloop_extent: how many instructions the path a Carry translation would take from `from` runs
+    // before it ends (a return, call, indirect branch, trap, backward conditional branch or code that can't be read), or -1 if
+    // `from` can't be read, the path holds a forward conditional branch, branches back to `from` (a loop head) or to `start`
+    // (the block's own start), or doesn't end within `limit`.
+    int jump_tail_length(uint64_t from, uint64_t start, int limit);
     // Materialize host flags (NZCV) to cpu.pstate, preserving the current
     // RFLAGS around the materialization (which clobbers RAX/RCX/RDX).
     // Used at block exits (BRCOND fall-through and taken paths) where the
@@ -2543,6 +2808,8 @@ private:
     // Translation entry point.
     uint64_t (*translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*);
 private:
+    // BlockFrame.cpp: size the unchained frame and choose vector/FP caches before emission.
+    uint32_t prepare_block_frame(const IRBlock& ir_block);
     void record_verification_stores(const IRBlock& ir_block, uint64_t start_pc, BlockEntry& entry);
 };
 } // namespace arm64emu

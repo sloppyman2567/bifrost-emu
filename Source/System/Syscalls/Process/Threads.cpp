@@ -160,6 +160,16 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
     auto get_futex = [&](uint64_t addr) -> Emulator::FutexSlot* {
         return emu.get_futex(addr);
     };
+    // A lone thread's timed wait parks on the host futex (see FUTEX_WAIT). Only a host thread running guest
+    // code, such as an audio callback, can wake it, and must do so there. Call with a slot mutex held: taking
+    // it orders this load after the guest's store to the word.
+    auto wake_private_host_waiters = [&](uint64_t addr, int host_op, int count, uint32_t bitset) -> long {
+        if (!emu.private_host_waiters_.load()) return 0;
+        uint8_t* word = mem_.guest_to_host_ptr(addr, Memory::GUEST_PROT_READ, sizeof(uint32_t));
+        if (!word) return 0;
+        const long r = ::syscall(SYS_futex, word, host_op, count, nullptr, nullptr, bitset);
+        return r > 0 ? r : 0;
+    };
     switch (num) {
         case 220: { // clone(flags, stack, ptid, tls, ctid)
             // AArch64 clone() syscall signature (matches glibc/musl):
@@ -382,7 +392,17 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // or in another process, wakes it; the in-process table below
                     // keys by guest address and could not. KICK_SIGNAL (no
                     // SA_RESTART) interrupts the wait like any host syscall.
-                    if (volatile uint32_t* shared = shared_futex_word(uaddr)) {
+                    volatile uint32_t* host_word = shared_futex_word(uaddr);
+                    int private_flag = 0;
+                    // With no other guest thread alive, a timed wait on a private word is the host kernel's too:
+                    // its clocks, its ETIMEDOUT, and EINTR for a forwarded host signal, which the in-process
+                    // condition variable below would sleep through.
+                    if (!host_word && timeout_ptr && emu.alive_threads_.load() == 0) {
+                        host_word = reinterpret_cast<volatile uint32_t*>(
+                            mem_.guest_to_host_ptr(uaddr, Memory::GUEST_PROT_READ, sizeof(uint32_t)));
+                        private_flag = FUTEX_PRIVATE_FLAG;
+                    }
+                    if (host_word) {
                         struct timespec timeout_ts;
                         const struct timespec* timeout_host = nullptr;
                         if (timeout_ptr) {
@@ -390,36 +410,32 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             timeout_ts.tv_nsec = static_cast<long>(mem_.load<uint64_t>(timeout_ptr + 8));
                             timeout_host = &timeout_ts;
                         }
-                        const int host_op = absolute
+                        const int host_op = private_flag | (absolute
                             ? (FUTEX_WAIT_BITSET | (clock_realtime ? FUTEX_CLOCK_REALTIME : 0))
-                            : FUTEX_WAIT;
+                            : FUTEX_WAIT);
                         if (cpu.has_unblocked_pending_signals()) {
                             ret_err(EINTR);
                             emu.handle_eintr(cpu);
                             return 0;
                         }
-                        const long r = ::syscall(SYS_futex, shared, host_op, val, timeout_host,
+                        if (private_flag) emu.private_host_waiters_.fetch_add(1);
+                        const long r = ::syscall(SYS_futex, host_word, host_op, val, timeout_host,
                                                  nullptr, val3 ? val3 : ~0u);
                         const int error = r < 0 ? errno : 0;
+                        if (private_flag) emu.private_host_waiters_.fetch_sub(1);
                         if (error == EINTR) {
-                            if (cpu.has_unblocked_pending_signals()) {
-                                ret_err(EINTR);
-                                emu.handle_eintr(cpu);
-                            } else {
-                                ret_host(0);  // a kick: a spurious wake the caller rechecks
-                            }
+                            // A forwarded host signal is still in the host queue, a kicked one on this CPU.
+                            ret_err(EINTR);
+                            if (!emu.handle_eintr(cpu))
+                                ret_host(0);  // nothing for the guest: a spurious wake the caller rechecks
                             return 0;
                         }
                         if (error) ret_err(error); else ret_host(0);
                         return 0;
                     }
-                    // Backward-compat: if no other threads are alive to
-                    // wake us, return 0 immediately (pretend we waited
-                    // and were woken). This preserves the previous
-                    // single-threaded behavior where futex was a no-op.
-                    // Without this, glibc's startup mutex lock would
-                    // block forever in single-threaded code.
-                    if (emu.alive_threads_.load() == 0) {
+                    // An untimed wait with no other thread alive returns 0 as if woken
+                    // instead of blocking: glibc's startup locks have hung here.
+                    if (!timeout_ptr && emu.alive_threads_.load() == 0) {
                         ret_host(0);
                         return 0;
                     }
@@ -644,9 +660,10 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         if (r < 0) ret_err(errno); else ret_host(static_cast<uint64_t>(r));
                         return 0;
                     }
-                    Emulator::FutexSlot* slot = get_futex(uaddr);
                     int to_wake = static_cast<int>(val);
                     if (to_wake <= 0) { ret_host(0); return 0; }
+                    Emulator::FutexSlot* slot = emu.lookup_futex(uaddr, /*wake_only=*/!dbg().futex_trace);
+                    if (!slot) { ret_host(0); return 0; }
                     // Take the slot mutex before reading waiters (trace
                     // included): all waiters mutations happen under it.
                     std::unique_lock<std::mutex> lk(slot->mu);
@@ -656,18 +673,20 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                 to_wake, slot->waiters, (unsigned long long)cpu.pc,
                                 (unsigned long long)cpu.regs[30]);
                     }
+                    const long host_woken = wake_private_host_waiters(
+                        uaddr, op == 10 ? FUTEX_WAKE_BITSET_PRIVATE : FUTEX_WAKE_PRIVATE, to_wake, val3 ? val3 : ~0u);
                     // There are waiters — notify (lock already held).
                     if (slot->waiters == 0) {
-                        ret_host(0);
+                        ret_host(host_woken);
                         return 0;
                     }
-                    int woken = std::min(to_wake, slot->waiters);
+                    int woken = std::min(to_wake - static_cast<int>(host_woken), slot->waiters);
                     if (woken >= slot->waiters) {
                         slot->cv.notify_all();
                     } else {
                         for (int i = 0; i < woken; i++) slot->cv.notify_one();
                     }
-                    ret_host(woken);
+                    ret_host(woken + host_woken);
                     return 0;
                 }
                 case 3:   // FUTEX_REQUEUE
@@ -804,7 +823,9 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             requeued = to_move;
                         }
                     }
-                    ret_host(static_cast<uint64_t>(woken + requeued));
+                    // A host futex waiter cannot be moved: wake it, as the waiters above are.
+                    const long host_woken = wake_private_host_waiters(uaddr, FUTEX_WAKE_PRIVATE, INT32_MAX, 0);
+                    ret_host(static_cast<uint64_t>(woken + requeued + host_woken));
                     return 0;
                 }
                 default:
@@ -898,7 +919,14 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 // first and leave x0 alone afterwards (writing it after left x0 = 0 for the
                 // handler and restored the first argument as the result).
                 ret_host(0);
-                deliver_signal(emu, cpu, signals_, sig);
+                if (!emu.android_runtime() && SignalTable::is_blocked(cpu, sig)) {
+                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
+                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                    if (!cpu.push_pending(pending, true)) cpu.sigpending.fetch_or(1ULL << (sig - 1));
+                } else {
+                    deliver_signal(emu, cpu, signals_, sig);
+                }
+                emu.refresh_signalfds();
                 return 0;
             } else {
                 // Cross-thread delivery: push onto the target CPU's
@@ -915,7 +943,10 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (target && signal_kills_process(emu, *target, sig)) {
                     emu.signal_exit(cpu, sig);
                 } else if (target) {
-                    if (!target->push_pending(sig, SI_USER_EMU, 0)) {
+                    const bool android = emu.android_runtime();
+                    const CPU::PendingSig pending{sig, android ? SI_USER_EMU : SI_TKILL_EMU, 0,
+                        android ? 0 : emu.vfs().process_ids().pid, android ? 0 : emu.vfs().process_uid()};
+                    if (!target->push_pending(pending, !android)) {
                         // Queue full — fall back to setting the bit in
                         // sigpending so the signal isn't lost. The
                         // bit-based delivery path in deliver_pending_signals
@@ -924,6 +955,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         // recorded in sigpending but loses siginfo.)
                         target->sigpending.fetch_or(1ULL << (sig - 1));
                     }
+                    emu.refresh_signalfds();
                     if (!(target->sigmask.load() & (1ULL << (sig - 1))))
                         emu.kick_cpu_wait(*target);
                 } else {
@@ -942,7 +974,14 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             if (sig < 1 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
             if (tid == cpu.tid || tid == 0) {
                 ret_host(0);  // before delivery, as in tgkill: the handler frame saves x0
-                deliver_signal(emu, cpu, signals_, sig);
+                if (!emu.android_runtime() && SignalTable::is_blocked(cpu, sig)) {
+                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
+                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                    if (!cpu.push_pending(pending, true)) cpu.sigpending.fetch_or(1ULL << (sig - 1));
+                } else {
+                    deliver_signal(emu, cpu, signals_, sig);
+                }
+                emu.refresh_signalfds();
                 return 0;
             } else {
                 // Cross-thread: queue on target (see tgkill above).
@@ -950,9 +989,13 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (target && signal_kills_process(emu, *target, sig)) {
                     emu.signal_exit(cpu, sig);
                 } else if (target) {
-                    if (!target->push_pending(sig, SI_USER_EMU, 0)) {
+                    const bool android = emu.android_runtime();
+                    const CPU::PendingSig pending{sig, android ? SI_USER_EMU : SI_TKILL_EMU, 0,
+                        android ? 0 : emu.vfs().process_ids().pid, android ? 0 : emu.vfs().process_uid()};
+                    if (!target->push_pending(pending, !android)) {
                         target->sigpending.fetch_or(1ULL << (sig - 1));
                     }
+                    emu.refresh_signalfds();
                     if (!(target->sigmask.load() & (1ULL << (sig - 1))))
                         emu.kick_cpu_wait(*target);
                 } else {

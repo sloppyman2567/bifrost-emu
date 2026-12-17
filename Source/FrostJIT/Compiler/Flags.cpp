@@ -17,32 +17,21 @@ namespace arm64emu {
 // materialize them to cpu.pstate BEFORE a flag-clobbering instruction
 // overwrites them. Without this, any ALU op after ADDS/SUBS/TST would
 // lose the flags, causing wrong branch decisions downstream.
-void FrostJIT::clobber_flags(bool dead, bool rdx_only) {
+void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
     if (flags_in_host_) {
         dead = dead || host_flags_match_pstate() || nzcv_flags_dead_ahead();
-        // emit_materialize_flags overwrites RDX and RAX (RAX optionally saved,
-        // RCX never touched). Callers that go on to pick registers through the
-        // allocator can leave RAX/RCX mapped; the rest take all three, as an
-        // unspecific caller may use RAX/RCX/RDX as fixed scratch next.
-        const uint16_t FLAGS_CLOBBER = rdx_only
-            ? static_cast<uint16_t>(1u << RDX)
-            : static_cast<uint16_t>((1u << RAX) | (1u << RCX) | (1u << RDX));
-        // Spill dirty vregs AND non-dirty scratch vregs BEFORE the
-        // materialize — otherwise non-dirty scratch vregs cached in the
-        // clobbered registers are lost (their value is only in the host reg,
-        // and materialize overwrites it before invalidate_host_regs can drop
-        // the mapping). This was the root cause of the FWD crash on
-        // `toybox ls /` (x30 store using a stale/garbage value).
-        flush_dirty_host_regs(FLAGS_CLOBBER);
-        flush_scratch_host_regs(FLAGS_CLOBBER);
-        // RAX needs saving only while it holds a mapped vreg (rdx_only leaves
-        // the mapping) or the exit's next PC. The full form keeps the save:
-        // its callers may stage a value in RAX outside the allocator.
-        const bool keep_rax = !rdx_only || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0;
+        // The NZCV pack uses only RAX, saved when mapped. Allocator-safe
+        // callers need no eviction. Other callers can use all three fixed
+        // scratch registers afterwards, or hold an untracked value in RAX.
+        constexpr uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX);
+        if (!preserve_gprs) {
+            flush_dirty_host_regs(scratch);
+            flush_scratch_host_regs(scratch);
+        }
+        const bool keep_rax = !preserve_gprs || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0;
         if (!dead) emit_materialize_flags(flags_from_sub_, keep_rax);
         flags_in_host_ = false;
-        // Drop cache mappings for the clobbered registers (values were spilled above).
-        invalidate_host_regs(FLAGS_CLOBBER);
+        if (!preserve_gprs) invalidate_host_regs(scratch);
     }
 }
 // ── NZCV left out of memory ─────────────────────────────────────────────
@@ -54,7 +43,7 @@ void FrostJIT::clobber_flags(bool dead, bool rdx_only) {
 // else that gets compiled meanwhile stores them first (resolve_nzcv_lazy).
 bool FrostJIT::nzcv_lazy_safe_op(const IRInst& inst) {
     switch (inst.op) {
-        case IROp::NOP: case IROp::IMM: case IROp::MOV:
+        case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
         case IROp::LOAD_REG: case IROp::STORE_REG:
         case IROp::LOAD_MEM: case IROp::STORE_MEM:
         case IROp::ADD: case IROp::SUB: case IROp::MUL:
@@ -110,14 +99,25 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
         return false;
     };
     if (!source(setter.src1, r.a, r.a_imm) || !source(setter.src2, r.b, r.b_imm)) return false;
+    // An in-place ADDS/SUBS by a constant can be undone on the fault
+    // path from its committed result, modulo the guest width. For a
+    // register source a_imm is otherwise zero. Accept only the direct
+    // writeback of this setter; any later write still invalidates it.
+    size_t begin = s + 1;
+    if (r.a >= 0 && r.b < 0 && r.kind != 2 && r.b_imm > 0 && r.b_imm <= INT32_MAX && data_tbi() &&
+        begin < at && insts[begin].op == IROp::STORE_REG && !insts[begin].is_fp_store() &&
+        insts[begin].dest == r.a && insts[begin].src1 == setter.dest && setter.dest > 32) {
+        r.a_imm = r.kind == 0 ? r.b_imm : -r.b_imm;
+        ++begin;
+    }
     // Nothing between the setter and here writes them either.
-    for (size_t m = s + 1; m < at; ++m)
+    for (size_t m = begin; m < at; ++m)
         if ((r.a >= 0 && writes(insts[m], r.a)) || (r.b >= 0 && writes(insts[m], r.b))) return false;
     return true;
 }
 
 bool FrostJIT::nzcv_flags_dead_ahead() {
-    if (!nzcv_scan_ok_ || !cur_insts_ || !defer_guards_ || recording_ || record_oracle_ || nzcv_lazy_.active) return false;
+    if (!nzcv_scan_ok_ || !cur_insts_ || !defer_guards_ || nzcv_lazy_.active) return false;
     const std::vector<IRInst>& insts = *cur_insts_;
     const size_t at = cur_op_index_;
     NzcvRecompute r;
@@ -134,7 +134,12 @@ bool FrostJIT::nzcv_flags_dead_ahead() {
         }
         if (!nzcv_lazy_safe_op(x)) return false;
         if (x.op == IROp::LOAD_MEM || x.op == IROp::STORE_MEM) {
-            if (!tried) { tried = true; have = nzcv_recipe(insts, at, r); }
+            // A cached block may omit a dead pack between pure operations.
+            // Keep all memory guards and their shifted proof on the eager path.
+            if (recording_ || record_oracle_) return false;
+            // Check through the first fault site: an op that clobbers host flags
+            // can also overwrite a setter input before the access.
+            if (!tried) { tried = true; have = nzcv_recipe(insts, i, r); }
             if (!have || wrote) return false;  // its fault exit could not recompute the flags
             last_site = i;
         }
@@ -160,6 +165,11 @@ void FrostJIT::emit_nzcv_recompute(bool from_memory) {
     if (r.a < 0) emit_mov_imm64(RAX, static_cast<uint64_t>(r.a_imm));
     else if (const int h = home(r.a); h >= 0) emit_mov_reg(RAX, h);
     else emit_load(RAX, CPU_REG, REGS_OFF + 8 * r.a);
+    if (r.a >= 0 && r.a_imm) {
+        // lea rax,[rax + disp32]; the following 32-bit operation ignores
+        // the high half when the original setter wrote Wn.
+        emit_byte(0x48); emit_byte(0x8D); emit_byte(0x80); emit_u32(static_cast<uint32_t>(r.a_imm));
+    }
     static constexpr uint8_t kRegOp[3] = {0x3B, 0x03, 0x85};  // cmp r, r/m; add r, r/m; test r/m, r
     static constexpr uint8_t kImmExt[3] = {7, 0, 0};          // 81 /7 cmp, 81 /0 add, F7 /0 test
     const bool imm_fits = r.b < 0 && (!r.w64 || r.b_imm == static_cast<int64_t>(static_cast<int32_t>(r.b_imm)));
@@ -288,8 +298,8 @@ bool FrostJIT::exit_flags_dead(uint64_t pc) {
     }
     uint32_t words[kWords];
     std::memcpy(words, window_base_ + at, sizeof words);
-    int used = 0;
-    if (!jit_analysis::nzcv_dead_in(words, kWords, used) || used <= 0) return false;
+    const int used = jit_analysis::nzcv_dead_prefix(words);
+    if (!used) return false;
     flag_deps_scratch_.push_back({pc, std::vector<uint32_t>(words, words + used)});
     flag_store_skipped_ = true;
     return true;
@@ -324,6 +334,45 @@ int FrostJIT::selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int lim
         }
     }
     return 0;
+}
+// A hint in the same way: it decides only where a Carry translation goes on, and the words it reads become part of a block only
+// if they are then translated. It walks the path a Carry translation takes: an unconditional jump is taken, and a backward
+// conditional branch that goes elsewhere ends the path, as it ends a block, and so does code that can't be read past the target's
+// first word (the target itself must be readable). A forward conditional branch refuses the tail: its
+// copy would share the branch's follow decision with the blocks that already hold it, though it is reached another way here
+// (bench_sort: a flip measured in one copy made the loop in another leave at every pass).
+int FrostJIT::jump_tail_length(uint64_t from, uint64_t start, int limit) {
+    if (!window_base_ || !guest_memory_) return -1;
+    const uint64_t window = guest_memory_->window_size();
+    const auto* flags = guest_memory_->direct_page_flags();
+    constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+    uint64_t pc = from;
+    for (int n = 0; n < limit; ++n) {
+        const uint64_t at = fetch_address(pc);
+        if ((at & 3) || at > window - 4) return n ? n : -1;
+        const uint8_t f = flags[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
+        if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return n ? n : -1;
+        uint32_t word;
+        std::memcpy(&word, window_base_ + at, sizeof word);
+        DecodedInst d;
+        if (!decode(d, word)) return n ? n : -1;
+        const uint64_t target = pc + static_cast<uint64_t>(d.imm);
+        switch (d.cls) {
+            case InstClass::Bcond: case InstClass::CBZ: case InstClass::CBNZ: case InstClass::TBZ: case InstClass::TBNZ:
+                return d.imm <= 0 && target != from && target != start ? n + 1 : -1;
+            case InstClass::B:
+                if (target == from || target == start) return -1;
+                pc = target;
+                break;
+            case InstClass::BL: case InstClass::BLR: case InstClass::BR: case InstClass::RET:
+            case InstClass::SVC: case InstClass::BRK: case InstClass::UNKNOWN:
+                return n + 1;
+            default:
+                pc += 4;
+                break;
+        }
+    }
+    return -1;
 }
 // ── Block chaining helpers ──────────────────────────────────────────────
 // Patch a block's 5-byte chain slot (originally `ret` + 4 NOPs) in place

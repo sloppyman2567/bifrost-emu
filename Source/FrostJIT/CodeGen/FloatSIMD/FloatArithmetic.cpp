@@ -146,21 +146,19 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // v[dest].lo = op(v[src1].lo, v[src2].lo); v[dest].hi = 0
             const FpBinopParams bp = inst.fp_binop_params();
             bool is_double = (bp.ftype == 1);
-            uint8_t ld_prefix = is_double ? 0xF2 : 0xF3;  // MOVSD/MOVSS
             const uint8_t opc = bp.opcode;
             clobber_flags();
             // Only sign/absolute masks borrow RAX. Ordinary arithmetic,
             // result canonicalization and the NaN guard use XMM scratch;
             // the cold interpreter step saves/restores live GPR mappings.
             if (opc == 8 || opc == 0xD) flush_invalidate_host_regs(1u << RAX);
-            // Load src1 into XMM0: movsd/movss xmm0, [rbx+off]
-            // (fp_load_operand uses a reg-reg move when the fp cache pins
-            // src1 — partial pinning; unpinned operands load from memory).
-            fp_load_operand(0, inst.src1, is_double);
-            // Load src2 into XMM1: movsd/movss xmm1, [rbx+off], or its
-            // element for FMUL/FMULX by element.
-            fp_load_lane(1, inst.src2, bp.lane < 0 ? 0 : bp.lane, is_double);
-            // Execute SSE2 op
+            // A cached operand is read where it is; another is loaded into XMM0 (src1) or XMM1 (src2, or its element
+            // for FMUL/FMULX by element). The result is built in XMM0.
+            const int a = fp_resolve_operand(inst.src1, 0, is_double);
+            int b = 1;
+            if (bp.lane > 0) fp_load_lane(1, inst.src2, bp.lane, is_double);
+            else b = fp_resolve_operand(inst.src2, 1, is_double);
+            // The scalar SSE opcode
             uint8_t sse_op;
             switch (opc) {
                 case 0: sse_op = 0x59; break;  // mul (mulsd)
@@ -182,8 +180,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             const bool minmax = opc >= 4 && opc <= 7;
             size_t unordered = 0;
             if (minmax) {
-                if (is_double) emit_byte(0x66);
-                emit_byte(0x0F); emit_byte(0x2E); emit_byte(0xC1);  // ucomis xmm0, xmm1
+                emit_fp_ucomis(is_double, a, b);
                 unordered = emit_jcc_rel32_placeholder(0xA);         // JP: a NaN input
             }
             size_t special = 0;
@@ -193,21 +190,12 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 // FMIN is -0 (a OR b). Run the operation in both orders and combine: for inputs that differ
                 // both give the same bits, equal non-zero inputs are bit-identical, and the zeros come out
                 // right. A clamp to zero (a zero result on every negative input) therefore stays native.
-                emit_byte(0x0F); emit_byte(0x28); emit_byte(0xD1);  // movaps xmm2, xmm1
-                emit_byte(ld_prefix);
-                emit_byte(0x0F); emit_byte(sse_op);
-                emit_byte(modrm(3, 2, 0));                          // xmm2 = op(b, a)
-                emit_byte(ld_prefix);
-                emit_byte(0x0F); emit_byte(sse_op);
-                emit_byte(modrm(3, 0, 1));                          // xmm0 = op(a, b)
+                emit_fp_scalar(sse_op, is_double, 2, b, a);          // xmm2 = op(b, a)
+                emit_fp_scalar(sse_op, is_double, 0, a, b);          // xmm0 = op(a, b)
                 emit_byte(0x0F); emit_byte(opc == 4 || opc == 6 ? 0x54 : 0x56);
                 emit_byte(modrm(3, 0, 2));                          // andps / orps xmm0, xmm2
             } else {
-                // Execute SSE2 op: ADDSD/MULSD/etc xmm0, xmm1 → xmm0 = xmm0 OP xmm1
-                // Uses modrm(3, 0, 1) → reg=xmm0, rm=xmm1, so the result lands in xmm0 (which is what gets stored).
-                emit_byte(ld_prefix);
-                emit_byte(0x0F); emit_byte(sse_op);
-                emit_byte(modrm(3, 0, 1));  // xmm0, xmm1
+                emit_fp_scalar(sse_op, is_double, 0, a, b);          // xmm0 = op(a, b)
                 // Arm NaN priority, +qNaN invalid results and FPCR.DN differ
                 // from x86; a NaN result takes the interpreter step.
                 special = emit_fp_nan_check(is_double);
@@ -248,12 +236,19 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
         case IROp::FP_UNOP: {
             const FpUnopParams up = inst.fp_unop_params();
             bool is_double = (up.ftype == 1);
-            uint8_t prefix = is_double ? 0xF2 : 0xF3;
             const uint8_t opc = up.opcode;
             clobber_flags();
             // FABS/FNEG build their mask in RAX; FMOV/FSQRT do not use it.
             if (opc == 1 || opc == 2) flush_invalidate_host_regs(1u << RAX);
-            fp_load_operand(0, inst.src1, is_double);
+            // FABS, FNEG and FSQRT read a cached source where it is (VEX, result in XMM0); FMOV copies it there.
+            int s = 0;
+            if (opc >= 1 && opc <= 3) s = fp_resolve_operand(inst.src1, 0, is_double);
+            else fp_load_operand(0, inst.src1, is_double);
+            // XMM0 = s AND/XOR the mask in XMM1 (andpd / xorpd).
+            auto emit_masked = [&](uint8_t op) {
+                if (s == 0) { emit_byte(0x66); emit_byte(0x0F); emit_byte(op); emit_byte(0xC1); }
+                else emit_vex3(1, false, s, 1, 0, 1, true, op);
+            };
             if (opc == 0) {
                 // FMOV — no-op
             } else if (opc == 1) {
@@ -266,7 +261,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                                           : 0x000000007FFFFFFFULL;
                 emit_mov_imm64(RAX, mask);
                 emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC8);
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x54); emit_byte(0xC1);
+                emit_masked(0x54);
             } else if (opc == 2) {
                 // FNEG — flip the sign bit (XOR sign mask). Width-aware
                 // for the same reason as FABS.
@@ -274,15 +269,13 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                                            : 0x0000000080000000ULL;
                 emit_mov_imm64(RAX, smask);
                 emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC8);
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x57); emit_byte(0xC1);
+                emit_masked(0x57);
             }
             size_t special = 0;
             if (opc == 3) {
                 // FSQRT; NaN results (Arm NaN processing, +qNaN for a
                 // negative operand, FPCR.DN) take the interpreter step.
-                emit_byte(prefix);
-                emit_byte(0x0F); emit_byte(0x51);
-                emit_byte(modrm(3, 0, 0));
+                emit_fp_scalar(0x51, is_double, 0, s, s);
                 special = emit_fp_nan_check(is_double);
             }
             // Store result (fp_store_operand: pinned dest → reg-reg + dirty,
@@ -335,29 +328,21 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // ARM FCVT rounding mode, encoded in `cond` (see
             // FloatSIMD.cpp): bits[1:0] = rmode (0=N nearest-even,
             // 1=P +inf, 2=M -inf, 3=Z toward-zero), bit 2 = A (ties-away).
-            // Signed ties-away uses the shared fractional adjustment helper;
-            // unsigned non-Z modes retain their interpreter fallback.
+            // Ties-away uses the shared fractional adjustment helper.
             uint8_t rmode = fp.rounding & 3;
             const bool is_away = (fp.rounding & 4) != 0;
-            if (is_unsigned) {
-                if (rmode != 3) {
-                    emit_call_interp(inst.arm_pc, false);
-                    return true;
-                }
-            } else if (rmode != 3) {
-                // N/P/M rounding uses roundsd/roundss (SSE4.1): N rounds
-                // explicitly (nearest-even, MXCSR-independent) so the
-                // saturation pre-check below sees the rounded value.
-                // Without it the interpreter writes Xd, and dest (a scratch
-                // the translator stores to Xd next) has to take that value.
-                if (!has_sse41()) {
-                    emit_call_interp(inst.arm_pc, false);
-                    kill_vreg(inst.dest);
-                    int d = alloc_reg();
-                    emit_load_arm(d, fp.rd);
-                    set_vreg_reg(inst.dest, d);
-                    return true;
-                }
+            // N/P/M/A rounding uses roundsd/roundss (SSE4.1): N rounds
+            // explicitly (nearest-even, MXCSR-independent) so the
+            // saturation pre-check below sees the rounded value.
+            // Without it the interpreter writes Xd, and dest (a scratch
+            // the translator stores to Xd next) has to take that value.
+            if (rmode != 3 && !has_sse41()) {
+                emit_call_interp(inst.arm_pc, false);
+                kill_vreg(inst.dest);
+                int d = alloc_reg();
+                emit_load_arm(d, fp.rd);
+                set_vreg_reg(inst.dest, d);
+                return true;
             }
             // Validate FP register index (src1 is an FP reg index 0-31).
             check_fp_reg_index(inst.src1, "FP_F2I src1");
@@ -375,6 +360,17 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 //   if (xmm0 >= 2^63) { xmm0 -= 2^63; CVTTSD2SI rax; rax += 2^63 }
                 //   else                CVTTSD2SI rax
                 // Use RCX for the comparison constant.
+                //
+                // The other rounding modes round XMM0 to an integral value
+                // first; the saturation tests and the truncation then see it
+                // (a value that rounds up to -0.0 still converts to 0).
+                if (is_away) {
+                    emit_fp_round_away(is_double);
+                } else if (rmode != 3) {
+                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
+                    emit_byte(is_double ? 0x0B : 0x0A); emit_byte(0xC0);  // rounds{s,d} xmm0, xmm0
+                    emit_byte(rmode == 0 ? 0 : rmode == 1 ? 2 : 1);      // N nearest-even, P ceil, M floor
+                }
                 //
                 // Upper saturation first: src >= 2^64 (X dest) or >= 2^32
                 // (W dest) must give all-ones. Without this, 2^64+ took the
@@ -648,10 +644,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 emit_mov_imm64(RCX, 0x8000000000000000ULL);
                 emit_byte(0x48); emit_byte(0x01); emit_byte(0xC8);  // add rax, rcx
                 size_t jmp_large = emit_jmp_rel32_placeholder();
-                // v >= 2^64 → UINT_MAX (full width for 64-bit dest; the
-                // 32-bit clamp below narrows it to 0xFFFFFFFF, and it must
-                // NOT be 0xFFFFFFFFFFFFFFFF because that would read as a
-                // negative sign-extended value and clamp to 0 instead).
+                // v >= 2^64 → UINT_MAX of the destination width.
                 size_t hi_path = code_buf_used_;
                 patch_jcc_rel32(jae_hi, static_cast<int32_t>(hi_path - (jae_hi + 6)));
                 if (is_64bit_dest)
@@ -703,47 +696,16 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 // returns INT32_MIN (0x80000000) on out-of-range for 32-bit
                 // form, but we used 64-bit form. Manual clamp needed.
                 if (is_unsigned) {
-                    // Clamp negative → 0, > UINT32_MAX → UINT32_MAX.
-                    // Code layout (after the test rax,rax):
-                    //   JS negative_path           ; if rax < 0, jump to negative path
-                    //   ; non-negative path:
-                    //   cmp rax, 0xFFFFFFFF
-                    //   JBE ok_path                ; if rax <= UINT32_MAX, ok
-                    //   mov eax, 0xFFFFFFFF        ; clamp to UINT32_MAX
-                    //   jmp done                   ; skip negative path
-                    // ok_path:
-                    //   jmp done                   ; (fall-through to done, skip negative)
-                    // negative_path:
-                    //   mov eax, 0                 ; clamp negative to 0
-                    // done:
-                    //
-                    // The `done` target is bound AFTER the negative path's
-                    // `mov eax, 0`: a jump that landed on it would overwrite
-                    // every non-negative result with 0.
-                    emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);  // test rax, rax
-                    size_t js_patch = emit_jcc_rel32_placeholder(0x8);  // JS (negative)
-                    // Non-negative: cmp rax, 0xFFFFFFFF; jbe ok; else clamp.
+                    // Clamp to UINT32_MAX. Negatives and NaN are already 0 here
+                    // (the unsigned conversion above gives 0 for them), so a
+                    // value with bit 63 set is a large positive one (scaled
+                    // input in [2^63, 2^64)) and must saturate: compare as
+                    // unsigned, never test the sign.
                     emit_mov_imm32_zext(RCX, 0xFFFFFFFFu);
                     emit_byte(0x48); emit_byte(0x39); emit_byte(0xC8);  // cmp rax, rcx
                     size_t jbe_patch = emit_jcc_rel32_placeholder(0x6);  // JBE
-                    // Clamp to UINT32_MAX.
                     emit_mov_imm32_zext(RAX, 0xFFFFFFFFu);
-                    // Skip the negative path (jump to done, which is AFTER
-                    // the negative path's `mov eax, 0`).
-                    size_t jmp_past_neg = emit_jmp_rel32_placeholder();
-                    // ok_path: rax is already correct (from cvttsd2si).
-                    // Also skip the negative path.
-                    size_t ok_path = code_buf_used_;
-                    patch_jcc_rel32(jbe_patch, static_cast<int32_t>(ok_path - (jbe_patch + 6)));
-                    size_t jmp_ok_done = emit_jmp_rel32_placeholder();
-                    // negative_path (target of JS): rax = 0.
-                    size_t negative_path = code_buf_used_;
-                    patch_jcc_rel32(js_patch, static_cast<int32_t>(negative_path - (js_patch + 6)));
-                    emit_mov_imm32_zext(RAX, 0);
-                    // done: both jmp_past_neg and jmp_ok_done land here.
-                    size_t done_target = code_buf_used_;
-                    patch_jmp_rel32(jmp_past_neg, static_cast<int32_t>(done_target - (jmp_past_neg + 5)));
-                    patch_jmp_rel32(jmp_ok_done, static_cast<int32_t>(done_target - (jmp_ok_done + 5)));
+                    patch_jcc_rel32(jbe_patch, static_cast<int32_t>(code_buf_used_ - (jbe_patch + 6)));
                 } else {
                     // Signed 32-bit: clamp to [INT32_MIN, INT32_MAX].
                     // NOTE: INT32_MIN must be sign-extended to 64-bit for the
@@ -897,20 +859,21 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                         static_cast<int32_t>(code_buf_used_ - (compare_branch + 6)));
                 }
             }
-            // Load src1 into XMM0 (fp_load_operand: reg-reg when pinned).
-            fp_load_operand(0, inst.src1, is_double);
-            // Load src2 into XMM1 (or zero for FCMP #0.0).
+            // src1: its cached register, or loaded into XMM0.
+            const int a = fp_resolve_operand(inst.src1, 0, is_double);
+            // src2: likewise with XMM1, or zero in XMM1 for FCMP #0.0.
             //
             // The IR translator marks the #0.0 form by setting bit 0 of
             // inst.imm (sentinel). Without this sentinel, FCMP Dn, D0
             // (register form with rm==0) would be indistinguishable from
             // FCMP Dn, #0.0 (zero form), because both have IR src2 == 0.
             //
-            // Register form: src2 = rm (0..30). Load v[src2].lo into XMM1.
+            // Register form: src2 = rm (0..30).
             // Zero form: src2 = 0, imm bit 0 = 1. Use xorps to zero XMM1.
             bool with_zero = cp.with_zero;
+            int b = 1;
             if (!with_zero) {
-                fp_load_operand(1, inst.src2, is_double);
+                b = fp_resolve_operand(inst.src2, 1, is_double);
             } else {
                 // FCMP Dn, #0.0 — XORPS xmm1, xmm1 to get 0.0
                 emit_byte(0x0F); emit_byte(0x57); emit_byte(0xC9); // xorps xmm1, xmm1
@@ -930,14 +893,12 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                     fp_raw_flags_cc(next.brcond_params().cond, raw_swapped, raw_cc))
                     raw_fused = true;
             }
-            // UCOMISD/UCOMISS xmm0, xmm1 (swapped: xmm1, xmm0)
+            // UCOMISD/UCOMISS src1, src2 (swapped: src2, src1)
             // Encoding: UCOMISD = 66 0F 2E /r ; UCOMISS = NP 0F 2E /r
             // (NOT F2/F3 — those prefixes are for arithmetic ops like ADDSD,
             // not for compare ops. Using F2/F3 here emits an illegal
             // instruction that raises SIGILL on real hardware.)
-            if (is_double) emit_byte(0x66);
-            emit_byte(0x0F); emit_byte(0x2E);
-            emit_byte(raw_swapped ? 0xC8 : 0xC1);  // xmm1, xmm0 / xmm0, xmm1
+            emit_fp_ucomis(is_double, raw_swapped ? b : a, raw_swapped ? a : b);
             if (raw_fused) {
                 flags_in_host_ = true; flags_match_pstate_ = false;
                 flags_from_sub_ = true;  // never read: fp_raw_flags_live() routes the branch and its exits
@@ -1037,21 +998,12 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // FCVT only clobbers RAX (zero store).
             clobber_flags();
             flush_invalidate_host_regs((1u << RAX) | (1u << RCX) | (1u << RDX));
-            // Load FP value from v[src1].lo into XMM0. Source width:
-            // FCVT_S2D reads a single (movss), FCVT_D2S reads a double
-            // (movsd). fp_load_operand uses a reg-reg move when pinned.
+            // FCVT_S2D reads a single, FCVT_D2S a double. cvtss2sd (F3) / cvtsd2ss (F2) into XMM0, from the cached
+            // source where there is one.
             bool src_double = (inst.op == IROp::FCVT_D2S);
             bool dst_double = (inst.op == IROp::FCVT_S2D);
-            fp_load_operand(0, inst.src1, src_double);
-            if (inst.op == IROp::FCVT_S2D) {
-                // cvtss2sd xmm0, xmm0
-                emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x5A);
-                emit_byte(0xC0);
-            } else {
-                // cvtsd2ss xmm0, xmm0
-                emit_byte(0xF2); emit_byte(0x0F); emit_byte(0x5A);
-                emit_byte(0xC0);
-            }
+            const int s = fp_resolve_operand(inst.src1, 0, src_double);
+            emit_fp_scalar(0x5A, src_double, 0, s, s);
             // x86 quiets NaNs like Arm; FPCR.DN needs the interpreter step.
             const size_t special = emit_fp_nan_check(dst_double);
             // Store result to v[dest].lo (fp_store_operand: pinned dest →

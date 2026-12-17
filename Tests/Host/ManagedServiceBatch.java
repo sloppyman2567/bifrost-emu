@@ -40,6 +40,7 @@ public final class ManagedServiceBatch {
     private static int checks;
     private static volatile CountDownLatch manifestDelivery, serviceDelivery, resultDelivery;
     private static volatile Intent manifestIntent, serviceIntent, resultIntent;
+    private static volatile IBinder rootToken;  // the Activity pendingIntents attaches
     private static final List<Long> manifestTimes = java.util.Collections.synchronizedList(new ArrayList<>());
     public static final class ProbeReceiver extends BroadcastReceiver {
         @Override public void onReceive(Context context, Intent intent) {
@@ -225,6 +226,7 @@ public final class ManagedServiceBatch {
         ((FrameworkServiceRuntime) launcherField("serviceRuntime")).attach(thread, context.getApplicationInfo());
         FrameworkActivities activities = (FrameworkActivities) launcherField("activities");
         Binder token = new Binder();
+        rootToken = token;
         ActivityInfo info = new ActivityInfo(); info.applicationInfo = context.getApplicationInfo();
         info.packageName = NAME; info.name = ProbeActivity.class.getName();
         Intent launch = new Intent().setComponent(new ComponentName(NAME, info.name));
@@ -697,6 +699,24 @@ public final class ManagedServiceBatch {
                 && info.reqInputFeatures == 0, "device configuration: " + info);
         check(info.reqGlEsVersion == 0x30000 && info.getGlEsVersion().equals("3.0"), "reqGlEsVersion: " + info.reqGlEsVersion);
     }
+    // The screen's size class from its size in dp, as DisplayContent computes it. NewPipe takes a screen below
+    // "large" for a phone and asks to rotate it to leave full screen.
+    private static void screenLayout() throws Exception {
+        FrameworkDisplay displays = (FrameworkDisplay) launcherField("displays");
+        int[] before = displays.metrics();
+        float density = before[2] / 160f;
+        int mask = android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK;
+        displays.setSize((int) (1230 * density), (int) (692 * density));
+        check((displays.processConfiguration().screenLayout & mask) == android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
+                && (displays.activityOverride().screenLayout & mask)
+                        == android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE,
+                "a 1230x692 dp screen is not large: " + displays.processConfiguration().screenLayout);
+        displays.setSize((int) (389 * density), (int) (692 * density));
+        check((displays.processConfiguration().screenLayout & mask) == android.content.res.Configuration.SCREENLAYOUT_SIZE_NORMAL,
+                "a 389x692 dp screen is not normal: " + displays.processConfiguration().screenLayout);
+        displays.setSize(before[0], before[1]);
+    }
+
     // ActivityManager.getRunningServices for a plain app: the app's own created services, up to maxNum.
     private static void runningServices(Context context) {
         android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
@@ -859,6 +879,7 @@ public final class ManagedServiceBatch {
             missing.setGroup("absent"); manager.createNotificationChannel(missing);
         });
         check(!manager.areNotificationsEnabled(), "runtime notification permission was invented");
+        notificationConsent(context, manager, packages);
         manager.setNotificationDelegate(NAME);
         check(NAME.equals(manager.getNotificationDelegate()), "notification delegate not recorded");
         manager.setNotificationDelegate("com.google.android.gms");
@@ -884,6 +905,70 @@ public final class ManagedServiceBatch {
         manager.deleteNotificationChannelGroup("games");
         check(manager.getNotificationChannelGroup("games") == null && manager.getNotificationChannel("rewards") == null,
                 "group deletion did not delete its channels");
+    }
+
+    // The Notifications setting (FrameworkNotificationConsent): ask keeps POST_NOTIFICATIONS denied, an answer of allow
+    // grants it only to an app that declares it (this one targets 35), and block denies it again, so a post is dropped.
+    // The question itself needs a window; this checks what it leaves behind and when it is not asked.
+    private static void notificationConsent(Context context, NotificationManager manager, FrameworkPackages packages)
+            throws Exception {
+        final String post = "android.permission.POST_NOTIFICATIONS";
+        // installedPackage() hands out a copy; the permission checks read the real one.
+        java.lang.reflect.Field field = FrameworkPackages.class.getDeclaredField("installed");
+        field.setAccessible(true);
+        PackageInfo installed = (PackageInfo) field.get(packages);
+        String[] before = installed.requestedPermissions;
+        check(context.checkSelfPermission(post) == android.content.pm.PackageManager.PERMISSION_DENIED,
+                "ask left POST_NOTIFICATIONS granted");
+        FrameworkNotificationConsent.answer("allow");
+        check(!manager.areNotificationsEnabled() && context.checkSelfPermission(post)
+                == android.content.pm.PackageManager.PERMISSION_DENIED, "allow granted a permission the app does not declare");
+        boolean[] ran = {false};
+        check(!FrameworkNotificationConsent.request(null, installed, new String[] {post}, () -> ran[0] = true) && !ran[0],
+                "a question for an app that does not declare the permission");
+        installed.requestedPermissions = Arrays.copyOf(before, before.length + 1);
+        installed.requestedPermissions[before.length] = post;
+        check(manager.areNotificationsEnabled() && context.checkSelfPermission(post)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED, "allow did not grant a declared permission");
+        manager.createNotificationChannel(new NotificationChannel("consent", "Consent", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.notify(7, consentNotification(context, "Hello", "world", false));
+        check(manager.getActiveNotifications().length == 1, "an allowed app's notification was dropped");
+        check(!FrameworkNotificationConsent.request(null, installed, new String[] {post}, () -> ran[0] = true) && !ran[0],
+                "a question for an app that already allowed it");
+        // What belongs on the desktop goes to the supervisor, which the harness records (HOST_NOTIFICATIONS_RELAYED): an
+        // ongoing notification stays off it, a long one is cut, an update goes again, and each cancel follows.
+        manager.notify("standing", 9, consentNotification(context, "Playing", "now", true));
+        manager.notify(10, consentNotification(context, fill('T', 300), fill('x', 3000), false));
+        manager.notify(7, consentNotification(context, "Hello", "again", false));
+        check(manager.getActiveNotifications().length == 3, "an ongoing or a long notification was dropped");
+        manager.cancel(7);
+        manager.cancelAll();
+        check(manager.getActiveNotifications().length == 0, "cancelled notifications are still listed");
+        for (int wait = 0; wait < 100 && !FrameworkNotificationRelay.idle(); wait++) Thread.sleep(50);
+        check(FrameworkNotificationRelay.idle(), "the notification relay did not finish");
+        FrameworkNotificationConsent.answer("block");
+        check(!manager.areNotificationsEnabled(), "block left notifications enabled");
+        manager.notify(8, consentNotification(context, "Hello", "world", false));
+        check(manager.getActiveNotifications().length == 0, "a blocked app's notification was kept");
+        check(!FrameworkNotificationConsent.request(null, installed, new String[] {"android.permission.CAMERA"},
+                () -> ran[0] = true) && !ran[0], "a question for another permission");
+        manager.cancelAll();
+        manager.deleteNotificationChannel("consent");
+        installed.requestedPermissions = before;
+        FrameworkNotificationConsent.answer("ask");   // the default, for the checks after this one
+        check(!manager.areNotificationsEnabled(), "ask did not deny again");
+        System.out.println("MANAGED_NOTIFICATION_CONSENT_OK");
+    }
+
+    private static android.app.Notification consentNotification(Context context, String title, String text, boolean ongoing) {
+        return new android.app.Notification.Builder(context, "consent").setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title).setContentText(text).setOngoing(ongoing).build();
+    }
+
+    private static String fill(char value, int length) {
+        char[] characters = new char[length];
+        Arrays.fill(characters, value);
+        return new String(characters);
     }
 
     // android.media.audiofx loads, reports no effects, and refuses one the way a device without the engine does.
@@ -1143,6 +1228,30 @@ public final class ManagedServiceBatch {
         denied(() -> invoke(remote, "getConnectionInfo", "foreign", null));
         android.net.DhcpInfo dhcp = manager.getDhcpInfo();
         check(dhcp.ipAddress == 0 && dhcp.gateway == 0, "virtual DHCP invented host addresses");
+        // ExoPlayer holds a Wi-Fi lock while it plays; an app closed on the first acquire.
+        android.net.wifi.WifiManager.WifiLock lock = manager.createWifiLock(
+                android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "servicebatch");
+        lock.acquire();
+        check(lock.isHeld(), "Wi-Fi lock not held");
+        lock.release();
+        check(!lock.isHeld(), "Wi-Fi lock not released");
+        IBinder token = new Binder();
+        check((Boolean) invoke(remote, "acquireWifiLock", token, 1, "twice", null, NAME, null)
+                && !(Boolean) invoke(remote, "acquireWifiLock", token, 1, "twice", null, NAME, null)
+                && (Boolean) invoke(remote, "releaseWifiLock", token)
+                && !(Boolean) invoke(remote, "releaseWifiLock", token), "Wi-Fi lock ownership");
+        try {
+            invoke(remote, "acquireWifiLock", token, 99, "mode", null, NAME, null);
+            throw new AssertionError("unknown Wi-Fi lock mode accepted");
+        } catch (IllegalArgumentException expected) { checks++; }
+        denied(() -> invoke(remote, "updateWifiLockWorkSource", token, null, NAME, null));
+        android.net.wifi.WifiManager.MulticastLock multicast = manager.createMulticastLock("servicebatch");
+        multicast.acquire();
+        check(multicast.isHeld() && (Boolean) invoke(remote, "isMulticastEnabled"), "multicast lock not held");
+        invoke(remote, "releaseMulticastLock", token, "servicebatch");
+        check((Boolean) invoke(remote, "isMulticastEnabled"), "another binder released a multicast lock");
+        multicast.release();
+        check(!(Boolean) invoke(remote, "isMulticastEnabled"), "multicast lock not released");
     }
 
     private static void uiMode(Context context) throws Exception {
@@ -1184,6 +1293,159 @@ public final class ManagedServiceBatch {
         Object remote = endpoint("uimode", "android.app.IUiModeManager");
         invalid(() -> invoke(remote, "setNightMode", 7));
         denied(() -> invoke(remote, "getActiveProjectionTypes"));
+    }
+
+    // IActivityClientController's lock screen flags complete for any token, and the framework resolves by name as the
+    // system package "android" with the platform certificate. An app ended on the first and another on the second.
+    private static void lockScreenFlagsAndPlatformPackage(Context context) throws Exception {
+        Object client = invoke(endpoint("activity_task", "android.app.IActivityTaskManager"), "getActivityClientController");
+        IBinder token = new Binder();
+        invoke(client, "setShowWhenLocked", token, true);
+        invoke(client, "setInheritShowWhenLocked", token, true);
+        invoke(client, "setTurnScreenOn", token, true);
+        android.content.pm.PackageManager pm = context.getPackageManager();
+        PackageInfo platform = pm.getPackageInfo("android", android.content.pm.PackageManager.GET_SIGNATURES
+                | android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+        check(platform.applicationInfo.uid == Process.SYSTEM_UID
+                && (platform.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0, "platform package identity");
+        check(platform.signatures != null && platform.signatures.length == 1 && platform.signingInfo != null,
+                "platform certificate missing");
+        check(platform.activities == null && platform.permissions == null, "platform parts nobody asked for");
+        check(pm.getApplicationInfo("android", 0).sourceDir.equals("/system/framework/framework-res.apk"),
+                "platform application");
+    }
+
+    // Calls that apps' framework code reaches on devices without the feature behind them: each answers as Android's
+    // service does there. The Activity ones use the task pendingIntents set up, and finish it last.
+    private static void absentFeatures(Context context) throws Exception {
+        Object am = endpoint("activity", "android.app.IActivityManager");
+        invoke(am, "handleApplicationStrictModeViolation", null, 0, null);
+        invoke(am, "registerStrictModeCallback", new Binder());
+        invoke(am, "setProcessStateSummary", new byte[128]);
+        invalid(() -> invoke(am, "setProcessStateSummary", new byte[129]));
+        invoke(am, "setActivityLocusContext", new ComponentName(NAME, "Probe"), null, new Binder());
+        denied(() -> invoke(am, "setActivityLocusContext", new ComponentName("foreign.package", "Probe"), null, new Binder()));
+        Object window = endpoint("window", "android.view.IWindowManager");
+        check((Integer) invoke(window, "getPreferredOptionsPanelGravity", 0)
+                == (android.view.Gravity.CENTER | android.view.Gravity.BOTTOM), "options panel gravity");
+        invoke(window, "showStrictModeViolation", true);
+        FrameworkDisplay displays = (FrameworkDisplay) launcherField("displays");
+        List<Integer> rotations = new ArrayList<>();
+        Object watcher = new FrameworkServices().local("rotation-probe", "android.view.IRotationWatcher", (method, a) -> {
+            rotations.add((Integer) a[0]); return null;
+        });
+        int rotation = (Integer) invoke(window, "watchRotation", watcher, 0);
+        check(rotation == displays.rotation(), "rotation watcher registration");
+        displays.setRotation((rotation + 1) % 4);
+        invoke(window, "removeRotationWatcher", watcher);
+        displays.setRotation(rotation);
+        check(rotations.equals(Arrays.asList((rotation + 1) % 4)), "rotation changes delivered: " + rotations);
+        invalid(() -> invoke(window, "watchRotation", watcher, 7));
+        Object users = endpoint("user", "android.os.IUserManager");
+        check(!(Boolean) invoke(users, "hasBadge", 0) && (Integer) invoke(users, "getUserBadgeColorResId", 0) == 0
+                && (Integer) invoke(users, "getUserBadgeDarkColorResId", 0) == 0
+                && (Integer) invoke(users, "getMainDisplayIdAssignedToUser", 0) == 0, "badges of the one user");
+        invoke(endpoint("mount", "android.os.storage.IStorageManager"), "fixupAppDir",
+                "/storage/emulated/0/Android/data/" + NAME + "/");
+        Object input = endpoint("input", "android.hardware.input.IInputManager");
+        Object sensors = new FrameworkServices().local("sensor-probe", "android.hardware.input.IInputSensorEventListener",
+                (method, a) -> null);
+        check((Boolean) invoke(input, "registerSensorListener", sensors)
+                && !(Boolean) invoke(input, "registerSensorListener", sensors)
+                && !(Boolean) invoke(input, "enableSensor", -1, 1, 1000, 0), "input sensors");
+        invoke(input, "disableSensor", -1, 1);
+        invoke(input, "unregisterSensorListener", sensors);
+        invoke(input, "cancelVibrate", -1, new Binder());
+        check((Boolean) invoke(endpoint("activity_task", "android.app.IActivityTaskManager"),
+                "registerBackgroundActivityStartCallback", new Binder()), "background start callback");
+        Object audio = endpoint("audio", "android.media.IAudioService");
+        check(invoke(audio, "registerAudioPolicy", null, null, false, false, false, false, null,
+                context.getAttributionSource()) == null, "a dynamic audio policy was accepted");
+        invoke(audio, "unregisterAudioPolicyAsync", new Object[] {null});
+        Object pm = endpoint("package", "android.content.pm.IPackageManager");
+        check((Boolean) invoke(pm, "isProtectedBroadcast", Intent.ACTION_BOOT_COMPLETED)
+                && !(Boolean) invoke(pm, "isProtectedBroadcast", NAME + ".UNPROTECTED"), "protected broadcasts");
+        check(invoke(pm, "getArchivedAppIcon", NAME, android.os.Process.myUserHandle(), NAME) == null, "archived icon");
+        // NewPipe's crash reporter asks for its own certificate while its first Activity is created.
+        android.content.pm.PackageManager packageManager = context.getPackageManager();
+        byte[] platformCertificate = packageManager.getPackageInfo("android", android.content.pm.PackageManager.GET_SIGNATURES)
+                .signatures[0].toByteArray();
+        check(packageManager.hasSigningCertificate("android", platformCertificate,
+                        android.content.pm.PackageManager.CERT_INPUT_RAW_X509)
+                && packageManager.hasSigningCertificate("android",
+                        java.security.MessageDigest.getInstance("SHA-256").digest(platformCertificate),
+                        android.content.pm.PackageManager.CERT_INPUT_SHA256)
+                && !packageManager.hasSigningCertificate("android", new byte[] {1},
+                        android.content.pm.PackageManager.CERT_INPUT_RAW_X509)
+                && !packageManager.hasSigningCertificate("org.bifrost.absent", platformCertificate,
+                        android.content.pm.PackageManager.CERT_INPUT_RAW_X509), "signing certificate queries");
+        check(packageManager.checkSignatures("android", "android") == android.content.pm.PackageManager.SIGNATURE_MATCH
+                && packageManager.checkSignatures("android", "org.bifrost.absent")
+                        == android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE, "signature comparison");
+        AudioManager sound = context.getSystemService(AudioManager.class);
+        int music = AudioManager.STREAM_MUSIC, full = sound.getStreamMaxVolume(music);
+        sound.setStreamVolume(music, 0, 0);
+        sound.adjustStreamVolume(music, AudioManager.ADJUST_LOWER, 0);
+        sound.adjustSuggestedStreamVolume(AudioManager.ADJUST_LOWER, music, 0);
+        check(sound.isVolumeFixed() && sound.getStreamVolume(music) == full, "fixed volume");
+        invoke(endpoint("media_session", "android.media.session.ISessionManager"), "dispatchAdjustVolume", NAME, NAME,
+                music, AudioManager.ADJUST_RAISE, 0);
+        invoke(endpoint("vibrator_manager", "android.os.IVibratorManagerService"), "performHapticFeedbackForInputDevice",
+                0, 0, NAME, 0, 0, 0, "probe", 0, 0);
+        android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+        check((Integer) invoke(endpoint("appwidget", "com.android.internal.appwidget.IAppWidgetService"),
+                "getMaxBitmapMemory") >= 6 * Math.min(metrics.widthPixels, metrics.heightPixels), "widget bitmap bound");
+        Object client = invoke(endpoint("activity_task", "android.app.IActivityTaskManager"), "getActivityClientController");
+        IBinder token = rootToken, unknown = new Binder();
+        check((Boolean) invoke(client, "isTopOfTask", token) && !(Boolean) invoke(client, "isTopOfTask", unknown), "top of task");
+        check((Boolean) invoke(client, "shouldUpRecreateTask", token, "other.affinity")
+                && !(Boolean) invoke(client, "shouldUpRecreateTask", unknown, "other.affinity"), "up navigation affinity");
+        invoke(client, "overrideActivityTransition", token, true, 0, 0, 0);
+        List<String> dismissals = new ArrayList<>();
+        Object dismiss = new FrameworkServices().local("dismiss-probe", "com.android.internal.policy.IKeyguardDismissCallback",
+                (method, a) -> { dismissals.add(method); return null; });
+        invoke(client, "dismissKeyguard", token, dismiss, null);
+        check(dismissals.equals(Arrays.asList("onDismissError")), "dismissing no keyguard: " + dismissals);
+        Object location = endpoint("location", "android.location.ILocationManager");
+        for (String name : new String[] {"unregisterGnssStatusCallback", "unregisterGnssNmeaCallback",
+                "removeGnssMeasurementsListener", "removeGnssAntennaInfoListener", "removeGnssNavigationMessageListener",
+                "removeProviderRequestListener"}) invoke(location, name, new Object[] {null});
+        invoke(location, "registerGnssStatusCallback", null, NAME, null, "listener");
+        denied(() -> invoke(location, "addProviderRequestListener", new Object[] {null}));
+        check(((android.location.provider.ProviderProperties) invoke(location, "getProviderProperties", "passive"))
+                .getAccuracy() == android.location.provider.ProviderProperties.ACCURACY_FINE
+                && !(Boolean) invoke(location, "isGeocodeAvailable"), "passive provider and geocoder");
+        invalid(() -> invoke(location, "getProviderProperties", "gps"));
+        check(!android.location.Geocoder.isPresent(), "a geocoder was claimed");
+        android.app.NotificationManager notifications = context.getSystemService(android.app.NotificationManager.class);
+        check(notifications.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE
+                || notifications.getImportance() == android.app.NotificationManager.IMPORTANCE_DEFAULT, "importance");
+        check(!notifications.canUseFullScreenIntent(), "full screen intent without its permission");
+        android.net.ConnectivityManager network = context.getSystemService(android.net.ConnectivityManager.class);
+        check(network.isDefaultNetworkActive() == (network.getActiveNetwork() != null), "network activity");
+        Object content = endpoint("content", "android.content.IContentService");
+        denied(() -> invoke(content, "getMasterSyncAutomaticallyAsUser", 0));
+        check(!(Boolean) invoke(endpoint("media_session", "android.media.session.ISessionManager"), "isTrusted", NAME,
+                Process.myPid(), Process.myUid()), "media controller trusted");
+        android.appwidget.AppWidgetManager widgets = android.appwidget.AppWidgetManager.getInstance(context);
+        check(widgets.getAppWidgetInfo(1) == null && widgets.getAppWidgetOptions(1).isEmpty(), "unbound widget");
+        invoke(input, "requestPointerCapture", new Binder(), true);
+        Object tasks = endpoint("activity_task", "android.app.IActivityTaskManager");
+        check((Boolean) invoke(tasks, "isActivityStartAllowedOnDisplay", 0, new Intent(), null, 0)
+                && !(Boolean) invoke(tasks, "isActivityStartAllowedOnDisplay", 4, new Intent(), null, 0), "start display");
+        try {
+            invoke(client, "enterPictureInPictureMode", token, null);
+            throw new AssertionError("picture in picture claimed");
+        } catch (IllegalStateException expected) { checks++; }
+        android.os.storage.StorageManager storage = context.getSystemService(android.os.storage.StorageManager.class);
+        java.util.UUID volume = android.os.storage.StorageManager.UUID_DEFAULT;
+        check(storage.getAllocatableBytes(volume) >= 0, "allocatable bytes");
+        try {
+            storage.allocateBytes(volume, Long.MAX_VALUE);
+            throw new AssertionError("allocated more than the volume holds");
+        } catch (java.io.IOException expected) { checks++; }
+        check(!(Boolean) invoke(client, "finishActivityAffinity", unknown)
+                && (Boolean) invoke(client, "finishActivityAffinity", token), "finishing a task by affinity");
     }
 
     private static void permissions(Context context) throws Exception {
@@ -1771,6 +2033,21 @@ public final class ManagedServiceBatch {
         } catch (SecurityException refused) { check(!permitted && refused.getMessage().contains("USE_BIOMETRIC"), "canAuthenticate: " + refused); }
         System.out.println("MANAGED_MEDIA_LOCALE_LEGACY_AUTH_OK permitted=" + permitted);
     }
+    // The account file holds sign-in tokens: every write leaves it owner-only, also over an older, open file.
+    private static void accountStore() throws Exception {
+        File file = new File("/data/local/tmp/batch-accounts/accounts.json");
+        file.delete();
+        FrameworkAccountStore store = new FrameworkAccountStore(file);
+        store.update(state -> state.add(new android.accounts.Account("batch", "org.bifrost.batch")));
+        check((android.system.Os.stat(file.getPath()).st_mode & 0777) == 0600, "new account file mode");
+        android.system.Os.chmod(file.getPath(), 0644);
+        store.update(state -> { state.touch(); return null; });
+        check((android.system.Os.stat(file.getPath()).st_mode & 0777) == 0600, "rewritten account file mode");
+        check(store.read().entries.size() == 1, "account file contents");
+        file.delete();
+        System.out.println("MANAGED_ACCOUNT_STORE_OK");
+    }
+
     // The framework's AndroidKeyStore provider over FrameworkKeystore (keystore2 + software KeyMint).
     private static void keystore() throws Exception {
         java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
@@ -1869,7 +2146,9 @@ public final class ManagedServiceBatch {
         manager.setPrimaryClip(android.content.ClipData.newPlainText("code", "unfocused"));
         check(manager.getPrimaryClip() == null && !manager.hasPrimaryClip(), "clipboard readable without window focus");
         // A focused instance: the play window holds focus while it is open.
-        new FrameworkClipboard(packages, () -> true).install(new FrameworkServices());
+        java.util.List<String> shared = new java.util.ArrayList<>();
+        FrameworkClipboard focused = new FrameworkClipboard(packages, () -> true, shared::add);
+        focused.install(new FrameworkServices());
         Object remote = endpoint("clipboard", "android.content.IClipboard");
         int[] changes = new int[1];
         Class<?> listenerType = Class.forName("android.content.IOnPrimaryClipChangedListener");
@@ -1890,6 +2169,11 @@ public final class ManagedServiceBatch {
                 "clipboard text/listener state incorrect");
         invoke(remote, "clearPrimaryClip", NAME, null, 0, 0);
         check(!(Boolean) invoke(remote, "hasPrimaryClip", NAME, null, 0, 0) && changes[0] == 2, "clipboard clear failed");
+        check(shared.equals(java.util.Arrays.asList("GIFT-1234", "")), "app copy and clear not shared: " + shared);
+        focused.fromDesktop("from the desktop");
+        read = (android.content.ClipData) invoke(remote, "getPrimaryClip", NAME, null, 0, 0);
+        check(read != null && "from the desktop".contentEquals(read.getItemAt(0).getText()) && changes[0] == 3
+                && shared.size() == 2, "desktop clipboard text did not become the clip");
         denied(() -> invoke(remote, "setPrimaryClip", clip, "foreign.package", null, 0, 0));
         denied(() -> invoke(remote, "getPrimaryClip", NAME, null, 10, 0));
     }
@@ -2137,7 +2421,8 @@ public final class ManagedServiceBatch {
         new File(info.dataDir).mkdirs();
         pkg.requestedPermissions = new String[] {"android.permission.WAKE_LOCK", "android.permission.MODIFY_AUDIO_SETTINGS",
                 "android.permission.ACCESS_WIFI_STATE", "android.permission.CHANGE_WIFI_STATE",
-                "android.permission.VIBRATE", "android.permission.DISABLE_KEYGUARD"};
+                "android.permission.VIBRATE", "android.permission.DISABLE_KEYGUARD",
+                "android.permission.CHANGE_WIFI_MULTICAST_STATE"};
         pkg.requestedPermissionsFlags = new int[pkg.requestedPermissions.length];
         packages.install(system, pkg);
         Class<?> compatibility = Class.forName("android.content.res.CompatibilityInfo");
@@ -2163,6 +2448,7 @@ public final class ManagedServiceBatch {
         receivers(context);
         sharedLibraries();
         deviceConfiguration(context);
+        screenLayout();
         audioMode(context);
         mediaSessions(context);
         audioTracks();
@@ -2170,13 +2456,16 @@ public final class ManagedServiceBatch {
         audioEffects();
         notifications(context, packages); audio(context); nativeServices(); power(context); wifi(context); connectivity(context);
         uiMode(context); permissions(context); appOps(context, packages); appWidgets(context); roles(context); shortcuts(context);
+        lockScreenFlagsAndPlatformPackage(context);
         battery(context); vibratorAndKeyguard(context); usageAndNetworkStats(context); mediaLocaleLegacyAuth(context); batteryFromSupplies(context); clipboard(context, packages);
         alarmsAccountsLocation(context);
         keystore();
+        accountStore();
         settings(context, system, packages, pkg);
         System.out.println("MANAGED_SETTINGS_OK");
         pendingIntents(context, thread, loaded, packages);
         System.out.println("MANAGED_PENDING_INTENTS_OK");
+        absentFeatures(context);
         pkg.requestedPermissions = new String[0]; pkg.requestedPermissionsFlags = new int[0];
         packages.install(system, pkg);
         Object wifi = endpoint("wifi", "android.net.wifi.IWifiManager");

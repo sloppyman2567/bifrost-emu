@@ -1,5 +1,7 @@
 # Build artifacts
 bifrost-emu
+/bifrost-emu.build-info.json
+/bifrost-emu.build-info.json.new
 bifrost-emu-dbg
 *.o
 *.d
@@ -124,3 +126,6 @@ local/
 /debian/*.debhelper.log
 /debian/debhelper-build-stamp
 /debian/files
+
+# Local agent notes are not repository content.
+/.codex/memories/
