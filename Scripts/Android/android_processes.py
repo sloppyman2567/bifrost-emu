@@ -1,5 +1,6 @@
 """Supervise Android service VMs in the calling app's Binder realm: forked by a session Zygote, or fresh."""
 import array
+from collections import deque
 import fcntl
 import json
 import os
@@ -18,6 +19,7 @@ import threading
 import time
 
 import android_settings
+from android_sessions import BoundedLog, CHILD_LOG_LIMIT, COMPLETED_CHILD_LOGS, HELPER_LOG_LIMIT
 
 
 URL = re.compile(r'https?://[^\s\x00-\x1f\x7f]{1,2000}\Z')
@@ -269,6 +271,7 @@ class ProcessHost:
         self.environment['BIFROST_GUEST_ENV'] = (self.environment.get('BIFROST_GUEST_ENV', '')
                                                  + ';ASGARD_PROCESS_TOKEN=' + self.token).lstrip(';')
         self.children, self.lock = {}, threading.Lock()
+        self.completed_logs = deque()
         self.stopped = threading.Event()
         self.temporary = tempfile.TemporaryDirectory(prefix='asgard-processes-')
         self.broker = None
@@ -277,12 +280,15 @@ class ProcessHost:
         else:
             self.socket = str(Path(self.temporary.name) / 'binder')
             log_path = self.logs / 'broker.log'
-            self.broker_log = log_path.open('ab')
-            start = self.broker_log.tell()
-            self.broker = subprocess.Popen([self.emu, '--asgard-broker', self.socket,
-                                           '--asgard-service-parent', str(os.getpid())],
-                                          stdout=self.broker_log, stderr=subprocess.STDOUT,
-                                          env=self.child_environment())
+            self.broker_log = BoundedLog(log_path, HELPER_LOG_LIMIT, pipe=True)
+            try:
+                self.broker = subprocess.Popen([self.emu, '--asgard-broker', self.socket,
+                                               '--asgard-service-parent', str(os.getpid())],
+                                              stdout=self.broker_log, stderr=subprocess.STDOUT,
+                                              env=self.child_environment())
+            except BaseException:
+                self.broker_log.close()
+                raise
             deadline = time.monotonic() + 5
             while not Path(self.socket).exists():
                 if self.broker.poll() is not None or time.monotonic() > deadline:
@@ -290,7 +296,7 @@ class ProcessHost:
                               if self.broker.returncode is not None else
                               'Asgard Binder broker did not open ' + self.socket + ' within 5 seconds')
                     self.close()
-                    raise RuntimeError(reason + ':\n' + log_tail(log_path, start))
+                    raise RuntimeError(reason + ':\n' + log_tail(log_path))
                 time.sleep(.02)
         if media_mask is not None:
             from asgard import ROOT, ensure_media
@@ -339,14 +345,19 @@ class ProcessHost:
         self.zygote_listener.bind(str(path))
         path.chmod(0o600)
         self.zygote_listener.listen(1)
-        self.zygote_log = (self.logs / 'zygote.log').open('ab')
+        self.zygote_log = BoundedLog(self.logs / 'zygote.log', HELPER_LOG_LIMIT, pipe=True)
         # Bound to this supervisor like the broker; its children end with it (zygote_launcher.c).
         command = [self.emu, *self.emu_args, '--android-runtime', '--android-zygote',
                    '--asgard-service-parent', str(os.getpid()), '--android-binder-broker', self.socket,
                    '--rootfs', str(self.root), '/system/bin/bifrost-zygote', '-Xuse-stderr-logger', *self.art_options,
                    '-Djava.class.path=' + self.dex, 'ManagedZygote', '/dev/socket/asgard_zygote', self.zygote_token]
-        self.zygote = subprocess.Popen(command, stdout=self.zygote_log, stderr=subprocess.STDOUT,
-                                       env=self.child_environment(), start_new_session=True)
+        try:
+            self.zygote = subprocess.Popen(command, stdout=self.zygote_log, stderr=subprocess.STDOUT,
+                                           env=self.child_environment(), start_new_session=True)
+        except BaseException:
+            self.zygote_log.close()
+            self.zygote_listener.close()
+            raise
         threading.Thread(target=self.accept_zygote, name='AsgardZygote', daemon=True).start()
 
     def accept_zygote(self):
@@ -446,7 +457,10 @@ class ProcessHost:
             name = request.get('name')
             if type(name) is not str or not PROCESS_NAME.match(name):
                 name = 'app_process'
-            log = (self.logs / (key + '.log')).open('ab')
+            log_path = self.logs / (key + '.log')
+            if log_path in self.completed_logs:
+                self.completed_logs.remove(log_path)
+            log = BoundedLog(log_path, CHILD_LOG_LIMIT, pipe=True)
             art_options = []
             for option in self.art_options:
                 if option.startswith('-Dbifrost.apk.trace.dir='):
@@ -468,7 +482,7 @@ class ProcessHost:
                     command, stdout=log, stderr=subprocess.STDOUT, env=self.child_environment(),
                     start_new_session=True)
             except BaseException:
-                log.close()
+                self.remember_child_log(log)
                 if isolated:
                     fcntl.lockf(self.leases, fcntl.LOCK_UN, 1, uid - 99000)
                 raise
@@ -488,13 +502,30 @@ class ProcessHost:
                     pass
         process.wait(timeout=5)
 
+    def remember_child_log(self, log):
+        """Called while holding the process lock, after its last writer has exited."""
+        log.close()
+        if log.name in self.completed_logs:
+            self.completed_logs.remove(log.name)
+        self.completed_logs.append(log.name)
+        while len(self.completed_logs) > COMPLETED_CHILD_LOGS:
+            old = self.completed_logs.popleft()
+            try:
+                directory = os.open(self.logs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.unlink(old.name, dir_fd=directory)
+                finally:
+                    os.close(directory)
+            except OSError:
+                pass  # don't affect an app over an inaccessible log
+
     def reap(self):
         with self.lock:
             for key, child in list(self.children.items()):
                 status = child['process'].poll()
                 if status is None:
                     continue
-                child['log'].close()
+                self.remember_child_log(child['log'])
                 if isinstance(child['process'], ZygoteChild):
                     child['process'].close()
                 if child['isolated']:
@@ -677,7 +708,7 @@ class ProcessHost:
         with self.lock:
             for child in self.children.values():
                 self.terminate(child)
-                child['log'].close()
+                self.remember_child_log(child['log'])
                 if isinstance(child['process'], ZygoteChild):
                     child['process'].close()
             self.children.clear()

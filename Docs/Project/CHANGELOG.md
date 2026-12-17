@@ -16,6 +16,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   It keeps the three latest runs, the latest failure, and any logs still linked as the app’s latest logs.
   This does not touch saves or downloaded assets.
 
+- Asgard limits the size of active game and helper logs and keeps the newest output in the same log files
+  for troubleshooting. Deliberately captured profiling traces are unaffected.
+
 - Asgard shows the app name and distinguishes updates from first-time installs in its progress panel.
 
 - Scrolling over the black bars around a game no longer zooms or pans the game.

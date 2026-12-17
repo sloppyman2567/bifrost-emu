@@ -3037,6 +3037,8 @@ class SessionResultTests(unittest.TestCase):
             process_logs = expired / "processes"
             process_logs.mkdir()
             (process_logs / ("f" * 32 + ".log")).write_text("child")
+            (process_logs / "zygote.log").write_text("zygote")
+            (process_logs / (".rolling-" + "b" * 32)).write_text("abandoned rollover")
             old_failure = old(6, SESSION_RETENTION + 2, "failed")
             latest_failure = old(7, SESSION_RETENTION + 1, "failed")
             live = old(8, SESSION_RETENTION + 3, "running")
@@ -3103,6 +3105,94 @@ class SessionResultTests(unittest.TestCase):
             with patch("android_sessions.read_session_metadata") as read:
                 prune_session_logs(redirect)
             read.assert_not_called()
+
+    def test_live_log_rollover_preserves_final_close_marker_and_target(self):
+        from android_sessions import BoundedLog, Session
+        with tempfile.TemporaryDirectory() as temporary:
+            with Session(Path(temporary), "org.bifrost.fixture", 10000) as session:
+                stdout, _ = session.logs()
+                limit = 1 << 20
+                # Far more than a pipe buffer and several rolls, then immediate guest SIGKILL.
+                script = ("import os, signal; os.write(1, b'first\\n'); "
+                          "[os.write(2, b'x' * 65536) for _ in range(96)]; "
+                          "os.write(1, b'\\nAPP_HOST_CLOSED\\nlast crash context\\n'); "
+                          "os.kill(os.getpid(), signal.SIGKILL)")
+                with BoundedLog(stdout, limit, pipe=True) as log:
+                    self.assertEqual(session.run([sys.executable, "-c", script], stdout=log), 0)
+                self.assertEqual((session.data["state"], session.data["exit_code"]), ("closed", 137))
+                saved = (session.app / "managed/last-run.log").read_bytes()
+                self.assertLessEqual(len(saved), limit)
+                self.assertGreater(len(saved), limit // 2)
+                self.assertTrue(saved.endswith(b"\nAPP_HOST_CLOSED\nlast crash context\n"))
+                self.assertFalse(saved.startswith(b"first\n"))
+                self.assertEqual(list(session.directory.glob(".rolling-*")), [])
+
+    def test_bounded_log_handles_big_writes_and_refuses_links(self):
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            destination = path / "log"
+            with BoundedLog(destination, 128) as log:
+                log.write(b"0123456789" * 100 + b"end")
+            self.assertEqual(destination.read_bytes(), (b"0123456789" * 100 + b"end")[-128:])
+            outside = path / "outside"
+            outside.write_bytes(b"keep")
+            (path / "alias").symlink_to(outside)
+            with self.assertRaises(OSError):
+                BoundedLog(path / "alias", 128)
+            os.link(outside, path / "hard")
+            with self.assertRaisesRegex(ValueError, "private regular file"):
+                BoundedLog(path / "hard", 128)
+            self.assertEqual(outside.read_bytes(), b"keep")
+
+    def test_full_disk_does_not_break_the_game_output_pipe(self):
+        import errno
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "log"
+            with BoundedLog(destination, 65536, pipe=True) as log:
+                with patch.object(log, "write_all", side_effect=OSError(errno.ENOSPC, "fixture disk full")):
+                    child = subprocess.run([sys.executable, "-c", "import os; os.write(1, b'x' * 1048576)"],
+                                           stdout=log, stderr=subprocess.STDOUT, timeout=5)
+                    self.assertEqual(child.returncode, 0)
+                    log.finish()
+            self.assertEqual(destination.stat().st_size, 0)
+
+    def test_log_finishes_with_a_stray_inherited_descriptor(self):
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "log"
+            with BoundedLog(destination, 128, pipe=True) as log:
+                inherited = os.dup(log.fileno())
+                try:
+                    os.write(inherited, b"last line\n")
+                    start = time.monotonic()
+                    log.finish()
+                    self.assertLess(time.monotonic() - start, 3)
+                finally:
+                    os.close(inherited)
+            self.assertEqual(destination.read_bytes(), b"last line\n")
+
+    def test_live_logd_output_rolls_through_real_receiver(self):
+        from android_managed import LogdReceiver
+        from android_sessions import BoundedLog
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            with BoundedLog(path / "logd.log", 4096) as sink:
+                receiver = LogdReceiver(path, sink)
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+                        client.settimeout(2)
+                        client.connect(str(path / "dev/socket/logdw"))
+                        prefix = struct.pack("<BHII", 0, 123, 0, 0) + b"\x04Fixture\0"
+                        for _ in range(32):
+                            client.send(prefix + b"x" * 400 + b"\0")
+                        client.send(prefix + b"logd-final\0")
+                finally:
+                    receiver.close()  # final datagrams may still be queued when the sender exits
+            saved = (path / "logd.log").read_bytes()
+            self.assertLessEqual(len(saved), 4096)
+            self.assertTrue(saved.endswith(b"/Fixture: logd-final\n"))
 
     def test_a_session_leaves_another_apps_unit_but_keeps_its_own_or_a_deliberate_one(self):
         from android_sessions import APP_UNIT, app_scope_name, unit_unescape

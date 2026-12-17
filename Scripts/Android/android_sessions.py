@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
@@ -137,6 +138,141 @@ def terminate_group(child, program=None):
     except ProcessLookupError: pass
     child.wait()
     if program: end_orphans(program)
+
+
+# Keep a sizeable diagnostic tail in the existing filename, without an archive
+# that can itself grow. Direct writers (logd) and subprocess pipes share this sink.
+APP_LOG_LIMIT = 16 << 20
+LOGD_LIMIT = 4 << 20
+HELPER_LOG_LIMIT = 2 << 20
+CHILD_LOG_LIMIT = 1 << 20
+COMPLETED_CHILD_LOGS = 16
+
+
+class BoundedLog:
+    """A byte-limited rolling log; optionally expose a pipe to inherited stdout."""
+
+    def __init__(self, path, limit, *, pipe=False):
+        if limit < 2:
+            raise ValueError("Log limit must be at least two bytes")
+        self.name, self.limit, self.size = Path(path), limit, 0
+        self.directory = os.open(self.name.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        self.log = self.writer = self.thread = self.wake = None
+        try:
+            self.log = self.open_file(self.name.name, os.O_CREAT | os.O_NONBLOCK)
+            info = os.fstat(self.log)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+                raise ValueError("Log destination is not a private regular file")
+            os.ftruncate(self.log, 0)
+            if pipe:
+                self.wake = os.eventfd(0, os.EFD_CLOEXEC)
+                reader, self.writer = os.pipe()
+                try:
+                    self.thread = threading.Thread(target=self.drain, args=(reader,), daemon=True, name="AsgardLog")
+                    self.thread.start()
+                except BaseException:
+                    self.thread = None
+                    os.close(reader)
+                    raise
+        except BaseException:
+            self.close()
+            raise
+
+    def open_file(self, name, flags):
+        return os.open(name, os.O_RDWR | os.O_NOFOLLOW | flags, 0o600, dir_fd=self.directory)
+
+    @staticmethod
+    def write_all(fd, data):
+        remaining = memoryview(data)
+        while remaining:
+            remaining = remaining[os.write(fd, remaining):]
+
+    def append(self, data):
+        if self.log is None:
+            return  # a sink error must not stop draining a guest's pipe
+        try:
+            if self.size + len(data) <= self.limit:
+                self.write_all(self.log, data)
+                self.size += len(data)
+                return
+            # Reclaim in batches, keeping the last half plus this chunk where
+            # possible. Replace atomically so a live reader sees a complete file.
+            keep = max(0, min(self.size, self.limit // 2, self.limit - len(data)))
+            tail = os.pread(self.log, keep, self.size - keep)
+            new = ".rolling-" + uuid.uuid4().hex
+            replacement = self.open_file(new, os.O_CREAT | os.O_EXCL)
+            try:
+                self.write_all(replacement, tail)
+                self.write_all(replacement, memoryview(data)[-self.limit:])
+                os.replace(new, self.name.name, src_dir_fd=self.directory, dst_dir_fd=self.directory)
+                os.close(self.log)
+                self.log, replacement = replacement, None
+                self.size = len(tail) + min(self.limit, len(data))
+            finally:
+                if replacement is not None:
+                    os.close(replacement)
+                    os.unlink(new, dir_fd=self.directory)
+        except OSError:
+            os.close(self.log)
+            self.log = None
+
+    def drain(self, reader):
+        try:
+            poll = select.poll()
+            poll.register(reader, select.POLLIN)
+            poll.register(self.wake, select.POLLIN)
+            while True:
+                if any(fd == self.wake for fd, _ in poll.poll()):
+                    return
+                data = os.read(reader, 65536)
+                if not data:
+                    return
+                self.append(data)
+        finally:
+            os.close(reader)
+
+    def fileno(self):
+        return self.writer
+
+    def write(self, data):
+        if self.writer is None:
+            self.append(data)
+        else:
+            self.write_all(self.writer, data)
+
+    def flush(self):
+        pass  # no Python buffering
+
+    def finish(self):
+        if self.writer is not None:
+            os.close(self.writer)
+            self.writer = None
+        if self.thread is not None:
+            self.thread.join(timeout=1)
+            if self.thread.is_alive():
+                # A stray inherited descriptor cannot hang session teardown;
+                # a quiet pipe otherwise needs no periodic wakeups.
+                os.eventfd_write(self.wake, 1)
+                self.thread.join()
+            self.thread = None
+        if self.wake is not None:
+            os.close(self.wake)
+            self.wake = None
+
+    def close(self):
+        self.finish()
+        if self.log is not None:
+            os.close(self.log)
+            self.log = None
+        if self.directory is not None:
+            os.close(self.directory)
+            self.directory = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
 
 
 def host_closed(log):
@@ -418,14 +554,16 @@ def session_logs_only(directory):
     """Leave unrecognized artifacts and redirected paths in place."""
     for entry in os.listdir(directory):
         mode = os.stat(entry, dir_fd=directory, follow_symlinks=False).st_mode
-        if entry in SESSION_FILES and stat.S_ISREG(mode):
+        if (entry in SESSION_FILES or re.fullmatch(r"\.rolling-[a-f0-9]{32}", entry)) and stat.S_ISREG(mode):
             continue
         if entry != "processes" or not stat.S_ISDIR(mode):
             return False
         child = os.open(entry, DIR_NOFOLLOW, dir_fd=directory)
         try:
             for log in os.listdir(child):
-                if log != "broker.log" and not re.fullmatch(r"[a-f0-9]{32}\.log", log):
+                if log not in ("broker.log", "zygote.log") and not re.fullmatch(
+                    r"(?:[a-f0-9]{32}\.log|\.rolling-[a-f0-9]{32})", log
+                ):
                     return False
                 if not stat.S_ISREG(os.stat(log, dir_fd=child, follow_symlinks=False).st_mode):
                     return False
@@ -539,9 +677,7 @@ class Session:
                     result = process_result(child.pid)
                     if result is not None:
                         code = result
-                        reason = ("exited" if code == 0 else
-                                  "closed" if code == 128 + signal.SIGKILL and host_closed(stdout) else
-                                  "failed")
+                        reason = "exited" if code == 0 else "failed"
                         break
                     if self.stop.wait(0.05):
                         code, reason = 143, "stopped"
@@ -556,6 +692,10 @@ class Session:
             if child is not None:
                 self.update(state="stopping")
                 terminate_group(child, command[0])
+            if isinstance(stdout, BoundedLog):
+                stdout.finish()  # drain final output before looking for the close marker
+            if reason == "failed" and code == 128 + signal.SIGKILL and host_closed(stdout):
+                reason = "closed"
             self.update(state=reason, exit_code=code, ended_at=time.time())
         # A user closing the window is a normal ending: the app's own SIGKILL stays in the record, not in the status.
         return 0 if reason == "closed" else code

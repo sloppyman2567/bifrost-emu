@@ -489,15 +489,17 @@ class LogdReceiver:
         self.sock.bind(str(path))
         path.chmod(0o666)
         self.sock.settimeout(0.2)
-        self.sink, self.running = sink, True
+        self.sink, self.deadline = sink, None
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
     def loop(self):
-        while self.running:
+        while self.deadline is None or time.monotonic() < self.deadline:
             try:
                 packet = self.sock.recv(65536)
             except socket.timeout:
+                if self.deadline is not None:
+                    return
                 continue
             except OSError:
                 return
@@ -515,8 +517,10 @@ class LogdReceiver:
             self.sink.flush()
 
     def close(self):
-        self.running = False
-        self.thread.join(timeout=1)
+        # Drain datagrams already in the socket, without a busy sender
+        # keeping the supervisor alive. The sink outlives this thread.
+        self.deadline = time.monotonic() + 0.2
+        self.thread.join()
         self.sock.close()
 
 
@@ -1559,7 +1563,9 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
         # session for this package is live while the caller holds its lock.
         for name in ("logdw", "dnsproxyd"):
             (root / "dev/socket" / name).unlink(missing_ok=True)
-        with log_path.open("wb") as log, logd_path.open("wb") as sink, ExitStack() as services:
+        from android_sessions import APP_LOG_LIMIT, LOGD_LIMIT, BoundedLog
+        with BoundedLog(log_path, APP_LOG_LIMIT, pipe=True) as log, \
+            BoundedLog(logd_path, LOGD_LIMIT) as sink, ExitStack() as services:
             selection = runtime_report["bionic_time"]
             if reason := runtime_report["bionic_time_fallback"]:
                 selection += f" (fallback: {reason})"

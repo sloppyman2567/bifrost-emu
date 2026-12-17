@@ -3721,6 +3721,15 @@ history. The three most recent completed sessions, the newest failed or timed-ou
 session records and latest-log link targets are preserved. Unknown, malformed, or redirected entries are
 left alone. App data, caches, and explicitly recorded traces outside the session log directory are not touched.
 
+During a run, Asgard keeps recent output in the existing filenames: game stdout/stderr up to 16 MiB
+(and thus also the last-run log), logd up to 4 MiB, the session's private Binder broker and zygote
+up to 2 MiB each, and up to 1 MiB for each of 16 active children plus the latest 16 exited children.
+On rollover one temporary file holds the replacement before it is renamed; there are no numbered
+archives. The cutoff is by bytes and can split the oldest surviving line. Logging uses bounded pipe
+reads so inherited stdout/stderr keep their ordering without an accumulating queue. Launcher preparation
+logs, shared realm broker logs under `.asgard`, and explicitly recorded traces are separate and are not
+capped by this change. Existing completed logs are not rewritten by the size cap.
+
 Each package owns `managed/rootfs`, `managed/last-run.log` and
 `managed/last-logd.log` under its installed package directory. The runtime is
 cached by code, framework, adapter and launcher hashes; immutable runtime files

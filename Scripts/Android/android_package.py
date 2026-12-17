@@ -742,7 +742,8 @@ def launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
     log_path, _ = session.logs()
     print(f"Launching {package} (log: {log_path})", flush=True)
     import android_desktop
-    with log_path.open("wb") as log:
+    from android_sessions import APP_LOG_LIMIT, BoundedLog
+    with BoundedLog(log_path, APP_LOG_LIMIT, pipe=True) as log:
         return session.run(command, stdout=log, env=dict(os.environ, **android_desktop.window_environment(package)),
                            timeout=timeout)
 

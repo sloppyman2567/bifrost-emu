@@ -92,6 +92,35 @@ class ServiceChildTests(unittest.TestCase):
             finally:
                 host.close()
 
+    def test_child_output_rolls_and_only_latest_completed_logs_remain(self):
+        with tempfile.TemporaryDirectory(prefix="asgard-child-logs-") as directory:
+            root = Path(directory)
+            stub = root / "emulator"
+            stub.write_text(
+                '#!/bin/sh\nhead -c 1200000 /dev/zero >&2\nprintf "last child output\\n"\n'
+            )
+            stub.chmod(0o755)
+            host = android_processes.ProcessHost(
+                root / "rootfs", stub, ["--android-binder-broker", str(root / "binder")],
+                dict(os.environ), "/data/local/tmp/x.dex", root / "logs")
+            try:
+                for index in range(18):
+                    key = f"{index:032x}"
+                    host.spawn(dict(key=key, controller="asgard.process.1", uid=10001))
+                    deadline = time.monotonic() + 5
+                    while key in host.children and time.monotonic() < deadline:
+                        host.reap()
+                        time.sleep(.01)
+                    self.assertNotIn(key, host.children)
+                paths = sorted((root / "logs").glob("*.log"))
+                self.assertEqual(len(paths), 16)
+                self.assertEqual(paths[0].stem, f"{2:032x}")
+                for path in paths:
+                    self.assertLessEqual(path.stat().st_size, 1 << 20)
+                    self.assertTrue(path.read_bytes().endswith(b"last child output\n"))
+            finally:
+                host.close()
+
     def run_supervisor(self, bound):
         """Start the supervisor, wait for its child, kill the supervisor; return the child's pid."""
         if not EMU.is_file() or not TOYBOX.is_file():
