@@ -239,8 +239,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Runtime, builds and tests
 
-- Fixed a crash when Android apps such as Azur Lane start a download service after going into the
-  background. Android’s foreground service checks now have the compatibility defaults they need.
+- Fixed a crash in Azur Lane’s asset downloader when the game was minimized. Asgard now supplies the Android
+  compatibility defaults the downloader’s foreground service needs without bypassing service type or permission checks.
+  On KDE, Azur Lane stayed running and continued writing asset files after minimization. Download completion was
+  not verified.
 
 - Videos that games play through Android's media player, such as Goat Simulator's intro, open again.
 

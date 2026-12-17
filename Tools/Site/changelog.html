@@ -24,17 +24,19 @@
       <li>Audio uses consistent stereo output. You can allow desktop notifications per app, and new apps don’t get access to your Google account by default.</li>
       <li>The experimental Save As option lets supported apps export a document to Linux.</li>
       <li>Copy plain text between Android apps and the desktop, or disable sharing per app. An Enter key that submits a text field now does it once instead of twice.</li>
+      <li>Fixed a crash in Azur Lane’s asset downloader when the game was minimized. Tested on KDE: the game stayed open and kept writing asset files; download completion wasn’t verified.</li>
       <li>Fixed Android media playback on the LineageOS image, including the Goat Simulator intro video. This doesn’t establish gameplay compatibility.</li>
     </ul>
-    <h3 id="performance">Performance</h3>
+    <h3 id="performance">FrostJIT and the disk cache</h3>
     <ul>
       <li>FrostJIT does less work in selected loops and translates more vector and floating-point operations directly. The code cache can free old translations in batches, and the optional disk cache can reuse translated code across launches.</li>
+      <li>Fixed incorrect ARM floating-point rounding and a bug that could make some translated loops run forever.</li>
       <li>Supported Vulkan setups can move texture conversion from the CPU to the GPU.</li>
     </ul>
     <h3 id="linux">ARM64 Linux apps</h3>
     <ul>
       <li>Dynamic apps use their own Linux linker by default. Setup can fetch a small glibc 2.44 and musl environment.</li>
-      <li>Linux SDL apps can show their own name and icon. Compatibility fixes cover program startup, child-process handling, and SDL2 text, custom streams, and sprite drawing.</li>
+      <li>Linux SDL apps can show their own name and icon. Compatibility fixes cover child-process handling and SDL2 text, custom streams, and sprite drawing. Fixed a startup failure in some programs built with GNU’s linker.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.
     <a id="compatibility" href="${url}games/">Check your game’s compatibility</a>.</p>
