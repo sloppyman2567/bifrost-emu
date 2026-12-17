@@ -302,6 +302,7 @@ def main():
         target.write_text(page)
     names = "\n".join(f"    <li>{html.escape(name)}</li>" for name in playable)
     render("home.html", "Run Android Games and ARM64 Apps on Linux | bifrost-emu", "", description, json_ld,
+           release_label="Major Release · " if re.fullmatch(r"[1-9]\d*\.0\.0", version) else "",
            version=html.escape(version), games=summary.group(1), playable=summary.group(3), summary=summary_html,
            playable_names=names, gameplay=gameplay)
     install_description = ("Install bifrost-emu on Linux: build the emulator and Android runtime from source, plus Debian, "
