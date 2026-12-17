@@ -394,7 +394,8 @@ UNIT_TESTS=(
     "simd_widen_reduce|Tests/Unit/jit_simd_widen_reduce.elf||5|checks passed"
     "simd_fp_lanes|Tests/Unit/jit_simd_fp_lanes.elf||10|forms passed"
     # Generated from Tools/CodeGen/native_simd.txt (make nativegen / nativegen-expect).
-    "native_simd_gen|Tests/Unit/jit_native_simd_gen.elf||30|encodings passed"
+    # The interpreter can take over 30 seconds to check both FPCR.DN modes.
+    "native_simd_gen|Tests/Unit/jit_native_simd_gen.elf||90|encodings passed"
     # Inline native SIMD: every USHL/SSHL count byte and aliased Vd.
     "native_simd_inline|Tests/Unit/jit_native_simd_inline.elf||10|native_simd_inline: ALL PASS"
     "simd_reserved_forms|Tests/Unit/jit_simd_reserved_forms.elf||10|checks passed"

@@ -62,6 +62,10 @@ dynamic runs are not selected; missing guest fixtures and unavailable display or
 The [zstd regression](zstd.md) runs under `--filter zstd_compression` in the JIT suite.
 Its host harness checks both engines, so the interpreter-only suite skips it.
 
+`--filter '^native_simd_gen$'` checks the generated SIMD encodings against QEMU results
+with FPCR.DN both clear and set. The runner allows 90 seconds for the full set so
+the interpreter can finish on slower hosts.
+
 A fully provisioned `run_tests.sh --strict` run on 2026-11-14 (an SDL/GL build, offscreen display, no window tests) ran 402 tests with the JIT, all
 passing, and 374 with `--no-jit`, all passing, with 30 skipped there (the JIT-only tests, and `android_surface` and `vulkan_texture`, which need a
 window). `make verify` and the host tests passed. In the first JIT run `jit_mt_publication` timed out at its 120 s limit, and
