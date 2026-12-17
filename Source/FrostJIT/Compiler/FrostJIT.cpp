@@ -882,14 +882,11 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 d = s1;
             }
             if (is_32bit) {
-                // 32-bit ADC/SBB: REX if needed.
+                // 32-bit ADC/SBB already clears the destination's upper half.
                 bool need_rex = (s2 >= 8) || (d >= 8);
                 if (need_rex) emit_byte(rex(false, s2>=8, false, d>=8));
                 if (is_sub) { emit_byte(0x19); emit_byte(modrm(3, s2&7, d&7)); }
                 else        { emit_byte(0x11); emit_byte(modrm(3, s2&7, d&7)); }
-                // Zero-extend dest (mov e_d, e_d) with correct REX.
-                if (d >= 8) emit_byte(rex(false, d>=8, false, d>=8));
-                emit_byte(0x89); emit_byte(modrm(3, d&7, d&7));
             } else {
                 if (is_sub) emit_sbb_reg(d, s2);
                 else        emit_adc_reg(d, s2);

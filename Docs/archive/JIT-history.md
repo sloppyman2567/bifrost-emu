@@ -2,6 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Remove a redundant W-form carry copy (2026-12-17)
+
+The register forms of x86 ADC and SBB clear the destination's upper half
+when they write 32 bits. FrostJIT no longer emits a second instruction
+to clear it when lowering AArch64 W-form ADCS or SBCS. The arithmetic,
+flags, destination aliasing and discarded WZR results stay the same.
+This does not remove the separate IR zero-extension.
+
+Matched x86 disassembly showed one fewer host instruction for each op,
+including the WZR forms. The stock carry and same-operand tests, the
+64-bit multiply/carry control, and a focused upper-half/flags check
+matched QEMU under both JIT builds, the interpreter and JIT verification.
+Disk-cache verify recorded and replayed 17 translations with no mismatch.
+No runtime speedup was measured.
+
 ## Respect guest rounding in FRINTI and FRINTX (2026-12-16)
 
 Both engines rounded these instructions to nearest-even even after a guest
