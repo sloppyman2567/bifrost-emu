@@ -217,13 +217,8 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
         //
         // ── FMA3 path (when host CPU supports FMA3 + AVX) ───────────
         //
-        // We use the 231 form: vfmXXX231sd xmm0, xmm1, xmm2/m64
-        //   xmm0 = src1 * src2 OP xmm0   (xmm0 is both acc input and dest)
-        //
-        //   FMADD  → vfmadd231ss/sd   (xmm0 = +Vn*Vm + Va)
-        //   FMSUB  → vfnmadd231ss/sd  (xmm0 = -Vn*Vm + Va)
-        //   FNMADD → vfnmsub231ss/sd  (xmm0 = -Vn*Vm - Va)
-        //   FNMSUB → vfmsub231ss/sd   (xmm0 = +Vn*Vm - Va)
+        // The 231 form takes Va in the destination, either XMM0 or
+        // the accumulator pin when the upper bits are already clear.
         //
         // VEX 3-byte encoding (FMA3 uses 0F38 escape map):
         //   C4 [R~ X~ B~ mmmmm] [W vvvv~ L pp] [opcode] [modrm]
@@ -261,15 +256,29 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
                 case IROp::FNMADD: opcode = 0xBF; break;  // vfnmsub231  (-acc - prod)
                 default:           opcode = 0xBB; break;  // vfmsub231   (prod - acc)
             }
-            // 231 form into scratch XMM0 = Va; pinned Vn/Vm are read in
-            // place. Vd is written only after the NaN check, so the
-            // interpreter step still sees every source, aliases included.
+            // Preserve Va in XMM0, either as the tentative result or
+            // as the recovery copy for an in-place accumulator.
             const int xs1 = fp_resolve_operand(inst.src1, 1, is_double);
             // FMLA/FMLS by element read Vm's element into scratch XMM2.
             int xs2 = 2;
             if (fp.lane > 0) fp_load_lane(2, inst.src2, fp.lane, is_double);
             else xs2 = fp_resolve_operand(inst.src2, 2, is_double);
             fp_load_operand(0, fp.acc, is_double);
+            // No conditional skips in the demand allocator. The reaching
+            // scalar write cleared the upper lanes, and 231 leaves them
+            // intact. All sources (including aliases) are read before Vd.
+            const int xd = vec_xmm(inst.dest);
+            if (defer_guards_ && vec_allocator_active_ && xd >= 0 &&
+                vec_effects_by_op_[cur_op_index_].forward_acc) {
+                emit_vex3(2, is_double, xs1, 1, xd, xs2, true, opcode);
+                emit_fp_ucomis(is_double, xd, xd);
+                const size_t special = emit_jcc_rel32_placeholder(0xA);
+                vec_cache_mark_dirty(inst.dest);
+                DeferredFpStep step{inst, special, code_buf_used_, capture_guard_state()};
+                step.restore_acc = xd;
+                deferred_fp_steps_.push_back(std::move(step));
+                return false;
+            }
             // VEX.128.66.0F38.W[is_double]: vfm*231ss/sd xmm0, xmmS1, xmmS2
             // (FMA3 uses pp=01 for BOTH ss and sd — the W bit selects width).
             emit_vex3(2, is_double, xs1, 1, 0, xs2, true, opcode);

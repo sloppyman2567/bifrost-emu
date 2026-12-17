@@ -1059,6 +1059,7 @@ private:
         size_t branch, resume;
         GuardState state;
         size_t extra = 0;  // a second branch to the same step (scalar min/max), 0 when unused
+        int restore_acc = -1; // in-place scalar FMA saved the old pin in XMM0
         unsigned replay_count = 0; // replay the original guarded sequence on an exceptional result
     };
     std::vector<DeferredFpStep> deferred_fp_steps_;
@@ -2692,7 +2693,7 @@ private:
         // Old destinations remain observable on a scalar FP cold exit even
         // when the arithmetic itself does not read them.
         uint32_t recovery_reads = 0;
-        bool scalar = false;
+        bool forward_acc = false; // scalar FMA preserves known-zero upper lanes
         bool memory_operands = false;
         uint16_t xmm_clobbers = 0;
     };

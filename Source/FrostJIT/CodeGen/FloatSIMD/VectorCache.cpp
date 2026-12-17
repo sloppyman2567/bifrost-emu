@@ -231,7 +231,6 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         }
         return true;
     }
-    effects.scalar = true;
     switch (inst.op) {
         case IROp::FP_BINOP: case IROp::FP_CSEL:
             read(inst.src2); [[fallthrough]];
@@ -261,9 +260,8 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         default:
             return false;
     }
-    // Scalar cold steps currently rejoin inline after the commit. Keep their
-    // original destinations resident until they have committed; unlike
-    // vector guards they do not yet have a deferred pre-commit snapshot.
+    // Keep the original destination resident for scalar cold steps.
+    // An in-place FMA restores that pin before the step publishes it.
     if (inst.op != IROp::FP_MOV && inst.op != IROp::FP_MOVI && inst.op != IROp::FMOV_G2F)
         effects.recovery_reads = effects.writes;
     return true;
@@ -279,14 +277,35 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     operand_sets.clear();
     effects_by_op.clear();
     bool boundary = false, skip = false;
+    // Scalar FMA3 preserves the destination above its result. Track which
+    // guest values already have zeros there, independent of XMM assignment.
+    uint32_t zero_above_s = 0, zero_above_d = 0;
     for (size_t i = 0; i < block.insts.size(); ++i) {
         const auto& inst = block.insts[i];
         vec_packed_fp_ |= inst.op == IROp::SIMD_FP_ARITH || inst.op == IROp::SIMD_FP_FMA;
         VectorEffects effects;
         if (!vec_inst_effects(inst, effects)) {
             boundary = true;
+            zero_above_s = zero_above_d = 0;
             effects_by_op.push_back({UINT32_MAX, UINT32_MAX, 0, false});
             continue;
+        }
+        const uint32_t writes = effects.writes;
+        if (writes) {
+            const bool fused = inst.op == IROp::FMADD || inst.op == IROp::FMSUB ||
+                               inst.op == IROp::FNMADD || inst.op == IROp::FNMSUB;
+            if (fused) {
+                const auto fp = inst.fp_fused_params();
+                effects.forward_acc = fp.acc == inst.dest &&
+                                      ((fp.bits == 64 ? zero_above_d : zero_above_s) & writes);
+            }
+            zero_above_s &= ~writes;
+            zero_above_d &= ~writes;
+            if (fused || inst.op == IROp::FP_BINOP) {
+                const bool dbl = fused ? inst.fp_fused_params().bits == 64 : inst.fp_binop_params().ftype == 1;
+                zero_above_d |= writes;
+                if (!dbl) zero_above_s |= writes;
+            }
         }
         effects_by_op.push_back(effects);
         skip |= inst.op == IROp::BRCOND_SKIP;

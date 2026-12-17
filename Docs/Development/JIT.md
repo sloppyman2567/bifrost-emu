@@ -132,6 +132,9 @@ aliasing, NaNs, signed zero, the operation's FPCR and FPSR behavior, and the sta
 Native scalar arithmetic does not generally model every guest FP mode, exception flag or trap.
 The [source contracts](../../Source/FrostJIT/AGENTS.md) cover the differences and tests.
 Indexed packed FMA takes the old accumulator directly from its pin.
+Scalar FMA can update its accumulator in place when an earlier scalar operation
+cleared all bits above the result. A NaN exit restores the saved accumulator
+before the interpreter reads it.
 Signed fixed-point conversion reads the source GPR in place and can write a scaled result
 directly into a full vector pin with the upper lanes cleared.
 

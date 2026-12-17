@@ -327,6 +327,11 @@ A new history section can make an older "not measured" or "next section" line wr
 - Standalone indexed packed FMA may broadcast into the tentative result and add the
   old pinned accumulator as a source. The guard still sees the scratch result, and the
   original operands survive a cold replay. `jit_simd_fp_indexed` covers active lowering.
+- Scalar FMA3 can update Va in place only with the demand allocator and a same-block
+  proof that bits above the result are zero. `vec_cache_may_enable` drops that proof
+  on unknown effects and tracks S and D separately. Keep XMM0 intact until the NaN
+  branch. `flush_deferred_fp_steps` restores the saved pin before publishing guest
+  state. `jit_fma` checks aliases, a D-to-S transition and an invalid operation.
 - Signed GPR-source fixed conversion uses the allocator's register directly. A full vector
   result can use the exact scale as the upper-lane source of VEX scalar multiply: MOVD/MOVQ
   already cleared those bits. Keep the lo-only cache's separate architectural high-half write.

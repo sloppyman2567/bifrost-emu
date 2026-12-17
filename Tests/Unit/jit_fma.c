@@ -112,7 +112,34 @@ float test_fnmsub_s(float a, float b, float c) {
     return r;
 }
 
+/* Observe the entire register, including the upper bits after a width
+ * change. The last FMADD needs the original addend on the invalid path. */
+static void test_accumulator(void) {
+    uint64_t out[8];
+    __asm__ volatile(
+        "fmov s0, #2.0\n"
+        "fmul s1, s0, s0\n"
+        "fmadd s1, s1, s0, s1\n"
+        "str q1, [%0]\n"
+        "fmov d2, #2.0\n"
+        "fmul d1, d2, d2\n"
+        "fmsub d1, d1, d2, d1\n"
+        "str q1, [%0, #16]\n"
+        "fmadd s1, s0, s0, s1\n"
+        "str q1, [%0, #32]\n"
+        "fmov s2, wzr\n"
+        "fmov s3, %w1\n"
+        "fmadd s1, s2, s3, s1\n"
+        "str q1, [%0, #48]\n"
+        : : "r"(out), "r"(0x7f800000u) : "v0", "v1", "v2", "v3", "memory");
+    CHECK(out[0] == 0x41400000 && !out[1], "acc_s_alias");
+    CHECK(out[2] == UINT64_C(0xc010000000000000) && !out[3], "acc_d_alias");
+    CHECK(out[4] == 0x40800000 && !out[5], "acc_d_to_s");
+    CHECK(out[6] == 0x7fc00000 && !out[7], "acc_invalid");
+}
+
 int main(void) {
+    test_accumulator();
     /* ── Double-precision FMA tests ─────────────────────────────── */
     /* FMADD: 2.0 * 3.0 + 1.0 = 7.0 */
     CHECK(test_fmadd_d(2.0, 3.0, 1.0) == 7.0, "fmadd_d_basic");

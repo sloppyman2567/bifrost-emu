@@ -295,6 +295,9 @@ void FrostJIT::flush_deferred_fp_steps() {
         if (step.extra) patch_jcc_rel32(step.extra, static_cast<int32_t>(code_buf_used_ - (step.extra + 6)));
         const size_t first = step.state.op_index;
         swap_guard_state(step.state);
+        // Restore the pre-instruction value before publishing any pins.
+        if (step.restore_acc >= 0)
+            emit_vex3(1, false, 0, 0, step.restore_acc, 0, true, 0x28); // vmovaps xd,xmm0
         if (step.replay_count) {
             // All protected operands still hold pre-group values. Re-emit the
             // original per-op guard and commit, including its PC check, so a
