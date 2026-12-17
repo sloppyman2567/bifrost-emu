@@ -737,7 +737,7 @@ public:
     void emit_preempt_compare(int cpu_reg, int scratch);  // leaves the flags for a JNE on expiry
     // Chain-skip BR/BLR/RET exit: jump through the IBL table on a hit.
     void emit_indirect_branch_probe();
-    bool emit_selfloop_backedge(uint64_t target_pc);
+    bool emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch = false);
     void emit_selfloop_stop_entry_check(uint64_t start_pc);
     size_t emit_selfloop_stop_compare(uint64_t target_pc, uint8_t condition);
     void emit_selfloop_reconcile_stub();

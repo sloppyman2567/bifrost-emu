@@ -34,7 +34,7 @@ bool FrostJIT::selfloop_pins_in_place() const {
         if (arch_pin_[v] >= 0 && vreg_home_[v] != arch_pin_[v]) return false;
     return true;
 }
-bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
+bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
     static const bool no_selfloop = dbg().no_selfloop;
     // The body expects every pin in its register. A helper or interpreter call may have dropped one, and the ops after it
     // then worked on cpu.regs[]: jumping to the body would write the stale host register back. Leave through the exit.
@@ -81,13 +81,18 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc) {
     // any invalidation); both checks only read. The epoch exit rebuilds RAX
     // for the caller's cold exit out of line.
     emit_preempt_compare(CPU_REG, RAX);
-    // In a short tagged loop the epoch comparison can be the back edge.
-    // Keep the full sequence if any other action must precede a repeat.
+    // The epoch comparison can be the back edge if no other action must
+    // precede a repeat. The short tagged form also serves existing callers.
     const size_t distance = code_buf_used_ + 2 - block_body_start_off_;
-    if (distance <= 128 && data_tbi() && selfloop_stop_hoisted_ && !vec_allocator_active_ &&
+    if ((compact_epoch || (distance <= 128 && data_tbi())) && selfloop_stop_hoisted_ && !vec_allocator_active_ &&
         !recording_ && !record_oracle_) {
-        const size_t repeat = emit_jcc_rel8_placeholder(4);  // je body
-        patch_jcc_rel8(repeat, static_cast<int8_t>(-static_cast<int>(distance)));
+        if (distance <= 128) {
+            const size_t repeat = emit_jcc_rel8_placeholder(4);  // je body
+            patch_jcc_rel8(repeat, static_cast<int8_t>(-static_cast<int>(distance)));
+        } else {
+            const size_t repeat = emit_jcc_rel32_placeholder(4);
+            patch_jcc_rel32(repeat, -static_cast<int32_t>(distance + 4));
+        }
         if (spent != SIZE_MAX) patch_jcc_rel32(spent, static_cast<int32_t>(code_buf_used_ - (spent + 6)));
         return true;  // expired: caller reloads the PC and commits this iteration
     }
@@ -359,19 +364,28 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             emit_byte(0x85); emit_byte(modrm(3, s1 & 7, s1 & 7));
             // RAX will hold the next PC. Any necessary stores preserve TEST flags.
             release_test_rax(bp.target);
-            // jcc to taken target
-            uint8_t cc = (bp.cond == 0) ? 4 /*JE*/ : 5 /*JNE*/;
-            size_t jcc_patch = emit_jcc_rel32_placeholder(cc);
-            // Not taken: RAX = fall-through.
-            uint64_t fall = inst.arm_pc + 4;
-            if (defer_pc_store()) late_fall_pc_ = fall;
-            else emit_mov_imm_to_rax(fall);
-            size_t jmp_to_epilogue = emit_jmp_rel32_placeholder();
-            branch_target_patches_.push_back({jmp_to_epilogue, 0});
-            // Taken: patch jcc to here.
+            // With the entry stop check and no vector layout to reconcile,
+            // let this untagged repeat fall into its existing epoch poll.
+            // Keep the normal branch layout when recording/proving cache
+            // entries, verifying, or when another action must precede a repeat.
+            const bool invert = bp.target == current_start_pc_ && mt_active() && !data_tbi() &&
+                selfloop_stop_hoisted_ && pinned_host_regs_ && selfloop_pins_in_place() &&
+                !dbg().no_chain && !dbg().no_selfloop && !dbg().jit_verify && !vec_allocator_active_ &&
+                !carry_profile_ && !recording_ && !record_oracle_;
+            const uint8_t cc = (bp.cond == 0) ? 4 /*JE*/ : 5 /*JNE*/;
+            const size_t jcc_patch = emit_jcc_rel32_placeholder(invert ? (cc ^ 1) : cc);
+            const auto emit_fall = [&]() {
+                const uint64_t fall = inst.arm_pc + 4;
+                if (defer_pc_store()) late_fall_pc_ = fall;
+                else emit_mov_imm_to_rax(fall);
+            };
+            if (!invert) {
+                emit_fall();
+                const size_t jmp_to_epilogue = emit_jmp_rel32_placeholder();
+                branch_target_patches_.push_back({jmp_to_epilogue, 0});
+                patch_jcc_rel32(jcc_patch, static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6)));
+            }
             const size_t taken_label = code_buf_used_;
-            int32_t taken_rel = static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6));
-            patch_jcc_rel32(jcc_patch, taken_rel);
             // ── Self-loop chaining (mirrors BRCOND) ──
             // A CBZ/CBNZ while-loop (bench_mips's counter loop, GCC
             // vectorized memchr/strchr) gets the tight 5-byte jmp slot
@@ -381,7 +395,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // jumps to the body — a taken path returning to the dispatcher
             // re-runs the prologue, whose preloads read STALE cpu.regs[]
             // for the deferred pins (infinite loop).
-            emit_selfloop_backedge(bp.target);
+            emit_selfloop_backedge(bp.target, invert);
             note_selfloop_jcc(jcc_patch, taken_label);
             if (has_selfloop_slot_) emit_mov_imm_to_rax(bp.target);  // else emit_taken_path_epilogue
             rax_holds_next_pc_ = true;
@@ -406,6 +420,10 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
                 emit_ret();
                 emit_selfloop_reconcile_stub();
+            }
+            if (invert) {
+                patch_jcc_rel32(jcc_patch, static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6)));
+                emit_fall();
             }
             return 1;
         }

@@ -16,6 +16,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Kept copied registers in their destination pins when later reads can safely reuse them.
   This removes two x86 instructions per repeated iteration in CoreMark's list-reversal loop.
   Memory access order and thread checks are unchanged.
+- Removed an extra host jump from eligible multithreaded integer loops ending in
+  `CBZ` or `CBNZ`. The epoch still gets checked on each repeat.
 
 ## [2.0.1]
 

@@ -57,6 +57,9 @@ A self-loop can keep selected guest general-purpose registers in fixed host regi
 across iterations. Helper calls, exits and allocator pressure limit which registers qualify.
 A hot multithreaded scalar loop with an unconditional back edge can also keep its pins
 when the repeat profile and actual IR qualify. Back edges still check for interruption.
+Eligible untagged multithreaded `CBZ`/`CBNZ` loops fall through to the existing epoch
+check and branch straight back when it matches. This keeps the same poll on each
+repeat. The entry stop check and the exit's guest state are unchanged.
 A full-width copy between two pins can keep later readers on the destination pin if it
 is not rewritten before or during their last use. The guest writes and memory accesses
 still happen in order. Exits and faults publish the live pinned values even when their
