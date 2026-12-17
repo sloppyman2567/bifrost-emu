@@ -2,6 +2,36 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Fold unsigned 32-bit AND masks into the host instruction (2026-12-17)
+
+For a plain AND with a zero-extended 32-bit mask, a 32-bit x86 AND is
+the full result, even when the guest result is X. The constant lookup
+and adjacent single-consumer lookahead share the new unsigned range.
+The flag-setting path still distinguishes W and X NZCV. Masks with
+live upper bits keep their old path.
+
+The Clang-built CoreMark parser at guest PC `0x403200` uses
+`AND w11,w10,#0xffffffdf`. In the promoted block at `0x4031f0`,
+three x86 instructions (11 bytes) become two (7 bytes); the emitted
+block goes from 474 to 470 bytes. In the Lean block at `0x403200`,
+the emitted block goes from 140 to 135 bytes. The same parser site
+executed 2,960,000 times in a 2,000-iteration QEMU trace of this binary.
+
+At 14,000 fixed iterations, the CoreMark workload retired about 0.26%
+fewer host instructions in all 48 matched pairs across two physical
+cores against `dc471d5b`. Paired CPU time was +1.44% and +0.51% with
+interquartile ranges crossing zero. The cold-compile control also
+did not establish a repeatable change.
+These short runs check a workload and CRCs, not an official score.
+A separate GCC-built C block uses both an imm8 and an imm32 with the
+new lowering, while the signed X mask's 64-bit encoding is unchanged.
+
+QEMU and the native CoreMark run agree on the CRCs. A 6,912-case QEMU
+comparison covered full-width results, masks, aliases and NZCV.
+The stock JIT and disk-cache tests passed. CoreMark cache replay had
+2,332 hits; verify had 2,334 hits and no byte or typed mismatch (one
+different shape excluded from comparison).
+
 ## Avoid copying a source for an immediate rotate (2026-12-17)
 
 A nonzero immediate rotate whose host result and source occupy different

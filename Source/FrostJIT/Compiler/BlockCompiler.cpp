@@ -1327,8 +1327,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // mov entirely — the consumer folds the const into an x86
         // immediate and never reads the vreg's host mapping or stack slot.
         // The conditions mirror the consumer's fold guards EXACTLY
-        // (Arithmetic.cpp): the IMM case additionally verifies the
-        // imm32 sign-extension fit for the ALU class before skipping.
+        // (Arithmetic.cpp): the IMM case additionally checks immediate fit
+        // for the ALU class, including plain AND's unsigned mask range.
         fold_ahead_kind_.assign(n, 0);
         for (size_t i = 0; i + 1 < n; i++) {
             const IRInst& im = ir_block.insts[i];
@@ -1340,7 +1340,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             switch (nx.op) {
                 case IROp::ADD: case IROp::SUB: case IROp::AND:
                 case IROp::OR:  case IROp::XOR: case IROp::MUL:
-                    fold_ahead_kind_[i] = 1;  // ALU fold — const must survive imm32 sign-extend
+                    fold_ahead_kind_[i] = 1;  // ALU fold — check immediate fit in the emitter
                     break;
                 case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
                     fold_ahead_kind_[i] = 2;  // shift fold — any count folds

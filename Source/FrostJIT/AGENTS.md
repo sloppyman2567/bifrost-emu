@@ -515,6 +515,9 @@ A new history section can make an older "not measured" or "next section" line wr
   it replaces a copy and a rotate without changing the allocator or NZCV path. In-place and zero-count rotates retain
   their old encodings, including fused W zero extension for a zero count. `jit_shifted_operand_width` checks raw W and X
   results and retained sources. `jit_bfm_extract` covers the bitfield form and `test_host_cpu_models.sh` runs it on Haswell.
+  The plain AND immediate shares its extra unsigned-32-bit mask range with the single-consumer IMM lookahead.
+  A 32-bit AND returns the full zero-extended value. Keep this separate from the folded ANDS path: X-form N must
+  reflect bit 63, not bit 31. `jit_imm_flags_zext` observes X/W results and reads the guest flags.
   Variable scalar SHL/SHR/SAR use SHLX/SHRX/SARX on BMI2 hosts (`BIFROST_NO_BMI2_SHIFT=1` forces CL).
   High-half multiplies use an allocated source, not fixed RCX. `jit_mulh_shift` checks aliases and live flags.
 - Restore the complete ST chain-skip slot through `write_unpatched_slot`;

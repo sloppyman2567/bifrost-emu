@@ -94,6 +94,12 @@ const IRInst* FrostJIT::fold_ands_imm(size_t i) const {
     if (mask > INT32_MAX || wide_guest_pc(mask)) return nullptr;
     return &tst;
 }
+// A plain AND cannot set high result bits that the mask does not have.
+// This is the additional immediate range that does not sign-extend to X.
+static bool unsigned_and_imm(IROp op, uint64_t mask) {
+    return op == IROp::AND && mask > INT32_MAX && mask <= UINT32_MAX;
+}
+
 int FrostJIT::compile_ir_alu(const IRInst& inst) {
     // Reuse a consumed scratch value instead of allocating, spilling and
     // copying it. Architectural values and pinned loop state stay live.
@@ -170,16 +176,19 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 // mov we'd emit here is dead code — skip it. The pre-scan
                 // (BlockCompiler.cpp) only marks IMMs whose dest's ONLY read
                 // is that foldable consumer, so the conditions here match
-                // the consumer's fold guards EXACTLY (including the imm32
-                // sign-extension fit for the ALU class): a skipped mov whose
+                // the consumer's fold guards EXACTLY (including the ALU
+                // immediate's signed fit or unsigned AND case): a skipped mov whose
                 // consumer then did NOT fold would leave the vreg unmapped
                 // and the consumer's ensure_vreg would reload garbage.
                 if (cur_op_index_ < fold_ahead_kind_.size() && !wide) {
                     uint8_t fa = fold_ahead_kind_[cur_op_index_];
                     if (fa == 4) return 0;  // the STORE_REG after this stores the immediate itself
                     if (fa == 1) {
-                        int64_t c = static_cast<int64_t>(inst.imm_value());
-                        if (static_cast<int64_t>(static_cast<int32_t>(c)) == c)
+                        const uint64_t bits = inst.imm_value();
+                        const int64_t c = static_cast<int64_t>(bits);
+                        if (static_cast<int64_t>(static_cast<int32_t>(c)) == c ||
+                            (cur_insts_ && cur_op_index_ + 1 < cur_insts_->size() &&
+                             unsigned_and_imm((*cur_insts_)[cur_op_index_ + 1].op, bits)))
                             return 0;
                     } else if (fa == 2 || fa == 3) {
                         return 0;
@@ -241,19 +250,19 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             if (inst.op != IROp::ADD && !lea_sub) clobber_flags(false, /*preserve_gprs=*/true);
             // ── Constant-src2 immediate folding ──
             // If src2 is a block-local IMM constant (dead after this op and
-            // not the dest), fold it into an x86 immediate form. The JIT ALU
-            // ops are always 64-bit (guest W-reg results get a separate ZEXT
-            // from the translator), so only constants that survive imm32
-            // sign-extension fold: (int64)c == (int64)(int32)c. This covers
-            // 12-bit add/sub immediates, stack-frame offsets, small masks
-            // (0xFF/0x3F/...), and −1 (SUB #−1 → add r,−1).
+            // not the dest), fold it into an x86 immediate form. Normally
+            // the constant must survive sign-extension from imm32. A plain
+            // AND with an unsigned 32-bit mask has no high bits in its
+            // result, so a 32-bit AND can use the full immediate range.
             if (inst.dest != inst.src2 &&
                 inst.src1 != inst.src2) {
                 auto cit = jit_consts_.find(inst.src2);
                 if (cit != jit_consts_.end() && vreg_last_use_this_op(inst.src2)) {
-                    int64_t c = static_cast<int64_t>(cit->second);
-                    if (static_cast<int64_t>(static_cast<int32_t>(c)) == c) {
-                        int32_t imm = static_cast<int32_t>(c);
+                    const uint64_t mask = cit->second;
+                    const int64_t c = static_cast<int64_t>(mask);
+                    const bool narrow_and = !folded_tst && unsigned_and_imm(inst.op, mask);
+                    if (static_cast<int64_t>(static_cast<int32_t>(c)) == c || narrow_and) {
+                        const int32_t imm = static_cast<int32_t>(c);
                         int kind = (inst.op == IROp::ADD) ? 0
                                 : (inst.op == IROp::OR)  ? 1
                                 : (inst.op == IROp::AND) ? 4
@@ -268,7 +277,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                             if (d != s1 && inst.op != IROp::MUL &&
                                 inst.op != IROp::ADD && !lea_sub) emit_mov_reg(d, s1);
                         }
-                        alu_w32_ = w32;  // encodings only; operands are set up
+                        alu_w32_ = w32 || narrow_and;  // encodings only; operands are set up
                         if (inst.op == IROp::MUL) {
                             // IMUL r64,r/m64,imm8/imm32 sign-extends its
                             // immediate; the fit check above is mandatory.

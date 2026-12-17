@@ -24,6 +24,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   where possible. This removes three more x86 instructions from the mixed benchmark loop.
 - On BMI2 hosts, immediate rotates can write a different register without a separate copy.
   This removes one x86 instruction from the mixed Android loop and four from zstd's checksum loop.
+- Folded eligible unsigned 32-bit AND masks into the x86 instruction. This removes
+  one host instruction from CoreMark's state parser without changing guest flags.
 
 
 ## [2.0.1]

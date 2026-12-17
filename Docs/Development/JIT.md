@@ -109,6 +109,8 @@ instruction; full `DMB` and `DSB` use a locked x86 operation. Both remain barrie
 When BMI2 is available, a nonzero immediate rotate that writes a different host
 register uses one `RORX` instead of a copy and a rotate. In-place and zero-count
 rotates keep their old form. `BIFROST_NO_RORX=1` restores the copy and rotate.
+An AND with a zero-extended 32-bit immediate can use a 32-bit host AND
+even for an X result. This does not change width-sensitive flag setting.
 See [the integer emitters](../../Source/FrostJIT/CodeGen/Integer/) and the source contracts
 for the supported paths.
 

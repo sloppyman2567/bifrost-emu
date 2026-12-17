@@ -181,11 +181,35 @@ static int constants(void) {
     return bad;
 }
 
+// Unsigned imm32 AND must not sign-extend the mask into an X result.
+static int unsigned_masks(void) {
+    for (unsigned i = 0; i < NV; ++i) {
+        const uint64_t x = vals[i];
+        uint64_t w, low, high, before, after, flags;
+        __asm__ volatile(
+            "cmp %[x], #0\n mrs %[before], nzcv\n"
+            "and %w[w], %w[x], #0xffffffdf\n"
+            "and %[low], %[x], #0x80000000\n"
+            "and %[high], %[x], #0xffffffff80000000\n mrs %[after], nzcv\n"
+            "tst %[x], #0x80000000\n mrs %[flags], nzcv"
+            : [w] "=&r"(w), [low] "=&r"(low), [high] "=&r"(high),
+              [before] "=&r"(before), [after] "=&r"(after), [flags] "=&r"(flags)
+            : [x] "r"(x) : "cc");
+        if (w != (x & 0xffffffdfull) || low != (x & 0x80000000ull) ||
+            high != (x & 0xffffffff80000000ull) || before != after ||
+            (flags >> 28) != (low ? 0u : 4u)) {
+            printf("NG unsigned AND mask at row %u\n", i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(void) {
     h = 1469598103934665603ull;
     immediates();
     zero_extension();
-    const int bad = constants();
+    const int bad = constants() | unsigned_masks();
     static const uint64_t want = 0xd8ace90d0ff21cceull;
     if (h != want) { printf("NG hash %016llx want %016llx\n", (unsigned long long)h, (unsigned long long)want); }
     printf("jit_imm_flags_zext: %s\n", h == want && !bad ? "ALL PASS" : "FAILED");
