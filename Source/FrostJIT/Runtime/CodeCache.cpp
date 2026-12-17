@@ -1081,8 +1081,11 @@ void FrostJIT::retire_blocks_locked(const std::vector<uint64_t>& selected) {
         // Direct calls into it return to their slow path and are queued in
         // pending_call_sites_, so a retranslation re-patches them.
         if (!mt_active()) unpatch_direct_calls(vpc);
-        if (victim_entry != blocks_.end()) retired_pcs_.insert(vpc);
-        blocks_.erase(vpc);
+        if (victim_entry != blocks_.end()) {
+            retired_pcs_.insert(vpc);
+            // The table stayed locked and only other tables changed since the find.
+            blocks_.erase(victim_entry);
+        }
         // 4. Drop this thread's fast-path entries for the victim.
         if (tls_last_block_.pc == vpc) tls_last_block_ = LastBlockCache{};
         inline_cache_erase(vpc);

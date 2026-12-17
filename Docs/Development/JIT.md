@@ -158,7 +158,8 @@ The in-memory code budget defaults to 512 MiB (`BIFROST_JIT_CACHE_MB`). Guest co
 changes invalidate affected blocks; recording a retirement doesn't immediately free the bytes.
 The shared JIT recycles old sealed 256 KiB chunks only after threads are clear of generated
 frames that could still use them. If recycling can't proceed, it can replace the JIT and
-reap the old instance later. See [CodeCache.cpp](../../Source/FrostJIT/Runtime/CodeCache.cpp)
+reap the old instance later. Each retirement uses the same locked lookup to inspect
+and remove a block. See [CodeCache.cpp](../../Source/FrostJIT/Runtime/CodeCache.cpp)
 and [CodeRecycling.cpp](../../Source/FrostJIT/Runtime/CodeRecycling.cpp).
 
 ### Persistent translation cache

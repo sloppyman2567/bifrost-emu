@@ -550,6 +550,8 @@ A new history section can make an older "not measured" or "next section" line wr
     the lease lock; a concurrent lease can leave another sweep pending. A compaction also empties `retired_pcs_` (the recompile count
     can miss older retirements). `finish_compaction` sweeps dead `mt_targets_` outside the table lock, then prunes `code_index_`
     by `kPruneSlicePages` per hold. A new per-pc table that outlives its blocks needs a prune, not an unbounded exclusive walk.
+  - `retire_blocks_locked` erases the found block through its iterator under the same table lock. Until that erase, helpers may change other
+    tables and fields but must not structurally change `blocks_`; missing entries still need their history and link/cache cleanup.
   - A direct-call or patch record that names a code offset must be purged when its chunk is recycled, as `recycle_code_chunks` does for
     `pending_call_sites_` and `direct_call_sites_`.
   - A compile that rewinds to a saved offset must not take a new lease in between (the disk-cache proof compile never does).

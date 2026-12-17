@@ -2,6 +2,43 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Reuse the existing block lookup during retirement (2026-12-17)
+
+Retirement finds a block to unlink its edges, then erases that same
+entry through the already-locked table iterator. The empty case still
+updates retire history, links and dispatch caches as before. There is
+no iterator across an unlock and no change to leases, edge lifetimes,
+the retirement fence, or how slices are selected.
+
+A December 12 Melon Sandbox trace had 125 ms of cumulative recycler
+reader wait in one 158 ms app-swap gap. It motivated looking at held
+work; it is not a current gameplay measurement. On local `63a2b4ac`,
+the stock three-caller arithmetic pressure fixture reused chunks with
+4 MiB (35 rounds and about 41,000 retirements in a diagnostic run) and
+did not recycle at 16 MiB. Six cycle-sampled launches in each mode gave
+230 recycler stacks out of 12,069 samples under pressure and none out
+of 4,768 in the loose cache. Of the 230, 99 went through locked
+retirement. The potentially large victim-list allocation and sort
+already ran outside the lock.
+
+With the same guest binary and disk cache off on a Ryzen 7 5800X3D,
+two counterbalanced groups on separate sets of physical cores (12 and
+16 pairs) checked elapsed time and process CPU separately from probes.
+The diagnostic measures thread CPU inside the existing locked retire
+slices, divided by the number of blocks retired. Median paired CPU
+dropped 2.15% per retired block (22/28 lower, resampled 95% interval
+-3.16% to -1.33%). The separate uninstrumented tight-cache runs used
+0.67% less paired median user CPU, but the no-recycling control also
+moved about 0.4% and neither elapsed comparison established a speedup.
+The cold compile control was within its spread. No game was launched
+for this change, and no change to stutters or frame time was measured.
+
+Pressure and generation checks passed against QEMU using the same
+unchanged fixture sources rebuilt as static musl executables, because
+this QEMU rejected the stock static PIE files. The stock JIT,
+generation, shared and per-thread invalidation, and disk-cache suites
+also passed on the candidate.
+
 ## Read the pinned shift count directly in Android zlib (2026-12-17)
 
 When a variable LSL, LSR or ASR uses BMI2, the count can stay in its

@@ -28,6 +28,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   one host instruction from CoreMark's state parser without changing guest flags.
 - Shortened the x86 masks for small bitfields. One CoreMark matrix loop emits six fewer bytes.
 - Let BMI2 shifts read a pinned count directly in eligible loops, including an Android zlib path.
+- Avoided a repeated block-table lookup when retiring translated code.
 
 
 ## [2.0.1]
