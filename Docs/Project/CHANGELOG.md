@@ -239,6 +239,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Runtime, builds and tests
 
+- Fixed a crash when Android apps such as Azur Lane start a download service after going into the
+  background. Android’s foreground service checks now have the compatibility defaults they need.
+
 - Videos that games play through Android's media player, such as Goat Simulator's intro, open again.
 
 - A game that crashed no longer sits frozen forever when its crash reporter fails: the reporter's process now ends,

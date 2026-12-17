@@ -52,6 +52,29 @@ final class FrameworkCompatibility {
         return changes.entrySet().stream().filter(entry -> !entry.getValue()).mapToLong(Map.Entry::getKey).toArray();
     }
 
+    // Framework service checks run in the managed process, not in system_server.
+    // Answer the UID query used by ForegroundServiceTypePolicy from this process's
+    // trusted binding metadata. Do not expose cross-app queries or overrides.
+    static void installService(FrameworkServices services, ApplicationInfo app) throws Exception {
+        final int uid = app.uid;
+        final int target = Math.min(app.targetSdkVersion, Build.VERSION.SDK_INT);
+        Map<Long, Boolean> defaults = new TreeMap<>();
+        read(new File("/system/etc/bifrost/framework-platform-compat-config.xml"), target, defaults);
+        if (defaults.isEmpty()) throw new IllegalStateException("Missing platform compatibility changes");
+        services.register("platform_compat", "com.android.internal.compat.IPlatformCompat", new FrameworkServices.Call() {
+            @Override public String[] methods() { return new String[] {"isChangeEnabledByUid"}; }
+
+            @Override public Object invoke(String method, Object[] args) {
+                if (!method.equals("isChangeEnabledByUid"))
+                    throw new UnsupportedOperationException("Unsupported platform compatibility method");
+                if (!(args[0] instanceof Long) || !(args[1] instanceof Integer) || (Integer) args[1] != uid)
+                    throw new SecurityException("Compatibility query is not for the bound UID");
+                // Android's platform catalogue treats unknown changes as enabled.
+                return defaults.getOrDefault((Long) args[0], true);
+            }
+        });
+    }
+
     static void install(ApplicationInfo app) throws Exception {
         long[] disabled = disabledChanges(app.targetSdkVersion);
         Class<?> runtime = Class.forName("dalvik.system.VMRuntime");

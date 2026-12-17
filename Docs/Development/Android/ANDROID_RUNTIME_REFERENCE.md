@@ -33,6 +33,13 @@ API 34+ processes still reject writable dynamic DEX. The contract follows
 and the image's compatibility metadata. This does not supply hardware
 attestation or a Google integrity verdict.
 
+The managed launcher also supplies the framework’s read-only `platform_compat`
+UID query for its bound app. The separate, digest-pinned LineageOS framework
+catalog provides defaults for Android’s foreground-service type policy. A
+different UID or unsupported operation is rejected; the platform’s permission
+and service type checks still run. ART continues to use its own metadata.
+No package overrides or attestation APIs are implemented.
+
 ### Windows owned by other threads (2026-10-17)
 
 Hungry Shark World exited with status 1 when a round ended. Unity's

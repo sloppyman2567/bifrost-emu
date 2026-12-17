@@ -5095,9 +5095,9 @@ class PackageTests(unittest.TestCase):
             component += f'<service android:name="{activity}$LifecycleDisabled" android:enabled="false" android:exported="false"/>'
             component += f'<service android:name="{activity}$LifecycleRemote" android:process=":remote" android:exported="false"/>'
             component += f'<service android:name="{activity}$ExitingRemote" android:process=":exiting" android:exported="false"/>'
-            component += (f'<service android:name="{activity}$Foreground" android:foregroundServiceType="mediaPlayback" android:exported="false"/>'
+            component += (f'<service android:name="{activity}$Foreground" android:foregroundServiceType="mediaPlayback|dataSync|camera" android:exported="false"/>'
                           f'<service android:name="{activity}$ForegroundRemote" android:process=":remote" '
-                          'android:foregroundServiceType="mediaPlayback" android:exported="false"/>')
+                          'android:foregroundServiceType="mediaPlayback|dataSync|camera" android:exported="false"/>')
             component += (f'<receiver android:name="{activity}$RemoteReceiver" android:process=":remote" android:exported="false">'
                           '<intent-filter><action android:name="org.bifrost.fixture.REMOTE_RECEIVER"/></intent-filter></receiver>')
             component += f'<service android:name="{activity}$Jobs" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>'
@@ -5179,6 +5179,7 @@ class PackageTests(unittest.TestCase):
         job_permission = ('<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>'
+                          '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>'
                           if managed == "ManagedServices" else "")
         if managed == "ManagedPlayServices":
             # microG's GServicesProvider checks that its caller requests this.

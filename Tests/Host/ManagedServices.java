@@ -158,9 +158,18 @@ public final class ManagedServices extends Activity {
                     case "start":
                         startForeground(7, notification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                         report("start type=" + getForegroundServiceType()); break;
-                    case "badtype":
+                    case "data":
+                        startForeground(7, notification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                        report("data type=" + getForegroundServiceType()); break;
+                    case "denied":
                         try {
                             startForeground(8, notification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+                            report("denied accepted");
+                        } catch (SecurityException expected) { report("denied security"); }
+                        break;
+                    case "badtype":
+                        try {
+                            startForeground(8, notification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
                             report("badtype accepted");
                         } catch (IllegalArgumentException expected) { report("badtype iae"); }
                         break;
@@ -337,27 +346,38 @@ public final class ManagedServices extends Activity {
                 check(listed, "running service is not reported foreground");
                 manager.cancel(7);
                 check(posted(manager, 7) != null, "an app cancelled a foreground service's notification");
-                startService(intent(cls).putExtra("op", "badtype"));
-                await(() -> foregroundResult(result).contains("badtype "), () -> {
-                    check(foregroundResult(result).contains("badtype iae"), "a type missing from the manifest was accepted: "
-                            + foregroundResult(result));
-                    startService(intent(cls).putExtra("op", "detach"));
-                    await(() -> foregroundResult(result).contains("detach type="), () -> {
-                        check(foregroundResult(result).contains("detach type=0"), "type survived stopForeground");
-                        android.service.notification.StatusBarNotification detached = posted(manager, 7);
-                        check(detached != null && (detached.getNotification().flags
-                                & android.app.Notification.FLAG_FOREGROUND_SERVICE) == 0,
-                                "detached notification vanished or kept its foreground flag");
-                        manager.cancel(7);
-                        check(posted(manager, 7) == null, "a detached notification could not be cancelled");
-                        startService(intent(cls).putExtra("op", "remove"));
-                        await(() -> foregroundResult(result).contains("remove type="), () -> {
-                            check(foregroundResult(result).contains("remove type=0") && posted(manager, 7) == null,
-                                    "STOP_FOREGROUND_REMOVE left the notification: " + foregroundResult(result));
-                            check(!foregroundResult(result).contains("Exception"), "foreground op threw: " + foregroundResult(result));
-                            stopService(intent(cls));
-                            System.out.println("FOREGROUND_SERVICE_OK " + cls.getSimpleName());
-                            next.run();
+                startService(intent(cls).putExtra("op", "data"));
+                await(() -> foregroundResult(result).contains("data "), () -> {
+                    check(foregroundResult(result).contains("data type="
+                            + android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC),
+                            "dataSync promotion failed: " + foregroundResult(result));
+                    startService(intent(cls).putExtra("op", "denied"));
+                    await(() -> foregroundResult(result).contains("denied "), () -> {
+                        check(foregroundResult(result).contains("denied security"),
+                                "camera promotion without permission was not denied: " + foregroundResult(result));
+                        startService(intent(cls).putExtra("op", "badtype"));
+                        await(() -> foregroundResult(result).contains("badtype "), () -> {
+                            check(foregroundResult(result).contains("badtype iae"), "a type missing from the manifest was accepted: "
+                                    + foregroundResult(result));
+                            startService(intent(cls).putExtra("op", "detach"));
+                            await(() -> foregroundResult(result).contains("detach type="), () -> {
+                                check(foregroundResult(result).contains("detach type=0"), "type survived stopForeground");
+                                android.service.notification.StatusBarNotification detached = posted(manager, 7);
+                                check(detached != null && (detached.getNotification().flags
+                                        & android.app.Notification.FLAG_FOREGROUND_SERVICE) == 0,
+                                        "detached notification vanished or kept its foreground flag");
+                                manager.cancel(7);
+                                check(posted(manager, 7) == null, "a detached notification could not be cancelled");
+                                startService(intent(cls).putExtra("op", "remove"));
+                                await(() -> foregroundResult(result).contains("remove type="), () -> {
+                                    check(foregroundResult(result).contains("remove type=0") && posted(manager, 7) == null,
+                                            "STOP_FOREGROUND_REMOVE left the notification: " + foregroundResult(result));
+                                    check(!foregroundResult(result).contains("Exception"), "foreground op threw: " + foregroundResult(result));
+                                    stopService(intent(cls));
+                                    System.out.println("FOREGROUND_SERVICE_OK " + cls.getSimpleName());
+                                    next.run();
+                                }, 60000);
+                            }, 60000);
                         }, 60000);
                     }, 60000);
                 }, 60000);
