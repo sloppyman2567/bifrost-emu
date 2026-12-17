@@ -149,6 +149,15 @@ using a fresh offline native Bionic control each round, FrostJIT reached **19,03
 cache off, **13,799** while recording and **17,990** on replay. Replay was 5.21% slower than cache-off
 by paired median. This measures sustained CoreMark throughput, not launch time or game FPS.
 
+## Mixed Android workload against native
+
+In [24 matched pairs on December 16](../archive/perf/android-mixed-native-2026-12-16.md),
+the compiled integer, memory, FP and NEON batch took **148.20 ms** in
+FrostJIT versus **41.90 ms** natively. The median paired throughput was
+**28.14% of native** (27.91–28.56% across the middle half of the pairs).
+Every output matched QEMU. This uses the original Android binaries with
+an XMM-only native build, and measures the loop, not a game or its frame times.
+
 ## Translating code
 
 How long it takes to translate about 500,000 blocks of code, before and after several threads could do it at once (median of seven runs):
