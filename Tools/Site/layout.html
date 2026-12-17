@@ -263,6 +263,40 @@ footer a { color: var(--muted); }
 }
 /* The bench tables keep a value and its unit on one line only where all four columns still fit; below that they wrap. */
 @media (min-width: 440px) and (max-width: 760px) { .table.bench td + td { white-space: nowrap; } }
+/* Release page: shared palette, separate editorial layout. */
+.release-page { margin-top: 28px; }
+.release-hero { display:grid; grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); align-items:center;
+  gap:26px; padding:clamp(20px,4vw,42px); border-radius:24px; border:1px solid var(--line);
+  background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 15%,var(--surface)),var(--surface) 68%); }
+.release-label { margin:0 0 8px; color:var(--accent); text-transform:uppercase; font-size:.85rem;
+  font-weight:750; letter-spacing:.09em; }
+.release-hero h1 { font-size:clamp(2.45rem,5.8vw,4.55rem); letter-spacing:-.065em; line-height:1; margin:0; }
+.release-deck { color:var(--muted); margin:16px 0 20px; line-height:1.48; }
+.release-window { margin:0; min-width:0; }
+.release-window img { display:block; width:100%; height:auto; aspect-ratio:auto; object-fit:contain; border-radius:12px; border:1px solid var(--line);
+  box-shadow:0 12px 28px color-mix(in srgb,var(--text) 18%,transparent); }
+.release-window figcaption { margin-top:10px; color:var(--muted); font-size:.875rem; }
+.release-nav { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.release-nav a { border-radius:999px; border:1px solid var(--line); padding:4px 12px; color:var(--text);
+  text-decoration:none; background:var(--surface); font-size:.9rem; }
+.release-nav a:hover { border-color:var(--accent); text-decoration:underline; }
+.release-chapter { padding:34px 0; }
+.release-chapter h2 { font-size:clamp(1.65rem,3.5vw,2.45rem); line-height:1.1; letter-spacing:-.04em; margin-bottom:18px; }
+.release-notes, .release-results { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));
+  gap:11px; margin:18px 0; }
+.release-notes > div, .release-results > div { background:var(--surface); border:1px solid var(--line);
+  border-radius:12px; padding:14px 16px; }
+.release-notes h3, .release-results h3 { font-size:1rem; line-height:1.25; margin:0 0 8px; }
+.release-notes p, .release-results p { margin:0; color:var(--muted); line-height:1.48; }
+.release-results .release-value { color:var(--accent); font-size:clamp(1.7rem,4vw,2.4rem); font-weight:750;
+  letter-spacing:-.045em; line-height:1.2; margin-bottom:9px; font-variant-numeric:tabular-nums; }
+.release-value span { font-size:1rem; letter-spacing:0; }
+.release-compat { margin:27px 0 0; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.release-compat p:last-child { margin-bottom:0; }
+@media(max-width:720px) {
+ .release-page { margin-top:12px; }
+ .release-hero { grid-template-columns:1fr; gap:20px; }
+}
 </style>
 </head>
 <body>
