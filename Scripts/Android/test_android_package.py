@@ -107,6 +107,31 @@ class SharedLibraryProvisioningTests(unittest.TestCase):
                 android_framework.install_shared_libraries(root)
 
 
+class UriFrameworkTests(unittest.TestCase):
+    def test_opt_in_requires_a_build_for_the_current_framework(self):
+        import android_framework as framework
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, BIFROST_ANDROID_URI="0"):
+            stock = Path(directory) / "android-framework/rootfs"
+            stock.mkdir(parents=True)
+            manifest = stock / "bifrost-framework.json"
+            manifest.write_text("{}")
+            self.assertEqual(framework.managed_framework(stock), stock)
+            os.environ["BIFROST_ANDROID_URI"] = "1"
+            variant = framework.uri_framework_path(stock)
+            with self.assertRaisesRegex(ValueError, "--build-uri"):
+                framework.managed_framework(stock)
+            self.assertFalse(variant.exists())
+            variant.mkdir(parents=True)
+            (variant / manifest.name).write_text("{}")
+            metadata = {"uri_source": framework.URI_SHA256,
+                        "environment": {"BOOTCLASSPATH": framework.URI_JAR + ":/system/framework/framework.jar"}}
+            with patch.object(framework, "existing_metadata", return_value=metadata):
+                self.assertEqual(framework.managed_framework(stock), variant)
+                manifest.write_text('{"updated":true}')
+                with self.assertRaisesRegex(ValueError, "--build-uri"):
+                    framework.managed_framework(stock)
+
+
 class BionicCompatibilityTests(unittest.TestCase):
     def setUp(self):
         shell = b'fixture shell'

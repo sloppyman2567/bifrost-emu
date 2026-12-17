@@ -56,8 +56,49 @@ Each row repeats the pattern 256 times. Both paths ran on the same
 
 The prototype ran beside the stock method. Melon calls the precompiled
 boot framework directly, so adding a helper to the launcher would miss it.
-The runtime still uses the stock method. A framework change needs a matching
-boot image and a fresh input trace before claiming a game improvement.
+The follow-up below tests the framework entry point itself.
+
+#### Integrated URI boot image
+
+The [optional build](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
+uses a smaller change than the prototype. When Android is about to flush
+one ASCII byte as UTF-8, it appends that character and clears the buffer.
+It leaves parsing and every other flush on the original path. The SHA-256
+of the Android 15 r1 source matched the LineageOS 22.2 source checked here.
+
+The checkout emulator ran paired `app_process64` processes on stock and
+rebuilt images. A standalone DEX called `Uri.decode` and `getQueryParameter`.
+For 135,338 inputs, the output files matched byte for byte, including null
+markers, lengths and UTF-16 code units. The set included every pair of bytes
+both adjacent and separated by a literal, every single byte, 4,000 seeded
+random strings and ten edge cases. Null was tested only with `decode`.
+The framework probe also passed under the JIT and interpreter. These checks
+do not cover every charset, hidden API or application.
+
+Six fresh process pairs alternated order on the same host. Each row used the
+pattern repeated 256 times. The columns give median thread CPU milliseconds
+for the first call on that pattern and per call for the next 24, including
+the result hash. All rows ran in the order shown, in each process.
+
+| Pattern | Stock first | URI first | Stock repeated | URI repeated |
+|---|---:|---:|---:|---:|
+| `a%20b%3Dc%26d%2F` | 19.244 | 2.374 | 7.761 | 0.196 |
+| `%20%3D%26%2F` | 0.354 | 2.101 | 0.144 | 0.159 |
+| `a%20b%3Dc%26d%2F%E2%82%AC` | 8.852 | 3.880 | 8.632 | 2.686 |
+| `a b=c&d/` | 0.118 | 0.124 | 0.102 | 0.102 |
+| `a%20b%3Dc%26d%2F%` | 8.811 | 1.154 | 8.144 | 0.283 |
+
+The adjacent row was slower after the separated case. When adjacent escapes
+ran first in six more pairs, the first call took 4.73 ms stock and 4.52 ms
+with the new image. The ordering matters when the two images reach ICU for
+the first time at different points. A different boot image can also affect
+code layout and startup. These are synthetic inputs, not captured ad data.
+
+In a separate offline run, Melon Sandbox loaded the new ART, OAT and VDEX
+files alongside Unity and IL2CPP. It reached its terms dialog in a virtual
+Wayland session and stopped at the 65-second cap. The test used an isolated
+package copy without saves or accounts. It did not measure online ad callbacks,
+input gaps during gameplay or the benefit to the original session.
 
 ### Solar Smash banner memory (2026-12-15)
 

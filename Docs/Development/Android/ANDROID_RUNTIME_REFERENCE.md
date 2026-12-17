@@ -1582,6 +1582,43 @@ This is a fixed identity in each independently launched app runtime, not a
 multi-package UID allocator or filesystem ownership/DAC virtualization. Linux
 guest identity behavior is unchanged, including host UID reporting for D-Bus.
 
+### Optional URI boot image
+
+From a provisioned checkout with a built emulator and a JDK, run the following
+to try the optimized framework on a managed app in the checkout's library.
+
+```sh
+python3 Tools/Android/android_framework.py --build-uri
+BIFROST_ANDROID_URI=1 python3 Scripts/Android/asgard.py run com.example.game
+```
+
+Use the same Asgard state directory you normally use. For a game in the desktop
+installation's library, close the game first and specify its state directory.
+
+```sh
+BIFROST_ANDROID_URI=1 python3 Scripts/Android/asgard.py \
+  --state-root "${XDG_DATA_HOME:-$HOME/.local/share}/bifrost/android" run com.studio27.MelonPlayground
+```
+
+Omit `BIFROST_ANDROID_URI` to return to stock. Switching frameworks changes
+the managed runtime identity, so the next launch rebuilds the runtime and ART
+artifacts while retaining app data. The installed launcher uses its own framework.
+
+The first build needs the pinned Android image archive and the SHA-256-checked
+[Android 15 UriCodec source](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/net/UriCodec.java).
+It uses the checkout emulator to run Android's `profman` and `dex2oat64`.
+The result lives under `build/android-framework-uri/`, separate from the
+stock framework. Re-run the build after a stock manifest or builder change.
+An explicit request for a missing variant stops with build instructions.
+
+The added jar precedes `framework.jar` on the boot classpath. The primary
+image and mainline extension are compiled together in that order. In
+`UriCodec`, a pending run of exactly one byte in the range 0–127 can
+be appended directly with the standard UTF-8 decoder. Other charsets,
+non-ASCII bytes and longer runs still use Android's decoder. The percent
+parser, malformed-input handling and the caller's treatment of plus signs
+stay in the original code. See the [measurements and limits](../../archive/ANDROID_RUNTIME-history.md#integrated-uri-boot-image).
+
 ### Provisioned framework
 
 The same pinned API-35 image now supplies `app_process64`, framework boot jars,

@@ -7,6 +7,7 @@ image, so Android's own runtime entry point can start the real framework.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -609,6 +610,146 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
     return metadata
 
 
+# Optional checkout experiment. Keep the verified image and its boot jars
+# intact. ART resolves UriCodec from the earlier jar when compiling both
+# parts of the boot image and when starting an app with the same classpath.
+URI_SOURCE = ("https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/"
+              "android-15.0.0_r1/core/java/android/net/UriCodec.java")
+URI_SHA256 = "19ed9a4c5fc0c1ab322cc91c09e80c8b99e1637b00ae0a2b648afd76d2c50f78"
+URI_JAR = "/system/framework/framework-uri.jar"
+URI_FAST_PATH = """        // Bifrost modification: one ASCII byte is a complete UTF-8 sequence.
+        // Keep multi-byte runs, malformed UTF-8 and other charsets on the original path.
+        if (byteBuffer.position() == 1 && byteBuffer.get(0) >= 0
+                && decoder.charset() == java.nio.charset.StandardCharsets.UTF_8) {
+            builder.append((char) byteBuffer.get(0));
+            byteBuffer.clear();
+            return;
+        }
+"""
+
+
+def uri_framework_path(stock):
+    # A separate generation also keeps a rebuild from replacing files used
+    # by a running session. No compilation on the launch path.
+    if installed_tree(stock):
+        raise ValueError("The experimental URI framework requires a source checkout")
+    key = digest(stock / "bifrost-framework.json") + "-" + digest(Path(__file__))
+    return stock.parent.parent / "android-framework-uri" / key / "rootfs"
+
+
+def managed_framework(stock):
+    if os.environ.get("BIFROST_ANDROID_URI") != "1":
+        return stock
+    root = uri_framework_path(stock)
+    if not (root / "bifrost-framework.json").is_file():
+        raise ValueError("Build the URI framework first: python3 Tools/Android/android_framework.py --build-uri")
+    metadata = existing_metadata(root)
+    jars = metadata.get("environment", {}).get("BOOTCLASSPATH", "").split(":")
+    if metadata.get("uri_source") != URI_SHA256 or URI_JAR not in jars:
+        raise ValueError("Unexpected URI framework manifest")
+    return root
+
+
+def build_uri_jar(work, root):
+    import download_progress
+    source = work.parent.parent / (URI_SHA256 + ".java")
+    check = download_progress.sha256_check(URI_SHA256, "Android UriCodec")
+    if not source.exists():
+        download_progress.fetch(URI_SOURCE, source, "Android UriCodec", 65536, check=check)
+    check(source)
+    # The pinned source retains the Android license header and all error
+    # handling. Insert before the first flip, when the pending bytes are known.
+    original = source.read_text(encoding="utf-8")
+    java = work / "UriCodec.java"
+    marker = "        byteBuffer.flip();"
+    java.write_text(original.replace(marker, URI_FAST_PATH + marker, 1), encoding="utf-8")
+    tools = ROOT / "Tools/android-tools"
+    def host_tool(name):
+        return subprocess.check_output(["bash", str(ROOT / "Scripts/Setup/find-host-tools.sh"),
+                                        "--where", name], text=True).strip()
+
+    subprocess.run([host_tool("javac"), "--release", "8", "-d", str(work), str(java)], check=True)
+    jar = root / URI_JAR[1:]
+    subprocess.run([host_tool("java"), "-cp", str(tools / "d8.jar"), "com.android.tools.r8.D8", "--min-api", "34",
+                    "--lib", str(tools / "android.jar"), "--output", str(jar),
+                    str(work / "android/net/UriCodec.class")], check=True)
+    jar.chmod(0o444)
+
+
+def compile_uri_boot(root, guest, emu):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BIFROST_")}
+    env["BIFROST_GUEST_ENV"] = ";".join(f"{k}={v}" for k, v in guest.items())
+
+    def run(tool, *args):
+        result = subprocess.run([str(emu), "--android-runtime", "--rootfs", str(root),
+                                 "/apex/com.android.art/bin/" + tool, *args],
+                                env=env, capture_output=True, timeout=900)
+        if result.returncode:
+            raise ValueError(f"{tool} failed ({result.returncode}): " +
+                             result.stderr.decode(errors="replace")[-2000:])
+
+    tmp = root / "data/local/tmp"
+    tmp.mkdir(parents=True)
+    (tmp / "uri.txt").write_text("Landroid/net/UriCodec;\nHLandroid/net/UriCodec;->*\n")
+    (tmp / "uri.prof").touch()
+    run("profman", "--create-profile-from=/data/local/tmp/uri.txt", "--output-profile-type=boot",
+        "--apk=" + URI_JAR, "--dex-location=" + URI_JAR, "--reference-profile-file=/data/local/tmp/uri.prof")
+    primary = guest["DEX2OATBOOTCLASSPATH"].split(":")
+    extension = guest["BOOTCLASSPATH"].split(":")[len(primary):]
+    common = ["--image=/system/framework/arm64/boot.art", "--oat-file=/system/framework/arm64/boot.oat",
+              "--instruction-set=arm64", "--compiler-filter=speed-profile", "--profile-file=/system/etc/boot-image.prof",
+              "--runtime-arg", "-Xms64m", "--runtime-arg", "-Xmx512m", "--runtime-arg", "-Xuse-stderr-logger",
+              "--image-format=lz4", f"-j{min(6, os.cpu_count() or 1)}"]
+    run("dex2oat64", *common, "--base=0x70000000", "--multi-image", "--profile-file=/data/local/tmp/uri.prof",
+        "--profile-file=/apex/com.android.art/etc/boot-image.prof", "--dirty-image-objects=/system/etc/dirty-image-objects",
+        *("--dex-file=" + jar for jar in primary))
+    # ART derives the single extension's filename from its first jar.
+    run("dex2oat64", *common, "--single-image", "--boot-image=/system/framework/boot.art",
+        "--runtime-arg", "-Xbootclasspath:" + guest["BOOTCLASSPATH"], *("--dex-file=" + jar for jar in extension))
+    shutil.rmtree(root / "data")
+
+
+def build_uri_framework(stock, art_root, archive):
+    target = uri_framework_path(stock)
+    if target.exists():
+        install(target, art_root)
+        return target
+    if not (ROOT / "bifrost-emu").is_file():
+        raise ValueError("Build bifrost-emu before compiling the URI framework")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".uri-", dir=target.parent) as directory:
+        work = Path(directory)
+        root = work / "rootfs"
+        shutil.copytree(stock, root, symlinks=True)
+        manifest = root / "bifrost-framework.json"
+        metadata = json.loads(manifest.read_text())
+        primary, mainline = boot_classpaths(root)
+        if URI_JAR in primary or not mainline:
+            raise ValueError("Expected the stock Android 15 boot classpath")
+        primary.insert(primary.index("/system/framework/framework.jar"), URI_JAR)
+        metadata["environment"] = environment(primary, mainline)
+        metadata["uri_source"] = URI_SHA256
+        build_uri_jar(work, root)
+        image, _ = extract_system(image_archive(archive), work)
+        for name in ("boot-image.prof", "dirty-image-objects"):
+            dump(image, "/system/etc/" + name, root / "system/etc" / name)
+        framework = root / "system/framework"
+        arm = framework / "arm64"
+        expected = {p.name for p in arm.iterdir()}
+        for path in (*arm.glob("boot*"), *framework.glob("boot*.vdex")):
+            path.unlink()
+        print("Compiling the Android URI boot image and its mainline extension", flush=True)
+        compile_uri_boot(root, metadata["environment"], ROOT / "bifrost-emu")
+        for name in expected | {"boot-framework-uri." + ext for ext in ("art", "oat", "vdex")}:
+            if not (arm / name).is_file() or not (arm / name).stat().st_size:
+                raise ValueError("Missing rebuilt boot component: " + name)
+        manifest.unlink()
+        metadata["files"] = android_art.inventory(root)
+        manifest.write_text(json.dumps(metadata, indent=2) + "\n")
+        root.rename(target)
+    return target
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, default=ROOT / "build/android-framework/rootfs")
@@ -617,9 +758,13 @@ if __name__ == "__main__":
     parser.add_argument("--replace-obsolete", action="store_true",
                         help="delete an existing tree whose manifest is from another format, image or codec adapters, "
                              "then provision it again (also the ART tree it is built on)")
+    parser.add_argument("--build-uri", action="store_true",
+                        help="build a separate experimental Android 15 URI boot image for this checkout")
     args = parser.parse_args()
     try:
         metadata = install(args.destination, args.art_root, args.archive, args.replace_obsolete)
         print(f"Verified framework runtime: {args.destination} ({len(metadata['files'])} files)")
+        if args.build_uri:
+            print("URI framework:", build_uri_framework(args.destination, args.art_root, args.archive))
     except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         parser.exit(1, f"android-framework: {error}\n")

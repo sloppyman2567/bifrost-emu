@@ -1507,7 +1507,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
         process_session.update(phase="Preparing Android runtime")
         runtime_report = {}
         root, guest_env = prepare_root(app, metadata, code, installed_root,
-                                      ROOT / "build/android-framework/rootfs",
+                                      android_framework.managed_framework(ROOT / "build/android-framework/rootfs"),
                                       ROOT / "build/android-art/rootfs",
                                       ROOT / "build/android-adapters", dex, media_mask, report=runtime_report)
         guest_env = dict(guest_env, **network.result(), **window_mode_environment(launch_env),

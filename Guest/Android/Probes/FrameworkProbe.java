@@ -19,6 +19,18 @@ public final class FrameworkProbe {
         int sdk = build.getField("SDK_INT").getInt(null);
         check(sdk == 35, "Build.VERSION.SDK_INT == 35 (got " + sdk + ")");
 
+        // The optional boot image handles isolated ASCII escapes directly.
+        // Include a multibyte run, malformed input and the two plus conventions.
+        Class<?> uri = Class.forName("android.net.Uri");
+        Method decode = uri.getMethod("decode", String.class);
+        check("a b+c/€=d".equals(decode.invoke(null, "a%20b+c%2F%E2%82%AC%3Dd")),
+              "Uri.decode keeps literal plus and decodes UTF-8");
+        check("x\u0000y\ufffdz\ufffd".equals(decode.invoke(null, "x%00y%FFz%")),
+              "Uri.decode preserves NUL and replaces malformed input");
+        Object query = uri.getMethod("parse", String.class).invoke(null, "https://example.org/?k=x+y%2Bz");
+        check("x y+z".equals(uri.getMethod("getQueryParameter", String.class).invoke(query, "k")),
+              "Uri.getQueryParameter distinguishes literal and escaped plus");
+
         Class<?> log = Class.forName("android.util.Log");
         Method i = log.getMethod("i", String.class, String.class);
         check(((Integer) i.invoke(null, "FrameworkProbe", "hello from the framework")) > 0,

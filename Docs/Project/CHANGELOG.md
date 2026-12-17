@@ -34,6 +34,12 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Let BMI2 shifts read a pinned count directly in eligible loops, including an Android zlib path.
 - Avoided a repeated block-table lookup when retiring translated code.
 
+### Android
+
+- Added an [optional Android 15 boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
+  for source checkouts. It decodes isolated ASCII percent escapes without calling ICU.
+  Asgard still uses the stock framework by default.
+
 
 ## [2.0.1]
 
