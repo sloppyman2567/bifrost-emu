@@ -144,7 +144,11 @@ class BionicCompatibilityTests(unittest.TestCase):
                 self.assertEqual(after["files"], {**before["files"], **BIONIC_LINKS,
                                                 'system/bin/sh': android_framework.shell_inventory(),
                                                 **android_framework.shared_library_inventory(),
-                                                **android_framework.media_extractor_inventory()})
+                                                **android_framework.media_extractor_inventory(),
+                                                android_framework.PLATFORM_COMPAT: android_framework.platform_compat_inventory()})
+                compat = root / android_framework.PLATFORM_COMPAT
+                self.assertEqual(hashlib.sha256(compat.read_bytes()).hexdigest(),
+                                 android_framework.PLATFORM_COMPAT_SHA256)
                 manifest = (root / "bifrost-framework.json").read_bytes()
                 self.assertEqual((root / "bifrost-framework.json").stat().st_mode & 0o777, 0o644)
                 self.assertEqual(android_framework.install(root, root / "unused"), after)

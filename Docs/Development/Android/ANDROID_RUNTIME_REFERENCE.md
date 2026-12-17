@@ -631,8 +631,9 @@ crash. An uninstrumented run survived the 40-second observation window; later
 startup and gameplay remain unverified. This trace establishes a runtime layout
 defect; it does not establish deliberate protection rejection.
 
-The focused `test_android_package.BionicCompatibilityTests` covers inventory
-upgrade, idempotence, interrupted upgrade recovery and refusal of modified roots
+The focused `test_android_package.BionicCompatibilityTests` checks the upgraded
+inventory and verifies the installed platform compatibility XML against its pinned
+SHA-256. It also checks repeated and interrupted upgrades and rejects modified roots
 or conflicting paths. The real `android_bionic_bootstrap.c` regression opens all
 three legacy paths and checks that libc's resolved `__errno` uses the existing
 thread's errno storage; it passed in JIT, interpreter and Tier-2 modes. These
