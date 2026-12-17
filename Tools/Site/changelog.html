@@ -10,33 +10,49 @@
     </header>
     <h3 id="asgard">Asgard library and controls</h3>
     <ul>
-      <li>Browse the redesigned library in full screen with a controller, or switch to the desktop grid. Adjust resolution, frame rate, and controls for each game. Controllers already plugged in are available when a game starts.</li>
-      <li>Running games can show their own name and icon in KDE System Monitor. On SteamOS, Asgard can prepare a shortcut for you to add in Steam Desktop.</li>
+      <li>Browse your games in full screen with a controller. Each tile shows the game’s compatibility rating when available. Prefer the grid? Choose <strong>Desktop layout</strong> in the library menu.</li>
+      <li>Set resolution, frame rate, and controls for each game. Games now recognize controllers plugged in before launch.</li>
+      <li>Moving the mouse quickly during a hitch no longer makes the game miss clicks. Scrolling over black bars won’t zoom or pan the game.</li>
+      <li>Running games can show their own name and icon in KDE System Monitor. On SteamOS, Asgard can prepare a game or library shortcut for you to add in Steam Desktop.</li>
     </ul>
     <h3 id="updates">Installing and updating</h3>
     <ul>
-      <li>Check for new Bifrost releases in Asgard. Per-user AppImage installs can download and verify the installer; other installs get instructions instead.</li>
-      <li>Asgard names the game it’s updating. The source installer can reuse a local build and warns if your terminal would launch a different copy.</li>
+      <li>Check for Bifrost updates in Asgard. If you installed the AppImage in your home folder, Asgard can download and verify the new installer. Other installs get manual update instructions.</li>
+      <li>The AppImage now runs on Linux distributions with glibc 2.38, including Fedora 39.</li>
+      <li>Asgard shows which game it’s installing or updating. The source installer can reuse a local build and warns if your terminal would launch a different copy.</li>
+      <li>Asgard limits how much disk space live logs use and cleans up older logs when you launch a game. It keeps recent runs and the latest failure. Saves and downloaded assets stay untouched.</li>
     </ul>
-    <h3 id="android-runtime">Android games</h3>
+    <h3 id="android-runtime">Android games and stability</h3>
     <ul>
-      <li>When an app falls behind, Bifrost can combine pending mouse movements without losing clicks. Scrolling over black bars no longer touches the game, and game layers follow changes to Wayland display scaling.</li>
-      <li>Audio uses consistent stereo output. You can allow desktop notifications per app, and new apps don’t get access to your Google account by default.</li>
-      <li>The experimental Save As option lets supported apps export a document to Linux.</li>
-      <li>Copy plain text between Android apps and the desktop, or disable sharing per app. An Enter key that submits a text field now does it once instead of twice.</li>
-      <li>Fixed a crash in Azur Lane’s asset downloader when the game was minimized. Tested on KDE: the game stayed open and kept writing asset files; download completion wasn’t verified.</li>
-      <li>Fixed Android media playback on the LineageOS image, including the Goat Simulator intro video. This doesn’t establish gameplay compatibility.</li>
+      <li><strong>Azur Lane</strong> no longer submits login codes twice when you press Enter. Its downloader also kept running when minimized on KDE, though we haven’t verified a full download.</li>
+      <li><strong>Subway Surfers</strong> could freeze for about 16 seconds at a time when Google services repeatedly failed to start. Fixed the leak that caused those start failures.</li>
+      <li><strong>Goat Simulator</strong> plays its intro video again. We also fixed a separate crash shortly after the intro.</li>
+      <li>The Japanese version of <strong>Umamusume: Pretty Derby</strong> gets past an early Vulkan crash. The game’s device check still blocks play.</li>
+      <li>Fixed a crash that could happen while Android reclaimed memory. A failed crash report no longer leaves the game frozen on screen.</li>
     </ul>
-    <h3 id="performance">FrostJIT and the disk cache</h3>
+    <h3 id="privacy">Privacy and sharing</h3>
     <ul>
-      <li>FrostJIT does less work in selected loops and translates more vector and floating-point operations directly. The code cache can free old translations in batches, and the optional disk cache can reuse translated code across launches.</li>
-      <li>Fixed incorrect ARM floating-point rounding and a bug that could make some translated loops run forever.</li>
-      <li>Supported Vulkan setups can move texture conversion from the CPU to the GPU.</li>
+      <li>Choose which games can use your Google account. New apps start without access. Apps that already had access keep it until you turn it off in their settings.</li>
+      <li>Plain-text clipboard sharing is on by default. A focused app can read your last copied text, including passwords. Turn off <strong>Share copied text with the desktop</strong> for any app you don’t trust.</li>
+      <li>Allow or block desktop notifications for each app. Asgard remembers your choice.</li>
+      <li>The experimental <strong>Save As</strong> option lets supported apps export a single document to Linux without giving them access to your other files.</li>
+    </ul>
+    <h3 id="graphics">Graphics and audio</h3>
+    <ul>
+      <li>On supported Vulkan systems, the GPU now converts ASTC textures as games load them, freeing up the CPU. Some cartoon-style textures may look slightly softer.</li>
+      <li>Game graphics follow changes to Wayland display scaling. Fixed a bug that could turn parts of a game or video black.</li>
+      <li>Audio now plays in 48 kHz stereo even if the first sound is mono. Surround audio mixes down to stereo so you can hear all channels.</li>
+    </ul>
+    <h3 id="performance">Performance and loading</h3>
+    <ul>
+      <li>Opening another app while you play, such as the Google sign-in window, now takes about five seconds less.</li>
+      <li>When its cache fills up during a long session, FrostJIT can now replace just the oldest code and reuse the rest.</li>
+      <li>In offline tests, <strong>Melon Sandbox</strong> showed its first frame about 3.4 seconds sooner with a populated disk cache than with an empty one. The disk cache is experimental and off by default.</li>
     </ul>
     <h3 id="linux">ARM64 Linux apps</h3>
     <ul>
       <li>Dynamic apps use their own Linux linker by default. Setup can fetch a small glibc 2.44 and musl environment.</li>
-      <li>Linux SDL apps can show their own name and icon. Compatibility fixes cover child-process handling and SDL2 text, custom streams, and sprite drawing. Fixed a startup failure in some programs built with GNU’s linker.</li>
+      <li>Linux SDL apps can show their own name and icon. Fixes cover startup, text handling, and drawing sprites from a larger image.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.
     <a id="compatibility" href="${url}games/">Check your game’s compatibility</a>.</p>
