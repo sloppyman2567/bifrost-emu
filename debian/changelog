@@ -1,3 +1,10 @@
+bifrost-emu (2.0.1) UNRELEASED; urgency=medium
+
+  * Start Debian packaging for bifrost-emu 2.0.1. The project changelog is
+    /usr/share/doc/bifrost-emu/changelog.gz.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Wed, 16 Dec 2026 22:55:00 -0500
+
 bifrost-emu (2.0.0) unstable; urgency=medium
 
   * Debian package of bifrost-emu 2.0.0. The project changelog is
