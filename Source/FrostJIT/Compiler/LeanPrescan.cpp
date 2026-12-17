@@ -82,7 +82,7 @@ void FrostJIT::scan_w32_and_sext_loads(const std::vector<IRInst>& insts) {
         switch (op.op) {
             case IROp::ADD: case IROp::SUB: case IROp::AND:
             case IROp::OR:  case IROp::XOR: case IROp::MUL:
-            case IROp::NOT: break;
+            case IROp::NOT: case IROp::FMOV_F2G: break;
             // W-form BMI2 shifts write 32 bits even when the masked count is
             // zero. The immediate path emits the zero extension in that case.
             case IROp::SHL: case IROp::SHR: case IROp::SAR:
@@ -195,6 +195,9 @@ void FrostJIT::scan_pin_dests(const std::vector<IRInst>& insts) {
             case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
             case IROp::UBFM: case IROp::SBFM: case IROp::ADDS: case IROp::SUBS:
             case IROp::LOAD_MEM: break;
+            case IROp::FMOV_F2G:
+                if (!zext32_fused_[i]) continue;
+                break;
             default: continue;
         }
         size_t k = i + 1;

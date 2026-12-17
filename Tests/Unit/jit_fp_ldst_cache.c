@@ -41,6 +41,17 @@ __attribute__((noipa)) static void minmax(const float* a, float* lo, float* hi, 
     *lo = l; *hi = u;
 }
 
+__attribute__((noinline)) static uint64_t bridge_store(uint64_t bits, uint32_t* narrow, uint64_t* wide) {
+    uint64_t result;
+    __asm__ volatile(
+        "mov w7, #16\n"
+        "1: fmov d16, %1\n fmov w6, s16\n str s16, [%2]\n str d16, [%3]\n"
+        "sub w7, w7, #1\n cbnz w7, 1b\n mov %0, x6\n"
+        : "=r"(result) : "r"(bits), "r"(narrow), "r"(wide)
+        : "x6", "x7", "v16", "memory");
+    return result;
+}
+
 int main(void) {
     static double da[64], db[64], dout[64]; static float fa[64], fout[64]; static Ent ents[16];
     static int32_t ia[64]; static uint8_t buf[256] __attribute__((aligned(16)));
@@ -132,6 +143,17 @@ int main(void) {
         : : "r"(lanes) : "v0", "v1", "v2", "cc", "memory");
     const uint32_t expected[8] = {0x40800000, 0, 0, 0, 0x80000000, 0, 0, 0};
     if (memcmp(lanes, expected, sizeof lanes)) { ++fails; puts("NG mixed scalar overwrite"); }
+    // The W result clears its upper bits even when the source's D lane
+    // has live upper bits. Both stores copy only their own raw width.
+    const uint64_t raw[] = {0xfeed43217fa12345ull, 0x7ff0000080000000ull, 0xdeadbeef00000001ull};
+    for (unsigned i = 0; i < sizeof raw / sizeof *raw; ++i) {
+        uint32_t narrow[2] = {0, 0xdecafbad};
+        uint64_t wide = 0;
+        const uint64_t w = bridge_store(raw[i], narrow, &wide);
+        if (w != (uint32_t)raw[i] || narrow[0] != w || narrow[1] != 0xdecafbad || wide != raw[i]) {
+            ++fails; printf("NG scalar bridge/store bits case %u\n", i);
+        }
+    }
     for (int i = 0; i < ng; ++i)
         if (got[i] != want[i]) { ++fails; printf("NG section %d: got %016llx want %016llx\n", i + 1, (unsigned long long)got[i], (unsigned long long)want[i]); }
     printf("jit_fp_ldst_cache: %s\n", fails ? "FAILED" : "ALL PASS");

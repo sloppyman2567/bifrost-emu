@@ -52,6 +52,10 @@ struct LeanPrescan {
     // sets fp_load_done_ = i; the FMOV_G2F then emits nothing.
     std::vector<uint8_t> fp_load_;
     size_t fp_load_done_ = SIZE_MAX;
+    // An adjacent same-instruction FP-to-GPR bridge can leave a cached
+    // scalar in its XMM until STORE_MEM. -1 means no deferred bridge.
+    int fp_store_src_ = -1;
+    uint16_t fp_store_temp_ = 0;
     // lazy_load_[i] = 1: op i is a LOAD_REG read only by the discarded SUBS
     // (a CMP) at i + 1, as its second operand. The load then emits nothing
     // and the compare reads cpu.regs[] as a memory operand. lazy_load_vreg_

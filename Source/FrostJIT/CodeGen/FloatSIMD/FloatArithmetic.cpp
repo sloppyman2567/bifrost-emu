@@ -58,7 +58,44 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             }
             emit_fmov_helper(/*dir=*/0, /*field=*/0, inst.dest, inst.src1, inst.dest);
             return true;
-        case IROp::FMOV_F2G:    emit_fmov_helper(/*dir=*/1, /*field=*/0, inst.src1, inst.src1, inst.dest); return true;
+        case IROp::FMOV_F2G: {
+            if (cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_]) {
+                // MOVD and a 32-bit load both clear the upper GPR bits.
+                // An adjacent write to a pin can take those bits directly.
+                const int pin = pin_for_dest(inst.dest);
+                const int result = pin >= 0 ? pin : alloc_reg();
+                const int xmm = vec_xmm(inst.src1);
+                if (xmm >= 0) {
+                    emit_byte(0x66);
+                    if (xmm >= 8 || result >= 8) emit_byte(rex(false, xmm >= 8, false, result >= 8));
+                    emit_byte(0x0F); emit_byte(0x7E);
+                    emit_byte(modrm(3, xmm & 7, result & 7));
+                } else {
+                    emit_load32(result, CPU_REG, vlo_off(inst.src1));
+                }
+                set_vreg_reg(inst.dest, result);
+                return true;
+            }
+            // A scalar store just needs the bits already in this XMM. The
+            // following STORE_MEM will materialize the original bridge if
+            // it cannot use the guarded native path.
+            if (defer_guards_ && vec_cache_active_ && cur_insts_ && cur_op_index_ + 1 < cur_insts_->size() &&
+                inst.src1 < 32 && (!vec_allocator_active_ || vec_valid_[inst.src1]) &&
+                inst.dest > 32 && inst.dest < 4096 && vreg_last_use_op_[inst.dest] == static_cast<int>(cur_op_index_ + 1)) {
+                const IRInst& store = (*cur_insts_)[cur_op_index_ + 1];
+                if (store.op == IROp::STORE_MEM && store.arm_pc == inst.arm_pc &&
+                    store.src2 == inst.dest && store.src1 != inst.dest && vec_xmm(inst.src1) >= 0) {
+                    const int width = store.store_mem_params().width;
+                    if (width == 4 || width == 8) {
+                        fp_store_src_ = inst.src1;
+                        fp_store_temp_ = inst.dest;
+                        return true;
+                    }
+                }
+            }
+            emit_fmov_helper(/*dir=*/1, /*field=*/0, inst.src1, inst.src1, inst.dest);
+            return true;
+        }
         case IROp::FMOV_G2FHI:  emit_fmov_helper(/*dir=*/0, /*field=*/1, inst.dest, inst.src1, inst.dest); return true;
         case IROp::FMOV_FHI2G:  emit_fmov_helper(/*dir=*/1, /*field=*/1, inst.src1, inst.src1, inst.dest); return true;
         // ── FP conditional select (FCSEL Sd/Dd, Sn, Sm, cond) ──────────

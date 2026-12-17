@@ -88,7 +88,10 @@ Native memory accesses use the guest window. Tagged accesses normalize a copy of
 and retain the required bounds and page checks. Eligible untagged Linux accesses can use the
 shared JIT's unchecked fast path; it isn't the tagged Android path or a sandbox boundary.
 Software checks cover pages tracked through userfaultfd, where host protection alone can't
-express the guest state. See [Memory.cpp](../../Source/FrostJIT/CodeGen/Integer/Memory.cpp).
+express the guest state. A guarded scalar S/D store can write its cached XMM lane
+straight to memory without staging the bits in a general-purpose register. The guard,
+access width and registered recovery site stay the same.
+See [Memory.cpp](../../Source/FrostJIT/CodeGen/Integer/Memory.cpp).
 
 [FaultHandler.cpp](../../Source/FrostJIT/Runtime/FaultHandler.cpp) uses registered fault
 sites to reach recovery code for the exact instruction. Recovery restores guest state and

@@ -949,7 +949,7 @@ private:
     size_t fault_last_site_ = 0;      // its index
     size_t memory_fault_stub_ = 0; // current IR op, zero when software-only
     bool struct_guard_emitted_ = false; // SIMD_STRUCT_MEM's guard was emitted ahead of the cache switch-off
-    bool compile_guarded_mem(const IRInst& inst);
+    bool compile_guarded_mem(const IRInst& inst, int fp_store_xmm = -1);
     bool compile_guarded_vector(const IRInst& inst);  // single LD16/ST16 and single-lane LD1/ST1
     void emit_memory_fault_exit(const IRInst& inst, bool recoverable);
     // Lean guarded accesses keep only the bounds and sticky software-check

@@ -253,6 +253,15 @@ bool FrostJIT::compile_ir_inst(const IRInst& inst) {
 }
 
 bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
+    if (fp_store_src_ >= 0) {
+        // The deferred bridge's sole user is the store, at the same guest PC.
+        const uint16_t src = static_cast<uint16_t>(fp_store_src_);
+        fp_store_src_ = -1;
+        const int xmm = (!vec_allocator_active_ || vec_valid_[src]) ? vec_xmm(src) : -1;
+        if (inst.op == IROp::STORE_MEM && inst.src2 == fp_store_temp_ && xmm >= 0 &&
+            compile_guarded_mem(inst, xmm)) return false;
+        emit_fmov_helper(/*dir=*/1, /*field=*/0, src, src, fp_store_temp_);
+    }
     if (compile_guarded_mem(inst)) return false;
     // An access without a deferred guard can reach the interpreter inline.
     if (inst.op == IROp::LOAD_MEM || inst.op == IROp::STORE_MEM)

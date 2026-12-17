@@ -33,7 +33,7 @@ bool FrostJIT::access_unguarded() const {
     return core_->renewable_ && fault_sites_ && guest_memory_ && !data_tbi() && !guest_memory_->uffd_tracking() &&
            !recording_ && !record_oracle_ && !dbg().jit_verify && !dbg().need_store_pc();
 }
-bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
+bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 || inst.op == IROp::SIMD_STRUCT_LANE)
         return compile_guarded_vector(inst);
     if (inst.op == IROp::LDXR_FAST && !inst.llsc_exclusive()) {
@@ -56,6 +56,12 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
     // a fault on either half restarts the whole instruction from unchanged state.
     DecodedInst decoded;
     if (!decode(decoded, guest_memory_->fetch_inst(fetch_address(inst.arm_pc)))) return false;
+    // Only a plain scalar S/D store can take a cached XMM here. Keep the
+    // original bridge for paired and writeback forms and inline guards.
+    if (fp_store_xmm >= 0 && (!defer_guards_ || load || !decoded.is_vec || decoded.writeback ||
+        (mp.width != 4 && mp.width != 8) ||
+        (decoded.cls != InstClass::STR_IMM && decoded.cls != InstClass::STR_UNS && decoded.cls != InstClass::STR_REG)))
+        return false;
     // LDR S/D whose FP register is cached: the load writes its XMM directly
     // (fp_load_). The slot is claimed here, before the guard captures the
     // layout, exactly as the FMOV_G2F's own preparation would.
@@ -130,10 +136,10 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
         address = prior;
         pinned_host_regs_ |= (1u << prior);
         if (!load) value = ensure_vreg(inst.src2);
-    } else if (load) address = ensure_vreg(inst.src1);
+    } else if (load || fp_store_xmm >= 0) address = ensure_vreg(inst.src1);
     else ensure_two_vregs(inst.src1, inst.src2, &address, &value);
     pinned_host_regs_ |= (1u << address);
-    if (!load) pinned_host_regs_ |= (1u << value);
+    if (value >= 0) pinned_host_regs_ |= (1u << value);
     // A tagged address (guest data TBI) is untagged in a copy: the access
     // and its checks use `effective`, the guest register keeps its tag.
     // For a zero displacement the destination can also supply the count.
@@ -272,6 +278,15 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst) {
             emit_load_mem(into, effective, disp, mp.width, sext, true);
             if (sext) sext_load_done_ = cur_op_index_;
             set_vreg_reg(inst.dest, into);
+        } else if (fp_store_xmm >= 0) {
+            // Move the low bits, without changing the XMM or floating-point
+            // environment. The original guard, access width and fault site
+            // still describe the same guest store.
+            register_memory_fault_site();
+            emit_byte(mp.width == 8 ? 0xF2 : 0xF3);
+            emit_byte(rex(false, fp_store_xmm >= 8, effective >= 8, true));
+            emit_byte(0x0F); emit_byte(0x11);
+            emit_modrm_sib_win(fp_store_xmm, effective, disp);
         } else {
             emit_store_mem(effective, disp, value, mp.width, true);
         }

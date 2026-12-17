@@ -18,6 +18,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   Memory access order and thread checks are unchanged.
 - Removed an extra host jump from eligible multithreaded integer loops ending in
   `CBZ` or `CBNZ`. The epoch still gets checked on each repeat.
+- Removed redundant register copies from eligible scalar S/D stores and FP-to-W moves.
+  The mixed integer, NEON and floating-point benchmark loop emits two fewer x86 instructions.
 
 ## [2.0.1]
 
