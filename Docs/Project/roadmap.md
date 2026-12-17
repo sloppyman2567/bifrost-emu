@@ -57,14 +57,15 @@ Existing named rootfs profiles and Android are unchanged.
 
 ### 4. Setup and the app library
 
-- Try the whole setup on a fresh machine, including Debian 13.
-- Detect SteamOS and offer to guide players through **Add to Steam** in Steam's desktop UI, for Asgard
-  or an individual game. Leave shortcut creation to Steam.
-- Plan an Asgard update check against published releases. For AppImage installs, verify the download
-  and open the installer on request. Show manual update steps for system or source installs.
+- Asgard can [prepare a Steam shortcut](../Players/ANDROID_APK.md#steam-shortcuts) on SteamOS for the library
+  or an individual game. Players still add it in Steam Desktop.
+- Asgard [checks published releases](../Players/INSTALL.md#update). A per-user AppImage install can verify the download
+  and open the installer on request; system and source installs get manual update steps.
+- The source installer warns when a reused build is stale or when the terminal would run a different copy.
+- Still open: try the whole setup on a fresh machine, including Debian 13. Verify that a headless test build
+  can't replace the emulator Asgard launches.
 - Separately, fix the [Steam Deck Game Mode black screen](../Players/SUPPORT.md). Check that games launched
   from Steam can still access the Android library.
-- Start the right build of the emulator, and don't let a headless test build replace it.
 - Test install, play, settings, stop and start again, with longer sessions and several apps at once.
 
 ### 5. Ads, WebView and windows
@@ -83,8 +84,6 @@ no follow-up run has confirmed it.
 
 ### 6. More games
 
-- Retest the [old Azur Lane login report](../Apps/azur-lane.md#remaining-work) before treating it as a current bug.
-  The later gameplay report didn't say whether login still stuttered.
 - Zenless Zone Zero's models are very low resolution.
 - Firefox opens but loads no pages. It hasn't been tried since the Binder fix of November 1.
 - Try more engines, with sound, saves, resizing and pausing.
