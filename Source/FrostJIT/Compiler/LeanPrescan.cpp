@@ -240,7 +240,7 @@ void FrostJIT::finish_pin_dest(int a) {
 }
 // Whether `inst` takes vreg `v` as a plain operand that its emitter leaves where it is, so a pinned register can stand in for
 // it. Every emitter below reuses an operand's register only for a dead scratch vreg (> 32) or when dest == src1, and none moves
-// an operand to a fixed register; the count of a variable shift, which goes to RCX, is the exception and is left out.
+// an operand to a fixed register. The baseline excludes variable shift counts; scan_pin_reads admits BMI2 counts separately.
 bool FrostJIT::pin_readable(const IRInst& inst, uint16_t v) {
     if (inst.aux == v || inst.dest == v) return false;
     switch (inst.op) {
@@ -269,6 +269,7 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts, bool allow_hando
     if (pin_inplace_.empty()) return;  // no pins, or BIFROST_NO_PIN_INPLACE
     const size_t n = insts.size();
     pin_alias_.assign(4096, 0);
+    const bool bmi2_shift = has_bmi2() && !dbg().no_bmi2_shift;
     // Every read of `v` after op `from` is a plain operand, and register `a` keeps its value until the last of them.
     const auto can_alias = [&](uint16_t v, int a, size_t from, bool include_last = false) {
         size_t last = from;
@@ -283,7 +284,14 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts, bool allow_hando
             const bool high_product = insts.back().op == IROp::BRCOND_FALLTHRU &&
                 (insts[u].op == IROp::UMULH || insts[u].op == IROp::SMULH) &&
                 insts[u].aux != v && insts[u].dest != v;
-            if (!updates && !high_product && !pin_readable(insts[u], v)) return false;
+            // BMI2 shifts name their count in the instruction and exclude it from
+            // result allocation. The CL-based shift and rotate paths still need a copy.
+            const IRInst& op = insts[u];
+            const bool shift_count = bmi2_shift && op.src2 == v && op.src1 != v &&
+                op.aux != v && op.dest != v && op.dest != a && pin_inplace_[u] != a + 1 &&
+                pin_dest_[u] != a + 1 &&
+                (op.op == IROp::SHL || op.op == IROp::SHR || op.op == IROp::SAR);
+            if (!updates && !high_product && !shift_count && !pin_readable(op, v)) return false;
             last = std::max<size_t>(last, u);
         }
         for (size_t k = from + 1; k < last + include_last; k++)

@@ -2,6 +2,41 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Read the pinned shift count directly in Android zlib (2026-12-17)
+
+When a variable LSL, LSR or ASR uses BMI2, the count can stay in its
+loop pin. The pin scan verifies the count survives each use and is
+not the shift's own output. The normal legacy CL path, variable rotates,
+and paths that need a separate copy keep their old lowering. Nothing
+moves a guest write, load, guard, side exit or thread poll.
+
+A December 14 Melon Sandbox v449 startup sample on `7d3e5522` gave
+Android zlib's `inflate_fast` 7.1% cold and 6.9% warm of UnityMain cycle
+samples between window open and first application swap. The sampled
+inner loop's `LDRB w24` provides a count that the following variable
+shift and subtraction both read. A replay of those original Android
+zlib instructions on `c8bccbf4` still copied that count from RSI to RAX.
+The repeated path now reads RSI directly: 48 to 47 host instructions and
+228 to 225 bytes. The whole 716-byte block is unchanged because the
+branch-alignment padding sits at entry instead of adding a repeated move.
+
+On the Ryzen 7 5800X3D with the disk cache off, two balanced batches on
+separate physical cores (20 and 16 pairs) gave -2.74% and -2.55% paired
+thread CPU on that tagged loop replay; retired instructions fell 1.66%
+in both. With the complete Android zlib API, a dynamic literal stream
+retired 0.58–0.59% fewer host instructions and a fixed literal stream
+1.74–1.75% fewer. The two literal workloads and the backreference control
+did not establish a repeatable CPU-time change. Cold per-block compile
+medians moved -1.19% and +1.28%, within their paired spread.
+These are decompression measurements, not Melon startup times or FPS.
+
+FrostJIT ran the tagged AOSP library and matched QEMU in all three input modes.
+The independent 37,632-case shift oracle checked count aliases, W/X
+widths, flags, overwrites and the forced CL path. The stock JIT and
+persistent-cache suites passed. Three separate launches of the tagged
+zlib harness agreed on output with cache recording, replay and verify
+requested; this harness's final report did not expose replay-hit counts.
+
 ## Shorter bitfield masks in the matrix loop (2026-12-17)
 
 A low-field AND in bitfield lowering now uses the same width-aware
