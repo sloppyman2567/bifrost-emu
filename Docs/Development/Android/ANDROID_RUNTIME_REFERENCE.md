@@ -3715,6 +3715,12 @@ Set `JAVAC=/path/to/javac` if needed. Launching never invokes a compiler: stale
 launcher sources or modified DEX/adapter files cause an error. The framework and
 ART roots must already be provisioned as described above.
 
+Asgard prunes app session history just before launch, under the same per-app lock as the session. This is
+a seven-day age limit for completed logs, not a calendar job: an app that is never reopened keeps its
+history. The three most recent completed sessions, the newest failed or timed-out session, and active
+session records and latest-log link targets are preserved. Unknown, malformed, or redirected entries are
+left alone. App data, caches, and explicitly recorded traces outside the session log directory are not touched.
+
 Each package owns `managed/rootfs`, `managed/last-run.log` and
 `managed/last-logd.log` under its installed package directory. The runtime is
 cached by code, framework, adapter and launcher hashes; immutable runtime files

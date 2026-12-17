@@ -313,12 +313,133 @@ def update_session_blocker(state):
     return None
 
 
+SESSION_RETENTION = 7 * 24 * 60 * 60
+SESSION_ID = re.compile(r"[a-f0-9]{32}")
+FINISHED_SESSION = ("closed", "exited", "failed", "stopped", "timed_out")
+SESSION_FILES = {"session.json", "stdout.log", "logd.log", "launcher.log", "previous-stdout.log", "previous-logd.log"}
+DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def prune_session_logs(app, *, now=None):
+    """Prune only completed session history while the caller holds the app lock."""
+    if not shutil.rmtree.avoids_symlink_attacks:
+        return
+    now = time.time() if now is None else now
+    # Anchor every directory component below the library to an fd; a redirect
+    # anywhere in the app or managed/session path cannot select another tree.
+    from contextlib import ExitStack
+    try:
+        with ExitStack() as opened:
+            def directory(name, parent=None):
+                fd = os.open(name, DIR_NOFOLLOW, dir_fd=parent)
+                opened.callback(os.close, fd)
+                return fd
+
+            managed = directory("managed", directory(app))
+            sessions = directory("sessions", managed)
+            protected = set()
+            for pointer, log in (("last-run.log", "stdout.log"), ("last-logd.log", "logd.log")):
+                try:
+                    kind = os.stat(pointer, dir_fd=managed, follow_symlinks=False).st_mode
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(kind):  # legacy, unversioned logs are outside retention
+                    continue
+                if not stat.S_ISLNK(kind):
+                    return
+                target = Path(os.readlink(pointer, dir_fd=managed))
+                if (len(target.parts) != 3 or target.parts[0] != "sessions"
+                    or not SESSION_ID.fullmatch(target.parts[1]) or target.parts[2] != log):
+                    return  # cannot safely determine which record a nonstandard pointer protects
+                protected.add(target.parts[1])
+            current = read_session_metadata(managed)
+            id_ = current.get("session_id") if isinstance(current, dict) else None
+            if not isinstance(id_, str) or not SESSION_ID.fullmatch(id_):
+                return
+            protected.add(id_)
+
+            complete = []
+            for name in os.listdir(sessions):
+                if not SESSION_ID.fullmatch(name):
+                    continue
+                try:
+                    folder = os.open(name, DIR_NOFOLLOW, dir_fd=sessions)
+                    try:
+                        record = read_session_metadata(folder)
+                    finally:
+                        os.close(folder)
+                except OSError:
+                    continue
+                if not isinstance(record, dict) or record.get("session_id") != name or record.get("package") != app.name:
+                    continue
+                status, ended, started = (record.get(key) for key in ("state", "ended_at", "started_at"))
+                if status not in FINISHED_SESSION or not all(
+                    type(value) in (int, float) and 0 < value <= now for value in (started, ended)
+                ) or started > ended:
+                    continue
+                complete.append((ended, name, status))
+            complete.sort(reverse=True)
+            protected.update(item[1] for item in complete[:3])
+            failed = next((name for _, name, status in complete if status in ("failed", "timed_out")), None)
+            if failed:
+                protected.add(failed)
+
+            for ended, name, _ in complete:
+                if ended > now - SESSION_RETENTION or name in protected:
+                    continue
+                try:
+                    folder = os.open(name, DIR_NOFOLLOW, dir_fd=sessions)
+                    try:
+                        if not session_logs_only(folder):
+                            continue
+                    finally:
+                        os.close(folder)
+                    shutil.rmtree(name, dir_fd=sessions)
+                except OSError:
+                    continue
+    except OSError:
+        return  # missing/no longer installed, or a nonstandard/unreadable tree
+
+
+def read_session_metadata(directory):
+    try:
+        fd = os.open("session.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if stat.S_ISREG(info.st_mode) and info.st_size <= 65536:
+                encoded = stream.read(65537)
+                if len(encoded) <= 65536:
+                    return json.loads(encoded)
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def session_logs_only(directory):
+    """Leave unrecognized artifacts and redirected paths in place."""
+    for entry in os.listdir(directory):
+        mode = os.stat(entry, dir_fd=directory, follow_symlinks=False).st_mode
+        if entry in SESSION_FILES and stat.S_ISREG(mode):
+            continue
+        if entry != "processes" or not stat.S_ISDIR(mode):
+            return False
+        child = os.open(entry, DIR_NOFOLLOW, dir_fd=directory)
+        try:
+            for log in os.listdir(child):
+                if log != "broker.log" and not re.fullmatch(r"[a-f0-9]{32}\.log", log):
+                    return False
+                if not stat.S_ISREG(os.stat(log, dir_fd=child, follow_symlinks=False).st_mode):
+                    return False
+        finally:
+            os.close(child)
+    return True
+
+
 class Session:
     def __init__(self, app, package, uid, session_id=None):
         self.app = app
         self.task_control = None
         self.id = session_id or uuid.uuid4().hex
-        if len(self.id) != 32 or any(c not in "0123456789abcdef" for c in self.id):
+        if not SESSION_ID.fullmatch(self.id):
             raise ValueError("Invalid session ID")
         self.directory = app / "managed/sessions" / self.id
         self.directory.mkdir(parents=True, exist_ok=True)

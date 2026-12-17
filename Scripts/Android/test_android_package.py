@@ -3012,6 +3012,98 @@ class DesktopEntryTests(unittest.TestCase):
 
 
 class SessionResultTests(unittest.TestCase):
+
+    def test_log_retention_during_normal_run(self):
+        from android_sessions import SESSION_RETENTION
+        now = 1797469000
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            app = state / "org.bifrost.fixture"
+            managed = app / "managed"
+            sessions = managed / "sessions"
+
+            def old(index, age, status="exited"):
+                path = sessions / f"{index:032x}"
+                path.mkdir(parents=True)
+                (path / "session.json").write_text(json.dumps(dict(
+                    session_id=path.name, package=app.name, state=status,
+                    started_at=now-age-5, ended_at=now-age)))
+                (path / "stdout.log").write_text("fixture")
+                return path
+
+            recent = old(1, SESSION_RETENTION - 1)
+            newer = [old(i, i) for i in range(2, 5)]
+            expired = old(5, SESSION_RETENTION)
+            process_logs = expired / "processes"
+            process_logs.mkdir()
+            (process_logs / ("f" * 32 + ".log")).write_text("child")
+            old_failure = old(6, SESSION_RETENTION + 2, "failed")
+            latest_failure = old(7, SESSION_RETENTION + 1, "failed")
+            live = old(8, SESSION_RETENTION + 3, "running")
+            corrupt = old(9, SESSION_RETENTION + 3)
+            (corrupt / "session.json").write_text("{")
+            linked = old(10, SESSION_RETENTION + 3)
+            foreign = old(11, SESSION_RETENTION + 3)
+            record = foreign / "session.json"
+            record.write_text(record.read_text().replace(app.name, "org.bifrost.other"))
+            files = old(12, SESSION_RETENTION + 3)
+            (files / "keep.txt").write_text("other data")
+            redirected = old(13, SESSION_RETENTION + 3)
+            cannot_remove = old(14, SESSION_RETENTION + 4)
+            other = state / "org.bifrost.other/managed/sessions"
+            other.mkdir(parents=True)
+            (other / "preserve.txt").write_text("other app")
+            (redirected / "processes").symlink_to(other, target_is_directory=True)
+            (sessions / ("a" * 32)).symlink_to(other, target_is_directory=True)
+            (managed / "last-run.log").symlink_to(Path("sessions") / linked.name / "stdout.log")
+            (managed / "session.json").write_bytes((newer[0] / "session.json").read_bytes())
+            (app / "package.json").write_text(json.dumps(dict(package=app.name, launcher={})))
+            (app / "save").write_text("game data")
+
+            def execute(*args):
+                session = args[-1]
+                stdout, _ = session.logs()
+                with stdout.open("wb") as log:
+                    return session.run(["/bin/true"], stdout=log)
+
+            remove_tree = shutil.rmtree
+
+            def remove_session(path, **kwargs):
+                if path == cannot_remove.name:
+                    raise PermissionError("fixture: session cannot be removed")
+                return remove_tree(path, **kwargs)
+
+            with patch("android_sessions.time.time", return_value=now), \
+                patch("android_sessions.shutil.rmtree", side_effect=remove_session), \
+                patch.object(package, "launch_session", side_effect=execute):
+                # The live session/install lock prevents even an attempted history cleanup.
+                with package.app_lock(app):
+                    with self.assertRaisesRegex(ValueError, "App is busy"):
+                        package.launch(app.name, state, Path("/unused"))
+                self.assertTrue(expired.is_dir())
+                self.assertEqual(package.launch(app.name, state, Path("/unused")), 0)
+            self.assertFalse(expired.exists())
+            self.assertFalse(old_failure.exists())
+            self.assertTrue(cannot_remove.is_dir())
+            for kept in [recent, *newer, latest_failure, live, corrupt, linked, foreign, files, redirected]:
+                self.assertTrue(kept.is_dir(), kept)
+            self.assertTrue((managed / "last-run.log").is_file())
+            self.assertEqual((app / "save").read_text(), "game data")
+            self.assertEqual((other / "preserve.txt").read_text(), "other app")
+            self.assertTrue((sessions / ("a" * 32)).is_symlink())
+
+    def test_retention_refuses_redirected_managed_history(self):
+        from android_sessions import prune_session_logs
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            old, redirect = parent / "original", parent / "org.bifrost.fixture"
+            (old / "sessions").mkdir(parents=True)
+            redirect.mkdir()
+            (redirect / "managed").symlink_to(old, target_is_directory=True)
+            with patch("android_sessions.read_session_metadata") as read:
+                prune_session_logs(redirect)
+            read.assert_not_called()
+
     def test_a_session_leaves_another_apps_unit_but_keeps_its_own_or_a_deliberate_one(self):
         from android_sessions import APP_UNIT, app_scope_name, unit_unescape
         apps = "/user.slice/user-1000.slice/user@1000.service/app.slice/"

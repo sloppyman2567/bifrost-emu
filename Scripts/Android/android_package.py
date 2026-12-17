@@ -675,13 +675,14 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
         raise ValueError("Invalid package name")
     close_state_to_others(state)
     app = state / package
-    from android_sessions import Session, app_id
+    from android_sessions import Session, app_id, prune_session_logs
     from android_managed import cancel_optimizer
     # A finished session may still be compiling the app for this launch's benefit: stop it rather than refuse.
     with app_lock(app, blocking=False, on_busy=lambda: cancel_optimizer(app / "managed")):
         metadata = json.loads((app / "package.json").read_text())
         # Installed before installs were refused for this.
         preflight.require_arm64(abi for report in metadata.get("packages", []) for abi in report.get("abis", []))
+        prune_session_logs(app)
         uid = app_id(state, package)
         with Session(app, package, uid, session_id) as session:
             return launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,

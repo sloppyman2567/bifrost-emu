@@ -12,6 +12,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Installing and using Asgard
 
+- On app launch, Asgard clears that app’s completed session logs that are at least seven days old.
+  It keeps the three latest runs, the latest failure, and any logs still linked as the app’s latest logs.
+  This does not touch saves or downloaded assets.
+
 - Asgard shows the app name and distinguishes updates from first-time installs in its progress panel.
 
 - Scrolling over the black bars around a game no longer zooms or pans the game.
