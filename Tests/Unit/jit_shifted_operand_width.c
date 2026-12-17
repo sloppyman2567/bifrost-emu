@@ -51,6 +51,27 @@ static uint32_t eor_ror8(uint32_t lhs, uint64_t rhs)
     return out;
 }
 
+/* Keep the source live across both rotations. Reading X for the W result
+ * checks that the old high half is cleared, not just hidden by a C cast. */
+__attribute__((noinline))
+static int distinct_rotates(uint64_t source, uint64_t mask)
+{
+    uint64_t w, x, original, nzcv;
+    __asm__ volatile(
+        "cmp %4, %4\n"
+        "ror %w0, %w4, #8\n"
+        "ror %1, %4, #41\n"
+        "eor %2, %4, %5\n"
+        "mrs %3, nzcv"
+        : "=&r"(w), "=&r"(x), "=&r"(original), "=&r"(nzcv)
+        : "r"(source), "r"(mask)
+        : "cc");
+    uint32_t low = (uint32_t)source;
+    return w == (uint32_t)((low >> 8) | (low << 24)) &&
+           x == ((source >> 41) | (source << 23)) &&
+           original == (source ^ mask) && (nzcv & 0xF0000000u) == 0x60000000u;
+}
+
 int main(void)
 {
     const uint64_t high_bits_set = 0x12345678ABCDEF01ULL;
@@ -65,6 +86,8 @@ int main(void)
              (0x10u ^ (((uint32_t)high_bits_set >> 8) |
                        ((uint32_t)high_bits_set << 24))),
              "eor_w_ror_wraps_at_32");
+    CHECK(distinct_rotates(high_bits_set, 0xFEDCBA9876543210ULL),
+          "distinct_ror_w_and_x_keep_source_width_and_nzcv");
 
     /* Constants in one block exercise IR folding as well as codegen. */
     uint32_t folded;

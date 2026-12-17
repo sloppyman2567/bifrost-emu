@@ -2,6 +2,35 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Avoid copying a source for an immediate rotate (2026-12-17)
+
+A nonzero immediate rotate whose host result and source occupy different
+registers now uses BMI2 `RORX`. The same-register, zero-count and no-BMI2
+paths keep their previous encoding. A W result still clears the upper
+half, the compiler's NZCV handling stays the same, and the bitfield
+extract path shares the instruction encoding.
+
+The exact 44-Arm NDK r30 mixed loop goes from 183 to 182 x86 instructions,
+with its 6,137 emitted bytes unchanged. The checked-in zstd 1.6.0 decoder
+runs its XXH64 block at guest PC `0x406f80`: the repeated path, including
+the existing epoch check, goes from 51 to 47 x86 instructions and its
+whole emitted block from 612 to 608 bytes. Decoding the same 19.4 MB
+corpus reproduced the original bytes.
+
+Against `b03eb096`, both 24-pair counter runs on different physical cores
+retired fewer instructions in every pair: about 0.49% for mixed and
+0.55% for zstd. Paired CPU results ranged from +0.84% to -2.48% for mixed
+and +0.06% to -1.84% for zstd; each interquartile range crossed zero.
+The matched cold-compile control also did not establish a timing change.
+This is a code-size/instruction win on the named paths, not a speed or
+game FPS claim.
+
+The W/X test, a 1,152-case QEMU oracle for widths, aliases, counts and
+NZCV, the stock JIT suite and disk-cache regressions passed. The Android
+runtime warmed 4,967 entries and verified 4,965 with no byte or typed
+mismatch (one differently shaped entry excluded from comparison).
+The supported emulated Haswell and forced non-RORX path also passed.
+
 ## Keep more mixed-workload FP values in registers (2026-12-17)
 
 In the NDK r30 mixed Android benchmark loop, a standalone indexed packed

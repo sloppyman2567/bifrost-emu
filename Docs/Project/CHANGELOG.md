@@ -22,6 +22,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   The mixed integer, NEON and floating-point benchmark loop emits two fewer x86 instructions.
 - Kept indexed fused multiply-add and signed fixed-point conversion in their existing registers
   where possible. This removes three more x86 instructions from the mixed benchmark loop.
+- On BMI2 hosts, immediate rotates can write a different register without a separate copy.
+  This removes one x86 instruction from the mixed Android loop and four from zstd's checksum loop.
 
 
 ## [2.0.1]

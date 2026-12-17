@@ -105,6 +105,15 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
              !(pinned_host_regs_ & (1u << home))))) return home;
         return alloc_reg_excluding(home, excluded);
     };
+    const auto emit_rorx_imm = [&](int d, int s, bool wide, uint8_t count) {
+        // VEX.LZ.F2.0F3A F0 /r ib; R and B are inverted.
+        emit_byte(0xC4);
+        emit_byte(0x43 | (d < 8 ? 0x80 : 0) | (s < 8 ? 0x20 : 0));
+        emit_byte(wide ? 0xFB : 0x7B);
+        emit_byte(0xF0);
+        emit_byte(modrm(3, d & 7, s & 7));
+        emit_byte(count);
+    };
     switch (inst.op) {
         case IROp::CRC32: {
             const auto p = inst.crc32_params();
@@ -472,26 +481,32 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                         d = s1;
                     } else {
                         d = result_reg(inst.src1, s1);
-                        if (d != s1) emit_mov_reg(d, s1);
                     }
-                    bool is_32bit = (inst.gpr_shift_params().width == 32);
+                    const bool is_32bit = inst.gpr_shift_params().width == 32;
+                    const uint8_t count = static_cast<uint8_t>(cnt & (is_32bit ? 0x1F : 0x3F));
+                    // Only replace the copy plus rotate. A same-register
+                    // ROR is shorter; a zero count keeps the old W-write rule.
+                    const bool rorx = d != s1 && count && inst.op == IROp::ROR &&
+                                      has_bmi2() && !dbg().no_rorx;
+                    if (d != s1 && !rorx) emit_mov_reg(d, s1);
                     int kind = (inst.op == IROp::SHL) ? 4
                              : (inst.op == IROp::SHR) ? 5
                              : (inst.op == IROp::SAR) ? 7 : 1;
-                    if (is_32bit) {
+                    if (rorx) {
+                        emit_rorx_imm(d, s1, !is_32bit, count);
+                    } else if (is_32bit) {
                         // 32-bit op: count mod 32 (ARM W-shift semantics),
                         // 32-bit form (no REX.W) so upper container zeroes.
-                        uint8_t c = static_cast<uint8_t>(cnt & 0x1F);
-                        if (c) {  // shl/shr/sar/ror r32d, imm8
+                        if (count) {  // shl/shr/sar/ror r32d, imm8
                             if (d >= 8) emit_byte(0x41);
-                            emit_byte(0xC1); emit_byte(modrm(3, kind, d & 7)); emit_byte(c);
+                            emit_byte(0xC1); emit_byte(modrm(3, kind, d & 7)); emit_byte(count);
                         } else if (cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_]) {
                             // A skipped shift still owes its fused zero extension.
                             if (d >= 8) emit_byte(0x45);
                             emit_byte(0x89); emit_byte(modrm(3, d & 7, d & 7));
                         }
                     } else {
-                        emit_shift_imm8(d, kind, static_cast<uint8_t>(cnt & 0x3F));
+                        emit_shift_imm8(d, kind, count);
                     }
                     if (inst.dest == inst.src1) {
                         vreg_dirty_[inst.dest] = true;
@@ -963,11 +978,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     else if (imms == top) shr_imm(immr);    // lsr
                     else if (flen <= 31) {
                         if (rorx_extract) {
-                            // rorx d, s1, immr (VEX.LZ.F2.0F3A F0 /r ib): R and B are inverted in the VEX prefix.
-                            emit_byte(0xC4);
-                            emit_byte(static_cast<uint8_t>(0xE3 & ~((((d >> 3) & 1) << 7) | (((s1 >> 3) & 1) << 5))));
-                            emit_byte(width == 64 ? 0xFB : 0x7B);
-                            emit_byte(0xF0); emit_byte(modrm(3, d & 7, s1 & 7)); emit_byte(static_cast<uint8_t>(immr));
+                            emit_rorx_imm(d, s1, width == 64, static_cast<uint8_t>(immr));
                         } else {
                             shr_imm(immr);
                         }

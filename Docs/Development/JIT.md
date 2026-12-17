@@ -103,6 +103,12 @@ change which access faults or which state the guest sees.
 Atomics and exclusive accesses must preserve order and the shared reservation protocol
 even when they run entirely in generated code. `DMB LD` and `DMB ST` need no host
 instruction; full `DMB` and `DSB` use a locked x86 operation. Both remain barriers in the IR.
+
+### Integer arithmetic
+
+When BMI2 is available, a nonzero immediate rotate that writes a different host
+register uses one `RORX` instead of a copy and a rotate. In-place and zero-count
+rotates keep their old form. `BIFROST_NO_RORX=1` restores the copy and rotate.
 See [the integer emitters](../../Source/FrostJIT/CodeGen/Integer/) and the source contracts
 for the supported paths.
 
