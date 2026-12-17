@@ -2479,10 +2479,12 @@ operation: guest state moves 31.8%, memory with guards 34.0%, FP and SIMD 13.2%,
 8,793 self-loops among 776,478 blocks. Register passing: 275,562 edges into the register entry, 66,865 into a
 partial stub, 194,338 into the plain entry of a block that has one.
 
-The section split is the one this morning's runs showed (entry 18.1–23.4%, exit 8.8–9.6%), and guest state
-moves are still about a third of the body: the two commits work inside loops of float code, and this game's
-time is in short non-loop blocks. Block edges (entry plus exit, about 30% of JIT samples) are the cross-block
-cost a region or vector hand-over would go after; raising the loop size limit would not reach most of it.
+The entry and exit percentages say where CPU samples landed, not how often blocks entered or exited.
+`BIFROST_PROF=1` sampled host PCs; `BIFROST_STATS_PERIOD=30` also enabled generated counters at block entries
+and self-loop backedges. The sampler counted time spent updating them. That adds work to the entry
+bucket and can change the overall split; the exit bucket also includes control-flow work beyond
+register writeback. There's no matched stats-off run, so the roughly 30% combined share isn't a
+measure of normal gameplay, of cross-block work a region could remove, or of latency or FPS.
 
 ## Loops cut by another block's start, and fcmp exits that keep a loop whole (2026-11-28)
 
