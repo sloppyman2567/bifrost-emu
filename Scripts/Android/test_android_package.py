@@ -5486,6 +5486,9 @@ class PackageTests(unittest.TestCase):
                 package.launch("org.bifrost.fixture", state, Path("/must/not/execute"))
         finally:
             configuration.write_text(original)
+        # ANativeActivity_onCreate increments one byte on every launch.
+        save = root / "data/user/0/org.bifrost.fixture/files/save"
+        launches = 0
         for mode in ("jit", "interp"):
             for backend in ("builtin", "plugin"):
                 cmd = [
@@ -5525,14 +5528,9 @@ class PackageTests(unittest.TestCase):
                 self.assertNotRegex(
                     result.stdout + result.stderr + log, r"Fatal signal|\[crash\]|CANNOT LINK"
                 )
+                launches += 1
+                self.assertEqual(save.read_bytes(), bytes([launches]))
                 print(f"APK Bionic/Wayland: {mode} {backend} passed", flush=True)
-        self.assertEqual(
-            (
-                state
-                / "org.bifrost.fixture/rootfs/data/user/0/org.bifrost.fixture/files/save"
-            ).read_bytes(),
-            b"\x06",
-        )
         # Diagnostics run constructors without invoking Activity callbacks or JNI.
         result = subprocess.run([
             "python3", str(ROOT / "Scripts/Android/android_package.py"), "--state-root", str(state),
@@ -5574,13 +5572,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(
             self.install(reordered, state)["guest_code"], metadata["guest_code"]
         )
-        self.assertEqual(
-            (
-                state
-                / "org.bifrost.fixture/rootfs/data/user/0/org.bifrost.fixture/files/save"
-            ).read_bytes(),
-            b"\x06",
-        )
+        self.assertEqual(save.read_bytes(), bytes([launches]))
 
     def test_invalid_install_does_not_replace_existing_package(self):
         state = self.work / "rollback-state"
@@ -6195,9 +6187,12 @@ class PackageTests(unittest.TestCase):
         self.assertRegex(text, r"SURFACE_FORMATS_CODEC frames=[1-9]", text[-30000:])
         for marker in ("APP_SURFACE_REARM", "APP_SURFACE_UNREADABLE", "has been abandoned"):
             self.assertNotIn(marker, text, marker)
-        # The consumer logs each change of the frames' HAL format: YUV_420_888 (0x23) from the decoder and the YUV writer,
-        # RGBA_8888 (0x1), then both again.
+        # Only format changes are logged. A YV12 decoder adds a transition before the first
+        # YUV_420_888 writer. A YUV_420_888 decoder shares that writer's first entry.
         formats = re.findall(r"APP_SURFACE_FRAME_FORMAT 0x([0-9a-f]+) \d+x\d+", text)
+        if formats[:1] == ["32315659"]:
+            self.assertIn("APP_SURFACE_FRAME_FORMAT 0x32315659 64x64", text)
+            formats = formats[1:]
         self.assertEqual(formats[:4], ["23", "1", "23", "1"], text[-30000:])
         # The view has a fixed even size, so the YUV writer works on any host window (its planes need an even size).
         self.assertIn("APP_SURFACE android.view.SurfaceView 640x360", text)

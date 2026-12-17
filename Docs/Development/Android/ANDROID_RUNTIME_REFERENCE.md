@@ -1128,6 +1128,8 @@ emulated CPU instead of the host: video stays available, and is slower.
   frame rate guest-render-bound. Checked with `FrameworkSurfaceBuffersProbe` (known YUV and RGBA frames read back pixel
   for pixel, the producer switching on one reader, `lockCanvas`, an RGB_565 refusal) and `ManagedSurfaceFormats` (a real VP9
   decode, then each producer, into a SurfaceView in a window; it fails on the old reader with the abandoned queue).
+  The decoder can start with YV12 or YUV_420_888. The test checks that the writers then alternate
+  between YUV_420_888 and RGBA_8888 twice on the same queue.
   Not run with a real Vulkan game or in YouTube itself.
   Binding seeds the host surface with the BufferQueue's creation dimensions;
   subsequent SurfaceView geometry controls its size. For an aliased native

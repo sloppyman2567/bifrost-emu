@@ -939,19 +939,21 @@ pinned real-media bundle above. It builds and signs a
 base/split NativeActivity fixture with actual AAPT2/API-35 manifest resources
 and apksigner. All four JIT/interpreter and built-in/plugin combinations
 pass lifecycle, pthread/TLS, split-asset, save persistence, EGL pixel readback
-and service-handle invocation checks. The signed fixture also verifies sibling
+and service-handle invocation checks. The test checks the saved counter after
+each launch and again after reinstalling the splits in a different order.
+The signed fixture also verifies sibling
 dependency loading, mixed integer/FP/string/stack variadic logs, a known CRC,
 an independently generated compressed stream and zlib round trips. Its two
 libraries pass the standalone loading probe. Ordered preloads and a real guest
 exit-handler failure also pass: the latter preserves `LOAD_OK` while failing
-the command with guest exit 23. The six host test cases also cover path
+the command with guest exit 23. The host tests also cover path
 and symlink rejection, input growth bounds, signature tampering, signer mismatch,
 version mismatch, downgrade prevention, reordered reinstall, modified installed
 code, and native-launcher boundaries. An additional signed managed fixture now tests
 ART Activity startup, resource labels, persistent preferences and ordered
 Activity.finish teardown over two launches; see the managed launcher guide.
 The real Media NDK additionally passes 256 repeated metadata ownership/type
-cycles per fixture process in all six backend/execution-mode combinations.
+cycles per fixture process in each of those four combinations.
 These checks exercise metadata, not Android media services or decoding.
 Modified installed media libraries and namespace configuration are rejected
 before the emulator can execute.
