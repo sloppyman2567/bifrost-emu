@@ -41,6 +41,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <string>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #include <thread>
@@ -564,16 +565,22 @@ void Emulator::exit_by_guest_signal() {
     // Guest and host Linux share signal numbers (asm-generic and x86_64).
     if (signo <= 0 || signo >= NSIG) return;
     std::fflush(nullptr);
-    // The guest died, not the emulator: never write a host core of it.
-    struct rlimit nodump;
-    if (::getrlimit(RLIMIT_CORE, &nodump) == 0) {
-        nodump.rlim_cur = 0;
-        ::setrlimit(RLIMIT_CORE, &nodump);
-    }
     struct sigaction act {};
     act.sa_handler = SIG_DFL;
     sigfillset(&act.sa_mask);
     ::sigaction(signo, &act, nullptr);
+    // This is an intentional guest death. Linux ignores RLIMIT_CORE for
+    // piped core dumps, which can hold the child's parent in wait4.
+    // Change dumpability only now, so genuine host crashes keep their cores.
+    if (::prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L) != 0) {
+        // If a sandbox denies prctl, still suppress ordinary core files
+        // where possible and deliver the original signal.
+        struct rlimit nodump;
+        if (::getrlimit(RLIMIT_CORE, &nodump) == 0) {
+            nodump.rlim_cur = 0;
+            ::setrlimit(RLIMIT_CORE, &nodump);
+        }
+    }
     ::kill(::getpid(), signo);
     // Every thread may block it; unblock only while waiting here.
     sigdelset(&act.sa_mask, signo);

@@ -2174,6 +2174,58 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(window.cards[window.order[0]].icon.width(), 88)
         self.assertTrue(window.cards[window.order[0]].gear.isVisible())
 
+    def test_layout_roundtrip_by_mouse_without_a_controller(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.window
+        self.assertTrue(window.library_menu_button.isVisible())
+        QTest.mouseClick(window.library_menu_button, Qt.MouseButton.LeftButton)
+        gamepad = next(row for row in window.sheet.rows if row.accessibleName() == "Gamepad layout")
+        QTest.mouseClick(gamepad.name, Qt.MouseButton.LeftButton)
+        self.settle(lambda: window.big)
+        self.assertFalse(window.library_menu_button.isVisible())
+        self.assertEqual(self.settings.value("layout"), "big")
+        hint = next(text for _, text in window.hint_parts if text.text() == "Library menu")
+        QTest.mouseClick(hint, Qt.MouseButton.LeftButton)
+        desktop = next(row for row in window.sheet.rows if row.accessibleName() == "Desktop layout")
+        QTest.mouseClick(desktop.name, Qt.MouseButton.LeftButton)
+        self.settle(lambda: not window.big)
+        self.assertTrue(window.library_menu_button.isVisible())
+        self.assertEqual(self.settings.value("layout"), "desktop")
+
+    def test_layout_roundtrip_by_keyboard_without_a_controller(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.window
+        window.activateWindow()
+        self.settle(window.isActiveWindow)
+        window.search.setFocus()
+        for _ in range(20):
+            if window.library_menu_button.hasFocus():
+                break
+            QTest.keyClick(self.qt.focusWidget(), Qt.Key.Key_Tab)
+        self.assertTrue(window.library_menu_button.hasFocus())
+        QTest.keyClick(window.library_menu_button, Qt.Key.Key_Space)
+        gamepad = next(row for row in window.sheet.rows if row.accessibleName() == "Gamepad layout")
+        for _ in window.sheet.rows:
+            if gamepad.hasFocus():
+                break
+            QTest.keyClick(self.qt.focusWidget(), Qt.Key.Key_Down)
+        self.assertTrue(gamepad.hasFocus())
+        QTest.keyClick(gamepad, Qt.Key.Key_Return)
+        self.settle(lambda: window.big and window.isActiveWindow())
+        QTest.keyClick(window, Qt.Key.Key_L, Qt.KeyboardModifier.AltModifier)
+        self.settle(lambda: window.sheet is not None)
+        desktop = next(row for row in window.sheet.rows if row.accessibleName() == "Desktop layout")
+        for _ in window.sheet.rows:
+            if desktop.hasFocus():
+                break
+            QTest.keyClick(self.qt.focusWidget(), Qt.Key.Key_Down)
+        self.assertTrue(desktop.hasFocus())
+        QTest.keyClick(desktop, Qt.Key.Key_Return)
+        self.settle(lambda: not window.big)
+        self.assertEqual(self.settings.value("layout"), "desktop")
+
     def test_the_hints_name_the_pads_buttons_and_the_focused_apps_action(self):
         import android_gamepad as pads
         window = self.pad_window(layout="big")

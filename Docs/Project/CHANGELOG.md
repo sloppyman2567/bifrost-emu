@@ -8,6 +8,26 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.0.1]
+
+### Runtime fixes
+
+- Fixed guests hanging on fatal exit while Linux collected a crash dump of Bifrost.
+  Parent processes still receive the original signal, and emulator crashes still get host diagnostics.
+
+### Installing and using Asgard
+
+- The desktop layout has a **Library menu** button to switch back to the gamepad layout. **Alt+L** opens
+  the same menu in either layout.
+
+### Documentation
+
+- Shortened the [FrostJIT guide](../Development/JIT.md), mapped the [Asgard launch and runtime architecture](../Development/Android/ANDROID_RUNTIME.md),
+  and clarified [how Linux programs start](../Development/ARCHITECTURE.md). Updated the [roadmap](roadmap.md)
+  to mark shipped setup features and remove the old Azur Lane login item.
+- Updated the [performance notes](../Development/PERFORMANCE.md) with multithreaded Linux CoreMark measurements
+  and a rerun of the Android mixed workload against native x86-64. These are measurements, not new speedups in 2.0.1.
+
 ## [2.0.0] — a new app library, per-app Google accounts, GPU texture conversion and a faster JIT (2026-12-16)
 
 ### Installing and using Asgard
