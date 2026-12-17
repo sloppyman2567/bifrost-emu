@@ -922,8 +922,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
     `pads` is the gamepad backend (see android_gamepad): None opens SDL3's, False leaves gamepads out."""
     try:
         from qt_binding.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
-        from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QLinearGradient, QPainter,
-                                 QPainterPath, QPalette, QPixmap)
+        from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter,
+                                 QPainterPath, QPalette, QPixmap, QShortcut)
         from qt_binding.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                      QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                      QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
@@ -1238,6 +1238,22 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
     PadRow = pad_row_class()
 
+    class SheetRow(PadRow):
+        """Menu actions accept mouse clicks as well as the existing keyboard/pad input."""
+        def mousePressEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.setFocus()
+                event.accept()
+            else:
+                super().mousePressEvent(event)
+
+        def mouseReleaseEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+                event.accept()
+                self.step(1)
+            else:
+                super().mouseReleaseEvent(event)
+
     class Sheet(QFrame):
         """A menu or a question drawn inside the library window: a dimmed backdrop over it and a panel of rows. The gamepad
         layout uses these in place of popup menus and message boxes, which are windows of their own and take keys and focus
@@ -1256,7 +1272,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 note = muted(QLabel(message)); note.setWordWrap(True); column.addWidget(note); column.addSpacing(4)
             self.rows = []
             for text, run, enabled, tone in entries:
-                row = PadRow(text, None, (lambda d, run=run: self.choose(run) if d > 0 else None), (lambda enabled=enabled: enabled), tone)
+                row = SheetRow(text, None, (lambda d, run=run: self.choose(run) if d > 0 else None), (lambda enabled=enabled: enabled), tone)
+                row.setAccessibleName(text)
                 column.addWidget(row); self.rows.append(row)
             outer.addWidget(self.panel)
             self.setGeometry(body.rect()); self.show(); self.raise_()
@@ -1702,6 +1719,13 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             titles = QVBoxLayout(); titles.setSpacing(0)
             self.heading = scaled(QLabel("App library"), 1.8, True); titles.addWidget(self.heading)
             self.summary = muted(QLabel()); titles.addWidget(self.summary)
+            self.library_menu_button = QPushButton("Library menu")
+            self.library_menu_button.setObjectName("ghost")
+            self.library_menu_button.setToolTip("Open the library menu (Alt+L)")
+            self.library_menu_button.clicked.connect(self.launcher_menu)
+            titles.addWidget(self.library_menu_button, alignment=Qt.AlignmentFlag.AlignLeft)
+            self.library_menu_shortcut = QShortcut(QKeySequence("Alt+L"), self)
+            self.library_menu_shortcut.activated.connect(self.launcher_menu)
             heading.addLayout(titles); heading.addStretch()
             self.search = QLineEdit(); self.search.setObjectName("search"); self.search.setPlaceholderText("Search apps")
             self.search.setClearButtonEnabled(True)
@@ -1967,7 +1991,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             font = QFont(base_font)
             if on: font.setPointSizeF(font.pointSizeF() * BIG_FONT)
             application.setFont(font)
-            for widget in (self.search, self.sort_button, self.google_button, self.install_button, self.developer_box):
+            for widget in (self.library_menu_button, self.search, self.sort_button, self.google_button,
+                           self.install_button, self.developer_box):
                 widget.setVisible(not on)
             if self.steam_button is not None: self.steam_button.setVisible(not on)
             self.hints.setVisible(on); self.clock.setVisible(on); self.heading.setText("Asgard" if on else "App library")
@@ -2073,7 +2098,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if self.sheet_widget is not None: self.sheet_widget.reposition()
 
         def launcher_menu(self):
-            """Start: what the toolbar does with a mouse, as a menu a pad can walk."""
+            """Open the same Library menu from either layout and every input method."""
+            if self.sheet_active(): return
             setup = bool(self.setup_status and self.setup_status["can_set_up"] and not self.setting_up)
             self.show_sheet("Library", [
                 *([("Set up Asgard…", self.setup_asgard, True, "")] if setup else []),

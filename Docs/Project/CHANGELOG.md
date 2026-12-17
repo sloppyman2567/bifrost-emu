@@ -12,6 +12,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Installing and using Asgard
 
+- The desktop layout has a **Library menu** button to switch back to the gamepad layout. **Alt+L** opens
+  the same menu in either layout.
+
 - The AppImage installer lets you choose Android games with Asgard or just ARM64 Linux apps.
   It checks free space, shows the current step and keeps the log under **Show details**.
   You can open Asgard directly after a first install.

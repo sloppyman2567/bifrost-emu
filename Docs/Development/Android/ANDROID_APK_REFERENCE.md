@@ -544,8 +544,10 @@ button does, which is how a mouse reaches the Start menu; nothing else here need
 Google account and Developer are left out; Start has the first two).
 
 The layout is the `layout` setting (Qt settings, `Asgard/Library`): `desktop` for the grid of cards, anything else for the
-gamepad layout (the default; earlier versions wrote `auto` or `big`). The Start menu's "Desktop layout" and "Gamepad layout"
-entries change it for good, and the gamepad layout goes full screen with it. In Steam's Game Mode or a gamescope session the
+gamepad layout (the default; earlier versions wrote `auto` or `big`). The Library menu remembers the selected layout.
+Open it with the **Library menu** button on desktop, the clickable hint in the gamepad layout, **Alt+L** in either layout,
+or controller **Start/Options**. Choose **Gamepad layout** or **Desktop layout**. Switching to gamepad layout also goes
+full screen. In Steam's Game Mode or a gamescope session the
 library opens full screen in either layout, and `asgard launcher --fullscreen` does that anywhere. Game Mode is recognised by
 `SteamGamepadUI=1` (what one forum report found Steam setting; Valve documents no such variable) or `GAMESCOPE_WAYLAND_DISPLAY`,
 neither verified here. When an app ends, the library in the gamepad layout asks for the focus back; a maximised library

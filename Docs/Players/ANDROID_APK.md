@@ -109,6 +109,7 @@ Asgard stores the sign-in unencrypted. Keep your Android data folder private.
   especially after an update. **Open full log** shows what happened.
 - **No window?** Start from a Linux desktop, not a text console. Android windows need SDL3.
 - **Can't find a game?** Choose **Library menu → Desktop layout** and search by title or package name.
+  To switch back, click **Library menu → Gamepad layout** or open the menu with **Alt+L**.
 
 ## Uninstall and reset
 
