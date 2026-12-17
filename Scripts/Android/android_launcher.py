@@ -2320,11 +2320,15 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def reflow(self, order=None):
             if order is not None: self.order = order
-            focused = application.focusWidget()      # taking the cards out of their layout drops the focus
+            focused = application.focusWidget()
             keep = focused.app["package"] if focused is not None and focused.objectName() == "card" else None
             hero = focused if focused in (self.hero_play, self.hero_settings) else None
-            for card in self.cards.values():
-                (self.row if self.big else self.grid).removeWidget(card); card.hide()
+            # Hiding a focused Play button moves focus to the next card. Hiding every
+            # card in turn scrolls the desktop grid to the bottom when a launch reorders it.
+            visible = set(self.order)
+            for package, card in self.cards.items():
+                (self.row if self.big else self.grid).removeWidget(card)
+                if self.big or package not in visible: card.hide()
             previous = None
             self.order = [package for package in self.order if package in self.cards]
             if self.big:                             # one row: Up and Down have nowhere to go

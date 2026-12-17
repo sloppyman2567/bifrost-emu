@@ -12,6 +12,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Installing and using Asgard
 
+- In Asgard’s desktop layout, starting a game with **Recently played** selected no longer scrolls
+  the library to the bottom.
+
 - On app launch, Asgard clears that app’s completed session logs that are at least seven days old.
   It keeps the three latest runs, the latest failure, and any logs still linked as the app’s latest logs.
   This does not touch saves or downloaded assets.

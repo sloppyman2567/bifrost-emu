@@ -1307,6 +1307,32 @@ class LauncherLibraryTests(unittest.TestCase):
         self.settings.setValue("sort", "nonsense")
         self.assertEqual(self.open_window().sort_mode, "name")
 
+    def test_playing_a_game_keeps_the_desktop_scroll_position_when_recent_games_reorder(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.window
+        self.settle(lambda: not window.refreshing)
+        window.set_sort("played")
+        self.fill(36)
+        bar = window.scroll.verticalScrollBar()
+        card = window.cards[window.order[window.columns]]
+        bar.setValue(card.y())
+        before = bar.value()
+        self.assertTrue(0 < before < bar.maximum())
+        callbacks = []
+        with patch.object(window, "command", lambda args, done: callbacks.append(done)):
+            QTest.mouseClick(card.action, Qt.MouseButton.LeftButton)
+            self.settle()
+            package = card.app["package"]
+            self.assertEqual(window.pending[package], "play")
+            callbacks.pop()(0, "")  # launch completed, triggering a fresh listing
+            apps = [dict(app, session={"state": "running", "started_at": 100}) if app["package"] == package else app
+                    for app in window.apps]
+            callbacks.pop()(0, json.dumps(apps))
+            self.settle()
+        self.assertEqual(window.order[0], package)
+        self.assertEqual(bar.value(), before)
+
     def test_cards_show_the_recorded_compatibility_status(self):
         from android_launcher import compat_badge
         self.assertEqual(compat_badge({"status": "playable", "evidence": "Plays.", "notes": ["A note."]}),
