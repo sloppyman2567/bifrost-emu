@@ -2497,7 +2497,7 @@ private:
         const int pin = arch_pin_[dest];
         return pin == excl1 || pin == excl2 ? -1 : pin;
     }
-    void scan_pin_reads(const std::vector<IRInst>& insts);
+    void scan_pin_reads(const std::vector<IRInst>& insts, bool allow_handoff);
     static bool pin_readable(const IRInst& inst, uint16_t v);
     void materialize_scaled();
     // ── Block-local constant tracking ────────────────────────────────

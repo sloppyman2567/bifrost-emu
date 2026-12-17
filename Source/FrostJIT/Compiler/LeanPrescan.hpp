@@ -94,5 +94,9 @@ struct LeanPrescan {
     // allocator maps to the pin. No scratch vreg is ever mapped to the pin (`reg_vreg_[vreg_home_[v]] == v` holds).
     // Likewise for the new value of an in-place update (pin_result_). Indexed by vreg; empty without pins.
     std::vector<uint8_t> pin_alias_;
+    // An adjacent full-width LOAD_REG/STORE_REG can copy straight between two pins.
+    // At the store, use the old pin (source guest register + 1); subsequent readers
+    // use pin_alias_ for the new pin. Empty unless a handoff was proved.
+    std::vector<uint8_t> pin_handoff_src_;
 };
 } // namespace arm64emu

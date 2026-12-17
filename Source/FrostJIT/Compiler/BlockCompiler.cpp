@@ -1418,7 +1418,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     scan_covered_guards(ir_block.insts);
     scan_pin_inplace(ir_block.insts);
     scan_pin_dests(ir_block.insts);
-    scan_pin_reads(ir_block.insts);
+    scan_pin_reads(ir_block.insts, loop_block && copy_pin < 0 && !has_brcond_skip);
     // Every write to a copy pin is an adjacent LOAD_MEM + STORE_REG
     // folded by scan_pin_dests. Keep all unpinned writes eager.
     if (copy_pin >= 0) keep_store_dest_ = false;
@@ -1599,7 +1599,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         if (!pin_alias_.empty() && inst.op != IROp::LOAD_REG) {
             // Operands that are a pinned register's value read the pin (scan_pin_reads).
             const auto alias = [&](uint16_t v) -> int { return v > 32 && v < 4096 ? pin_alias_[v] : 0; };
-            const int a1 = pin_in_place ? 0 : alias(to_compile->src1), a2 = alias(to_compile->src2);
+            const int handoff = pin_handoff_src_.empty() ? 0 : pin_handoff_src_[i];
+            const int a1 = handoff ? handoff : (pin_in_place ? 0 : alias(to_compile->src1));
+            const int a2 = alias(to_compile->src2);
             if (a1 || a2) {
                 if (to_compile == &inst) in_place = inst;
                 if (a1) in_place.src1 = static_cast<uint16_t>(a1 - 1);
@@ -1680,6 +1682,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     pin_result_.clear();
     pin_dest_.clear();
     pin_alias_.clear();
+    pin_handoff_src_.clear();
     sext_load_done_ = SIZE_MAX;
     lazy_load_vreg_ = -1;
     scaled_vreg_ = -1;

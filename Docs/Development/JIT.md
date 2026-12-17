@@ -57,8 +57,10 @@ A self-loop can keep selected guest general-purpose registers in fixed host regi
 across iterations. Helper calls, exits and allocator pressure limit which registers qualify.
 A hot multithreaded scalar loop with an unconditional back edge can also keep its pins
 when the repeat profile and actual IR qualify. Back edges still check for interruption.
-Exits and faults publish the live pinned values even when their allocator mappings are
-marked clean. See `Compiler/SideExit.cpp` and the [pinning contracts](../../Source/FrostJIT/AGENTS.md).
+A full-width copy between two pins can keep later readers on the destination pin if it
+is not rewritten before or during their last use. The guest writes and memory accesses
+still happen in order. Exits and faults publish the live pinned values even when their
+allocator mappings are marked clean. See `Compiler/SideExit.cpp` and the [pinning contracts](../../Source/FrostJIT/AGENTS.md).
 
 ### Register passing
 

@@ -10,7 +10,9 @@
  *  F. Results computed or loaded straight into a pin, also in a register that every iteration writes before it reads: a load
  *     that faults must leave the register's last value, and the first iteration the value from before the loop. A
  *     sign-extending load into a pin skips its SEXT, so every load path must extend (run_tests.sh also runs this file with
- *     BIFROST_JIT_SOFTWARE_GUARD=1, where the guarded load declines). */
+ *     BIFROST_JIT_SOFTWARE_GUARD=1, where the guarded load declines).
+ *  G. A full-width register copy hands the value to another pin while its original pin is rewritten. Both the address
+ *     and value of a later store can use the pins they were copied into. */
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -158,6 +160,37 @@ __attribute__((noinline)) static void walk_list(uint64_t p) {
         "1: ldr x0, [x0]\n add x3, x3, #1\n mov x5, x0\n cbnz x0, 1b\n"
         : : "r"(p) : "x0", "x3", "x5", "memory", "cc");
 }
+/* G: the old x8 becomes x9, and the old x0 becomes x8. Both are still needed after their sources change. */
+__attribute__((noinline)) static uint64_t* reverse_links(uint64_t* head) {
+    uint64_t* out;
+    __asm__ volatile(
+        "mov x0, %1\n mov x8, #0\n cbz x0, 2f\n"
+        "1: mov x9, x8\n mov x8, x0\n ldr x0, [x0]\n str x9, [x8]\n cbnz x0, 1b\n"
+        "2: mov %0, x8\n"
+        : "=r"(out) : "r"(head) : "x0", "x8", "x9", "memory");
+    return out;
+}
+static void check_reverse_links(void) {
+    uint64_t links[32];
+    CHECK(reverse_links(NULL) == NULL, "reverse empty list");
+    for (int n = 1; n <= 32; ++n) {
+        for (int i = 0; i < n; ++i) links[i] = i + 1 == n ? 0 : (uint64_t)&links[i + 1];
+        uint64_t* head = links;
+        for (int r = 0; r < 4; ++r) {
+            head = reverse_links(head);
+            uint64_t* p = head;
+            for (int i = 0; i < n; ++i) {
+                int index = (r & 1) ? i : n - 1 - i;
+                CHECK(p == &links[index], "reverse n=%d round=%d node=%d", n, r, i);
+                if (p != &links[index]) return;
+                p = (uint64_t*)*p;
+            }
+            CHECK(p == NULL, "reverse n=%d round=%d ends in NULL", n, r);
+            if (p) return;
+        }
+    }
+}
+
 /* F: x2 and x5 are written first in every iteration, from loads; the first or the second load faults. */
 __attribute__((noinline)) static void walk_two(uint64_t p, uint64_t q, uint64_t n) {
     __asm__ volatile(
@@ -167,6 +200,7 @@ __attribute__((noinline)) static void walk_two(uint64_t p, uint64_t q, uint64_t 
 }
 
 int main(void) {
+    check_reverse_links();
     for (uint32_t n = 3; n < 3000; n = n * 3 + 1) {
         uint64_t got[4], w0 = 0, w3 = 0;
         for (uint32_t c = 1; c <= n; ++c) { w0 = c; w3 = (uint32_t)(w3 + c); }

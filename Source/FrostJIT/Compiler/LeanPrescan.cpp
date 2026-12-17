@@ -258,15 +258,16 @@ bool FrostJIT::pin_readable(const IRInst& inst, uint16_t v) {
     }
 }
 // Readers of a pinned register take the pin instead of a LOAD_REG copy, and readers of a value an op wrote into the pin
-// (scan_pin_inplace, scan_pin_dests) take it instead of the copy made after the op (pin_alias_). All readers of the value must qualify: one that does not needs the
-// copy anyway. Order is by op index, so a write inside a BRCOND_SKIP region counts as a write.
-void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts) {
+// (scan_pin_inplace, scan_pin_dests) take it instead of the copy made after the op (pin_alias_). All readers must qualify;
+// one that does not needs the copy anyway. Order is by op index, so a write inside a BRCOND_SKIP region counts as a write.
+void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts, bool allow_handoff) {
     pin_alias_.clear();
+    pin_handoff_src_.clear();
     if (pin_inplace_.empty()) return;  // no pins, or BIFROST_NO_PIN_INPLACE
     const size_t n = insts.size();
     pin_alias_.assign(4096, 0);
     // Every read of `v` after op `from` is a plain operand, and register `a` keeps its value until the last of them.
-    const auto can_alias = [&](uint16_t v, int a, size_t from) {
+    const auto can_alias = [&](uint16_t v, int a, size_t from, bool include_last = false) {
         size_t last = from;
         for (uint16_t u : vreg_uses_[v]) {
             if (u <= from) continue;
@@ -282,7 +283,7 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts) {
             if (!updates && !high_product && !pin_readable(insts[u], v)) return false;
             last = std::max<size_t>(last, u);
         }
-        for (size_t k = from + 1; k < last; k++)
+        for (size_t k = from + 1; k < last + include_last; k++)
             if (pin_inplace_[k] == a + 1 || pin_dest_[k] == a + 1 ||
                 (insts[k].op == IROp::STORE_REG && !insts[k].is_fp_store() && insts[k].dest == a)) return false;
         return true;
@@ -290,8 +291,26 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts) {
     for (size_t i = 0; i < n; i++) {
         const IRInst& inst = insts[i];
         if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 <= 30 && arch_pin_[inst.src1] >= 0 && !pin_skip_[i]) {
-            if (!(inst.dest > 32 && inst.dest < 4096) || !can_alias(inst.dest, inst.src1, i)) continue;
-            pin_alias_[inst.dest] = static_cast<uint8_t>(inst.src1 + 1);
+            const uint16_t v = inst.dest;
+            if (!(v > 32 && v < 4096)) continue;
+            if (can_alias(v, inst.src1, i)) {
+                pin_alias_[v] = static_cast<uint8_t>(inst.src1 + 1);
+                pin_skip_[i] = 1;
+                continue;
+            }
+            // The old pin may be overwritten before the last reader. For a plain copy,
+            // keep using the value in its new pin from the original STORE_REG onward.
+            // Neither the destination update nor any memory access moves across a guest
+            // instruction. A later rewrite (even at the last reader) needs the old lowering.
+            if (!allow_handoff || i + 1 >= n || pin_skip_[i + 1] ||
+                vreg_last_use_op_[v] <= static_cast<int>(i + 1)) continue;
+            const IRInst& st = insts[i + 1];
+            if (st.op != IROp::STORE_REG || st.is_fp_store() || st.src1 != v || st.dest > 30 ||
+                st.dest == inst.src1 || st.arm_pc != inst.arm_pc || arch_pin_[st.dest] < 0 ||
+                !can_alias(v, st.dest, i + 1, /*include_last=*/true)) continue;
+            if (pin_handoff_src_.empty()) pin_handoff_src_.assign(n, 0);
+            pin_handoff_src_[i + 1] = static_cast<uint8_t>(inst.src1 + 1);
+            pin_alias_[v] = static_cast<uint8_t>(st.dest + 1);
             pin_skip_[i] = 1;
         } else if (pin_result_[i]) {
             const uint8_t written = pin_inplace_[i] ? pin_inplace_[i] : pin_dest_[i];

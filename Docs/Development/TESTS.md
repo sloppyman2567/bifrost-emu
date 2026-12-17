@@ -94,7 +94,8 @@ rewritten, operands equal to the result, a shift count, `subs` into x0) and resu
 `ldr x0, [x0]`, two written-first registers, each faulting at several iterations); it fails with the write check of `scan_pin_reads`, the shift
 count rule, the x0 rule or `finish_pin_dest` removed. `run_tests.sh` also runs it with `BIFROST_JIT_SOFTWARE_GUARD=1`
 (`jit_pin_inplace_software_guard`), where the guarded load declines; its `sext_pins` checks fail there if a load path ignores `sext_load_`.
-It does not run threads or a game.
+It also reverses empty and populated lists to check two pin copies whose source registers
+are rewritten before the final store. It does not run threads or a game.
 
 ### Six pinned registers in loops (2026-12-08)
 
