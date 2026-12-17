@@ -65,7 +65,10 @@ $coremark_rows
       </tbody>
     </table>
   </figure>
-  <h3 class="table-title">CoreMark on 2.0.0-rc.1 (iterations per second, all threads together)</h3>
+  <h3 class="table-title">CoreMark across threads (updated December 16, 2026)</h3>
+  <p>Each score is the median of three runs, in total iterations per second. The Linux benchmarks use the same
+  CoreMark source and Clang <code>-O3</code> on both architectures; QEMU wasn't timed in this run.
+  See the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#coremark-several-threads">test setup and results</a>.</p>
   <table class="table bench">
     <thead><tr><th>Threads</th><th>Native</th><th>bifrost-emu</th><th>QEMU</th><th>bifrost-emu / native</th></tr></thead>
     <tbody>

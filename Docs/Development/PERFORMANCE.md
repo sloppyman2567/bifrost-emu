@@ -81,18 +81,25 @@ so only compare numbers from the same table.
 
 ## CoreMark, several threads
 
-Iterations per second for all threads together. These are rc.1's figures from November 25; rc.3 and rc.2 haven't been measured with several threads yet.
+**Updated December 16, 2026.** Three matched runs per engine and worker count
+on a Ryzen 7 5800X3D. These are total iterations per second across all workers,
+with the same CoreMark source and Clang `-O3` on both architectures.
 
 | Threads | Native | bifrost-emu | QEMU | bifrost-emu / native |
 |---|---|---|---|---|
-| 1 | 38,647 | 19,133 | 7,648 | 50% |
-| 2 | 76,967 | 34,916 | 16,071 | 45% |
-| 4 | 151,774 | 68,021 | 31,713 | 45% |
-| 8 | 297,122 | 130,007 | 61,101 | 44% |
-| 16 | 404,756 | 136,246 | 67,004 | 34% |
+| 1 | 44,551 | 23,779 | — | 53.4% |
+| 2 | 89,246 | 48,738 | — | 54.6% |
+| 4 | 177,258 | 97,452 | — | 55.0% |
+| 8 | 347,494 | 182,332 | — | 52.5% |
 
-This CPU has eight cores with two threads each. Going from eight threads to sixteen helps native code but hardly helps Bifrost or QEMU. Beta.3 reached
-102,191 with eight threads, so rc.1 is 27% faster there.
+Against each engine's own one-worker run, eight workers delivered **7.67×**
+the throughput in FrostJIT and **7.80×** natively. Each worker used the same
+amount of work. Every run passed the CRC checks. The eight-worker FrostJIT
+runs ranged from 173,521 to 191,828 iterations/s. QEMU wasn't timed for this
+comparison; the one-thread and historical results above used different builds.
+
+[Raw run scores, build fingerprints and native compiler comparison](../archive/perf/linux-coremark-pthreads-2026-12-16.md) ·
+[Historical rc.1 multithreaded numbers, including 16 threads and QEMU](../archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25)
 
 ## Cross-engine checks, December 14
 
