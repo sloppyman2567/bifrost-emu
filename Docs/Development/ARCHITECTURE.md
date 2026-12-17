@@ -8,7 +8,9 @@ the emulator's memory, signal, syscall, loader and host-service implementations.
 
 ```mermaid
 flowchart LR
-    ELF["ARM64 ELF / APK"] --> Loader["Loader + dynamic linker"]
+    APK["Android APK"] --> Asgard["Asgard: install and launch"]
+    Asgard --> Loader["Guest ELF loader"]
+    ELF["ARM64 Linux program"] --> Loader
     Loader --> Decoder
     Decoder --> IR["IR translator<br/>+ passes"]
     IR --> JIT["FrostJIT<br/>x86_64 codegen"]
@@ -17,9 +19,15 @@ flowchart LR
     JIT --> Sys["Syscalls + Yggdrasil VFS"]
     Interp --> Sys
     JIT --> Thunks["GL / Vulkan / SDL / audio thunks"]
+    Interp --> Thunks
     Sys --> Host[("x86_64 Linux host")]
     Thunks --> Host
 ```
+
+Asgard installs APKs and prepares the Android runtime before the emulator
+loads the Android guest executable. A Linux ELF can launch directly, without Asgard.
+The JIT and interpreter can both dispatch guest syscalls and call host thunks.
+A guest rootfs is not a security sandbox; see [guest trust](../Project/SECURITY.md#guest-trust).
 
 ## Where to start
 
@@ -107,8 +115,10 @@ Large host adapters are divided by the APIs or protocols they implement:
   display instances.
 - `Core/Emulator/ElfLoading.cpp` selects the linker. Dynamic Android programs use Bionic's
   `linker64`. Dynamic Linux programs [run their ELF interpreter by default](ROOTFS.md#choose-the-linux-dynamic-linker),
-  using the `PT_INTERP` path from the guest rootfs. The deprecated built-in
-  linker is still the Linux default.
+  using the `PT_INTERP` path from the guest rootfs, including on guest `execve`
+  (`Syscalls/Process/Exec.cpp`). `--native-ld` opts into the deprecated built-in
+  linker for the initial Linux launch only. Static Linux ELFs without
+  `PT_INTERP` don't need a guest dynamic linker.
 - `Loader/DynamicLinker/`: parsing, library search/loading, symbol lookup,
   relocations, linking, dlopen, stubs that name missing functions, glibc patches,
   ld-linux shims and thread TLS.
@@ -172,11 +182,11 @@ decoder or syscall dispatch table can reasonably remain large.
 | `Tools/Fetch/` | Toolchain/header fetchers, and the SDL3 source build (`fetch-sdl3.py`) |
 | `Tools/Reference/` | Independent instruction and reference implementation utilities |
 | `Assets/Branding/` | The project icon (`bifrost-emu-icon.svg`) and the 1280×640 GitHub social preview card |
-| `Tools/Site/` | The project site (home, install, games, screenshots and JIT pages, with a collapsible sidebar): `build-site.py` builds it from `Docs/Players/COMPATIBILITY.md`, `Docs/Development/PERFORMANCE.md`, `Docs/Players/SCREENSHOTS.md`, `compatibility.json` and the version into `layout.html` (sidebar) with `home.html`, `install.html`, `games.html`, `screenshots.html` and `jit.html` (`.github/workflows/pages.yml` deploys it) |
+| `Tools/Site/` | The project site (home, install, games, screenshots, changelog and JIT pages, with a collapsible sidebar): `build-site.py` builds it from `Docs/Players/COMPATIBILITY.md`, `Docs/Development/PERFORMANCE.md`, `Docs/Players/SCREENSHOTS.md`, `compatibility.json` and the version into `layout.html` (sidebar) with `home.html`, `install.html`, `games.html`, `screenshots.html`, `changelog.html` and `jit.html` (`.github/workflows/pages.yml` deploys it) |
 | `Tests/Unit/`, `Tests/Apps/`, `Tests/Asm/` | Guest fixtures, application probes and assembly tests |
 | `Tests/Host/` | Native host checks and Java framework probe sources |
 | `ThirdParty/` | Vendored headers, registries and dependencies |
-| `Docs/Android/`, `Docs/Apps/`, `Docs/archive/` | Android contracts, application status, and dated history moved out of the guides and changelog |
+| `Docs/Development/Android/`, `Docs/Apps/`, `Docs/archive/` | Android contracts, per-app notes, and dated history |
 
 Downloaded toolchains and SDKs retain their own internal names, such as
 `Tools/aarch64-linux-musl-cross/` and the Android NDK's `include/android/`.

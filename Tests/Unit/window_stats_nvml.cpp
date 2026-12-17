@@ -155,6 +155,7 @@ int main(int argc, char **argv) {
     if (!child) _exit(sensors.sample(4 * sec, first.pci).vram_known ? 1 : 0);
     int result = 0;
     assert(waitpid(child, &result, 0) == child && WIFEXITED(result) && WEXITSTATUS(result) == 0);
+    errors(0, 0, false);  // restore normal readings even if dlclose keeps the DSO resident
     dlclose(fake);
   }
 
@@ -175,27 +176,32 @@ int main(int argc, char **argv) {
   const auto block = reinterpret_cast<void (*)(bool)>(dlsym(fake, "fixture_block"));
   const auto mode = reinterpret_cast<void (*)(int)>(dlsym(fake, "fixture_egl_mode"));
   assert(calls && block && mode);
+  // Some C++ runtimes keep the fake library resident after dlclose.
+  // Count sampler calls relative to the fixture state it starts with.
+  const int init_calls = calls(0), pci_calls = calls(1), temp_calls = calls(2);
+  const int memory_calls = calls(3), shutdown_calls = calls(4);
   {
     NvmlSampler sampler(argv[1]);
     assert(!sampler.snapshot(sec, "").vram_known);
-    assert(calls(0) == 0);  // empty PCI must not initialise the driver
+    assert(calls(0) == init_calls);  // empty PCI must not initialise the driver
     wait_for([&] { return sampler.snapshot(sec, first.pci).vram_used == 500000000; });
-    assert(calls(2) == 1);
+    assert(calls(0) == init_calls + 1 && calls(1) == pci_calls + 1);
+    assert(calls(2) == temp_calls + 1 && calls(3) == memory_calls + 1);
     block(true);
     assert(sampler.snapshot(2 * sec, first.pci).vram_known);
-    wait_for([&] { return calls(2) == 2; });
+    wait_for([&] { return calls(2) == temp_calls + 2; });
     const auto before = std::chrono::steady_clock::now();
     // While NVIDIA's call is blocked, new requests replace each other and old readings expire.
     assert(!sampler.snapshot(4 * sec, first.pci).vram_known);
     assert(!sampler.snapshot(4 * sec, second.pci).vram_known);
     assert(!sampler.snapshot(5 * sec, first.pci).vram_known);
     assert(!sampler.snapshot(5 * sec, second.pci).vram_known);
-    assert(std::chrono::steady_clock::now() - before < 250ms && calls(2) == 2);
+    assert(std::chrono::steady_clock::now() - before < 250ms && calls(2) == temp_calls + 2);
     block(false);
     wait_for([&] { return sampler.snapshot(5 * sec, second.pci).vram_used == 1750000000; });
-    assert(calls(2) == 3 && calls(1) == 2);  // only the latest request ran
+    assert(calls(2) == temp_calls + 3 && calls(1) == pci_calls + 2);  // only the latest request ran
   }
-  wait_for([&] { return calls(4) == 1; });
+  wait_for([&] { return calls(4) == shutdown_calls + 1; });
   {
     const int last = calls(2);
     auto sampler = std::make_unique<NvmlSampler>(argv[1]);
@@ -204,10 +210,10 @@ int main(int argc, char **argv) {
     wait_for([&] { return calls(2) > last; });
     const auto before = std::chrono::steady_clock::now();
     sampler.reset();
-    assert(std::chrono::steady_clock::now() - before < 250ms && calls(4) == 1);
+    assert(std::chrono::steady_clock::now() - before < 250ms && calls(4) == shutdown_calls + 1);
     block(false);
   }
-  wait_for([&] { return calls(4) == 2; });
+  wait_for([&] { return calls(4) == shutdown_calls + 2; });
 
   char path[] = "/tmp/bifrost-pci-XXXXXX";
   assert(mkdtemp(path));

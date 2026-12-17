@@ -55,19 +55,18 @@ current compatibility claim. See [current support](../../Players/SUPPORT.md#andr
 
 ## How it fits together
 
-- **One app, one root.** Asgard installs a signed APK or a split set and gives each app its own root under the state
-  directory. The app runs through `bifrost-emu` on the real Android 15 pieces: Bionic, ART and the framework.
-- **One realm per state root.** A shared Binder broker (the realm) owns graphics-buffer allocation and codec services, so an
-  app's processes find each other and the services outlive one app. `asgard realm start|status|stop|restart` manages it, and
-  an idle realm ends by itself.
-- **A Java framework made of small modules.** Windows, packages, audio, accounts, jobs, notifications and the rest are
-  service modules in the managed launcher. Native adapters connect Bionic's EGL, audio and surface libraries to the host.
-- **The desktop is the display.** Windows, input, copied text, audio and video decoding go to the host through SDL3 or a
-  window plugin ([plugins](ANDROID_WINDOW_PLUGINS.md)).
-- **Google services come from microG,** installed as a privileged system package set in every root.
+| Path | What owns it |
+| --- | --- |
+| Desktop and CLI | [`android_launcher.py`](../../../Scripts/Android/android_launcher.py) is the Qt library, not a second Android runtime. It invokes [`asgard.py`](../../../Scripts/Android/asgard.py), which selects the emulator and state root, starts or joins the shared Binder realm for a launch, then runs [`android_package.py`](../../../Scripts/Android/android_package.py). `start` hands off to a detached `run` supervisor; `resume` asks the same supervisor to bring the task back. |
+| Package and runtime | `android_package.py` verifies and stages the signed APK set. A native Activity uses guest `bifrost-native`; a managed Activity goes through [`android_managed.py`](../../../Scripts/Android/android_managed.py), which prepares the root, dexopt and guest launch. The per-app lock covers the session as well as installs. Updating app code or replacing the managed runtime does not reset the app's data. |
+| Guest framework | The AArch64 guest runs the pinned Android 15 Bionic, ART and framework. [`ManagedLauncher.java`](../../../Guest/Android/Managed/ManagedLauncher.java) binds the app and installs Bifrost's service adapters in [`Framework/`](../../../Guest/Android/Managed/Framework). These implement the framework calls apps need without booting a stock Android `system_server`. microG provides the supported Google integrations; it is not Google device certification. |
+| Processes and Binder | [`android_sessions.py`](../../../Scripts/Android/android_sessions.py) owns the session's state, log paths and stop/resume control; [`android_processes.py`](../../../Scripts/Android/android_processes.py) supervises service processes and the session zygote. The [Binder realm](ANDROID_BINDER.md) is shared by apps in one state root when launched through `asgard.py`. Direct package launches can use a private broker if no shared broker is passed. |
+| Windows and input | The managed `FrameworkWindows` and `FrameworkSurfaces` modules own guest windows and surfaces. The [native window backend](../../../Source/System/Android/Window/WindowBackend.cpp) presents them through SDL3 on Wayland/X11 and turns host input into guest events. [Window plugins](ANDROID_WINDOW_PLUGINS.md) are optional. Audio and codec services use separate adapters, not the window backend. |
+| Desktop identity and data | [`android_desktop.py`](../../../Scripts/Android/android_desktop.py) supplies the `asgard-<package>` desktop/window ID even when a menu shortcut is hidden. The session asks for a matching systemd user scope where appropriate; existing explicit service/scope boundaries are respected. [`android_paths.py`](../../../Scripts/Android/android_paths.py) selects the library independently of the window ID. |
+| Updating Asgard itself | [`android_provisioning.py`](../../../Scripts/Android/android_provisioning.py) checks/builds Android dependencies; [`install-asgard.py`](../../../Scripts/Setup/install-asgard.py) installs the runtime. [`android_updates.py`](../../../Scripts/Android/android_updates.py) checks published releases and can hand off to a verified AppImage installer for eligible per-user installations. It is separate from APK updates. |
 
-The parts below are described in the [runtime reference](ANDROID_RUNTIME_REFERENCE.md); the install and run commands are in the
-[APK guide](../../Players/ANDROID_APK.md).
+See the [developer command and ownership reference](ANDROID_APK_REFERENCE.md) and [player APK guide](../../Players/ANDROID_APK.md)
+for setup, update and troubleshooting commands.
 
 ## Where the details are
 
