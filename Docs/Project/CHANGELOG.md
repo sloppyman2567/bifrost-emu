@@ -12,6 +12,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Installing and using Asgard
 
+- The AppImage installer lets you choose Android games with Asgard or just ARM64 Linux apps.
+  It checks free space, shows the current step and keeps the log under **Show details**.
+  You can open Asgard directly after a first install.
+
 - In Asgard’s desktop layout, starting a game with **Recently played** selected no longer scrolls
   the library to the bottom.
 

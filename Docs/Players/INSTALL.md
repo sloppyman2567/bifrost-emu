@@ -218,8 +218,15 @@ chmod +x Bifrost-Installer-*-x86_64.AppImage
 ./Bifrost-Installer-*-x86_64.AppImage
 ```
 
-It installs under `~/.local` without an administrator password. Allow about 1.1 GB for the Android image.
-**Stop** pauses installation; run it again to resume downloads. For removal choose **Uninstall**. Apps and saves stay.
+The default folder is `~/.local`. You don’t need an administrator password there.
+Choose **Bifrost + Asgard** for Android games or **Bifrost** for ARM64 Linux apps only.
+For Android, allow about 7 GB of free space during setup, including the 1.1 GB image download.
+The installer checks the install folder and the download cache separately if they’re on different drives.
+Updates can reuse files and may need less space.
+
+**Show details** opens the log. **Stop** interrupts setup. Start again to resume downloads.
+After a first install, choose **Launch Asgard** to add a game. After an update, close and reopen Asgard.
+Choose **Uninstall** to remove Bifrost. Your Android apps and saves stay on this PC.
 The terminal options are `--cli` and `--uninstall`. Linux libraries are separate.
 
 ### For all users, under /usr/local

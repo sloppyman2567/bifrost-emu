@@ -104,17 +104,46 @@ def survey(prefix):
         theirs = label(record.get("version", "?"), record.get("revision"))
         asgard = asgard or bool(record.get("asgard"))
         if record.get("revision") and record.get("revision") == BUILD.get("revision"):
-            return dict(state="current", asgard=asgard, summary=f"bifrost-emu {theirs} is installed here and up to date.")
+            return dict(installed=record.get("version", "?"), state="current", asgard=asgard,
+                        summary=f"bifrost-emu {theirs} is installed here and up to date.")
         if record.get("committed", 0) > BUILD.get("committed", 0):
-            return dict(state="newer", asgard=asgard,
+            return dict(installed=record.get("version", "?"), state="newer", asgard=asgard,
                         summary=f"bifrost-emu {theirs} is installed here, which is newer than this AppImage ({mine}).")
-        return dict(state="outdated", asgard=asgard,
+        return dict(installed=record.get("version", "?"), state="outdated", asgard=asgard,
                     summary=f"bifrost-emu {theirs} is installed here and out of date: this AppImage has {mine}.")
     if asgard or (prefix / "bin/bifrost-emu").is_file():
         what = f"made from source ({source_revision})" if source_revision else "made from source or another installer"
         return dict(state="source", asgard=asgard,
                     summary=f"An install {what} is here. Update replaces it with this AppImage's {mine}.")
     return dict(state="new", asgard=True, summary=f"Nothing is installed here yet. This installs bifrost-emu {mine}.")
+
+
+def space_estimate(prefix, asgard):
+    """Conservative first-install budgets, in decimal GB. Updates can reuse cached files.
+    Combine the budgets only if the destination and staging area share a filesystem.
+    """
+    # The bundled runtime takes about 0.5 GB, installed Asgard another 1.4 GB.
+    # Setup also keeps a 1.1 GB archive, a 2.4 GB raw image and a staged Android tree.
+    locations = [(Path(prefix).expanduser(), 2 if asgard else 0.6)]
+    if asgard:
+        locations.append((stage_dir(), 5))
+    volumes = {}
+    for path, needed in locations:
+        parent = path.resolve()
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+        device = parent.stat().st_dev
+        if device in volumes:
+            volumes[device][2] += needed
+        else:
+            volumes[device] = [path, parent, needed]
+    lines, low = [], False
+    for path, parent, needed in volumes.values():
+        free = shutil.disk_usage(parent).free / 1e9
+        low = low or free < needed
+        where = f" in {path}" if len(volumes) > 1 else ""
+        lines.append(f"Allow {needed:g} GB for setup{where} · {free:.1f} GB available")
+    return "\n".join(lines), low
 
 
 def other_installs(prefix):
@@ -163,12 +192,12 @@ def replace_file(source, destination, mode=None):
 
 
 class Installer:
-    """The steps, shared by the window and the terminal. `log(text)` gets whole lines, `status(text)` the latest
-    progress line of a running step (a download's percentage)."""
+    """The window and terminal share these steps. Report a phase title, complete log lines and live download status."""
 
-    def __init__(self, prefix, asgard, log=print, status=None):
+    def __init__(self, prefix, asgard, log=print, status=None, phase=None):
         self.prefix, self.asgard = Path(prefix).expanduser().resolve(), asgard
         self.log, self.status = log, status or (lambda text: None)
+        self.phase = phase or (lambda title: None)
         self.stopping, self.process, self.lock = threading.Event(), None, threading.Lock()
 
     @property
@@ -224,6 +253,7 @@ class Installer:
 
     def step(self, title):
         """Start a phase: a line in plain words, so the log says what is happening and not only which script runs."""
+        self.phase(title)
         self.status("")
         self.log("")
         self.log(title)
@@ -296,7 +326,8 @@ class Installer:
 
     def install_asgard(self):
         stage = stage_dir()
-        self.step(f"Setting up Asgard, the Android layer, in {stage}")
+        self.step("Preparing Asgard")
+        self.log(f"Staging files in {stage}")
         self.log(f"  The LineageOS system image is downloaded once and kept in {cache_home() / 'bifrost/android-media'}.")
         stage.mkdir(parents=True, exist_ok=True)
         # The scripts, tools and prebuilt parts come from this AppImage every time; what the steps below download or
@@ -324,14 +355,14 @@ class Installer:
                     shutil.copytree(installed / part, stage / part, symlinks=True)
         python = RUNTIME / "python/bin/python3"
         self.run(python, "Tools/Android/android_framework.py", "--replace-obsolete", cwd=stage,
-                 title="The Android system image and framework (the first install downloads about 1.1 GB)")
+                 title="Setting up the Android system image")
         if not (stage / "build/android-art/rootfs/bifrost-art.json").is_file():
             self.run(python, "Tools/Android/android_art.py", "--replace-obsolete", cwd=stage,
-                     title="Building the Android runtime (ART)")
+                     title="Preparing the Android runtime")
         self.run(python, "Tools/Android/android_microg.py", cwd=stage,
-                 title="Downloading microG, the replacement for Google's services")
+                 title="Setting up microG")
         self.run(python, "Scripts/Setup/install-asgard.py", "--prefix", self.prefix, "--no-build", cwd=stage,
-                 title=f"Copying Asgard into {self.prefix / 'share/bifrost/asgard'}")
+                 title="Installing Asgard")
         self.check_stopped()
         self.write_entry()
         self.log(f"Removing the staging copy in {stage}")
@@ -358,13 +389,17 @@ class Installer:
         os.replace(temporary, record)
 
     def install(self):
+        self.check_stopped()
+        self.step("Installing Bifrost")
         self.check_prefix()
         self.install_emulator()
         self.check_stopped()
+        self.step("Copying bundled tools")
         self.install_runtime()
         if self.asgard:
             self.install_asgard()
         self.check_stopped()
+        self.step("Finishing setup")
         self.write_record()
         for note in other_installs(self.prefix):
             self.log("Note: " + note)
@@ -373,6 +408,7 @@ class Installer:
         self.log("Done.")
 
     def uninstall(self):
+        self.step("Removing Bifrost")
         tree = self.prefix / "share/bifrost/asgard"
         if tree.exists():
             self.run(RUNTIME / "python/bin/python3", PAYLOAD / "asgard/Scripts/Setup/install-asgard.py",
@@ -447,205 +483,352 @@ def terminal(args):
 
 
 def window(args):
-    from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
+    from PySide6.QtCore import Qt, QThread, QTimer, Signal
     from PySide6.QtGui import QFont, QIcon
-    from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                                   QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget)
+    from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                                   QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
-    class Worker(QObject):
-        line, progress, finished, stopped = Signal(str), Signal(str), Signal(str), Signal()
+    class Worker(QThread):
+        line, progress, phase = Signal(str), Signal(str), Signal(str)
 
-        def __init__(self, prefix, asgard, uninstall):
+        def __init__(self, prefix, asgard, uninstall, updating):
             super().__init__()
-            # Built here, not in work(): the window needs it to stop a run from its own thread.
-            self.installer = Installer(prefix, asgard, log=self.line.emit, status=self.progress.emit)
-            self.removing = uninstall
+            self.installer = Installer(prefix, asgard, self.line.emit, self.progress.emit, self.phase.emit)
+            self.updating = updating
+            self.removing, self.error, self.stopped = uninstall, "", False
 
-        def cancel(self):
-            self.installer.cancel()
-
-        def work(self):
+        def run(self):
             try:
                 self.installer.uninstall() if self.removing else self.installer.install()
-            except Cancelled:  # the Stop button: not a failure, and nothing is half-written that a rerun cannot fix
-                self.stopped.emit()
-                return
-            except (OSError, RuntimeError, subprocess.SubprocessError) as error:  # a slot must not raise
-                self.finished.emit(str(error))
-                return
-            self.finished.emit("")
+            except Cancelled:
+                self.stopped = True
+            except Exception as error:
+                self.error = str(error) or type(error).__name__
+
+    class Choice(QRadioButton):
+        def hitButton(self, point):
+            return self.rect().contains(point)
+
+    class Window(QWidget):
+        worker = None
+        prefix = None
+        has_asgard = False
+
+        def closeEvent(self, event):
+            if self.worker is not None:
+                event.ignore()  # Stop first. Never destroy a running installer thread.
+            else:
+                super().closeEvent(event)
 
     application = QApplication(sys.argv[:1])
     application.setApplicationName("Bifrost installer")
-    application.setWindowIcon(QIcon(str(APPDIR / "bifrost-emu-icon.svg")))
-    root = QWidget()
-    root.setWindowTitle(f"Install bifrost-emu {VERSION}")
+    icon = QIcon(str(APPDIR / "bifrost-emu-icon.svg"))
+    application.setWindowIcon(icon)
+    root = Window()
+    root.setWindowTitle(f"Bifrost {VERSION} installer")
+    dark = root.palette().window().color().lightness() < 128
+    accent, tint, muted, edge = (("#8de2cf", "#203d39", "#bdc9c8", "#586463") if dark else
+                                 ("#21665e", "#e4f3ed", "#536360", "#bfcac6"))
+    root.setStyleSheet(f"""
+        QLabel#muted {{ color: {muted}; }}
+        QPushButton, QLineEdit {{ min-height: 1.6em; padding: 4px 12px; }}
+        QLineEdit, QRadioButton, QPushButton {{ background: palette(base); border: 1px solid {edge}; border-radius: 7px; }}
+        QRadioButton {{ padding: 13px; spacing: 10px; font-weight: bold; }}
+        QPushButton:hover, QRadioButton:hover {{ border-color: {accent}; }}
+        QRadioButton:checked {{ background: {tint}; color: {accent}; border-color: {accent}; }}
+        QRadioButton:focus, QLineEdit:focus, QPushButton:focus {{ border: 2px solid {accent}; }}
+        QPushButton#primary {{ background: #266c62; color: white; font-weight: bold;
+                               border: 2px solid transparent; border-radius: 7px; padding: 5px 20px; }}
+        QPushButton#primary:hover {{ background: #1b574f; }}
+        QPushButton#primary:focus {{ border-color: #78cdbb; }}
+        QPushButton#primary:disabled {{ background: {edge}; color: palette(window-text); }}
+        QPushButton#link {{ color: {accent}; padding: 4px; background: transparent; border: none; }}
+        QPushButton#link:hover, QPushButton#link:focus {{ text-decoration: underline; }}
+        QProgressBar {{ border: none; background: {edge}; border-radius: 4px; }}
+        QProgressBar::chunk {{ background: {accent}; border-radius: 4px; }}
+    """)
+
+    def text(value="", *, scale=1, bold=False, secondary=False):
+        widget = QLabel(value)
+        widget.setTextFormat(Qt.TextFormat.PlainText)
+        widget.setWordWrap(True)
+        font = widget.font()
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * scale)
+        font.setBold(bold)
+        widget.setFont(font)
+        if secondary:
+            widget.setObjectName("muted")
+        return widget
+
     layout = QVBoxLayout(root)
-    intro = QLabel(f"<b>bifrost-emu {label(VERSION, BUILD.get('revision'))}</b><br>Runs ARM64 Linux programs and Android "
-                   "apps on this PC. Everything goes into the folder below; no administrator password is needed.")
-    intro.setWordWrap(True)
-    layout.addWidget(intro)
+    layout.setContentsMargins(26, 24, 26, 20)
+    layout.setSpacing(14)
+    header = QHBoxLayout()
+    header.setSpacing(16)
+    logo = QLabel()
+    logo.setPixmap(icon.pixmap(56, 56))
+    header.addWidget(logo)
+    titles = QVBoxLayout()
+    titles.setSpacing(3)
+    title = text("Install Bifrost", scale=1.65, bold=True)
+    version = text(secondary=True)
+    titles.addWidget(title)
+    titles.addWidget(version)
+    header.addLayout(titles, 1)
+    layout.addLayout(header)
+
+    setup = QWidget()
+    options = QVBoxLayout(setup)
+    options.setContentsMargins(0, 4, 0, 0)
+    options.setSpacing(9)
+    android = Choice("Android games and ARM64 Linux apps  ·  Bifrost + Asgard")
+    emulator = Choice("ARM64 Linux apps only  ·  Bifrost")
+    for choice in (android, emulator):
+        options.addWidget(choice)
+    description = text(secondary=True)
+    options.addWidget(description)
+    options.addSpacing(8)
+    options.addWidget(text("Install folder", bold=True))
     row = QHBoxLayout()
-    row.addWidget(QLabel("Install in"))
     folder = QLineEdit(str(Path(args.prefix).expanduser()))
-    row.addWidget(folder, 1)
+    folder.setAccessibleName("Install folder")
     browse = QPushButton("Choose…")
+    row.addWidget(folder, 1)
     row.addWidget(browse)
-    layout.addLayout(row)
-    found_label = QLabel()
-    found_label.setWordWrap(True)
-    layout.addWidget(found_label)
-    asgard = QCheckBox("Android apps (Asgard): the first install downloads the LineageOS image, about 1.1 GB, and needs "
-                       "about 1.3 GB of disk")
-    asgard.setChecked(not args.no_asgard)
-    layout.addWidget(asgard)
-    status = QLabel("")
-    elapsed = QLabel("")
+    options.addLayout(row)
+    space = text(secondary=True)
+    options.addWidget(space)
+    layout.addWidget(setup)
+
+    stage = text(scale=1.12, bold=True)
     bar = QProgressBar()
     bar.setTextVisible(False)
-    bar.hide()                      # shown while something runs
+    bar.setFixedHeight(9)
+    status = text(secondary=True)
+    elapsed = text(secondary=True)
+    for widget in (stage, bar, status, elapsed):
+        layout.addWidget(widget)
+        widget.hide()
+    layout.addStretch()
     log = QPlainTextEdit()
     log.setReadOnly(True)
     log.setFont(QFont("monospace"))
-    log.setMinimumSize(680, 240)
-    clock = QTimer(root)
-    clock.setInterval(1000)
-    layout.addWidget(bar)
-    line = QHBoxLayout()
-    line.addWidget(status, 1); line.addWidget(elapsed)
-    layout.addLayout(line); layout.addWidget(log, 1)
+    log.setMinimumHeight(110)
+    log.setMaximumBlockCount(5000)
+    log.hide()
+    layout.addWidget(log, 1)
     buttons = QHBoxLayout()
-    remove = QPushButton("Uninstall")
+    details = QPushButton("Show details")
+    details.setObjectName("link")
+    details.setFlat(True)
+    details.setCheckable(True)
+    remove = QPushButton("Uninstall…")
     close = QPushButton("Close")
     stop = QPushButton("Stop")
-    stop.setEnabled(False)          # only while something runs
+    stop.hide()
     install = QPushButton("Install")
+    install.setObjectName("primary")
     install.setDefault(True)
-    buttons.addWidget(remove); buttons.addStretch(1)
-    buttons.addWidget(close); buttons.addWidget(stop); buttons.addWidget(install)
+    buttons.addWidget(details)
+    buttons.addStretch()
+    for button in (remove, close, stop, install):
+        buttons.addWidget(button)
     layout.addLayout(buttons)
-    state = {}
 
-    def show_progress(text):
-        """The step's latest line: a download fills the bar, a step without one keeps it moving."""
-        status.setText(text)
-        percent = re.search(r"(\d+)%", text)
-        if percent:
-            bar.setRange(0, 100)
-            bar.setValue(int(percent.group(1)))
+    def toggle_details(show):
+        details.setText("Hide details" if show else "Show details")
+        log.setVisible(show)
+        root.resize(root.width(), root.sizeHint().height())
+
+    def check_space():
+        if root.has_asgard:
+            description.setText("Setup reuses your existing Android files when possible." if android.isChecked() else
+                                "Your existing Asgard installation won’t be updated.")
         else:
-            bar.setRange(0, 0)
-
-    def show_elapsed():
-        if state.get("started") is not None:
-            elapsed.setText(f"{duration(time.monotonic() - state['started'])} elapsed")
-
-    clock.timeout.connect(show_elapsed)
+            description.setText("Asgard adds a game library. First setup downloads a 1.1 GB Android image."
+                                if android.isChecked() else "Skip the Android download and run ARM64 Linux apps from a terminal.")
+        try:
+            summary, low = space_estimate(folder.text(), android.isChecked())
+        except (OSError, RuntimeError) as error:
+            space.setText(f"Couldn’t check disk space. {error}")
+            return True
+        space.setText(("Low disk space. " if low else "") + summary)
+        return low
 
     def refresh():
-        """Look at the chosen folder again: what is there decides the main button."""
-        found = state["found"] = survey(folder.text())
-        notes = "".join("<br>" + note for note in other_installs(folder.text()))
-        found_label.setText(f"<b>{found['summary']}</b>{notes}")
-        install.setText({"new": "Install", "outdated": "Update", "source": "Update", "current": "Reinstall",
-                         "newer": "Install anyway"}[found["state"]])
-        remove.setEnabled(found["state"] != "new")
-        if found["state"] != "new":
-            asgard.setChecked(found["asgard"] and not args.no_asgard)
+        prefix = folder.text()
+        try:
+            if not prefix.strip():
+                raise ValueError("Choose an install folder.")
+            found = survey(prefix)
+            notes = other_installs(prefix)
+        except (OSError, ValueError, RuntimeError) as error:
+            install.setEnabled(False)
+            remove.hide()
+            space.setText(str(error))
+            return None
+        kind = found["state"]
+        action = {"new": "Install", "outdated": "Update", "source": "Update", "current": "Reinstall",
+                  "newer": "Downgrade"}[kind]
+        title.setText(f"{action} Bifrost")
+        if kind == "new":
+            version.setText(f"Version {VERSION}  ·  No administrator password needed")
+        else:
+            installed = found.get("installed", "Source or package install")
+            change = f"{installed}  →  {VERSION}" if installed != VERSION else f"Version {VERSION} is installed"
+            version.setText(f"{change}\nYour games and saves stay in place.")
+        install.setText(action)
+        install.setEnabled(True)
+        remove.setVisible(kind != "new")
+        root.has_asgard = kind != "new" and found["asgard"]
+        if root.prefix != prefix:
+            root.prefix = prefix
+            (android if found["asgard"] and not args.no_asgard else emulator).setChecked(True)
+        found["space_warning"] = check_space()
+        log.setPlainText("\n".join([found["summary"], *notes]))
+        details.setToolTip("\n".join(notes))
+        return found
 
     def choose():
-        chosen = QFileDialog.getExistingDirectory(root, "Install in", folder.text())
+        chosen = QFileDialog.getExistingDirectory(root, "Install folder", folder.text())
         if chosen:
             folder.setText(chosen)
             refresh()
 
-    class Receiver(QObject):
-        """Lives in the window's thread, so the worker's signals arrive here and not in the worker's thread: Qt
-        widgets may only be touched in the thread that owns them."""
+    def show_progress(line):
+        match = re.search(r"\[=*>? *\]\s*(\d+)%\s*(.*)", line)
+        if match:
+            bar.setRange(0, 100)
+            bar.setValue(int(match[1]))
+            line = f"{match[1]}%  ·  {match[2].replace('  ', '  ·  ')}"
+        else:
+            bar.setRange(0, 0)
+        status.setText(line)
+        status.setVisible(bool(line))
 
-        @Slot(str)
-        def show_progress(self, text):
-            show_progress(text)
+    clock = QTimer(root)
+    clock.setInterval(1000)
 
-        @Slot(str)
-        def finished(self, error):
-            done(error, self.removing)
-
-        @Slot()
-        def stopped(self):
-            done("", self.removing, stopped=True)
+    def tick():
+        elapsed.setText(f"{duration(time.monotonic() - started)} elapsed")
 
     def start(uninstall):
-        if uninstall and QMessageBox.question(
-                root, "Uninstall", f"Are you sure you want to uninstall bifrost-emu and Asgard from {folder.text()}?\n\n"
-                "Installed Android apps and saves are kept.") != QMessageBox.StandardButton.Yes:
+        nonlocal started
+        if root.worker is not None:
             return
-        if not uninstall and state["found"]["state"] == "newer" and QMessageBox.question(
-                root, "Older version", f"{state['found']['summary']} Install this older version anyway?"
-                ) != QMessageBox.StandardButton.Yes:
+        found = refresh()
+        if not found:
             return
-        if not uninstall and state["found"]["state"] == "current" and QMessageBox.question(
-                root, "Reinstall", f"{state['found']['summary']}\n\nAre you sure you want to reinstall it?"
-                ) != QMessageBox.StandardButton.Yes:
+        question = ""
+        if uninstall:
+            question = f"Remove Bifrost from {folder.text()}?\n\nInstalled Android games and saves will stay on this PC."
+        elif found["state"] in ("current", "newer"):
+            question = found["summary"] + "\n\n" + QUESTIONS[found["state"]][0]
+        if question and QMessageBox.question(root, "Uninstall" if uninstall else title.text(), question,
+                                             defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
-        for widget in (install, remove, close, browse, folder, asgard):
-            widget.setEnabled(False)
-        stop.setEnabled(True)
-        bar.setRange(0, 0)
-        bar.show()
-        log.clear()
-        state["started"] = time.monotonic()
-        elapsed.setText("0:00 elapsed")
-        clock.start()
-        thread, worker = QThread(), Worker(folder.text(), asgard.isChecked(), uninstall)
-        receiver = state["receiver"] = Receiver()
-        receiver.removing = uninstall
-        worker.moveToThread(thread)
+        if not uninstall and found["space_warning"] and QMessageBox.warning(
+                root, "Check disk space", space.text() + "\n\nCached files may reduce the space required. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        worker = root.worker = Worker(folder.text(), android.isChecked(), uninstall, root.has_asgard)
         worker.line.connect(log.appendPlainText)
-        worker.progress.connect(receiver.show_progress)
-        worker.finished.connect(receiver.finished)
-        worker.stopped.connect(receiver.stopped)
-        worker.finished.connect(thread.quit)
-        worker.stopped.connect(thread.quit)
-        thread.started.connect(worker.work)
-        state.update(thread=thread, worker=worker)
-        thread.start()
+        worker.phase.connect(stage.setText)
+        worker.progress.connect(show_progress)
+        worker.finished.connect(done)
+        for widget in (setup, install, remove, close):
+            widget.hide()
+        for widget in (stage, bar, elapsed, stop):
+            widget.show()
+        title.setText("Removing Bifrost" if uninstall else "Setting up Bifrost")
+        version.setText(str(worker.installer.prefix))
+        stage.setText("Preparing…")
+        show_progress("")
+        started = time.monotonic()
+        tick()
+        clock.start()
+        root.resize(root.width(), max(280, root.sizeHint().height()))
+        worker.start()
 
-    def done(error, uninstall, stopped=False):
-        bar.hide()
-        status.setText("")
-        clock.stop()
-        state["started"] = None
-        elapsed.setText("")
+    def cancel():
+        if root.worker is None:
+            return
         stop.setEnabled(False)
-        for widget in (install, remove, close, browse, folder, asgard):
-            widget.setEnabled(True)
-        refresh()
-        if stopped:
-            QMessageBox.information(root, "Stopped", "The install was stopped partway through. Start it again to carry "
-                                    "on: what was already downloaded is kept.")
-        elif error:
-            QMessageBox.warning(root, "Not finished", f"{error}\n\nYou can run the installer again: downloads resume.")
-        elif not uninstall:
-            QMessageBox.information(root, "Done", "bifrost-emu is installed and up to date."
-                                    + (" Open 'Bifrost Android apps' from the application menu to add apps."
-                                       if asgard.isChecked() else ""))
+        stop.setText("Stopping…")
+        root.worker.installer.cancel()
 
+    def launch():
+        try:
+            env = {k: v for k, v in os.environ.items() if k not in ("APPDIR", "APPIMAGE", "ARGV0", "OWD")}
+            subprocess.Popen([str(root.launcher), "launcher"], env=env, start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            QMessageBox.warning(root, "Couldn’t open Asgard", str(error))
+            return
+        root.close()
+
+    def done():
+        worker = root.worker
+        root.worker = None
+        clock.stop()
+        for widget in (stop, bar, elapsed):
+            widget.hide()
+        stop.setEnabled(True)
+        stop.setText("Stop")
+        close.show()
+        status.show()
+        if worker.stopped or worker.error:
+            title.setText("Setup stopped" if worker.stopped else "Setup interrupted")
+            stage.setText(worker.error or "You can resume setup later.")
+            status.setText("Open details for the full log." if worker.removing else
+                           "Start again to resume downloads. Open details for the full log.")
+            setup.show()
+            install.show()
+            remove.setVisible((worker.installer.prefix / RECORD).exists())
+            if worker.error:
+                log.appendPlainText(worker.error)
+        elif worker.removing:
+            title.setText("Bifrost removed")
+            stage.hide()
+            status.setText("Your Android games and saves are still on this PC.")
+        else:
+            title.setText("Bifrost is ready")
+            stage.hide()
+            if worker.installer.asgard and worker.updating:
+                status.setText("Your games and saves are in place. Close and reopen Asgard to use this version.")
+            elif worker.installer.asgard:
+                status.setText("Open Asgard to add a game or pick up where you left off.")
+                root.launcher = worker.installer.prefix / "bin/asgard"
+                install.setText("Launch Asgard")
+                install.clicked.disconnect()
+                install.clicked.connect(launch)
+                install.show()
+            else:
+                status.setText(f"Run ARM64 Linux apps with {worker.installer.prefix / 'bin/bifrost-emu'}.")
+        worker.deleteLater()
+        root.resize(root.width(), root.sizeHint().height())
+
+    started = 0
     browse.clicked.connect(choose)
     folder.editingFinished.connect(refresh)
+    android.toggled.connect(check_space)
+    details.toggled.connect(toggle_details)
     install.clicked.connect(lambda: start(False))
     remove.clicked.connect(lambda: start(True))
-    stop.clicked.connect(lambda: state["worker"].cancel())
+    stop.clicked.connect(cancel)
     close.clicked.connect(root.close)
+    clock.timeout.connect(tick)
     refresh()
+    root.resize(570, root.sizeHint().height())
     root.show()
     code = application.exec()
-    if state.get("thread") is not None and state["thread"].isRunning():
-        state["thread"].wait()
-    # Delete the window while the application still exists: left to Python's teardown order, Qt can be destroyed first
-    # and the process crashes on the way out.
+    if root.worker is not None:  # the desktop session can exit without a close event
+        root.worker.installer.cancel()
+        root.worker.wait()
+    # Destroy the widgets before Qt shuts down.
     import shiboken6
-    state.clear()
     shiboken6.delete(root)
     return code
 
