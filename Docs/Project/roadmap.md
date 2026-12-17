@@ -41,6 +41,9 @@ Use these measurements to decide which changes are worth making.
   Keep the cache experimental until repeated game runs show where it helps.
 - **Recycling costs.** The JIT recycles old chunks and lets other threads publish code between batches. Rebuilding the tables still makes them wait.
   Measure how long the other threads wait before changing the table layout.
+- **Input stalls in Melon Sandbox.** [Google Mobile Ads decodes URIs on the main thread](../archive/ANDROID_RUNTIME-history.md#melon-sandbox-input-stalls-2026-12-17)
+  while Unity keeps drawing. Reduce repeated trips through ICU for short percent escapes.
+  Compare input polling gaps on fresh launches and after warmup, and check malformed input against Android 15.
 - **Ads and shaders.** Measure a gameplay session before, during and after an ad. Track shader work separately from guest CPU stalls.
 - **Textures and Vulkan.** Measure ASTC-to-BC7 conversion time and how often the same textures need converting after a restart.
   Where Vulkan presentation goes through a CPU copy, measure what the copy costs.

@@ -2,6 +2,47 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Indirect dispatch in Android URI decoding (2026-12-17)
+
+The [Melon input trace](ANDROID_RUNTIME-history.md#melon-sandbox-input-stalls-2026-12-17)
+led to a stock Android 15 `Uri.decode` benchmark. Both profiles sampled
+ART at `libart.so` file offsets `0x8614c4`, `0x780b70` and `0x8be6f4`.
+The first is a range check ending in a return. At the latter two the
+generated indirect lookup appeared among the hottest sampled instructions.
+These are block addresses. A sample on a jump can include earlier work.
+
+For a 16-byte entry, `(pc & (mask << 2)) * 4` equals
+`((pc >> 2) & mask) * 16`. The table now keeps `pc_mask` instead of
+the old byte mask. The generated comparison and jump use the same scaled
+address. The explicit shift and add disappear. The ART range-check block
+went from 328 to 321 bytes. The full PC comparison, generation or epoch
+checks, stop PC, nesting rule and single-thread budget are unchanged.
+Insertion and retirement still use the entry index. The disk cache keys
+on the build identity.
+
+Against `5423bcc3` on a Ryzen 7 5800X3D, each pair alternated order in
+a repeating ABBA pattern with fresh processes. Each call decoded
+`a%20b%3Dc%26d%2F` repeated 256 times. Output hashes agreed. The JIT
+change was the only difference within each pair. Counters include startup.
+Times cover the loop, including the result hash. Values are median paired changes.
+
+| Calls per process | Pairs | Retired instructions | Cycles | Thread CPU | Elapsed |
+|---:|---:|---:|---:|---:|---:|
+| 64 | 16 | −1.01% | +0.52% | −1.51% | −0.39% |
+| 192 | 10 | −1.39% | +1.15% | +0.17% | −0.23% |
+
+Instructions fell in all 26 pairs. The timing and cycle differences varied
+in sign. There is no demonstrated reduction in input latency.
+
+All 11 focused cache, dispatch, MT and indirect-call tests passed, including
+disk replay and invalidation. A temporary test alternated two targets 4 GiB
+apart before and after thread creation and matched QEMU. The single-thread
+dispatch fixture with one million iterations retired 4.11% fewer instructions.
+Three slow candidate runs appeared in an initial 12 pairs. In two further
+40-pair runs on separate cores, one candidate and no baseline runs exceeded
+340 million cycles. Median paired cycles changed by −0.35% and −0.40%.
+The desktop and Melon remained active. No cause was isolated for those outliers.
+
 ## Reuse the existing block lookup during retirement (2026-12-17)
 
 Retirement finds a block to unlink its edges, then erases that same

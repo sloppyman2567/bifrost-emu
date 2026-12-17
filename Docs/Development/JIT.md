@@ -145,6 +145,8 @@ A single-threaded JIT can patch jumps to chain blocks. On the first transition t
 execution it retires those translations. From then on published instructions aren't patched;
 an edge reads its target from an atomic data cell. Retirement unlinks edges, and backward edges
 and indirect dispatch poll for interruption so guest threads can return to the runtime.
+An indirect branch looks up its target in the current thread's table. It uses
+masked PC bits as a scaled index and compares the full guest address before chaining.
 
 ### Several compilers at once
 

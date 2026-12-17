@@ -483,15 +483,15 @@ void FrostJIT::emit_indirect_branch_probe() {
         emit_byte(0x4C); emit_byte(0x3B); emit_byte(0x1A);      // cmp r11,[rdx]
         miss(0x5);                                               // jne
     }
-    // RCX = &entries[(pc >> 2) & mask]; each thread's table has its own size.
-    // That equals (pc << 2) & byte_mask, one shift fewer.
-    emit_mov_reg(RDX, RAX);
-    emit_shift_imm8(RDX, 4, 2);                                  // shl rdx,2
-    emit_byte(0x48); emit_byte(0x23); emit_byte(0x51);          // and rdx,[rcx+byte_mask]
-    emit_byte(offsetof(IblTable, byte_mask));
+    // Each entry is 16 bytes. (pc & (mask << 2)) * 4 selects the same
+    // slot as ((pc >> 2) & mask) * 16. Only the index fits in EDX;
+    // compare the full guest PC before reading the chain target.
+    emit_byte(0x89); emit_byte(0xC2);                            // mov edx,eax
+    emit_byte(0x23); emit_byte(0x51);                            // and edx,[rcx+pc_mask]
+    emit_byte(offsetof(IblTable, pc_mask));
     emit_load(RCX, RCX, offsetof(IblTable, entries));
-    emit_add_reg(RCX, RDX);
-    emit_byte(0x48); emit_byte(0x3B); emit_byte(0x01);          // cmp rax,[rcx+pc]
+    emit_byte(0x48); emit_byte(0x3B); emit_byte(0x04);          // cmp rax,[rcx+rdx*4]
+    emit_byte(sib(2, RDX, RCX));
     miss(0x5);                                                   // jne
     // Host-managed return boundary (SDL thread sentinel) → dispatcher.
     emit_byte(0x48); emit_byte(0x3B); emit_byte(0x83);          // cmp rax,[rbx+stop]
@@ -509,7 +509,8 @@ void FrostJIT::emit_indirect_branch_probe() {
         emit_u32(offsetof(CPU, jit_chain_budget)); emit_byte(1);
         miss(0x6);                                               // jbe
     }
-    emit_byte(0xFF); emit_byte(0x61);                            // jmp [rcx+entry]
+    emit_byte(0xFF); emit_byte(0x64);                            // jmp [rcx+rdx*4+entry]
+    emit_byte(sib(2, RDX, RCX));
     emit_byte(offsetof(IblEntry, entry));
     if (code_buf_overflow_) return;
     for (size_t after : cold) {

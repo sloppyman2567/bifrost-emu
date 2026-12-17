@@ -416,7 +416,7 @@ public:
     struct IblTable {
         uint64_t generation = 0;
         uint64_t mask = 0;            // entry count - 1
-        uint64_t byte_mask = 0;       // mask * sizeof(IblEntry): (pc << 2) & this is the entry's offset
+        uint64_t pc_mask = 0;         // mask << 2: keep the index in guest PC bits for x86 scale 4
         const void* epoch = nullptr;  // &g_jit_preempt_epoch, nearer than a 10-byte constant in every probe
         IblEntry* entries = nullptr;
         uint32_t replaced = 0;        // targets replaced since the last resize
@@ -427,6 +427,7 @@ public:
         void resize(uint32_t count);  // replaces the entries with an empty table
     };
     static_assert(sizeof(IblEntry) == 16 && offsetof(IblEntry, pc) == 0);
+    static_assert(IBL_MAX_ENTRIES <= (1u << 30) && offsetof(IblTable, pc_mask) < 128);
     static_assert(offsetof(IblTable, entries) < 128 && offsetof(IblTable, epoch) < 128);
     static thread_local std::unique_ptr<IblTable> tls_ibl_;
     void reset_ibl(uint64_t generation) {

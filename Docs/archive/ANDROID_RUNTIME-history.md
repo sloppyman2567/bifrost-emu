@@ -4,6 +4,61 @@ These investigations describe the builds tested at the time. For current behavio
 [the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md) and
 [the runtime working rules](../../Source/System/Android/AGENTS.md).
 
+### Melon Sandbox input stalls (2026-12-17)
+
+On Android 15, the managed launcher polls input on the main Looper. During
+the reported freeze the gaps between polls reached 733 and 1,028 ms. The
+polls themselves took about 9 ms each. Unity kept presenting frames. The
+same session then went over two minutes without a gap above 80 ms.
+There was no cache purge or controlled cache comparison.
+
+A second launch with ART sampling caught the main thread inside a 1,647 ms
+gap. A timestamped Java stack showed Google Mobile Ads 25.4.0
+(`zzs.zzT`) calling `Uri.decode`, `UriCodec.appendDecoded`,
+`flushDecodingByteAccumulator`, `CharsetDecoder.decode` and ICU's
+`NativeConverter.decode`. Of 122 main-thread stacks containing
+`Uri.decode` grouped by thread CPU timestamp, 121 had that Ads caller.
+The ART trace's wall-time fields were zero. Only the separate timestamped
+stack ties that caller to a specific gap. Sampling perturbs timing.
+Neither launch used `BIFROST_PROF`. The earlier two-second wait in
+`UnityPlayer.pauseUnity` was a different stall.
+
+#### Isolating the cost
+
+Android 15's [Uri.decode](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/net/Uri.java)
+keeps literal plus signs. [UriCodec](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/net/UriCodec.java)
+batches consecutive percent escapes and flushes pending bytes at a literal.
+Separating the same escapes therefore multiplies charset conversions.
+The framework boot code and ICU JNI library in the standalone ART run
+matched the game's SHA-256 hashes. Inputs were synthetic. No ad payload
+was recorded for replay.
+
+A temporary Java prototype scanned for percent signs, appended literal
+spans and decoded valid ASCII escapes directly. It delegated to the original
+decoder for malformed or non-ASCII escapes and for a long initial run
+(eight consecutive escapes). The latter avoids a regression in the first
+prototype on already batched input. Return values matched Android on every
+pair of escaped bytes, each single byte, 4,000 randomized strings and edge
+cases including null, literal plus, incomplete escapes and unpaired surrogates.
+
+Median thread CPU in microseconds per decode on the Ryzen 7 5800X3D,
+three fresh processes with four batches of nine calls per path in each.
+Each row repeats the pattern 256 times. Both paths ran on the same
+[updated JIT](JIT-history.md#indirect-dispatch-in-android-uri-decoding-2026-12-17).
+
+| Pattern | Stock Android | Prototype |
+|---|---:|---:|
+| `a%20b%3Dc%26d%2F` | 6,351 | 418 |
+| `%20%3D%26%2F` | 125 | 121 |
+| `a%20b%3Dc%26d%2F%E2%82%AC` | 7,107 | 7,041 |
+| `a b=c&d/` | 87 | 3 |
+| `a%20b%3Dc%26d%2F%` | 6,716 | 6,821 |
+
+The prototype ran beside the stock method. Melon calls the precompiled
+boot framework directly, so adding a helper to the launcher would miss it.
+The runtime still uses the stock method. A framework change needs a matching
+boot image and a fresh input trace before claiming a game improvement.
+
 ### Solar Smash banner memory (2026-12-15)
 
 Solar Smash 2.7.5 ran on Android 15 with WebView 137.0.7151.72. Unity drew the

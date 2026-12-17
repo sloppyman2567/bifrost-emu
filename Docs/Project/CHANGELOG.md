@@ -13,6 +13,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 ### FrostJIT
 
 - Removed one redundant x86 instruction from 32-bit ARM `ADCS` and `SBCS` translations.
+- Shortened the lookup used by indirect calls, jumps and returns. This saves two host
+  instructions per lookup in Android's URI decoder and other code that uses the same path.
 - Kept copied registers in their destination pins when later reads can safely reuse them.
   This removes two x86 instructions per repeated iteration in CoreMark's list-reversal loop.
   Memory access order and thread checks are unchanged.
