@@ -14,85 +14,17 @@
       <time datetime="2026-12-16">Dec 16, 2026</time>
     </header>
     <div class="timeline-content">
-      <p class="timeline-summary">A controller-ready Android library, Android 15, faster ARM64 translation, and
-      the guest linker by default for Linux apps.</p>
-      <section class="release-chapter" id="asgard" aria-labelledby="asgard-title">
-        <h3 id="asgard-title">Asgard library and installer</h3>
-        <div class="release-rows">
-          <div><h4>Made for a controller or a mouse</h4><p>The full-screen library shows game art, compatibility
-          status, and quick access to Play and Settings. Browse with a controller, or switch back to the desktop grid.</p></div>
-          <div><h4>Settings stay with each game</h4><p>Set resolution, frame rate, and controls per app. KDE can
-          show a running Android game by name and icon in System Monitor. On SteamOS, Asgard can prepare a shortcut you
-          add in Steam Desktop.</p></div>
-          <div><h4>Install and update in place</h4><p>Asgard shows which game is being updated. Its Updates menu checks
-          GitHub releases and can download and verify the installer for per-user AppImage installs. Source and system
-          installs get manual instructions; the source installer warns about stale builds and conflicting installs on PATH.</p></div>
-        </div>
-        <p><a href="${url}install/#update">Learn how to update</a> ·
-        <a href="$repo/blob/main/Docs/Players/Saves.md">Keep your saves</a></p>
-      </section>
-
-      <section class="release-chapter" id="android-runtime" aria-labelledby="android-runtime-title">
-        <h3 id="android-runtime-title">Android 15 runtime</h3>
-        <p>The LineageOS 22.2 base introduced in rc.3 carries into 2.0.0. Apps share an Android environment without
-        needing a virtual machine or Android kernel modules on the host.</p>
-        <div class="release-rows">
-          <div><h4>Texture work moves off the CPU</h4><p>Supported Vulkan setups can convert ASTC textures to BC7 on
-          the GPU instead of the CPU. The GPU encoder can make some textures look softer.</p></div>
-          <div><h4>Better input and display behavior</h4><p>Pending pointer movements can merge without dropping clicks.
-          Scrolling over a game’s black bars no longer zooms or pans the game. Wayland layers follow desktop scale changes.</p></div>
-          <div><h4>Consistent audio output</h4><p>The first sound no longer decides the output format. Asgard uses
-          48 kHz stereo and mixes surround channels down instead of dropping them.</p></div>
-          <div><h4>More control over what apps get</h4><p>New apps don’t get your Google account by default.
-          Notifications have per-app permissions. Plain-text clipboard sharing can be turned off per app, and
-          an experimental Save As option lets supported apps export a document to Linux.</p></div>
-        </div>
-      </section>
-
-      <section class="release-chapter" id="performance" aria-labelledby="performance-title">
-        <h3 id="performance-title">FrostJIT</h3>
-        <p>Hot loops can keep values in CPU registers across branches. More ARM vector and floating-point operations
-        translate directly, and common atomics do less work. The release also fixes cases where rounding gave the wrong
-        result or a translated loop could run forever.</p>
-        <p>The code cache can hold on to newer translations instead of throwing everything away when it fills.
-        Multi-threaded cleanup works in shorter background slices. The optional disk cache verifies saved code with less
-        work, but warm replay isn’t always faster than leaving the cache off.</p>
-        <div class="release-rows release-results" aria-label="Examples from development builds">
-          <div><h4>Android CoreMark</h4><p><strong>19,622 iter/s</strong>. Waydroid’s libndk: 19,015; native x86-64: 33,701. FrostJIT led libndk in all four paired rounds.
-            Both ran the same ARM64 benchmark with different loaders and libraries.</p></div>
-          <div><h4>Melon Sandbox first frame</h4><p><strong>13.33 s</strong>. Down from 16.75 s with an empty disk cache across three offline launch pairs.
-            This wasn’t a cache-off comparison or a gameplay test.</p></div>
-          <div><h4>Mixed compiled C</h4><p><strong>144 ms</strong>. 314 ms on libndk for the same mix of integer, memory, scalar FP and NEON work.
-            Libndk led on other workloads, including the 128×128 matrix test.</p></div>
-        </div>
-        <p class="small">Development measurements, not an FPS promise or a final release comparison.
-        <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md">Read the methods and results</a> or
-        <a href="${url}jit/">see how FrostJIT works</a>.</p>
-      </section>
-
-      <section class="release-chapter" id="linux" aria-labelledby="linux-title">
-        <h3 id="linux-title">ARM64 Linux</h3>
-        <div class="release-rows">
-          <div><h4>Simpler library setup</h4><p>The rootfs setup command can fetch a small glibc 2.44 and musl
-          environment. Dynamic Linux programs now use their own guest linker by default, including when starting another program.</p></div>
-          <div><h4>More Linux behavior matches a native run</h4><p>Fixed signal handling and waiting for child processes,
-          loading binaries with empty file segments, and several SDL compatibility cases found in real apps.</p></div>
-          <div><h4>Better desktop integration</h4><p>Linux SDL programs can use their own app name and icon.
-          Audio callbacks on the dedicated SDL sound worker can use FrostJIT instead of the interpreter.</p></div>
-        </div>
-        <p><a href="${url}install/#run">Run a Linux app</a> ·
-        <a href="$repo/blob/main/Docs/Development/ROOTFS.md">Read the rootfs guide</a></p>
-      </section>
-
-      <section class="release-compat" id="compatibility" aria-labelledby="compatibility-title">
-        <h3 id="compatibility-title">Check your game before updating</h3>
-        <p>Google sign-in is experimental. Some games still fail device checks or have compatibility issues.
-        A Steam Desktop shortcut does not fix the Steam Deck Game Mode black screen. Use the
-        <a href="${url}games/">tested games list</a> to see what reached gameplay and what only started.</p>
-        <p><a href="$repo/releases">Published downloads</a> ·
-        <a href="$repo/blob/main/Docs/Project/CHANGELOG.md">Full technical changelog</a></p>
-      </section>
-
+      <p class="timeline-summary">A redesigned app library, easier updates, and better support for Android games and ARM64 Linux apps.</p>
+      <div class="release-rows">
+        <div id="asgard"><h3>New Asgard library</h3><p>Browse in full screen with a controller or switch to the desktop grid. Set resolution, frame rate, and controls for each game.</p></div>
+        <div id="updates"><h3>Easier updates</h3><p>Check for Bifrost updates from Asgard. Per-user AppImage installs can download the installer there, and Android app updates now show the game’s name.</p></div>
+        <div id="android-runtime"><h3>Android 15</h3><p>Better mouse input, window scaling, and stereo audio. Apps you newly install don’t get access to your Google account by default.</p></div>
+        <div id="performance"><h3>Less work for the CPU</h3><p>FrostJIT runs some code more efficiently, and supported graphics setups can move texture conversion to the GPU.</p></div>
+        <div id="linux"><h3>Better Linux app support</h3><p>More ARM64 apps work with their own Linux libraries, and SDL apps can show their own name and icon.</p></div>
+      </div>
+      <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.
+      <a id="compatibility" href="${url}games/">Check your game</a> or
+      <a href="$repo/blob/main/Docs/Project/CHANGELOG.md">read the full notes on GitHub</a>.</p>
     </div>
   </article>
   <section class="timeline-history" id="release-candidates" aria-labelledby="release-candidates-title">
@@ -104,7 +36,7 @@
       </header>
       <div class="timeline-content">
         <h4>Android 15 base and installer</h4>
-        <p>Asgard switched to LineageOS 22.2. The AppImage installer shows each step and can resume a stopped download.</p>
+        <p>Asgard moved to Android 15 and gained an AppImage installer that can resume downloads.</p>
       </div>
     </article>
     <article class="timeline-entry" id="v2-0-0-rc-2" aria-labelledby="rc-2-title">
@@ -114,7 +46,7 @@
       </header>
       <div class="timeline-content">
         <h4>Faster loops and fewer exit hangs</h4>
-        <p>FrostJIT sped up floating-point and loop code. Android apps freed memory more cheaply, and some programs no longer hung waiting for a thread at exit.</p>
+        <p>FrostJIT sped up math and loops, and fixes reduced some hangs on exit.</p>
       </div>
     </article>
     <article class="timeline-entry" id="v2-0-0-rc-1" aria-labelledby="rc-1-title">
@@ -124,7 +56,7 @@
       </header>
       <div class="timeline-content">
         <h4>Parallel translation and window sizing</h4>
-        <p>Several threads can translate code at once. Android windows gained a mode that keeps the game’s original shape when resized.</p>
+        <p>FrostJIT gained parallel translation and Android windows could keep their shape when resized.</p>
       </div>
     </article>
     <p class="timeline-archive">For betas and 1.x, see the <a href="$repo/blob/main/Docs/Project/CHANGELOG.md">full changelog</a>.</p>
