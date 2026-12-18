@@ -9,6 +9,8 @@ struct frost_cpu {
 };
 
 extern "C" {
+const char* frost_cpu_version(void) { return FROST_VERSION_STRING; }
+
 frost_cpu* frost_cpu_new(void) {
     try { return new frost_cpu{std::make_unique<frost::CPU>()}; }
     catch (...) { return nullptr; }

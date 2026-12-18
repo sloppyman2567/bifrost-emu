@@ -16,7 +16,8 @@ graphics/audio adapters.
 - `Source/` (headers beside sources), `Include/Bifrost/` (public headers), `Include/Generated/` (generated tables),
   `Guest/` (guest-side code), `Scripts/` and `Tools/` (setup, launcher, site).
 - The version lives in `Include/Bifrost/Version.hpp`; keep README, Makefile, sample config, rootfs `os-release` and
-  `Docs/Project/CHANGELOG.md` in step with it.
+  `Docs/Project/CHANGELOG.md` in step with it. The CPU core has its own version, `FROST_VERSION_*` in
+  `Include/FrostJIT/frost_cpu.h` (see `Source/FrostJIT/AGENTS.md`); a Bifrost version bump leaves it alone.
 
 ## Working rules
 

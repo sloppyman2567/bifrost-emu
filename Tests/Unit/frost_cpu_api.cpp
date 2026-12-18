@@ -390,6 +390,7 @@ static void test_state() {
 }
 
 static void test_c_api() {
+    CHECK(std::strcmp(frost_cpu_version(), FROST_VERSION_STRING) == 0);
     frost_cpu* c = frost_cpu_new();
     CHECK(c != nullptr);
     if (!c) return;

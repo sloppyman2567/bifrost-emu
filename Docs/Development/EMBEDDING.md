@@ -105,6 +105,10 @@ explicit memory checks. See the [JIT guide](JIT.md#standalone-cpu-library)
 for event and instruction budget details. Run `make test-frost-cpu` to test both
 chain layouts.
 
+The library has its own version, separate from Bifrost's: `FROST_VERSION_STRING` in
+`frost_cpu.h` is the one you built against, and `frost_cpu_version()` returns the one you
+linked.
+
 To run Linux programs on it, report `frost::kLinuxHwcap` as `AT_HWCAP`. It lists the
 optional instructions the CPU runs. `Tests/FrostRun/` is a small example: it runs static
 Linux programs on this API alone, with threads, futexes and anonymous memory.

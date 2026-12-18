@@ -38,6 +38,9 @@ A new history section can make an older "not measured" or "next section" line wr
   FrostJIT without `Runtime/EmulatorBridge.cpp`, the interpreter, Memory/CPU support and `Source/FrostCPU/`.
   `Include/FrostJIT/FrostCPU.hpp` and `frost_cpu.h` are the standalone public headers. Machcompat builds `make frostlib`
   and binds the C API, so renaming that target, its `USE_*`/`BUILD_DIR` options or a `frost_cpu_*` function breaks it.
+- The core's version is `FROST_VERSION_*` in `frost_cpu.h` (`frost_cpu_version()` returns the linked library's), separate
+  from Bifrost's and numbered the same way: a minor bump for a release with new things, a major one for a milestone or a
+  change Machcompat must adapt to. Bump it only when asked, like Bifrost's.
 - The core (`FROST_LIB_SOURCES`) includes only `FROST_LIB_HEADERS` (Makefile): its own folders plus `CPU.hpp`,
   `CoreDebugFlags.hpp`, `SignalAbi.hpp`, `ExclusiveMonitor.hpp`, `HostPagePolicy.hpp`, `NativeLibc.hpp`, `TracyProfile.hpp`,
   `Bifrost/Types.hpp` and three generated tables. `make core-include-check` (in `make verify`) compiles it against those
