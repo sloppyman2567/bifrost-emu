@@ -194,11 +194,12 @@ exits are not recorded).
 `Tests/Unit/jit_reg_pass.c` and `Scripts/Testing/test_jit_reg_pass.sh` (`run_tests.sh` entry `jit_reg_pass`, also a threaded oracle in `make verify`) run
 hand-written block chains (unconditional branches, a diamond, registers moved between each other across edges, a call in the middle of a chain,
 a block reading registers three predecessors write, a register handed over blocks that do not touch it, a block whose predecessors hold different
-parts of its entry registers, and a loop faulting mid-iteration) against C, check that the signal frame shows the finished
+parts of its entry registers, a pinned loop with changing and invariant inputs, and a loop faulting mid-iteration) against C, check that the signal frame shows the finished
 iterations' registers, and repeat them on four threads. They run with `BIFROST_CARRY=1`, with `BIFROST_NO_REG_PASS=1`, with `BIFROST_REG_PASS_THROUGH=1`, with `BIFROST_NO_REG_PASS_PARTIAL=1`, with Carry off, with
 chaining off, in the ordinary frame layout, with IR validation and with mid-block exits off, all with `BIFROST_CARRY_AFTER=0`; with the feature on,
-`-v` must report at least twenty chain edges into a register entry and at least one into a partial-entry stub. A last run keeps the default, Lean
-first: `-v` must report blocks given Carry and chain edges into a register entry. It does not cover the persistent cache (blocks with register entries are not recorded) or a game.
+`-v` must report at least twenty chain edges into a register entry and at least one into a partial-entry stub.
+A separate run without statistics exercises clean loop entry, since counting entries adds work before the pin loads.
+A last run keeps the default, Lean first: `-v` must report blocks given Carry and chain edges into a register entry. It does not cover the persistent cache (blocks with register entries are not recorded) or a game.
 
 ### NZCV at a fault inside a block (2026-11-29)
 

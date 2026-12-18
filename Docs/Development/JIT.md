@@ -71,8 +71,11 @@ allocator mappings are marked clean. See `Compiler/SideExit.cpp` and the [pinnin
 
 ### Register passing
 
-Outside a loop, a chained exit can pass clean guest register values to its successor in
-host registers rather than making it reload them. A partial-entry stub fills missing values.
+A chained exit can pass clean guest register values to its successor in host registers.
+Ordinary blocks can fill missing values with a partial-entry stub. A self-loop can also
+accept values directly into its fixed pins when the edge supplies every advertised pin
+in the expected host register. Otherwise it loads all pins from CPU state. Both entries
+load any pins outside the layout and run the same stop check before the loop body.
 The layout must agree with the guest registers saved in the CPU state. A pin or pending
 write can be newer than that saved state and must be committed at the correct exit.
 Use `BIFROST_NO_REG_PASS=1` to isolate this path. See

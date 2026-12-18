@@ -14,10 +14,17 @@ FIXTURE="$REPO_ROOT/Tests/Unit/jit_reg_pass.elf"
 for need in "$EMU" "$FIXTURE"; do [[ -e "$need" ]] || { echo "missing: $need" >&2; exit 2; }; done
 fail=0
 check() { if [[ $2 == "$3" ]]; then echo "PASS $1"; else echo "FAIL $1 (expected '$2', got '$3')"; fail=1; fi; }
-run() { env -u BIFROST_ROOT -u BIFROST_CARRY -u BIFROST_CARRY_AFTER -u BIFROST_NO_REG_PASS -u BIFROST_REG_PASS_THROUGH -u BIFROST_NO_REG_PASS_PARTIAL -u BIFROST_NO_CHAIN -u BIFROST_NO_CHAIN_SKIP "$@" timeout -s KILL 120 "$EMU" -v "$FIXTURE" 2>&1 || true; }
+run() {
+    local flags=(-v)
+    if [[ ${1:-} == --quiet ]]; then flags=(); shift; fi
+    env -u BIFROST_ROOT -u BIFROST_CARRY -u BIFROST_CARRY_AFTER -u BIFROST_NO_REG_PASS -u BIFROST_REG_PASS_THROUGH -u BIFROST_NO_REG_PASS_PARTIAL -u BIFROST_NO_CHAIN -u BIFROST_NO_CHAIN_SKIP "$@" timeout -s KILL 120 "$EMU" "${flags[@]}" "$FIXTURE" 2>&1 || true
+}
 stubbed() { sed -n 's/.*into a partial-entry stub=\([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
 passed() { sed -n 's/.*into the register entry=\([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
 
+# Statistics add work before the pin loads and disable the loop register entry.
+out=$(run --quiet BIFROST_CARRY=1 BIFROST_STATS_PERIOD=0)
+check "clean loop pins without entry statistics" 1 "$(grep -c 'jit_reg_pass: ALL PASS' <<<"$out" || true)"
 out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0); check "register passing on: the fixture passes" 1 "$(grep -c 'jit_reg_pass: ALL PASS' <<<"$out" || true)"
 n=$(passed "$out")
 check "register passing on: at least twenty chain edges enter a register entry" 1 "$(awk -v n="${n:-0}" 'BEGIN { print (n >= 20) }')"

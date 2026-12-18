@@ -110,7 +110,11 @@ A new history section can make an older "not measured" or "next section" line wr
   `chain_target_for`, which requires the slot's layout to cover the entry layout exactly (guest register and host register), at every patch
   site (`try_chain_block`, `chain_back_references`, `refresh_mt_edges`). A copy must stay equal to memory: anything that writes a guest register's
   memory without going through `STORE_REG`, `store_reg_to_vreg`, `set_vreg_reg` or `alloc_reg_for` on that register, or that may change one behind
-  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`. A loop's pins own its entry; it has no register entry.
+  the allocator (calls, SVC, `invalidate_all_vregs`), must call `rp_unbind`/`rp_unbind_all`.
+  A pinned loop may publish a separate full-match entry after the loads of its advertised pins. Derive its layout
+  from `arch_pin_` and `RP_HOSTS` only. Never give it ordinary mirrors or partial stubs. Skip no earlier prologue
+  work. Both entries must load the remaining pins (especially R11) and run the MT stop check. Only a repeat
+  jumps past those loads and the check. `jit_reg_pass` exercises this path without `-v` (statistics force plain entry).
   A short, promoted scalar Carry loop in MT can pass clean copies from its **normal side exits only** (`rp_carry_side_layout`). Commit dirty
   registers and pins once from that branch's snapshot, then capture the survivors after packing flags. The MT slot must not clobber any
   advertised host register; a stopped, empty, or revoked link still observes complete canonical state. The fault and repeat paths don't use

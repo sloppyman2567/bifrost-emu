@@ -2,6 +2,34 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Pass clean registers into pinned loops (2026-12-18)
+
+CoreMark's matrix loops at `0x401de0` and `0x401f84` already kept their pins across
+repeats. On the way into each loop, the predecessor stored values that the loop
+reloaded. The new entry accepts a complete match for the subset of pins that can
+cross a chain slot. Other pins still load after it. The ordinary entry, stop check,
+repeat poll and fault writeback remain available. No dirty value crosses a slot.
+
+A temporary QEMU x86-64 plugin counted executed loads from the saved GPR slots
+in generated code. Subtracting 800 iterations from 1,200 gave about 49,518 loads
+per iteration before and 45,477 with the prototype. This includes loads moved
+to predecessor fix-ups. All five CRCs matched the native-host emulator runs.
+
+The final build ran `Tests/Unit/coremark.elf 0 0 0 260000` on CPU 3 of a Ryzen 7
+5800X3D. Against the relinked 93fa9390 control, throughput changed by +3.96%
+and −2.84% in opposite run orders. Repeating against the saved checkout binary
+gave +4.87% and +0.98%. All four pairs validated and matched CRCs. The final
+build retired 0.42% fewer user instructions in each pair and recorded about
+15% fewer user-mode store-to-load forwarding hits. Six shorter alternating pairs at 35,000
+iterations all favored the change (median +4.16%, too short for scores).
+Timing varied on the active desktop. Store forwarding hits do not measure
+stall cycles. No Zen 2 or gameplay timings were taken.
+
+The new `enter_pins` case passed QEMU AArch64 and the JIT. Corrupting the first
+incoming pin only on the matched entry broke the case. The register passing,
+MT publication and Zstd suites passed. `make verify` passed 120 differential
+fixtures, 19 threaded oracles and one active-optimization oracle.
+
 ## Loop vector writeback and FP-register FCVTZS (2026-12-18)
 
 A loop variant of the sequence fuzzer found two JIT-only bugs on 3c452cd8. Both are older

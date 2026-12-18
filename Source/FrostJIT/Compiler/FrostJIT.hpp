@@ -1868,7 +1868,7 @@ private:
     // and come back (loop_allows_extra_pins). Otherwise codegen writes them
     // only as call arguments on paths that have stored every mapped register,
     // so excluding them from the pool leaves them to the pinned values.
-    // The prologue preloads each pinned vreg from cpu.regs[] before
+    // The prologue loads pins that a matching chain did not supply before
     // the body, STORE_REG refreshes the pin, and the back-edge jmp to
     // body_start preserves it — eliminating the store→load round trip that
     // every loop iteration otherwise pays for its loop-carried arch values.
@@ -1911,7 +1911,7 @@ private:
         return true;
     }
     bool rp_mirrors_ = false;   // this compile leaves clean copies of guest registers at its exits
-    bool rp_entry_ = false;     // this compile emits a register-passing entry
+    bool rp_entry_ = false;     // ordinary register entry, separate from loop pin loads
     bool rp_pc_store_ = false;  // the register entry stores the block's pc itself (the block calls out)
     uint64_t rp_entry_layout_ = 0;
     int rp_entry_n_ = 0;

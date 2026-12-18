@@ -33,6 +33,17 @@ extern uint64_t passthru(uint64_t n, uint64_t a, uint64_t b);
 // x0 = n, x1..x3 = initial x4..x6: a block reads three registers that one predecessor writes and another leaves alone (partial coverage).
 extern uint64_t partial(uint64_t n, uint64_t a, uint64_t b, uint64_t c);
 
+// The predecessor supplies clean pins. Six changing values plus three
+// invariants also exercise pins outside the chain layout (including MT R11).
+extern uint64_t enter_pins(uint64_t seed, uint64_t n, uint64_t increment);
+__asm__(".text\n.align 4\n.global enter_pins\n.type enter_pins,%function\nenter_pins:\n"
+        " add x3,x0,#1\n add x4,x0,#2\n add x5,x0,#3\n add x6,x0,#4\n"
+        " add x7,x2,#1\n add x8,x2,#2\n cbnz x1,1f\n ret\n"
+        "1: add x0,x0,x2\n add x3,x3,x7\n add x4,x4,x8\n"
+        " add x5,x5,x2\n add x6,x6,x7\n sub x1,x1,#1\n cbnz x1,1b\n"
+        " add x0,x0,x3\n add x0,x0,x4\n add x0,x0,x5\n add x0,x0,x6\n ret\n"
+        ".size enter_pins,.-enter_pins\n");
+
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); ++failures; } } while (0)
 
@@ -118,6 +129,8 @@ static const uint64_t values[] = {0, 1, 2, 0x7fffffffffffffffull, 0x800000000000
 static void run_all(int rounds) {
     for (unsigned i = 0; i < 4096; ++i) {
         const uint64_t seed = UINT64_C(0xfedcba9876543210) + i;
+        const uint64_t n = 1 + i % 9, inc = seed ^ (i * 37u);
+        CHECK(enter_pins(seed, n, inc) == 5 * seed + 10 + n * (5 * inc + 4), "enter_pins(%u)", i);
         const unsigned take = i % 8 == 0;
         const uint64_t want = take ? (uint32_t)(seed + 17) : values[2];
         CHECK(replace_after_branch(values + 2, seed, take) == want, "replace_after_branch(%u)", i);

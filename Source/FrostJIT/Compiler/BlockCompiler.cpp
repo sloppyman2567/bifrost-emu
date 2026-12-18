@@ -1137,9 +1137,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     }
     // A repeat owns its pinned layout. Only the side edges which publish
     // canonical GPRs may advertise that edge's surviving host copies.
-    const bool eligible_side_pass = loop_block && keep_store_dest_ && chain_skip_enabled() &&
+    const bool loop_pass_allowed = loop_block && keep_store_dest_ && chain_skip_enabled() &&
         !dbg().no_reg_pass && !recording_ && !record_oracle_ && !carry_profile_;
-    if (eligible_side_pass) {
+    if (loop_pass_allowed) {
         // The conditional class already repeats with pins. It receives no
         // new region formation: only its existing, promoted and short
         // scalar loops with ordinary side exits can pass those copies.
@@ -1154,18 +1154,32 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     }
     rp_mirrors_ = rp_possible && !keep_store_dest_;
     if (!rp_mirrors_) rp_clear_hints();
-    // Emit the pin preloads (cpu.regs[a] → pin reg) right after the vec
-    // prologue loads — after chain_entry_off_ (so chain entries run them)
-    // but before block_body_start_off_ (the self-loop back-edge jumps there,
-    // preserving the pins as loop-carried state). Register the mapping so
-    // body reads of the pinned vreg (LOAD_REG/STORE_REG src1) reuse the pin
-    // directly. The value is CLEAN: it mirrors cpu.regs[a] exactly. Raise
-    // max_vreg_ too: readers trust vreg_home_[v] only for v <= max_vreg_,
-    // and a pin read before any allocation (scvtf of a counter as the first
-    // op) would otherwise load cpu.regs[a], which a back-edge leaves stale.
+    // A loop owns its pins. Let a matching edge supply clean values in those
+    // exact hosts, without installing ordinary register mirrors. Only skip
+    // pin loads: any earlier work at the chain entry rules this out.
+    uint64_t loop_layout = 0;
+    uint32_t preloaded = 0;
+    if (loop_pass_allowed && dbg().carry && copy_pin < 0 && !dbg().jit_slow_stores &&
+        !dbg().need_store_pc() && !vec_cache_active_ && !fp_cache_active_ &&
+        !block_stats_ && !lean_budget_ && code_buf_used_ == chain_entry_off_) {
+        for (int a = 0; a <= 30; ++a) {
+            const int host = arch_pin_[a];
+            if (host < 0 || rp_host_index(host) < 0) continue;
+            const uint64_t next = rp_layout_add(loop_layout, a, host);
+            if (next == loop_layout) break;  // packed layout full
+            loop_layout = next;
+            emit_load_arm(host, a);
+            preloaded |= 1u << a;
+        }
+    }
+    const size_t loop_entry = code_buf_used_;
+    // Both entries load every remaining pin (including R11, the MT jump
+    // scratch) and run the stop check. Only repeats skip the whole prologue.
+    // Register all clean mappings in guest order, including max_vreg_ so
+    // the first body read sees the pin even before any other allocation.
     for (int a = 0; a <= 30; a++) {
         if (arch_pin_[a] >= 0) {
-            emit_load_arm(arch_pin_[a], a);
+            if (!(preloaded & (1u << a))) emit_load_arm(arch_pin_[a], a);
             vreg_home_[a] = arch_pin_[a];
             reg_vreg_[arch_pin_[a]] = a;
             vreg_dirty_[a] = false;
@@ -1952,6 +1966,11 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             info.entry_layout = rp_entry_layout_;
             info.stub_first = rp_stub_first_;
             info.stub_count = static_cast<uint8_t>(rp_stub_n_);
+        } else if (loop_layout && !block_calls_out_) {
+            // No partial stubs or deferred PC store. An incomplete match
+            // must take the plain entry and reload all pins.
+            info.regs_entry_off = static_cast<uint32_t>(loop_entry);
+            info.entry_layout = loop_layout;
         }
         info.exit_layout = rp_exit_layout;
         info.taken_layout = has_taken_chain_slot_ ? rp_taken_layout_ : 0;

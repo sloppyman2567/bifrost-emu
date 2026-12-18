@@ -23,6 +23,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- FrostJIT can pass register values straight into a loop, saving reloads on the way in.
 - Fixed stale code when a guest writes through one shared mapping and executes through another.
 - Fixed wrong results in loops that use a 64-bit `SSHR`, `SSRA` or `SRSRA` and update another
   vector register later in the loop. That update was lost on every repeat after the first.
