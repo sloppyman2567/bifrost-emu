@@ -5,6 +5,10 @@ See [the source map](../../Docs/Development/ARCHITECTURE.md) for subsystem entry
 ELF/dynamic linking, `Syscalls/` Linux ABI translation, `VFS/` guest paths and
 devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs.
 
+- Linux semantics are the default for Android guests: syscalls, exec, signals, the VFS and the loader take the same
+  path as for glibc and musl guests. An `android_runtime_` branch that changes what the guest sees needs a comment
+  giving the Android reason (Bionic, linker64, Binder or framework behaviour, with a source) and a regression test that
+  runs under the Android runtime. Merge a branch that has neither back into the shared path.
 - Guest environment (`Emulator::build_default_guest_env`): without `BIFROST_ROOT` the guest gets the
   caller's own environment, read from `/proc/self/environ` (libraries linked into the emulator change
   `environ`), minus `LD_*`, `BIFROST_*` and `_`; PATH and HOME default only when missing, PWD names the
