@@ -491,6 +491,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
     guest_linker_ = load_options.defer_relocations_to_interp && !info.interp.empty();
     name_elf_segments(info, path);
     // An unstripped static executable defines its own memcpy/memmove/memset; record them for the host-native path.
+    // Android guests use Bionic's linker as the guest linker, so this static-executable path does not apply to them.
     if (!android_runtime_) register_symtab_routines(native_libc_, data, info.base_addr);
     entry_ = info.entry;
     prog_entry_ = info.entry;  // save original entry for AT_ENTRY
