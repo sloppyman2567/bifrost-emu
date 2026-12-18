@@ -58,6 +58,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Android
 
+- Fixed Android helper programs losing environment changes when an app launched them with `execve`.
 - Added an [optional Android 15 boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
   for source checkouts. It decodes isolated ASCII percent escapes without calling ICU.
   Asgard still uses the stock framework by default.

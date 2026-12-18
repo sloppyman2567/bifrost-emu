@@ -444,18 +444,10 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     cpu.altstack = CPU::AltStack{};
     // Set up a new initial stack.
     const uint64_t STACK_TOP = mem_.stack_top();
-    // The stack is already mapped from the parent; just reset SP.
-    // Use the Emulator's guest_env_ (which was either
-    // set via set_guest_env() or built by build_default_guest_env()
-    // at startup). This propagates TZ, LANG, LC_*, etc. from the
-    // host so locale-aware programs work correctly in the new
-    // process image too.
+    // Every image gets the caller's envp. Even an empty vector must
+    // override the launch environment passed to the first image.
     uint64_t sp;
-    if (emu.android_runtime_) {
-        emu.vdso_base_ = emu.vdso_size_ = 0;
-        emu.load_vdso();
-        sp = emu.build_initial_stack(STACK_TOP, new_argv, info);
-    } else if (linux_dynamic) {
+    if (emu.android_runtime_ || linux_dynamic) {
         emu.vdso_base_ = emu.vdso_size_ = 0;
         emu.load_vdso();
         sp = emu.build_initial_stack(STACK_TOP, new_argv, info, &new_env);

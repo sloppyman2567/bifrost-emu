@@ -666,7 +666,10 @@ stack protector. Terminal ioctls now marshal the 36-byte
 Android `execve` also jumped directly into the new executable without running
 its interpreter. It now discards old device-mapping guards, loads Bionic's
 confined PT_INTERP, preserves ELF map
-identity, resets TLS, rebuilds vDSO/auxv and enters linker64. AT_EXECFN names the
+identity, resets TLS, rebuilds vDSO/auxv and enters linker64. The new image gets
+the environment the caller passed to [execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html).
+An empty or null `envp` gives it an empty environment. The launcher supplies
+defaults only for the initial process. AT_EXECFN names the
 executable path independently of argv[0], following
 [Linux's ELF loader](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c).
 This does not implement the still-unsupported shared-VM/vfork process contract:

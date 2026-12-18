@@ -1,5 +1,4 @@
-// execve of images without a linker64 PT_INTERP, from a real Bionic process: a static image
-// (android_static_image.S) and linker64 itself, which loads argv[1] when it is the program.
+// Bionic execve with and without PT_INTERP, including replacement and empty environments.
 extern int fork(void);
 extern int execve(const char*, char* const*, char* const*);
 extern int waitpid(int, int*, int);
@@ -19,6 +18,9 @@ static int run(const char* path, char* const* arguments, char* const* envp, int 
     return status == expected << 8 ? 0 : 3;
 }
 int main(int argc, char** argv, char** envp) {
+    if (argc > 1 && !strcmp(argv[1], "replacement"))
+        return !envp[0] || strcmp(envp[0], "EXEC_MARKER=child") || envp[1];
+    if (argc > 1 && !strcmp(argv[1], "empty")) return envp[0] != 0;
     if (argc > 1 && !strcmp(argv[1], "child")) {
         printf("android_noninterp_exec: linker64 loaded its program\n");
         return 0;
@@ -29,6 +31,13 @@ int main(int argc, char** argv, char** envp) {
     char* linker_arguments[] = {"/system/bin/linker64", "/data/local/tmp/android_noninterp_exec", "child", 0};
     result = run("/system/bin/linker64", linker_arguments, envp, 0);
     if (result) return 20 + result;
+    char* self[] = {"/data/local/tmp/android_noninterp_exec", "replacement", 0};
+    char* replacement[] = {"EXEC_MARKER=child", 0};
+    result = run(self[0], self, replacement, 0);
+    if (result) return 30 + result;
+    self[1] = "empty";
+    result = run(self[0], self, 0, 0);
+    if (result) return 40 + result;
     printf("android_noninterp_exec: ALL PASS\n");
     return 0;
 }
