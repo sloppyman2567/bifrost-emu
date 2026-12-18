@@ -174,6 +174,16 @@ reap the old instance later. Each retirement uses the same locked lookup to insp
 and remove a block. See [CodeCache.cpp](../../Source/FrostJIT/Runtime/CodeCache.cpp)
 and [CodeRecycling.cpp](../../Source/FrostJIT/Runtime/CodeRecycling.cpp).
 
+### Code published through shared mappings
+
+A runtime can write a function at one guest address and execute it at another.
+For shared file mappings, Bifrost follows cache maintenance, protection changes
+and discards to executable views of the same file bytes. A line flush covers
+only that line in each view. Private mappings keep their own translations.
+The standalone library uses the same lookup for writes and explicit invalidation.
+The lookup runs when publishing code and changing mappings. Ordinary generated
+loads and stores keep their existing paths.
+
 ### Persistent translation cache
 
 The separate disk cache is experimental and off by default (`--jit-disk-cache` opts in).

@@ -63,8 +63,18 @@ void Emulator::invalidate_jit_range(uint64_t addr, uint64_t size, CodeInvalidati
     }
     // Every shared instance that can still run code: a retired generation's threads may not have
     // left it yet, and it must not keep running code the guest has rewritten.
-    jit_.for_each_live([&](FrostJIT* shared) { frost_invalidate_range(*shared, addr, size, reason); });
-    for (auto& gt : per_thread) frost_invalidate_range(*gt->jit, addr, size, reason);
+    const auto invalidate = [&](uint64_t start, uint64_t length) {
+        jit_.for_each_live([&](FrostJIT* shared) { frost_invalidate_range(*shared, start, length, reason); });
+        for (auto& gt : per_thread) frost_invalidate_range(*gt->jit, start, length, reason);
+    };
+    if (reason == CodeInvalidation::CacheMaintenance) addr = mem_.data_address(addr);
+    invalidate(addr, size);
+    // ART publishes code through a writable view and executes a different
+    // view of the same bytes. No Memory lock may be held while retiring code.
+    if (reason == CodeInvalidation::CacheMaintenance || reason == CodeInvalidation::Protect ||
+        reason == CodeInvalidation::Discard) {
+        for (auto [alias, length] : mem_.executable_aliases(addr, size)) invalidate(alias, length);
+    }
 }
 void Emulator::invalidate_jit_all() {
     std::vector<std::shared_ptr<GuestThread>> per_thread;

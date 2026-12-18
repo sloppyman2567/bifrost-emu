@@ -55,6 +55,12 @@ State shared between them goes in `MemoryInternal.hpp`.
   one identity within a build, so the path is read once.
 - `page_kinds` classifies a run of pages (unmapped, anonymous, file-backed or loader-named) under one lock for
   `/proc/self/pagemap`; keep it in step with what `mappings_snapshot` calls file-backed, and never build a snapshot per entry.
+- `executable_aliases` follows shared views by device, inode and file offset. `shared_views_` borrows each
+  backing from `file_pages_`. Call `drop_file_page_locked` before erasing or replacing a page and clear the
+  negative page hint through `mappings_changed_locked` when mappings or permissions change. Return guest ranges
+  before acquiring any JIT lock. `test_shared_alias` warms a miss, enables execution and rewrites the code.
+- `protect_range` must check the host operation before publishing permissions, even for a writable fd.
+  A write seal can forbid the upgrade. Preserve the original errno when restoring a partially changed range.
 - `shared_futex_word` returns the host address for a word whose MAP_SHARED
   file mapping has the read bit. It strips a data tag first, as the kernel keys a shared futex by its page.
   The page flag `PAGE_PRIVATE_FUTEX` (0x40) caches only the absence of shared file backing, never a host pointer.

@@ -10,7 +10,7 @@
 //   - membarrier (283) — cross-memory-barrier syscall.
 //   - copy_file_range (285).
 //   - preadv2 (286) / pwritev2 (287).
-//   - pkey_mprotect (288) / pkey_alloc (289) / pkey_free (290).
+//   - pkey_alloc (289) / pkey_free (290).
 //   - pidfd_send_signal (424) / pidfd_open (434) / pidfd_getfd (438).
 //   - io_uring (425-427) — stubs.
 //   - New mount API (428-433) — stubs.
@@ -1023,23 +1023,6 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             if (r < 0) { ret_errno(); return 0; }
             ret_host(static_cast<uint64_t>(r));
             return 0;
-        }
-        // ── pkey_mprotect (288) / pkey_alloc (289) / pkey_free (290) ──
-        // Memory protection keys. We don't have real MPK support, but
-        // mprotect-with-pkey is just mprotect-ignore-pkey (the kernel
-        // enforces pkey restrictions; if we don't use them, the call is
-        // equivalent to plain mprotect).
-        case 288: { // pkey_mprotect(start, len, prot, pkey)
-            if ((a0 & Memory::PAGE_MASK) || (a2 & ~uint64_t(7))) {
-                ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL)));
-                return 0;
-            }
-            if (!emu.mem().mprotect_guest(a0, a1, static_cast<uint8_t>(a2))) {
-                ret_host(static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
-                return 0;
-            }
-            if (a1) emu.invalidate_jit_range(a0, a1, CodeInvalidation::Protect);
-            ret_host(0); return 0;
         }
         case 289: { // pkey_alloc(flags, access_rights)
             // Return a fake pkey (always 0). Real MPK returns 1..15.

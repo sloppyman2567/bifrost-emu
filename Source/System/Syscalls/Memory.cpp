@@ -40,7 +40,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
     // arm64 Linux strips the tag from the address of munmap, mremap (the old one), mprotect, msync and
     // madvise (untagged_addr in mm/), whether or not the caller enabled the tagged-address ABI. mmap's
     // hint, brk and mremap's new address stay as passed.
-    if (num == 215 || num == 216 || num == 226 || num == 227 || num == 233) a0 = Memory::untagged_address(a0);
+    if (num == 215 || num == 216 || num == 226 || num == 227 || num == 233 || num == 288) a0 = Memory::untagged_address(a0);
     switch (num) {
         case 222: { // mmap
             // a0=addr, a1=length, a2=prot, a3=flags, a4=fd, a5=offset
@@ -156,9 +156,10 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
                     if (graphics_.ready() && graphics_.owns_fd(static_cast<int>(a4)))
                         graphics_.set_guest_fb_addr(addr);
                 }
-                if (!mem_.mprotect_guest(addr, length, static_cast<uint8_t>(prot))) {
+                int protection_error = ENOMEM;
+                if (!mem_.mprotect_guest(addr, length, static_cast<uint8_t>(prot), &protection_error)) {
                     mem_.untrack_allocation(addr, length);
-                    ret_host(static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
+                    ret_host(static_cast<uint64_t>(-static_cast<int64_t>(protection_error)));
                     return 0;
                 }
                 // The range may be one a racing munmap has released but not yet invalidated.
@@ -278,10 +279,11 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (graphics_.ready() && graphics_.owns_fd(static_cast<int>(a4)))
                     graphics_.set_guest_fb_addr(mapped);
             }
-            if (!mem_.mprotect_guest(mapped, length, static_cast<uint8_t>(prot))) {
+            int protection_error = ENOMEM;
+            if (!mem_.mprotect_guest(mapped, length, static_cast<uint8_t>(prot), &protection_error)) {
                 mem_.untrack_allocation(mapped, length);
                 emu.invalidate_jit_range(mapped, length, CodeInvalidation::Unmap);
-                ret_host(static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
+                ret_host(static_cast<uint64_t>(-static_cast<int64_t>(protection_error)));
                 return 0;
             }
             // munmap returns its range to the allocator before it drops the translations, so another
@@ -332,6 +334,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(0);
             return 0;
         }
+        case 288:   // pkey_mprotect: keys are stubbed, permissions still apply
         case 226: { // mprotect
             if ((a0 & Memory::PAGE_MASK) || (a2 & ~uint64_t(7))) {
                 ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL)));

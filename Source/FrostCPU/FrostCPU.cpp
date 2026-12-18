@@ -11,7 +11,6 @@
 #include "System/Core/NativeLibc.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Memory/Memory.hpp"
-#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -44,7 +43,6 @@ struct AddressSpace {
     std::shared_mutex execution;
     arm64emu::Memory memory{false};
     arm64emu::FrostJITPtr jit = arm64emu::make_standalone_jit(memory);
-    bool has_shared_files = false;
     uint64_t reservation_generation = 0;
 
     void invalidate(uint64_t addr, uint64_t size) {
@@ -54,26 +52,8 @@ struct AddressSpace {
         }
         using arm64emu::CodeInvalidation;
         arm64emu::frost_invalidate_range(*jit, addr, size, CodeInvalidation::CacheMaintenance);
-        if (!has_shared_files) return;
-
-        // A guest can write through an RW alias and execute through an RX one.
-        // The snapshot shares file identities by device and inode, even across
-        // separate fds. Intersect file offsets, not guest virtual addresses.
-        const auto maps = memory.mappings_snapshot();
-        for (const auto& src : maps) {
-            if (src.start >= addr + size) break;
-            if (!src.shared || src.end <= addr) continue;
-            const auto lo = src.offset + (std::max(addr, src.start) - src.start);
-            const auto hi = src.offset + (std::min(addr + size, src.end) - src.start);
-            for (const auto& dst : maps) {
-                if (!dst.shared || !(dst.prot & Exec) || dst.file != src.file || &src == &dst) continue;
-                const auto first = std::max(lo, dst.offset);
-                const auto last = std::min(hi, dst.offset + (dst.end - dst.start));
-                if (first < last)
-                    arm64emu::frost_invalidate_range(*jit, dst.start + (first - dst.offset),
-                                                    last - first, CodeInvalidation::CacheMaintenance);
-            }
-        }
+        for (auto [alias, length] : memory.executable_aliases(addr, size))
+            arm64emu::frost_invalidate_range(*jit, alias, length, CodeInvalidation::CacheMaintenance);
     }
 };
 } // namespace
@@ -220,7 +200,6 @@ bool CPU::map_shared(uint64_t addr, uint64_t size, int fd, uint64_t offset, uint
     uint64_t rounded;
     if (!lock || (prot & ~7) || !page_range(space.memory.window_size(), addr, size, rounded) ||
         !space.memory.map_fresh_shared(addr, rounded, fd, offset, to_guest_prot(prot))) return false;
-    space.has_shared_files = true;
     ++space.reservation_generation;
     arm64emu::frost_invalidate_range(*space.jit, addr, rounded, arm64emu::CodeInvalidation::Map);
     return true;
@@ -251,8 +230,7 @@ bool CPU::protect(uint64_t addr, uint64_t size, uint8_t prot) {
     if (prot & ~uint8_t(7)) return false;
     uint64_t rounded = 0;
     if (!page_range(impl_->space->memory.window_size(), addr, size, rounded)) return false;
-    if (!impl_->space->memory.mprotect_guest(addr, rounded, to_guest_prot(prot), nullptr,
-                                              /*require_host_prot=*/true)) return false;
+    if (!impl_->space->memory.mprotect_guest(addr, rounded, to_guest_prot(prot))) return false;
     ++impl_->space->reservation_generation;
     arm64emu::frost_invalidate_range(*impl_->space->jit, addr, rounded, arm64emu::CodeInvalidation::Protect);
     return true;

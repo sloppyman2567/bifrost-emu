@@ -580,6 +580,56 @@ bool Memory::code_origin(uint64_t addr, CodeOrigin& out) const {
     out.file_offset = run->second.offset + (addr - run->first);
     return true;
 }
+void Memory::drop_file_page_locked(FileBacking& backing) {
+    if (!backing.shared || --backing.mapped_pages) return;
+    auto [it, end] = shared_views_.equal_range(backing.key);
+    for (; it != end; ++it) {
+        if (it->second == &backing) {
+            shared_views_.erase(it);
+            return;
+        }
+    }
+}
+
+Memory::CodeRanges Memory::executable_aliases(uint64_t addr, uint64_t size) const {
+    CodeRanges ranges;
+    if (!may_have_aliases_.load(std::memory_order_acquire) || !size || addr >= window_size_) return ranges;
+    const uint64_t end = addr + std::min(size, window_size_ - addr);
+    const uint64_t page_number = addr / PAGE_SIZE;
+    const bool one_page = page_number == (end - 1) / PAGE_SIZE;
+    if (one_page && no_exec_alias_page_.load(std::memory_order_acquire) == page_number) return ranges;
+    std::shared_lock lock(mu_);
+    // Walk only file pages in the published range. In particular, a cache
+    // line flush must not build a maps snapshot or stat every mapped file.
+    for (auto src = file_pages_.lower_bound(addr / PAGE_SIZE);
+         src != file_pages_.end() && src->first * PAGE_SIZE < end; ++src) {
+        const auto& from = *src->second.backing;
+        if (!from.shared) continue;
+        const uint64_t page = src->first * PAGE_SIZE;
+        const uint64_t first = std::max(addr, page);
+        const uint64_t bytes = std::min(end, page + PAGE_SIZE) - first;
+        const uint64_t offset = from.file_offset + src->second.offset + (first - page);
+        auto [it, last] = shared_views_.equal_range(from.key);
+        for (; it != last; ++it) {
+            const auto* to = it->second;
+            if (to == &from || offset < to->file_offset || offset - to->file_offset >= to->length) continue;
+            const uint64_t alias = to->base + (offset - to->file_offset);
+            // A hole can have been reused by unrelated code. Check the
+            // live page and current permissions, including later mprotect.
+            const auto* dst = file_page_locked(alias);
+            if (!dst || dst->backing.get() != to ||
+                !(direct_page_flags_[alias / PAGE_SIZE].load(std::memory_order_relaxed) & GUEST_PROT_EXEC)) continue;
+            if (!ranges.empty() && ranges.back().first + ranges.back().second == alias)
+                ranges.back().second += bytes;
+            else
+                ranges.emplace_back(alias, bytes);
+        }
+    }
+    // File offsets, mapping boundaries and permissions are page aligned.
+    // A miss for one byte therefore applies to the whole page.
+    if (one_page && ranges.empty()) no_exec_alias_page_.store(page_number, std::memory_order_release);
+    return ranges;
+}
 const Memory::FilePage* Memory::file_page_locked(uint64_t addr) const {
     auto it = file_pages_.find(addr / PAGE_SIZE);
     return it == file_pages_.end() ? nullptr : &it->second;
@@ -624,6 +674,8 @@ void Memory::detach_file_locked(uint64_t lo, uint64_t hi) {
         void* mapped = ::mmap(direct_window_ + addr, end - addr, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
         if (mapped == MAP_FAILED) throw std::bad_alloc();
+        for (auto page = it; page != next; ++page)
+            drop_file_page_locked(*page->second.backing);
         it = file_pages_.erase(it, next);
     }
 }
@@ -811,6 +863,13 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
     auto owner = std::make_shared<FileBacking>();
     owner->fd = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (owner->fd < 0) return errno;
+    if (shared) {
+        struct stat st{};
+        if (::fstat(owner->fd, &st)) return errno;
+        owner->key = {st.st_dev, st.st_ino};
+        owner->base = addr;
+        owner->length = length;
+    }
     owner->writable = writable;
     owner->shared = shared;
     owner->file_offset = offset;
@@ -841,8 +900,16 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
     // both fresh ranges and direct replacements of an existing file alias.
     auto next = file_pages_.lower_bound(addr / PAGE_SIZE);
     for (uint64_t a = addr; a < addr + length; a += PAGE_SIZE) {
+        if (next != file_pages_.end() && next->first == a / PAGE_SIZE)
+            drop_file_page_locked(*next->second.backing);
         next = file_pages_.insert_or_assign(next, a / PAGE_SIZE, FilePage{owner, a - addr});
         ++next;
+    }
+    if (shared) {
+        owner->mapped_pages = length / PAGE_SIZE;
+        if (shared_views_.contains(owner->key))
+            may_have_aliases_.store(true, std::memory_order_release);
+        shared_views_.emplace(owner->key, owner.get());
     }
     set_mapping_locked(addr, addr + length, prot, false);
     lock.unlock();
@@ -876,7 +943,7 @@ bool Memory::map_device_readonly(uint64_t addr, uint64_t size, int host_fd) {
     if (!size || (addr & PAGE_MASK) || (size & PAGE_MASK)) return false;
     return map_shared_file(addr, size, host_fd, 0, GUEST_PROT_READ) == 0;
 }
-bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* error, bool require_host_prot) {
+bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* error) {
     if (error) *error = ENOMEM;
     if ((addr & PAGE_MASK) || (prot & ~uint8_t(7))) return false;
     if (size == 0) return true;
@@ -885,9 +952,9 @@ bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* err
         __builtin_add_overflow(end, PAGE_MASK, &end)) return false;
     end &= ~PAGE_MASK;
     if (end <= addr || end > window_size_) return false;
-    return protect_range(addr, end, prot, error, require_host_prot);
+    return protect_range(addr, end, prot, error);
 }
-bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error, bool require_host_prot) {
+bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error) {
     std::unique_lock<std::shared_mutex> g(mu_);
     if (!range_mapped_locked(addr, end)) return false;
     if (prot & GUEST_PROT_WRITE) {
@@ -902,7 +969,7 @@ bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error
     // A sealed shared fd can reject write access even when opened read/write.
     // The host may have changed a prefix before failing. Restore each original
     // run before returning with the old guest flags and mapping index.
-    if (!set_direct_prot(addr, end, prot) && require_host_prot) {
+    if (!set_direct_prot(addr, end, prot)) {
         if (error) *error = errno;
         auto it = vmas_.upper_bound(addr);
         if (it != vmas_.begin()) --it;

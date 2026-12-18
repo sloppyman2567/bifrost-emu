@@ -139,10 +139,9 @@ public:
     bool map_fresh(uint64_t addr, uint64_t size, uint8_t prot);
     bool map_fresh_shared(uint64_t addr, uint64_t size, int fd, uint64_t offset, uint8_t prot);
     bool is_mapped(uint64_t addr, uint64_t size) const;
-    // Embedders expose direct host pointers. Only publish permissions the
-    // host actually granted when require_host_prot is set.
+    // Publish guest permissions only after the host accepts the whole range.
     bool mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot,
-                        int* error = nullptr, bool require_host_prot = false);
+                        int* error = nullptr);
     // Install a read-only shared device backing over an existing mapping.
     bool map_device_readonly(uint64_t addr, uint64_t size, int host_fd);
     // Put fresh anonymous storage back under [addr, addr+size) after host code
@@ -457,6 +456,10 @@ public:
         uint64_t file_offset = 0;
     };
     bool code_origin(uint64_t addr, CodeOrigin& out) const;
+    // Other executable MAP_SHARED views of these bytes, as (guest address,
+    // length). The caller invalidates translations after releasing mu_.
+    using CodeRanges = std::vector<std::pair<uint64_t, uint64_t>>;
+    CodeRanges executable_aliases(uint64_t addr, uint64_t size) const;
     // ── The reservation ───────────────────────────────────────────────
     // The JIT addresses guest memory as `[window_base + guest_addr]` after
     // checking guest_addr + width <= window_size().
@@ -526,7 +529,7 @@ private:
     void zero_range_locked(uint64_t lo, uint64_t hi, bool noreserve);
     // Validated, aligned range. File moves must catch host protection failures
     // before publishing a run, so they can retry by page or discard the target.
-    bool protect_range(uint64_t lo, uint64_t hi, uint8_t prot, int* error, bool require_host_prot);
+    bool protect_range(uint64_t lo, uint64_t hi, uint8_t prot, int* error);
     bool set_direct_prot(uint64_t lo, uint64_t hi, int prot) const;
     void read_access(uint64_t addr, void* dst, size_t n, uint8_t access) const;
     // Use shared_mutex for reader-writer locking.
@@ -535,13 +538,19 @@ private:
     // alters one of them calls `mappings_changed_locked`; readers under a shared `mu_` compare it with the generation
     // their cached `mappings_snapshot` was built at.
     uint64_t mappings_generation_ = 0;
-    void mappings_changed_locked() { ++mappings_generation_; }
+    void mappings_changed_locked() {
+        ++mappings_generation_;
+        no_exec_alias_page_.store(UINT64_MAX, std::memory_order_release);
+    }
     mutable std::mutex snapshot_mu_;  // guards the two fields below; taken inside `mu_`, never around it
     mutable MappingsSnapshot snapshot_cache_;
     mutable uint64_t snapshot_generation_ = UINT64_MAX;
     // Host file mappings retain Linux COW/refault semantics in the guest
     // reservation. Keep the fd for fallocate and mremap after guest close.
+    using FileKey = std::pair<uint64_t, uint64_t>;  // device, inode
     struct FileBacking {
+        FileKey key{};
+        uint64_t base = 0, length = 0, mapped_pages = 0;
         uint64_t file_offset = 0;
         int fd = -1;
         bool writable = false;
@@ -557,6 +566,14 @@ private:
         uint64_t offset = 0;  // from the start of the original mapping
     };
     std::map<uint64_t, FilePage> file_pages_;  // keyed by page number
+    // One entry per shared mapping, borrowed from file_pages_ until its
+    // final page goes away. Partial replacements leave holes in the span.
+    std::multimap<FileKey, FileBacking*> shared_views_;
+    std::atomic<bool> may_have_aliases_{false};
+    // A cache sweep issues one instruction per line. Cache only a negative
+    // page lookup, populated under shared mu_ and cleared under exclusive mu_.
+    mutable std::atomic<uint64_t> no_exec_alias_page_{UINT64_MAX};
+    void drop_file_page_locked(FileBacking& backing);
     const FilePage* file_page_locked(uint64_t addr) const;
     // Restore anonymous storage over file mappings in [lo, hi), and drop
     // loader image names there.

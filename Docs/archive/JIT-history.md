@@ -2,6 +2,61 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Shared code aliases and host protection failures (2026-12-18)
+
+On 3750fff6 a guest warmed a function returning 1, changed the instruction through a
+shared writable mapping and issued DC CVAU and IC IVAU on that address. The executable
+view contained the instruction returning 2. The interpreter and a flush on the
+executable address returned 2, but the JIT returned 1. QEMU user mode also returned 1
+on the writable-only flush. Following that flush to executable aliases is Bifrost's
+conservative cache policy. This probe doesn't establish an Arm architectural guarantee.
+
+The previous standalone fix used a mapping snapshot. Both paths now query
+`Memory::executable_aliases` by device, inode and file offset. The source and destination
+can be mapped at different offsets. Recheck the live page after partial replacement.
+A separate probe using a worker and a nonzero offset failed on round two before the
+fix. The worker now observes all 100 rewrites with shared and per-thread JITs.
+`test_shared_alias` covers publication by cache maintenance and by mprotect, including
+turning a cached negative lookup into an executable mapping.
+
+A memfd sealed with F_SEAL_FUTURE_WRITE before a read-only shared mapping rejected
+a write upgrade on native Linux and under QEMU (EACCES). The emulator returned success
+with both engines. All callers now check host mprotect and preserve its error while
+attempting to restore prior permissions. The pkey syscall takes the same path. Keys
+remain stubbed. Recovery if the host also refuses the rollback was not tested.
+
+Compared the checkout executable from 3750fff6 with the SDL/GL release build on a
+Ryzen 7 5800X3D, default powersave governor, active desktop. CPU 3 for the guest
+microbenchmarks and CoreMark. A temporary static AArch64 fixture ran seven rounds
+alternating order. Median guest times in ns per operation, second pass of each run.
+
+| Operation | Before | Fixed |
+|---|---:|---:|
+| DC CVAU and IC IVAU with barriers, anonymous | 142 | 157 |
+| Same, executable view | 292 | 326 |
+| Same, writable view | 141 | 449 |
+| One-page mprotect alternating R and RW | 2,201 | 2,347 |
+| Patch RW, clean RW, flush RX and call, checked result | 2,867 | 3,038 |
+
+The writable-only comparison includes work the old binary missed. The first fix
+without a negative page hint took 384 ns on the executable view. The hint reduces
+repeat lookups for pages with no executable sibling. Each pass ran 100,000 flush
+pairs per view, 40,000 protection changes and 2,000 checked rewrites.
+
+Five alternating Android 15 framework probe pairs reached FRAMEWORK_OK. Median time
+was 1.331 s before and 1.332 s after. Three alternating pairs of CoreMark at 260,000
+iterations validated with final CRC 0x25b5. Median iterations/s fell from 16,521
+(15,562–17,029) to 15,585 (15,017–16,479). The ranges overlap.
+Three shorter perf-stat pairs on the same CPU (60,000 iterations, CRC 0xbd59,
+too short for a CoreMark score) retired 40.301 billion user instructions on
+both builds. Median user cycles went from 11.909 to 11.775 billion. These
+measurements do not establish a sustained throughput change or game frame times.
+
+The 15 focused fixtures passed under both engines. The shared alias fixture
+and cross-thread probe passed with software guards, per-thread JITs and the
+alternate chain layout. The standalone tests passed in graphics and headless
+builds. No game was launched.
+
 ## Standalone vCPUs and host mappings (2026-12-18)
 
 Siblings share one Memory and JIT. The first sibling retires patched code with

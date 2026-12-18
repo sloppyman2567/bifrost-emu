@@ -129,21 +129,45 @@ int main(void) {
     CHECK(close(ro) == 0 && close(fd) == 0 && unlink(path) == 0);
     CHECK(munmap((void *)ro_low, page) == 0);
     CHECK(munmap((void *)ro_high, page) == 0);
+    // A sealed memfd is still open O_RDWR, but the host refuses the
+    // permission upgrade. Both syscall paths must report that failure.
+#ifdef F_SEAL_FUTURE_WRITE
+    fd = syscall(SYS_memfd_create, "sealed", MFD_ALLOW_SEALING);
+    CHECK(fd >= 0 && ftruncate(fd, page) == 0);
+    if (fcntl(fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) == 0) {
+        void *sealed = alias(fd, 0x33000000, PROT_READ, page, 0);
+        CHECK(mprotect(sealed, page, PROT_READ | PROT_WRITE) == -1 && errno == EACCES);
+        CHECK(syscall(SYS_pkey_mprotect, sealed, page, PROT_READ | PROT_WRITE, -1) == -1 && errno == EACCES);
+        CHECK(munmap(sealed, page) == 0);
+    } else CHECK(errno == EINVAL); // older host without this seal
+    CHECK(close(fd) == 0);
+#endif
     // Execute generated code through a high RX alias of a low RW mapping,
     // with a PC-relative literal: the exact shape of ART's JIT code cache.
     fd = syscall(SYS_memfd_create, "code-alias", 0);
     CHECK(fd >= 0 && ftruncate(fd, page) == 0);
     uint32_t *code = alias(fd, 0x34000000, PROT_READ | PROT_WRITE, page, 0);
-    void *rx = alias(fd, 0x7500000000ULL, PROT_READ | PROT_EXEC, page, 0);
+    void *rx = alias(fd, 0x7500000000ULL, PROT_READ, page, 0);
     code[0] = 0x58000040; // ldr x0, PC+8
     code[1] = 0xd65f03c0; // ret
     code[2] = 0x76543210;
     code[3] = 0xfedcba98;
+    // Warm the negative alias lookup before the second view becomes executable.
+    __asm__ volatile("ic ivau, %0; dsb ish; isb" :: "r"(code) : "memory");
+    CHECK(mprotect(rx, page, PROT_READ | PROT_EXEC) == 0);
     __builtin___clear_cache(rx, (char *)rx + 16);
     CHECK(close(fd) == 0);
     uint64_t (*generated)(void) = (uint64_t (*)(void))rx;
     for (unsigned i = 0; i < 2000; ++i)
         CHECK(generated() == UINT64_C(0xfedcba9876543210));
+    // Publish through the writable mapping alone after warming the RX
+    // translation. The descriptor is closed and only the instruction changed.
+    code[0] = 0x52800540; // mov w0, #42
+    __asm__ volatile("dc cvau, %0; dsb ish; ic ivau, %0; dsb ish; isb" :: "r"(code) : "memory");
+    CHECK(generated() == 42);
+    code[0] = 0x52800560; // mov w0, #43
+    CHECK(mprotect(code, page, PROT_READ) == 0);
+    CHECK(generated() == 43);
     CHECK(munmap(code, page) == 0);
     CHECK(munmap(rx, page) == 0);
     printf("test_shared_alias: %d checks passed, %d failures\n", checks - failures, failures);

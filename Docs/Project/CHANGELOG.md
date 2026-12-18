@@ -23,6 +23,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- Fixed stale code when a guest writes through one shared mapping and executes through another.
+- `mprotect` and `pkey_mprotect` now report host permission failures, including attempts to
+  make a sealed shared mapping writable.
 - Removed one redundant x86 instruction from 32-bit ARM `ADCS` and `SBCS` translations.
 - Shortened the lookup used by indirect calls, jumps and returns. This saves two host
   instructions per lookup in Android's URI decoder and other code that uses the same path.
