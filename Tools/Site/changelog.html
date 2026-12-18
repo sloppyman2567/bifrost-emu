@@ -6,13 +6,32 @@
   <article id="v2-1-0" aria-labelledby="version-2-1-0-title">
     <header class="release-version">
       <h2 id="version-2-1-0-title">Bifrost 2.1.0</h2>
+      <time datetime="2026-12-18">Dec 18, 2026</time>
     </header>
+    <p>Bifrost 2.1.0 makes common FrostJIT loops do less work and fixes stale code and wrong loop results. It also adds a standalone CPU library for C and C++ programs, and brings Android signals, restarts and <code>execve</code> closer to Linux.</p>
+    <h3 id="frostjit">FrostJIT</h3>
     <ul>
-      <li>FrostJIT runs common loops with fewer host instructions and passes register values straight into them. Signals now arrive during long JIT loops, and stale code and several vector and floating-point results are fixed.</li>
-      <li>You can embed FrostJIT as a C or C++ library with <code>make lib-frost</code>, and run several vCPUs on separate threads.</li>
-      <li>Android helper programs keep the environment passed to <code>execve</code>. Android also follows Linux signal, <code>signalfd</code> and <code>SA_RESTART</code> behavior, and <code>getresuid</code> and <code>getresgid</code> return <code>EFAULT</code> for a NULL pointer.</li>
-      <li>Android <code>execve</code> now checks execute permission, closes <code>FD_CLOEXEC</code> descriptors, reports a missing or bad ELF interpreter without stopping the emulator, records <code>/proc/self/exe</code> from the real file, clears the old heap and restarts the JIT for the new program.</li>
+      <li>FrostJIT keeps values in host CPU registers between blocks and passes them straight into loops. It also removes extra instructions from register copies, multithreaded loop checks, scalar floating-point stores and moves, indexed multiply-add, fixed-point conversion, rotates, shifts, bit masks and code retirement.</li>
+      <li>The compiled CoreMark list-reversal benchmark used 10.18% less CPU time in paired runs, while full CoreMark scores showed no repeatable change. A 256-node multithreaded list reversal used 14.10% less. The mixed Android loop emits 182 host instructions instead of 186, and zstd’s checksum loop emits 47 instead of 51. These are benchmark results, not game frame-time claims.</li>
+      <li>Fixed stale code when a program writes through one shared mapping and runs code through another. Fixed lost vector updates in loops that use 64-bit <code>SSHR</code>, <code>SSRA</code> or <code>SRSRA</code>, and a scalar <code>FCVTZS</code> or <code>FCVTZU</code> into a vector register leaving the matching general register stale.</li>
+      <li><code>mprotect</code> and <code>pkey_mprotect</code> now report host permission failures, including attempts to make a sealed shared mapping writable.</li>
+      <li>Single-threaded programs now receive signals such as <code>alarm</code> timers and Ctrl-C while the JIT runs one of their loops. Checking for signals on each loop repeat adds about 4% to CoreMark.</li>
     </ul>
+    <h3 id="library">Standalone CPU library</h3>
+    <ul>
+      <li>Build FrostJIT as a C or C++ library with <code>make lib-frost</code>. You can load ARM64 code at address zero, set guest thread pointers and handle <code>SVC</code>, <code>BRK</code> and <code>HLT</code> yourself.</li>
+      <li>Run several vCPUs on separate threads with shared memory and independent registers. Map a file or memfd directly into guest memory, or use checked host pointers. New mappings reject overlaps.</li>
+      <li>Use <code>run()</code> for JIT execution, or <code>step()</code> and <code>run(budget)</code> for exact interpreter steps. Another thread can call <code>stop()</code> while the guest spins in a loop.</li>
+    </ul>
+    <h3 id="android">Android</h3>
+    <ul>
+      <li>Android helper programs now keep the environment passed to <code>execve</code>, including a null environment. <code>execve</code> fails with <code>EACCES</code> for a file without execute permission and closes <code>FD_CLOEXEC</code> descriptors when the new image starts.</li>
+      <li>Android <code>execve</code> validates the main ELF and its interpreter before tearing down the old image, then returns <code>ENOENT</code>, <code>ELIBBAD</code> or <code>ENOEXEC</code> instead of stopping the emulator. It records <code>/proc/self/exe</code> from the real file, clears the old heap and restarts the JIT for the new program.</li>
+      <li>Android guests now follow Linux signal rules: realtime signals queue separately, signals keep their sender and <code>SI_TKILL</code> or POSIX timer details, <code>rt_sigpending</code> includes queued signals, and <code>getresuid</code> and <code>getresgid</code> return <code>EFAULT</code> for a NULL pointer. <code>SIGCHLD</code> set to <code>SIG_IGN</code> or <code>SA_NOCLDWAIT</code> discards exit statuses, so <code>waitpid</code> returns <code>ECHILD</code>.</li>
+      <li>Android guests now use Linux <code>SA_RESTART</code> behavior for child waits, pipe reads and blocking <code>signalfd</code> reads. <code>signalfd4</code> reads guest signal queues, so <code>poll</code>, <code>select</code>, <code>epoll</code>, <code>read</code> and <code>readv</code> see pending signals.</li>
+      <li>Source checkouts can set <code>BIFROST_ANDROID_URI=1</code> to use an optional Android 15 boot image with fast ASCII URI decoding. The stock framework stays the default, and online input latency is not measured yet.</li>
+    </ul>
+    <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>. <a href="${url}games/">Check your game’s compatibility</a>.</p>
   </article>
   <article id="v2-0-1" aria-labelledby="version-2-0-1-title">
     <header class="release-version">
