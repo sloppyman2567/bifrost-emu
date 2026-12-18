@@ -583,6 +583,23 @@ Broker restart creates a fresh registry; live clients must reopen their Binder
 connections. Staging pages are retained until the corresponding Binder open
 closes; the RPC size limit is not a lifetime memory quota.
 
+## Android syscall gaps
+
+The Android runtime still differs from the Linux guest path in five areas.
+Both FrostJIT and the interpreter use these syscall handlers.
+
+| Call or flag | Expected Linux behavior | Current Android behavior |
+| --- | --- | --- |
+| [`execve` and `FD_CLOEXEC`](https://man7.org/linux/man-pages/man2/execve.2.html) | A successful exec closes marked descriptors and keeps unmarked ones open. | [`syscall_execve`](../../../Source/System/Syscalls/Process/Exec.cpp) skips `FdTable::close_on_exec`. Marked files and pipe ends can stay open in the new program. |
+| [`execve` permission checks](https://man7.org/linux/man-pages/man2/execve.2.html) | A file without execute permission should fail with `EACCES`. | [`read_exec_candidate`](../../../Source/System/Syscalls/Process/Exec.cpp) skips the execute check. A script can reach interpreter lookup before the caller gets an error. |
+| [`SA_RESTART`](https://man7.org/linux/man-pages/man7/signal.7.html) | After a handler returns, an interrupted blocking pipe read that transferred no bytes or a blocking child wait should resume when the handler requested restart. | [Pipe reads](../../../Source/System/Syscalls/Files/Descriptors.cpp) and [child waits](../../../Source/System/Syscalls/Process/Wait.cpp) can return `EINTR`. Android bypasses the [restart logic](../../../Source/System/Core/Signals.cpp). |
+| [`signalfd4` and `poll`](https://man7.org/linux/man-pages/man2/signalfd.2.html) | A matching blocked signal that is already pending makes the descriptor readable. | [Android uses a host descriptor](../../../Source/System/Syscalls/Files/EventIO.cpp) that can miss signals pending in the guest. |
+| [`SIGCHLD` and `waitpid`](https://man7.org/linux/man-pages/man2/waitpid.2.html) | Explicitly setting `SIGCHLD` to `SIG_IGN` discards a child's exit status. Waiting for that child after exit should fail with `ECHILD`. | Android skips [guest child reaping](../../../Source/System/Core/Emulator/GuestChildren.cpp), so the parent can still collect the exit status. |
+
+The separate environment bug is fixed. Android `execve` passes the caller's `envp` to the new image, including
+an empty environment. See the [Bionic regression](../../../Tests/Unit/android_noninterp_exec.c)
+and [syscall audit](../../archive/ANDROID_RUNTIME-history.md#android-syscall-audit-2026-12-18).
+
 ## Android native runtime bootstrap
 
 Checkpoint: October 6, 2026. Bifrost can enter a real guest ARM64 Android

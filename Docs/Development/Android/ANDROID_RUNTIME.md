@@ -145,6 +145,7 @@ Each entry is a section of the [runtime reference](ANDROID_RUNTIME_REFERENCE.md)
 
 **Launching apps and processes**
 
+- [Android syscall gaps in process launch, file descriptors and signals](ANDROID_RUNTIME_REFERENCE.md#android-syscall-gaps)
 - [Managed APK launcher](ANDROID_RUNTIME_REFERENCE.md#managed-apk-launcher-2026-10-08)
 - [Shared guest processes](ANDROID_RUNTIME_REFERENCE.md#shared-guest-processes-october-11-2026)
 - [Session Zygote](ANDROID_RUNTIME_REFERENCE.md#session-zygote)

@@ -4,6 +4,29 @@ These investigations describe the builds tested at the time. For current behavio
 [the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md) and
 [the runtime working rules](../../Source/System/Android/AGENTS.md).
 
+### Android syscall audit (2026-12-18)
+
+At `136cb80c`, the same static AArch64 fixtures ran under the same temporary
+rootfs with and without `--android-runtime`, using both the JIT and `--no-jit`.
+The [runtime reference](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#android-syscall-gaps)
+lists the affected calls and their Linux contracts.
+
+- [`test_execve`](../../Tests/Unit/test_execve.c) found four close-on-exec failures
+  on Android, covering `open`, `F_DUPFD_CLOEXEC`, `F_SETFD` and `pipe2`. A mode
+  `0644` script also failed the `EACCES` check. The test did not establish that
+  the script ran. The separate `/proc/self/exe` check failed in both modes
+  under this rootfs and is excluded from the Android differences.
+- [`test_sig_restart`](../../Tests/Unit/test_sig_restart.c) saw `EINTR` on
+  `waitpid`, `waitid` and pipe reads, including a handler that changed the
+  descriptor in the saved context.
+- [`test_signalfd`](../../Tests/Unit/test_signalfd.c) timed out polling a
+  duplicate after blocking and queuing `SIGUSR1`. [`test_signal_semantics`](../../Tests/Unit/test_signal_semantics.c)
+  failed the explicit `SIG_IGN` child-reaping check before reaching `SA_NOCLDWAIT`.
+
+Separate temporary Bionic probes reproduced descriptor inheritance, interrupted
+pipe reads, missed signal readiness and ignored-child reaping in both engines.
+Native Linux controls behaved as expected. The probes did not test a game.
+
 ### Melon Sandbox input stalls (2026-12-17)
 
 On Android 15, the managed launcher polls input on the main Looper. During
