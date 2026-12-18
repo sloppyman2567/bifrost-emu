@@ -126,7 +126,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             // Adopt into the FdTable.
             int guest_fd = fds_.allocate(std::shared_ptr<yggdrasil::Node>(std::move(node)));
             if (a2 & O_CLOEXEC) fds_.set_cloexec(guest_fd, true);
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d openat gfd=%d path=%.60s\n",
                         cpu.tid, guest_fd, path.c_str());
             ret_host(guest_fd);
@@ -137,7 +137,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             uint64_t flags = a2 ? mem_.load<uint64_t>(a2) : 0;
             uint64_t mode = a2 ? mem_.load<uint64_t>(a2 + 8) : 0;
             std::string path = Yggdrasil::read_path(mem_, a1);
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d openat2-ish path=%.60s\n", cpu.tid, path.c_str());
             int err = 0;
             // Same resolution as openat: guest flag translation, umask,

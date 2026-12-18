@@ -72,7 +72,7 @@ void DisplayThunkImpl::vk_routes_register(uint64_t device, uint64_t physical_dev
             continue;
         if (void* fn = proc(device, row.alias)) routes.emplace(row.command, fn);
     }
-    if (dbg().thunk_trace)
+    if (sys_dbg().thunk_trace)
         fprintf(stderr, "[vk-route] device 0x%llx (instance Vulkan %u.%u): %zu newer core commands through enabled extensions\n",
                 static_cast<unsigned long long>(device), have >> 8, have & 0xFFu, routes.size());
     std::lock_guard<std::mutex> g(vk_routes_mu);

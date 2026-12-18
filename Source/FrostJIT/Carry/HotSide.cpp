@@ -16,7 +16,7 @@
 #include "FrostJIT/Runtime/PersistentCache.hpp"
 #include "System/Memory/Memory.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
 
 namespace arm64emu {

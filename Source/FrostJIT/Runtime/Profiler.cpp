@@ -18,8 +18,7 @@
 // run_block (FrostJIT.cpp) because it needs tight coupling with the
 // block dispatch path.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/DebugFlags.hpp"
-#include "Bifrost/Version.hpp"  // CODENAME
+#include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/SampleProfile.hpp"
 #include <sys/mman.h>
 #include <cerrno>
@@ -63,8 +62,8 @@ FrostJIT::FrostJIT() {
     void* p = mmap(nullptr, code_buf_limit_, initial_prot,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) {
-        fprintf(stderr, "[%s] frostJIT: mmap code buffer failed (%zu bytes): %s\n",
-                CODENAME, code_buf_limit_, strerror(errno));
+        fprintf(stderr, "[frostjit] mmap code buffer failed (%zu bytes): %s\n",
+                code_buf_limit_, strerror(errno));
         code_buf_ = nullptr;
     } else {
         code_buf_ = static_cast<uint8_t*>(p);
@@ -137,8 +136,8 @@ void FrostJIT::make_writable() {
             if (mprotect(code_buf_, code_buf_limit_,
                          PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
                 jit_disabled_.store(true, std::memory_order_relaxed);
-                fprintf(stderr, "[%s] frostJIT: cannot make stable code buffer writable: %s\n",
-                        CODENAME, strerror(errno));
+                fprintf(stderr, "[frostjit] cannot make stable code buffer writable: %s\n",
+                        strerror(errno));
                 throw std::runtime_error("JIT code buffer protection failed");
             }
             return;

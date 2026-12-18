@@ -5,7 +5,6 @@
 // registered by the translator are searched by address. The state is never destroyed, because a JIT can be destroyed
 // during process exit, after other statics are gone.
 #include "FrostJIT/Runtime/SampleProfile.hpp"
-#include "Bifrost/Version.hpp"  // CODENAME
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -278,33 +277,33 @@ ProfReport prof_collect(size_t top_blocks) {
     return report;
 }
 
-void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks,
+void prof_print(std::FILE* out, const char* tag, const ProfReport& report, bool list_blocks,
                 const std::function<std::string(uint64_t)>& describe) {
     const uint64_t n = report.total.total();
     if (!n && !report.lost) return;
-    std::fprintf(out, "[%s] JIT samples: %llu on %zu thread(s), %llu lost: ", CODENAME, (unsigned long long)n,
+    std::fprintf(out, "[%s] JIT samples: %llu on %zu thread(s), %llu lost: ", tag, (unsigned long long)n,
                  report.threads.size(), (unsigned long long)report.lost);
     print_counts(out, report.total);
     std::fputc('\n', out);
     constexpr size_t SHOWN = 8;  // the busiest threads; a game can have a hundred
     for (size_t i = 0; i < report.threads.size() && i < SHOWN; ++i) {
         const ProfThreadReport& t = report.threads[i];
-        std::fprintf(out, "[%s]   thread %d%s: %llu samples: ", CODENAME, t.host_tid, t.exited ? " (exited)" : "",
+        std::fprintf(out, "[%s]   thread %d%s: %llu samples: ", tag, t.host_tid, t.exited ? " (exited)" : "",
                      (unsigned long long)t.counts.total());
         print_counts(out, t.counts);
         std::fputc('\n', out);
         for (const auto& [pc, samples] : t.hottest)
-            std::fprintf(out, "[%s]     %.1f%% pc=0x%llx %s\n", CODENAME, percent(samples, t.counts.total()),
+            std::fprintf(out, "[%s]     %.1f%% pc=0x%llx %s\n", tag, percent(samples, t.counts.total()),
                          (unsigned long long)pc, describe ? describe(pc).c_str() : "");
     }
     if (report.threads.size() > SHOWN)
-        std::fprintf(out, "[%s]   and %zu more threads\n", CODENAME, report.threads.size() - SHOWN);
+        std::fprintf(out, "[%s]   and %zu more threads\n", tag, report.threads.size() - SHOWN);
     uint64_t body = 0;
     for (uint64_t n : report.body_op) body += n;
     if (body) {
         static const char* const names[PROF_OP_KINDS] = {"guest state moves", "memory (with guards)", "integer ALU", "flag setting",
                                                          "branches", "helper calls", "FP and SIMD", "between operations"};
-        std::fprintf(out, "[%s] body time by operation:", CODENAME);
+        std::fprintf(out, "[%s] body time by operation:", tag);
         for (int i = 0; i < PROF_OP_KINDS; ++i)
             if (report.body_op[i]) std::fprintf(out, " %s %.1f%% |", names[i], percent(report.body_op[i], body));
         std::fprintf(out, " in code with spills or reloads %.1f%%", percent(report.body_spill, body));
@@ -312,7 +311,7 @@ void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks,
         std::fputc('\n', out);
     }
     if (!list_blocks) return;
-    std::fprintf(out, "[%s] hottest guest blocks (map a pc to a function with aarch64 objdump):\n", CODENAME);
+    std::fprintf(out, "[%s] hottest guest blocks (map a pc to a function with aarch64 objdump):\n", tag);
     for (const ProfBlockReport& b : report.hottest) {
         std::fprintf(out, "  pc=0x%016llx %llu samples: ", (unsigned long long)b.guest_pc, (unsigned long long)b.counts.total());
         print_counts(out, b.counts);

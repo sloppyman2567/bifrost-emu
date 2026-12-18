@@ -60,7 +60,7 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
     uint64_t free_bytes = 0;
     for (const auto &range : free_)
         free_bytes += range.second;
-    if (dbg().binder_trace)
+    if (sys_dbg().binder_trace)
         fprintf(stderr, "[binder] registry tid=%d code=%#x flags=%#x data=%llu offsets=%llu mapped=%d memory=%d free=%llu queued=%llu\n",
                 tid, tx.code, tx.flags, (unsigned long long)tx.data_size,
                 (unsigned long long)tx.offsets_size, !!mapping_, memory_ == &mem,
@@ -272,7 +272,7 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
             }
         }
     } catch (const std::invalid_argument &error) {
-        if (dbg().binder_trace)
+        if (sys_dbg().binder_trace)
             fprintf(stderr, "[binder] registry tid=%d code=%#x rejected: %s\n",
                     tid, tx.code, error.what());
         result.bytes.clear();

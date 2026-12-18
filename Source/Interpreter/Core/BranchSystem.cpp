@@ -11,10 +11,10 @@
 // ExecutionContext (guest memory, syscall, signal delivery and halt).
 #include "Interpreter/Core/Interpreter.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/CrashReport.hpp"
-#include "System/Core/Signals.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "System/Core/SignalAbi.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>

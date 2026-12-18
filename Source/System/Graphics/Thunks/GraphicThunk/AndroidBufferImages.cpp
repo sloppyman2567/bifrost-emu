@@ -110,7 +110,7 @@ int32_t dataspace(const uint8_t* mapping) {
 
 // Why a native-buffer image was refused (BIFROST_THUNK_TRACE).
 uint64_t reject(const char* reason) {
-    if (dbg().thunk_trace) fprintf(stderr, "[thunk] EGL_NATIVE_BUFFER_ANDROID image refused: %s\n", reason);
+    if (sys_dbg().thunk_trace) fprintf(stderr, "[thunk] EGL_NATIVE_BUFFER_ANDROID image refused: %s\n", reason);
     return 0;
 }
 

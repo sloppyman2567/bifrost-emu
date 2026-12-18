@@ -10,7 +10,7 @@
 #include "FrostJIT/Runtime/Generations.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
 #include <atomic>
 #include <cstdint>

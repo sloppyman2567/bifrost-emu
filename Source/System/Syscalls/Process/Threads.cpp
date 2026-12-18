@@ -155,7 +155,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
     };
     // A futex word in a shared file mapping is a host futex (see Memory::shared_futex_word).
     auto shared_futex_word = [&](uint64_t addr) -> volatile uint32_t* {
-        return dbg().no_shared_futex ? nullptr : mem_.shared_futex_word(addr);
+        return sys_dbg().no_shared_futex ? nullptr : mem_.shared_futex_word(addr);
     };
     auto get_futex = [&](uint64_t addr) -> Emulator::FutexSlot* {
         return emu.get_futex(addr);
@@ -197,7 +197,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             uint64_t ctid_ptr = a4;  // AArch64: x4 = ctid
             if (clone_ns_rejected(flags)) { ret_err(EINVAL); return 0; }
             if (clone_shared_process_unsupported(flags)) {
-                if (dbg().process_trace || dbg().fault_trace)
+                if (sys_dbg().process_trace || dbg().fault_trace)
                     fprintf(stderr, "[clone] tid=%d flags=0x%llx unsupported shared-VM process: ENOSYS\n",
                             cpu.tid, (unsigned long long)flags);
                 ret_err(ENOSYS);
@@ -283,7 +283,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             (void)exit_signal; // we always deliver SIGCHLD to parent
             if (clone_ns_rejected(flags)) { ret_err(EINVAL); return 0; }
             if (clone_shared_process_unsupported(flags)) {
-                if (dbg().process_trace || dbg().fault_trace)
+                if (sys_dbg().process_trace || dbg().fault_trace)
                     fprintf(stderr, "[clone] tid=%d flags=0x%llx unsupported shared-VM process: ENOSYS\n",
                             cpu.tid, (unsigned long long)flags);
                 ret_err(ENOSYS);
@@ -376,7 +376,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // guest expects -EAGAIN when the lock is held by the
                     // current thread).
                     uint32_t cur = mem_.load<uint32_t>(uaddr);
-                    if (dbg().futex_trace) {
+                    if (sys_dbg().futex_trace) {
                         fprintf(stderr, "[FUTX t%d] WAIT op=%u addr=%#llx val=%u cur=%u to=%llx pc=0x%llx lr=0x%llx\n",
                                 cpu.tid, (unsigned)op, (unsigned long long)uaddr,
                                 val, cur, (unsigned long long)timeout_ptr,
@@ -474,7 +474,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     };
                     if (interrupted()) { ret_wait(EINTR); return 0; }
                     slot->waiters++;
-                    if (dbg().futex_bt) {
+                    if (sys_dbg().futex_bt) {
                         fprintf(stderr, "[BT t%d] WAIT op=%u addr=%#llx val=%u cur=%u to=%#llx pc=%s lr=%s\n",
                                 cpu.tid, (unsigned)op, (unsigned long long)uaddr, val, cur,
                                 (unsigned long long)timeout_ptr, bt_sym(emu, cpu.pc).c_str(),
@@ -492,7 +492,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             if (pfp <= fp) break;
                             fp = pfp;
                         }
-                        if (dbg().btraw) {
+                        if (sys_dbg().btraw) {
                             for (int i = 0; i < 6; i++) {
                                 uint64_t a = orig_fp + i * 8;
                                 uint64_t w = 0;
@@ -510,7 +510,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                 nsc++;
                             }
                         }
-                        if (dbg().allbt) {
+                        if (sys_dbg().allbt) {
                             std::lock_guard<std::mutex> tlk(emu.threads_mu_);
                             for (auto& gt : emu.threads_) {
                                 if (!gt) continue;
@@ -520,7 +520,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                         bt_sym(emu, oc.regs[30]).c_str(),
                                         (unsigned long long)oc.regs[29],
                                         (unsigned long long)oc.sp, gt->tid);
-                                if (dbg().allbt2 && (oc.regs[29] & 1) == 0) {
+                                if (sys_dbg().allbt2 && (oc.regs[29] & 1) == 0) {
                                     uint64_t fp = oc.regs[29];
                                     for (int i = 0; i < 24 && fp && (fp & 1) == 0; i++) {
                                         uint64_t ra = 0, pfp = 0;
@@ -662,12 +662,12 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     }
                     int to_wake = static_cast<int>(val);
                     if (to_wake <= 0) { ret_host(0); return 0; }
-                    Emulator::FutexSlot* slot = emu.lookup_futex(uaddr, /*wake_only=*/!dbg().futex_trace);
+                    Emulator::FutexSlot* slot = emu.lookup_futex(uaddr, /*wake_only=*/!sys_dbg().futex_trace);
                     if (!slot) { ret_host(0); return 0; }
                     // Take the slot mutex before reading waiters (trace
                     // included): all waiters mutations happen under it.
                     std::unique_lock<std::mutex> lk(slot->mu);
-                    if (dbg().futex_trace) {
+                    if (sys_dbg().futex_trace) {
                         fprintf(stderr, "[FUTX t%d] WAKE op=%u addr=%#llx want=%d waiters=%d pc=0x%llx lr=0x%llx\n",
                                 cpu.tid, (unsigned)op, (unsigned long long)uaddr,
                                 to_wake, slot->waiters, (unsigned long long)cpu.pc,
@@ -732,7 +732,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // woke its waiter and VM startup hung.
                     int nr_wake = static_cast<int>(val);
                     int nr_requeue = static_cast<int>(static_cast<uint32_t>(timeout_ptr));
-                    if (dbg().futex_trace) {
+                    if (sys_dbg().futex_trace) {
                         fprintf(stderr, "[FUTX t%d] REQUEUE op=%u addr=%#llx addr2=%#llx "
                                 "wake=%d requeue=%d val3=%u pc=0x%llx\n",
                                 cpu.tid, (unsigned)op, (unsigned long long)uaddr,

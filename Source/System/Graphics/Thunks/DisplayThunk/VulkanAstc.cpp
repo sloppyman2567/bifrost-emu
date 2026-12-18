@@ -255,7 +255,7 @@ struct VulkanAstc::State {
     }
 
     bool emulates(uint64_t physical) {
-        if (dbg().vk_no_astc || !physical) return false;
+        if (sys_dbg().vk_no_astc || !physical) return false;
         {
             std::lock_guard<std::mutex> g(mu);
             auto it = physical_emulates.find(physical);
@@ -410,11 +410,11 @@ struct VulkanAstc::State {
     }
 
     // Finished transcodes (BIFROST_ASTC_CACHE_MB, default 256), made on first use.
-    std::unique_ptr<texcodec::Bc7Cache> cache = dbg().astc_cache_mb ? std::make_unique<texcodec::Bc7Cache>(static_cast<size_t>(dbg().astc_cache_mb) << 20) : nullptr;
+    std::unique_ptr<texcodec::Bc7Cache> cache = sys_dbg().astc_cache_mb ? std::make_unique<texcodec::Bc7Cache>(static_cast<size_t>(sys_dbg().astc_cache_mb) << 20) : nullptr;
     std::atomic<uint64_t> transcodes{0}, source_bytes{0}, output_bytes{0}, busy_us{0};
 
     unsigned threads() const {
-        if (dbg().astc_threads) return dbg().astc_threads;
+        if (sys_dbg().astc_threads) return sys_dbg().astc_threads;
         return std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u);
     }
 
@@ -438,7 +438,7 @@ struct VulkanAstc::State {
                     busy_us += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
                 source_bytes += rows * p.src_row_pitch;
                 output_bytes += p.dst_layer_bytes;
-                if (dbg().astc_stats && transcodes++ % 64 == 63) {
+                if (sys_dbg().astc_stats && transcodes++ % 64 == 63) {
                     const texcodec::Bc7Cache::Stats st = cache ? cache->stats() : texcodec::Bc7Cache::Stats{};
                     std::fprintf(stderr, "[vk-astc] %llu uploads, %.1f MiB ASTC -> %.1f MiB BC7 in %.1f s; cache %llu hits / %llu misses, %.0f MiB held\n",
                                  static_cast<unsigned long long>(transcodes.load()), source_bytes.load() / 1048576.0,
@@ -756,7 +756,7 @@ struct VulkanAstc::State {
         if (host.queue_submit(handle_cast<VkQueue>(queue), 1, &submit, slot.fence) != VK_SUCCESS) return false;
         slot.busy = true;
         const uint64_t before = gpu_uploads.fetch_add(work.size());
-        if (dbg().astc_stats && before / 64 != (before + work.size()) / 64)
+        if (sys_dbg().astc_stats && before / 64 != (before + work.size()) / 64)
             std::fprintf(stderr, "[vk-astc] %llu uploads on the GPU, %.1f MiB ASTC -> %.1f MiB BC7 (mode 6)\n",
                          static_cast<unsigned long long>(before + work.size()), source_bytes.load() / 1048576.0, output_bytes.load() / 1048576.0);
         return true;
@@ -773,7 +773,7 @@ struct VulkanAstc::State {
             }
         }
         if (work.empty()) return;
-        if (dbg().vk_astc_gpu && run_gpu(queue, work)) return;
+        if (sys_dbg().vk_astc_gpu && run_gpu(queue, work)) return;
         for (const Pending& p : work) transcode(p);
     }
 

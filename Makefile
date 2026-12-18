@@ -125,6 +125,14 @@ FROST_LIB_SOURCES := $(filter-out Source/FrostJIT/Runtime/EmulatorBridge.cpp,$(f
     Source/System/Memory/Discard.cpp Source/System/Memory/HostUserfault.cpp \
     Source/System/Core/DecodeCache.cpp \
     $(shell find Source/FrostCPU -name '*.cpp' | sort)
+# The headers the core may include: its own folders plus the shared headers it owns outside them. `core-include-check`
+# compiles FROST_LIB_SOURCES against these alone.
+FROST_LIB_HEADERS := $(shell find Source/FrostJIT Source/Interpreter Source/FrostCPU Source/System/Memory Include/FrostJIT \
+        \( -name '*.hpp' -o -name '*.h' -o -name '*.inc' \) | sort) \
+    Source/System/Core/CPU.hpp Source/System/Core/CoreDebugFlags.hpp Source/System/Core/SignalAbi.hpp \
+    Source/System/Core/ExclusiveMonitor.hpp Source/System/Core/HostPagePolicy.hpp Source/System/Core/NativeLibc.hpp \
+    Source/System/Core/TracyProfile.hpp Include/Bifrost/Types.hpp \
+    Include/Generated/SIMDTable.hpp Include/Generated/FixedPointTable.hpp Include/Generated/NativeSimdTable.hpp
 FROST_LIB_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(FROST_LIB_SOURCES))
 DEPS += $(FROST_LIB_OBJECTS:.o=.d) $(OBJDIR)/Tests/Unit/frost_cpu_api.d
 # Source/System/API/*.o files generate .d files via the pattern rule below, but DEPS above
@@ -406,15 +414,15 @@ $(SOURCE_STAMP): FORCE
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 # The persistent JIT cache fingerprints the value of every BIFROST_* switch the
-# JIT and DebugFlags read (Source/FrostJIT/Runtime/CacheRecording.cpp). Listed
-# from the sources on every build (the quoted names in DebugFlags.hpp and any
-# getenv("BIFROST_...") in Source/FrostJIT), so a new switch cannot be missed;
-# the file is replaced only when the list changes.
+# JIT and the debug flags read (Source/FrostJIT/Runtime/CacheRecording.cpp).
+# Listed from the sources on every build (the quoted names in CoreDebugFlags.hpp
+# and DebugFlags.hpp and any getenv("BIFROST_...") in Source/FrostJIT), so a new
+# switch cannot be missed; the file is replaced only when the list changes.
 JIT_SWITCHES := $(OBJDIR)/generated/JitCodegenSwitches.inc
 $(JIT_SWITCHES): FORCE
 	@mkdir -p $(dir $@)
 	@{ grep -rhoE 'getenv\("BIFROST_[A-Z0-9_]+"' Source/FrostJIT; \
-	   grep -hoE '"BIFROST_[A-Z0-9_]+"' Source/System/Core/DebugFlags.hpp; } | \
+	   grep -hoE '"BIFROST_[A-Z0-9_]+"' Source/System/Core/CoreDebugFlags.hpp Source/System/Core/DebugFlags.hpp; } | \
 	  grep -oE 'BIFROST_[A-Z0-9_]+' | grep -vE '^BIFROST_JIT_(DISK_CACHE.*|CACHE_APP)$$|^BIFROST_WINDOW_STATS' | \
 	  LC_ALL=C sort -u | sed 's/.*/"&",/' > $@.tmp
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
@@ -444,7 +452,7 @@ $(LIB): $(LIB_OBJECTS) $(SOURCE_STAMP) Makefile
 	@echo "Built $@ (excludes Source/Main.cpp; link your own driver)"
 
 # Standalone FrostJIT CPU library (Include/FrostJIT/FrostCPU.hpp).
-.PHONY: frostlib lib-frost test-frost-cpu
+.PHONY: frostlib lib-frost test-frost-cpu core-include-check
 frostlib: $(FROST_LIB)
 lib-frost: $(FROST_LIB)
 	cp $(FROST_LIB) libfrostjit.a
@@ -459,6 +467,10 @@ test-frost-cpu: $(FROST_LIB) $(OBJDIR)/Tests/Unit/frost_cpu_api.o
 	$(CXX) -pthread $(OBJDIR)/Tests/Unit/frost_cpu_api.o $(FROST_LIB) -ldl -o $(OBJDIR)/frost_cpu_api
 	$(OBJDIR)/frost_cpu_api
 	BIFROST_NO_CHAIN_SKIP=1 $(OBJDIR)/frost_cpu_api
+
+# The core's sources compile against FROST_LIB_HEADERS alone (a Bifrost header fails there, though -ISource finds it).
+core-include-check: $(JIT_SWITCHES)
+	@CXX="$(CXX)" bash Scripts/Testing/check_core_includes.sh $(OBJDIR)/generated "$(FROST_LIB_SOURCES)" "$(FROST_LIB_HEADERS)"
 
 # Debug + ASan/UBSan build uses isolated objects and can coexist with release.
 debug:
@@ -514,7 +526,8 @@ test: $(TARGET)
 
 # Differential replay plus separate threaded oracle runs (no shared-memory replay).
 SHELL := /bin/bash
-verify: $(TARGET) test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork test-frost-cpu
+verify: $(TARGET) test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork test-frost-cpu \
+        core-include-check
 	@bash Scripts/Testing/verify_jit.sh "$(TARGET)"
 
 

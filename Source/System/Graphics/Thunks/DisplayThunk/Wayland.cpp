@@ -120,7 +120,7 @@ void DisplayThunk::deliver_wl_events_(CPU& cpu) {
                 if (ev.host_fd >= 0 && !fd_used) {
                     if (impl_->wl_fd_publisher_)
                         gfd = impl_->wl_fd_publisher_(ev.host_fd);
-                    else if (dbg().thunk_trace)
+                    else if (sys_dbg().thunk_trace)
                         fprintf(stderr,
                                 "[thunk] wl event %s:%u fd %d dropped "
                                 "(no publisher)\n",
@@ -139,7 +139,7 @@ void DisplayThunk::deliver_wl_events_(CPU& cpu) {
                 iargs[n++] = 0;
             }
         }
-        if (dbg().thunk_trace) {
+        if (sys_dbg().thunk_trace) {
             fprintf(stderr, "[thunk] wl event %s:%u -> 0x%llx\n",
                     iface.c_str(), ev.ev,
                     static_cast<unsigned long long>(fn));

@@ -80,7 +80,7 @@ bool has_extension(void* lib, uint64_t physical, const char* name) {
 
 bool DisplayThunkImpl::vk_placed_prepare(uint64_t physical, uint64_t& info_arg,
                                          VkPlacedDeviceRequest& req) {
-    if (dbg().vk_no_placed || !vk_lib_ || !physical || !info_arg) return false;
+    if (sys_dbg().vk_no_placed || !vk_lib_ || !physical || !info_arg) return false;
     if (!has_extension(vk_lib_, physical, kPlacedExtension) ||
         !has_extension(vk_lib_, physical, kMap2Extension)) {
         note_once("device lacks VK_EXT_map_memory_placed or VK_KHR_map_memory2: maps keep bounces");

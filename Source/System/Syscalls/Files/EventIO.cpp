@@ -45,7 +45,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             int hfd = ::eventfd(static_cast<unsigned int>(a0), static_cast<int>(a1));
             if (hfd < 0) { ret_errno(); return 0; }
             int gfd = register_host_fd(emu, hfd, O_RDWR, a1 & O_CLOEXEC);  // EFD_CLOEXEC
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d eventfd2 hfd=%d gfd=%d\n", cpu.tid, hfd, gfd);
             ret_host(gfd);
             return 0;
@@ -54,7 +54,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             int hfd = ::epoll_create1(static_cast<int>(a0));
             if (hfd < 0) { ret_errno(); return 0; }
             int gfd = register_host_fd(emu, hfd, O_RDWR, a0 & O_CLOEXEC);  // EPOLL_CLOEXEC
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d epoll_create1 hfd=%d gfd=%d\n", cpu.tid, hfd, gfd);
             ret_host(gfd);
             return 0;
@@ -238,7 +238,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 pfds[i].events  = mem_.load<int16_t>(a0 + static_cast<uint64_t>(i) * 8 + 4);
                 pfds[i].revents = 0;
             }
-            if (dbg().ppoll) {
+            if (sys_dbg().ppoll) {
                 fprintf(stderr, "[PPOLL t%d] nfds=%d to=%lds%dms pc=0x%llx x30=0x%llx", cpu.tid, nfds,
                         a2 ? mem_.load<uint64_t>(a2) : -1,
                         a2 ? (int)(mem_.load<uint64_t>(a2 + 8)) : -1,
@@ -247,7 +247,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 for (int i = 0; i < nfds && i < 16; i++)
                     fprintf(stderr, " f%d:%d/0x%x", i, pfds[i].fd, pfds[i].events);
                 fprintf(stderr, "\n");
-                if (nfds > 0 && dbg().ppoll_peek) {
+                if (nfds > 0 && sys_dbg().ppoll_peek) {
                     for (int i = 0; i < nfds && i < 4; i++) {
                         int hfd = pfds[i].fd;
                         if (hfd < 0) continue;
@@ -322,13 +322,13 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             for (int i = 0; i < nfds; i++) {
                 mem_.store<int16_t>(a0 + static_cast<uint64_t>(i) * 8 + 6, pfds[i].revents);
             }
-            if (dbg().ppoll) {
+            if (sys_dbg().ppoll) {
                 fprintf(stderr, "[PPOLL t%d] ret=%d", cpu.tid, r);
                 for (int i = 0; i < nfds && i < 16; i++)
                     if (pfds[i].revents)
                         fprintf(stderr, " f%d:%d/0x%x", i, pfds[i].fd, pfds[i].revents);
                 fprintf(stderr, "\n");
-                if (nfds > 0 && dbg().ppoll_peek) {
+                if (nfds > 0 && sys_dbg().ppoll_peek) {
                     for (int i = 0; i < nfds && i < 4; i++) {
                         int hfd = pfds[i].fd;
                         if (hfd < 0) continue;
@@ -347,7 +347,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             int hfd = ::timerfd_create(static_cast<int>(a0), static_cast<int>(a1));
             if (hfd < 0) { ret_errno(); return 0; }
             int gfd = register_host_fd(emu, hfd, O_RDWR, a1 & O_CLOEXEC);  // TFD_CLOEXEC
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d timerfd_create hfd=%d gfd=%d\n", cpu.tid, hfd, gfd);
             ret_host(gfd);
             return 0;

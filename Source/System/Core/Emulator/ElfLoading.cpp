@@ -11,7 +11,7 @@
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Bifrost/Version.hpp"
-#include "System/Core/CrashReport.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/Signals.hpp"
@@ -219,7 +219,7 @@ void Emulator::load_elf_file(const std::string& path, std::vector<std::string>& 
 
 void Emulator::load_initial_elf(const std::string& path, std::vector<std::string>& argv,
                                 [[maybe_unused]] bool linux_desktop_event) {
-    if (dbg().tracy) {  // BIFROST_PROF=tracy[:TARGET]: this program, or an Android app's `--app PACKAGE`, may be the target
+    if (sys_dbg().tracy) {  // BIFROST_PROF=tracy[:TARGET]: this program, or an Android app's `--app PACKAGE`, may be the target
         std::string text = path;
         for (const auto& a : argv) text += ' ' + a;
         tracy_consider_process(text);
@@ -447,8 +447,9 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
     // Keep argv/AT_EXECFN unchanged, and strip the sandbox's host prefix.
     if (const std::string backing_path = record_executable_path(path); !backing_path.empty()) {
         // A rootfs guest's relative paths must never reach the launcher's
-        // directory. Diagnostic output paths are made absolute first.
+        // directory. Diagnostic output paths (core and Bifrost switches) are made absolute first.
         (void)dbg();
+        (void)sys_dbg();
         std::string cwd;
         if (int error = yggdrasil::Yggdrasil::enter_root_cwd(backing_path, cwd)) {
             if (f) fclose(f);
@@ -879,14 +880,14 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                         steps++;
                     }
                 } catch (const std::exception& e) {
-                    if (dbg().dynlink_trace) {
+                    if (sys_dbg().dynlink_trace) {
                         fprintf(stderr, "[%s] init_array @ 0x%llx threw: %s\n",
                                 CODENAME,
                                 static_cast<unsigned long long>(fn_addr),
                                 e.what());
                     }
                 }
-                if (steps >= INIT_LIMIT && dbg().dynlink_trace) {
+                if (steps >= INIT_LIMIT && sys_dbg().dynlink_trace) {
                     fprintf(stderr, "[%s] init_array @ 0x%llx ran >%llu "
                             "instructions; aborting (likely infinite loop)\n",
                             CODENAME,
@@ -981,7 +982,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                     }
                     result = cpu.regs[0];
                 } catch (const std::exception& e) {
-                    if (dbg().dynlink_trace) {
+                    if (sys_dbg().dynlink_trace) {
                         fprintf(stderr, "[%s] guest_call @ 0x%llx threw: %s\n",
                                 CODENAME,
                                 static_cast<unsigned long long>(fn_addr),
@@ -989,7 +990,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                     }
                     result = 0;
                 }
-                if (steps >= CALL_LIMIT && dbg().dynlink_trace) {
+                if (steps >= CALL_LIMIT && sys_dbg().dynlink_trace) {
                     fprintf(stderr, "[%s] guest_call @ 0x%llx ran >%llu "
                             "instructions; aborting\n",
                             CODENAME,

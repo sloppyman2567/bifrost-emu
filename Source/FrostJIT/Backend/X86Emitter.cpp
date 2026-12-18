@@ -22,7 +22,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Memory/Memory.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"  // host services for slow-path helpers
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
 #include <algorithm>
 #include <atomic>

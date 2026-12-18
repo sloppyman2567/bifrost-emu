@@ -23,7 +23,7 @@
 // the x86 codegen.
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -288,7 +288,7 @@ void optimize_ir(IRBlock& block) {
     bool fwd_requested = !fwd_off_;
     // BIFROST_FWD_RANGES bisects FWD bugs by block start address.
     const auto& fwd_ranges = dbg().fwd_ranges;
-    if (!fwd_ranges.empty() && !bifrost::DebugFlags::in_ranges(fwd_ranges, block.start_pc))
+    if (!fwd_ranges.empty() && !bifrost::CoreDebugFlags::in_ranges(fwd_ranges, block.start_pc))
         fwd_requested = false;
     bool block_has_atomics = false;
     // Neither forwarding nor folding creates a STORE_REG. Both dead-store

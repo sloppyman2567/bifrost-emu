@@ -3,7 +3,7 @@
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Bifrost/Version.hpp"
-#include "System/Core/CrashReport.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"        // GraphicThunk full definition (for init/resolve)
@@ -355,7 +355,7 @@ void Emulator::ensure_thunk_linker_() {
         uint64_t top=scratch+64*1024; constexpr uint64_t SR=0x1000;
         cpu.pc=fn; cpu.sp=top; cpu.regs[30]=SR; cpu.running=true; cpu.set_nzcv(0);
         constexpr uint64_t LIM=10'000'000; uint64_t steps=0;
-        try { while(cpu.running && cpu.pc!=SR && steps<LIM){ step(cpu); steps++; } } catch(const std::exception& e){ if(dbg().dynlink_trace) fprintf(stderr,"[%s] init 0x%llx: %s\n", CODENAME, (unsigned long long)fn, e.what()); }
+        try { while(cpu.running && cpu.pc!=SR && steps<LIM){ step(cpu); steps++; } } catch(const std::exception& e){ if(sys_dbg().dynlink_trace) fprintf(stderr,"[%s] init 0x%llx: %s\n", CODENAME, (unsigned long long)fn, e.what()); }
         restore();
     });
     dyn_linker_->set_guest_call_args([this](CPU& cpu, uint64_t fn, uint64_t a0, uint64_t a1, uint64_t a2) -> uint64_t {
@@ -655,7 +655,7 @@ std::unique_ptr<yggdrasil::Node> Emulator::open_thunk_stub(const std::string& pa
         done += static_cast<size_t>(n);
     }
     ::lseek(fd, 0, SEEK_SET);
-    if (dbg().dynlink_trace)
+    if (sys_dbg().dynlink_trace)
         fprintf(stderr, "[thunk-stub] %s: %zu symbols, %zu bytes\n",
                 soname.c_str(), syms.size(), image.size());
     return std::make_unique<yggdrasil::HostNode>(fd, O_RDONLY);

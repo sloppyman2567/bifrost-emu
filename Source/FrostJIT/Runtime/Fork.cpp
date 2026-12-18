@@ -7,7 +7,7 @@
 // each patch and extend only their own copy.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <new>
 namespace arm64emu {
 

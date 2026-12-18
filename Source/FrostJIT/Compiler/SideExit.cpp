@@ -10,7 +10,7 @@
 // target, so patching, back references, MT cells, unpatching and invalidation need no second kind of slot.
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include <cstdint>
 #include <vector>

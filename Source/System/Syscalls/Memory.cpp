@@ -253,7 +253,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
                 ret_host(static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
                 return 0;
             }
-             if (dbg().trace_mmap) {
+             if (sys_dbg().trace_mmap) {
                 fprintf(stderr, "[mmap(pc=0x%llx addr=0x%llx, len=%lu, prot=%lu, flags=0x%llx, fd=%lld, off=%llu) → 0x%llx] from %s\n",
                         (unsigned long long)cpu.pc,
                         (unsigned long long)addr,
@@ -296,7 +296,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
         case 215: { // munmap - reclaim the pages and address range
             // munmap unmaps the pages and returns the address range to the free list for reuse, so guest malloc/free churn
             // (an 18 MB chunk mesh every frame) does not march the heap pointer until mmap_alloc fails.
-            if (dbg().trace_mmap) {
+            if (sys_dbg().trace_mmap) {
                 fprintf(stderr, "[munmap(0x%llx, %lu)]\n",
                         (unsigned long long)a0,
                         (unsigned long)a1);
@@ -430,7 +430,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // at the new one — invalidate both so neither runs stale code.
             emu.invalidate_jit_range(old_addr, old_size, CodeInvalidation::Remap);
             if (result != old_addr) emu.invalidate_jit_range(result, new_size, CodeInvalidation::Remap);
-            if (dbg().trace_mmap) {
+            if (sys_dbg().trace_mmap) {
                 fprintf(stderr, "[mremap(0x%llx, %lu → %lu) → 0x%llx]\n",
                         (unsigned long long)old_addr,
                         (unsigned long)old_size,
@@ -446,7 +446,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 233: { // madvise
-            if (dbg().trace_madvise) {
+            if (sys_dbg().trace_madvise) {
                 fprintf(stderr, "[madvise(0x%llx, %lu, %lld)]\n",
                         (unsigned long long)a0,
                         (unsigned long)a1, (long long)(int64_t)a2);

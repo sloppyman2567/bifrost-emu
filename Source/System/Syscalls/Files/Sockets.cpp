@@ -126,7 +126,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                                static_cast<int>(a2));
             if (hfd < 0) { ret_errno(); return 0; }
             int gfd = register_host_fd(emu, hfd, O_RDWR, a1 & SOCK_CLOEXEC);
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d socket dom=%llu type=%llu hfd=%d gfd=%d\n",
                         cpu.tid, (unsigned long long)a0, (unsigned long long)a1, hfd, gfd);
             ret_host(gfd);
@@ -140,7 +140,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             // Register both ends in the FdTable.
             int g0 = register_host_fd(emu, fds[0], O_RDWR, a1 & SOCK_CLOEXEC);
             int g1 = register_host_fd(emu, fds[1], O_RDWR, a1 & SOCK_CLOEXEC);
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d socketpair dom=%llu type=%llu hfd0=%d gfd0=%d hfd1=%d gfd1=%d\n",
                         cpu.tid, (unsigned long long)a0, (unsigned long long)a1, fds[0], g0, fds[1], g1);
             mem_.store<int>(a3, g0);
@@ -183,7 +183,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                 marshal_sockaddr_out(mem_, a1, a2, &ss, sslen);
             }
             int gfd = register_host_fd(emu, new_hfd, O_RDWR);
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d accept hfd=%d gfd=%d\n", cpu.tid, new_hfd, gfd);
             ret_host(gfd);
             return 0;
@@ -195,7 +195,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             socklen_t len = marshal_sockaddr_in(mem_, a1, a2, &ss);
             if (len == 0) { ret_err(EINVAL); return 0; }
             if (socket_egress_blocked(&ss, len)) { ret_err(ENETUNREACH); return 0; }
-            if (dbg().xtrace) {
+            if (sys_dbg().xtrace) {
                 fprintf(stderr, "[XCONN] gfd=%llu hfd=%d fam=%d ", (unsigned long long)a0, hfd, ss.ss_family);
                 if (ss.ss_family == AF_UNIX) {
                     const char* p = reinterpret_cast<const struct sockaddr_un*>(&ss)->sun_path;
@@ -231,7 +231,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
             }
             int r = ::connect(hfd, reinterpret_cast<struct sockaddr*>(&ss), len);
-            if (dbg().xtrace) {
+            if (sys_dbg().xtrace) {
                 fprintf(stderr, "[XCONN] gfd=%llu hfd=%d res=%d ", (unsigned long long)a0, hfd, r);
                 if (r == 0) {
                     struct sockaddr_storage peer;
@@ -281,7 +281,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             // Register the new socket fd in the FdTable.
             int gfd = fds_.allocate(std::make_shared<yggdrasil::HostNode>(new_hfd, O_RDWR));
             if (a3 & SOCK_CLOEXEC) fds_.set_cloexec(gfd, true);
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d accept4 hfd=%d gfd=%d\n", cpu.tid, new_hfd, gfd);
             ret_host(static_cast<uint64_t>(gfd));
             return 0;
@@ -372,8 +372,8 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                                    &srclen);
             if (r < 0) { ret_errno(); return 0; }
             if (static_cast<int>(a0) == 3) {
-                xseq_append(dbg().xseqlog.c_str(), 'R', buf.data(), static_cast<size_t>(r));
-                if (dbg().xtrace) {
+                xseq_append(sys_dbg().xseqlog.c_str(), 'R', buf.data(), static_cast<size_t>(r));
+                if (sys_dbg().xtrace) {
                     fprintf(stderr, "[XRECVF] fd=%d hfd=%d ret=%zd first=%02x%02x%02x%02x %02x%02x%02x%02x\n",
                             static_cast<int>(a0), hfd, r, buf[0], buf[1], buf[2], buf[3],
                             buf.size()>4?buf[4]:0, buf.size()>5?buf[5]:0, buf.size()>6?buf[6]:0, buf.size()>7?buf[7]:0);
@@ -517,7 +517,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             ssize_t r = ::sendmsg(hfd, &host_msg, static_cast<int>(a2));
             if (r < 0) { ret_errno(); return 0; }
             if (static_cast<int>(a0) == 3 && r > 0) {
-                const std::string& sp = dbg().xseqlog;
+                const std::string& sp = sys_dbg().xseqlog;
                 if (!sp.empty()) {
                     ssize_t rem = r;
                     for (uint64_t i = 0; i < msg_iovlen && rem > 0; i++) {
@@ -570,7 +570,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             host_msg.msg_iovlen = msg_iovlen;
             host_msg.msg_control = ctrl_buf.empty() ? nullptr : ctrl_buf.data();
             host_msg.msg_controllen = msg_controllen;
-            if (static_cast<int>(a0) == 3 && dbg().xtrace) {
+            if (static_cast<int>(a0) == 3 && sys_dbg().xtrace) {
                 uint8_t peekbuf[64] = {0};
                 ssize_t pn = ::recv(hfd, peekbuf, sizeof(peekbuf), MSG_PEEK | MSG_DONTWAIT);
                 struct sockaddr_storage peer;
@@ -587,7 +587,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                         peekbuf[4], peekbuf[5], peekbuf[6], peekbuf[7]);
             }
             {
-                if (dbg().xdelay && static_cast<int>(a0) == 3) {
+                if (sys_dbg().xdelay && static_cast<int>(a0) == 3) {
                     for (int k = 0; k < 8; k++) {
                         uint8_t pb[64] = {0};
                         ssize_t pn = ::recv(hfd, pb, sizeof(pb), MSG_PEEK | MSG_DONTWAIT);
@@ -601,7 +601,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             if (r < 0) { ret_errno(); return 0; }
             ReceivedSocketRights received_rights(fds_, host_msg, (a2 & MSG_CMSG_CLOEXEC) != 0);
             received_rights.adopt();
-            if (static_cast<int>(a0) == 3 && dbg().xtrace && r > 0) {
+            if (static_cast<int>(a0) == 3 && sys_dbg().xtrace && r > 0) {
                 // peek what is actually sitting in the kernel socket queue
                 uint8_t peekbuf[128] = {0};
                 ssize_t pn = ::recv(hfd, peekbuf, sizeof(peekbuf), MSG_PEEK | MSG_DONTWAIT);
@@ -613,7 +613,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                         iov_bufs.empty()||iov_bufs[0].size()<4?0:iov_bufs[0].data()[3]);
             }
             if (static_cast<int>(a0) == 3 && r > 0) {
-                const std::string& sp = dbg().xseqlog;
+                const std::string& sp = sys_dbg().xseqlog;
                 if (!sp.empty()) {
                     ssize_t rem = r;
                     for (uint64_t i = 0; i < msg_iovlen && rem > 0; i++) {
@@ -623,14 +623,14 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                     }
                 }
             }
-            if (dbg().xrecv && !iov_bufs.empty() && iov_bufs[0].size() >= 1) {
+            if (sys_dbg().xrecv && !iov_bufs.empty() && iov_bufs[0].size() >= 1) {
                 uint8_t* p = iov_bufs[0].data();
                 fprintf(stderr, "[XRECV] fd=%d ret=%zd first=%02x %02x %02x %02x | %02x %02x %02x %02x\n",
                         static_cast<int>(a0), r, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
             }
-            if (!dbg().xcap.empty() && static_cast<int>(a0) == 3 && r > 0) {
+            if (!sys_dbg().xcap.empty() && static_cast<int>(a0) == 3 && r > 0) {
                 char path[512];
-                snprintf(path, sizeof(path), "%s.recv", dbg().xcap.c_str());
+                snprintf(path, sizeof(path), "%s.recv", sys_dbg().xcap.c_str());
                 FILE* f = fopen(path, "ab");
                 if (f) {
                     uint32_t blen = static_cast<uint32_t>(r);

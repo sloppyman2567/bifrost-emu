@@ -28,6 +28,8 @@ jobs:
           grep -F "Bifrost requires C++20" dialect.log
       - name: Check headless SDK independence
         run: bash Scripts/Testing/check_headless_headers.sh
+      - name: Check that the CPU core includes only its own headers
+        run: make core-include-check USE_SDL2=0 USE_THUNK_GL=0
       - name: Build headless configuration
         run: make -j2 USE_SDL2=0 USE_THUNK_GL=0
       - name: Build SDL/GL configuration without replacing headless objects

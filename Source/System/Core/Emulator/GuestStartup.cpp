@@ -2,7 +2,7 @@
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Bifrost/Version.hpp"
-#include "System/Core/CrashReport.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
 #include "System/Loader/VdsoBytes.h"      // embedded AArch64 vDSO
@@ -258,7 +258,7 @@ uint64_t Emulator::load_vdso() {
     }
     vdso_base_ = base;
     vdso_size_ = max_vaddr_end;
-    if (dbg().dynlink_trace) {
+    if (sys_dbg().dynlink_trace) {
         fprintf(stderr, "[vdso] loaded at 0x%llx (size=%llu, %zu segments)\n",
                 static_cast<unsigned long long>(base),
                 static_cast<unsigned long long>(max_vaddr_end),

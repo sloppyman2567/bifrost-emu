@@ -439,7 +439,7 @@ struct GraphicThunkImpl {
             int64_t iargs[2];
             iargs[0] = err_code;
             iargs[1] = cache_host_string_(err_desc.c_str());
-            if (dbg().thunk_trace)
+            if (sys_dbg().thunk_trace)
                 fprintf(stderr, "[thunk] error cb → 0x%llx (%d, \"%s\")\n",
                         static_cast<unsigned long long>(error_cb),
                         err_code, err_desc.c_str());
@@ -506,7 +506,7 @@ struct GraphicThunkImpl {
                 if (fire) {
                     int64_t warg = static_cast<int64_t>(window);
                     fargs[0] = x; fargs[1] = y;
-                    if (dbg().thunk_trace)
+                    if (sys_dbg().thunk_trace)
                         fprintf(stderr, "[thunk] cursor cb → 0x%llx (%.2f, %.2f)\n",
                                 static_cast<unsigned long long>(cbs.cursor), x, y);
                     glfw_cb_runner_(cpu, cbs.cursor, &warg, 1, fargs, 2);
@@ -552,7 +552,7 @@ struct GraphicThunkImpl {
                         iargs[0] = window; iargs[1] = k; iargs[2] = sc;
                         iargs[3] = pressed ? GLFW_PRESS : GLFW_RELEASE; // action
                         iargs[4] = 0;                                   // mods
-                        if (dbg().thunk_trace)
+                        if (sys_dbg().thunk_trace)
                             fprintf(stderr, "[thunk] key cb → 0x%llx (%d, %s)\n",
                                     static_cast<unsigned long long>(cbs.key), k,
                                     pressed ? "PRESS" : "RELEASE");
@@ -595,7 +595,7 @@ struct GraphicThunkImpl {
                         iargs[0] = window; iargs[1] = b;
                         iargs[2] = pressed ? GLFW_PRESS : GLFW_RELEASE;
                         iargs[3] = 0;  // mods
-                        if (dbg().thunk_trace)
+                        if (sys_dbg().thunk_trace)
                             fprintf(stderr, "[thunk] mouse cb → 0x%llx (btn %d, %s)\n",
                                     static_cast<unsigned long long>(cbs.mouse), b,
                                     pressed ? "PRESS" : "RELEASE");
@@ -626,7 +626,7 @@ struct GraphicThunkImpl {
                 }
                 if (fire) {
                     iargs[0] = window; iargs[1] = fbw; iargs[2] = fbh;
-                    if (dbg().thunk_trace)
+                    if (sys_dbg().thunk_trace)
                         fprintf(stderr, "[thunk] fb cb → 0x%llx (%d, %d)\n",
                                 static_cast<unsigned long long>(cbs.framebuffer), fbw, fbh);
                     glfw_cb_runner_(cpu, cbs.framebuffer, iargs, 3, nullptr, 0);
@@ -649,7 +649,7 @@ struct GraphicThunkImpl {
                 }
                 if (fire) {
                     iargs[0] = window; iargs[1] = ww; iargs[2] = wh;
-                    if (dbg().thunk_trace)
+                    if (sys_dbg().thunk_trace)
                         fprintf(stderr, "[thunk] winsz cb → 0x%llx (%d, %d)\n",
                                 static_cast<unsigned long long>(cbs.window_size), ww, wh);
                     glfw_cb_runner_(cpu, cbs.window_size, iargs, 3, nullptr, 0);
@@ -671,7 +671,7 @@ struct GraphicThunkImpl {
                 }
                 if (fire) {
                     iargs[0] = window; iargs[1] = focused ? 1 : 0;
-                    if (dbg().thunk_trace)
+                    if (sys_dbg().thunk_trace)
                         fprintf(stderr, "[thunk] focus cb → 0x%llx (%d)\n",
                                 static_cast<unsigned long long>(cbs.focus),
                                 focused ? 1 : 0);

@@ -1,6 +1,5 @@
 // Share one IR scan between frame sizing and vector cache admission.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "Bifrost/Version.hpp"
 #include <cstdio>
 
 namespace arm64emu {
@@ -50,10 +49,10 @@ uint32_t FrostJIT::prepare_block_frame(const IRBlock& ir_block) {
     static bool vreg_overflow_warned_ = false;
     if (max_vreg >= 4096) {
         if (!vreg_overflow_warned_) {
-            fprintf(stderr, "[%s] frostJIT: vreg overflow (max=%d >= 4096) — "
+            fprintf(stderr, "[frostjit] vreg overflow (max=%d >= 4096) — "
                     "block will use interpreter fallback for overflowed vregs. "
                     "This is a bug; please report the guest binary.\n",
-                    CODENAME, max_vreg);
+                    max_vreg);
             vreg_overflow_warned_ = true;
         }
         max_vreg = 4095;

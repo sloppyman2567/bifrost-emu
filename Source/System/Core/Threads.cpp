@@ -13,7 +13,7 @@
 // access private state: threads_, threads_mu_, next_tid_, alive_threads_.
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
-#include "System/Core/CrashReport.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Memory/Memory.hpp"
@@ -334,7 +334,7 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
 }
 int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
                            uint64_t entry_pc, uint64_t arg, uint64_t tls, uint64_t ptid_ptr) {
-    if ((dbg().process_trace || dbg().fault_trace) && !(flags & 0x00010000))
+    if ((sys_dbg().process_trace || dbg().fault_trace) && !(flags & 0x00010000))
         fprintf(stderr, "[clone] tid=%d flags=0x%llx stack=0x%llx inherited-sp=0x%llx pc=0x%llx\n",
                 parent_cpu.tid, (unsigned long long)flags, (unsigned long long)stack_top,
                 (unsigned long long)parent_cpu.sp, (unsigned long long)entry_pc);
@@ -525,7 +525,7 @@ void Emulator::join_threads() {
 // start at 0 because it is only set while the process is ending.
 static std::atomic<int> g_guest_exit_signal{0};
 void Emulator::group_exit(CPU& caller, int code, int signo) {
-    if (dbg().process_trace || dbg().fault_trace)
+    if (sys_dbg().process_trace || dbg().fault_trace)
         fprintf(stderr, "[guest-exit] tid=%d code=%d pc=0x%llx sp=0x%llx last-svc=%llu at=0x%llx\n",
                 caller.tid, code, (unsigned long long)caller.pc, (unsigned long long)caller.sp,
                 (unsigned long long)caller.last_svc_num, (unsigned long long)caller.last_svc_pc);
@@ -563,7 +563,7 @@ void Emulator::signal_exit(CPU& caller, int signo) {
     // A cooperative group exit waits for every thread to notice; one that
     // never does (a host library wait, a busy JIT loop) kept SIGKILLed apps
     // alive. Keep the exit status of the cooperative path.
-    if (dbg().process_trace || dbg().fault_trace)
+    if (sys_dbg().process_trace || dbg().fault_trace)
         fprintf(stderr, "[guest-exit] tid=%d SIGKILL\n", caller.tid);
     g_guest_exit_signal.store(BIFROST_SIGKILL, std::memory_order_release);
     debugger_->exited(caller, 128 + BIFROST_SIGKILL, BIFROST_SIGKILL, true);
@@ -875,7 +875,7 @@ void Emulator::watch_fork_child(CPU& cpu) {
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_RESTART;
     ::sigaction(SIGSYS, &action, nullptr);  // not forwarded to the guest
-    const unsigned seconds = dbg().fork_stuck_seconds;
+    const unsigned seconds = sys_dbg().fork_stuck_seconds;
     CPU* watched = &cpu;
     std::thread([this, seconds, watched] {
         std::this_thread::sleep_for(std::chrono::seconds(seconds));
@@ -1124,7 +1124,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         // Fix: call install_host_signal_handlers() which sets
         // g_active_emu_ = this (the child's own Emulator).
         install_host_signal_handlers();
-        if (dbg().fork_stuck_seconds) watch_fork_child(parent_cpu);
+        if (sys_dbg().fork_stuck_seconds) watch_fork_child(parent_cpu);
         // After fork(), only the calling thread exists in the child. Host
         // threads the parent owned (guest vCPUs, SDL workers, the stats
         // reporter) did NOT survive; their std::thread objects are still

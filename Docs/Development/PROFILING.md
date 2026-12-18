@@ -187,7 +187,7 @@ are not recorded.
 
 ## Fault, block-entry and FWD bisection traces
 
-These opt-in switches are parsed once in `Source/System/Core/DebugFlags.hpp`. Each
+These opt-in switches are parsed once in `Source/System/Core/CoreDebugFlags.hpp` or `DebugFlags.hpp`. Each
 trace line is written by a single `fprintf`, so lines from concurrent guest
 threads do not interleave.
 

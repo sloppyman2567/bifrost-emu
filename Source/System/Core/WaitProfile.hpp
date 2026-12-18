@@ -9,6 +9,7 @@
 // A thread is counted from its first counted call. Everything is inert unless BIFROST_PROF is set: a timer that is not armed
 // costs one flag test.
 #pragma once
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -42,9 +43,7 @@ private:
     uint64_t number_ = 0, arg0_ = 0, arg1_ = 0, caller_ = 0;
 };
 
-// Adds one translation to the calling thread: the time it translated (and published) and the time it waited for its turn.
-// Call only under BIFROST_PROF (dbg().cpu_profile).
-void wait_prof_note_translation(uint64_t translate_ns, uint64_t wait_ns);
+// wait_prof_note_translation() is a core host hook (FrostJIT/Runtime/HostHooks.hpp), defined in WaitProfile.cpp.
 
 // How a `[stall]` line names a guest thread, describes a code address (`library+0xoffset`) and says what a guest descriptor is
 // (a path, a pipe, a socket and its addresses). Set once the emulator can answer; `describe_fd` may be empty.

@@ -37,7 +37,8 @@ graphics/audio adapters.
   `Docs/Project/CHANGELOG.md`, `Docs/archive/` and the nearest `AGENTS.md`. A new history section can make an older "not measured" or
   "next section" line wrong.
 - Keep throwaway probes and logs outside the repository. Diagnostic switches belong in
-  `Source/System/Core/DebugFlags.hpp`, not in repeated `getenv` calls.
+  `Source/System/Core/CoreDebugFlags.hpp` (anything the CPU core reads, `dbg()`) or `DebugFlags.hpp` (Bifrost only,
+  `sys_dbg()`), not in repeated `getenv` calls.
 - Name files after what they implement, never "misc", "common" or "core".
 - A new script with a shebang needs `git update-index --chmod=+x PATH` (`core.fileMode` is false here).
 - Rewriting a file can drop its executable bit on disk and git won't report it. Install steps (`install.sh`, the

@@ -145,6 +145,8 @@ no follow-up run has confirmed it.
 
 - Move the register-passing and vector-cache state out of `FrostJIT.hpp` the way the pre-scan tables went, and pull the four pre-scans that
   are still inline out of `translate_block`.
+- Move the CPU core (FrostJIT, the interpreter and guest memory) into its own repository, so Machcompat can use it without
+  all of Bifrost. The core already builds from its own headers only. Next is a small runner so it can run the JIT tests itself.
 
 ### Testing
 

@@ -13,7 +13,7 @@
 // Precise exits and NaN recovery publish the actual layout at that point.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 namespace arm64emu {
 
 // ── Cache enablement pre-scan ──────────────────────────────────────────

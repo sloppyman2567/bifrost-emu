@@ -1,9 +1,10 @@
 // TranslationClock.hpp — BIFROST_PROF: splits one translation into waiting for locks and translating, for the thread's
-// line of the waiting report (System/Core/WaitProfile.hpp).
+// line of the host's waiting report, through the wait_prof_note_translation hook (HostHooks.hpp; Bifrost's report is
+// System/Core/WaitProfile.hpp).
 #pragma once
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/DebugFlags.hpp"
-#include "System/Core/WaitProfile.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include <chrono>
 #include <cstdint>
 

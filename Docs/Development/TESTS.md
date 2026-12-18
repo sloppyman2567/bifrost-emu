@@ -433,6 +433,7 @@ make check-nojit           # quick suite using the interpreter
 make check-fwd              # quick suite with BIFROST_ENABLE_FWD=1
 make ci                    # guest-correctness gate including sandbox and glibc dynamic checks
 make verify                # strict JIT/interpreter differential gate
+make core-include-check    # the CPU core compiles with its own headers only (part of make verify)
 
 bash Scripts/Testing/run_tests.sh --unit                 # focused JIT regressions
 bash Scripts/Testing/run_tests.sh --unit --strict        # fail if a selected fixture is missing

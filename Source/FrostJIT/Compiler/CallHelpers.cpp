@@ -7,7 +7,7 @@
 //     interpreter for one instruction)
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

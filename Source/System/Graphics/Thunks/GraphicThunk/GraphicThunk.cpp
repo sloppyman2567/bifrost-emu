@@ -75,7 +75,7 @@ GraphicThunk::GraphicThunk() {
     impl_->enabled = !(disable && disable[0] != '0');
     if (impl_->enabled) {
         // Only print if verbose or trace — don't clutter default output
-        if (dbg().thunk_trace || getenv("BIFROST_VERBOSE")) {
+        if (sys_dbg().thunk_trace || getenv("BIFROST_VERBOSE")) {
             fprintf(stderr, "[thunk] graphic API thunking enabled "
                     "(GL/EGL/SDL2 → host, with emulation fallback)\n");
         }
@@ -129,7 +129,7 @@ bool GraphicThunk::init(Memory& mem) {
     impl_->initialized = true;
     // initialize GL state tracker.
     impl_->gl_state_tracker_ = std::make_unique<GLStateTracker>();
-    if (dbg().thunk_trace) {
+    if (sys_dbg().thunk_trace) {
         fprintf(stderr, "[thunk] init: %zu symbols registered, "
                 "trampoline_base=0x%llx\n",
                 impl_->id_to_idx_.size(),
@@ -169,7 +169,7 @@ void GraphicThunk::register_function_(const std::string& lib,
         static_cast<uint32_t>(std::distance(impl_->libs_.data(), lt)),
         static_cast<uint32_t>(lt->entries.size() - 1)
     });
-    if (dbg().thunk_trace) {
+    if (sys_dbg().thunk_trace) {
         fprintf(stderr, "[thunk] registered %s:%s -> 0x%llx "
                 "(id=%u ptrs=0x%x stack=%u fp=%u flags=0x%x)\n",
                 lib.c_str(), sym.c_str(),
@@ -368,13 +368,13 @@ void GraphicThunk::register_known_symbols_() {
     if (kHaveGL) {
         void* h = dlopen("libglfw.so.3", RTLD_LAZY | RTLD_GLOBAL);
         if (!h) h = dlopen("libglfw.so", RTLD_LAZY | RTLD_GLOBAL);
-        if (!h && dbg().thunk_trace)
+        if (!h && sys_dbg().thunk_trace)
             fprintf(stderr, "[thunk] glfw: dlopen failed: %s\n", dlerror());
     }
     // Nothing here names a GL symbol at link time, so a toolchain that links --as-needed by default
     // (Ubuntu's) drops -lGL. Without this, every dlsym(RTLD_DEFAULT) for GL misses and glMapBuffer returns NULL.
     if (kHaveGL && !dlopen("libGL.so.1", RTLD_LAZY | RTLD_GLOBAL) && !dlopen("libGL.so", RTLD_LAZY | RTLD_GLOBAL) &&
-        dbg().thunk_trace)
+        sys_dbg().thunk_trace)
         fprintf(stderr, "[thunk] gl: dlopen failed: %s\n", dlerror());
     // SDL symbols MUST resolve through the specific library handle:
     // on sdl2-compat hosts libSDL3 is also in the global scope and
@@ -387,7 +387,7 @@ void GraphicThunk::register_known_symbols_() {
     if (kHaveSDL) {
         sdl_handle = dlopen("libSDL2-2.0.so.0", RTLD_LAZY | RTLD_GLOBAL);
         if (!sdl_handle) sdl_handle = dlopen("libSDL2.so", RTLD_LAZY | RTLD_GLOBAL);
-        if (!sdl_handle && dbg().thunk_trace)
+        if (!sdl_handle && sys_dbg().thunk_trace)
             fprintf(stderr, "[thunk] sdl: dlopen failed: %s\n", dlerror());
     }
     impl_->sdl_iconv.bind(sdl_handle);

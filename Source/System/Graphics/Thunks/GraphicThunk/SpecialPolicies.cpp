@@ -70,7 +70,7 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
             // SDL_version is {Uint8 major, Uint8 minor, Uint8 patch}.
             static const uint8_t kVer[8] = {2, 0, 1, 0, 0, 0, 0, 0};
             uint64_t guest = impl_->cache_host_bytes_(kVer, sizeof(kVer));
-            if (dbg().thunk_trace) {
+            if (sys_dbg().thunk_trace) {
                 fprintf(stderr, "[thunk] Mix_Linked_Version -> {2,0,1} @ 0x%llx\n",
                         static_cast<unsigned long long>(guest));
             }
@@ -78,7 +78,7 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
             return 0;
         }
         if (pol == thunk::Policy::MIX_OPEN_AUDIO) {
-            if (dbg().thunk_trace) {
+            if (sys_dbg().thunk_trace) {
                 fprintf(stderr, "[thunk] %s -> -1 (audio unavailable)\n",
                         entry.name.c_str());
             }
@@ -105,7 +105,7 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
             // The host pointers the host writes into it are opaque to the
             // game (it only checks the BOOL return).
             const char* nm = entry.name.c_str();
-            if (!strcmp(nm, "SDL_qsort") && dbg().thunk_trace) {
+            if (!strcmp(nm, "SDL_qsort") && sys_dbg().thunk_trace) {
                 // Safe stub: the generic path would hand the AArch64
                 // comparator to host qsort (SIGSEGV on first compare), so
                 // this row is SDL_STUB0 and sorts nothing. No test under
@@ -210,7 +210,7 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
             uint64_t pcount = cpu.regs[1], pnames = cpu.regs[2];
             unsigned count = 0;
             bool ok1 = fn(win, &count, nullptr) != 0;
-            if (dbg().thunk_trace)
+            if (sys_dbg().thunk_trace)
                 fprintf(stderr, "[thunk] SDLVK_EXT: win=%p ok=%d count=%u pnames=0x%llx\n",
                         win, ok1 ? 1 : 0, count, (unsigned long long)pnames);
             if (!ok1) { cpu.regs[0] = 0; return 0; }
@@ -223,7 +223,7 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
                 }
                 for (unsigned i = 0; i < count; i++) {
                     uint64_t gs = impl_->cache_host_string_(names[i]);
-                    if (dbg().thunk_trace)
+                    if (sys_dbg().thunk_trace)
                         fprintf(stderr, "[thunk] SDLVK_EXT: names[%u]=%s -> gs=0x%llx\n",
                                 i, names[i] ? names[i] : "(null)", (unsigned long long)gs);
                     impl_->mem->write(pnames + static_cast<uint64_t>(i) * 8,
@@ -303,7 +303,7 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
             if (impl_->sdl_thread_runner_) {
                 uint64_t handle = impl_->sdl_thread_runner_(
                     cpu, 0, cpu.regs[0], cpu.regs[1], cpu.regs[2]);
-                if (dbg().thunk_trace) {
+                if (sys_dbg().thunk_trace) {
                     fprintf(stderr, "[thunk] SDL_CreateThread(fn=0x%llx, "
                             "name=0x%llx, data=0x%llx) -> 0x%llx\n",
                             static_cast<unsigned long long>(cpu.regs[0]),
@@ -343,7 +343,7 @@ std::optional<int64_t> GraphicThunk::dispatch_special_policies_(CPU& cpu, const 
     }
 
     if (!entry.host_fn) {
-        if (dbg().thunk_trace) {
+        if (sys_dbg().thunk_trace) {
             fprintf(stderr, "[thunk] dispatch: %s (stub, returns 0)\n",
                     entry.name.c_str());
         }

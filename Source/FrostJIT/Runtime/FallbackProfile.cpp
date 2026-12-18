@@ -1,5 +1,5 @@
 #include "FrostJIT/Runtime/FallbackProfile.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>

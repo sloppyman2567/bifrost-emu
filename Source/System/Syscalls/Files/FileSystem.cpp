@@ -47,8 +47,8 @@ int open_flags_to_guest(int host) {
     return guest;
 }
 void xseq_append(char dir, const uint8_t* p, size_t n) {
-    if (dbg().xseqlog.empty()) return;
-    FILE* f = fopen(dbg().xseqlog.c_str(), "ab");
+    if (sys_dbg().xseqlog.empty()) return;
+    FILE* f = fopen(sys_dbg().xseqlog.c_str(), "ab");
     if (!f) return;
     fwrite(&dir, 1, 1, f);
     uint32_t l = static_cast<uint32_t>(n);

@@ -36,7 +36,15 @@ A new history section can make an older "not measured" or "next section" line wr
   not include `System/Core/Emulator.hpp` or call `Emulator` members directly; a new host need goes on the interface and
   both implementations. `Source/FrostCPU/` is excluded from Bifrost and `libbifrost.a`; `libfrostjit.a` compiles
   FrostJIT without `Runtime/EmulatorBridge.cpp`, the interpreter, Memory/CPU support and `Source/FrostCPU/`.
-  `Include/FrostJIT/FrostCPU.hpp` and `frost_cpu.h` are the standalone public headers.
+  `Include/FrostJIT/FrostCPU.hpp` and `frost_cpu.h` are the standalone public headers. Machcompat builds `make frostlib`
+  and binds the C API, so renaming that target, its `USE_*`/`BUILD_DIR` options or a `frost_cpu_*` function breaks it.
+- The core (`FROST_LIB_SOURCES`) includes only `FROST_LIB_HEADERS` (Makefile): its own folders plus `CPU.hpp`,
+  `CoreDebugFlags.hpp`, `SignalAbi.hpp`, `ExclusiveMonitor.hpp`, `HostPagePolicy.hpp`, `NativeLibc.hpp`, `TracyProfile.hpp`,
+  `Bifrost/Types.hpp` and three generated tables. `make core-include-check` (in `make verify`) compiles it against those
+  alone. Besides `ExecutionContext`, it calls three link-time hooks (`Runtime/HostHooks.hpp`: `report_crash`,
+  `fault_trace_block_pc`, `wait_prof_note_translation`) that Bifrost defines in `System/Core` and the standalone library in
+  `Source/FrostCPU/`; a new hook needs both. Core messages print `[frostjit]`; a report printed inside the host's
+  (`prof_print`) takes the host's tag.
 - `Carry/` is the planned register-resident second JIT ([design](../../Docs/Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
   Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
@@ -156,8 +164,9 @@ A new history section can make an older "not measured" or "next section" line wr
   gives the new image a fresh JIT (`Emulator::restart_jit_for_exec`, which abandons the old one because
   the caller is still returning through its code buffer). Anything process-wide a JIT starts must be
   re-startable in a fork child. `test_fork_jit`, `test_exec_jit.sh` and `test_exec_mt` cover it.
-- JIT switches are `DebugFlags` members (`Source/System/Core/DebugFlags.hpp`), parsed once from the environment with
-  the variable's name quoted in the parser: the Makefile lists those quoted names into the disk-cache fingerprint
+- JIT switches are `CoreDebugFlags` members (`Source/System/Core/CoreDebugFlags.hpp`, read through `dbg()`), parsed once
+  from the environment with the variable's name quoted in the parser: the Makefile lists the quoted names of that header and
+  `DebugFlags.hpp` into the disk-cache fingerprint
   (`JitCodegenSwitches.inc`), so a switch must not be read with `getenv` in the JIT or set with `setenv` at run time.
   The exceptions are `PersistentCache` (its settings arrive from `Main`'s options through the environment) and
   `FrostJIT::force_rwx_code_buffers` for shared-JIT mode.

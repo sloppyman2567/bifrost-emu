@@ -12,7 +12,7 @@
 // agree without negotiation: a block's entry layout follows the layouts its already translated predecessors leave, its results go
 // where its already translated successors expect them, and a guest register's canonical host register (rp_host_for) is the default.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Compiler/RegisterPassingPlan.hpp"
 #include <algorithm>
 

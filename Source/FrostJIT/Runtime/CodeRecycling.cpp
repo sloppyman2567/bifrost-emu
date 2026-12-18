@@ -17,7 +17,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
 #include "FrostJIT/Runtime/SpinWait.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include <algorithm>
 #include <csignal>

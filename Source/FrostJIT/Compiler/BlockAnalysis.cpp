@@ -2,7 +2,7 @@
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "Generated/SIMDTable.hpp"
 #include "Generated/FixedPointTable.hpp"
 #include <iterator>

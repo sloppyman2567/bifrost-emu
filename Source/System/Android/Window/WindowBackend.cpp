@@ -1106,7 +1106,7 @@ public:
         // surface back to the requested desktop size (Wayland viewport or
         // buffer scale). Without it a scaled compositor upsamples the window.
         sdl_.SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN,
-                                !dbg().android_logical_pixels);
+                                !sys_dbg().android_logical_pixels);
     window_ = configured ? sdl_.CreateWindowWithProperties(props) : nullptr;
     sdl_.DestroyProperties(props);
     if (!window_) { sdl_.QuitSubSystem(SDL_INIT_VIDEO); return fail("window creation"); }
@@ -1298,7 +1298,7 @@ public:
       sdl_.SetTextInputArea(window_, &area, 0);
       if (!sdl_.StartTextInput(window_)) return fail("StartTextInput");
       text_active_ = true;
-      if (!dbg().text_script.empty() && script_.empty()) load_script();
+      if (!sys_dbg().text_script.empty() && script_.empty()) load_script();
       return 0;
     }
     text_active_ = false;
@@ -1369,7 +1369,7 @@ private:
     restore_size();
     SDL_Event e;
     const auto id = sdl_.GetWindowID(window_);
-    if (dbg().input_trace) {
+    if (sys_dbg().input_trace) {
       const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now().time_since_epoch()).count();
       if (now - last_pump_log_ms_ >= 2000) {
@@ -1389,7 +1389,7 @@ private:
       out = {};
       out.time_ms = std::max<int64_t>(
           0, (static_cast<int64_t>(e.common.timestamp) + sdl_to_monotonic_ns) / 1000000);
-      if (dbg().input_trace && e.type >= SDL_EVENT_WINDOW_FIRST &&
+      if (sys_dbg().input_trace && e.type >= SDL_EVENT_WINDOW_FIRST &&
           e.type <= SDL_EVENT_WINDOW_LAST && e.window.windowID == id) {
         const char *name = "other";
         switch (e.type) {
@@ -2104,7 +2104,7 @@ private:
     script_.clear();
     script_next_ = 0;
     script_due_ms_ = monotonic_ms() + 100;
-    const std::string &source = dbg().text_script;
+    const std::string &source = sys_dbg().text_script;
     for (size_t at = 0; !source.empty() && at <= source.size();) {
       size_t end = source.find(';', at);
       if (end == std::string::npos) end = source.size();

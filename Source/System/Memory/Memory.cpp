@@ -12,7 +12,7 @@
 // behind it.
 #include "System/Memory/Memory.hpp"
 #include "System/Memory/MemoryInternal.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/HostPagePolicy.hpp"
 #include <algorithm>
 #include <atomic>

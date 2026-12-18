@@ -5139,7 +5139,8 @@ class AndroidPathsTests(unittest.TestCase):
 class DebugChannelTests(unittest.TestCase):
     def test_channels_set_only_switches_the_emulator_reads(self):
         import asgard
-        flags = (ROOT / "Source/System/Core/DebugFlags.hpp").read_text()
+        flags = "".join((ROOT / "Source/System/Core" / name).read_text()
+                        for name in ("CoreDebugFlags.hpp", "DebugFlags.hpp"))
         for channel, variables in asgard.DEBUG_CHANNELS.items():
             for variable in variables:
                 self.assertIn(f'env("{variable}")', flags, channel)

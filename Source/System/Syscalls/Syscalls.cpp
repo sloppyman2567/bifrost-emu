@@ -202,7 +202,7 @@ struct UnimplementedReport {
     CPU& cpu;
     uint64_t num, a0, a1, a2, lr;
     ~UnimplementedReport() {
-        if (!dbg().trace_unimplemented) return;
+        if (!sys_dbg().trace_unimplemented) return;
         const int64_t result = static_cast<int64_t>(cpu.regs[0]);
         const bool enosys = result == -ENOSYS;
         const bool unknown_ioctl = num == 29 && result == -ENOTTY;
@@ -296,8 +296,8 @@ void Emulator::syscall(CPU& cpu) try {
     // JIT, which would run the `ret` block on a corrupted call chain.
     if (!cpu.running) return;
     // BIFROST_SYSCALL_TRACE: a line as each call enters, and the result of the calls syscall_fs handles.
-    const bool trace_syscalls = dbg().syscall_trace;
-    if (trace_syscalls) trace_syscall_entry(mem(), cpu, num, dbg().syscall_trace_all);
+    const bool trace_syscalls = sys_dbg().syscall_trace;
+    if (trace_syscalls) trace_syscall_entry(mem(), cpu, num, sys_dbg().syscall_trace_all);
     // Try each subsystem handler in order. The first one that handles
     // the call returns 0 (with the result already in cpu.regs[0]).
     if (trace_syscalls) {

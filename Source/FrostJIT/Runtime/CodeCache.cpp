@@ -27,9 +27,8 @@
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
-#include "Bifrost/Version.hpp"  // CODENAME
 #include <stdexcept>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -1205,8 +1204,8 @@ void FrostJIT::enter_multithreaded() {
             wex_enabled_ = false;
         } else {
             jit_disabled_.store(true, std::memory_order_relaxed);
-            fprintf(stderr, "[%s] frostJIT: cannot make code buffer RWX for threads: %s\n",
-                    CODENAME, strerror(errno));
+            fprintf(stderr, "[frostjit] cannot make code buffer RWX for threads: %s\n",
+                    strerror(errno));
         }
     }
     invalidate_dispatch_cache(2);

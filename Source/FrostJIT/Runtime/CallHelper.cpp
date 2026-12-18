@@ -5,7 +5,7 @@
 // both Bifrost and the standalone frost::CPU library link it.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <cstdint>
 #include <cstdio>
 namespace arm64emu {

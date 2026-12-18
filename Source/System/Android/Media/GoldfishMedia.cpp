@@ -74,7 +74,7 @@ class GoldfishMedia final : public Node {
             std::vector<uint8_t> packet(p[2]);
             if (!packet.empty()) std::memcpy(packet.data(), mapping_ + slot + p[1], packet.size());
             int error = decoder.host->decode(packet.data(), packet.size(), p[3]);
-            if (dbg().media_trace) fprintf(stderr, "[media] input handle=%llu bytes=%zu pts=%llu result=%d\n",
+            if (sys_dbg().media_trace) fprintf(stderr, "[media] input handle=%llu bytes=%zu pts=%llu result=%d\n",
                     (unsigned long long)p[0], packet.size(), (unsigned long long)p[3], error);
             if (!vpx) { put<uint64_t>(result, p[2]); put<int32_t>(result + 8, error); }
             else put<int32_t>(result, error);
@@ -92,7 +92,7 @@ class GoldfishMedia final : public Node {
             decoder.pending.emplace(std::move(video));
         }
         auto& image = *decoder.pending;
-        if (dbg().media_trace) fprintf(stderr, "[media] image handle=%llu %ux%u pts=%llu\n",
+        if (sys_dbg().media_trace) fprintf(stderr, "[media] image handle=%llu %ux%u pts=%llu\n",
                 (unsigned long long)p[0], image.width, image.height, (unsigned long long)image.pts);
         const uint64_t output = vpx ? p[7] : p[1];
         if (output > size_ - slot) return -EINVAL;
@@ -163,7 +163,7 @@ public:
             if (!mapping_) return -EINVAL;
             if (!media_) { if (ping.metadata != 1 || ping.offset) return -ENOTSUP; media_ = true; return 0; }
             int result = operation(ping);
-            if (result && dbg().media_trace) fprintf(stderr, "[media] operation=%#llx result=%d\n",
+            if (result && sys_dbg().media_trace) fprintf(stderr, "[media] operation=%#llx result=%d\n",
                     (unsigned long long)ping.metadata, result);
             return result;
         } catch (const EmuError&) { return -EFAULT; }

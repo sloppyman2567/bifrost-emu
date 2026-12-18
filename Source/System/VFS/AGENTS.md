@@ -43,7 +43,8 @@
   lies inside the root starts with the host cwd inside it
   (`enter_root_cwd`: the in-root launch directory, else the root), and
   `BIFROST_ROOT` is made absolute first. Host paths the emulator itself
-  writes after loading must be absolute by then (`DebugFlags`, `Main.cpp`).
+  writes after loading must be absolute by then (`CoreDebugFlags` and `DebugFlags`, both parsed just before
+  `enter_root_cwd` in `ElfLoading.cpp`; `Main.cpp`).
   Only an executable outside the root keeps the legacy host cwd.
 - Task names belong to the Emulator: `/proc/self/comm` is the leader's,
   `/proc/self/task/<tid>/comm` (and `/proc/thread-self/comm`, rewritten in

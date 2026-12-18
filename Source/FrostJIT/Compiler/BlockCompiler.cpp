@@ -16,7 +16,7 @@
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/IR/Builder.hpp"
@@ -331,7 +331,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     auto can_follow = [&](uint64_t pc) {
         if (!pc || block_holds(pc) || !window_base_ || !guest_memory_ ||
             (!dbg().no_native_libc && emu.native_libc_kind(pc) != NativeLibcKind::None) ||
-            bifrost::DebugFlags::in_ranges(dbg().block_trace, pc)) return false;
+            bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, pc)) return false;
         const uint64_t at = fetch_address(pc);
         if ((at & 3) || at > guest_memory_->window_size() - 4) return false;
         const auto flags = guest_memory_->direct_page_flags()[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
@@ -510,7 +510,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
         // Carry if-conversion: TBZ/TBNZ; MOV Qd,Qa; B join; MOV Qd,Qb; B join.
         // Only two whole-register copies, no memory, no flags and a shared destination.
         if (carry_formation && carry_hot && !has_inlined_leaf && !block_stats_ && !dbg().need_store_pc() &&
-            !bifrost::DebugFlags::in_ranges(dbg().block_trace, cur_pc) && d.rt != 31 &&
+            !bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, cur_pc) && d.rt != 31 &&
             (d.cls == InstClass::TBZ || d.cls == InstClass::TBNZ) && d.imm == 12 &&
             instr_count + 5 < block_cap && g_alloc.next < 250 && ir_block.insts.size() < 506 &&
             (cur_pc & (Memory::PAGE_SIZE - 1)) <= Memory::PAGE_SIZE - 24 &&
@@ -867,7 +867,7 @@ if (demote_interp) {
             !ir_block.insts.empty() && ir_block.insts.back().op == IROp::BRCOND_FALLTHRU &&
             !block_words_.empty() && (block_words_.back() & 0xfc000000u) == 0x14000000u &&  // B, not BL
             block_has_side_exit_ && !has_inlined_leaf && !block_stats_ && !dbg().no_pin &&
-            !dbg().jit_slow_stores && !dbg().need_store_pc() && !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+            !dbg().jit_slow_stores && !dbg().need_store_pc() && !bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, start_pc) &&
             (dbg().no_native_libc || emu.native_libc_kind(start_pc) == NativeLibcKind::None) &&
             hot_carry_loop(ir_block.insts, start_pc);
     // The profile of a block with exits Carry formed (Carry/HotSide.cpp), unless it had its rounds.
@@ -977,7 +977,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     {
         const bool rp_eligible = !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ && !record_oracle_ &&
                                  !dbg().jit_verify && !dbg().jit_slow_stores &&
-                                 !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+                                 !bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, start_pc) &&
                                  !(!dbg().no_native_libc && fault_sites_ && emu.native_libc_kind(start_pc) != NativeLibcKind::None);
         rp_possible = carry_now && rp_eligible && copy_pin < 0;
         if (rp_possible) {
@@ -1037,7 +1037,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // caller-saved vreg registers are free; WIN_REG is not (the cold prologue loaded it above and a memory guard
     // reads it), so the call saves it like every other call site that continues in generated code.
     // Self-loop iterations re-enter past the prologue and are not logged.
-    if (bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc)) {
+    if (bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, start_pc)) {
         emit_mov_reg(RDI, CPU_REG);
         emit_mov_imm64(RSI, start_pc);
         emit_mov_imm64(RDX, ir_block.fwd_enabled ? 1 : 0);
@@ -1147,7 +1147,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             block_has_side_exit_ && instr_count <= 40 && !block_stats_ &&
             !dbg().need_store_pc() && !dbg().jit_slow_stores &&
             ir_block.insts.back().op != IROp::BRCOND_FALLTHRU &&
-            !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
+            !bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, start_pc) &&
             (dbg().no_native_libc || emu.native_libc_kind(start_pc) == NativeLibcKind::None) &&
             loop_allows_extra_pins(ir_block.insts);
         carry_loop_side_reg_pass_ = (repeat_selected && repeat_candidate) || hot_conditional_loop;

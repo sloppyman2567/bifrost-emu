@@ -85,7 +85,7 @@ void Emulator::enable_jit() {
     static bool shared_jit_checked = false;
     static bool shared_jit_mode = false;
     if (!shared_jit_checked) {
-        shared_jit_mode = !dbg().no_shared_jit;
+        shared_jit_mode = !sys_dbg().no_shared_jit;
         shared_jit_checked = true;
     }
     if (shared_jit_mode) {
@@ -261,7 +261,7 @@ void Emulator::print_jit_stats() {
         fprintf(stderr, "[%s] frostJIT: avg %.1f instructions/block\n",
                 CODENAME, avg);
     }
-    if (dbg().block_prof) {
+    if (sys_dbg().block_prof) {
         auto& bp = jit_->block_profile;
         fprintf(stderr, "[%s] frostJIT block-end reasons: "
                 "natural_branch=%llu entry_point=%llu call_interp_cap=%llu "
@@ -322,7 +322,7 @@ void Emulator::dump_prof_snapshot() {
     ProfReport report = prof_collect(pc_hist ? 200 : 0);
     ProfReport listing = report;
     if (listing.hottest.size() > 20) listing.hottest.resize(20);
-    prof_print(stderr, listing, pc_hist, [this](uint64_t pc) { return describe_guest_address(*this, pc); });
+    prof_print(stderr, CODENAME, listing, pc_hist, [this](uint64_t pc) { return describe_guest_address(*this, pc); });
     if (pc_hist && jit_) jit_->dump_carry_candidates(report);
 }
 // Periodic real-guest-throughput + block-structure reporter. The old

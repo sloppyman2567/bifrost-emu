@@ -26,7 +26,7 @@
 #include "FrostJIT/IR/Builder.hpp"        // emit/load_imm/swar helpers + g_alloc
 #include "FrostJIT/IR/IR.hpp"      // public IR types
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <cstdio>
 #include <cstdlib>
 namespace arm64emu {

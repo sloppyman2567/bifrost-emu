@@ -81,7 +81,7 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
             for (uint8_t i = 0; i < entry.n_float && i < 2; i++) {
                 std::memcpy(&dv[i], &cpu.v[i].lo, sizeof(double));
             }
-            if (dbg().thunk_trace) {
+            if (sys_dbg().thunk_trace) {
                 fprintf(stderr, "[thunk] dispatch: %s (mixed int+double) "
                         "i0=0x%llx d0=%g d1=%g\n",
                         entry.name.c_str(),
@@ -91,7 +91,7 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
                 using Fn = void (*)(void*, double, double);
                 reinterpret_cast<Fn>(entry.host_fn)(
                     reinterpret_cast<void*>(iv), dv[0], dv[1]);
-            } else if (dbg().thunk_trace) {
+            } else if (sys_dbg().thunk_trace) {
                 fprintf(stderr, "[thunk] mixed int+double shape unsupported for %s\n",
                         entry.name.c_str());
             }
@@ -102,7 +102,7 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
         for (uint8_t i = 0; i < entry.n_float && i < 8; i++) {
             std::memcpy(&dv[i], &cpu.v[i].lo, sizeof(double));
         }
-        if (dbg().thunk_trace) {
+        if (sys_dbg().thunk_trace) {
             fprintf(stderr, "[thunk] dispatch: %s (double×%u) d0=%g d1=%g d2=%g d3=%g\n",
                     entry.name.c_str(), entry.n_float,
                     dv[0], dv[1], dv[2], dv[3]);
@@ -161,7 +161,7 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
         }
         uint64_t local_args[12] = {0};
         for (int i = 0; i < 8; i++) local_args[i] = cpu.regs[i];
-        if (dbg().thunk_trace) {
+        if (sys_dbg().thunk_trace) {
             fprintf(stderr, "[thunk] dispatch: %s (fp×%u) f0=%g f1=%g f2=%g f3=%g\n",
                     entry.name.c_str(), entry.n_float,
                     fv[0], fv[1], fv[2], fv[3]);
@@ -207,7 +207,7 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
         for (uint8_t i = 0; i < entry.n_float && i < 4; i++) {
             std::memcpy(&fv[i], &cpu.v[i].lo, sizeof(float));
         }
-        if (dbg().thunk_trace) {
+        if (sys_dbg().thunk_trace) {
             fprintf(stderr, "[thunk] dispatch: %s (mixed int×%u fp×%u) "
                     "i0=%lld f0=%g\n",
                     entry.name.c_str(), ni, entry.n_float,
@@ -277,7 +277,7 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
                 fv[0], fv[1], fv[2], fv[3], bits);
         } else {
             // Unsupported mixed shape — no-op rather than corrupt.
-            if (dbg().thunk_trace) {
+            if (sys_dbg().thunk_trace) {
                 fprintf(stderr, "[thunk] mixed FP shape unsupported for %s\n",
                         entry.name.c_str());
             }

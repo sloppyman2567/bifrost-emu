@@ -25,8 +25,7 @@
 //   vreg_fast_keep_candidate (liveness), load_vreg_to_reg /
 //   store_reg_to_vreg, verify_dirty_host_regs_ + check_* guards
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/DebugFlags.hpp"
-#include "Bifrost/Version.hpp"  // CODENAME
+#include "System/Core/CoreDebugFlags.hpp"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>   // getenv, abort
@@ -76,8 +75,8 @@ void FrostJIT::write_allocation_profile(size_t begin, size_t hot_end, size_t col
         capped = true;
         std::fprintf(output, "# cap reached: blocks translated after this are not recorded (BIFROST_REGALLOC_PROFILE_MB=%zu)\n",
                      dbg().regalloc_profile_mb);
-        std::fprintf(stderr, "[%s] register allocation profile reached %zu MiB; later blocks are not recorded "
-                     "(BIFROST_REGALLOC_PROFILE_MB)\n", CODENAME, dbg().regalloc_profile_mb);
+        std::fprintf(stderr, "[frostjit] register allocation profile reached %zu MiB; later blocks are not recorded "
+                     "(BIFROST_REGALLOC_PROFILE_MB)\n", dbg().regalloc_profile_mb);
         std::fclose(output);
         output = nullptr;
         return;

@@ -484,7 +484,7 @@ static std::map<void *, State> windows;
 static std::map<uint64_t, void *> surfaces, swapchains;
 static std::map<void *, void *> renderers;
 static bool enabled() {
-  const auto &f = dbg();
+  const auto &f = sys_dbg();
   return f.window_stats_title || f.window_stats_window ||
          f.window_stats_overlay;
 }
@@ -533,7 +533,7 @@ static void start_helper(State &state) {
 }
 static void record_present(State &state, const char *backend, uint64_t now, void *egl_display = nullptr) {
   state.backend = backend;
-  if (!state.clock.frames && dbg().render_log)
+  if (!state.clock.frames && sys_dbg().render_log)
     fprintf(stderr, "[render] bifrost-emu %s: rendering started (%s)\n",
             VERSION, backend);
   state.clock.present(now);
@@ -652,13 +652,13 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   if (info.title != state.decorated)
     state.title = info.title;
   snprintf(packet.app, sizeof(packet.app), "%s", state.title.c_str());
-  if (state.native && dbg().window_stats_overlay) {
+  if (state.native && sys_dbg().window_stats_overlay) {
     state.overlay = render_overlay(overlay_rows(overlay_stats(packet, now - state.clock.last_ns <= 2000000000ULL)),
                                    overlay_font_px(info.h));
     ++state.overlay_seq;
   }
   std::string title;
-  if (dbg().window_stats_title) {
+  if (sys_dbg().window_stats_title) {
     char suffix[256];
     snprintf(suffix, sizeof(suffix),
              " | bifrost-emu %s | %s %.1f FPS | %dx%d | frame %llu | RAM %.0f/%.0f MB", VERSION,
@@ -670,9 +670,9 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
         (packet.nvidia_vram && !packet.vram_known ? "unavailable" :
          detail::vram_text(packet.used_vram, packet.vram, packet.vram_known));
   }
-  packet.separate = dbg().window_stats_window;
+  packet.separate = sys_dbg().window_stats_window;
   // A native window draws its own overlay (overlay_native); the desktop HUD helper is for the others.
-  packet.overlay = dbg().window_stats_overlay && !state.native;
+  packet.overlay = sys_dbg().window_stats_overlay && !state.native;
   if (packet.separate || packet.overlay) {
     start_helper(state);
     if (state.socket >= 0 &&
@@ -860,7 +860,7 @@ void api(const std::string &name, const uint64_t *a, uint64_t result) {
     memcpy(&surface, reinterpret_cast<void *>(a[2]), 8);
     std::lock_guard<std::mutex> lock(mu);
     surfaces[surface] = reinterpret_cast<void *>(a[0]);
-    if (dbg().frame_trace) fprintf(stderr,"[window-stats] surface %llx -> window %llx\n",(unsigned long long)surface,(unsigned long long)a[0]);
+    if (sys_dbg().frame_trace) fprintf(stderr,"[window-stats] surface %llx -> window %llx\n",(unsigned long long)surface,(unsigned long long)a[0]);
   } else if (name == "vkCreateSwapchainKHR" &&
              static_cast<int32_t>(result) == 0 && a[1] && a[3]) {
     // LP64 VkSwapchainCreateInfoKHR: surface follows sType/pNext/flags.
@@ -868,7 +868,7 @@ void api(const std::string &name, const uint64_t *a, uint64_t result) {
     memcpy(&surface, reinterpret_cast<char *>(a[1]) + 24, 8);
     memcpy(&chain, reinterpret_cast<void *>(a[3]), 8);
     std::lock_guard<std::mutex> lock(mu);
-    if (dbg().frame_trace) fprintf(stderr,"[window-stats] swapchain %llx -> surface %llx\n",(unsigned long long)chain,(unsigned long long)surface);
+    if (sys_dbg().frame_trace) fprintf(stderr,"[window-stats] swapchain %llx -> surface %llx\n",(unsigned long long)chain,(unsigned long long)surface);
     auto it = surfaces.find(surface);
     if (it != surfaces.end())
       swapchains[chain] = it->second;

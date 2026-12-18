@@ -12,7 +12,7 @@ std::optional<int64_t> AudioDispatch::alsa() {
         const uint64_t h = 0xA6000000ull + ++I.next_alsa_pcm_;
         I.alsa_pcms_[h] = AudioThunkImpl::AlsaPcm{};
         wr64(I, pcmp, h);
-        if (dbg().thunk_trace)
+        if (sys_dbg().thunk_trace)
             fprintf(stderr, "[audio-thunk] snd_pcm_open(\"%s\") → 0x%llx\n",
                     dev.c_str(), (unsigned long long)h);
         tr(0); return 0;

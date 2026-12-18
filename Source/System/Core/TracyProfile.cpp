@@ -50,7 +50,7 @@ uint32_t tracy_syscall_color(uint64_t number) {
 }
 
 void tracy_consider_process(const std::string& text) {
-    const auto& flags = dbg();
+    const auto& flags = sys_dbg();
     if (!flags.tracy) return;
     if (!flags.tracy_target.empty() && !names_target(text, flags.tracy_target)) return;
     std::lock_guard<std::mutex> lock(g_start_mutex);
@@ -76,7 +76,7 @@ void tracy_shutdown() {
 #else
 void tracy_consider_process(const std::string&) {
     static std::once_flag said;
-    if (!dbg().tracy) return;
+    if (!sys_dbg().tracy) return;
     std::call_once(said, [] {
         std::fprintf(stderr, "[%s] BIFROST_PROF=tracy needs a build made with `make USE_TRACY=1` (see Tools/Fetch/fetch-tracy.sh)\n",
                      CODENAME);

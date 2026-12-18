@@ -219,6 +219,11 @@ also copies it to `./libfrostjit.a`. Link it with `-pthread -ldl`. The host test
 `make test-frost-cpu` (`Tests/Unit/frost_cpu_api.cpp`), linked against `libfrostjit.a` only;
 `make verify` runs it in both chain layouts.
 
+The library includes no Bifrost header: `make core-include-check` (also in `make verify`) compiles its sources against
+the core's own headers alone (`FROST_LIB_HEADERS` in the Makefile). It reaches its host through `ExecutionContext` and
+three link-time hooks in `Runtime/HostHooks.hpp`, which `Source/FrostCPU/` defines for the standalone build. Its switches
+are in `Source/System/Core/CoreDebugFlags.hpp`.
+
 The public C++ API is `Include/FrostJIT/FrostCPU.hpp` (`frost::CPU`), with a C API in
 `Include/FrostJIT/frost_cpu.h`. A `frost::CPU` owns one vCPU. Siblings share a reference-counted
 address space containing guest memory and one FrostJIT instance. The first `create_vcpu()`

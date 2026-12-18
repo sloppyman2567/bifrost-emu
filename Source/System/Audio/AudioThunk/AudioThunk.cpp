@@ -9,7 +9,7 @@ AudioThunk::AudioThunk() {
     const char* disable = getenv("BIFROST_NO_THUNK_AUDIO");
     impl_->enabled = !(disable && disable[0] == '1');
     if (impl_->enabled) {
-        if (dbg().thunk_trace || getenv("BIFROST_VERBOSE")) {
+        if (sys_dbg().thunk_trace || getenv("BIFROST_VERBOSE")) {
             fprintf(stderr, "[audio-thunk] audio API thunking enabled "
                     "(SDL2/ALSA/Pulse/OpenAL/AAudio/OpenSL → AudioEngine)\n");
         }
@@ -29,7 +29,7 @@ bool AudioThunk::init(Memory& mem) {
     }
     register_known_symbols_();
     impl_->initialized = true;
-    if (dbg().thunk_trace) {
+    if (sys_dbg().thunk_trace) {
         fprintf(stderr, "[audio-thunk] init: %zu symbols registered, "
                 "trampoline_base=0x%llx\n",
                 impl_->id_to_idx_.size(),
@@ -79,13 +79,13 @@ void AudioThunk::start_pump() {
     try {
         impl_->pump_cpu = impl_->cpu_factory();
     } catch (const std::exception& e) {
-        if (dbg().thunk_trace)
+        if (sys_dbg().thunk_trace)
             fprintf(stderr, "[audio-thunk] guest callback CPU setup failed: %s\n",
                     e.what());
         return;
     }
     if (!impl_->pump_cpu) {
-        if (dbg().thunk_trace)
+        if (sys_dbg().thunk_trace)
             fprintf(stderr, "[audio-thunk] no independent guest TLS; "
                             "audio callbacks remain inline\n");
         return;
@@ -242,7 +242,7 @@ void AudioThunk::start_pump() {
                 e.what());
         return;
     }
-    if (dbg().thunk_trace)
+    if (sys_dbg().thunk_trace)
         fprintf(stderr, "[audio-thunk] guest-TLS callback worker started\n");
 }
 // ── fork-child handling ────────────────────────────────────────────────
@@ -281,7 +281,7 @@ void AudioThunk::shutdown() {
 void AudioThunk::register_function_(const std::string& lib,
                                       const std::string& sym,
                                       void* host_fn) {
-    bool trace = dbg().thunk_trace;
+    bool trace = sys_dbg().thunk_trace;
     thunk_register(*impl_->mem, impl_->libs_, impl_->id_to_idx_,
                    impl_->trampoline_base, TRAMPOLINE_SIZE, MAX_SYMBOLS,
                    static_cast<uint16_t>(SYSCALL_NUMBER),

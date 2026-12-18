@@ -16,7 +16,7 @@ DisplayThunk::DisplayThunk() {
     const char* disable = getenv("BIFROST_NO_THUNK_DISPLAY");
     impl_->enabled = !(disable && disable[0] != '0');
     if (impl_->enabled) {
-        if (dbg().thunk_trace || getenv("BIFROST_VERBOSE")) {
+        if (sys_dbg().thunk_trace || getenv("BIFROST_VERBOSE")) {
             fprintf(stderr, "[display-thunk] display API thunking enabled "
                     "(Vulkan/Wayland/X11/GBM → host, with fallback)\n");
         }
@@ -48,7 +48,7 @@ bool DisplayThunk::init(Memory& mem) {
     if (impl_->wl_fd_publisher_) impl_->proxy_->set_fd_publisher(impl_->wl_fd_publisher_);
     register_known_symbols_();
     impl_->initialized = true;
-    if (dbg().thunk_trace) {
+    if (sys_dbg().thunk_trace) {
         fprintf(stderr, "[display-thunk] init: %zu symbols registered, "
                 "trampoline_base=0x%llx\n",
                 impl_->id_to_idx_.size(),
@@ -84,7 +84,7 @@ void DisplayThunk::register_function_(const std::string& lib,
                                         uint8_t n_float,
                                         uint8_t flags,
                                         const thunk::Spec* spec) {
-    bool trace = dbg().thunk_trace;
+    bool trace = sys_dbg().thunk_trace;
     // Find or create the LibTable for `lib`.
     DisplayThunkImpl::LibTable* lt = nullptr;
     for (auto& l : impl_->libs_) {

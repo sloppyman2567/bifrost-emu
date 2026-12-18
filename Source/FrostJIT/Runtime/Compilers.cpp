@@ -10,7 +10,7 @@
 // differential verification and with the persistent cache, whose recording compiles a block twice.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/TranslationClock.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

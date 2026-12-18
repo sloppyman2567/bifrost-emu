@@ -8,7 +8,7 @@
 #include "System/Core/CPU.hpp"
 #include "Interpreter/Core/Interpreter.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "Interpreter/FloatSIMD/Crypto.hpp"
 #include "Generated/FixedPointTable.hpp"
 #include <cmath>

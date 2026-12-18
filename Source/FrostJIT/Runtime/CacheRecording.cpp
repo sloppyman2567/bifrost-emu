@@ -22,7 +22,7 @@
 // the file is mapped at now and publishes it like a fresh compile.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/PersistentCache.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Memory/Memory.hpp"

@@ -2,7 +2,7 @@
 // integer/pointer path (bounces, state tracking, writeback, presentation).
 #include <algorithm>
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
-#include "System/Graphics/Thunks/ThunkCallRecord.hpp"
+#include "FrostJIT/Runtime/HostCallRecord.hpp"
 #include "System/Graphics/Display/LinuxDesktopEvent.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ExtensionFilter.hpp"
@@ -35,7 +35,7 @@ static void retry_compile_with_index_fix(void* compile_fn, uint32_t shader, cons
         return status != 0;
     };
     const bool fixed_ok = compile_text(fixed);
-    if (dbg().thunk_trace)
+    if (sys_dbg().thunk_trace)
         fprintf(stderr, "[thunk] compileShader: shader=%u rejected, uint index rewrite %s\n", shader,
                 fixed_ok ? "compiled" : "did not help");
     if (!fixed_ok) compile_text(source);
@@ -170,7 +170,7 @@ private:
 }  // namespace
 
 int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
-    const auto& dbgf = dbg();  // read once: each dbg() is a guarded static load, and a call makes dozens
+    const auto& dbgf = sys_dbg();  // read once: each dbg() is a guarded static load, and a call makes dozens
     if (!impl_ || !impl_->enabled || !impl_->initialized) {
         return -ENOSYS;
     }
@@ -187,7 +187,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     auto [lib_idx, ent_idx] = impl_->id_to_idx_[local_id];
     const auto& entry = impl_->libs_[lib_idx].entries[ent_idx];
     // A host fault below (a driver or libc reading an untranslated guest pointer) names this call.
-    thunk_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
+    host_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
     BIFROST_ZONE_DYNAMIC(entry.spec ? entry.spec->name : entry.name.c_str());  // BIFROST_PROF=tracy: one zone per call, by symbol
     if (dbgf.frame_trace) ++frame_calls()[entry.name];
 

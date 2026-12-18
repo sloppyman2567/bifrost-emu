@@ -77,9 +77,9 @@ void prof_claim_thread();
 void prof_record_sample(uint64_t rip);
 // Resolves every sample not yet resolved, on all threads, and returns what has been seen since the process began.
 ProfReport prof_collect(size_t top_blocks);
-// One summary line, a line per thread, and (list_blocks) the hottest blocks.
-// `describe` names a guest pc (library+offset) beside each busy thread's hottest blocks; none prints the bare pc.
-void prof_print(std::FILE* out, const ProfReport& report, bool list_blocks,
+// One summary line, a line per thread, and (list_blocks) the hottest blocks, each line starting with `[tag]` (the host's
+// name, so the lines match the rest of its report). `describe` names a guest pc (library+offset) beside each busy thread's hottest blocks; none prints the bare pc.
+void prof_print(std::FILE* out, const char* tag, const ProfReport& report, bool list_blocks,
                 const std::function<std::string(uint64_t)>& describe = {});
 
 }  // namespace arm64emu

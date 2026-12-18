@@ -1,6 +1,6 @@
 // DisplayThunk::dispatch — the SVC entry for every display-API symbol.
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
-#include "System/Graphics/Thunks/ThunkCallRecord.hpp"
+#include "FrostJIT/Runtime/HostCallRecord.hpp"
 // The vendored Vulkan header gives VkRenderPassBeginInfo's layout, so the
 // fail-closed check below reads the members by offsetof() instead of numbers
 // copied from a document. (VulkanAstc.cpp already builds against it.)
@@ -23,8 +23,8 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     const auto& entry = impl_->libs_[lib_idx].entries[ent_idx];
     // A host fault in the driver or libc during this call names it
     // (`thunk=` in the fault report). The registered entry outlives the call.
-    thunk_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
-    bool trace = dbg().thunk_trace;
+    host_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
+    bool trace = sys_dbg().thunk_trace;
 
     // ── Proxy dispatch: route X11/Wayland calls to DisplayProxy ──────
     // When the THUNK_PROXY flag is set, the symbol is handled by the

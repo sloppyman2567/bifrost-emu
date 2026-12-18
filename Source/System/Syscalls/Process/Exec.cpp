@@ -252,7 +252,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
         if (elf_data.empty()) { ret_err(ENOEXEC); return 0; }
         if (new_argv.empty()) new_argv.push_back(applet); else new_argv[0] = applet;
         redirected = true;
-        if (dbg().exec_trace)
+        if (sys_dbg().exec_trace)
             fprintf(stderr, "[exec] multi-call redirect: '%s' -> '%s %s'\n", exec_path.c_str(),
                     emu.elf_path().c_str(), applet.c_str());
     }
@@ -527,7 +527,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     // wrongly-decoded instruction stream). Setting all tags to
     // zero (the "empty" sentinel) forces a fresh decode.
     cpu.decode_cache.clear();
-    if (dbg().exec_trace) {
+    if (sys_dbg().exec_trace) {
         fprintf(stderr, "[exec] post-execve: pc=0x%llx sp=0x%llx "
                 "tid=%d regs zeroed, decode cache invalidated\n",
                 static_cast<unsigned long long>(cpu.pc),

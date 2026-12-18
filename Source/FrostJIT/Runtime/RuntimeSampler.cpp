@@ -11,7 +11,7 @@
 #include "FrostJIT/Runtime/RuntimeSampler.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/SampleProfile.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <atomic>
 #include <csignal>
 #include <mutex>

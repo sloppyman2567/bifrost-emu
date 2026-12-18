@@ -1,6 +1,6 @@
 #include "FrostJIT/CodeGen/Native/NativeStructure.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <atomic>
 #include <cstdio>
 #include <cstring>

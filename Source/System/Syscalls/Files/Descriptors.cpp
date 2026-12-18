@@ -104,13 +104,13 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             if (r > 0) {
                 mem_.write(a1, tmp.data(), r);
                 if (static_cast<int>(a0) == 3) xseq_append('R', tmp.data(), r);
-                if (!dbg().xcap.empty() && static_cast<int>(a0) == 3) {
+                if (!sys_dbg().xcap.empty() && static_cast<int>(a0) == 3) {
                     char path[512];
-                    snprintf(path, sizeof(path), "%s.read", dbg().xcap.c_str());
+                    snprintf(path, sizeof(path), "%s.read", sys_dbg().xcap.c_str());
                     FILE* f = fopen(path, "ab");
                     if (f) { fwrite(tmp.data(), 1, r, f); fclose(f); }
                 }
-                if (dbg().xtrace && static_cast<int>(a0) == 3) {
+                if (sys_dbg().xtrace && static_cast<int>(a0) == 3) {
                     fprintf(stderr, "[XREAD] fd=%d ret=%d first=%02x%02x%02x%02x\n",
                             static_cast<int>(a0), (int)r,
                             tmp[0], tmp[1], tmp[2], tmp[3]);
@@ -133,8 +133,8 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             std::vector<uint8_t> tmp(a2);
             if (a2 > 0) mem_.read(a1, tmp.data(), a2);
             if (static_cast<int>(a0) == 3) xseq_append('W', tmp.data(), a2);
-            if (!dbg().xcap.empty() && static_cast<int>(a0) == 3) {
-                FILE* f = fopen(dbg().xcap.c_str(), "ab");
+            if (!sys_dbg().xcap.empty() && static_cast<int>(a0) == 3) {
+                FILE* f = fopen(sys_dbg().xcap.c_str(), "ab");
                 if (f) {
                     uint32_t blen = static_cast<uint32_t>(a2);
                     fwrite(&blen, 1, 4, f);
@@ -142,7 +142,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                     fclose(f);
                 }
             }
-            if (dbg().xtrace && static_cast<int>(a0) == 3 && a2 >= 4) {
+            if (sys_dbg().xtrace && static_cast<int>(a0) == 3 && a2 >= 4) {
                 fprintf(stderr, "[XWRITE] fd=%d bytes=%llu hex=%02x%02x%02x%02x %02x%02x%02x%02x\n",
                         static_cast<int>(a0), static_cast<unsigned long long>(a2),
                         tmp[0], tmp[1], tmp[2], tmp[3], tmp[4], tmp[5], tmp[6], tmp[7]);
@@ -153,13 +153,13 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         // ── close — VFS-aware ─────────────────────────────────────────
         case 57: { // close
-            if (dbg().xtrace) {
+            if (sys_dbg().xtrace) {
                 auto n = fds_.get(static_cast<int>(a0));
                 fprintf(stderr, "[FDLIFE] t%d close gfd=%llu hfd=%d\n", cpu.tid, (unsigned long long)a0,
                         n ? n->host_fd() : -1);
             }
             int r = fds_.close(static_cast<int>(a0));
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d close gfd=%llu res=%d\n", cpu.tid, (unsigned long long)a0, r);
             ret_host(r);
             return 0;
@@ -168,7 +168,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         // AArch64 has no dup2 syscall: dup is 23 and dup3 is 24 (33 is mknodat).
         case 23: { // dup
             int r = fds_.dup(static_cast<int>(a0));
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d dup old=%d new=%d\n", cpu.tid, (int)a0, r);
             ret_host(r);
             return 0;
@@ -201,7 +201,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             int g0 = fds_.allocate(std::make_shared<yggdrasil::HostNode>(hfds[0], O_RDONLY));
             int g1 = fds_.allocate(std::make_shared<yggdrasil::HostNode>(hfds[1], O_WRONLY));
             if (a1 & O_CLOEXEC) { fds_.set_cloexec(g0, true); fds_.set_cloexec(g1, true); }
-            if (dbg().xtrace)
+            if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d pipe2 hfd0=%d gfd0=%d hfd1=%d gfd1=%d\n",
                         cpu.tid, hfds[0], g0, hfds[1], g1);
             uint32_t out[2] = { static_cast<uint32_t>(g0), static_cast<uint32_t>(g1) };
@@ -223,12 +223,12 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 uint8_t hdr[16] = {0};
                 mem_.read(base0, hdr, std::min<uint64_t>(len0, 16));
                 uint16_t xlen = static_cast<uint16_t>(hdr[2]) << 8 | hdr[3];
-                if (dbg().xfull) { uint8_t fb[80]={0}; mem_.read(base0, fb, std::min<uint64_t>(len0,80));
+                if (sys_dbg().xfull) { uint8_t fb[80]={0}; mem_.read(base0, fb, std::min<uint64_t>(len0,80));
                     fprintf(stderr,"[XFULL] len=%llu\n", (unsigned long long)len0);
                     for(uint64_t q=0;q<std::min<uint64_t>(len0,80);q+=16){ fprintf(stderr,"  %02x.%02x.%02x.%02x %02x.%02x.%02x.%02x | %02x.%02x.%02x.%02x %02x.%02x.%02x.%02x\n",
                         fb[q],fb[q+1],fb[q+2],fb[q+3],fb[q+4],fb[q+5],fb[q+6],fb[q+7],
                         fb[q+8],fb[q+9],fb[q+10],fb[q+11],fb[q+12],fb[q+13],fb[q+14],fb[q+15]); } }
-                if (dbg().xtrace) {
+                if (sys_dbg().xtrace) {
                     fprintf(stderr, "[XREQ] t%d fd=%d opcode=%d len16=%u base0=%#llx iov0=%#llx bytes=%llu hex=%02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x\n",
                             cpu.tid, static_cast<int>(a0), hdr[0], xlen,
                             static_cast<unsigned long long>(base0),
@@ -237,7 +237,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                             hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], hdr[5], hdr[6], hdr[7],
                             hdr[8], hdr[9], hdr[10], hdr[11], hdr[12], hdr[13], hdr[14], hdr[15]);
                 }
-                if (dbg().xbt && hdr[0] == 8) {
+                if (sys_dbg().xbt && hdr[0] == 8) {
                     uint64_t fp = cpu.regs[29];
                     uint64_t lr = cpu.regs[30];
                     fprintf(stderr, "[XBT t%d] MapWindow pc=0x%llx fp=0x%llx lr=0x%llx\n",
@@ -264,7 +264,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                     xseq_append('W', tmp.data(), tmp.size());
                 }
             }
-            FILE* xcap = dbg().xcap.empty() ? nullptr : fopen(dbg().xcap.c_str(), "ab");
+            FILE* xcap = sys_dbg().xcap.empty() ? nullptr : fopen(sys_dbg().xcap.c_str(), "ab");
             if (xcap && static_cast<int>(a0) == 3) {
                 uint32_t blen = 0;
                 for (uint64_t i = 0; i < cnt; i++) {
@@ -287,7 +287,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 uint64_t len  = mem_.load<uint64_t>(iov + i * 16 + 8);
                 req_total += len;
             }
-            bool xprobe = dbg().xprobe;
+            bool xprobe = sys_dbg().xprobe;
             // Gather into ONE write: writev is a single operation. Per-iovec
             // writes split a datagram (liblog's header/priority/tag/message
             // reached logd as four packets) and let other threads interleave
@@ -327,7 +327,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
             }
             ret_host(total);
-            if (dbg().xwrcheck && static_cast<int>(a0) == 3
+            if (sys_dbg().xwrcheck && static_cast<int>(a0) == 3
                 && static_cast<uint64_t>(total) != req_total) {
                 fprintf(stderr, "[XWRSHORT] t=%d req=%llu wrote=%zd\n",
                         cpu.tid, (unsigned long long)req_total, total);
@@ -366,13 +366,13 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (n > 0) {
                     mem_.write(base, tmp.data(), static_cast<size_t>(n));
                     if (static_cast<int>(a0) == 3) xseq_append('R', tmp.data(), n);
-                    if (dbg().xtrace && static_cast<int>(a0) == 3) {
+                    if (sys_dbg().xtrace && static_cast<int>(a0) == 3) {
                         fprintf(stderr, "[XREADV] fd=%d ret=%d first=%02x%02x%02x%02x\n",
                                 static_cast<int>(a0), (int)n, tmp[0], tmp[1], tmp[2], tmp[3]);
                     }
-                    if (!dbg().xcap.empty() && static_cast<int>(a0) == 3) {
+                    if (!sys_dbg().xcap.empty() && static_cast<int>(a0) == 3) {
                         char path[512];
-                        snprintf(path, sizeof(path), "%s.readv", dbg().xcap.c_str());
+                        snprintf(path, sizeof(path), "%s.readv", sys_dbg().xcap.c_str());
                         FILE* f = fopen(path, "ab");
                         if (f) { fwrite(tmp.data(), 1, n, f); fclose(f); }
                     }

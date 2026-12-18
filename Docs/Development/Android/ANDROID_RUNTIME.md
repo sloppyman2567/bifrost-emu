@@ -39,7 +39,7 @@ emulator built before this option starts the realm without it and says so. The b
 `asgard.py --debug binder,futex run org.example.app`. Channels: `audio`, `binder`,
 `dynlink`, `fault`, `frame`, `futex`, `input`, `media`, `mmap`, `poll`,
 `process`, `thunk`, `x11` and `all` (the emulator's blanket `BIFROST_TRACE`).
-Each sets the matching trace switches in `Source/System/Core/DebugFlags.hpp`;
+Each sets the matching trace switches in `Source/System/Core/CoreDebugFlags.hpp` or `DebugFlags.hpp`;
 only logging switches are mapped. Sessions started by the command inherit
 them. A realm broker keeps the channels it was started with (`realm stop`, then
 start it with `--debug`) so `binder` is seen only that way. An unknown channel

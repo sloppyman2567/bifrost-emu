@@ -4,7 +4,7 @@
 // tables; the emitters that honour a request record what they did in its `_done_` marker. The fold-ahead, FP-load,
 // lazy-load and scaled-add scans are still inline in translate_block.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include <algorithm>
 #include <cstdint>

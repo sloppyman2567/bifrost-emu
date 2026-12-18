@@ -8,7 +8,7 @@
 // userfaultfd contracts these paths must preserve.
 #include "System/Memory/Memory.hpp"
 #include "System/Memory/MemoryInternal.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>

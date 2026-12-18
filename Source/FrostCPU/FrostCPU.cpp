@@ -9,7 +9,7 @@
 #include "Interpreter/Core/Interpreter.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/NativeLibc.hpp"
-#include "System/Core/Signals.hpp"
+#include "System/Core/SignalAbi.hpp"
 #include "System/Memory/Memory.hpp"
 #include <atomic>
 #include <cstring>

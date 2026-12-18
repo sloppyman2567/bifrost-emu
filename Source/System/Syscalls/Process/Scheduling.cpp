@@ -27,7 +27,7 @@ int64_t syscall_scheduling(Emulator& emu, CPU& cpu, uint64_t num) {
     switch (num) {
         case 117: { // ptrace — guest task state, never host registers
             int64_t result = emu.debugger().ptrace(cpu, a0, static_cast<int>(a1), a2, cpu.regs[3]);
-            if (dbg().ptrace_trace)
+            if (sys_dbg().ptrace_trace)
                 fprintf(stderr, "[ptrace] tid=%d request=%#llx target=%d addr=%#llx data=%#llx result=%lld\n",
                         cpu.tid, (unsigned long long)a0, static_cast<int>(a1),
                         (unsigned long long)a2, (unsigned long long)cpu.regs[3], (long long)result);

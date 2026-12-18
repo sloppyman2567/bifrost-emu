@@ -56,7 +56,7 @@ uint64_t DisplayThunk::proxy_dispatch_(CPU& cpu, const std::string& sym_name) {
     }
     DisplayProxy* proxy = impl_->proxy_.get();
     Memory* mem = impl_->mem;
-    bool trace = dbg().thunk_trace;
+    bool trace = sys_dbg().thunk_trace;
 
     // Helper: translate a guest pointer arg to a host pointer.
     auto g2h = [&](uint64_t guest_addr) -> void* {
@@ -861,7 +861,7 @@ uint64_t DisplayThunk::proxy_dispatch_(CPU& cpu, const std::string& sym_name) {
                    iface == "xdg_surface" || iface == "xdg_toplevel") {
             proxy->wl_listen_for(proxy->wl_host(proxy_h), proxy_h, iface);
         }
-        if (dbg().thunk_trace) {
+        if (sys_dbg().thunk_trace) {
             fprintf(stderr, "[thunk] wl_proxy_add_listener %s: %zu fns\n",
                     iface.c_str(), lst.fns.size());
         }

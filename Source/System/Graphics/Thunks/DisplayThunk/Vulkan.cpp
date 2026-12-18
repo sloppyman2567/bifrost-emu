@@ -247,7 +247,7 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
                 catch (...) { /* out pointer unmapped — results lost */ }
             }
         }
-        if (dbg().frame_trace)
+        if (sys_dbg().frame_trace)
             fprintf(stderr,"[window-stats] present ret=%d count=%u chain=%llx\n",static_cast<int32_t>(ret),pi->swapchainCount,pi->pSwapchains ? (unsigned long long)static_cast<const uint64_t*>(pi->pSwapchains)[0] : 0);
         if ((static_cast<int32_t>(ret) == 0 || static_cast<int32_t>(ret) == 1000001003) && pi->pSwapchains) {
             for (uint32_t i = 0; i < pi->swapchainCount; ++i)
@@ -791,7 +791,7 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
         if (!nnodes) return false;  // not our shape — generic path
         uint64_t ret = reinterpret_cast<uint64_t (*)(uint64_t, const void*)>(entry.host_fn)(
             cpu.regs[0], nodes[0].host);
-        if (entry.name.find("Features2") != std::string::npos && !dbg().vk_no_astc)
+        if (entry.name.find("Features2") != std::string::npos && !sys_dbg().vk_no_astc)
             for (uint32_t i = 0; i < nnodes; i++) impl_->astc()->patch_features2(cpu.regs[0], nodes[i].host);
         vk_writeback_pnext_chain(mem, nodes, nnodes);
         cpu.regs[0] = static_cast<uint64_t>(static_cast<uint32_t>(ret));
@@ -896,7 +896,7 @@ bool DisplayThunk::vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace) 
     // (56 bytes: handles + pNext) that the driver derefs.
     if (entry.spec && entry.name == "vkBeginCommandBuffer") {
         if (!entry.host_fn) { cpu.regs[0] = 0xFFFFFFFDu; return true; }
-        if (!dbg().vk_no_astc) impl_->astc()->begin_command_buffer(cpu.regs[0]);  // a reset: pending ASTC copies end
+        if (!sys_dbg().vk_no_astc) impl_->astc()->begin_command_buffer(cpu.regs[0]);  // a reset: pending ASTC copies end
         {
             // A reset of the recording: a refused begin-render-pass is gone.
             std::lock_guard<std::mutex> g(impl_->vk_handles_mu);

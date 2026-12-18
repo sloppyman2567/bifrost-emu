@@ -78,11 +78,13 @@ declares `IROp` and `IRInst` and includes the typed parameter structs
 FrostJIT calls its host only through `Runtime/ExecutionContext.hpp` (guest memory, one
 interpreter step, syscalls, signals, halt and cache invalidation, native helpers and JIT
 lifetime). Bifrost's `Emulator` implements that interface with Linux and Android behaviour;
-the standalone `frost::CPU` uses a shared address space and per-vCPU exits. Files under
-`Source/FrostJIT/` do not include `System/Core/Emulator.hpp`. `Runtime/FrostRuntime.cpp` holds
-the context-only bridge functions, `Runtime/CallHelper.cpp` owns `jit_call_helper` and
-`Runtime/RuntimeSampler.cpp` the BIFROST_PROF sampler; `Runtime/EmulatorBridge.cpp` keeps only
-Emulator-specific methods. The interpreter entry points in `Interpreter/Core/Interpreter.hpp`
+the standalone `frost::CPU` uses a shared address space and per-vCPU exits. Three process-wide
+hooks (`Runtime/HostHooks.hpp`: crash report, fault-trace slot, translation timing) are defined at
+link time by Bifrost and by `Source/FrostCPU/`. Files under `Source/FrostJIT/` do not include
+`System/Core/Emulator.hpp`, and the core as a whole includes only its own headers
+(`make core-include-check`). `Runtime/FrostRuntime.cpp` holds the context-only bridge functions,
+`Runtime/CallHelper.cpp` owns `jit_call_helper` and `Runtime/RuntimeSampler.cpp` the BIFROST_PROF sampler;
+`Runtime/EmulatorBridge.cpp` keeps only Emulator-specific methods. The interpreter entry points in `Interpreter/Core/Interpreter.hpp`
 also take an `ExecutionContext`, and `CPU.hpp` includes neither `Memory.hpp` nor the debugger
 header.
 
@@ -217,7 +219,8 @@ created fresh and replaced after success so removed members cannot survive.
 SDL/GL and headless builds retain separate directories under `build/`.
 `Source/FrostCPU/` is excluded from the Bifrost executable and `libbifrost.a`;
 `libfrostjit.a` compiles FrostJIT (without `Runtime/EmulatorBridge.cpp`), the
-interpreter, guest memory/CPU support and `Source/FrostCPU/`.
+interpreter, guest memory/CPU support and `Source/FrostCPU/`. `FROST_LIB_HEADERS` lists the
+headers those sources may include, and `make core-include-check` compiles them against that list alone.
 Generated guest binaries, runtime state and downloaded dependencies are ignored.
 
 ## Validation after a move or split

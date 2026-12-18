@@ -22,7 +22,7 @@ std::optional<int64_t> GraphicThunk::dispatch_guest_callbacks_(CPU& cpu, const S
                     std::lock_guard<std::mutex> lk(impl_->state_mu);
                     impl_->glfw_error_cb_ = cpu.regs[0];
                 }
-                if (dbg().thunk_trace) {
+                if (sys_dbg().thunk_trace) {
                     fprintf(stderr, "[thunk] glfwSetErrorCallback cb=0x%llx\n",
                             static_cast<unsigned long long>(cpu.regs[0]));
                 }
@@ -56,7 +56,7 @@ std::optional<int64_t> GraphicThunk::dispatch_guest_callbacks_(CPU& cpu, const S
                     }
                 }
             }
-            if (dbg().thunk_trace) {
+            if (sys_dbg().thunk_trace) {
                 fprintf(stderr, "[thunk] %s: window=0x%llx cb=0x%llx\n",
                         entry.name.c_str(),
                         static_cast<unsigned long long>(window),
@@ -77,7 +77,7 @@ std::optional<int64_t> GraphicThunk::dispatch_guest_callbacks_(CPU& cpu, const S
                 impl_->gl_debug_cb_ = cpu.regs[0];
                 impl_->gl_debug_param_ = cpu.regs[1];
             }
-            if (dbg().thunk_trace) {
+            if (sys_dbg().thunk_trace) {
                 fprintf(stderr, "[thunk] glDebugMessageCallback cb=0x%llx param=0x%llx (stored, host untouched)\n",
                         static_cast<unsigned long long>(cpu.regs[0]),
                         static_cast<unsigned long long>(cpu.regs[1]));

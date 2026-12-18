@@ -103,8 +103,8 @@ Useful switches:
 - `--jit-disk-cache` reuses eligible Lean translations across launches. Recording adds work on a cold
   launch. [Compare cold and warm runs](PROFILING.md#compare-cold-and-warm-jit-runs) before assuming a speedup.
 
-[`bifrost.toml.sample`](../../bifrost.toml.sample) lists every option, and `Source/System/Core/DebugFlags.hpp` lists the
-diagnostic switches.
+[`bifrost.toml.sample`](../../bifrost.toml.sample) lists every option. The diagnostic switches are listed in
+`Source/System/Core/CoreDebugFlags.hpp` (JIT, interpreter and guest memory) and `DebugFlags.hpp` (everything else).
 
 ## Contributing
 

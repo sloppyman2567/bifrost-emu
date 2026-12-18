@@ -32,10 +32,9 @@
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
-#include "Bifrost/Version.hpp"  // CODENAME
 #include <atomic>
 #include <cstddef>
 #include <cstdint>

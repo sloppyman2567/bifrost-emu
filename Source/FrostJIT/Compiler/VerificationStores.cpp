@@ -1,6 +1,6 @@
 // Resolve store footprints for differential replay without changing guest state.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <cstdio>
 #include <cstdlib>
 namespace arm64emu {

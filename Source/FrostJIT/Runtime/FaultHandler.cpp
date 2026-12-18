@@ -2,10 +2,11 @@
 // allocation, locks, interpreter work or guest signal delivery in the handler.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/Signals.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/SignalAbi.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/HostPagePolicy.hpp"
-#include "System/Graphics/Thunks/ThunkCallRecord.hpp"
+#include "FrostJIT/Runtime/HostCallRecord.hpp"
 #include <csignal>
 #include <cerrno>
 #include <cstdio>
@@ -103,9 +104,9 @@ static void report_host_fault(int signo, const siginfo_t* info, const void* cont
     append(out, end, " tid=");
     append_number(out, end, static_cast<uint64_t>(::syscall(SYS_gettid)), 10);
     if (pc) append_mapping(out, end, pc);
-    // The graphics thunk this thread was inside, if any: the fault is then in the host driver or
-    // libc acting on that call's arguments, not in the emulator's own code.
-    if (const char* thunk = thunk_call::in_flight) {
+    // The host call (a Bifrost graphics or audio thunk) this thread was inside, if any: the fault is then in the
+    // host driver or libc acting on that call's arguments, not in the emulator's own code (HostCallRecord.hpp).
+    if (const char* thunk = host_call::in_flight) {
         append(out, end, " thunk=");
         append(out, end, thunk);
     }

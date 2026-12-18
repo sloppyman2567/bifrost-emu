@@ -252,7 +252,7 @@ ssize_t Audio::push_frames_locked_(Stream& s, uint32_t fmt, uint32_t rate,
     bytes_pushed_.fetch_add(accept_in * frame_sz_in, std::memory_order_relaxed);
     // Optional WAV dump records the guest's own bytes (pre-conversion),
     // matching the old headless behavior.
-    static const auto& debug = dbg();
+    static const auto& debug = sys_dbg();
     if (debug.audio_dump) {
         if (!dump_rate_) {
             dump_fmt_ = fmt;

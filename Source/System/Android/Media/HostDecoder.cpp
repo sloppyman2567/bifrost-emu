@@ -232,12 +232,12 @@ unsigned HostDecoder::routing_mask() {
     unsigned mask = 0;
     for (unsigned codec = 0; codec < 4; ++codec) {
         std::string backend;
-        if (probe_decoder(codec, dbg().media_backend == 2 ? 2 : 1, backend)) mask |= 1u << codec;
+        if (probe_decoder(codec, sys_dbg().media_backend == 2 ? 2 : 1, backend)) mask |= 1u << codec;
     }
     return mask;
 }
 std::unique_ptr<HostDecoder> HostDecoder::create(unsigned codec, unsigned width, unsigned height) {
-    return create_decoder(codec, width, height, dbg().media_backend, false);
+    return create_decoder(codec, width, height, sys_dbg().media_backend, false);
 }
 std::string HostDecoder::capabilities_json() {
     std::string out = "{\"schema_version\":1,\"scope\":\"host-decoder\",\"probe\":{\"width\":64,\"height\":64,\"format\":\"yuv420p\",\"pattern\":\"limited-range-black\",\"pts_us\":12345},\"codecs\":[";

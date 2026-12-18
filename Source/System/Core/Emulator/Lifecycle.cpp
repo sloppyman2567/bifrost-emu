@@ -5,7 +5,7 @@
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "Bifrost/Version.hpp"
-#include "System/Core/CrashReport.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"        // GraphicThunk full definition (for init/resolve)

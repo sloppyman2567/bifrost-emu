@@ -12,9 +12,9 @@
 #include "Interpreter/Core/Interpreter.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
-#include "System/Core/CrashReport.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/FallbackProfile.hpp"
 #include <cmath>
 #include <cstdio>

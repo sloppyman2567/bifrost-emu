@@ -1,7 +1,6 @@
 // The standalone library keeps the JIT fault trace per thread. It has no
 // Bifrost process wait report to receive translation timings.
-#include "System/Core/Signals.hpp"
-#include "System/Core/WaitProfile.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
 #include <cstdint>
 
 namespace arm64emu {

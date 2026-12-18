@@ -12,8 +12,9 @@
 // through it. The interpreter's step() may throw UnmappedMemory; we
 // catch it here and translate to SIGSEGV delivery.
 #include "System/Core/CPU.hpp"
-#include "System/Core/Signals.hpp"
-#include "System/Core/DebugFlags.hpp"
+#include "System/Core/SignalAbi.hpp"
+#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/Runtime/FallbackProfile.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"

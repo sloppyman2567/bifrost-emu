@@ -178,7 +178,7 @@ int BinderNode::free_buffer(Memory& mem, uint64_t addr) {
     return 0;
 }
 void BinderNode::fail(int tid, uint32_t command, int error) {
-    if (dbg().binder_trace)
+    if (sys_dbg().binder_trace)
         fprintf(stderr, "[binder] tid=%d failure command=%#x errno=%d\n", tid, command, error);
     auto& detail = errors_[tid];
     detail = {detail.id + 1, command, -error};
@@ -252,7 +252,7 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
     if (cmd != BF_BC_TRANSACTION && cmd != BF_BC_REPLY) return -EINVAL;
     bf_binder_transaction tx; memcpy(&tx, bytes, sizeof(tx));
     if (input && input->error) { fail(tid, BF_BR_FAILED_REPLY, input->error); return 0; }
-    if (dbg().binder_trace)
+    if (sys_dbg().binder_trace)
         fprintf(stderr, "[binder] transaction tid=%d target=%llu code=%#x flags=%#x data=%llu offsets=%llu\n",
                 tid, (unsigned long long)tx.target, tx.code, tx.flags,
                 (unsigned long long)tx.data_size, (unsigned long long)tx.offsets_size);
@@ -332,7 +332,7 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
     // printed without the trace too, since every later call into it may fail the same way: held counts the one-way
     // calls waiting behind one that runs on the same object, and buffers what the target was given and has not freed.
     auto trace_limits = [&](bool limit) {
-        if (!dbg().binder_trace && (!limit || target->refusal_reported_)) return;
+        if (!sys_dbg().binder_trace && (!limit || target->refusal_reported_)) return;
         if (limit) target->refusal_reported_ = true;
         size_t held = 0;
         for (const Event& event : target->incoming_) held += event.async_object && event.async_object->async_active;
