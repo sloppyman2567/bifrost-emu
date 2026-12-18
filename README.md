@@ -9,7 +9,7 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 [Website](https://sloppyman2567.github.io/bifrost-emu/) · [Install](Docs/Players/INSTALL.md) · [Play an APK](Docs/Players/ANDROID_APK.md) · [What has been run](Docs/Players/COMPATIBILITY.md) · [Screenshots](Docs/Players/SCREENSHOTS.md) · [Changelog](Docs/Project/CHANGELOG.md)
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
-[![Source version: 2.0.1](https://img.shields.io/badge/version-2.0.1-green.svg)](Docs/Project/CHANGELOG.md)
+[![Source version: 2.1.0](https://img.shields.io/badge/version-2.1.0-green.svg)](Docs/Project/CHANGELOG.md)
 [![Android games: 16 of 19 playable](https://img.shields.io/badge/Android%20games-16%20of%2019%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 

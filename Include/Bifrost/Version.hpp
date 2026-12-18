@@ -261,6 +261,6 @@ namespace arm64emu {
 // 2.0.0 (2026-12-16): a new full-screen app library, Google accounts and clipboard sharing switched on per app, ASTC
 //   textures converted on the GPU, and a JIT with twelve registers, six loop pins and a cache that recycles; see CHANGELOG.md.
 //   What keeps it from being production grade is in Docs/Project/roadmap.md.
-constexpr const char* VERSION  = "2.0.1";
+constexpr const char* VERSION  = "2.1.0";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

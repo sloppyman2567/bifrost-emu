@@ -3,6 +3,17 @@
     <h1>Changelog</h1>
     <p>What’s new in Bifrost.</p>
   </header>
+  <article id="v2-1-0" aria-labelledby="version-2-1-0-title">
+    <header class="release-version">
+      <h2 id="version-2-1-0-title">Bifrost 2.1.0</h2>
+    </header>
+    <ul>
+      <li>FrostJIT runs common loops with fewer host instructions and passes register values straight into them. Signals now arrive during long JIT loops, and stale code and several vector and floating-point results are fixed.</li>
+      <li>You can embed FrostJIT as a C or C++ library with <code>make lib-frost</code>, and run several vCPUs on separate threads.</li>
+      <li>Android helper programs keep the environment passed to <code>execve</code>. Android also follows Linux signal, <code>signalfd</code> and <code>SA_RESTART</code> behavior, and <code>getresuid</code> and <code>getresgid</code> return <code>EFAULT</code> for a NULL pointer.</li>
+      <li>Android <code>execve</code> now checks execute permission, closes <code>FD_CLOEXEC</code> descriptors, reports a missing or bad ELF interpreter without stopping the emulator, records <code>/proc/self/exe</code> from the real file, clears the old heap and restarts the JIT for the new program.</li>
+    </ul>
+  </article>
   <article id="v2-0-1" aria-labelledby="version-2-0-1-title">
     <header class="release-version">
       <h2 id="version-2-0-1-title">Bifrost 2.0.1</h2>
