@@ -105,6 +105,10 @@ explicit memory checks. See the [JIT guide](JIT.md#standalone-cpu-library)
 for event and instruction budget details. Run `make test-frost-cpu` to test both
 chain layouts.
 
+To run Linux programs on it, report `frost::kLinuxHwcap` as `AT_HWCAP`. It lists the
+optional instructions the CPU runs. `Tests/FrostRun/` is a small example: it runs static
+Linux programs on this API alone, with threads, futexes and anonymous memory.
+
 ### Sharing memory between vCPUs
 
 A new `frost::CPU` starts with a private address space. Call `create_vcpu()` on it

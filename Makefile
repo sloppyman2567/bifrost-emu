@@ -468,6 +468,18 @@ test-frost-cpu: $(FROST_LIB) $(OBJDIR)/Tests/Unit/frost_cpu_api.o
 	$(OBJDIR)/frost_cpu_api
 	BIFROST_NO_CHAIN_SKIP=1 $(OBJDIR)/frost_cpu_api
 
+# frost-run: the CPU core's own runner for static AArch64 Linux programs (Tests/FrostRun/). It sees only the public
+# Include/FrostJIT API (no -ISource) and links only libfrostjit.a. `make test-frost-run` runs the JIT fixtures on it.
+.PHONY: frost-run test-frost-run
+FROST_RUN_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(sort $(wildcard Tests/FrostRun/*.cpp)))
+DEPS += $(FROST_RUN_OBJECTS:.o=.d)
+$(FROST_RUN_OBJECTS): private CXXFLAGS := $(filter-out -ISource,$(CXXFLAGS))
+frost-run: $(OBJDIR)/frost-run
+$(OBJDIR)/frost-run: $(FROST_RUN_OBJECTS) $(FROST_LIB)
+	$(CXX) -pthread $(FROST_RUN_OBJECTS) $(FROST_LIB) -ldl -o $@
+test-frost-run: $(OBJDIR)/frost-run
+	@bash Scripts/Testing/test_frost_run.sh $(OBJDIR)/frost-run
+
 # The core's sources compile against FROST_LIB_HEADERS alone (a Bifrost header fails there, though -ISource finds it).
 core-include-check: $(JIT_SWITCHES)
 	@CXX="$(CXX)" bash Scripts/Testing/check_core_includes.sh $(OBJDIR)/generated "$(FROST_LIB_SOURCES)" "$(FROST_LIB_HEADERS)"
@@ -527,7 +539,7 @@ test: $(TARGET)
 # Differential replay plus separate threaded oracle runs (no shared-memory replay).
 SHELL := /bin/bash
 verify: $(TARGET) test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork test-frost-cpu \
-        core-include-check
+        core-include-check test-frost-run
 	@bash Scripts/Testing/verify_jit.sh "$(TARGET)"
 
 

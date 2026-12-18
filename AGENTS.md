@@ -98,3 +98,4 @@ optional fixtures and remaining limitations: a passing build or smoke launch doe
 - `Source/Interpreter/AGENTS.md` — shared decoder and reference instruction semantics.
 - `Source/System/AGENTS.md` — memory, loader, syscalls, VFS, Android and host integration; narrower guides live
   beside those subsystems.
+- `Tests/FrostRun/AGENTS.md` — `frost-run`, the CPU core's runner for static programs on the public API, and its fixture list.

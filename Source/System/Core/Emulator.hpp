@@ -13,6 +13,7 @@
 #pragma once
 #include "Bifrost/Types.hpp"
 #include "Bifrost/Version.hpp"
+#include "FrostJIT/FrostCPU.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/GuestDebugger.hpp"
 #include "System/Core/NativeLibc.hpp"
@@ -964,9 +965,8 @@ private:
     // e.g. read back from an open descriptor, so "/proc/self/exe" and symlinks name the real file).
     // `guest_hint` is the path the program was named by, used when a sandboxed file is outside the root.
     void record_executable_host_file(const std::string& host_file, const std::string& guest_hint);
-    // AT_HWCAP for every guest image (startup and execve): FP, ASIMD, CRC32 and ATOMICS. It must match what the
-    // decoder accepts (fp_decode allocation predicates); AT_HWCAP2 is 0 (no BTI, no PAC).
-    static constexpr uint64_t kGuestHwcap = (1ULL << 0) | (1ULL << 1) | (1ULL << 7) | (1ULL << 8);
+    // AT_HWCAP for every guest image (startup and execve): the CPU core's profile (frost::kLinuxHwcap).
+    static constexpr uint64_t kGuestHwcap = frost::kLinuxHwcap;
     uint64_t build_initial_stack(uint64_t stack_top,
                                  std::vector<std::string>& argv,
                                  ElfLoader::Loaded& info,

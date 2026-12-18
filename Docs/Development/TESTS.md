@@ -131,6 +131,15 @@ and run in both chain layouts) calls `frost::CPU::stop()` from a second thread w
 unconditional loop, a `cbz` to itself, a loop in a called function and a loop across two blocks) and expects `Stopped` within
 five seconds. Neither covers a signal that arrives while a guest callback runs above live generated frames.
 
+### The CPU core's own runner (2026-12-18)
+
+`make test-frost-run` runs the JIT fixtures on `frost-run` (`Tests/FrostRun/`), which links only `libfrostjit.a` and uses
+only `Include/FrostJIT/FrostCPU.hpp`. Each fixture runs once with the JIT and once with `--no-jit`, and passes when it exits
+0. 109 of the 134 fixtures run there. The other 25, listed in `Scripts/Testing/test_frost_run.sh`, need a signal delivered
+to their own handler, fork, interval timers, userfaultfd or a cache directory, so they still run only under `bifrost-emu`.
+frost-run stops every thread for `mmap`, `munmap`, `mprotect` and thread creation, so the threaded fixtures there never
+change memory while other threads run translated code. `bifrost-emu` still covers that race.
+
 ### Guest identity (2026-11-23)
 
 `Tests/Unit/test_uname_consistency.c` (`run_tests.sh` entry `uname_consistency`) checks that `uname`, `gethostname()`,
@@ -434,6 +443,7 @@ make check-fwd              # quick suite with BIFROST_ENABLE_FWD=1
 make ci                    # guest-correctness gate including sandbox and glibc dynamic checks
 make verify                # strict JIT/interpreter differential gate
 make core-include-check    # the CPU core compiles with its own headers only (part of make verify)
+make test-frost-run        # the JIT fixtures on frost-run, the core's own runner, with and without the JIT (part of make verify)
 
 bash Scripts/Testing/run_tests.sh --unit                 # focused JIT regressions
 bash Scripts/Testing/run_tests.sh --unit --strict        # fail if a selected fixture is missing

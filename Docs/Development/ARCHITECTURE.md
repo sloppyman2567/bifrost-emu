@@ -54,7 +54,7 @@ supervisor calls, breakpoints, faults and halts. See the [JIT guide](JIT.md#stan
 | Graphics and display | `Source/System/Graphics/`: `Display/`, `Input/`, `Thunks/`, `TextureCodec/` (ASTC to BC7) |
 | Host audio and API forwarding | `Source/System/Audio/Audio.cpp` (the mixer, with `StereoDownmix.hpp`, `StreamResampler.hpp` and `StreamDeclick.hpp`), `AudioThunk/` |
 | Embedding interfaces | `Include/Bifrost/` C++ API, `Source/System/API/` C API and native bridge |
-| Standalone CPU library | `Source/FrostCPU/`, `Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): each `frost::CPU` has private registers and events, and siblings share guest memory and FrostJIT. `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test |
+| Standalone CPU library | `Source/FrostCPU/`, `Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): each `frost::CPU` has private registers and events, and siblings share guest memory and FrostJIT. `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test, and `make test-frost-run` runs the JIT fixtures on `frost-run` (`Tests/FrostRun/`), a static-program runner on the public API |
 
 Paths in this table are relative to the repository root. Headers that describe
 an implementation live beside it under `Source/`; public C++ headers live in
@@ -204,6 +204,7 @@ decoder or syscall dispatch table can reasonably remain large.
 | `Tools/Site/` | The project site (home, install, games, screenshots, changelog and JIT pages, with a collapsible sidebar): `build-site.py` builds it from `Docs/Players/COMPATIBILITY.md`, `Docs/Development/PERFORMANCE.md`, `Docs/Players/SCREENSHOTS.md`, `compatibility.json` and the version into `layout.html` (sidebar) with `home.html`, `install.html`, `games.html`, `screenshots.html`, `changelog.html` and `jit.html` (`.github/workflows/pages.yml` deploys it) |
 | `Tests/Unit/`, `Tests/Apps/`, `Tests/Asm/` | Guest fixtures, application probes and assembly tests |
 | `Tests/Host/` | Native host checks and Java framework probe sources |
+| `Tests/FrostRun/` | `frost-run`: runs static Linux programs on the standalone CPU library |
 | `ThirdParty/` | Vendored headers, registries and dependencies |
 | `Docs/Development/Android/`, `Docs/Apps/`, `Docs/archive/` | Android contracts, per-app notes, and dated history |
 

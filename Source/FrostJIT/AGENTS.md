@@ -45,6 +45,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `fault_trace_block_pc`, `wait_prof_note_translation`) that Bifrost defines in `System/Core` and the standalone library in
   `Source/FrostCPU/`; a new hook needs both. Core messages print `[frostjit]`; a report printed inside the host's
   (`prof_print`) takes the host's tag.
+- `make test-frost-run` (in `make verify`) runs every `Tests/Unit/jit_*.c` fixture on the core's own runner, so a new
+  fixture runs there by default; its rules are in `Tests/FrostRun/AGENTS.md`.
 - `Carry/` is the planned register-resident second JIT ([design](../../Docs/Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
   Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is

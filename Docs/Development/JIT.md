@@ -224,6 +224,14 @@ the core's own headers alone (`FROST_LIB_HEADERS` in the Makefile). It reaches i
 three link-time hooks in `Runtime/HostHooks.hpp`, which `Source/FrostCPU/` defines for the standalone build. Its switches
 are in `Source/System/Core/CoreDebugFlags.hpp`.
 
+`frost-run` (`Tests/FrostRun/`, `make frost-run`) runs a static AArch64 Linux program on the library alone, using only the
+public API: an ELF loader, the initial stack, threads, futexes, anonymous memory and console output. `make test-frost-run`
+(also in `make verify`) runs the JIT fixtures on it with the JIT and with `--no-jit`. Fixtures that need a signal delivered
+to their own handler, fork, timers or glibc are listed in `Scripts/Testing/test_frost_run.sh` and still run only under
+`bifrost-emu`. frost-run pauses every thread for `mmap`, `munmap`, `mprotect` and new threads, as the API requires, so the
+fixtures don't race code invalidation against running threads there. `bifrost-emu` covers that.
+`frost::kLinuxHwcap` in `FrostCPU.hpp` is the AT_HWCAP both runners report.
+
 The public C++ API is `Include/FrostJIT/FrostCPU.hpp` (`frost::CPU`), with a C API in
 `Include/FrostJIT/frost_cpu.h`. A `frost::CPU` owns one vCPU. Siblings share a reference-counted
 address space containing guest memory and one FrostJIT instance. The first `create_vcpu()`
@@ -265,6 +273,7 @@ make verify
 bash Scripts/Testing/run_tests.sh --strict --filter 'jit|simd|fp'
 bash Scripts/Testing/run_tests.sh --no-jit --strict --filter 'jit|simd|fp'
 make test-frost-cpu
+make test-frost-run
 ```
 
 `BIFROST_IR_VALIDATE=1` checks typed IR operands. `BIFROST_JIT_VERIFY=1` compares eligible
