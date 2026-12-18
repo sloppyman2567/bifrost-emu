@@ -7,7 +7,6 @@
 #include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
-#include <string.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <ucontext.h>
@@ -144,17 +143,16 @@ static void check_wait(int flags, int expect_intr, int use_waitid) {
     close(p[1]);
 }
 
-int main(int argc, char **argv) {
-    const int legacy = argc == 2 && !strcmp(argv[1], "android-no-restart");
+int main(void) {
     alarm(15);
     check_wait(0, 1, 0);
-    check_wait(SA_RESTART, legacy, 0);
-    check_wait(SA_RESTART, legacy, 1);
+    check_wait(SA_RESTART, 0, 0);
+    check_wait(SA_RESTART, 0, 1);
     check_read(PIPE_READ, 0, 1);
-    check_read(PIPE_READ, SA_RESTART | SA_RESETHAND, legacy);
+    check_read(PIPE_READ, SA_RESTART | SA_RESETHAND, 0);
     check_read(POLL_PIPE, SA_RESTART, 1);
 #if defined(__aarch64__) || defined(__x86_64__)
-    if (!legacy) check_read(EDIT_CONTEXT, SA_RESTART, 0);
+    check_read(EDIT_CONTEXT, SA_RESTART, 0);
 #endif
     check_read(LEAVE_HANDLER, SA_RESTART, 1);
     int p[2];

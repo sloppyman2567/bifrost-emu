@@ -27,10 +27,11 @@
 - A blocking call that waits again after an EINTR with no guest handler (`ppoll`, `pselect6`) must leave when
   `Emulator::handle_eintr` returns true, which it also does for a CPU told to stop: otherwise the thread swallows
   group_exit's kick and joining it keeps the process alive. `test_exit_waits` (and its `worker` form) covers it.
-- An interrupted Linux child wait or pipe read may use `handle_restartable_eintr`. Only a caught
+- An interrupted child wait, pipe read or signalfd read may use `handle_restartable_eintr`. Only a caught
   `SA_RESTART` handler saves the SVC address and its original X0 in the guest context. The handler can edit
   it or leave with `siglongjmp`; do not retry in the host syscall loop or keep a restart flag across guest
-  execution. Leave Android, non-restartable interfaces and partial I/O alone. `test_sig_restart` covers these boundaries.
+  execution. Leave non-restartable interfaces and partial I/O alone. `test_sig_restart` and `test_signalfd` cover
+  these boundaries.
 - `exit_group` uses Emulator::group_exit, waking blocked CPUs and preserving
   the successful exit code through native JIT callers. kill/tkill/tgkill
   default-fatal signals use Emulator::signal_exit, never `group_exit(128+n)`
@@ -68,10 +69,10 @@
   `SA_NOCLDWAIT` discard statuses for those children, never for native host subprocesses.
   Default disposition keeps statuses waitable. `SA_NOCLDWAIT` still delivers the child
   notification with the real PID, exit status and code. The scoped registry is reset after fork.
-- Linux `signalfd4` reads the same task and shared pending sets as `rt_sigtimedwait`. Its pipe
+- `signalfd4` reads the same task and shared pending sets as `rt_sigtimedwait`. Its pipe
   is readiness only, not another signal queue. A child after fork uses a new wake pipe; a descriptor
   watched by several tasks can wake a peer that cannot consume another task's directed signal.
-  The Linux descriptor wait paths bound their internal sleep and recheck the
+  The descriptor wait paths bound their internal sleep and recheck the
   guest queue; a host signal may interrupt another thread or arrive just before sleeping.
   Ordinary duplicate signals coalesce; the bounded realtime pending queue
   keeps separate payloads in order. Host SIGINFO provides the sender's PID.

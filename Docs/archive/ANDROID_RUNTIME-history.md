@@ -4,6 +4,19 @@ These investigations describe the builds tested at the time. For current behavio
 [the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md) and
 [the runtime working rules](../../Source/System/Android/AGENTS.md).
 
+### Android signal restart and signalfd parity (2026-12-18)
+
+The second group of Android-only syscall branches was merged into the shared Linux path. `SA_RESTART` now
+applies on Android: an interrupted child wait, pipe read or blocking `signalfd` read saves the SVC address and
+argument for a caught handler, so the handler can edit the context or leave with `siglongjmp`, and the syscall
+resumes when the handler returns. `signalfd4` now creates the guest `SignalFdNode` on Android too, so mask updates,
+`poll`, `select`, `epoll`, `read` and `readv` read the guest task and process-wide pending queues instead of a host
+signalfd descriptor.
+
+Checked with a temporary rootfs in JIT and `--no-jit`, with and without `--android-runtime`:
+`test_sig_restart` and `test_signalfd` passed in all four combinations. `test_poll_signals` and
+`test_sigtimedwait` (15/15) also passed in all four. No Android app or game was run.
+
 ### Android signal and identity parity (2026-12-18)
 
 The first group of Android-only syscall branches was merged into the shared Linux path. `getresuid`/`getresgid`
@@ -18,8 +31,8 @@ Checked with a temporary rootfs in JIT and `--no-jit`, with and without `--andro
 `test_signal_semantics`, `test_sigqueueinfo`, `test_posix_timers` and `test_compat_syscalls` passed in all four
 combinations (`test_signal_semantics` failed the `SIG_IGN` child check on Android before the change).
 `test_signalfd`, `test_sig_restart`, `test_sigtimedwait` and `test_poll_signals` passed with the JIT and `--no-jit`
-without `--android-runtime`. No Android app or game was run; the `signalfd4` and `SA_RESTART` Android differences
-stay open.
+without `--android-runtime`. No Android app or game was run. The `signalfd4` and `SA_RESTART` Android differences
+remained at that commit and were fixed next.
 
 ### Android syscall audit (2026-12-18)
 

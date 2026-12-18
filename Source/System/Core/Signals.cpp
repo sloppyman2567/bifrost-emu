@@ -1355,7 +1355,7 @@ bool Emulator::handle_eintr(CPU& cpu) {
 
 bool Emulator::handle_restartable_eintr(CPU& cpu, uint64_t original_arg0) {
     cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-    if (android_runtime_ || cpu.pc < 4) return handle_eintr(cpu);
+    if (cpu.pc < 4) return handle_eintr(cpu);
     const InterruptedSyscall interrupted{cpu, cpu.pc, original_arg0};
     struct Restore {
         const InterruptedSyscall* previous;

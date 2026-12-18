@@ -63,6 +63,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   `SI_TKILL` or POSIX timer details, `rt_sigpending` includes queued signals, and `SIGCHLD` set to `SIG_IGN` or
   `SA_NOCLDWAIT` discards child exit statuses so `waitpid` returns `ECHILD`.
 - `getresuid` and `getresgid` now return `EFAULT` for a NULL pointer, as Linux does.
+- Android guests now keep the Linux `SA_RESTART` and `signalfd4` behavior: interrupted child waits, pipe reads and
+  signalfd reads resume when the handler asks, and `signalfd4` reads the guest signal queues so `poll`, `select`
+  and `epoll` see pending guest signals.
 - Added an [optional Android 15 boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
   for source checkouts. It decodes isolated ASCII percent escapes without calling ICU.
   Asgard still uses the stock framework by default.

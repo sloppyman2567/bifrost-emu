@@ -448,62 +448,32 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         // ── signalfd4 (syscall 74) ────────────────────────────────────
         case 74: { // signalfd4(fd, mask, sizemask, flags)
-            if (!emu.android_runtime()) {
-                if (a2 != sizeof(uint64_t) || (a3 & ~(SFD_CLOEXEC | SFD_NONBLOCK))) {
-                    ret_err(EINVAL); return 0;
-                }
-                if (!a1) { ret_err(EFAULT); return 0; }
-                uint64_t mask;
-                try { mask = mem_.load<uint64_t>(a1); }
-                catch (...) { ret_err(EFAULT); return 0; }
-                mask &= ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
-                const int guest_fd = static_cast<int>(a0);
-                if (guest_fd != -1) {
-                    auto any = fds_.get(guest_fd);
-                    if (!any) { ret_err(EBADF); return 0; }
-                    auto fd = std::dynamic_pointer_cast<yggdrasil::SignalFdNode>(any);
-                    if (!fd) { ret_err(EINVAL); return 0; }
-                    fd->set_mask(mask);
-                    emu.refresh_signalfds();
-                    ret_host(guest_fd);
-                    return 0;
-                }
-                auto fd = yggdrasil::SignalFdNode::create(mask, static_cast<int>(a3));
-                if (!fd) { ret_errno(); return 0; }
-                const int created = fds_.allocate(fd);
-                if (created < 0) { ret_host(created); return 0; }
-                if (a3 & SFD_CLOEXEC) fds_.set_cloexec(created, true);
-                emu.register_signalfd(fd);
-                ret_host(created);
-                return 0;
+            if (a2 != sizeof(uint64_t) || (a3 & ~(SFD_CLOEXEC | SFD_NONBLOCK))) {
+                ret_err(EINVAL); return 0;
             }
-            // Keep the existing Android host-backed path separate.
-            // Copy sigset_t from guest memory — a1 is a guest address,
-            // NOT a host pointer. Using it directly would read garbage
-            // from the host process's memory.
             if (!a1) { ret_err(EFAULT); return 0; }
-            sigset_t host_mask;
-            memset(&host_mask, 0, sizeof(host_mask));
-            try {
-                mem_.read(a1, &host_mask, sizeof(host_mask));
-            } catch (...) {
-                ret_err(EFAULT);
+            uint64_t mask;
+            try { mask = mem_.load<uint64_t>(a1); }
+            catch (...) { ret_err(EFAULT); return 0; }
+            mask &= ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
+            const int guest_fd = static_cast<int>(a0);
+            if (guest_fd != -1) {
+                auto any = fds_.get(guest_fd);
+                if (!any) { ret_err(EBADF); return 0; }
+                auto fd = std::dynamic_pointer_cast<yggdrasil::SignalFdNode>(any);
+                if (!fd) { ret_err(EINVAL); return 0; }
+                fd->set_mask(mask);
+                emu.refresh_signalfds();
+                ret_host(guest_fd);
                 return 0;
             }
-            // fd == -1 creates a signalfd; otherwise it updates the mask of the signalfd
-            // behind a GUEST descriptor. The host fd is wrapped like every other fd; handing
-            // the raw host number to the guest made reads fail with EBADF.
-            int existing = -1;
-            if (static_cast<int>(a0) != -1) {
-                auto node = fds_.get(static_cast<int>(a0));
-                existing = node ? node->host_fd() : -1;
-                if (existing < 0) { ret_err(EBADF); return 0; }
-            }
-            int fd = ::signalfd(existing, &host_mask, static_cast<int>(a3));
-            if (fd < 0) { ret_errno(); return 0; }
-            if (existing >= 0) { ret_host(a0); return 0; }
-            ret_host(static_cast<uint64_t>(register_host_fd(
-                emu, fd, O_RDONLY | (static_cast<int>(a3) & O_NONBLOCK), a3 & O_CLOEXEC)));  // SFD_CLOEXEC
+            auto fd = yggdrasil::SignalFdNode::create(mask, static_cast<int>(a3));
+            if (!fd) { ret_errno(); return 0; }
+            const int created = fds_.allocate(fd);
+            if (created < 0) { ret_host(created); return 0; }
+            if (a3 & SFD_CLOEXEC) fds_.set_cloexec(created, true);
+            emu.register_signalfd(fd);
+            ret_host(created);
             return 0;
         }
         case 279: { // memfd_create(name, flags) — AArch64 279
