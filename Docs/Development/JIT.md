@@ -133,6 +133,8 @@ The vector cache keeps values in XMM registers within a block where supported. I
 whole guest vectors, including zeroed upper lanes for narrow results where Arm requires it.
 Common operations lower inline; other forms use a helper or an interpreter step. Preserve
 aliasing, NaNs, signed zero, the operation's FPCR and FPSR behavior, and the state a fallback can see.
+In a loop, a helper or interpreter step first stores every cached vector the loop writes:
+a value written later in the body can still be pending from the previous pass.
 Native scalar arithmetic does not generally model every guest FP mode, exception flag or trap.
 The [source contracts](../../Source/FrostJIT/AGENTS.md) cover the differences and tests.
 Indexed packed FMA takes the old accumulator directly from its pin.

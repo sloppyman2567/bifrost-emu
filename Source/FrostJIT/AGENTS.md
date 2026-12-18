@@ -387,7 +387,9 @@ A new history section can make an older "not measured" or "next section" line wr
 
 - Every op that writes an architectural GPR directly must update the optimizer's
   forwarding cache and `writes_arch_gpr_directly()` pin-selection predicate.
-  Flags-only ops such as CCMP/CCMN do not write placeholder GPR destinations.
+  Flags-only ops such as CCMP/CCMN do not write placeholder GPR destinations, and an op's FP-register form
+  (`FP_F2I_FIXED` with `fp_reg`: `fcvtzs s0, s1 [, #fbits]`) writes Vn, so it claims Xn in neither: a later
+  `x0` read skipped the store before it and DSE dropped that store. `jit_int_fp_conv` covers it.
 - After a direct write, vregs 0-31 name values in the forwarding tables, so `STORE_REG` to a register also drops every
   cache entry, copy and constant held for that register's own vreg. Without it `umov x5; mov x8, x5; mov x5, #0x3f`
   gave x8 the new x5 (zstd -12 crashed). `jit_fwd_direct_write` covers it.
@@ -395,7 +397,9 @@ A new history section can make an older "not measured" or "next section" line wr
   dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls), or force the block-wide forwarding veto, which only an LSE `ATOMIC` does.
   `LDXR/STXR/STLR_FAST` use vregs and need neither; `jit_llsc_native` covers registers across them in one block.
 - A pre-call pinned-vector writeback must include values written anywhere in a
-  loop block, including writes after the call that carry into the next iteration.
+  loop block, including writes after the call that carry into the next iteration
+  (`vec_cache_writeback_all_pinned`). That covers `emit_call_interp`, which cached
+  vector emitters call for forms they cannot lower (64-bit SSHR/SSRA/SRSRA). `jit_neon` covers it.
 - A back edge may skip the NZCV store only when nothing in the loop can observe the previous iteration's flags before the first setter; a mid-block
   `cbz`/`tbz` exit can (`flags_loop_carried_`). A new kind of mid-block exit belongs in that scan. `jit_side_exit` covers it.
   The single-thread pinned countdown is an exception: its load guards preserve entry NZCV on the first trip and reconstruct the preceding

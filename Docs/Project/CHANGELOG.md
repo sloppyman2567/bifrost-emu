@@ -24,6 +24,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 ### FrostJIT
 
 - Fixed stale code when a guest writes through one shared mapping and executes through another.
+- Fixed wrong results in loops that use a 64-bit `SSHR`, `SSRA` or `SRSRA` and update another
+  vector register later in the loop. That update was lost on every repeat after the first.
+- Fixed a scalar `FCVTZS` or `FCVTZU` into a vector register (`fcvtzs s0, s1`) sometimes leaving
+  the general register with the same number (`x0`) at an old value.
 - `mprotect` and `pkey_mprotect` now report host permission failures, including attempts to
   make a sealed shared mapping writable.
 - Removed one redundant x86 instruction from 32-bit ARM `ADCS` and `SBCS` translations.

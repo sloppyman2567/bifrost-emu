@@ -280,7 +280,29 @@ static void test_add_xor(void) {
                     out[2]==(x[2]^y[2]) && out[3]==(x[3]^y[3]));
 }
 
+/* ── Loop accumulator across a stepped SIMD shift ──
+ * A 64-bit SSHR has no SSE form, so the JIT steps it in the interpreter from
+ * inside the cached loop body. The SSRA after it carries v7 into the next
+ * pass; the step once wrote back only values dirty at that point and its
+ * reload threw the carried v7 away (two passes counted out of five). */
+__attribute__((noinline)) static void sshr_ssra_loop(const int32_t in[4], int32_t acc[4], uint64_t count) {
+    asm volatile("ld1 {v6.4s}, [%0]\n ld1 {v7.4s}, [%1]\n movi v8.2d, #0\n"
+                 "1: sshr d10, d8, #3\n ssra v7.4s, v6.4s, #27\n sub %2, %2, #1\n cbnz %2, 1b\n"
+                 " st1 {v7.4s}, [%1]"
+                 : "+r"(in), "+r"(acc), "+r"(count) : : "v6", "v7", "v8", "v10", "memory");
+}
+
+static void test_sshr_loop_accumulator(void) {
+    const int32_t in[4] = {0, 0x3fe00000, (int32_t)0x87e7c810, 0x125b0ab7};
+    int32_t acc[4] = {-1, 0x3fdfffff, 0, 0x3fe00000};
+    int32_t want[4];
+    for (int i = 0; i < 4; i++) want[i] = (int32_t)((uint32_t)acc[i] + 5u * (uint32_t)(in[i] >> 27));
+    sshr_ssra_loop(in, acc, 5);
+    check("sshr_ssra_loop_accumulator", memcmp(acc, want, sizeof(acc)) == 0);
+}
+
 int main(void) {
+    test_sshr_loop_accumulator();
     test_shifts();
     test_scalar_shift();
     test_dup_gpr();

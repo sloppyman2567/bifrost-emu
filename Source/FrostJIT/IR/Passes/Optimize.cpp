@@ -838,10 +838,14 @@ void optimize_ir(IRBlock& block) {
                 break;
             }
             case IROp::FP_F2I_FIXED: {
-                // Same as FP_F2I: writes directly to ARM reg vreg dest.
-                // See comment above for why arm_reg_cache must be updated.
+                // The GPR form is FP_F2I with a scale: it writes ARM reg vreg
+                // dest directly (see above for why arm_reg_cache is updated).
+                // The FP-register form writes v[dest] like FP_I2F_FIXED below;
+                // claiming X[dest] there made a later LOAD_REG read vreg dest,
+                // and DSE then dropped the store that held the real value.
                 invalidate_vreg_in_cache(inst.dest);
-                if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
+                if (inst.dest <= 31 && !inst.fp_f2i_fixed_params().fp_reg)
+                    arm_reg_cache.set(inst.dest, inst.dest);
                 consts.clear(inst.dest);
                 copies.clear(inst.dest);
                 break;

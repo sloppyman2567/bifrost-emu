@@ -2104,11 +2104,14 @@ private:
         switch (inst.op) {
             case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
             case IROp::UBFM: case IROp::SBFM:
-            case IROp::FP_F2I: case IROp::FP_F2I_FIXED:
+            case IROp::FP_F2I:
             case IROp::FMOV_F2G: case IROp::FMOV_FHI2G:
             case IROp::SIMD_UMOV: case IROp::SIMD_SMOV:
             case IROp::LOAD_MEM: case IROp::ATOMIC:
                 return inst.dest <= 30;
+            case IROp::FP_F2I_FIXED:
+                // The FP-register form (fcvtzs s30, s5 [, #fbits]) writes V30, not X30.
+                return inst.dest <= 30 && !inst.fp_f2i_fixed_params().fp_reg;
             default:
                 return false;
         }

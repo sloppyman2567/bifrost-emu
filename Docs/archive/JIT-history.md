@@ -2,6 +2,48 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Loop vector writeback and FP-register FCVTZS (2026-12-18)
+
+A loop variant of the sequence fuzzer found two JIT-only bugs on 3c452cd8. Both are older
+than that day's commits. It wraps two or three random words in a `cbnz`, `bne` or `cbz` plus
+`b` loop counted by x27, 1 to 3,000 trips, alone or beside a parked second thread.
+
+In a cache-active self-loop, `sshr d10, d8, #3; ssra v7.4s, v6.4s, #27` over five trips
+left v7 with two trips' sums. The 64-bit shift has no SSE form, so the emitter calls
+`emit_call_interp`. That stored only the vectors dirty at that point, then reloaded every
+pin. V7 is written after the call, so each trip after the first lost its pending value.
+NO_SELFLOOP, NO_VEC_CACHE or NO_FMA3 hid it. The call now uses
+`vec_cache_writeback_all_pinned`, as the BL path did. On the replay block the only new code
+is two `movups` stores before the call.
+
+`fcvtzs s30, s5, #25; movk x30, #0xfc07, lsl #48` left the old link register in x30's low
+bits. Forwarding took the FP-register form of `FP_F2I_FIXED` as a write to X30. The `movk`
+read skipped the earlier store, and DSE removed that store. NO_DSE, NO_FWD or NO_OPT hid it.
+The forwarding case and `writes_arch_gpr_directly` now skip the `fp_reg` form. This also
+covers plain `fcvtzs sN, sM`, which is translated with zero fraction bits.
+
+The stock fuzzer ran 8,000 cases with no mismatch. The loop fuzzer found two JIT mismatches
+in 8,000 single-thread cases and three in 8,000 two-thread cases. A Galaxy S24 FE (SM-S721U,
+Android 17, ARMv9.2 features including SVE2) ran the same 24,000 cases, with cumulative FPSR
+exception bits masked. QEMU and the interpreter matched it on all of them. The JIT missed
+only those five. The phone also passed both new checks.
+
+An FP-focused run with random FPCR (4,000 of a planned 8,000 cases) had one JIT-only and
+three split cases, all from the first bug. The other 258 had JIT and interpreter agreeing
+against QEMU, all under non-default RMode or FZ, which scalar FMA, multiply, divide and
+integer-to-float paths don't model. That gap was left as is by decision.
+
+After the fix the nine replays match the interpreter in every register. QEMU still differs
+on FPSR exception bits or the unmodeled rounding modes. The new `jit_neon` and
+`jit_int_fp_conv` checks failed before the fix and pass after under both engines, QEMU
+and the phone. `make verify` passed. 87 filtered JIT, NEON and alias suite entries passed.
+`jit_mt_publication`, `jit_profiler` and `jit_emitter_slow_paths` timed out in the full
+filtered run and passed when rerun alone. The loop fuzzer's original seeds then ran
+16,000 single-thread and two-thread cases with no mismatch.
+
+Not tested: memory-heavy or branch-heavy loop bodies, faulting accesses, threads touching
+the same data, hosts without BMI2 or with AVX-512, and games. Speed was not measured.
+
 ## Shared code aliases and host protection failures (2026-12-18)
 
 On 3750fff6 a guest warmed a function returning 1, changed the instruction through a

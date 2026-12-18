@@ -466,12 +466,13 @@ void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
     // jit_interp_step is a real host function call; per the SysV ABI all
     // XMM0-15 are caller-saved and would clobber the guest vectors pinned
     // in XMM3-15. Write them back to cpu.v_lo/v_hi before the call and
-    // reload them after. In a cache-active block the interp call is
-    // EXPECTED to be GPR-only (the pre-scan requires all vector ops
-    // cache-aware); writeback+reload defensively covers any escaped-SIMD
-    // CALL_INTERP by reloading cpu.v_lo/v_hi after.
+    // reload them after. Cached vector ops can step here themselves (64-bit
+    // SSHR/SSRA/SRSRA have no SSE form), so publish every pin written
+    // anywhere in the block, as the BL path does: in a self-loop a value
+    // written after this call is clean at this codegen point but carried
+    // dirty into the next iteration, and the reload below would drop it.
     if (vec_cache_active_) {
-        vec_cache_writeback_all();
+        vec_cache_writeback_all_pinned();
     }
     emit_push(WIN_REG);  // save R10 (caller-saved)  — 1 push
     emit_push(RAX);      // save RAX                 — 2 pushes (EVEN → no align fixup needed)

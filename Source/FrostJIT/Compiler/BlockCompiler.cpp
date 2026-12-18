@@ -1091,8 +1091,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     //     interpreter/guest code that writes cpu.regs[] DIRECTLY without a
     //     STORE_REG, so the pin would hold a stale value and a later
     //     LOAD_REG would read it.
-    //   * the arch vreg is written ONLY via STORE_REG (FP_F2I_FIXED /
-    //     FMOV_F2G write arch dests directly through store_reg_to_vreg,
+    //   * the arch vreg is written ONLY via STORE_REG (FP_F2I_FIXED's GPR form
+    //     and FMOV_F2G write arch dests directly through store_reg_to_vreg,
     //     bypassing pin maintenance).
     //   * any register qualifies: READ (LOAD_REG src1 or STORE_REG src1) before
     //     its first write (loop-carried), never written (loop-invariant), or

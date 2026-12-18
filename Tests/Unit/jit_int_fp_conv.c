@@ -182,7 +182,40 @@ __attribute__((noinline)) uint64_t fcvtzu_x_d(double d) {
 static uint32_t fbits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
 static uint64_t dbits(double d) { uint64_t b; memcpy(&b, &d, 8); return b; }
 
+/* ── FCVTZS/FCVTZU with an FP destination write Vn, not Xn ──────
+ * The optimizer took `fcvtzs s0, s5, #4` and `fcvtzu d0, d5` for direct
+ * writes of x0. The read of x0 that follows then skipped the `mov x0`
+ * before it, dead-store elimination dropped that store, and x0 kept its
+ * value from block entry (here `junk`). `bits` also returns V0's low lane. */
+__attribute__((noinline)) uint64_t fcvtzs_fixed_s0_keeps_x0(uint64_t junk, uint64_t x, float f, uint64_t* bits) {
+    uint64_t out, v;
+    (void)junk;
+    asm volatile("fmov s5, %s3\n mov x0, %2\n fcvtzs s0, s5, #4\n"
+                 " movk x0, #0x1234, lsl #48\n mov %0, x0\n fmov %1, d0"
+                 : "=r"(out), "=r"(v) : "r"(x), "w"(f) : "x0", "v0", "v5");
+    *bits = v;
+    return out;
+}
+__attribute__((noinline)) uint64_t fcvtzu_d0_keeps_x0(uint64_t junk, uint64_t x, double d, uint64_t* bits) {
+    uint64_t out, v;
+    (void)junk;
+    asm volatile("fmov d5, %d3\n mov x0, %2\n fcvtzu d0, d5\n"
+                 " movk x0, #0x1234, lsl #48\n mov %0, x0\n fmov %1, d0"
+                 : "=r"(out), "=r"(v) : "r"(x), "w"(d) : "x0", "v0", "v5");
+    *bits = v;
+    return out;
+}
+
 int main(void) {
+    /* ── FP-destination conversions keep the same-numbered GPR ──── */
+    {
+        uint64_t bits = 0;
+        const uint64_t x = UINT64_C(0x0000111122223333), junk = UINT64_C(0xdeadbeefcafef00d);
+        const uint64_t want = UINT64_C(0x1234111122223333);
+        CHECK(fcvtzs_fixed_s0_keeps_x0(junk, x, 2.5f, &bits) == want && bits == 40,
+              "fcvtzs s0, s5, #4 keeps x0");
+        CHECK(fcvtzu_d0_keeps_x0(junk, x, 7.75, &bits) == want && bits == 7, "fcvtzu d0, d5 keeps x0");
+    }
     /* ── SCVTF (signed) ─────────────────────────────────────────── */
     CHECK(fbits(scvtf_w(-1))    == 0xBF800000ULL, "scvtf_w(-1)");
     CHECK(fbits(scvtf_w(0))     == 0x00000000ULL, "scvtf_w(0)");
