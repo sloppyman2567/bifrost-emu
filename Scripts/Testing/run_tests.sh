@@ -637,6 +637,7 @@ UNIT_TESTS=(
     # cwd/dirfd-relative path syscalls, chmod argument count, statx AT_EMPTY_PATH.
     "test_path_syscalls|Tests/Unit/test_path_syscalls.elf||10|test_path_syscalls: ALL PASS"
     "test_execve|Tests/Unit/test_execve.elf||30|test_execve: ALL PASS"
+    "android_execve_errors|Tests/Unit/android_execve_errors.elf||30|android_execve_errors: ALL PASS"
     "test_exec_mt|Tests/Unit/test_exec_mt.elf||60|test_exec_mt: ALL PASS"
     "test_rlimit|Tests/Unit/test_rlimit.elf||10|test_rlimit: ALL PASS"
     "test_posix_spawn|Tests/Unit/test_posix_spawn.elf||30|test_posix_spawn: ALL PASS"

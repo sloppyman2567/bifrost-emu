@@ -175,8 +175,9 @@ void Emulator::record_executable_host_file(const std::string& backing_path, cons
     }
     vfs_.set_elf_path(elf_path_, backing_path);
 }
-// Use the same confined guest path lookup for the kernel-style interpreter and its later library opens.
-int Emulator::read_linux_interpreter(const std::string& path, std::vector<uint8_t>& data) {
+// Read and validate a guest ELF interpreter (Linux dynamic linker or Android linker64) through the
+// confined VFS with open_exec's execute-permission check. Returns 0 or a positive errno.
+int Emulator::read_guest_interpreter(const std::string& path, std::vector<uint8_t>& data) {
     int error = 0;
     auto file = vfs_.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0, &error);
     if (!file) return error < 0 ? -error : (error ? error : ENOENT);
@@ -560,7 +561,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
         // sets up TLS and the pthread descriptor. The program entry reaches
         // it through AT_ENTRY; AT_BASE is the interpreter's load address.
         std::vector<uint8_t> interpreter;
-        if (const int error = read_linux_interpreter(info.interp, interpreter)) {
+        if (const int error = read_guest_interpreter(info.interp, interpreter)) {
             std::string message = "cannot read guest interpreter '" + info.interp + "' for '" + path +
                                   "': " + strerror(error);
             if (error == ENOENT)

@@ -258,7 +258,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     }
     if (new_argv.empty()) new_argv.push_back(path);
     drop_dashdash_for_toybox_sh(elf_data, new_argv);
-    std::string linux_interp;
+    std::string linux_interp, android_interp;
     std::vector<uint8_t> interpreter;
     if (!emu.android_runtime_) {
         try {
@@ -271,8 +271,31 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
             // The deprecated linker is only a launch-time override; it has never linked execve
             // replacements. Do not silently switch linkers or enter an unrelocated executable.
             if (!emu.prefer_guest_linker_) { ret_err(ENOEXEC); return 0; }
-            if (const int load_error = emu.read_linux_interpreter(linux_interp, interpreter)) {
+            if (const int load_error = emu.read_guest_interpreter(linux_interp, interpreter)) {
                 ret_err(load_error);
+                return 0;
+            }
+        }
+    } else {
+        try {
+            // The Android linker needs mapped program headers, and the unrelocated load also
+            // checks the entry point; reject bad images before the old image is torn down.
+            ElfLoader::validate_executable(elf_data);
+            android_interp = ElfLoader::interpreter(elf_data);
+        } catch (const EmuError&) {
+            ret_err(ENOEXEC);
+            return 0;
+        }
+        if (!android_interp.empty()) {
+            // Open and validate the interpreter before the old image is torn down, as Linux does,
+            // so a missing or invalid interpreter returns an error to the running program.
+            if (const int load_error = emu.read_guest_interpreter(android_interp, interpreter)) {
+                ret_err(load_error);
+                return 0;
+            }
+            if (android_interp != "/system/bin/linker64" &&
+                android_interp != "/apex/com.android.runtime/bin/linker64") {
+                ret_err(ELIBBAD);
                 return 0;
             }
         }
@@ -337,14 +360,14 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
             }
         }
     }
-    if (!emu.android_runtime_ && emu.brk_ > emu.brk_start_) {
+    if (emu.brk_ > emu.brk_start_) {
         // brk is usually below the mmap arena and was not discarded above.
         // Leave it genuinely free so the new libc can grow its own heap.
         const uint64_t size = emu.brk_ - emu.brk_start_;
         mem_.madvise_dontneed(emu.brk_start_, size);
         mem_.untrack_allocation(emu.brk_start_, size);
     }
-    mem_.reset_allocator_cursors(!emu.android_runtime_);
+    mem_.reset_allocator_cursors(true);
     // Reload the ELF into the existing Memory. The ElfLoader will
     // map new PT_LOAD segments. Old mappings remain but are
     // overwritten by the new binary's segments.
@@ -379,41 +402,30 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
         }
     }
     emu.timers().clear();  // execve destroys the POSIX timers
-    // The point of no return: descriptors marked FD_CLOEXEC close.
+    // The point of no return: descriptors marked FD_CLOEXEC close, and /proc/self/exe and
+    // /proc/self/maps name the new program (a multi-call redirect keeps the running one).
     emu.fds().close_on_exec();
-    if (!emu.android_runtime_) {
-        // /proc/self/exe and /proc/self/maps name the new program (a multi-call redirect keeps the running one).
-        if (!redirected) {
-            // The file actually opened (its descriptor's real path), so /proc/self/exe and
-            // symlinked or sandboxed programs name the right file.
-            if (!candidate.host_file.empty()) emu.record_executable_host_file(candidate.host_file, exec_path);
-            else emu.record_executable_path(exec_path);
-            emu.name_elf_segments(info, emu.elf_path_);
-        }
+    if (!redirected) {
+        // The file actually opened (its descriptor's real path), so /proc/self/exe and
+        // symlinked or sandboxed programs name the right file.
+        if (!candidate.host_file.empty()) emu.record_executable_host_file(candidate.host_file, exec_path);
+        else emu.record_executable_path(exec_path);
+        emu.name_elf_segments(info, emu.elf_path_);
     }
     if (emu.android_runtime_) {
-        if ((!info.interp.empty() && info.interp != "/system/bin/linker64" &&
-             info.interp != "/apex/com.android.runtime/bin/linker64") || !info.phdr_addr)
-            throw EmuError("Android exec: " + path + " requests interpreter '" + info.interp +
-                           "', not a Bionic linker64, or has no mapped program headers");
         // No PT_INTERP: the kernel runs the image itself with AT_BASE 0 (a static Bionic executable,
-        // or linker64 as the program, which then loads argv[1]).
+        // or linker64 as the program, which then loads argv[1]). The interpreter was opened and
+        // validated before the old image was torn down.
         ElfLoader::Loaded loaded{};
         loaded.entry = info.entry;
         loaded.base_addr = 0;
-        if (!info.interp.empty()) {
-            auto interpreter = emu.read_android_elf(info.interp);
+        if (!android_interp.empty()) {
             ElfLoader::Options interpreter_options;
             interpreter_options.apply_relocations = false;
             interpreter_options.reserve_image = true;
             loaded = ElfLoader::load(mem_, interpreter, interpreter_options);
-            if (!loaded.interp.empty())
-                throw EmuError("Android linker64 must not itself require PT_INTERP");
-            emu.name_elf_segments(loaded, info.interp);
+            emu.name_elf_segments(loaded, android_interp);
         }
-        emu.name_elf_segments(info, path);
-        emu.elf_path_ = path;
-        emu.vfs_.set_elf_path(path);
         emu.prog_entry_ = info.entry;
         emu.entry_ = exec_entry = loaded.entry;
         emu.interp_base_ = loaded.base_addr;
@@ -531,14 +543,12 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
         cpu.tpidrro_el0 = cpu.tpidr_el0;
         mem_.map_range(0, 4096);
     }
-    // The new image gets its own JIT (see restart_jit_for_exec); Android's exec branch keeps the
-    // interpreter, as before. A Linux image also starts without the tagged-address ABI or data TBI
-    // (flush_tagged_addr_state); this comes after the last read through the old image's pointers.
+    // The new image gets its own JIT (see restart_jit_for_exec). A Linux image also starts
+    // without data TBI (flush_tagged_addr_state); Bionic's linker64 keeps tagged data pointers,
+    // so Android leaves that flag on. This comes after the last read through the old image's pointers.
     cpu.tagged_addr_abi = false;
-    if (!emu.android_runtime_) {
-        mem_.set_data_top_byte_ignore(false);
-        emu.restart_jit_for_exec();
-    }
+    if (!emu.android_runtime_) mem_.set_data_top_byte_ignore(false);
+    emu.restart_jit_for_exec();
     emu.fork_child_exec_done_.store(true, std::memory_order_release);
     // Return 0 to indicate execve succeeded (the syscall doesn't
     // actually return on success — we just set PC to the entry

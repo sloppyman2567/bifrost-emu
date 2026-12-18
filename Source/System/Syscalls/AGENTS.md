@@ -91,7 +91,10 @@
   the running program only when that is a multi-call binary (`program_is_multicall`: BusyBox, toybox)
   and the file exists: a missing file must stay ENOENT, or `execvp` over a `PATH` re-runs the current
   program as the missing name (an exec loop). Android loads Bionic's confined `linker64` for the new image;
-  the checks and `FD_CLOEXEC` close are shared. `test_execve` covers it. When the image about to run is toybox and its `sh` is
+  it validates the main ELF and its interpreter before teardown (bad image ENOEXEC, missing interpreter its
+  errno, malformed or non-Bionic interpreter ELIBBAD), and shares executable recording, brk discard and the
+  JIT restart with Linux. Only data top-byte-ignore stays on for Android, because Bionic's `linker64` uses
+  tagged data pointers. `test_execve`, `android_execve_errors` and `android_noninterp_exec` cover it. When the image about to run is toybox and its `sh` is
   called `sh -c -- command` (glibc's `system` and `popen`), `drop_dashdash_for_toybox_sh` removes the `--`:
   toybox's `sh` takes the word after `-c` as the command, so it ran `--` and every command returned 127. No other
   shell is touched. `test_dyn_system` covers it (glibc dynamic, needs the rootfs `/bin/sh`).

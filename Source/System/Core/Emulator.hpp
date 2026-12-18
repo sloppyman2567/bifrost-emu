@@ -88,6 +88,7 @@ public:
     };
     // Read/validate before execve replaces the previous image.
     static std::string interpreter(const std::vector<uint8_t>& data);
+    static void validate_executable(const std::vector<uint8_t>& data);
     static void validate_interpreter(const std::vector<uint8_t>& data);
     static Loaded load(Memory& mem, const std::vector<uint8_t>& data);
     static Loaded load(Memory& mem, const std::vector<uint8_t>& data,
@@ -953,7 +954,7 @@ private:
                                     std::vector<uint64_t>& argv_addrs,
                                     std::vector<uint64_t>& envp_addrs);
     std::vector<uint8_t> read_android_elf(const std::string& path);
-    int read_linux_interpreter(const std::string& path, std::vector<uint8_t>& data);
+    int read_guest_interpreter(const std::string& path, std::vector<uint8_t>& data);
     ElfLoader::Loaded load_linux_interpreter(const std::string& path, const std::vector<uint8_t>& data);
     void name_elf_segments(const ElfLoader::Loaded& image, const std::string& path);
     // Record the program at `path` for /proc/self/exe: its resolved absolute path (in the guest's

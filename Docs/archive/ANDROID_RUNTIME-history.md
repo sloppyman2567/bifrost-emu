@@ -4,6 +4,29 @@ These investigations describe the builds tested at the time. For current behavio
 [the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md) and
 [the runtime working rules](../../Source/System/Android/AGENTS.md).
 
+### Android execve error, recording, heap and JIT parity (2026-12-18)
+
+The remaining Android-only `execve` branch items were merged into the shared path. Android now validates the main
+ELF and its interpreter before tearing down the old image: a bad image returns `ENOEXEC`, a missing interpreter
+`ENOENT` and a malformed or non-Bionic interpreter `ELIBBAD`; previously an `EmuError` escaped the guest syscall.
+`read_guest_interpreter` is shared with initial Linux loading. Executable recording for `/proc/self/exe`,
+`name_elf_segments`, old `brk` discard, allocator cursor reset and `restart_jit_for_exec()` now run for Android too.
+Data top-byte-ignore stays on for Android: clearing it made the provisioned `linker64` crash on a top-byte-tagged
+pointer (`0x200000280006480`), so that flag has an Android reason.
+
+Checked in JIT and `--no-jit`, with and without `--android-runtime`: `test_execve` passed 21/21 on Linux and
+20/21 on Android under the temporary rootfs (the pre-existing `/proc/self/exe` realpath case still fails there),
+`test_exec_mt` passed in all four combinations, and the new `android_execve_errors` passed in all four (missing and
+unsupported interpreter errors leave the child running; a relative exec path gives an absolute `/proc/self/exe`).
+`android_noninterp_exec` passed in JIT and interpreter modes on `Tools/android-runtime/rootfs`. No Android app or
+game was run.
+
+Performance probe (not an app or game): a static musl fixture forks and execs itself, and the child runs a
+60,000,000-iteration loop. Under `--android-runtime`, JIT mode took 5946 ms on the `fc2395c9` build and 101 ms after
+the change (the old Android exec kept the interpreter active); `--no-jit` took 4008 ms and 3661 ms. Running the child
+without an exec in JIT mode took 93/93/90 ms before and 92/89/90 ms after in three runs, so the non-exec path did
+not slow down in this measurement.
+
 ### Android execve checks parity (2026-12-18)
 
 The remaining documented Android syscall gaps were merged into the shared `execve` path. `read_exec_candidate`

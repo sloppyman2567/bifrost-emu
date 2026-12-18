@@ -594,9 +594,13 @@ process-wide pending set; host-forwarded signals keep sender details; `SA_RESTAR
 waits, pipe reads and signalfd reads; `signalfd4` uses the guest signal queues, so `poll`, `select` and `epoll` see
 pending guest signals; a NULL result pointer to `getresuid` or `getresgid` returns `EFAULT`; and `execve` fails
 with `EACCES` for a file without execute permission and closes `FD_CLOEXEC` descriptors at the point of no return,
-then loads Bionic's confined `linker64`. `test_signal_semantics`, `test_sigqueueinfo`, `test_posix_timers`,
-`test_compat_syscalls`, `test_sig_restart`, `test_signalfd`, `test_execve` and `android_noninterp_exec` cover these
-in Linux and Android runs.
+then loads Bionic's confined `linker64`. Before that teardown, Android `execve` also validates the main ELF and its
+interpreter: a bad image returns `ENOEXEC`, a missing interpreter `ENOENT` and a malformed or non-Bionic interpreter
+`ELIBBAD`, and the running program continues. Executable recording for `/proc/self/exe`, the old brk heap cleanup
+and the JIT restart for the new image are shared with Linux; Android keeps data top-byte-ignore on because Bionic's
+`linker64` uses tagged data pointers. `test_signal_semantics`, `test_sigqueueinfo`, `test_posix_timers`,
+`test_compat_syscalls`, `test_sig_restart`, `test_signalfd`, `test_execve`, `android_execve_errors` and
+`android_noninterp_exec` cover these in Linux and Android runs.
 
 The separate environment bug is fixed. Android `execve` passes the caller's `envp` to the new image, including
 an empty environment. See the [Bionic regression](../../../Tests/Unit/android_noninterp_exec.c)

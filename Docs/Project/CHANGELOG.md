@@ -68,6 +68,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   and `epoll` see pending guest signals.
 - Android `execve` now fails with `EACCES` for a file without execute permission and closes `FD_CLOEXEC`
   descriptors when the new image starts, matching Linux.
+- Android `execve` now reports a missing or invalid ELF interpreter as an error instead of stopping the
+  emulator, records `/proc/self/exe` from the real file, clears the old heap and restarts the JIT for the new
+  program. Bionic's tagged pointers still work.
 - Added an [optional Android 15 boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
   for source checkouts. It decodes isolated ASCII percent escapes without calling ICU.
   Asgard still uses the stock framework by default.

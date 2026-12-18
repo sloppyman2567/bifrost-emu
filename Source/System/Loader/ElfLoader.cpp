@@ -121,10 +121,31 @@ void validate_reservation(const LoadPlan& plan) {
         span > Memory::MAX_MMAP_LENGTH - plan.alignment)
         throw EmuError("ELF: interpreter reservation too large");
 }
+// Matches where load() derives phdr_addr: PT_PHDR, else the first PT_LOAD covering the table.
+bool has_mapped_program_headers(const LoadPlan& plan) {
+    for (const auto& h : plan.phdrs)
+        if (h.p_type == 6 && (plan.type == 3 || h.p_vaddr != 0)) return true;
+    for (const auto& h : plan.phdrs) {
+        if (h.p_type != 1) continue;
+        if (plan.phoff >= h.p_offset && plan.phoff - h.p_offset <= h.p_filesz &&
+            static_cast<uint64_t>(plan.phnum) * plan.phentsize <=
+                h.p_filesz - (plan.phoff - h.p_offset)) {
+            if (plan.type == 3 || h.p_vaddr + plan.phoff - h.p_offset != 0) return true;
+        }
+    }
+    return false;
+}
 }  // namespace
 
 std::string ElfLoader::interpreter(const std::vector<uint8_t>& data) {
     return inspect(data).interp;
+}
+
+void ElfLoader::validate_executable(const std::vector<uint8_t>& data) {
+    const auto plan = inspect(data);
+    validate_entry(plan.entry, plan.phdrs);
+    if (!has_mapped_program_headers(plan))
+        throw EmuError("ELF: program-header table is not mapped");
 }
 
 void ElfLoader::validate_interpreter(const std::vector<uint8_t>& data) {
