@@ -4,6 +4,20 @@ These investigations describe the builds tested at the time. For current behavio
 [the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md) and
 [the runtime working rules](../../Source/System/Android/AGENTS.md).
 
+### Android execve checks parity (2026-12-18)
+
+The remaining documented Android syscall gaps were merged into the shared `execve` path. `read_exec_candidate`
+runs the execute-permission check (`faccessat` on the opened descriptor) for Android too, so a file without execute
+permission returns `EACCES`. `FdTable::close_on_exec` runs at the point of no return for Android as well, so
+`FD_CLOEXEC` descriptors close on a successful exec. Android still loads Bionic's confined `linker64` for the new
+image.
+
+Checked in JIT and `--no-jit`, with and without `--android-runtime`: `test_execve` passed 21/21 on Linux in both
+modes and 20/21 on Android under a temporary rootfs; the `FD_CLOEXEC` and `EACCES` checks passed in all four
+combinations. The `/proc/self/exe` check failed on Android under this rootfs as in the audit, which excluded it.
+`android_noninterp_exec` passed on the provisioned Android rootfs in JIT and interpreter modes. No Android app or
+game was run.
+
 ### Android signal restart and signalfd parity (2026-12-18)
 
 The second group of Android-only syscall branches was merged into the shared Linux path. `SA_RESTART` now

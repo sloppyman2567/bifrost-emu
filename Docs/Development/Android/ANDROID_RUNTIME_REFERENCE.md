@@ -585,21 +585,18 @@ closes; the RPC size limit is not a lifetime memory quota.
 
 ## Android syscall gaps
 
-The Android runtime still differs from the Linux guest path in two areas.
-Both FrostJIT and the interpreter use these syscall handlers.
-
-| Call or flag | Expected Linux behavior | Current Android behavior |
-| --- | --- | --- |
-| [`execve` and `FD_CLOEXEC`](https://man7.org/linux/man-pages/man2/execve.2.html) | A successful exec closes marked descriptors and keeps unmarked ones open. | [`syscall_execve`](../../../Source/System/Syscalls/Process/Exec.cpp) skips `FdTable::close_on_exec`. Marked files and pipe ends can stay open in the new program. |
-| [`execve` permission checks](https://man7.org/linux/man-pages/man2/execve.2.html) | A file without execute permission should fail with `EACCES`. | [`read_exec_candidate`](../../../Source/System/Syscalls/Process/Exec.cpp) skips the execute check. A script can reach interpreter lookup before the caller gets an error. |
-The Android-only branches for signals, guest child reaping, `SA_RESTART`, `signalfd4` and `getresuid`/`getresgid`
-are gone. Android now follows the Linux behavior: standard signals coalesce and realtime signals queue separately;
-`tkill`, `tgkill` and `rt_sigqueueinfo` keep the sender's pid and uid; `rt_sigpending` includes queued signals;
-POSIX timer signals keep their timer id, value and overrun in the process-wide pending set; host-forwarded signals
-keep sender details; `SA_RESTART` resumes interrupted child waits, pipe reads and signalfd reads; `signalfd4`
-uses the guest signal queues, so `poll`, `select` and `epoll` see pending guest signals; and a NULL result pointer
-to `getresuid` or `getresgid` returns `EFAULT`. `test_signal_semantics`, `test_sigqueueinfo`, `test_posix_timers`,
-`test_compat_syscalls`, `test_sig_restart` and `test_signalfd` cover these in Linux and Android runs.
+There are no documented syscall differences left in this list. Both FrostJIT and the interpreter use the shared
+Linux handlers. The Android-only branches for signals, guest child reaping, `SA_RESTART`, `signalfd4`,
+`getresuid`/`getresgid` and the `execve` checks are gone. Android now follows the Linux behavior: standard signals
+coalesce and realtime signals queue separately; `tkill`, `tgkill` and `rt_sigqueueinfo` keep the sender's pid and
+uid; `rt_sigpending` includes queued signals; POSIX timer signals keep their timer id, value and overrun in the
+process-wide pending set; host-forwarded signals keep sender details; `SA_RESTART` resumes interrupted child
+waits, pipe reads and signalfd reads; `signalfd4` uses the guest signal queues, so `poll`, `select` and `epoll` see
+pending guest signals; a NULL result pointer to `getresuid` or `getresgid` returns `EFAULT`; and `execve` fails
+with `EACCES` for a file without execute permission and closes `FD_CLOEXEC` descriptors at the point of no return,
+then loads Bionic's confined `linker64`. `test_signal_semantics`, `test_sigqueueinfo`, `test_posix_timers`,
+`test_compat_syscalls`, `test_sig_restart`, `test_signalfd`, `test_execve` and `android_noninterp_exec` cover these
+in Linux and Android runs.
 
 The separate environment bug is fixed. Android `execve` passes the caller's `envp` to the new image, including
 an empty environment. See the [Bionic regression](../../../Tests/Unit/android_noninterp_exec.c)

@@ -66,6 +66,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Android guests now keep the Linux `SA_RESTART` and `signalfd4` behavior: interrupted child waits, pipe reads and
   signalfd reads resume when the handler asks, and `signalfd4` reads the guest signal queues so `poll`, `select`
   and `epoll` see pending guest signals.
+- Android `execve` now fails with `EACCES` for a file without execute permission and closes `FD_CLOEXEC`
+  descriptors when the new image starts, matching Linux.
 - Added an [optional Android 15 boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
   for source checkouts. It decodes isolated ASCII percent escapes without calling ICU.
   Asgard still uses the stock framework by default.

@@ -85,7 +85,7 @@ struct ExecCandidate {
 // Opens `path` as the guest sees it and applies execve's checks. Returns 0 or a positive errno.
 // The open goes through the VFS, so /proc/self/exe is the running program (the raw host path
 // would be the emulator's own binary), BIFROST_ROOT confines it and the library overlay applies.
-int read_exec_candidate(Emulator& emu, const std::string& path, ExecCandidate& out, bool check_permission) {
+int read_exec_candidate(Emulator& emu, const std::string& path, ExecCandidate& out) {
     out = ExecCandidate{};
     int open_error = 0;
     std::unique_ptr<yggdrasil::Node> node = emu.vfs().open(path, O_RDONLY | O_CLOEXEC, 0, &open_error);
@@ -102,13 +102,11 @@ int read_exec_candidate(Emulator& emu, const std::string& path, ExecCandidate& o
     if (::fstat(fd, &st) != 0) return errno;
     if (S_ISDIR(st.st_mode)) return EACCES;
     if (!S_ISREG(st.st_mode)) return EACCES;
-    if (check_permission) {
-        // The kernel's own check on this exact file: execute permission for the caller,
-        // including a noexec mount.
-        char proc[48];
-        snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
-        if (::faccessat(AT_FDCWD, proc, X_OK, AT_EACCESS) != 0) return EACCES;
-    }
+    // The kernel's own check on this exact file: execute permission for the caller,
+    // including a noexec mount.
+    char proc[48];
+    snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
+    if (::faccessat(AT_FDCWD, proc, X_OK, AT_EACCESS) != 0) return EACCES;
     uint8_t head[256];
     const ssize_t got = ::pread(fd, head, sizeof(head), 0);
     if (got < 0) return errno;
@@ -218,7 +216,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     ExecCandidate candidate;
     int error = 0;
     for (int level = 0;; ++level) {
-        error = read_exec_candidate(emu, exec_path, candidate, !emu.android_runtime_);
+        error = read_exec_candidate(emu, exec_path, candidate);
         if (error || candidate.aarch64) break;
         std::string interpreter, interpreter_arg;
         const Shebang kind = parse_shebang(candidate.data, interpreter, interpreter_arg);
@@ -381,10 +379,10 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
         }
     }
     emu.timers().clear();  // execve destroys the POSIX timers
+    // The point of no return: descriptors marked FD_CLOEXEC close.
+    emu.fds().close_on_exec();
     if (!emu.android_runtime_) {
-        // The point of no return: descriptors marked FD_CLOEXEC close, and /proc/self/exe and
-        // /proc/self/maps name the new program (a multi-call redirect keeps the running one).
-        emu.fds().close_on_exec();
+        // /proc/self/exe and /proc/self/maps name the new program (a multi-call redirect keeps the running one).
         if (!redirected) {
             // The file actually opened (its descriptor's real path), so /proc/self/exe and
             // symlinked or sandboxed programs name the right file.
