@@ -480,6 +480,14 @@ CoreMark is added to the default benchmark set when `Tests/Unit/coremark.elf` is
 available; it can also be selected explicitly with `--bench coremark`. Its
 four CRCs are checked. The CoreMark source is not bundled with the repo.
 
+CoreMark-Pro is an optional local suite and is not bundled either. Run
+`bash Tools/Fetch/fetch-coremark-pro.sh` to fetch the pinned source and build
+the nine AArch64 programs under `build/coremark-pro/bin/` with the bundled musl
+toolchain. The build sets `USE_SINGLE_CONTEXT=1` because musl's thread stacks
+are too small for `parser-125k`'s recursive XML free. Check a workload with
+`./bifrost-emu build/coremark-pro/bin/core.exe -v1 -i1`. Keep results local:
+the upstream license has publication rules.
+
 ## Adding a test
 
 1. Add a self-checking AArch64 source under `Tests/Unit/` or `Tests/Apps/`.

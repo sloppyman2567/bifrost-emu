@@ -39,6 +39,16 @@ SHA-256). The font file itself is not in the repository. The stats panel draws t
 repository or of a normal build. Tracy is under the 3-clause BSD license (`Tools/tracy/LICENSE`); keep it with any build that
 contains Tracy that you pass on.
 
+## CoreMark-Pro (optional, not distributed)
+
+`Tools/Fetch/fetch-coremark-pro.sh` fetches EEMBC CoreMark-Pro at commit
+`4832cc67b0926c7a80a4b7ce0ce00f4640ea6bec` into the ignored
+`build/coremark-pro/` directory and cross-builds the nine AArch64 workloads
+with the bundled musl toolchain. The source and binaries are not part of the
+repository or a normal build. Upstream `LICENSE.md` has an acceptable-use
+agreement and Apache 2.0 terms; publishing scores has extra EEMBC rules. Keep
+results local unless those terms are met.
+
 ## Regression sources and generated fixtures
 
 Commit original `.c`, `.cpp` and `.s` test sources and the scripts that build
