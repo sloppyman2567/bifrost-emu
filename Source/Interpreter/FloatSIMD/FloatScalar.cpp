@@ -2,6 +2,7 @@
 // and the AdvSIMD scalar forms the decoder routes there (FMOV, FADD..FDIV,
 // FCMP, FCSEL, FCVT*, SCVTF/UCVTF, FRINT*, FMADD family, crypto SHA1H/SU).
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 namespace arm64emu {
 // AdvSIMD scalar forms whose Arm pseudocode is the vector operation with
 // one element. Each runs its vector encoding (bit 28 clear) through the
@@ -62,7 +63,7 @@ constexpr ScalarLaneForm kScalarLaneForms[] = {
     {0xFF80FC00, 0x7F008C00, 0xF, LaneShape::ShiftNarrow, false, false},
 };
 }  // namespace
-bool Emulator::exec_simd_scalar_lane(uint32_t op, CPU& cpu) {
+bool interp_exec_simd_scalar_lane(ExecutionContext& ctx, uint32_t op, CPU& cpu) {
     const ScalarLaneForm* form = nullptr;
     for (const ScalarLaneForm& f : kScalarLaneForms)
         if ((op & f.mask) == f.value) { form = &f; break; }
@@ -115,7 +116,7 @@ bool Emulator::exec_simd_scalar_lane(uint32_t op, CPU& cpu) {
     if (narrow || widen) vec &= ~(1u << 30);
     bool handled;
     try {
-        handled = exec_simd_dp_groups(SimdDpFields(vec), cpu);
+        handled = interp_exec_simd_dp_groups(ctx, SimdDpFields(vec), cpu);
     } catch (const DecodeError&) {
         handled = false;
     }
@@ -126,7 +127,7 @@ bool Emulator::exec_simd_scalar_lane(uint32_t op, CPU& cpu) {
     cpu.v[rd].hi = 0;
     return true;
 }
-void Emulator::exec_fp_scalar(const DecodedInst& d, CPU& cpu) {
+void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu) {
     uint32_t op = d.raw;
     uint8_t rn = (op >> 5) & 0x1F;
     uint8_t rd = op & 0x1F;
@@ -229,7 +230,7 @@ void Emulator::exec_fp_scalar(const DecodedInst& d, CPU& cpu) {
     // SRSRA/URSRA/SRI/SHL/SLI on Dn, SQSHL/UQSHL/SQSHLU on any size):
     // shared with the vector forms (FloatCommon.hpp).
     if (arm_simd_shift_imm(op, cpu)) return;
-    if (exec_simd_scalar_lane(op, cpu)) return;
+    if (interp_exec_simd_scalar_lane(ctx, op, cpu)) return;
     // FRECPX Sd/Dd (0x5EA1F800, bit 22 = double).
     if ((op & 0xFFBFFC00) == 0x5EA1F800) {
         if ((op >> 22) & 1) write_fp_d(cpu, rd, arm_frecpx(cpu, read_fp_d(cpu, rn)));

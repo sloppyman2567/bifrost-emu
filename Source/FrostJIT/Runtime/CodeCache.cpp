@@ -23,7 +23,7 @@
 #include "FrostJIT/Runtime/Generations.hpp"
 #include "FrostJIT/Runtime/SpinWait.hpp"
 #include "FrostJIT/Runtime/TranslationClock.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
@@ -48,7 +48,7 @@ std::atomic<uint64_t> FrostJIT::next_cache_generation_{1};
 thread_local const FrostJIT* FrostJIT::tls_cache_owner_ = nullptr;
 thread_local uint64_t FrostJIT::tls_cache_generation_ = 0;
 thread_local std::unique_ptr<FrostJIT::IblTable> FrostJIT::tls_ibl_;
-uint64_t (*FrostJIT::lookup_or_translate(Emulator& emu, uint64_t pc))(CPU*, Emulator*) {
+uint64_t (*FrostJIT::lookup_or_translate(ExecutionContext& emu, uint64_t pc))(CPU*, ExecutionContext*) {
     {
         std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
         auto it = blocks_.find(pc);
@@ -56,15 +56,15 @@ uint64_t (*FrostJIT::lookup_or_translate(Emulator& emu, uint64_t pc))(CPU*, Emul
     }
     return translate_and_lookup(emu, pc);
 }
-uint64_t (*FrostJIT::lookup_only(uint64_t pc))(CPU*, Emulator*) {
+uint64_t (*FrostJIT::lookup_only(uint64_t pc))(CPU*, ExecutionContext*) {
     std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
     return lookup_only_locked(pc);
 }
-uint64_t (*FrostJIT::lookup_only_locked(uint64_t pc))(CPU*, Emulator*) {
+uint64_t (*FrostJIT::lookup_only_locked(uint64_t pc))(CPU*, ExecutionContext*) {
     auto it = blocks_.find(pc);
     return it == blocks_.end() ? nullptr : it->second.fn;
 }
-uint64_t (*FrostJIT::translate_and_lookup(Emulator& emu, uint64_t pc))(CPU*, Emulator*) {
+uint64_t (*FrostJIT::translate_and_lookup(ExecutionContext& emu, uint64_t pc))(CPU*, ExecutionContext*) {
     BlockEntry entry;
     return translate_entry(emu, pc, entry) ? entry.fn : nullptr;
 }
@@ -112,13 +112,13 @@ bool FrostJIT::staged_entry_invalidated(uint64_t pc) {
 // A compile that found few free chunks recycles the oldest; one that ran the code budget out
 // asks the emulator for a successor. This runs with no table or compiler lock held;
 // Emulator::renew_jit retires this instance.
-bool FrostJIT::translate_entry(Emulator& emu, uint64_t pc, BlockEntry& out) {
+bool FrostJIT::translate_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out) {
     const bool found = compile_entry(emu, pc, out);
     if (recycle_wanted()) recycle_code_chunks();
-    if (renewal_wanted()) emu.renew_jit(this);
+    if (renewal_wanted()) emu.renew_jit(this, "code cache full");
     return found;
 }
-bool FrostJIT::compile_entry(Emulator& emu, uint64_t pc, BlockEntry& out) {
+bool FrostJIT::compile_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out) {
     TranslationClock clock;
     auto copy_locked = [&] {
         auto it = blocks_.find(pc);
@@ -192,8 +192,8 @@ bool FrostJIT::compile_entry(Emulator& emu, uint64_t pc, BlockEntry& out) {
     blocks_mutex_.unlock();
     return found;
 }
-uint64_t (*FrostJIT::lookup_call_target_slow(Emulator& emu, uint64_t pc,
-                                           int& instr_count))(CPU*, Emulator*) {
+uint64_t (*FrostJIT::lookup_call_target_slow(ExecutionContext& emu, uint64_t pc,
+                                           int& instr_count))(CPU*, ExecutionContext*) {
     note_indirect_lookup();
     // MT promotion is driven by atomic entry counters. Read-only table hits
     // need only a shared lock; a miss compiles through translate_entry.
@@ -356,20 +356,42 @@ void FrostJIT::dump_code_cache_stats() {
 }
 // Poll the preemption epoch with loads only: scratch = global epoch; compare
 // with the epoch this CPU was granted; the returned jne leaves on a mismatch.
-// MT code uses this instead of the ST edge budget, whose read-modify-write
-// serializes every back-edge through the store buffer. Overwrites RFLAGS.
+// MT code and ST back edges poll instead of spending the edge budget, whose
+// read-modify-write serializes every back-edge through the store buffer.
+// Overwrites RFLAGS.
 size_t FrostJIT::emit_preempt_poll(int cpu_reg, int scratch) {
     emit_preempt_compare(cpu_reg, scratch);
     return emit_jcc_rel32_placeholder(0x5);
 }
 void FrostJIT::emit_preempt_compare(int cpu_reg, int scratch) {
-    emit_mov_imm64(scratch, reinterpret_cast<uint64_t>(&g_jit_preempt_epoch));
-    note_host_reloc(HostReloc::Image);
-    if (scratch >= 8) emit_byte(0x45);
-    emit_byte(0x8B); emit_byte(static_cast<uint8_t>(((scratch & 7) << 3) | (scratch & 7)));  // mov s32,[s]
+    if (scratch == RAX) {
+        // Back edges run this every iteration: load through the 64-bit absolute form, one instruction fewer.
+        emit_byte(0xA1);  // mov eax,[moffs64]
+        emit_u64(reinterpret_cast<uint64_t>(&g_jit_preempt_epoch));
+        note_host_reloc(HostReloc::Image);
+    } else {
+        emit_mov_imm64(scratch, reinterpret_cast<uint64_t>(&g_jit_preempt_epoch));
+        note_host_reloc(HostReloc::Image);
+        if (scratch >= 8) emit_byte(0x45);
+        emit_byte(0x8B); emit_byte(static_cast<uint8_t>(((scratch & 7) << 3) | (scratch & 7)));  // mov s32,[s]
+    }
     if (scratch >= 8) emit_byte(0x44);
     emit_byte(0x3B); emit_byte(static_cast<uint8_t>(0x80 | ((scratch & 7) << 3) | (cpu_reg & 7)));
     emit_u32(offsetof(CPU, jit_epoch_seen));                                                // cmp s32,[cpu+seen]
+}
+// An ST slot is patched into a direct jmp with no budget, so a cycle of chained blocks would never return to the
+// dispatcher. As in emit_mt_chain_slot, only a backward edge can close a cycle, so only it polls, in front of the slot.
+// R11 is free at every slot (register passing never uses it, and the MT slot overwrites it at the same point).
+size_t FrostJIT::emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_layout) {
+    if (!target_pc || target_pc > current_start_pc_ || dbg().no_chain) return SIZE_MAX;
+    emit_preempt_compare(cpu_reg, R11);
+    if (ret_layout) {
+        // The original layout's unpatched slot is a ret; a moved epoch takes one of its own.
+        emit_byte(0x74); emit_byte(0x01);  // je over the ret
+        emit_ret();
+        return SIZE_MAX;
+    }
+    return emit_jcc_rel8_placeholder(5);  // jne past the slot, into its cold exit
 }
 std::unique_ptr<FrostJIT::MtEdge> FrostJIT::new_mt_edge() {
     if (!mt_edge_slab_ || mt_edge_next_ == MtEdgeSlab::kSize) {

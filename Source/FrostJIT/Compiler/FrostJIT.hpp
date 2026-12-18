@@ -13,7 +13,7 @@
 // A hot block that Carry would translate differently is translated again (Carry/HotSide.cpp).
 // The compiled block is a function:
 //
-//     uint64_t block_fn(CPU* cpu /*RDI*/, Emulator* emu /*RSI*/);
+//     uint64_t block_fn(CPU* cpu /*RDI*/, ExecutionContext* emu /*RSI*/);
 //
 // Returns the next guest PC (also left in RAX by every exit).
 //
@@ -28,7 +28,7 @@
 //   a self-loop pins up to four guest registers in R12-R15, and two more in RSI and RDI when
 //   nothing in it can call out (PIN_REGS). Simple loops can also keep three
 //   read-only values in R9, R11 and R8 (INVARIANT_PIN_REGS).
-//   The Emulator* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
+//   The ExecutionContext* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
 // ── Guest state in CPU ──────────────────────────────────────────────────
 //   regs[0..30], sp, pc and the NZCV image (nzcv_host) at REGS_OFF, SP_OFF,
@@ -42,6 +42,7 @@
 // in the interpreter instead.
 #pragma once
 #include "Interpreter/Decoder/Decoder.hpp"
+#include "System/Memory/Memory.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/Backend/CpuFeatures.hpp"
 #include "FrostJIT/Runtime/CodeInvalidation.hpp"
@@ -69,7 +70,7 @@
 #include <vector>
 namespace arm64emu {
 struct CPU;
-class Emulator;
+class ExecutionContext;
 class Memory;
 class PersistentCache;
 struct ProfReport;
@@ -82,24 +83,24 @@ struct regalloc_stats_t {
     uint64_t rematerialized = 0, rematerializable_spills_avoided = 0;
 };
 // Interpreter step function (called inline by JIT for unsupported ops).
-extern "C" void jit_interp_step(Emulator* emu, CPU* cpu);
+extern "C" void jit_interp_step(ExecutionContext* emu, CPU* cpu);
 // The native FP correctness guard, separately attributed in fallback profiles.
-extern "C" void jit_fp_interp_step(Emulator* emu, CPU* cpu);
+extern "C" void jit_fp_interp_step(ExecutionContext* emu, CPU* cpu);
 // BIFROST_FAULT_TRACE memory-guard exit: jit_interp_step with the block's
 // start pc recorded for the [fault] line (InterpreterBridge.cpp).
-extern "C" void jit_guard_step(Emulator* emu, CPU* cpu, uint64_t block_pc);
+extern "C" void jit_guard_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc);
 // Returns cpu->pc. block_pc is read only under BIFROST_FAULT_TRACE.
-extern "C" uint64_t jit_fault_step(Emulator* emu, CPU* cpu, uint64_t block_pc);
+extern "C" uint64_t jit_fault_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc);
 // BIFROST_BLOCK_TRACE prologue hook: logs one block entry (InterpreterBridge.cpp).
 extern "C" void jit_trace_block_entry(CPU* cpu, uint64_t block_pc, uint64_t fwd);
-extern "C" void jit_vdso_clock_svc(Emulator* emu, CPU* cpu, uint64_t svc_pc);
+extern "C" void jit_vdso_clock_svc(ExecutionContext* emu, CPU* cpu, uint64_t svc_pc);
 // Host-native memcpy/memmove/memset (NativeLibc.hpp), called from the top of the block that starts a guest routine.
 // Returns 1 when it did the whole routine and set cpu->pc to the return address, 0 when the guest routine must run.
-extern "C" uint32_t jit_native_libc(Emulator* emu, CPU* cpu, uint32_t kind);
-extern "C" void jit_native_svc(Emulator* emu, CPU* cpu, uint64_t svc_pc);
-extern "C" uint64_t jit_ldxr(Emulator* emu, CPU* cpu, uint64_t addr, int width);
-extern "C" uint64_t jit_stxr(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
-extern "C" void jit_stlr(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
+extern "C" uint32_t jit_native_libc(ExecutionContext* emu, CPU* cpu, uint32_t kind);
+extern "C" void jit_native_svc(ExecutionContext* emu, CPU* cpu, uint64_t svc_pc);
+extern "C" uint64_t jit_ldxr(ExecutionContext* emu, CPU* cpu, uint64_t addr, int width);
+extern "C" uint64_t jit_stxr(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
+extern "C" void jit_stlr(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
 extern "C" void jit_excl_lock_slow(std::atomic<uint64_t>* word);
 void bifrost_prof_init(class FrostJIT* jit);
 class FrostJIT : private LeanPrescan {
@@ -113,11 +114,13 @@ public:
     static void force_rwx_code_buffers();
     FrostJIT(const FrostJIT&) = delete;
     FrostJIT& operator=(const FrostJIT&) = delete;
+    // Set before translating. Standalone SVC exits have no Linux syscall or thunk ABI.
+    void use_guest_svc_exits() { guest_svc_exits_ = true; }
     void set_direct_window(uint8_t* base, const Memory* mem = nullptr) {
         window_base_ = base;
         guest_memory_ = mem;
     }
-    uint64_t run_block(CPU& cpu, Emulator& emu);
+    uint64_t run_block(CPU& cpu, ExecutionContext& emu);
     // Native entry scope, also usable by embedders calling a compiled fn directly.
     // Nested native calls/chains share the current scope; host faults elsewhere
     // are never recovered merely because a scope is active.
@@ -134,25 +137,25 @@ public:
     static bool redirect_memory_fault(int signo, void* info, void* context);
     // Returns the block's fn pointer, translating if needed.
     // If the block is interp_only, returns nullptr (caller falls back to interpreter).
-    uint64_t (*lookup_or_translate(Emulator& emu, uint64_t pc))(CPU*, Emulator*);
-    uint64_t (*lookup_only(uint64_t pc))(CPU*, Emulator*);
+    uint64_t (*lookup_or_translate(ExecutionContext& emu, uint64_t pc))(CPU*, ExecutionContext*);
+    uint64_t (*lookup_only(uint64_t pc))(CPU*, ExecutionContext*);
     // Code-generation/trace callers already hold blocks_mutex_.
-    uint64_t (*lookup_only_locked(uint64_t pc))(CPU*, Emulator*);
-    uint64_t (*translate_and_lookup(Emulator& emu, uint64_t pc))(CPU*, Emulator*);
+    uint64_t (*lookup_only_locked(uint64_t pc))(CPU*, ExecutionContext*);
+    uint64_t (*translate_and_lookup(ExecutionContext& emu, uint64_t pc))(CPU*, ExecutionContext*);
     // Cache hits are thread-local; misses copy metadata under blocks_mutex_.
     // A null fn is a cached interpreter decision, not a translation miss.
-    uint64_t (*lookup_call_target(Emulator& emu, uint64_t pc, int& instr_count))(CPU*, Emulator*) {
+    uint64_t (*lookup_call_target(ExecutionContext& emu, uint64_t pc, int& instr_count))(CPU*, ExecutionContext*) {
         sync_dispatch_cache();
         if (pc == tls_last_block_.pc) {
             note_last_cache_hit();
             instr_count = tls_last_block_.instr_count;
             return tls_last_block_.fn;
         }
-        uint64_t (*fn)(CPU*, Emulator*) = nullptr;
+        uint64_t (*fn)(CPU*, ExecutionContext*) = nullptr;
         if (inline_cache_lookup(pc, &fn, instr_count)) return fn;
         return lookup_call_target_slow(emu, pc, instr_count);
     }
-    uint64_t (*lookup_call_target_slow(Emulator& emu, uint64_t pc, int& instr_count))(CPU*, Emulator*);
+    uint64_t (*lookup_call_target_slow(ExecutionContext& emu, uint64_t pc, int& instr_count))(CPU*, ExecutionContext*);
     // ── Function Multi-Versioning (FMV) ─────────────────────────────
     // The JIT queries these flags at codegen time to decide which x86
     // instruction sequence to emit for hot operations. For example,
@@ -204,11 +207,11 @@ public:
     // ordering (we don't need cross-thread synchronization, just atomic
     // increments to avoid torn writes).
     std::atomic<uint64_t> blocks_translated{0};
-    // Debug: when non-zero, the next translate_block at this pc dumps its IR
+    // Debug: when set to a guest PC, the next translate_block at this pc dumps its IR
     // + emitted x86 regardless of BIFROST_JIT_DUMP/BIFROST_DUMP_PC (used by
     // the verify divergence handler — dlopen'd-library block pcs shift with
     // the env/binary, so a fixed BIFROST_DUMP_PC can't target them).
-    std::atomic<uint64_t> force_dump_pc_{0};
+    std::atomic<uint64_t> force_dump_pc_{UINT64_MAX};
     std::atomic<uint64_t> blocks_executed{0};
     std::atomic<uint64_t> instructions_executed{0};
     std::atomic<uint64_t> cache_hits{0};
@@ -280,9 +283,9 @@ public:
     // a real PC with a null fn is a cached interpreter fallback.
     struct LastBlockCache {
         uint64_t pc = ~0ULL;
-        uint64_t (*fn)(CPU*, Emulator*) = nullptr;
+        uint64_t (*fn)(CPU*, ExecutionContext*) = nullptr;
         int instr_count = 0;
-        uint64_t (*chain)(CPU*, Emulator*) = nullptr;  // chain-skip entry, if any
+        uint64_t (*chain)(CPU*, ExecutionContext*) = nullptr;  // chain-skip entry, if any
     };
     static thread_local LastBlockCache tls_last_block_;
     static thread_local const FrostJIT* tls_cache_owner_;
@@ -439,7 +442,7 @@ public:
     void bind_ibl(CPU& cpu);  // Dispatch.cpp
     // Record a dispatched block's chain-skip entry. Only this thread reads
     // the table, and only from generated code it runs itself.
-    void ibl_note(uint64_t pc, uint64_t (*chain)(CPU*, Emulator*)) {
+    void ibl_note(uint64_t pc, uint64_t (*chain)(CPU*, ExecutionContext*)) {
         IblTable* table = tls_ibl_.get();
         if (!chain || !table) return;
         IblEntry* e = &table->entries[(pc >> 2) & table->mask];
@@ -491,9 +494,9 @@ public:
     static constexpr int INLINE_CACHE_MIN_SETS = 256;
     struct InlineCacheEntry {
         uint64_t pc = ~0ULL;
-        uint64_t (*fn)(CPU*, Emulator*) = nullptr;
+        uint64_t (*fn)(CPU*, ExecutionContext*) = nullptr;
         int instr_count = 0;
-        uint64_t (*chain)(CPU*, Emulator*) = nullptr;  // chain-skip entry, if any
+        uint64_t (*chain)(CPU*, ExecutionContext*) = nullptr;  // chain-skip entry, if any
     };
     struct InlineCacheSet {
         InlineCacheEntry ways[2];
@@ -543,8 +546,8 @@ public:
     void note_indirect_lookup() {
         if (__builtin_expect(dispatch_stats_enabled_, 0)) ++tls_dispatch_stats_.indirect;
     }
-    void inline_cache_insert(uint64_t pc, uint64_t (*fn)(CPU*, Emulator*), int count,
-                             uint64_t (*chain)(CPU*, Emulator*) = nullptr) {
+    void inline_cache_insert(uint64_t pc, uint64_t (*fn)(CPU*, ExecutionContext*), int count,
+                             uint64_t (*chain)(CPU*, ExecutionContext*) = nullptr) {
         if (!tls_inline_cache_) return;
         auto* set = &tls_inline_cache_[inline_cache_set(pc)];
         if (set->ways[0].pc != pc) {
@@ -575,9 +578,9 @@ public:
     // written pc+fn together (slow path), so `e.pc == pc` alone identifies
     // a valid entry (empty = ~0ULL sentinel, never a real guest PC) —
     // Null fn entries cache interpreter fallback decisions.
-    inline bool inline_cache_lookup(uint64_t pc, uint64_t (**fn)(CPU*, Emulator*),
+    inline bool inline_cache_lookup(uint64_t pc, uint64_t (**fn)(CPU*, ExecutionContext*),
                                     int& instr_count,
-                                    uint64_t (**chain)(CPU*, Emulator*) = nullptr) {
+                                    uint64_t (**chain)(CPU*, ExecutionContext*) = nullptr) {
         InlineCacheSet* sets = tls_inline_cache_;
         if (__builtin_expect(!sets, 0)) return false;
         auto& set = sets[inline_cache_set(pc)];
@@ -736,6 +739,9 @@ public:
     // MT preemption poll (loads only); returns the jne-to-cold patch offset.
     size_t emit_preempt_poll(int cpu_reg, int scratch);
     void emit_preempt_compare(int cpu_reg, int scratch);  // leaves the flags for a JNE on expiry
+    // ST slot of a backward edge: the same poll in front of the slot. Returns the jne to patch past the
+    // slot (chain-skip), or SIZE_MAX (forward edge, or the original layout, which returns by its own ret).
+    size_t emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_layout);
     // Chain-skip BR/BLR/RET exit: jump through the IBL table on a hit.
     void emit_indirect_branch_probe();
     bool emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch = false);
@@ -819,9 +825,9 @@ public:
     void release_resources();
     // The instance whose generated code the calling thread is executing (the innermost
     // run_block scope), or the emulator's current one. Helpers that generated code calls
-    // must use it, not Emulator::jit(): after a renewal the two differ until the thread
+    // must use it, not emu.current_jit(): after a renewal the two differ until the thread
     // returns to its dispatcher. Per-thread instances keep the legacy lookup.
-    static FrostJIT* running(Emulator& emu);
+    static FrostJIT* running(ExecutionContext& emu);
     // Multithread-safe transition (see mt_active_): retire legacy slots and
     // permanently disable rewrites of published instructions. Called from the thread
     // spawn paths BEFORE the second vCPU's host thread starts. No-op after
@@ -849,7 +855,7 @@ public:
     // Runs the SVC a block left pending in cpu.jit_svc_pc. Returns false when
     // cpu.pc moved first (signal delivery, debugger): the instruction then runs
     // wherever the guest resumes it.
-    bool run_pending_svc(CPU& cpu, Emulator& emu);
+    bool run_pending_svc(CPU& cpu, ExecutionContext& emu);
     static constexpr int REGS_OFF   = 0;
     static constexpr int SP_OFF     = 256;
     static constexpr int PC_OFF     = 264;
@@ -1020,6 +1026,7 @@ private:
     // the compiler until the core adopts the result under the exclusive table lock. The core is its own compiler for
     // single-thread code and wherever compiles are serialized.
     FrostJIT* core_ = this;
+    bool guest_svc_exits_ = false;
     class TranslationClock;    // Runtime/TranslationClock.hpp
     static constexpr size_t kMaxCompilers = 16;
     explicit FrostJIT(FrostJIT& core);        // a compiler of `core`
@@ -1034,9 +1041,9 @@ private:
     size_t pool_waiters_ = 0, done_waiters_ = 0;
     std::atomic<int> parallel_compiles_{-1};  // decided at the first multithreaded compile: 0 serialized, else how many compilers
     std::chrono::steady_clock::time_point compiles_paused_until_{};  // a fork is waiting for the compilers to drain
-    bool parallel_compiles(Emulator& emu);
-    int set_up_compilers(Emulator& emu);
-    bool compile_entry_parallel(Emulator& emu, uint64_t pc, BlockEntry& out, TranslationClock& clock);
+    bool parallel_compiles(ExecutionContext& emu);
+    int set_up_compilers(ExecutionContext& emu);
+    bool compile_entry_parallel(ExecutionContext& emu, uint64_t pc, BlockEntry& out, TranslationClock& clock);
     FrostJIT* claim_compiler(uint64_t pc);    // null: another thread translated pc meanwhile
     void release_compiler(FrostJIT* compiler, uint64_t pc);
     void adopt_staged(FrostJIT& compiler, uint64_t pc, BlockEntry& out);  // on the core, under the exclusive table lock
@@ -1304,7 +1311,7 @@ private:
         // Fields are grouped by size so that the entry, and its node in
         // blocks_ (one per translation, ~700k in an Android game), carry no
         // padding. Code-buffer offsets fit 32 bits (CODE_BUF_SIZE).
-        uint64_t (*fn)(CPU*, Emulator*) = nullptr;
+        uint64_t (*fn)(CPU*, ExecutionContext*) = nullptr;
         // Chain-skip entry point (BIFROST_CHAIN_SKIP=1): a second entry into
         // the block PAST the prologue (push/frame/reg-setup), at the block
         // body (vec-cache prologue loads included). Chain slots patch to
@@ -1312,7 +1319,7 @@ private:
         // frame teardown AND the successor's prologue — the chain root's
         // 32 KB unified frame is reused by every block in the chain. NULL
         // when chain-skip is disabled (chain slots then target `fn`).
-        uint64_t (*chain_entry)(CPU*, Emulator*) = nullptr;
+        uint64_t (*chain_entry)(CPU*, ExecutionContext*) = nullptr;
         uint64_t chain_target_pc = 0;  // statically-known next PC, or 0
         uint64_t taken_chain_target_pc = 0;  // taken-path target, or 0
         uint64_t verify_count = 0;
@@ -1352,8 +1359,7 @@ private:
         uint32_t reg_pass = 0;          // 1 + index into reg_pass_ (register passing, RegisterPassing.cpp); 0: none
         uint32_t chain_patch_off = 0;   // offset of the 5-byte chain slot in code_buf_
         uint32_t taken_chain_patch_off = 0;   // offset of the taken-path slot
-        uint32_t selfloop_patch_off = 0;  // ST jump slot or MT guarded body edge
-        uint16_t selfloop_jcc_back = 0;   // ST: slot offset minus the retargeted jcc's offset (0: none)
+        uint32_t selfloop_patch_off = 0;  // ST `je rel32` slot or MT guarded body edge
         uint32_t emitted_bytes = 0;    // actual host code size
         int     instr_count = 0;      // number of ARM64 instructions in this block
         int     interp_only_count = 0; // number of ARM instructions to step for interp_only blocks
@@ -1522,9 +1528,9 @@ private:
     // Finds or compiles pc and copies its published entry. Returns false when
     // translation produced no entry. Never returns holding blocks_mutex_.
     // MT compiles run under the shared lock; ST keeps the exclusive path.
-    bool translate_entry(Emulator& emu, uint64_t pc, BlockEntry& out);
+    bool translate_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out);
     // translate_entry without the renewal check that follows it.
-    bool compile_entry(Emulator& emu, uint64_t pc, BlockEntry& out);
+    bool compile_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out);
     // Contended acquisitions add their wait to table_lock_wait_ns.
     void lock_table_shared();
     void lock_table();
@@ -1597,7 +1603,7 @@ private:
     bool record_needs_proof_ = false;  // a PC whose emitter is not eligible for typed recording
     bool record_unrecordable_ = false;
     CompileCapture* oracle_out_ = nullptr;
-    bool disk_cache_ready(Emulator& emu);
+    bool disk_cache_ready(ExecutionContext& emu);
     void start_record_compile();
     bool begin_recording(uint64_t start_pc);
     void capture_compile(CompileCapture& c, uint64_t start_pc, size_t block_start,
@@ -1605,10 +1611,10 @@ private:
     void discard_oracle_effects(size_t edge_mark, size_t flagdep_mark);
     bool typed_shape(const CompileCapture& a) const;
     int build_record(const CompileCapture& a, const CompileCapture* proof, std::vector<uint8_t>& out);
-    void finish_recording(Emulator& emu, uint64_t start_pc, size_t block_start,
+    void finish_recording(ExecutionContext& emu, uint64_t start_pc, size_t block_start,
                           const BlockEntry& entry, bool inlined_leaf);
     bool verify_against_store(uint64_t start_pc, const std::vector<uint8_t>& fresh);
-    uint64_t (*install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*);
+    uint64_t (*install_cached(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*);
     void append_fault_site(size_t site, size_t stub);
     BlockProfileCounts block_profile_snapshot() const;
     void block_profile_restore(const BlockProfileCounts& counts);
@@ -1662,7 +1668,7 @@ private:
     void emit_mov_reg(int dst, int src);
     void emit_load(int dst, int base, int32_t off);
     void emit_store(int base, int32_t off, int src);
-    // Emulator* of the running CPU (CPU::jit_emu, stored by every prologue).
+    // ExecutionContext* of the running CPU (CPU::jit_emu, stored by every prologue).
     void emit_load_emu(int dst);
     void emit_store_emu(int src);
     void emit_load32(int dst, int base, int32_t off);
@@ -2584,17 +2590,15 @@ private:
     // chain-skip epilogue emits the IBL probe before its cold exit.
     bool indirect_exit_ = false;
     // Self-loop chaining state (reset at translate_block start).
-    // When a BRCOND's taken target == block start PC, a 5-byte jmp slot is
-    // emitted on the taken path. translate_block patches it to jump directly
+    // When a BRCOND's taken target == block start PC, an epoch poll and a
+    // `je rel32` slot are emitted on the taken path (ST). translate_block patches it to jump directly
     // to the block body start (block_body_start_off_), creating a tight loop
     // that skips the epilogue/dispatcher/prologue.
     bool    has_selfloop_slot_ = false;
     // The callback-sentinel compare of a published MT self-loop runs once on entry, not on every iteration
     // (emit_selfloop_stop_entry_check); the back edge then emits no compare of its own.
     bool    selfloop_stop_hoisted_ = false;
-    size_t  selfloop_patch_off_ = 0;     // offset of the 5-byte jmp slot
-    size_t  selfloop_jcc_off_ = 0;       // the 6-byte jcc whose target is that slot with nothing between (0: none)
-    void note_selfloop_jcc(size_t jcc_patch, size_t taken_label);
+    size_t  selfloop_patch_off_ = 0;     // ST: offset of the epoch poll's 6-byte `je rel32` slot
     size_t  selfloop_target_off_ = 0;    // where the patched slot jumps: the body, or the reconcile stub
     bool    selfloop_reconcile_after_ = false;  // an ST back-edge still owes its reconcile stub
     size_t  block_body_start_off_ = 0;   // offset of block body (after prologue)
@@ -2808,7 +2812,7 @@ private:
     // Does NOT clear flags_in_host_ — the caller manages that.
     void materialize_flags_to_pstate(bool preserve_flags = true, bool dead = false);
     // Translation entry point.
-    uint64_t (*translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*);
+    uint64_t (*translate_block(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*);
 private:
     // BlockFrame.cpp: size the unchained frame and choose vector/FP caches before emission.
     uint32_t prepare_block_frame(const IRBlock& ir_block);

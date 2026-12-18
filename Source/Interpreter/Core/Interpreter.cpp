@@ -1,21 +1,21 @@
 // Interpreter.cpp — ARM64 instruction interpreter.
 //
-// This file implements Emulator::execute(), which decodes and executes
-// a single ARM64 instruction. The decode logic is shared with the JIT
-// (Source/FrostJIT/Compiler/FrostJIT.cpp) via Decoder.hpp.
+// This file implements interp_execute(), which decodes and executes a single
+// ARM64 instruction for an ExecutionContext. The decode logic is shared with
+// the JIT (Source/FrostJIT/Compiler/FrostJIT.cpp) via Decoder.hpp.
 //
 // When adding a new instruction:
 //   1. Add the decode in Source/Interpreter/Decoder/Decoder.cpp (sets InstClass)
-//   2. Add the execute case here (or execute_fp / execute_branch)
+//   2. Add the execute case here (or interp_execute_fp / interp_execute_branch)
 //   3. Add IR translate in Source/FrostJIT/IR/Translate/*.cpp + codegen in
 //      Source/FrostJIT/CodeGen/ + gate in Source/FrostJIT/Compiler/BlockCompiler.cpp
-#include "System/Core/Emulator.hpp"
+#include "Interpreter/Core/Interpreter.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
 #include "System/Core/CrashReport.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "FrostJIT/Runtime/FallbackProfile.hpp"
-#include "System/Loader/DynamicLinker.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -93,7 +93,8 @@ void dump_decode_error(const CPU& cpu, const Memory& mem, uint32_t inst) {
     if (!dbg().dbg_guard && !dbg().crash_dump && !dbg().trace_crash) return;
     report_crash(cpu, mem, "decode error", cpu.pc, &inst);
 }
-void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
+void interp_execute(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU& cpu) {
+    Memory& mem = ctx.mem();
     // BIFROST_WATCH / BIFROST_WRITE_TRACE support: snapshot pc so
     // Memory::write can attribute stores (one cached branch when unset).
     if (dbg().need_store_pc()) Memory::note_interp_pc(cpu.pc);
@@ -266,10 +267,10 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 return;
             }
             // ── FMOV Vd.D[1], Rn / FMOV Rn, Vm.D[1] ──────────────────
-            // (Moved to Source/Interpreter/FloatSIMD/Dispatch.cpp — execute_fp().)
+            // (Moved to Source/Interpreter/FloatSIMD/Dispatch.cpp — interp_execute_fp().)
             case InstClass::FMOV_VD1:
             case InstClass::FMOV_RVD1:
-                execute_fp(inst, next_pc, cpu, d);
+                interp_execute_fp(ctx, inst, next_pc, cpu, d);
                 return;
             // ── Branches & system (moved to Source/Interpreter/Core/BranchSystem.cpp) ──
             case InstClass::B:
@@ -289,7 +290,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
             case InstClass::HINT:
             case InstClass::MRS_SYS:
             case InstClass::MSR_SYS:
-                execute_branch(inst, next_pc, cpu, d);
+                interp_execute_branch(ctx, inst, next_pc, cpu, d);
                 return;
             // ── ADR / ADRP ────────────────────────────────────────────
             case InstClass::ADR:
@@ -370,7 +371,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 uint8_t imms = (d.raw >> 10) & 0x3F;
                 int width = d.sf ? 64 : 32;
                 if (!d.sf && (immr & 0x20 || imms & 0x20)) {
-                    dump_decode_error(cpu, mem_, inst);
+                    dump_decode_error(cpu, mem, inst);
                     throw DecodeError(cpu.pc, inst);
                 }
                 uint64_t src = cpu.regs[d.rn];
@@ -537,7 +538,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     case 1: res = a | imm_val; break;
                     case 2: res = a ^ imm_val; break;
                     case 3: res = a & imm_val; set_flags = true; break;
-                    default: dump_decode_error(cpu, mem_, inst);
+                    default: dump_decode_error(cpu, mem, inst);
                     throw DecodeError(cpu.pc, inst);
                 }
                 if (!d.sf) res &= 0xFFFFFFFF;
@@ -651,7 +652,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     case 1: res = a | b; break;   // ORR (N=0) or ORN (N=1)
                     case 2: res = a ^ b; break;   // EOR (N=0) or EON (N=1)
                     case 3: res = a & b; set_flags = true; break; // ANDS (N=0) or BICS (N=1)
-                    default: dump_decode_error(cpu, mem_, inst);
+                    default: dump_decode_error(cpu, mem, inst);
                     throw DecodeError(cpu.pc, inst);
                 }
                 if (!d.sf) res &= 0xFFFFFFFF;
@@ -681,7 +682,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                         case InstClass::CSINC: res = b + 1; break;
                         case InstClass::CSINV: res = ~b;    break;
                         case InstClass::CSNEG: res = -b;    break;
-                        default: dump_decode_error(cpu, mem_, inst);
+                        default: dump_decode_error(cpu, mem, inst);
                     throw DecodeError(cpu.pc, inst);
                     }
                 }
@@ -987,7 +988,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     //   - esize=8 (D-form): 8 bytes (all of v_lo)
                     //   - esize=16 (Q-form): 16 bytes (v_lo + v_hi)
                     //
-                    //   mem_.write(addr, &v[rt].lo, esize, ...)
+                    //   mem.write(addr, &v[rt].lo, esize, ...)
                     // with esize=16, which read 16 bytes from the 8-byte
                     // v[rt].lo field — a buffer overread that wrote v[rt].lo
                     // (8 bytes) + v[rt+1].lo (8 garbage bytes from the NEXT
@@ -1004,8 +1005,8 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                         if (esize <= 8) {
                             // S/D-form: read esize bytes into v_lo, zero v_hi.
                             uint64_t lo1 = 0, lo2 = 0;
-                            mem_.read(addr, &lo1, esize);
-                            mem_.read(addr + esize, &lo2, esize);
+                            mem.read(addr, &lo1, esize);
+                            mem.read(addr + esize, &lo2, esize);
                             cpu.v[d.rt].lo = lo1;
                             cpu.v[d.rt].hi = 0;
                             cpu.v[d.rt2].lo = lo2;
@@ -1013,10 +1014,10 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                         } else {
                             // Q-form (esize=16): read 16 bytes = lo + hi.
                             uint64_t lo1, hi1, lo2, hi2;
-                            mem_.read(addr, &lo1, 8);
-                            mem_.read(addr + 8, &hi1, 8);
-                            mem_.read(addr + 16, &lo2, 8);
-                            mem_.read(addr + 24, &hi2, 8);
+                            mem.read(addr, &lo1, 8);
+                            mem.read(addr + 8, &hi1, 8);
+                            mem.read(addr + 16, &lo2, 8);
+                            mem.read(addr + 24, &hi2, 8);
                             cpu.v[d.rt].lo = lo1;
                             cpu.v[d.rt].hi = hi1;
                             cpu.v[d.rt2].lo = lo2;
@@ -1025,22 +1026,22 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     } else {
                         if (esize <= 8) {
                             // S/D-form: write esize bytes from v_lo.
-                            mem_.write(addr, &cpu.v[d.rt].lo, esize);
-                            mem_.write(addr + esize, &cpu.v[d.rt2].lo, esize);
+                            mem.write(addr, &cpu.v[d.rt].lo, esize);
+                            mem.write(addr + esize, &cpu.v[d.rt2].lo, esize);
                         } else {
                             // Q-form (esize=16): write v_lo (8 bytes) then
                             // v_hi (8 bytes) for each register.
-                            mem_.write(addr, &cpu.v[d.rt].lo, 8);
-                            mem_.write(addr + 8, &cpu.v[d.rt].hi, 8);
-                            mem_.write(addr + 16, &cpu.v[d.rt2].lo, 8);
-                            mem_.write(addr + 24, &cpu.v[d.rt2].hi, 8);
+                            mem.write(addr, &cpu.v[d.rt].lo, 8);
+                            mem.write(addr + 8, &cpu.v[d.rt].hi, 8);
+                            mem.write(addr + 16, &cpu.v[d.rt2].lo, 8);
+                            mem.write(addr + 24, &cpu.v[d.rt2].hi, 8);
                         }
                     }
                 } else {
                     if (d.is_load) {
                         uint64_t v1 = 0, v2 = 0;
-                        mem_.read(addr, &v1, esize);
-                        mem_.read(addr + esize, &v2, esize);
+                        mem.read(addr, &v1, esize);
+                        mem.read(addr + esize, &v2, esize);
                         if (opc == 1) {  // LDPSW: sign-extend both words to 64
                             v1 = sign_extend(v1, 32);
                             v2 = sign_extend(v2, 32);
@@ -1048,8 +1049,8 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                         if (d.rt  != 31) cpu.regs[d.rt]  = v1;
                         if (d.rt2 != 31) cpu.regs[d.rt2] = v2;
                     } else {
-                        mem_.write(addr, &s1, esize);
-                        mem_.write(addr + esize, &s2, esize);
+                        mem.write(addr, &s1, esize);
+                        mem.write(addr + esize, &s2, esize);
                     }
                 }
                 if (d.mode == 1 || d.mode == 3) {
@@ -1083,14 +1084,14 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 if (d.atom_op >= 0xC) {
                     uint64_t old = 0;
                     uint64_t cmp = cpu.regs[d.rs] & mask;
-                    mem_.compare_exchange(base, cmp, cpu.regs[d.rt] & mask, width_bytes, &old);
+                    mem.compare_exchange(base, cmp, cpu.regs[d.rt] & mask, width_bytes, &old);
                     // OLD value goes to Ws (rs), NOT Wt (rt). Guard XZR.
                     if (d.rs != 31) cpu.regs[d.rs] = old;
                     return;
                 }
                 // Other LSE atomics (LDADD/LDCLR/LDEOR/LDSET/SMAX/SMIN/UMAX/UMIN).
                 uint64_t a = 0, b = cpu.regs[d.rs];
-                mem_.read(base, &a, width_bytes);
+                mem.read(base, &a, width_bytes);
                 a &= mask;
                 b &= mask;
                 uint64_t newv = 0;
@@ -1116,7 +1117,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                         default:  newv = a & mask; break;
                     }
                     uint64_t observed;
-                    if (mem_.compare_exchange(base, a, newv, width_bytes, &observed)) break;
+                    if (mem.compare_exchange(base, a, newv, width_bytes, &observed)) break;
                     a = observed;
                 }
                 if (returns_old) cpu.regs[d.rt] = a;
@@ -1135,8 +1136,8 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     uint64_t addr = base + d.disp;
                     if (d.is_load) {
                         uint64_t lo = 0, hi = 0;
-                        mem_.read(addr, &lo, std::min(nbytes, 8));
-                        if (nbytes > 8) mem_.read(addr + 8, &hi, nbytes - 8);
+                        mem.read(addr, &lo, std::min(nbytes, 8));
+                        if (nbytes > 8) mem.read(addr + 8, &hi, nbytes - 8);
                         cpu.v[d.rt].lo = lo;
                         cpu.v[d.rt].hi = (nbytes >= 16) ? hi : 0;
                     } else {
@@ -1153,8 +1154,8 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                             }
                             fprintf(stderr, "\n");
                         }
-                        mem_.write(addr, &lo, std::min(nbytes, 8));
-                        if (nbytes > 8) mem_.write(addr + 8, &hi, nbytes - 8);
+                        mem.write(addr, &lo, std::min(nbytes, 8));
+                        if (nbytes > 8) mem.write(addr + 8, &hi, nbytes - 8);
                     }
                     return;
                 }
@@ -1162,7 +1163,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 int width_bytes = 1 << size;
                 if (d.is_load) {
                     uint64_t v = 0;
-                    mem_.read(addr, &v, width_bytes);
+                    mem.read(addr, &v, width_bytes);
                     if (d.rt != 31) {
                         v = extend_loaded(v, opc, width_bytes);
                         cpu.regs[d.rt] = v;
@@ -1172,7 +1173,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     uint64_t mask = (width_bytes == 8) ? ~0ULL
                                   : ((1ULL << (width_bytes * 8)) - 1);
                     v &= mask;
-                    mem_.write(addr, &v, width_bytes);
+                    mem.write(addr, &v, width_bytes);
                 }
                 return;
             }
@@ -1200,16 +1201,16 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     int nbytes = is_q ? 16 : (1 << size);
                     if (d.is_load) {
                         uint64_t lo = 0, hi = 0;
-                        mem_.read(addr, &lo, std::min(nbytes, 8));
-                        if (nbytes > 8) mem_.read(addr + 8, &hi, nbytes - 8);
+                        mem.read(addr, &lo, std::min(nbytes, 8));
+                        if (nbytes > 8) mem.read(addr + 8, &hi, nbytes - 8);
                         cpu.v[d.rt].lo = lo;
                         cpu.v[d.rt].hi = (nbytes >= 16) ? hi : 0;
                     } else {
                         uint64_t lo = cpu.v[d.rt].lo;
-                        mem_.write(addr, &lo, std::min(nbytes, 8));
+                        mem.write(addr, &lo, std::min(nbytes, 8));
                         if (nbytes > 8) {
                             uint64_t hi = cpu.v[d.rt].hi;
-                            mem_.write(addr + 8, &hi, nbytes - 8);
+                            mem.write(addr + 8, &hi, nbytes - 8);
                         }
                     }
                     writeback();
@@ -1218,7 +1219,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 int width_bytes = 1 << size;
                 if (d.is_load) {
                     uint64_t v = 0;
-                    mem_.read(addr, &v, width_bytes);
+                    mem.read(addr, &v, width_bytes);
                     if (d.rt != 31) {
                         v = extend_loaded(v, opc, width_bytes);
                         cpu.regs[d.rt] = v;
@@ -1228,7 +1229,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     uint64_t mask = (width_bytes == 8) ? ~0ULL
                                   : ((1ULL << (width_bytes * 8)) - 1);
                     v &= mask;
-                    mem_.write(addr, &v, width_bytes);
+                    mem.write(addr, &v, width_bytes);
                 }
                 writeback();
                 return;
@@ -1252,16 +1253,16 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     int nbytes = is_q ? 16 : (1 << size);
                     if (d.is_load) {
                         uint64_t lo = 0, hi = 0;
-                        mem_.read(addr, &lo, std::min(nbytes, 8));
-                        if (nbytes > 8) mem_.read(addr + 8, &hi, nbytes - 8);
+                        mem.read(addr, &lo, std::min(nbytes, 8));
+                        if (nbytes > 8) mem.read(addr + 8, &hi, nbytes - 8);
                         cpu.v[d.rt].lo = lo;
                         cpu.v[d.rt].hi = (nbytes >= 16) ? hi : 0;
                     } else {
                         uint64_t lo = cpu.v[d.rt].lo;
-                        mem_.write(addr, &lo, std::min(nbytes, 8));
+                        mem.write(addr, &lo, std::min(nbytes, 8));
                         if (nbytes > 8) {
                             uint64_t hi = cpu.v[d.rt].hi;
-                            mem_.write(addr + 8, &hi, nbytes - 8);
+                            mem.write(addr + 8, &hi, nbytes - 8);
                         }
                     }
                     return;
@@ -1273,7 +1274,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 if (!d.is_load && d.rt != 31) sv = cpu.regs[d.rt];
                 if (d.is_load) {
                     uint64_t v = 0;
-                    mem_.read(addr, &v, width_bytes);
+                    mem.read(addr, &v, width_bytes);
                     if (d.rt != 31) {
                         v = extend_loaded(v, opc, width_bytes);
                         cpu.regs[d.rt] = v;
@@ -1283,7 +1284,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     uint64_t mask = (width_bytes == 8) ? ~0ULL
                                   : ((1ULL << (width_bytes * 8)) - 1);
                     v &= mask;
-                    mem_.write(addr, &v, width_bytes);
+                    mem.write(addr, &v, width_bytes);
                 }
                 return;
             }
@@ -1325,13 +1326,13 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                         bool ok = cpu.excl_check(base, width_bytes) &&
                                   hold.version() == cpu.excl_ver;
                         if (ok) {
-                            ok = mem_.compare_exchange(base, cpu.excl_value, v, width_bytes);
+                            ok = mem.compare_exchange(base, cpu.excl_value, v, width_bytes);
                             if (ok) hold.commit();
                         }
                         if (d.rs != 31) cpu.regs[d.rs] = ok ? 0 : 1;
                         cpu.excl_clear();
                     } else {
-                        mem_.write(base, &v, width_bytes);
+                        mem.write(base, &v, width_bytes);
                         hold.commit();
                     }
                 } else {
@@ -1339,7 +1340,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     // bucket version is read before the value it pairs with.
                     const uint64_t ver = use_monitor ? g_exclusive_monitor.version(base) : 0;
                     uint64_t v = 0;
-                    mem_.read(base, &v, width_bytes);
+                    mem.read(base, &v, width_bytes);
                     // Guard XZR: writes to regs[31] must be dropped (XZR
                     // always reads as 0). Other load handlers (LDR_IMM,
                     // LDR_UNS, LDR_REG) do this; LDXR was missing the guard.
@@ -1361,7 +1362,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 uint64_t old_lo = 0, old_hi = 0;
                 if (d.size == 3) {
                     uint64_t observed[2] = {0, 0};
-                    mem_.compare_exchange_16(base, reg(d.rs), reg(d.rs + 1),
+                    mem.compare_exchange_16(base, reg(d.rs), reg(d.rs + 1),
                                              reg(d.rt), reg(d.rt + 1), observed);
                     old_lo = observed[0];
                     old_hi = observed[1];
@@ -1369,7 +1370,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                     const uint64_t cmp = (reg(d.rs) & 0xFFFFFFFFULL) | (reg(d.rs + 1) << 32);
                     const uint64_t val = (reg(d.rt) & 0xFFFFFFFFULL) | (reg(d.rt + 1) << 32);
                     uint64_t old = 0;
-                    mem_.compare_exchange(base, cmp, val, 8, &old);
+                    mem.compare_exchange(base, cmp, val, 8, &old);
                     old_lo = old & 0xFFFFFFFFULL;
                     old_hi = old >> 32;
                 }
@@ -1392,7 +1393,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 if (d.is_load) {
                     const uint64_t ver = g_exclusive_monitor.version(base);
                     uint64_t words[2] = {0, 0};
-                    mem_.read(base, words, bytes);
+                    mem.read(base, words, bytes);
                     const uint64_t first = x_pair ? words[0] : (words[0] & 0xFFFFFFFFULL);
                     const uint64_t second = x_pair ? words[1] : (words[0] >> 32);
                     if (d.rt != 31) cpu.regs[d.rt] = first;
@@ -1412,11 +1413,11 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 bool ok = hold.version() == cpu.excl_ver;
                 if (ok) {
                     if (x_pair) {
-                        ok = mem_.compare_exchange_16(base, cpu.excl_value, cpu.excl_value_hi,
+                        ok = mem.compare_exchange_16(base, cpu.excl_value, cpu.excl_value_hi,
                                                       reg(d.rt), reg(d.rt2));
                     } else {
                         const uint64_t v = (reg(d.rt) & 0xFFFFFFFFULL) | (reg(d.rt2) << 32);
-                        ok = mem_.compare_exchange(base, cpu.excl_value, v, 8);
+                        ok = mem.compare_exchange(base, cpu.excl_value, v, 8);
                     }
                     if (ok) hold.commit();
                 }
@@ -1425,18 +1426,18 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
                 return;
             }
             // ── SIMD load/store multiple structures (LD1/ST1) ─────────
-            // (Moved to Source/Interpreter/FloatSIMD/Dispatch.cpp — execute_fp().)
+            // (Moved to Source/Interpreter/FloatSIMD/Dispatch.cpp — interp_execute_fp().)
             case InstClass::SIMD_LD1:
             case InstClass::SIMD_ST1:
-                execute_fp(inst, next_pc, cpu, d);
+                interp_execute_fp(ctx, inst, next_pc, cpu, d);
                 return;
             // ── SIMD data-processing (moved to Source/Interpreter/FloatSIMD/Dispatch.cpp) ──
             case InstClass::SIMD_DP:
-                execute_fp(inst, next_pc, cpu, d);
+                interp_execute_fp(ctx, inst, next_pc, cpu, d);
                 return;
-            // ── FP scalar (moved to Source/Interpreter/FloatSIMD/Dispatch.cpp — execute_fp()) ────
+            // ── FP scalar (moved to Source/Interpreter/FloatSIMD/Dispatch.cpp — interp_execute_fp()) ────
             case InstClass::FP_SCALAR:
-                execute_fp(inst, next_pc, cpu, d);
+                interp_execute_fp(ctx, inst, next_pc, cpu, d);
                 return;
             default:
                 // Not recognized by the decoder — fall through
@@ -1447,7 +1448,7 @@ void Emulator::execute(uint32_t inst, uint64_t& next_pc, CPU& cpu) {
     // If we reach here, the instruction was not recognized by the decoder
     // switch above. Bail with a DecodeError so the caller can report the
     // PC and the offending instruction word.
-    dump_decode_error(cpu, mem_, inst);
+    dump_decode_error(cpu, mem, inst);
     throw DecodeError(cpu.pc, inst);
 }
 // ---------------------------------------------------------------------------

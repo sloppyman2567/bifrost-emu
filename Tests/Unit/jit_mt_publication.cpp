@@ -520,7 +520,7 @@ static bool check_retirement_ring(size_t expected = 0) {
     j->set_renewable(true);
     j->bind_ibl(cpu);
     constexpr uint64_t victim = 0x4000, other = victim + 4;
-    auto marker = +[](CPU*, Emulator*) -> uint64_t { return 0; };
+    auto marker = +[](CPU*, ExecutionContext*) -> uint64_t { return 0; };
     auto cached = [&](uint64_t pc) {
         auto fn = marker;
         int count = 0;

@@ -22,7 +22,7 @@
 //   SBFM, UBFM, BFM, EXTR, RBIT, CLS, REV16, REV32,
 //   CCMP, UDIV, SDIV
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <cstddef>

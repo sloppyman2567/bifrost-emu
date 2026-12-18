@@ -881,6 +881,10 @@ INTEGRATION_TESTS=(
     # rt_sigreturn stack-corruption bug that previously made the
     # interpreter lose x0/x19 after signal delivery).
     "sigint_handler|Tests/Apps/test_sigint_handler.elf||10|PASS: handler ran"
+    # SIGALRM reaches a single-thread guest spinning in a translated self-loop,
+    # in main and below a call: the host signal handler moves the JIT's
+    # preemption epoch, which the loop polls. It hung without that.
+    "alarm_spin|Tests/Apps/test_alarm_spin.elf||10|PASS: alarm ended both spins"
     # Comprehensive signal registration test: rt_sigaction install/query/
     # SA_RESETHAND/SIG_IGN/SIGKILL-EINVAL, rt_sigprocmask block/unblock/
     # setmask, rt_sigpending, rt_sigsuspend. Validates the Turn 46 fixes

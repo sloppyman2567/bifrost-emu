@@ -1,7 +1,7 @@
 // Registered native access faults resume in generated recovery code. No
 // allocation, locks, interpreter work or guest signal delivery in the handler.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/HostPagePolicy.hpp"
@@ -139,9 +139,9 @@ static void native_fault_handler(int signo, siginfo_t* info, void* context) {
     errno = saved_errno;
 }
 
-FrostJIT* FrostJIT::running(Emulator& emu) {
+FrostJIT* FrostJIT::running(ExecutionContext& emu) {
     FrostJIT* scope = fault_jit_.load(std::memory_order_relaxed);
-    return scope && scope->renewable_ ? scope : emu.jit();
+    return scope && scope->renewable_ ? scope : emu.current_jit();
 }
 FrostJIT::FaultScope::FaultScope(FrostJIT* jit)
     : saved_(fault_jit_.load(std::memory_order_relaxed)) {
@@ -257,7 +257,7 @@ bool FrostJIT::redirect_memory_fault(int signo, void* raw_info, void* context) {
     return false;
 }
 
-extern "C" uint64_t jit_fault_step(Emulator* emu, CPU* cpu, uint64_t block_pc) {
+extern "C" uint64_t jit_fault_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc) {
     const int signo = pending_signo.exchange(0, std::memory_order_relaxed);
     if (signo && dbg().fault_trace)
         fprintf(stderr, "[jit-fault] tid=%d host-signal=%d guest-pc=0x%llx addr=0x%llx\n",
@@ -268,7 +268,7 @@ extern "C" uint64_t jit_fault_step(Emulator* emu, CPU* cpu, uint64_t block_pc) {
         // the host memcpy would fault again outside registered native code.
         const int code = pending_code.load(std::memory_order_relaxed);
         if (dbg().fault_trace) fault_trace_block_pc() = block_pc;
-        force_signal(*emu, *cpu, emu->signals(), BIFROST_SIGBUS,
+        emu->raise_signal(*cpu, BIFROST_SIGBUS,
                        code, pending_address.load(std::memory_order_relaxed));
         if (dbg().fault_trace) fault_trace_block_pc() = 0;
     } else if (dbg().fault_trace) {

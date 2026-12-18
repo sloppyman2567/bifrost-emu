@@ -1,6 +1,6 @@
 // SIMD data movement: DUP, UMOV/SMOV, saturating add/sub, MOVI, ORR/BIC immediate.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include <cstddef>

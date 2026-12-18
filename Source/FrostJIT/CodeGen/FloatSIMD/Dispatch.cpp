@@ -20,7 +20,7 @@
 // FrostJIT (declared in Source/FrostJIT/Compiler/FrostJIT.hpp) so it has full access
 // to the JIT's emit_*, alloc_*, flush_*, etc. helpers.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include <cstddef>
 #include <cstdint>

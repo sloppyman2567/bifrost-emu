@@ -15,7 +15,7 @@
 // design rules (vreg mapping, ZEXT-after-32-bit-ops, etc.).
 #include "FrostJIT/IR/Builder.hpp"        // emit/load_imm/swar helpers + g_alloc
 #include "FrostJIT/IR/IR.hpp"      // public IR types
-#include "System/Core/Emulator.hpp"  // for cond_true() (used by executor only)
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include "Generated/SIMDTable.hpp" // generated SIMD_DP decode table (Tools/CodeGen/opgen.py)
 #include "Generated/FixedPointTable.hpp" // generated fixed-point convert table (Tools/CodeGen/fpgen.py)

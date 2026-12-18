@@ -3,8 +3,11 @@
 // sub_noq. execute_fp runs the groups in order; the first that returns
 // true handled the instruction.
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 namespace arm64emu {
-bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
+bool interp_exec_simd_three(ExecutionContext& ctx, const SimdDpFields& f, CPU& cpu) {
+    Memory& mem = ctx.mem();
+    (void)mem;
     uint32_t op = f.op;
     bool Q = f.Q;
     bool U = f.U;
@@ -167,7 +170,7 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
         // Q=0+double is scalar space (never SIMD_DP); reject
         // like the old fallthrough did.
         if (frdbl && !Q) {
-            dump_decode_error(cpu, mem_, op);
+            dump_decode_error(cpu, mem, op);
             throw DecodeError(cpu.pc, op);
         }
         const bool dn = (cpu.fpcr >> 25) & 1;
@@ -267,7 +270,7 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
         // ignored. imm5 = x0000 and the 64-bit form without Q are reserved.
         uint8_t imm5 = (op >> 16) & 0x1F;
         if ((imm5 & 0xF) == 0 || ((imm5 & 0xF) == 8 && !Q)) {
-            dump_decode_error(cpu, mem_, op);
+            dump_decode_error(cpu, mem, op);
             throw DecodeError(cpu.pc, op);
         }
         int esize = 1 << __builtin_ctz(static_cast<unsigned>(imm5));
@@ -304,7 +307,7 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
         // old loop left esize 0 (a host divide-by-zero) or 16 (an
         // overflowing copy) for these.
         if ((imm5 & 0xF) == 0 || ((imm5 & 0xF) == 8 && !Q)) {
-            dump_decode_error(cpu, mem_, op);
+            dump_decode_error(cpu, mem, op);
             throw DecodeError(cpu.pc, op);
         }
         int esize = 1 << __builtin_ctz(static_cast<unsigned>(imm5)), idx = 0;
@@ -341,7 +344,7 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
         // INS (general) exists only with Q = 1; imm5 = x0000 is reserved
         // (esize would be 0, a host divide-by-zero).
         if ((imm5 & 0xF) == 0 || !Q) {
-            dump_decode_error(cpu, mem_, op);
+            dump_decode_error(cpu, mem, op);
             throw DecodeError(cpu.pc, op);
         }
         int esize = 1 << __builtin_ctz(static_cast<unsigned>(imm5)), idx = 0;
@@ -726,7 +729,7 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
         const uint32_t key = sub_noq & ~(1u << 22);
         const bool is_double = (op >> 22) & 1;
         if (is_double && !Q) {
-            dump_decode_error(cpu, mem_, op);
+            dump_decode_error(cpu, mem, op);
             throw DecodeError(cpu.pc, op);
         }
         const bool dn = (cpu.fpcr >> 25) & 1;
@@ -1262,7 +1265,7 @@ bool Emulator::exec_simd_three(const SimdDpFields& f, CPU& cpu) {
     {
         if (((op >> 16) & 0x1F) != 1) break;  // sub_noq drops bits 20:16
         if (size == 3) {
-            dump_decode_error(cpu, mem_, op);
+            dump_decode_error(cpu, mem, op);
             throw DecodeError(cpu.pc, op);
         }
         int src_esize = 2 << size;      // 2 / 4 / 8 bytes

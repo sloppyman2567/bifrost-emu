@@ -1,4 +1,4 @@
-// Dispatch.cpp — FP/SIMD dispatcher (Emulator::execute_fp).
+// Dispatch.cpp — FP/SIMD dispatcher (interp_execute_fp).
 //
 // Handles FMOV_VD1/FMOV_RVD1 and SIMD_LD1/SIMD_ST1 here and hands the
 // rest to the group files:
@@ -11,16 +11,17 @@
 // hand-written and independent of the JIT tables (Tools/CodeGen/), so
 // interp-vs-JIT divergence remains detectable.
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 namespace arm64emu {
 // The SIMD_DP groups in their fixed order; also run by AdvSIMD scalar forms
 // that execute as element 0 of their vector operation.
-bool Emulator::exec_simd_dp_groups(const SimdDpFields& f, CPU& cpu) {
-    return exec_simd_three(f, cpu) || exec_simd_misc(f, cpu) ||
-           exec_simd_imm(f, cpu) || exec_simd_arith(f, cpu);
+bool interp_exec_simd_dp_groups(ExecutionContext& ctx, const SimdDpFields& f, CPU& cpu) {
+    return interp_exec_simd_three(ctx, f, cpu) || interp_exec_simd_misc(ctx, f, cpu) ||
+           interp_exec_simd_imm(f, cpu) || interp_exec_simd_arith(f, cpu);
 }
-// execute_fp — handle all FP/SIMD instruction classes.
+// interp_execute_fp — handle all FP/SIMD instruction classes.
 //
-// Called from Emulator::execute() for:
+// Called from interp_execute() for:
 //   InstClass::FMOV_VD1, FMOV_RVD1,
 //   InstClass::SIMD_LD1, SIMD_ST1,
 //   InstClass::SIMD_DP,
@@ -28,7 +29,9 @@ bool Emulator::exec_simd_dp_groups(const SimdDpFields& f, CPU& cpu) {
 //
 // The signature mirrors execute() (inst + next_pc + cpu + d) for
 // consistency, even though FP/SIMD cases don't write next_pc.
-void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const DecodedInst& d) {
+void interp_execute_fp(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU& cpu,
+                       const DecodedInst& d) {
+    Memory& mem = ctx.mem();
     (void)next_pc;  // FP/SIMD cases never write next_pc
     (void)inst;     // == d.raw; the groups read it as op
     switch (d.cls) {
@@ -82,7 +85,7 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
                     if (d.is_load) {
                         for (int i = 0; i < d.simd_count; i++) {
                             int r = (d.rt + i) & 31;
-                            mem_.read(base + (uint64_t)i * esize, buf, esize);
+                            mem.read(base + (uint64_t)i * esize, buf, esize);
                             for (int off = 0; off < 8; off += esize)
                                 memcpy(reinterpret_cast<uint8_t*>(&cpu.v[r].lo) + off, buf, esize);
                             if (Q) {
@@ -151,7 +154,7 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
                 if (d.is_load) {
                     // Load one element from memory into lane `idx`.
                     uint8_t buf[8];
-                    mem_.read(addr, buf, esize);
+                    mem.read(addr, buf, esize);
                     if (esize == 1) {
                         // Write into byte `idx` of the V register.
                         uint8_t* vp = (idx < 8)
@@ -194,7 +197,7 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
                         const uint64_t* vp = (idx == 0) ? &cpu.v[r].lo : &cpu.v[r].hi;
                         memcpy(buf, vp, 8);
                     }
-                    mem_.write(addr, buf, esize);
+                    mem.write(addr, buf, esize);
                 }
                 }
                 // Post-index writeback for the single-structure form:
@@ -229,7 +232,7 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
                 if (d.is_load) {
                     uint8_t tmp[8];
                     for (int e = 0; e < elems; e++) {
-                        mem_.read(base + reg_off(i, e), tmp, esize);
+                        mem.read(base + reg_off(i, e), tmp, esize);
                         memcpy(regbuf + e * esize, tmp, esize);
                     }
                     if (ld_dbg_ && d.simd_count == 2 && d.simd_struct == 2) {
@@ -245,7 +248,7 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
                     memcpy(regbuf, &cpu.v[r].lo, 8);
                     if (total_bytes == 16) memcpy(regbuf + 8, &cpu.v[r].hi, 8);
                     for (int e = 0; e < elems; e++)
-                        mem_.write(base + reg_off(i, e), regbuf + e * esize, esize);
+                        mem.write(base + reg_off(i, e), regbuf + e * esize, esize);
                 }
             }
             // Post-index writeback for the multi-structure form: immediate
@@ -278,7 +281,7 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
             // that aren't covered by the regular sub-dispatch.
             if (exec_crypto(op, cpu)) return;
             if (exec_reciprocal(op, cpu)) return;
-            if (exec_simd_dp_groups(f, cpu)) return;
+            if (interp_exec_simd_dp_groups(ctx, f, cpu)) return;
             // Fallback: any SIMD_DP op we don't model used to be silently
             // NOP'd — "incorrect but lets glibc continue", with wrong FP
             // results for any program that actually depends on the op.
@@ -308,7 +311,7 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
                             Q, (op >> 29) & 1, (op >> 22) & 3);
                 return;
             }
-            dump_decode_error(cpu, mem_, op);
+            dump_decode_error(cpu, mem, op);
                 throw DecodeError(cpu.pc, op);
             return;
         }
@@ -316,12 +319,12 @@ void Emulator::execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const Deco
         // The decoder classifies the entire 0x1E000000/0x9E000000
         // group as FP_SCALAR. We sub-dispatch on raw opcode bits.
         case InstClass::FP_SCALAR:
-            exec_fp_scalar(d, cpu);
+            interp_exec_fp_scalar(ctx, d, cpu);
             return;
         default:
             // Not an FP/SIMD class — should never be called here.
             // The dispatcher in Interpreter.cpp only routes FP/SIMD cases
-            // to execute_fp(); reaching this default is a logic bug.
+            // to interp_execute_fp(); reaching this default is a logic bug.
             break;
     }
 }

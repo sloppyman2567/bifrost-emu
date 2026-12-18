@@ -1,6 +1,5 @@
 #include "FrostJIT/CodeGen/Native/NativeStructure.hpp"
-#include "System/Core/Emulator.hpp"
-#include "System/Core/Signals.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <atomic>
 #include <cstdio>
@@ -27,7 +26,7 @@ void dump_shapes() {
     }
 }
 }
-uint64_t native_structure(Emulator* emu, CPU* cpu, uint64_t bits) {
+uint64_t native_structure(ExecutionContext* emu, CPU* cpu, uint64_t bits) {
     const auto p=NativeStructureParams::unpack(bits);
     if (__builtin_expect(dbg().struct_shapes, 0)) {
         static std::once_flag once;
@@ -80,7 +79,7 @@ uint64_t native_structure(Emulator* emu, CPU* cpu, uint64_t bits) {
         }
         cpu->pc+=4;
     } catch(UnmappedMemory& e) {
-        force_signal(*emu,*cpu,emu->signals(),e.signo(),e.segv_code(),e.addr);
+        emu->raise_signal(*cpu,e.signo(),e.segv_code(),e.addr);
     }
     return cpu->pc;
 }

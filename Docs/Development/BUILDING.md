@@ -26,6 +26,8 @@ programs, [Install and update](../Players/INSTALL.md) is enough. To use Bifrost 
 | `make USE_MEDIA=0` | No host media decoders; Codec2 advertises no host codecs |
 | `make debug` | Sanitizer build at `build/debug/bifrost-emu-dbg` |
 | `make lib` | `libbifrost.a` for [embedding](EMBEDDING.md) |
+| `make frostlib` / `make lib-frost` | Standalone `libfrostjit.a` ARM64 CPU library (`frost::CPU`, no OS layer); `lib-frost` also copies it to `./libfrostjit.a` |
+| `make test-frost-cpu` | Host test for `libfrostjit.a` (links only that archive) |
 
 The host executable, static library, plugins and C++ test drivers use C++20. Use the same compiler
 and standard library throughout a build (for example, `export CXX=clang++`). If you supply your own

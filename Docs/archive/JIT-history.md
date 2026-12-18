@@ -2,6 +2,191 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Standalone guest traps and thread registers (2026-12-18)
+
+A standalone SVC at PC zero spun in the JIT and returned at PC 4 in the interpreter.
+`emit_call_native_svc` wrote zero to `jit_svc_pc`, which `run_block` reads as no pending
+syscall. The standalone bridge now selects a block-ending interpreter step for SVC.
+It captures the executed word's immediate for SVC, HLT and BRK. No Linux syscall number
+or thunk is reserved. The disabled forced-dump PC moved off zero too. The standalone
+archive omits Bifrost's crash reporter, wait profiler and syscall names. BRK #1000
+previously printed a process crash and now returns quietly. The execution thread alone
+writes `running` when it consumes an atomic stop request.
+
+Both public state structs grew by two thread registers. Rebuild clients against the
+matching headers. Checked trap encodings with LLVM MC. A temporary C11 caller linked
+only the archive and ran raw AArch64 text from musl qsort with custom SVC and HLT
+exits. Five 32,768-element inputs matched native qsort in both JIT chain layouts,
+with software guards and in the budgeted interpreter. No guest system was booted.
+The headless and graphics builds passed `test-frost-cpu`. `make verify` passed 120
+differential fixtures, 19 threaded oracles and one active-optimization oracle.
+
+## Single-threaded loops poll the preemption epoch (2026-12-18)
+
+`frost::CPU::stop()` called from another thread never ended `run()` while the
+guest looped, and Bifrost never delivered an outside signal (`alarm`, Ctrl-C,
+SIGTERM) to a single-threaded guest spinning in a JIT loop: `queue_host_signal`
+only queues, and `Emulator::run` drains after `run_block` returns. Single-thread
+(ST) code had no poll on its cycles: a patched chain-skip slot is a direct `jmp`
+with no budget, the self-loop slot was a bare `jmp`, and only ST indirect-branch
+probes spent the 256-edge budget. `test_alarm_spin` hung under the JIT on both
+`245a62e0` and the library-split tree and passed with `--no-jit`, so the hang
+predates the split. A probe linked only against `libfrostjit.a` found `stop()`
+to be the only failing case among BRK, HLT, UDF, faults, SVC resume, thunk SVC,
+self-modifying code and two CPUs on two threads.
+
+What changed:
+
+- ST backward chain slots (both layouts) and self-loop back edges compare the
+  CPU's lease with `g_jit_preempt_epoch`, as MT code does (`emit_st_slot_poll`,
+  R11, in front of the slot; the original layout takes a `ret` of its own).
+  Forward edges carry no poll; ST probes keep the budget.
+- The ST self-loop slot is the poll's `je rel32`; differential replay zeroes the
+  rel32. The jcc retarget past the old `jmp` slot (`note_selfloop_jcc`,
+  `BlockEntry::selfloop_jcc_back`, `NativeBody::selfloop_jcc_back`) could no
+  longer apply and is gone: cache format 6, `NativeBody` 72 bytes (asserted).
+- A poll with RAX scratch loads the epoch with one `mov eax,[moffs64]` (MT
+  self-loops and side exits use it too).
+- `jit_request_preemption()` (async-signal-safe) advances the epoch and counts
+  the request in `g_jit_preempt_requests`. `queue_host_signal` calls it after a
+  successful push, `frost::CPU::stop()` after publishing its stop request. `run_block`
+  returns before running code while the CPU has a request it has not taken
+  (`jit_take_request`). A first version compared the epoch before and after the
+  lease instead, but retirement advances the epoch in ST too, and
+  `jit_mt_publication`'s ST checks, which expect one `run_block` to run code,
+  failed. `jit_call_helper` takes a request before re-entering a callee and sets
+  `jit_dispatch_requested`; without it, `alarm_spin`'s spin in a called function
+  hung under `BIFROST_NO_CHAIN_SKIP=1`. The SDL callback loop clears that flag on
+  every pass, because it can run above live generated frames, where `run_block`
+  never clears it.
+- `enter_multithreaded` leaves ST self-loop slots patched, so the ticker now
+  bounds those loops in MT as well; before, they ran unbounded there.
+
+Measured on the Ryzen 7 5800X3D, pinned to CPU 6, five alternating runs (a
+browser loaded the machine during the final runs):
+
+- CoreMark (`coremark.elf 0 0 0 200000`) user instructions: 119.9G before,
+  141.5G with the first version, 137.6G with the one-instruction load, 133.8G
+  with the `je` slot (+11.6%). A run takes about 3.9G self-loop repeats and 1.1G
+  backward chain edges. Final cost at 400000 iterations (pinned CPU 3,
+  performance governor, six rounds in rotating order, all validated): median
+  23,261 to 22,360 iterations/s (-3.9%) and 73.30G to 76.14G user cycles (+3.9%;
+  the cycle ranges, 73.09-74.83G and 76.01-76.93G, do not overlap). Earlier
+  wall-time runs at 200000 iterations gave +3% to +5% with a browser loading
+  the machine.
+- The MT inverted layout tried for ST self-loops (the inverse condition jumps to
+  the fall-through, a repeat falls into the poll and its `je` is the only taken
+  jump) was slower: 79.61G cycles median (79.38-81.06G), 21,361 iterations/s,
+  with 0.13G fewer instructions than the normal layout. ST keeps the normal
+  layout; why the inverted one is slower was not traced.
+- Syscall loop (5M `getppid`): 335 to 350 ms (+4.5%, ranges apart); 13 more
+  instructions and 11 more cycles per call, from two request checks per syscall
+  round trip and one chain-slot poll.
+- `bench_mips`, `bench_sort`, `bench_matrix`, `bench_dispatch` and
+  `bench_directbl`: within run-to-run noise.
+- The Phase 4 recheck of the split itself (`245a62e0` against the split tree
+  before this change): `bench_dispatch` 1,510 vs 1,397 ms (one 1,920 ms outlier
+  on `245a62e0`; minimums 1,401 and 1,381), `bench_directbl`, `bench_mips`,
+  `bench_sort` and `bench_matrix` equal, CoreMark +0.4%, but the syscall loop
+  went from 337 to 350 ms (+3.9%) and `bench_fib --no-jit` from 7,027 to
+  7,501 ms (+6.7%), both with ranges apart. Those two come from the split and are
+  not addressed here.
+
+Checked: `make verify` (120 differential fixtures, 19 threaded oracle runs, 1
+active-optimization run, `frost_cpu_api` in both chain layouts);
+`run_tests.sh --strict --filter 'jit|carry|native_libc|side_exit|selfloop|fork_jit|mt_|alarm|sigint|signal|window_bounds'`
+84/84; the signal tests with `--no-jit` 7/7; with `--no-chain-skip` 79/81, where
+`jit_cache` and `jit_disk_cache` fail the same way on `245a62e0` (both assume the
+chain-skip layout). Not covered: a signal while a guest callback runs above live
+generated frames (the flag clear there has no test), `GuestDebugger` interrupts
+(they still do not advance the epoch), a full headless build, and any game.
+
+## Standalone FrostJIT CPU library: Phase 1 complete and Phase 2 (2026-12-17)
+
+Phase 1 is complete: the CPU core, reference interpreter and FrostJIT no longer
+need Bifrost's Linux process or OS layer. `Source/System/Core/CPU.hpp` now
+includes neither `Memory.hpp` nor `GuestDebugger.hpp` (it forward-declares
+`GuestDebugControl`). The interpreter entry points are free functions in
+`Source/Interpreter/Core/Interpreter.hpp` (`interp_execute`,
+`interp_execute_fp`, `interp_execute_branch` and the SIMD groups) and take an
+`ExecutionContext&`. `ExecutionContext` gained `raise_signal` returning whether
+a handler was entered, `brk_verbose()`, `halt()` and `invalidate_code()`; Bifrost's
+`Emulator` implements them unchanged. `Emulator::step` calls `interp_execute`.
+No JIT emitter, IR pass, register allocator, codegen or dispatch logic changed.
+`Runtime/EmulatorBridge.cpp` was split into context-only bridge functions
+(`Runtime/FrostRuntime.cpp`), `jit_call_helper` (`Runtime/CallHelper.cpp`) and
+the BIFROST_PROF sampler (`Runtime/RuntimeSampler.cpp`); only Emulator-specific
+methods stay in `EmulatorBridge.cpp`.
+
+Phase 2 adds `Include/FrostJIT/FrostCPU.hpp` (`frost::CPU`) and the C API
+`Include/FrostJIT/frost_cpu.h`. `Source/FrostCPU/FrostCPU.cpp` implements
+`ExecutionContext` with its own `Memory` and FrostJIT instance and returns
+OS-independent `ExitReason` values (`Stopped`, `BudgetExpired`,
+`SupervisorCall`, `Breakpoint`, `MemoryFault`, `IllegalInstruction`, `Halt`).
+`run()` uses FrostJIT; `run(budget)` and `step()` use the reference interpreter
+for exact instruction counts. `map`, `unmap`, `protect`, `read`, `write`,
+`invalidate`, `reset`, `get_state`/`set_state` and register accessors complete
+the API. `Source/FrostCPU/` is excluded from Bifrost builds; `make frostlib` /
+`make lib-frost` builds `libfrostjit.a` from FrostJIT (without
+`EmulatorBridge.cpp`), the interpreter, Memory/CPU support and
+`Source/FrostCPU/`. The C++ examples and API reference are in
+`Docs/Development/EMBEDDING.md` and `Docs/Development/JIT.md`.
+
+Checked on this tree:
+
+- `make -j12 USE_SDL2=1 USE_THUNK_GL=1 all lib frostlib test-frost-cpu`: build
+  and archive pass; `frost_cpu_api: PASS` (links only `libfrostjit.a`).
+- `make -j12 USE_SDL2=0 USE_THUNK_GL=0 all lib frostlib`: headless build passes.
+- `make generated-check`: passes.
+- `run_tests.sh --strict --filter 'jit|simd|fp'`: first run 113/114, with
+  `jit_mt_publication` killed at its 120 s timeout while its script did a cold
+  headless rebuild; after that headless build finished, the filtered rerun
+  passed 1/1. So the focused suite passed 114/114.
+- `run_tests.sh --no-jit --strict --filter 'jit|simd|fp'`: 96 passed, 18
+  skipped, 0 failed (the skipped cases are JIT-only under `--no-jit`).
+- CoreMark 1.0 (`Tests/Unit/coremark.elf`, 400000 iterations, pinned CPU 3,
+  performance governor, four runs, all validated `e9f5 / e714 / 1fd7 / 8e3a /
+  65c5`): baseline `245a62e0` median 23,442.76 iter/s vs this tree median
+  23,847.89 iter/s (range 23,724.79-23,930.60). The +1.7% is within the earlier
+  run spread and matches the step 1 result; no JIT code generation changed.
+
+Limitation: `run(budget)` and `step()` do not use FrostJIT, because generated
+code can chain blocks without returning to the dispatcher, so exact per-block
+instruction budgets are enforced by the reference interpreter. The standalone
+CPU returns events for SVC, BRK, faults, illegal instructions and HLT; it has
+no syscall or guest signal-handler layer.
+
+## FrostJIT host boundary: ExecutionContext (2026-12-17)
+
+Step 1 of the CPU-library split. `Source/FrostJIT` no longer includes
+`System/Core/Emulator.hpp`: `Runtime/ExecutionContext.hpp` defines the host
+services the JIT and its C helpers use (guest memory, one interpreter step,
+syscalls and the thunk SVC path, signal delivery, native libc lookup/run, vDSO
+clocks, debugger poll, umask, ELF path, current JIT and renewal). Bifrost's
+`Emulator` derives from it and implements those methods. `EmulatorBridge.cpp`
+now holds `Emulator::thunk_syscall` (moved unchanged from
+`InterpreterBridge.cpp`'s `jit_thunk_svc`), `raise_signal`, `vdso_clock` and
+`libc_object_relative_offset`.
+
+The compiled block ABI is unchanged: the second argument is still one pointer
+in RSI, now typed `ExecutionContext*`; `CPU::jit_emu` is unchanged. No emitter,
+IR pass, register-allocator, block-compiler, dispatch-cache or chain logic
+changed; 36 files differ only in types, includes and call wrappers.
+
+Checked: `make -j8 USE_SDL2=1 USE_THUNK_GL=1 all lib`, `make generated-check`,
+and `run_tests.sh --strict --filter 'jit|simd|fp'` (110/114 first run: 3 stale
+fixtures rebuilt with `make setup-tests`, and `jit_mt_publication` updated for
+the new pointer type; all 4 then passed).
+
+CoreMark 1.0 (`Tests/Unit/coremark.elf`, 400000 iterations, pinned CPU 3,
+performance governor, four alternating trials each, all validated
+`e9f5 / e714 / 1fd7 / 8e3a / 65c5`): baseline `245a62e0` median 23,442.76
+iter/s (23,245.00-23,616.93), this change median 23,723.59 iter/s
+(23,443.91-23,802.44). The +1.2% is inside the run spread, so no measurable
+cost from the virtual `mem()` and other host calls on CoreMark; Phase 4 should
+recheck a dispatcher-heavy workload (done in
+[the epoch poll section](#single-threaded-loops-poll-the-preemption-epoch-2026-12-18)).
+
 ## Indirect dispatch in Android URI decoding (2026-12-17)
 
 The [Melon input trace](ANDROID_RUNTIME-history.md#melon-sandbox-input-stalls-2026-12-17)

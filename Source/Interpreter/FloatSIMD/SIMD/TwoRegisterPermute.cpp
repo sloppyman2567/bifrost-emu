@@ -1,8 +1,11 @@
 // TwoRegisterPermute.cpp — SIMD_DP group 2: the two-register misc
 // switch (sub2), EXT/INS, TBL/TBX and the other permutes that follow it.
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 namespace arm64emu {
-bool Emulator::exec_simd_misc(const SimdDpFields& f, CPU& cpu) {
+bool interp_exec_simd_misc(ExecutionContext& ctx, const SimdDpFields& f, CPU& cpu) {
+    Memory& mem = ctx.mem();
+    (void)mem;
     uint32_t op = f.op;
     bool Q = f.Q;
     bool U = f.U;
@@ -248,7 +251,7 @@ bool Emulator::exec_simd_misc(const SimdDpFields& f, CPU& cpu) {
         else if (imm5 & 0x02) { esize = 2; didx = imm5 >> 2; }
         else if (imm5 & 0x04) { esize = 4; didx = imm5 >> 3; }
         else if (imm5 & 0x08) { esize = 8; didx = imm5 >> 4; }
-        else { dump_decode_error(cpu, mem_, op);
+        else { dump_decode_error(cpu, mem, op);
             throw DecodeError(cpu.pc, op); }
         int src_off = (op >> 11) & 0xF;
         int sidx = src_off / esize;

@@ -2,6 +2,10 @@
 
 FrostJIT translates AArch64 code to x86-64 as it runs. It is on by default and requires SSE4.1
 and FMA3 (with AVX enabled by the host OS). Use `--no-jit` to run only the reference interpreter.
+The JIT and the reference interpreter reach the host only through `Runtime/ExecutionContext.hpp`.
+Bifrost's `Emulator` implements it with Linux and Android behaviour; the standalone CPU library's
+`frost::CPU` implements it with its own memory and exit reasons (see
+[Standalone CPU library](#standalone-cpu-library)).
 
 Start here for the translation pipeline. Use the [FrostJIT source contracts](../../Source/FrostJIT/AGENTS.md)
 when changing an emitter or runtime path, and the [decoder contracts](../../Source/Interpreter/AGENTS.md)
@@ -145,6 +149,9 @@ A single-threaded JIT can patch jumps to chain blocks. On the first transition t
 execution it retires those translations. From then on published instructions aren't patched;
 an edge reads its target from an atomic data cell. Retirement unlinks edges, and backward edges
 and indirect dispatch poll for interruption so guest threads can return to the runtime.
+Single-threaded code polls the same counter on patched backward edges and self-loops. A queued
+host signal or `frost::CPU::stop()` advances it, so a spinning loop returns to the runtime even
+without the ticker that multithreaded code uses.
 An indirect branch looks up its target in the current thread's table. It uses
 masked PC bits as a scaled index and compares the full guest address before chaining.
 
@@ -189,6 +196,38 @@ The [roadmap](../Project/roadmap.md) sets the goal; the
 [design notes](../archive/JIT-history.md#region-planning-what-solar-smashs-block-edges-cost-2026-12-08)
 explain the measurements behind it.
 
+## Standalone CPU library
+
+FrostJIT and the reference interpreter can be used without Bifrost's Linux process, syscalls,
+loader, graphics or audio. `make frostlib` builds `build/<config>/libfrostjit.a`; `make lib-frost`
+also copies it to `./libfrostjit.a`. Link it with `-pthread -ldl`. The host test is
+`make test-frost-cpu` (`Tests/Unit/frost_cpu_api.cpp`), linked against `libfrostjit.a` only;
+`make verify` runs it in both chain layouts.
+
+The public C++ API is `Include/FrostJIT/FrostCPU.hpp` (`frost::CPU`), with a C API in
+`Include/FrostJIT/frost_cpu.h`. A `frost::CPU` owns one vCPU, its guest memory and a FrostJIT
+instance:
+
+- `map`, `unmap`, `protect`, `read`, `write` and `invalidate` work on guest pages; `map` takes
+  `Read`/`Write`/`Exec` bits and page-aligned addresses.
+- `run()` executes until an event or `stop()`, using FrostJIT. `run(budget)` and `step()` execute
+  in the reference interpreter for an exact instruction count; `run(0)` is `run()`. `stop()` can
+  be called from another thread and makes a running `run()` return `Stopped` soon after, even
+  inside a loop; a `stop()` before `run()` starts is dropped.
+- `ExitReason` reports `None`, `Stopped`, `BudgetExpired`, `SupervisorCall`, `Breakpoint`,
+  `MemoryFault`, `IllegalInstruction` and `Halt`. Read `fault_address()` on a memory fault.
+  SVC and HLT advance PC by four. BRK leaves PC at the breakpoint. Read `trap_immediate()`
+  (C `frost_cpu_trap_immediate`) for the 16-bit operand before resuming.
+- Standalone SVC blocks end with an interpreter step for the trap. All x8 values belong to
+  the guest. The Bifrost pending syscall and thunk paths are bypassed, even at PC zero.
+- `get_state` and `set_state` include general registers, PC, SP, NZCV, vectors, FPCR, FPSR,
+  TPIDR_EL0 and TPIDRRO_EL0. Restoring state clears the local exclusive reservation.
+  `reset` clears registers and events while keeping guest mappings and translations.
+
+The implementation is `Source/FrostCPU/FrostCPU.cpp` (the `ExecutionContext` implementation),
+`FrostCapi.cpp` (C wrapper) and `FrostCrashReport.cpp`/`FrostFaultTrace.cpp` (small host stubs for
+`CrashReport` and process profiling, plus per-thread fault tracing). `Source/FrostCPU/` is not compiled into Bifrost.
+
 ## Checking a change
 
 Check the shared decoder and interpreter before changing native lowering. Use the typed IR
@@ -200,6 +239,7 @@ make setup-tests
 make verify
 bash Scripts/Testing/run_tests.sh --strict --filter 'jit|simd|fp'
 bash Scripts/Testing/run_tests.sh --no-jit --strict --filter 'jit|simd|fp'
+make test-frost-cpu
 ```
 
 `BIFROST_IR_VALIDATE=1` checks typed IR operands. `BIFROST_JIT_VERIFY=1` compares eligible

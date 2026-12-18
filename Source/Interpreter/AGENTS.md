@@ -2,7 +2,13 @@
 
 `Decoder/` extracts AArch64 instruction fields for both execution engines.
 `Core/` implements integer/control-flow reference execution; `FloatSIMD/`
-contains scalar FP and SIMD families. Read [the JIT guide](../../Docs/Development/JIT.md)
+contains scalar FP and SIMD families. Entry points are free functions in
+`Core/Interpreter.hpp` (`interp_execute`, `interp_execute_fp`,
+`interp_execute_branch`); they use an `ExecutionContext` only (memory, syscall,
+signal, halt, cache invalidation, BRK verbosity), not `Emulator`. Bifrost's
+`Emulator::step` calls `interp_execute`; the standalone `frost::CPU` calls the
+same functions. Never call `Emulator` members from interpreter code; add a host
+hook to `ExecutionContext` instead. Read [the JIT guide](../../Docs/Development/JIT.md)
 before changing shared decode contracts or JIT-facing instruction behavior.
 
 - Preserve input values before destination or writeback updates, including

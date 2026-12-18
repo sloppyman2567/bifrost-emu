@@ -3,7 +3,7 @@
 // narrowing shifts and by-element operations.
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
 namespace arm64emu {
-bool Emulator::exec_simd_imm(const SimdDpFields& f, CPU& cpu) {
+bool interp_exec_simd_imm(const SimdDpFields& f, CPU& cpu) {
     uint32_t op = f.op;
     bool Q = f.Q;
     bool U = f.U;

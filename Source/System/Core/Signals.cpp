@@ -37,6 +37,7 @@
 #include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "System/Core/CrashReport.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include "FrostJIT/Runtime/Preemption.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -968,7 +969,9 @@ void Emulator::host_signal_handler(int signo) {
     // Called from the host kernel in a signal context. We can't call
     // deliver_signal() from here (it would touch guest memory and mutexes
     // — not async-signal-safe). Instead enqueue the signal number in the
-    // lock-free MPMC queue; every vCPU's run loop drains it.
+    // lock-free MPMC queue; every vCPU's run loop drains it, and
+    // queue_host_signal moves the JIT's preemption epoch so a loop in
+    // generated code returns to that run loop.
     if (g_active_emu_) {
         g_active_emu_->queue_host_signal(CPU::PendingSig{signo, SI_USER_EMU, 0});
     }
@@ -1016,7 +1019,11 @@ void Emulator::queue_host_signal(const CPU::PendingSig& signal) {
             const char msg[] = "[signal] host signal queue full — dropping\n";
             write(2, msg, sizeof(msg) - 1);
         }
+        return;
     }
+    // A single-thread guest may be spinning in a JIT self-loop, which leaves
+    // only when the epoch moves; the run loop drains the queue on that tick.
+    jit_request_preemption();
 }
 // ── Guard-page fault reporter (BIFROST_GUARD_ALLOCS=1) ─────────────────
 // A guest OOB store past a guarded allocation lands on a PROT_NONE page

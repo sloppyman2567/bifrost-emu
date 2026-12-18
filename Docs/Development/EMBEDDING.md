@@ -57,6 +57,54 @@ The full API reference and semantics live in `Source/System/API/Bifrost.h`. A
 host-side test (`Tests/Unit/test_capi.c`, built via `make test-capi`, wired
 into `make check-all`) covers the API with 57 checks.
 
+## Standalone CPU library (libfrostjit)
+
+Use this library to run AArch64 user code on an x86-64 Linux host. Your program
+loads the guest bytes, maps memory and handles traps. You choose the calling
+convention and services. The library has no guest loader, Linux syscall layer,
+Android runtime or graphics and audio dependencies. A guest kernel would also
+need privileged instructions, devices and an MMU, which this API doesn't provide.
+
+Build with `make -j8 lib-frost`. For a minimal build add
+`USE_SDL2=0 USE_THUNK_GL=0 USE_MEDIA=0`. Copy `libfrostjit.a` and
+`Include/FrostJIT/` together. Compile C callers with the C header
+`FrostJIT/frost_cpu.h` and link their objects with the C++ linker.
+For a C++ caller, use `c++ -std=c++20 -IInclude host.cpp libfrostjit.a -pthread -ldl -o host`.
+
+This example defines service 0xcafe to increment x0. The guest resumes after
+the SVC and halts with a second immediate.
+
+```cpp
+#include <FrostJIT/FrostCPU.hpp>
+
+int main() {
+    frost::CPU cpu;
+    const uint32_t code[] = {0xd4195fc1, 0xd45e01a0};  // svc #0xcafe; hlt #0xf00d
+    if (!cpu.map(0, 4096) || !cpu.write(0, code, sizeof(code)) ||
+        !cpu.protect(0, 4096, frost::ReadExec)) return 1;
+    cpu.set_pc(0);
+    cpu.set_x(0, 41);
+    if (cpu.run() != frost::ExitReason::SupervisorCall ||
+        cpu.trap_immediate() != 0xcafe) return 2;
+    cpu.set_x(0, cpu.get_x(0) + 1);
+    if (cpu.run() != frost::ExitReason::Halt ||
+        cpu.trap_immediate() != 0xf00d || cpu.get_x(0) != 42) return 3;
+    return 0;
+}
+```
+
+For compiled functions, map a writable stack and set SP before entry. To catch
+a return, point x30 at a mapped HLT instruction. Use `get_state` and `set_state`
+to switch register contexts, including the guest thread pointers. Memory stays
+with the CPU. Only `stop()` may run concurrently with execution.
+
+FrostJIT normally installs process-wide SIGSEGV and SIGBUS handlers to recover
+guest memory faults. If your host needs to own those handlers, set
+`BIFROST_JIT_SOFTWARE_GUARD=1` before the first CPU is created. This selects
+explicit memory checks. See the [JIT guide](JIT.md#standalone-cpu-library)
+for event and instruction budget details. Run `make test-frost-cpu` to test both
+chain layouts.
+
 ## Android native bridge adapter
 
 bifrost exposes an Android native-bridge integration adapter. Its host

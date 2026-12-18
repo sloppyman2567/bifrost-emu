@@ -1,7 +1,7 @@
 // Instruction fallback prediction and bounded leaf-inlining eligibility.
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Generated/SIMDTable.hpp"
 #include "Generated/FixedPointTable.hpp"
@@ -264,7 +264,7 @@ bool nzcv_dead_in(const std::vector<uint32_t>& words) {
 //   - carry-dependent conditions (CS/CC/HI/LS) rejected: the skip's jcc
 //     needs a cmc dance that would corrupt CF on the taken path
 
-LeafScanResult leaf_scan(Emulator& emu, uint64_t target) {
+LeafScanResult leaf_scan(ExecutionContext& emu, uint64_t target) {
     LeafScanResult r;
     uint64_t pc = target;
     for (int n = 0; n < 16; n++) {

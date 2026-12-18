@@ -13,8 +13,6 @@
 //   - Clear-child-tid pointer (for clone(CLONE_CHILD_CLEARTID) + futex)
 #pragma once
 #include "Bifrost/Types.hpp"
-#include "System/Memory/Memory.hpp"
-#include "System/Core/GuestDebugger.hpp"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -22,6 +20,7 @@
 #include <vector>
 namespace arm64emu {
 class Emulator;
+struct GuestDebugControl;
 // Saved CPU state for one signal delivery. Signal frames are PER-THREAD
 // (each thread owns its own handler-call stack), so the stack lives in CPU,
 // not in the process-wide SignalTable. The definition lives here rather
@@ -404,6 +403,8 @@ public:
     // the outer dispatcher continues at the already committed CPU.pc.
     static constexpr uint64_t JIT_MAX_CALL_DEPTH = 16;
     uint64_t jit_call_depth = 0;
+    // A debugger stop or a preemption request taken in jit_call_helper: native
+    // callers unwind to the depth-0 dispatcher (run_block), which clears it.
     bool jit_dispatch_requested = false;
     // Host-only: the guest address of an SVC that a generated block exited
     // without running (zero = none). The dispatcher runs the syscall from C++
@@ -432,10 +433,13 @@ public:
         for (uint64_t v : jit_stat_blocks) n += v;
         return n;
     }
-    // Host-only, MT code: the preemption epoch this CPU last observed at a
-    // dispatch boundary (FrostJIT::grant_lease). Polled read-only by backward
-    // edges; a bumped global epoch returns the thread to the dispatcher.
+    // Host-only: the preemption epoch this CPU last observed at a dispatch
+    // boundary (jit_grant_lease). Polled read-only by backward edges and
+    // self-loops; a bumped global epoch returns the thread to the dispatcher.
     uint32_t jit_epoch_seen = 0;
+    // Host-only: the count of preemption requests (a queued host signal, a
+    // stop) this CPU has answered (jit_take_request, Preemption.hpp).
+    uint32_t jit_requests_seen = 0;
     // Host-only: the running host thread's FrostJIT::IblTable (indirect-
     // branch targets), rebound at every native entry. Null = no fast path.
     void* jit_ibl_table = nullptr;

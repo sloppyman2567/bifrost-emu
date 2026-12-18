@@ -55,7 +55,7 @@ import pathlib, struct, sys
 root=pathlib.Path(sys.argv[1])
 main=next((root/'cache').glob('*/*/main.bin'))
 data=bytearray(main.read_bytes())
-assert struct.unpack_from('<I',data,4)[0]==5
+assert struct.unpack_from('<I',data,4)[0]==6
 offset,count=struct.unpack_from('<QQ',data,32)
 assert count>1000 and offset+count*24==len(data)
 _,start,size,_=struct.unpack_from('<QQII',data,offset)
@@ -73,7 +73,7 @@ for name in ('stale','length'):
     path=root/name/main.relative_to(root/'cache')
     path.parent.mkdir(parents=True,mode=0o700)
     changed=data.copy()
-    if name=='stale': struct.pack_into('<I',changed,4,4)
+    if name=='stale': struct.pack_into('<I',changed,4,5)
     else:
         for at in range(offset,len(data),24):
             size=struct.unpack_from('<I',data,at+16)[0]
@@ -218,7 +218,7 @@ for main in (work/'relocated-mt-cache').glob('*/*/main.bin'):
         if struct.unpack_from('<Q',data,start+16)[0]!=12: continue
         component=struct.unpack_from('<7I',data,start+48)
         _,nr,ne,nf,nw,_,_=component
-        roff=start+48+80
+        roff=start+48+72  # record header, then sizeof(NativeBody)
         words=roff+24*(nr+ne)+8*nf
         if nw!=5 or data[words:words+20]!=loop_words: continue
         found |= any(data[roff+24*j+4]==8 for j in range(nr))

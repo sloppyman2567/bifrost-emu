@@ -11,9 +11,15 @@
 #include "FrostJIT/Runtime/EmulatorBridge.hpp"
 #include "FrostJIT/Runtime/SampleProfile.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
+#include "FrostJIT/Runtime/RuntimeSampler.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/Signals.hpp"
+#include "System/Loader/DynamicLinker.hpp"
+#include "System/Graphics/Thunks/GraphicThunk.hpp"
+#include "System/Audio/AudioThunk.hpp"
+#include "System/Graphics/Thunks/DisplayThunk.hpp"
+#include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -23,95 +29,6 @@
 #include <sys/time.h>
 #include <ucontext.h>
 namespace arm64emu {
-// ── BIFROST_PROF=1 sampling profiler ─────────────────────────────────
-// SIGPROF/ITIMER_PROF sampler that buckets the interrupted host RIP:
-//   jit        — inside a translated block's x86 code (executing guest code)
-//   dispatch   — inside run_block (lookup, chaining, watchdog)
-//   translate  — inside translate_block (decoding + IR + x86 codegen)
-//   interp     — inside Emulator::step (interpreter)
-//   other      — syscall handlers, memcpy, host libs, anything else
-// Thread-local flags are toggled by RAII guards in run_block /
-// translate_block / step; the handler only does atomic increments.
-namespace {
-std::atomic<uint64_t> prof_jit{0};
-std::atomic<uint64_t> prof_dispatch{0};
-std::atomic<uint64_t> prof_translate{0};
-std::atomic<uint64_t> prof_interp{0};
-std::atomic<uint64_t> prof_other{0};
-std::atomic<bool>     prof_enabled{false};
-thread_local const uint8_t* tls_prof_codebuf = nullptr;
-thread_local size_t         tls_prof_codebuf_size = 0;
-}
-// Thread-local "currently inside" flags, toggled by RAII guards in
-// run_block / translate_block / Emulator::step (declared extern in
-// those TUs). The handler reads them; the guards set them.
-thread_local bool prof_in_run_block = false;
-thread_local bool prof_in_translate = false;
-thread_local bool prof_in_interp = false;
-// Samples that land inside the JIT code buffer go to the thread's ring in SampleProfile.cpp, which resolves them
-// to a thread and a part of a translated block when the report is printed.
-namespace {
-struct ProfGuard {
-    bool* f_;
-    bool active_, saved_;
-    explicit ProfGuard(bool* f) : f_(f), active_(prof_enabled.load(std::memory_order_relaxed)), saved_(*f) {
-        if (active_) *f_ = true;
-    }
-    ~ProfGuard() { if (active_) *f_ = saved_; }
-};
-}
-// Internal diagnostic query, also used by the deterministic thread-registration
-// regression. It reads exactly the range used by the signal sampler.
-bool bifrost_prof_contains_ip(uint64_t rip) {
-    return tls_prof_codebuf && rip >= reinterpret_cast<uint64_t>(tls_prof_codebuf) &&
-        rip - reinterpret_cast<uint64_t>(tls_prof_codebuf) < tls_prof_codebuf_size;
-}
-namespace {
-static void prof_signal_handler(int, siginfo_t*, void* ctx) {
-    auto* uc = static_cast<ucontext_t*>(ctx);
-    uint64_t rip = static_cast<uint64_t>(uc->uc_mcontext.gregs[REG_RIP]);
-    if (bifrost_prof_contains_ip(rip)) {
-        prof_jit.fetch_add(1, std::memory_order_relaxed);
-        prof_record_sample(rip);
-    } else if (prof_in_translate) {
-        prof_translate.fetch_add(1, std::memory_order_relaxed);
-    } else if (prof_in_interp) {
-        prof_interp.fetch_add(1, std::memory_order_relaxed);
-    } else if (prof_in_run_block) {
-        prof_dispatch.fetch_add(1, std::memory_order_relaxed);
-    } else {
-        prof_other.fetch_add(1, std::memory_order_relaxed);
-    }
-}
-static void prof_install() {
-    struct sigaction sa = {};
-    sa.sa_sigaction = prof_signal_handler;
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGPROF, &sa, nullptr);
-    prof_enabled.store(true, std::memory_order_release);
-    struct itimerval it = {};
-    it.it_interval.tv_usec = 10000;  // 100 Hz
-    it.it_value.tv_usec = 10000;
-    setitimer(ITIMER_PROF, &it, nullptr);
-}
-}
-// Called lazily from run_block's first dispatch (after any host-signal
-// forwarding handlers are installed) so our SIGPROF handler isn't
-// overwritten by install_host_signal_handlers.
-void bifrost_prof_init(FrostJIT* jit) {
-    if (!dbg().cpu_profile) return;
-    // Registration is per host thread/JIT owner, even though the process
-    // timer is installed once. The reserved range remains stable on growth.
-    tls_prof_codebuf = jit->code_buf();
-    tls_prof_codebuf_size = jit->code_buf_size();
-    prof_claim_thread();
-    static std::once_flag installed;
-    std::call_once(installed, prof_install);
-}
-bool bifrost_prof_active() {
-    return prof_enabled.load(std::memory_order_relaxed);
-}
 JitSet::~JitSet() {
     // The reaper must not touch an instance this destructor is about to free.
     for (auto& jit : owned_) jit_generations::forget(jit.get());
@@ -131,29 +48,6 @@ std::vector<FrostJIT*> JitSet::all() const {
     return out;
 }
 bool jit_released(const FrostJIT* jit) { return jit->released(); }
-// ── EmulatorBridge.hpp: the JIT as the emulator outside Source/FrostJIT sees it ──
-void FrostJITDelete::operator()(FrostJIT* jit) const { delete jit; }
-FrostJITPtr make_frost_jit() { return FrostJITPtr(new FrostJIT()); }
-uint64_t frost_run_block(FrostJIT& jit, CPU& cpu, Emulator& emu) { return jit.run_block(cpu, emu); }
-void frost_invalidate_range(FrostJIT& jit, uint64_t addr, uint64_t size, CodeInvalidation reason) {
-    jit.invalidate_range(addr, size, reason);
-}
-void frost_invalidate_all(FrostJIT& jit) { jit.invalidate_all(); }
-void frost_set_direct_window(FrostJIT& jit, uint8_t* base, const Memory* mem) { jit.set_direct_window(base, mem); }
-void frost_enter_multithreaded(FrostJIT& jit) { jit.enter_multithreaded(); }
-void frost_stop_translating(FrostJIT& jit) { jit.jit_disabled_.store(true, std::memory_order_relaxed); }
-bool frost_try_lock_for_fork(FrostJIT& jit) { return jit.try_lock_for_fork(); }
-void frost_unlock_after_fork(FrostJIT& jit) { jit.unlock_after_fork(); }
-void frost_reset_after_fork_child(FrostJIT& jit) { jit.reset_after_fork_child(); }
-void frost_request_block_stats(bool on) { FrostJIT::request_block_stats(on); }
-FrostCodeRange frost_code_range(const FrostJIT& jit) {
-    return jit.code_buf() ? FrostCodeRange{jit.code_buf(), jit.code_buf_size()} : FrostCodeRange{nullptr, 0};
-}
-FrostCounters frost_counters(const FrostJIT& jit) {
-    return {jit.blocks_translated, jit.blocks_executed, jit.cache_hits, jit.cache_misses,
-            jit.interpreter_fallbacks, jit.block_chains_patched,
-            jit.code_buf_used(), jit.code_buf_size(), jit.cache_entries()};
-}
 size_t JitSet::live_snapshot(FrostJIT** out) const {
     std::lock_guard<std::mutex> g(mu_);
     live_.erase(std::remove_if(live_.begin(), live_.end(), [](FrostJIT* jit) { return jit->released(); }),
@@ -403,12 +297,13 @@ void Emulator::dump_prof_snapshot() {
     dump_interpreted_profile();
     // Where the threads waited, next to where the sampler found them running.
     dump_wait_profile();
-    if (!prof_enabled.load(std::memory_order_relaxed)) return;
-    uint64_t jit = prof_jit.load(std::memory_order_relaxed);
-    uint64_t disp = prof_dispatch.load(std::memory_order_relaxed);
-    uint64_t trans = prof_translate.load(std::memory_order_relaxed);
-    uint64_t interp = prof_interp.load(std::memory_order_relaxed);
-    uint64_t other = prof_other.load(std::memory_order_relaxed);
+    if (!bifrost_prof_enabled()) return;
+    const ProfBuckets buckets = bifrost_prof_buckets();
+    uint64_t jit = buckets.jit;
+    uint64_t disp = buckets.dispatch;
+    uint64_t trans = buckets.translate;
+    uint64_t interp = buckets.interp;
+    uint64_t other = buckets.other;
     uint64_t total = jit + disp + trans + interp + other;
     if (total > 0) {
         fprintf(stderr, "[%s] SIGPROF samples: jit=%llu (%.1f%%) dispatch=%llu "
@@ -541,140 +436,63 @@ void Emulator::dump_periodic_stats(double dt) {
 void Emulator::jit_step(CPU& cpu) {
     jit_->run_block(cpu, *this);
 }
-// Runs the callee until it returns (PC = LR). This means dispatching
-// multiple blocks in a loop — the callee's first block only executes
-// part of the function. We must keep dispatching until RET sets PC=LR.
-extern "C" uint64_t jit_call_helper(CPU* cpu, Emulator* emu, uint64_t target_pc) {
-    uint64_t return_pc = cpu->regs[30];  // LR set by BL_CALL's STORE_REG
-    cpu->pc = target_pc;
-    // BIFROST_INTERP_BL_CALL=1: run every BL_CALL/BLR_CALL callee through
-    // the interpreter (bisection gate — confirms corruption originates in a
-    // callee block, which jit_call_helper dispatches WITHOUT the run_block
-    // verify path, so MEMFULL never sees those blocks).
-    static const bool interp_bl_call_ = dbg().interp_bl_call;
-    // Starts on the instance whose code called this helper; once that instance is retired the
-    // loop moves to the current one (below), so a long callee does not interpret forever.
-    auto* jit = FrostJIT::running(*emu);
-    FrostJIT::FaultScope helper_scope(jit);
-    // ── Block-dispatch watchdog (mirrors run_block) ────────────────
-    // Thread-local count of dispatches through this helper, checked
-    // against GLOBAL_BLOCK_LIMIT (1e12 ≈ 14h of pure dispatch). The old
-    // per-invocation `steps > 10000000` cap broke LEGITIMATE long-running
-    // BL_CALLs: window_loop's helper dispatches >10M blocks in ~40s of
-    // gameplay, so the cap cut it off mid-game and returned a garbage pc
-    // (0x41fd7c) into main's block. main's block then overwrote cpu.pc
-    // with its static fall-through (0x400f38), main's tail block popped
-    // the frame and ret'd through a stack-resident LR (pc=0x3efffbb8) →
-    // DecodeError. A legit callee must never be cut off; like run_block's
-    // watchdog this is a pure codegen-bug safety valve, opt-in through
-    // BIFROST_HANG_WATCHDOG.
-    static const bool hang_watchdog = dbg().hang_watchdog;
-    thread_local uint64_t tls_call_blocks_ = 0;
-    static const bool dbg_call_trace_ = dbg().dbg_guard;
-    // Keep nested tiny calls from turning batched counters into contended
-    // per-call atomic writes. The outermost return still publishes tails,
-    // including callback/nonlocal-return exits; regular loops flush at 64K.
-    static thread_local unsigned call_depth = 0;
-    struct CallStatsGuard {
-        FrostJIT* jit;
-        CPU* cpu;
-        unsigned& depth;
-        CallStatsGuard(FrostJIT* j, CPU* c, unsigned& d) : jit(j), cpu(c), depth(d) { ++depth; }
-        ~CallStatsGuard() { if (--depth == 0 && jit) jit->flush_stat_tls(cpu); }
-    } stats_guard(jit, cpu, call_depth);
-    static const bool verify_mode_ = dbg().jit_verify;
-    uint64_t dbg2_count = 0;
-    while (cpu->running && !cpu->jit_dispatch_requested && cpu->pc != return_pc &&
-           (!cpu->jit_stop_pc || cpu->pc != cpu->jit_stop_pc)) {
-        if (__builtin_expect(jit && jit->retired(), 0)) {
-            FrostJIT* current = emu->jit();
-            if (current && current != jit) { jit = current; FrostJIT::retarget_scope(jit); }
-        }
-        bool debug_step = emu->debugger_poll(*cpu);
-        if (!cpu->running || cpu->jit_dispatch_requested) break;
-        if (debug_step) { emu->step(*cpu); continue; }
-        // The callee ended at an SVC it left unrun (see emit_call_native_svc).
-        if (__builtin_expect(cpu->jit_svc_pc != 0, 0) && jit && jit->run_pending_svc(*cpu, *emu)) continue;
-        if (__builtin_expect(hang_watchdog && ++tls_call_blocks_ > FrostJIT::GLOBAL_BLOCK_LIMIT, 0)) {
-            if (jit) jit->jit_disabled_.store(true, std::memory_order_relaxed);
-            fprintf(stderr, "[JIT] jit_call_helper watchdog: %llu blocks dispatched by a thread — disabling JIT (likely codegen bug)\n",
-                    static_cast<unsigned long long>(tls_call_blocks_));
-            break;
-        }
-        if (jit && !interp_bl_call_) {
-            // Verify mode: route BL_CALL/BLR_CALL targets through run_block
-            // so the register + MEMFULL verify machinery covers callee
-            // blocks. lookup_call_target dispatches fn directly, bypassing
-            // run_block's verify path — so a corrupting SIMD_ST16 callee
-            // (the inflate copy loop) was invisible to BIFROST_JIT_VERIFY
-            // (MFTRACE never fired; the block is entered via `bl`, not the
-            // dispatcher). Under verify this is slower but catches the bug.
-            if (verify_mode_) {
-                cpu->pc = jit->run_block(*cpu, *emu);
-                continue;
-            }
-            // Fast path mirrors run_block (last-block + inline caches) but
-            // ALSO populates them — jit_call_helper is the only entry point
-            // for BL_CALL/BLR_CALL targets and previously never wrote the
-            // caches, so every worldgen noise call (grad3 ×8 per noise3,
-            // ~40K compute calls per fresh chunk column) fell to the
-            // mutex-protected unordered_map. The caches are thread-local
-            // and written exactly like run_block's slow path.
-            int ic = 0;
-            auto fn = jit->lookup_call_target(*emu, cpu->pc, ic);
-            if (fn) {
-                jit_grant_lease(*cpu);
-                // A cloned CPU may still carry another thread's table.
-                jit->bind_ibl(*cpu);
-                uint64_t pcbefore = cpu->pc;
-                // Bounded-staleness stats (2026-08-21): the callee's own prologue counts it when the run prints the
-                // counts (-v or BIFROST_STATS_PERIOD); without that, keep the dispatcher-side figure as it was.
-                // Either way the flush also publishes the CPU's generated counts — a game's frame loop parked in this
-                // helper used to be invisible to the stats reporter.
-                if (!jit->block_stats_) FrostJIT::tls_stat_instr_ += ic;
-                if (__builtin_expect((++FrostJIT::tls_stat_exec_ & 0xFFFF) != 0, 1)) {
-                    cpu->pc = fn(cpu, emu);
-                } else {
-                    jit->flush_stat_tls(cpu);
-                    cpu->pc = fn(cpu, emu);
-                }
-                if (dbg_call_trace_) {
-                    fprintf(stderr, "[DBG3] %llu: 0x%llx -> 0x%llx (fn=0x%llx sp=0x%llx x30=0x%llx)\n",
-                            (unsigned long long)++dbg2_count, (unsigned long long)pcbefore,
-                            (unsigned long long)cpu->pc, (unsigned long long)fn,
-                            (unsigned long long)cpu->sp, (unsigned long long)cpu->regs[30]);
-                    // TEMP-NEVERBALL-DEBUG: regs at loop-block entries.
-                    uint64_t pb = pcbefore, pa = cpu->pc;
-                    if ((pa >= 0x10570000 && pa < 0x10580000) ||
-                        (pb >= 0x10570000 && pb < 0x10580000)) {
-                        fprintf(stderr, "[DBG3-REGS 0x%llx->0x%llx] x0=0x%llx x1=0x%llx x2=0x%llx x3=0x%llx x4=0x%llx x5=0x%llx x6=0x%llx x7=0x%llx x15=0x%llx x19=0x%llx x21=0x%llx\n",
-                                (unsigned long long)pb, (unsigned long long)pa,
-                                (unsigned long long)cpu->regs[0], (unsigned long long)cpu->regs[1],
-                                (unsigned long long)cpu->regs[2], (unsigned long long)cpu->regs[3],
-                                (unsigned long long)cpu->regs[4], (unsigned long long)cpu->regs[5],
-                                (unsigned long long)cpu->regs[6], (unsigned long long)cpu->regs[7],
-                                (unsigned long long)cpu->regs[15],
-                                (unsigned long long)cpu->regs[19],
-                                (unsigned long long)cpu->regs[21]);
-                    }
-                }
-                continue;
-            }
-        }
-        if (dbg().dbg_guard) {
-            fprintf(stderr, "[STEP] pc=0x%llx sp=0x%llx x30=0x%llx\n",
-                    (unsigned long long)cpu->pc, (unsigned long long)cpu->sp,
-                    (unsigned long long)cpu->regs[30]);
-        }
-        if (jit) {
-            FrostJIT::tls_stat_instr_++;
-            if ((++FrostJIT::tls_stat_exec_ & 0xFFFF) == 0) jit->flush_stat_tls(cpu);
-        }
-        // This helper is itself called through generated frames: guest
-        // memory exceptions must be handled before crossing that boundary.
-        jit_interp_step(emu, cpu);
-    }
-    return cpu->pc;
+// ── ExecutionContext: host services called by FrostJIT ─────────────────
+bool Emulator::raise_signal(CPU& cpu, int signo, int si_code, uint64_t fault_addr) {
+    return force_signal(*this, cpu, signals_, signo, si_code, fault_addr);
 }
+// SVC with x8 == GraphicThunk::SYSCALL_NUMBER, reached directly from jit_native_svc.
+// Replicates Syscalls/HostCalls/Thunks.cpp's dispatch (GraphicThunk -> AudioThunk ->
+// DisplayThunk -> ENOSYS) and skips Emulator::syscall()'s signal drain, running check,
+// trace gates and six-handler pre-dispatch: on some games thunk calls are 99.8% of all
+// syscalls. Signals still drain at the run-loop boundary and at every real syscall.
+void Emulator::thunk_syscall(CPU& cpu, uint32_t sym_id) {
+    note_syscall(GraphicThunk::SYSCALL_NUMBER);
+    // BIFROST_PROF: time in this call; a0 of a stall line is the thunk's symbol id
+    WaitTimer wait_timer(cpu.tid, GraphicThunk::SYSCALL_NUMBER, cpu.regs[9], 0, cpu.regs[30]);
+    // last-call record for crash reports (this path bypasses Emulator::syscall).
+    cpu.last_svc_num = GraphicThunk::SYSCALL_NUMBER;
+    cpu.last_svc_pc = cpu.pc;
+    cpu.last_thunk_sym = sym_id;
+    cpu.has_last_svc = true;
+    auto* gthunk = graphics_.thunk();
+    if (gthunk && gthunk->enabled()) {
+        int64_t r = gthunk->dispatch(cpu, sym_id);
+        if (r == 0) return;                 // handled
+        if (r != -ENOENT) {                  // real error from GraphicThunk
+            cpu.regs[0] = static_cast<uint64_t>(r);
+            return;
+        }
+    }
+    auto* athunk = graphics_.audio_thunk();
+    if (athunk && athunk->enabled()) {
+        int64_t r = athunk->dispatch(cpu, sym_id);
+        // AudioThunk arms return the REAL guest x0 value (0 is a
+        // legitimate success, e.g. snd_pcm_open). Only -ENOENT means
+        // "not my symbol".
+        if (r != -ENOENT) {
+            cpu.regs[0] = static_cast<uint64_t>(r);
+            return;
+        }
+    }
+    auto* dthunk = graphics_.display_thunk();
+    if (dthunk && dthunk->enabled()) {
+        int64_t r = dthunk->dispatch(cpu, sym_id);
+        if (r == 0) return;
+        if (r != -ENOENT) {
+            cpu.regs[0] = static_cast<uint64_t>(r);
+            return;
+        }
+    }
+    // None of the thunks recognized the symbol id.
+    cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-ENOSYS));
+}
+bool Emulator::vdso_clock(CPU& cpu, uint64_t num) {
+    return syscall_vdso_clock(*this, cpu, num);
+}
+uint64_t Emulator::libc_object_relative_offset(uint64_t pc) {
+    return dyn_linker_ ? dyn_linker_->object_relative_offset(pc, "libc") : ~uint64_t(0);
+}
+static_assert(GraphicThunk::SYSCALL_NUMBER == FrostJIT::THUNK_SVC_NUMBER,
+              "generated SVC exits keep thunk calls inline by this x8 value");
 
 } // namespace arm64emu

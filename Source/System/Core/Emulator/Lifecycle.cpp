@@ -1,6 +1,7 @@
 // Emulator construction/teardown, the main run loop and single-stepping.
 #include "FrostJIT/Runtime/PersistentCache.hpp"
 #include "System/Core/Emulator.hpp"
+#include "Interpreter/Core/Interpreter.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "Bifrost/Version.hpp"
@@ -498,7 +499,7 @@ void Emulator::step(CPU& cpu) {
     }
     uint32_t inst = mem_.fetch_inst(cpu.pc);
     uint64_t next_pc = cpu.pc + 4;
-    execute(inst, next_pc, cpu);
+    interp_execute(*this, inst, next_pc, cpu);
     cpu.pc = next_pc;
     if (prof_active) prof_in_interp = false;
 }

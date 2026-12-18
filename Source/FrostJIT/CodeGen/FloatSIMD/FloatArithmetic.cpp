@@ -29,7 +29,7 @@
 //   FP_MOVI      — load decoded FP immediate
 //   FCVT_S2D / FCVT_D2S — single↔double conversion
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include <cstddef>
 #include <cstdint>

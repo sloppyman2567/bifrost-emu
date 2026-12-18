@@ -16,7 +16,7 @@
 //    1 = op handled AND ends the block
 // Mid-block exits and followed direct edges continue in the same frame.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeStructure.hpp"
 #include "System/Core/DebugFlags.hpp"
@@ -52,7 +52,7 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
     store_dirty_unpinned_arch_regs();
     // R11 may hold a deferred STORE_REG value. Use only RAX, preserving
     // its old mapping before the guard and writing the next PC on cold exit.
-    if (mt_active() || carry_profile_) clobber_host_reg(RAX);
+    clobber_host_reg(RAX);
     // A loop that profiles its exits (Carry/HotSide.cpp) spends its budget per pass, not per entry: the back edge skips the
     // entry's check, and an exit is taken at most once per entry, so a budget of entries made the exit most runs leave by
     // look like the hot side, and following it broke the loop. A spent budget leaves through this edge's own exit, and the
@@ -64,14 +64,19 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
         spent = emit_jcc_rel32_placeholder(0xE);            // jle
     }
     if (!mt_active()) {
-        // The loop-layout reconcile belongs only to the patched edge: an
-        // unpatched slot (differential replay) falls into the caller's exit,
-        // which assumes the layout at the branch. emit_selfloop_reconcile_stub()
-        // places the reconcile after that exit and the slot is patched to it.
+        // Nothing else returns an ST self-loop to the dispatcher, so it polls the epoch like MT code: a stop request,
+        // a queued host signal or, once the process is multithreaded, the ticker advances it (Preemption.hpp). The
+        // slot is the poll's `je rel32`: translate_block points it at the body, and a moved epoch falls into the
+        // caller's exit. Unpatched (rel32 0, or zeroed by differential replay) it falls into that exit either way.
+        emit_preempt_compare(CPU_REG, RAX);
+        // The loop-layout reconcile belongs only to the patched edge: the
+        // caller's exit assumes the layout at the branch.
+        // emit_selfloop_reconcile_stub() places the reconcile after that exit
+        // and the slot is patched to it.
         selfloop_patch_off_ = code_buf_used_;
         selfloop_target_off_ = block_body_start_off_;
         selfloop_reconcile_after_ = true;
-        emit_byte(0xE9); emit_u32(0);
+        emit_byte(0x0F); emit_byte(0x84); emit_u32(0);  // je rel32
         if (spent != SIZE_MAX) patch_jcc_rel32(spent, static_cast<int32_t>(code_buf_used_ - (spent + 6)));
         return true;
     }
@@ -165,15 +170,6 @@ void FrostJIT::emit_selfloop_stop_entry_check(uint64_t start_pc) {
         for (size_t i = 0; i < gap; ++i) emit_nop();
     }
     patch_jcc_rel32(differs, static_cast<int32_t>(code_buf_used_ - (differs + 6)));
-}
-// The conditional jump of a single-thread self-loop back-edge normally lands on the patchable slot, which then
-// jumps to the body: two taken jumps per iteration. When nothing was emitted between the jump's target and the
-// slot, translate_block retargets the jump to wherever it patches the slot, leaving one. The jump's distance from the
-// slot is kept (BlockEntry::selfloop_jcc_back) so differential replay can point it back at the unpatched slot.
-void FrostJIT::note_selfloop_jcc(size_t jcc_patch, size_t taken_label) {
-    if (has_selfloop_slot_ && !mt_active() && selfloop_patch_off_ == taken_label &&
-        selfloop_patch_off_ - jcc_patch <= UINT16_MAX)
-        selfloop_jcc_off_ = jcc_patch;
 }
 // Out-of-line reconcile for a single-thread self-loop back-edge: reconcile the
 // demand-slot layout, then enter the body. Emitted after the exit that follows
@@ -305,10 +301,12 @@ void FrostJIT::emit_taken_path_epilogue(uint64_t canonical_layout) {
         // A promoted loop's side edge already planned its canonical
         // copies from the branch snapshot, after the NZCV/scratch clobbers.
         rp_taken_layout_ = canonical_layout ? canonical_layout : rp_fixup_exit(taken_chain_target_pc_);
+        const size_t expired = mt ? SIZE_MAX : emit_st_slot_poll(taken_chain_target_pc_, CPU_REG, false);
         taken_chain_patch_off_ = code_buf_used_;
         has_taken_chain_slot_ = true;
         if (mt) emit_mt_chain_slot(taken_chain_target_pc_);
         else emit_slot_nop5();
+        if (expired != SIZE_MAX) patch_jcc_rel8(expired, static_cast<int8_t>(code_buf_used_ - (expired + 2)));
         // Cold exit (only reached when the slot above is unpatched).
         if (imm_after_slot) emit_mov_imm_to_rax(taken_chain_target_pc_);
         if (pc_after_slot) emit_store(CPU_REG, PC_OFF, RAX);
@@ -324,6 +322,7 @@ void FrostJIT::emit_taken_path_epilogue(uint64_t canonical_layout) {
         emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
         emit_pop(R15); emit_pop(R14); emit_pop(R13);
         emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
+        if (!mt) emit_st_slot_poll(taken_chain_target_pc_, RDI, true);
         taken_chain_patch_off_ = code_buf_used_;
         has_taken_chain_slot_ = true;
         if (mt) emit_mt_chain_slot(taken_chain_target_pc_, false, RDI);
@@ -368,6 +367,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // let this untagged repeat fall into its existing epoch poll.
             // Keep the normal branch layout when recording/proving cache
             // entries, verifying, or when another action must precede a repeat.
+            // ST keeps the normal layout: inverting it measured slower on CoreMark.
             const bool invert = bp.target == current_start_pc_ && mt_active() && !data_tbi() &&
                 selfloop_stop_hoisted_ && pinned_host_regs_ && selfloop_pins_in_place() &&
                 !dbg().no_chain && !dbg().no_selfloop && !dbg().jit_verify && !vec_allocator_active_ &&
@@ -385,18 +385,16 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 branch_target_patches_.push_back({jmp_to_epilogue, 0});
                 patch_jcc_rel32(jcc_patch, static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6)));
             }
-            const size_t taken_label = code_buf_used_;
             // ── Self-loop chaining (mirrors BRCOND) ──
             // A CBZ/CBNZ while-loop (bench_mips's counter loop, GCC
-            // vectorized memchr/strchr) gets the tight 5-byte jmp slot
-            // patched to the block body start, skipping the dispatcher and
+            // vectorized memchr/strchr) gets the self-loop slot (ST: the epoch
+            // poll's je) patched to the block body start, skipping the dispatcher and
             // prologue every iteration. This is ALSO required for loop-
             // carried pinning: deferred pins only persist when the back-edge
             // jumps to the body — a taken path returning to the dispatcher
             // re-runs the prologue, whose preloads read STALE cpu.regs[]
             // for the deferred pins (infinite loop).
             emit_selfloop_backedge(bp.target, invert);
-            note_selfloop_jcc(jcc_patch, taken_label);
             if (has_selfloop_slot_) emit_mov_imm_to_rax(bp.target);  // else emit_taken_path_epilogue
             rax_holds_next_pc_ = true;
             chain_target_pc_ = inst.arm_pc + 4;  // fall-through PC
@@ -451,16 +449,14 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             size_t jmp_to_epilogue = emit_jmp_rel32_placeholder();
             branch_target_patches_.push_back({jmp_to_epilogue, 0});
             // Taken: patch jcc to here.
-            const size_t taken_label = code_buf_used_;
             int32_t taken_rel = static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6));
             patch_jcc_rel32(jcc_patch, taken_rel);
             // ── Self-loop chaining (mirrors BRCOND/BRCOND_ZERO) ──
-            // TBZ/TBNZ while-loops get the tight 5-byte jmp slot patched to
+            // TBZ/TBNZ while-loops get the self-loop slot patched to
             // the block body start. Also required for loop-carried pinning:
             // deferred pins only persist across a back-edge that jumps to the
             // body, not one that re-enters the prologue (stale preloads).
             emit_selfloop_backedge(bp.target);
-            note_selfloop_jcc(jcc_patch, taken_label);
             if (has_selfloop_slot_) emit_mov_imm_to_rax(bp.target);  // else emit_taken_path_epilogue
             rax_holds_next_pc_ = true;
             chain_target_pc_ = inst.arm_pc + 4;  // fall-through PC
@@ -606,7 +602,6 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 branch_target_patches_.push_back({jmp_to_epilogue, 0});
             }
             // ── Taken path ──
-            const size_t taken_label = code_buf_used_;
             int32_t taken_rel = static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6));
             if (!invert) patch_jcc_rel32(jcc_patch, taken_rel);
             if (fp_zf_cond && (bp.cond & 0xF) == 1)
@@ -643,8 +638,8 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
 
             }
             // ── Self-loop chaining ──
-            // If the taken target is the block's own start PC, emit a 5-byte
-            // `jmp rel32` placeholder. After the block is fully compiled,
+            // If the taken target is the block's own start PC, emit the epoch
+            // poll and its `je rel32` placeholder. After the block is fully compiled,
             // translate_block patches this slot to jump directly to the block
             // body start, creating a tight loop that skips the epilogue,
             // dispatcher, and prologue. This is the single biggest win for
@@ -652,7 +647,6 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             //
             // Disable with BIFROST_NO_SELFLOOP=1 for debugging.
             emit_selfloop_backedge(bp.target);
-            note_selfloop_jcc(jcc_patch, taken_label);
             if (countdown_pin_ >= 0) emit_countdown_flags(false);
             if (has_selfloop_slot_) emit_mov_imm_to_rax(bp.target);  // else emit_taken_path_epilogue
             rax_holds_next_pc_ = true;
@@ -801,7 +795,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             return 1;
         }
         case IROp::SVC:
-            // Native syscall dispatch. vDSO clock stubs keep their fast
+            // Bifrost syscall dispatch. vDSO clock stubs keep their fast
             // path (jit_vdso_clock_svc reads the host clock directly,
             // skipping syscall dispatch). ALL other SVCs go through
             // jit_native_svc, which advances pc to svc_pc+4 and calls
@@ -809,7 +803,11 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // The interpreter's SVC_IMM pc-advance semantics are mirrored
             // so signal frames and the execve/rt_sigreturn pc-change check
             // stay consistent.
-            if (in_vdso(fetch_address(inst.arm_pc))) {
+            if (core_->guest_svc_exits_) {
+                // Use the same event path as step(). No x8 thunk dispatch or pending
+                // syscall slot (whose empty sentinel conflicts with guest PC zero).
+                emit_call_interp(inst.arm_pc, /*ends_block=*/true);
+            } else if (in_vdso(fetch_address(inst.arm_pc))) {
                 emit_call_vdso_clock(inst.arm_pc);
             } else {
                 emit_call_native_svc(inst.arm_pc);

@@ -21,7 +21,7 @@
 // offsets. The regalloc and IR compiler layer on top.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Memory/Memory.hpp"
-#include "System/Core/Emulator.hpp"  // Emulator complete type (for slow-path helpers)
+#include "FrostJIT/Runtime/ExecutionContext.hpp"  // host services for slow-path helpers
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
 #include <algorithm>
@@ -583,7 +583,7 @@ uint8_t FrostJIT::resolve_arm_cond_with_carry(uint8_t arm_cond, bool& need_cmc) 
 // through them back into JIT'd code (which has no DWARF unwind info).
 // Catch UnmappedMemory here and deliver SIGSEGV directly to the guest
 // via the CPU pointer (passed as the 4th arg from the JIT). If a
-// handler is installed, force_signal sets up the handler frame and
+// handler is installed, raise_signal sets up the handler frame and
 // the JIT run loop resumes at the handler's PC. Otherwise (or when the
 // signal is blocked/ignored) the default action ends the process.
 namespace {
@@ -658,14 +658,13 @@ void note_excl_lock(uint64_t waited_ns, uint64_t pauses, uint64_t yields, bool w
 }
 } // namespace
 extern "C" {
-    uint64_t jit_load_mem_slow(Emulator* emu, CPU* cpu, uint64_t addr, int width) {
+    uint64_t jit_load_mem_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, int width) {
         uint64_t val = 0;
         try {
             emu->mem().read(addr, &val, width);
         } catch (UnmappedMemory& e) {
             int si_code = e.segv_code();
-            force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                           si_code, e.addr);
+            emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
             return 0;  // cpu->running is now false (or handler installed)
         }
         // Cache the env lookup — this runs on every JIT slow-path memory access.
@@ -679,31 +678,29 @@ extern "C" {
     // 16-byte SIMD load slow path. Writes v[dst].lo/v[dst].hi directly so the
     // JIT fast path can do a single bounds-check + one movupd instead of two
     // 8-byte LOAD_MEM/STORE_MEM (each with its own check + window add).
-    void jit_load_mem16_slow(Emulator* emu, CPU* cpu, uint64_t addr, int dst) {
+    void jit_load_mem16_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, int dst) {
         uint64_t buf[2] = {0, 0};
         try {
             emu->mem().read(addr, buf, 16);
         } catch (UnmappedMemory& e) {
             int si_code = e.segv_code();
-            force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                           si_code, e.addr);
+            emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
             return;
         }
         cpu->v[dst & 31].lo = buf[0];
         cpu->v[dst & 31].hi = buf[1];
     }
-    void jit_store_mem16_slow(Emulator* emu, CPU* cpu, uint64_t addr, int src) {
+    void jit_store_mem16_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, int src) {
         uint64_t buf[2] = {cpu->v[src & 31].lo, cpu->v[src & 31].hi};
         try {
             Memory::note_interp_pc(cpu->pc);  // BIFROST_WRITE_TRACE attribution
             emu->mem().write(addr, buf, 16);
         } catch (UnmappedMemory& e) {
             int si_code = e.segv_code();
-            force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                           si_code, e.addr);
+            emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
         }
     }
-    void jit_store_mem_slow(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
+    void jit_store_mem_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
         static const bool mem_trace_ = dbg().mem_trace;
         if (mem_trace_) {
             fprintf(stderr, "    [store] addr=0x%llx val=0x%llx w=%d\n",
@@ -714,8 +711,7 @@ extern "C" {
             emu->mem().write(addr, &val, width);
         } catch (UnmappedMemory& e) {
             int si_code = e.segv_code();
-            force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                           si_code, e.addr);
+            emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
         }
     }
     // ── LL/SC helpers (bypass interpreter decode) ───────────────────
@@ -727,7 +723,7 @@ extern "C" {
     // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=width
     // Returns (LDXR): the loaded value in RAX.
     // Returns (STXR): 0=success, 1=failure in RAX.
-    uint64_t jit_ldxr(Emulator* emu, CPU* cpu, uint64_t addr, int width) {
+    uint64_t jit_ldxr(ExecutionContext* emu, CPU* cpu, uint64_t addr, int width) {
         bool exclusive = !(width & 0x100);
         width &= 0xFF;
         // The version is read before the value it pairs with.
@@ -737,15 +733,14 @@ extern "C" {
             emu->mem().read(addr, &v, width);
         } catch (UnmappedMemory& e) {
             int si_code = e.segv_code();
-            force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                           si_code, e.addr);
+            emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
             return 0;
         }
         if (exclusive) cpu->excl_mark(addr, width, v, ver);
         return v;
     }
     // STXR: returns 0=success, 1=failure. val is in R8 (passed as 5th arg).
-    uint64_t jit_stxr(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
+    uint64_t jit_stxr(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
         // A reservation that is already stale (tag, address, width or bucket
         // version) fails without taking the bucket: on a contended word most
         // stores fail, and each failure used to pay a full lock cycle.
@@ -766,8 +761,7 @@ extern "C" {
                 if (ok) hold.commit();
             } catch (UnmappedMemory& e) {
                 int si_code = e.segv_code();
-                force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                               si_code, e.addr);
+                emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
                 return 1;
             }
         }
@@ -775,7 +769,7 @@ extern "C" {
         return ok ? 0 : 1;
     }
     // STLR: store-release (always succeeds, invalidates other CPUs).
-    void jit_stlr(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
+    void jit_stlr(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
         ExclusiveMonitor::Hold hold(g_exclusive_monitor.bucket(addr));
         try {
             Memory::note_interp_pc(cpu->pc);  // BIFROST_WRITE_TRACE attribution
@@ -783,8 +777,7 @@ extern "C" {
             hold.commit();
         } catch (UnmappedMemory& e) {
             int si_code = e.segv_code();
-            force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                           si_code, e.addr);
+            emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
         }
     }
     // Slow path of a store-release's inline bucket lock (CodeGen/Integer/

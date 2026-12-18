@@ -1,14 +1,14 @@
 // SIMD vector load/store codegen (LD1/ST1 single-register, 16-byte LD/ST).
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 extern "C" {
-void jit_load_mem16_slow(arm64emu::Emulator* emu, arm64emu::CPU* cpu, uint64_t addr, int dst);
-void jit_store_mem16_slow(arm64emu::Emulator* emu, arm64emu::CPU* cpu, uint64_t addr, int src);
+void jit_load_mem16_slow(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu, uint64_t addr, int dst);
+void jit_store_mem16_slow(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu, uint64_t addr, int src);
 }
 namespace arm64emu {
 bool FrostJIT::compile_simd_memory_(const IRInst& inst) {

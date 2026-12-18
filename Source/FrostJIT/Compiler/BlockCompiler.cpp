@@ -15,10 +15,9 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
-#include "System/Loader/DynamicLinker.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/IR/Builder.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
@@ -46,7 +45,7 @@ struct ProfTranslateGuard {
 extern thread_local bool bl_call_disabled_;
 extern thread_local bool blr_call_disabled_;
 // ── translate_block ───────────────────────────────────────────────
-uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*) {
+uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*) {
     ProfTranslateGuard prof_g;
     BIFROST_ZONE("translate block");
     BIFROST_ZONE_CPU_TIME(start_pc);
@@ -148,7 +147,6 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     selfloop_stop_hoisted_ = false;
     countdown_pin_ = -1;
     selfloop_patch_off_ = 0;
-    selfloop_jcc_off_ = 0;
     selfloop_target_off_ = 0;
     selfloop_reconcile_after_ = false;
     block_has_side_exit_ = false;
@@ -332,7 +330,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     uint64_t return_pc = 0;
     auto can_follow = [&](uint64_t pc) {
         if (!pc || block_holds(pc) || !window_base_ || !guest_memory_ ||
-            (!dbg().no_native_libc && emu.native_libc().find(pc) != NativeLibcKind::None) ||
+            (!dbg().no_native_libc && emu.native_libc_kind(pc) != NativeLibcKind::None) ||
             bifrost::DebugFlags::in_ranges(dbg().block_trace, pc)) return false;
         const uint64_t at = fetch_address(pc);
         if ((at & 3) || at > guest_memory_->window_size() - 4) return false;
@@ -493,7 +491,7 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
         if (carry_formation && d.cls == InstClass::B && instr_count + 2 < block_cap) {
             const uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
             if (target != start_pc && !block_holds(target) &&
-                (dbg().no_native_libc || emu.native_libc().find(target) == NativeLibcKind::None) &&
+                (dbg().no_native_libc || emu.native_libc_kind(target) == NativeLibcKind::None) &&
                 jump_tail_length(target, start_pc, std::min(kCarryJumpTail, block_cap - instr_count - 1)) >= 0) {
                 block_words_.push_back(inst);
                 instr_count++;
@@ -701,8 +699,8 @@ uint64_t (*FrostJIT::translate_block(Emulator& emu, uint64_t start_pc))(CPU*, Em
     // is matched by name + file offset so it survives ASLR.
     static const bool qt_quarantine_ = dbg().malloc_interp;
     if (qt_quarantine_) {
-        if (emu.dyn_linker()) {
-            uint64_t off = emu.dyn_linker()->object_relative_offset(start_pc, "libc");
+        {
+            const uint64_t off = emu.libc_object_relative_offset(start_pc);
             // malloc/free/calloc/realloc + internal _int_malloc/_int_free.
             if (off != ~uint64_t(0) && off >= 0x90480 && off <= 0x92800) {
                 BlockEntry entry;
@@ -870,7 +868,7 @@ if (demote_interp) {
             !block_words_.empty() && (block_words_.back() & 0xfc000000u) == 0x14000000u &&  // B, not BL
             block_has_side_exit_ && !has_inlined_leaf && !block_stats_ && !dbg().no_pin &&
             !dbg().jit_slow_stores && !dbg().need_store_pc() && !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
-            (dbg().no_native_libc || emu.native_libc().find(start_pc) == NativeLibcKind::None) &&
+            (dbg().no_native_libc || emu.native_libc_kind(start_pc) == NativeLibcKind::None) &&
             hot_carry_loop(ir_block.insts, start_pc);
     // The profile of a block with exits Carry formed (Carry/HotSide.cpp), unless it had its rounds.
     if (carry_formation && !dbg().no_carry_follow && block_has_side_exit_ && !profile_done) {
@@ -906,7 +904,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // 4095. Disabled mode keeps the old per-block frame.
     emit_u32(chain_skip_enabled() ? kChainSkipFrameBytes : stack_bytes);
     emit_byte(0x48); emit_byte(0x89); emit_byte(0xFB); // mov rbx, rdi
-    // Stash the Emulator* in CPU::jit_emu. R14 is then FREE
+    // Stash the ExecutionContext* in CPU::jit_emu. R14 is then FREE
     // for vreg allocation in every block — all emu-consuming codegen sites
     // load emu from there instead of R14. RSI still holds
     // emu at this point (entry arg), untouched since the prologue started.
@@ -980,7 +978,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         const bool rp_eligible = !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ && !record_oracle_ &&
                                  !dbg().jit_verify && !dbg().jit_slow_stores &&
                                  !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
-                                 !(!dbg().no_native_libc && fault_sites_ && emu.native_libc().find(start_pc) != NativeLibcKind::None);
+                                 !(!dbg().no_native_libc && fault_sites_ && emu.native_libc_kind(start_pc) != NativeLibcKind::None);
         rp_possible = carry_now && rp_eligible && copy_pin < 0;
         if (rp_possible) {
             rp_prepare_hints(ir_block, start_pc);
@@ -1052,7 +1050,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // tracing, or a shifted proof compile (its pc is not the registered one, so the block is not cached).
     if (!dbg().no_native_libc && !dbg().jit_verify && !dbg().jit_slow_stores && !dbg().need_store_pc() &&
         fault_sites_ && !record_oracle_) {
-        const NativeLibcKind libc_kind = emu.native_libc().find(start_pc);
+        const NativeLibcKind libc_kind = emu.native_libc_kind(start_pc);
         if (libc_kind != NativeLibcKind::None) emit_native_libc_entry(start_pc, static_cast<uint32_t>(libc_kind));
     }
     // Vector cache prologue loads MUST be emitted before block_body_start_off_
@@ -1150,7 +1148,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             !dbg().need_store_pc() && !dbg().jit_slow_stores &&
             ir_block.insts.back().op != IROp::BRCOND_FALLTHRU &&
             !bifrost::DebugFlags::in_ranges(dbg().block_trace, start_pc) &&
-            (dbg().no_native_libc || emu.native_libc().find(start_pc) == NativeLibcKind::None) &&
+            (dbg().no_native_libc || emu.native_libc_kind(start_pc) == NativeLibcKind::None) &&
             loop_allows_extra_pins(ir_block.insts);
         carry_loop_side_reg_pass_ = (repeat_selected && repeat_candidate) || hot_conditional_loop;
     }
@@ -1777,9 +1775,12 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // from RDI/RSI at chain_entry just like fn does).
         // The fix-ups for the successor's register entry go in front of the slot (rp_fixup_exit).
         rp_exit_layout = (unchainable_end_ || indirect_exit_) ? 0 : rp_fixup_exit(chain_target_pc_);
+        const size_t expired =
+            mt ? SIZE_MAX : emit_st_slot_poll((unchainable_end_ || indirect_exit_) ? 0 : chain_target_pc_, CPU_REG, false);
         chain_patch_off = code_buf_used_;
         if (mt) emit_mt_chain_slot(unchainable_end_ ? 0 : chain_target_pc_);
         else emit_slot_nop5();
+        if (expired != SIZE_MAX) patch_jcc_rel8(expired, static_cast<int8_t>(code_buf_used_ - (expired + 2)));
         // A register branch's slot is never patched (dynamic target); try
         // the indirect-branch table instead of returning to the dispatcher.
         if (indirect_exit_ && !dbg().no_chain) emit_indirect_branch_probe();
@@ -1800,6 +1801,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // block's chain target has been translated, patch_chain() overwrites
         // all 5 bytes with `jmp rel32` → target block's entry, skipping the
         // dispatcher entirely for straight-line / unconditional-branch code.
+        if (!mt) emit_st_slot_poll(unchainable_end_ ? 0 : chain_target_pc_, RDI, true);
         chain_patch_off = code_buf_used_;
         if (mt) emit_mt_chain_slot(unchainable_end_ ? 0 : chain_target_pc_, false, RDI);
         emit_ret();                                  // 0xC3
@@ -1930,7 +1932,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         }
         fprintf(stderr, "\n");
     }
-    auto fn = (uint64_t(*)(CPU*, Emulator*))(code_buf_ + block_start);
+    auto fn = (uint64_t(*)(CPU*, ExecutionContext*))(code_buf_ + block_start);
     // If the block ended with an unchainable op (BR/BRCOND/SVC), force
     // chain_target_pc_ to 0 so try_chain_block() skips it.
     if (unchainable_end_) chain_target_pc_ = 0;
@@ -1942,7 +1944,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // Only set when the gate is on; otherwise chain slots target fn and
     // try_chain_block ignores this field.
     if (chain_skip_enabled())
-        entry.chain_entry = (uint64_t(*)(CPU*, Emulator*))(code_buf_ + chain_entry_publish);
+        entry.chain_entry = (uint64_t(*)(CPU*, ExecutionContext*))(code_buf_ + chain_entry_publish);
     {
         RegPass info;
         if (rp_entry_ && chain_skip_enabled()) {
@@ -2005,20 +2007,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // data cell in timed sampling code). Never patch their instructions
         // or redirect them to a different prologue.
         if (!mt_active()) {
-            // Patch the selfloop slot: `jmp rel32` → block body start, or the
-            // reconcile stub that precedes it when the loop layout needs one.
-            size_t body_off = selfloop_target_off_;
-            int32_t self_rel = static_cast<int32_t>(body_off - (selfloop_patch_off_ + 5));
-            code_buf_[selfloop_patch_off_] = 0xE9;  // jmp rel32
-            code_buf_[selfloop_patch_off_ + 1] = self_rel & 0xFF;
-            code_buf_[selfloop_patch_off_ + 2] = (self_rel >> 8) & 0xFF;
-            code_buf_[selfloop_patch_off_ + 3] = (self_rel >> 16) & 0xFF;
-            code_buf_[selfloop_patch_off_ + 4] = (self_rel >> 24) & 0xFF;
-            // The conditional jump that lands on the slot goes to the same place directly.
-            if (selfloop_jcc_off_) {
-                patch_jcc_rel32(selfloop_jcc_off_, static_cast<int32_t>(body_off - (selfloop_jcc_off_ + 6)));
-                entry.selfloop_jcc_back = static_cast<uint16_t>(selfloop_patch_off_ - selfloop_jcc_off_);
-            }
+            // Patch the selfloop slot, the epoch poll's `je rel32`: → block body
+            // start, or the reconcile stub that precedes it when the loop layout needs one.
+            patch_jcc_rel32(selfloop_patch_off_, static_cast<int32_t>(selfloop_target_off_ - (selfloop_patch_off_ + 6)));
         }
     }
     if (record_oracle_) {  // the shifted proof compile publishes nothing

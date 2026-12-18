@@ -25,8 +25,18 @@ A new history section can make an older "not measured" or "next section" line wr
   support, but final fallback counts come from optimized IR.
 - `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses
   `Runtime/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
-  `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. A new need is a new bridge function, not an
-  include; the build fails if a non-JIT file uses a member without one.
+  `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. The context-only bridge
+  functions live in `Runtime/FrostRuntime.cpp`, `jit_call_helper` in `Runtime/CallHelper.cpp`, the BIFROST_PROF sampler
+  in `Runtime/RuntimeSampler.cpp`, and only Emulator-specific methods stay in `Runtime/EmulatorBridge.cpp`. A new need is
+  a new bridge function, not an include; the build fails if a non-JIT file uses a member without one.
+- FrostJIT reaches its host only through `Runtime/ExecutionContext.hpp`: guest memory, one interpreter step, syscalls
+  (including the thunk path), signals, halt and cache invalidation, native libc, vDSO clocks, debugger polling, umask,
+  ELF path and JIT renewal. Bifrost's `Emulator` implements it, and the standalone `frost::CPU`
+  (`Source/FrostCPU/FrostCPU.cpp`) implements it with its own memory and exit reasons. Files in `Source/FrostJIT/` must
+  not include `System/Core/Emulator.hpp` or call `Emulator` members directly; a new host need goes on the interface and
+  both implementations. `Source/FrostCPU/` is excluded from Bifrost and `libbifrost.a`; `libfrostjit.a` compiles
+  FrostJIT without `Runtime/EmulatorBridge.cpp`, the interpreter, Memory/CPU support and `Source/FrostCPU/`.
+  `Include/FrostJIT/FrostCPU.hpp` and `frost_cpu.h` are the standalone public headers.
 - `Carry/` is the planned register-resident second JIT ([design](../../Docs/Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
   Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
@@ -194,10 +204,8 @@ A new history section can make an older "not measured" or "next section" line wr
   header page sits under that gap, so nothing may be mapped in it. `jit_wild_pointer` covers wild addresses, `jit_window_bounds` (entry
   `window_bounds`, which `--filter jit` misses) the wrap into the gap; `test_userfaultfd` warms its hot loop before opening the userfaultfd, and fails
   without the renewal.
-- A single-thread self-loop's conditional jump is retargeted past the patchable slot when nothing sits between them
-  (`note_selfloop_jcc`, patched in `translate_block`). Anything that rewrites or NOPs the slot must treat the jump too: replay
-  in `Dispatch.cpp` uses `BlockEntry::selfloop_jcc_back`, and the disk cache records it (`NativeBody`, format version in
-  `PersistentCache.cpp`; bump it when `NativeBody` changes). The field must stay 16 bits so `BlockEntry` keeps its size.
+- The disk cache's per-block record is `NativeBody` (`CacheRecording.cpp`, its size asserted there and read by
+  `test_jit_disk_cache.sh`); bump the format version in `PersistentCache.cpp` when it or a recorded slot's encoding changes.
 - A pair (`LDP`/`STP`/`LDPSW`) uses the native guarded path. Its translation must
   complete every load before writing any architectural register (and write the base
   last), and a store pair must write none: a fault on the second half restarts the
@@ -268,7 +276,7 @@ A new history section can make an older "not measured" or "next section" line wr
 - An `FP_CMP` directly followed by a `BRCOND` that ends the block (Lean only, any condition but AL/NV; not a mid-block exit) leaves raw `ucomis` flags: the host
   flags are in no convention then, only `fp_raw_flags_live()` (the op index of that BRCOND) says so, and the branch picks one jcc
   and swaps the compare's operands where `fp_raw_flags_cc` says. EQ/NE add a `jp` (unordered sets ZF): EQ hops over its `je`, NE
-  takes the branch; `note_selfloop_jcc` records only the ZF jump, the `jp` keeps landing on the patchable slot. Nothing but
+  takes the branch. Nothing but
   that BRCOND may read them: every exit that needs NZCV converts them with `materialize_fp_raw_flags_to_pstate` before its pack,
   on both paths. A new consumer or an op between the two must not see `fp_raw_flags_live()`; `jit_fcmp_branch` covers every
   condition and exit shape.
@@ -418,11 +426,11 @@ A new history section can make an older "not measured" or "next section" line wr
   Changes of PC/stop state must return to the dispatcher through the proper exit.
 - Native BL/BLR calls honor exit-group, callback stop sentinels and bounded host
   call depth; unwind without restoring stale caller state.
-- A single-thread self-loop back-edge is a patchable `jmp` slot, patched to the body
+- A single-thread self-loop back-edge is the epoch poll's patchable `je rel32` slot, patched to the body
   or, when the demand-slot layout needs reconciling, to `emit_selfloop_reconcile_stub`'s
-  out-of-line stub. Reconcile code must never precede the slot: differential replay
-  leaves it unpatched and falls into the exit emitted for the layout at the branch. The
-  MT edge orders its checks before the reconcile for the same reason.
+  out-of-line stub. Reconcile code must never precede the slot: a moved epoch, an unpatched
+  slot and differential replay (which zeroes the rel32) all fall into the exit emitted for the
+  layout at the branch. The MT edge orders its checks before the reconcile for the same reason.
 - Use actual reservation bounds via the shared window-limit helpers
   (`emit_window_bound_cmp` reads a header-page table through `WIN_REG` and returns
   the jcc condition: `jae` against a table, `ja` against `emit_window_limit`, which
@@ -456,9 +464,21 @@ A new history section can make an older "not measured" or "next section" line wr
   quiescence (`jit_cache_worker`). Every other reason bumps
   `cache_generation_`, which does make every thread drop all of its dispatch caches and IBL; keep that for anything a stale entry
   could still name.
-  Forward static edges carry no poll; ST code keeps the 256-edge budget. MT `BL` calls through a revocable cell.
+  Forward static edges carry no poll. MT `BL` calls through a revocable cell.
   A test that expects an MT indirect branch to chain must allow for the ticker ending the lease between the grant and
   the probe, which exits to the dispatcher with correct state (`jit_mt_publication` retries when the epoch moved).
+- ST code polls the same epoch on backward chain slots (`emit_st_slot_poll`, R11 scratch, in front of the slot) and on
+  self-loop back edges (RAX scratch, loaded with one `mov eax,[moffs64]`); ST IBL probes keep the 256-edge budget.
+  ST self-loops keep the normal branch layout: the MT inverted one measured 4.6% more CoreMark cycles there (JIT history,
+  2026-12-18).
+  `enter_multithreaded` leaves ST self-loop slots patched, so the ticker bounds those loops too. Without a ticker the epoch
+  moves on retirement and on `jit_request_preemption` (`queue_host_signal`, `frost::CPU::stop`), which also counts the request
+  in `g_jit_preempt_requests`: `run_block` takes it right after the lease (`jit_take_request`) and returns before running code,
+  and `jit_call_helper` takes it before re-entering a callee and sets `jit_dispatch_requested`, so nested generated frames
+  unwind to the depth-0 dispatcher. A dispatch loop that can run above live generated frames (the SDL callback loop in
+  `call_guest_function_impl`) clears `jit_dispatch_requested` on every pass. `frost_cpu_api` (stop from another thread, four
+  loop shapes, both chain layouts, part of `make verify`) and `alarm_spin` (a signal ending a spin in `main` and in a called
+  function) cover it.
 - `IblTable::resize` sets `pc_mask = mask << 2`. Only the table index may use a 32-bit
   PC. The probe compares the full target and keeps the same scaled address through the
   final jump. Keep `ibl_note`, `ibl_erase` and the generated lookup in agreement.
@@ -586,13 +606,13 @@ A new history section can make an older "not measured" or "next section" line wr
   recycle, a full code cache is replaced as a whole: `Emulator::renew_jit` makes a fresh `FrostJIT` current and retires the old one, which
   the reaper releases under the same rule (`Runtime/Generations.hpp` has the protocol). The object outlives its release because generated
   code addresses its members. A helper that generated code calls finds its instance with
-  `FrostJIT::running(emu)`, never `emu.jit()`, and a loop that dispatches blocks must follow the current
+  `FrostJIT::running(emu)`, never `emu.current_jit()`, and a loop that dispatches blocks must follow the current
   instance (`jit_call_helper` retargets). Never block for long inside generated frames: that holds up recycling and pins a generation.
 - Under chain-skip, Lean exits leave RDI/RSI undefined: every chain target must enter past its
   prologue's `mov rbx, rdi` and emulator store (`chain_entry`), and code on the way (MT chain slot, IBL
   probe) addresses the CPU through RBX. A new chain target or edge stub
   that needs RDI/RSI must load them itself.
-- Generated code reads the `Emulator*` from `CPU::jit_emu` (`emit_load_emu`); every block
+- Generated code reads the `ExecutionContext*` from `CPU::jit_emu` (`emit_load_emu`); every block
   prologue stores it (`emit_store_emu`) and a chain edge keeps it because the CPU is the same. Do not
   put it back in a frame slot: the 32 KiB chain-skip frame made that a page away from the rest of
   each native call's stack.
@@ -656,7 +676,10 @@ A new history section can make an older "not measured" or "next section" line wr
   load for any reader but the `SUBS` it was left for, and the loop and the ALU emitter materialize the shift for anything
   but the `ADD` that scales it. A new emitter for `ADD` or `SUBS`, or one that reads a source through `vreg_home_`
   directly, must call `materialize_scaled()` / `materialize_lazy_load()` first.
-- A non-thunk SVC leaves its block with `cpu.jit_svc_pc` set and C++ runs it (`run_pending_svc`, which
+- `make_standalone_jit` selects guest SVC exits before translation. Dispatch SVC with
+  `emit_call_interp` at block end so the guest owns x8 and the full immediate, including at PC zero.
+  `frost_cpu_api` covers trap PC, resume, thread pointers and both execution engines.
+- In Bifrost a non-thunk SVC leaves its block with `cpu.jit_svc_pc` set and C++ runs it (`run_pending_svc`, which
   clears the field first because `clone` copies the CPU). Anything else that calls a block's `fn` directly
   and then reads `cpu.pc` must run a pending SVC before executing at that pc. Thunk SVCs (`x8 == 0x1000`)
   stay inline.

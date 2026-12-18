@@ -8,7 +8,7 @@
 // verify mode (BIFROST_JIT_VERIFY=1) and block chaining.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
@@ -42,14 +42,14 @@ void FrostJIT::bind_ibl(CPU& cpu) {
     }
     cpu.jit_ibl_table = tls_ibl_.get();
 }
-uint64_t FrostJIT::run_block(CPU& cpu, Emulator& emu) {
+uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
     if (!cpu.jit_call_depth) {
         cpu.jit_dispatch_requested = false;
         // No generated frame is on this thread's stack: leave a park, observe the epoch, and
         // hand over to the successor if this instance was retired (see Generations.hpp).
         jit_generations::boundary();
         if (__builtin_expect(retired_.load(std::memory_order_acquire), 0)) {
-            FrostJIT* current = emu.jit();
+            FrostJIT* current = emu.current_jit();
             if (current && current != this) return current->run_block(cpu, emu);
         }
     }
@@ -61,6 +61,9 @@ uint64_t FrostJIT::run_block(CPU& cpu, Emulator& emu) {
     // on this thread's stack (see emit_call_native_svc).
     if (__builtin_expect(cpu.jit_svc_pc != 0, 0) && run_pending_svc(cpu, emu)) return cpu.pc;
     jit_grant_lease(cpu);
+    // A request (Preemption.hpp) that arrived outside generated code moved the epoch before this lease read it, so no
+    // poll would see it. Hand it to the caller first: ST code has no ticker to move the epoch again.
+    if (__builtin_expect(jit_take_request(cpu), 0)) return cpu.pc;
     // Hoisted once — the runtime hot-block -> interp_only demotion is disabled
     // by default (measured ~8-10% SLOWER on the minecraft game). getenv() on
     // every slow-path cache hit was a full environ scan per dispatch.
@@ -156,8 +159,8 @@ uint64_t FrostJIT::run_block(CPU& cpu, Emulator& emu) {
     // bits; two-way sets retain conflicting hot targets. The
     // lookup is inlined — a separate call would be most of its cost.
     {
-        uint64_t (*cached_fn)(CPU*, Emulator*) = nullptr;
-        uint64_t (*cached_chain)(CPU*, Emulator*) = nullptr;
+        uint64_t (*cached_fn)(CPU*, ExecutionContext*) = nullptr;
+        uint64_t (*cached_chain)(CPU*, ExecutionContext*) = nullptr;
         int cached_count = 0;
         if (inline_cache_lookup(pc, &cached_fn, cached_count, &cached_chain)) {
             if (!cached_fn) {
@@ -465,30 +468,21 @@ uint64_t FrostJIT::run_block(CPU& cpu, Emulator& emu) {
             std::atomic_thread_fence(std::memory_order_release);
             make_executable();
         }
-        // Save self-loop slot bytes and replace with NOPs so the JIT
+        // Save the self-loop slot's rel32 and zero it so the JIT
         // runs exactly one iteration of the loop body (matching the
         // interpreter's `entry.instr_count` step budget). Without this,
         // verify mode logged false-positive PC DIVERGENCE for every
         // self-looping block (e.g. `1: ... ; CMP r0, #N ; B.NE 1b`),
         // because the JIT ran the loop to completion while the
         // interpreter stepped only `instr_count` instructions.
-        uint8_t saved_selfloop[5];
-        uint8_t saved_selfloop_jcc[4] = {};
+        uint8_t saved_selfloop[4];
         bool had_selfloop = entry.has_selfloop_slot;
         if (had_selfloop) {
             make_writable();
-            memcpy(saved_selfloop, code_buf_ + entry.selfloop_patch_off, 5);
-            // A conditional jump retargeted past the slot would run the whole loop: point it back at the slot.
-            if (entry.selfloop_jcc_back) {
-                uint8_t* jcc_rel = code_buf_ + entry.selfloop_patch_off - entry.selfloop_jcc_back + 2;
-                const int32_t to_slot = static_cast<int32_t>(entry.selfloop_jcc_back) - 6;
-                memcpy(saved_selfloop_jcc, jcc_rel, 4);
-                memcpy(jcc_rel, &to_slot, 4);
-            }
-            // Five-byte NOP — fall through past the slot to whatever
-            // code follows (the not-taken epilogue, which returns the
-            // branch target as next PC).
-            std::memcpy(code_buf_ + entry.selfloop_patch_off, kSlotNop5, 5);
+            // The slot is the epoch poll's `je rel32`; rel32 0 falls through past
+            // it either way, to the exit that returns the branch target as next PC.
+            memcpy(saved_selfloop, code_buf_ + entry.selfloop_patch_off + 2, 4);
+            std::memset(code_buf_ + entry.selfloop_patch_off + 2, 0, 4);
             std::atomic_thread_fence(std::memory_order_release);
             make_executable();
         }
@@ -880,9 +874,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, Emulator& emu) {
         // Restore self-loop slot if it was patched.
         if (had_selfloop) {
             make_writable();
-            memcpy(code_buf_ + entry.selfloop_patch_off, saved_selfloop, 5);
-            if (entry.selfloop_jcc_back)
-                memcpy(code_buf_ + entry.selfloop_patch_off - entry.selfloop_jcc_back + 2, saved_selfloop_jcc, 4);
+            memcpy(code_buf_ + entry.selfloop_patch_off + 2, saved_selfloop, 4);
             std::atomic_thread_fence(std::memory_order_release);
             make_executable();
         }
@@ -916,13 +908,12 @@ uint64_t FrostJIT::run_block(CPU& cpu, Emulator& emu) {
         next_pc = entry.fn(&cpu, &emu);
     } catch (UnmappedMemory& e) {
         // Deliver SIGSEGV to the guest with fault address + si_code.
-        // If a handler is installed, force_signal sets up the handler
+        // If a handler is installed, raise_signal sets up the handler
         // frame and returns true; we resume at the handler's PC. Otherwise
         // the default action ends the process (cpu.running is false).
         int si_code = e.segv_code();
-        force_signal(emu, cpu, emu.signals(), e.signo(),
-                     si_code, e.addr);
-        // cpu.pc may have been changed by force_signal (handler entry)
+        emu.raise_signal(cpu, e.signo(), si_code, e.addr);
+        // cpu.pc may have been changed by raise_signal (handler entry)
         // or left unchanged (no handler — cpu.running is now false).
         next_pc = cpu.pc;
     }

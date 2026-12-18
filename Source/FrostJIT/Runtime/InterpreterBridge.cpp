@@ -11,16 +11,10 @@
 // CRITICAL: this is extern "C" — C++ exceptions cannot propagate
 // through it. The interpreter's step() may throw UnmappedMemory; we
 // catch it here and translate to SIGSEGV delivery.
-#include "System/Core/Emulator.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/Signals.hpp"
-#include "System/Core/WaitProfile.hpp"
-#include "System/Syscalls/Syscalls.hpp"
-#include "System/Graphics/Thunks/GraphicThunk.hpp"
-#include "System/Audio/AudioThunk.hpp"
-#include "System/Graphics/Thunks/DisplayThunk.hpp"
-#include "Bifrost/Types.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/Runtime/FallbackProfile.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Generations.hpp"
@@ -31,8 +25,8 @@
 namespace arm64emu {
 // Forward-decls of extern "C" slow-path helpers (defined in X86Emitter.cpp).
 extern "C" {
-    uint64_t jit_load_mem_slow(Emulator* emu, CPU* cpu, uint64_t addr, int width);
-    void     jit_store_mem_slow(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
+    uint64_t jit_load_mem_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, int width);
+    void     jit_store_mem_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
 }
 } // namespace arm64emu
 // ── jit_interp_step — called from JIT-compiled code ────────────────────
@@ -42,7 +36,7 @@ extern "C" {
 // CRITICAL: this is extern "C" — C++ exceptions cannot propagate
 // through it. The interpreter's step() may throw UnmappedMemory; we
 // catch it here and translate to SIGSEGV delivery.
-static void interp_step(arm64emu::Emulator* emu, arm64emu::CPU* cpu,
+static void interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu,
                         arm64emu::InterpretedProfileReason reason) {
     // Cache the env lookup — this runs on every CALL_INTERP fallback.
     static const bool step_trace_ = dbg().step_trace;
@@ -66,8 +60,7 @@ static void interp_step(arm64emu::Emulator* emu, arm64emu::CPU* cpu,
     } catch (arm64emu::UnmappedMemory& e) {
         // Deliver SIGSEGV with the fault address and proper si_code.
         int si_code = e.segv_code();
-        arm64emu::force_signal(*emu, *cpu, emu->signals(), e.signo(),
-                       si_code, e.addr);
+        emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
     } catch (arm64emu::DecodeError& e) {
         if (dbg().crash_dump) fprintf(stderr, "[decode] %s\n", e.what());
         // Same mapping as the interpreter run loop: an undefined
@@ -76,10 +69,10 @@ static void interp_step(arm64emu::Emulator* emu, arm64emu::CPU* cpu,
         // std::terminate and killed the emulator instead of the guest.
         const uint64_t fault_pc = cpu->pc;
         if (fault_pc < 4096)
-            arm64emu::force_signal(*emu, *cpu, emu->signals(), arm64emu::BIFROST_SIGSEGV,
+            emu->raise_signal(*cpu, arm64emu::BIFROST_SIGSEGV,
                                      arm64emu::SEGV_MAPERR_EMU, fault_pc);
         else
-            arm64emu::force_signal(*emu, *cpu, emu->signals(), arm64emu::BIFROST_SIGILL,
+            emu->raise_signal(*cpu, arm64emu::BIFROST_SIGILL,
                                      arm64emu::ILL_ILLOPC_EMU, fault_pc);
     }
     if (step_trace_) {
@@ -90,15 +83,15 @@ static void interp_step(arm64emu::Emulator* emu, arm64emu::CPU* cpu,
                 cpu->nzcv());
     }
 }
-extern "C" void jit_interp_step(arm64emu::Emulator* emu, arm64emu::CPU* cpu) {
+extern "C" void jit_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu) {
     interp_step(emu, cpu, arm64emu::InterpretedProfileReason::General);
 }
-extern "C" void jit_fp_interp_step(arm64emu::Emulator* emu, arm64emu::CPU* cpu) {
+extern "C" void jit_fp_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu) {
     interp_step(emu, cpu, arm64emu::InterpretedProfileReason::FpSpecial);
 }
 // BIFROST_FAULT_TRACE: memory-guard exits call this instead of
 // jit_interp_step so a fault delivered by the step names its block.
-extern "C" void jit_guard_step(arm64emu::Emulator* emu, arm64emu::CPU* cpu, uint64_t block_pc) {
+extern "C" void jit_guard_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu, uint64_t block_pc) {
     arm64emu::fault_trace_block_pc() = block_pc;
     jit_interp_step(emu, cpu);
     arm64emu::fault_trace_block_pc() = 0;
@@ -129,14 +122,14 @@ extern "C" void jit_trace_block_entry(arm64emu::CPU* cpu, uint64_t block_pc, uin
 //     __kernel_rt_sigreturn stub, num 139).
 // Mirrors the interpreter's SVC_IMM pc-advance semantics so signal
 // frames and the execve/rt_sigreturn pc-change check stay consistent.
-extern "C" void jit_vdso_clock_svc(arm64emu::Emulator* emu, arm64emu::CPU* cpu,
+extern "C" void jit_vdso_clock_svc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu,
                                    uint64_t svc_pc) {
     uint64_t return_pc = svc_pc + 4;
     cpu->pc = return_pc;
     uint64_t num = cpu->regs[8];
     if (emu->in_vdso_range(return_pc) &&
         (num == 113 || num == 114 || num == 169)) {
-        arm64emu::syscall_vdso_clock(*emu, *cpu, num);
+        emu->vdso_clock(*cpu, num);
     } else {
         emu->syscall(*cpu);
     }
@@ -145,63 +138,8 @@ extern "C" void jit_vdso_clock_svc(arm64emu::Emulator* emu, arm64emu::CPU* cpu,
 // Called from the top of the block that starts a registered guest routine, for a call of kNativeLibcMinBytes or more.
 // NativeLibcRoutines::run does the whole routine and sets cpu->pc to the return address, or declines (any byte of a
 // range not accessible, an overlapping memcpy) and leaves the CPU alone, and the guest routine runs.
-extern "C" uint32_t jit_native_libc(arm64emu::Emulator* emu, arm64emu::CPU* cpu, uint32_t kind) {
-    return emu->native_libc().run(emu->mem(), *cpu, static_cast<arm64emu::NativeLibcKind>(kind)) ? 1u : 0u;
-}
-// ── jit_thunk_svc — JIT native thunk fast path ─────────────────────────
-// Replicates Syscalls/HostCalls/Thunks.cpp's case GraphicThunk::SYSCALL_NUMBER (try
-// GraphicThunk → AudioThunk → DisplayThunk → ENOSYS), but is reached
-// DIRECTLY from jit_native_svc when the guest SVCs with num==0x1000, so
-// thunk calls skip Emulator::syscall() entirely (drain_host_signals,
-// running check, trace gates, six-handler pre-dispatch). On the
-// minecraft game thunk calls are 99.8% of ALL syscalls (~115K/s ramping
-// to ~173K/s) — this is the single hottest syscall path.
-//
-// Skipping drain_host_signals mirrors the vDSO clock fast path (vDSO
-// reads never enter the kernel and never process pending signals);
-// signals still drain at the run-loop boundary (every 4096 instructions)
-// and at every real syscall.
-void jit_thunk_svc(arm64emu::Emulator* emu, arm64emu::CPU* cpu) {
-    arm64emu::note_syscall(arm64emu::GraphicThunk::SYSCALL_NUMBER);
-    // BIFROST_PROF: time in this call; a0 of a stall line is the thunk's symbol id
-    arm64emu::WaitTimer wait_timer(cpu->tid, arm64emu::GraphicThunk::SYSCALL_NUMBER, cpu->regs[9], 0, cpu->regs[30]);
-    uint32_t sym_id = static_cast<uint32_t>(cpu->regs[9]);
-    // last-call record for crash reports (this path bypasses Emulator::syscall).
-    cpu->last_svc_num = arm64emu::GraphicThunk::SYSCALL_NUMBER;
-    cpu->last_svc_pc = cpu->pc;
-    cpu->last_thunk_sym = sym_id;
-    cpu->has_last_svc = true;
-    auto* gthunk = emu->graphics().thunk();
-    if (gthunk && gthunk->enabled()) {
-        int64_t r = gthunk->dispatch(*cpu, sym_id);
-        if (r == 0) return;                 // handled
-        if (r != -ENOENT) {                  // real error from GraphicThunk
-            cpu->regs[0] = static_cast<uint64_t>(r);
-            return;
-        }
-    }
-    auto* athunk = emu->graphics().audio_thunk();
-    if (athunk && athunk->enabled()) {
-        int64_t r = athunk->dispatch(*cpu, sym_id);
-        // AudioThunk arms return the REAL guest x0 value (0 is a
-        // legitimate success — e.g. snd_pcm_open). Only -ENOENT means
-        // "not my symbol".
-        if (r != -ENOENT) {
-            cpu->regs[0] = static_cast<uint64_t>(r);
-            return;
-        }
-    }
-    auto* dthunk = emu->graphics().display_thunk();
-    if (dthunk && dthunk->enabled()) {
-        int64_t r = dthunk->dispatch(*cpu, sym_id);
-        if (r == 0) return;
-        if (r != -ENOENT) {
-            cpu->regs[0] = static_cast<uint64_t>(r);
-            return;
-        }
-    }
-    // None of the thunks recognized the symbol_id.
-    cpu->regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-ENOSYS));
+extern "C" uint32_t jit_native_libc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu, uint32_t kind) {
+    return emu->run_native_libc(*cpu, static_cast<arm64emu::NativeLibcKind>(kind)) ? 1u : 0u;
 }
 // ── jit_native_svc — JIT native syscall dispatch ───────────────────────
 // Emitted by the JIT for every non-vDSO SVC (see IROp::SVC in
@@ -219,24 +157,21 @@ void jit_thunk_svc(arm64emu::Emulator* emu, arm64emu::CPU* cpu) {
 // syscall may change cpu.pc (execve, rt_sigreturn, signal delivery) —
 // the caller reloads PC from cpu.pc after the call, which the vDSO
 // clock / emit_call_interp paths already do.
-extern "C" void jit_native_svc(arm64emu::Emulator* emu, arm64emu::CPU* cpu,
+extern "C" void jit_native_svc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu,
                                uint64_t svc_pc) {
     cpu->pc = svc_pc + 4;
     // Thunk SVCs (num==0x1000, the GraphicThunk/AudioThunk/DisplayThunk
-    // trampolines) take the direct jit_thunk_svc path — see above. The
-    // guest trampolines load 0x1000 into x8 right before the SVC, and no
-    // real Linux syscall number is anywhere near 4096, so this test is
-    // unambiguous (it matches the HostCalls/Thunks.cpp dispatcher's case).
-    if (cpu->regs[8] == arm64emu::GraphicThunk::SYSCALL_NUMBER) {
-        jit_thunk_svc(emu, cpu);
+    // trampolines) take the direct thunk path. The guest trampolines load
+    // 0x1000 into x8 right before the SVC, and no real Linux syscall number
+    // is anywhere near 4096, so this test is unambiguous.
+    if (cpu->regs[8] == arm64emu::FrostJIT::THUNK_SVC_NUMBER) {
+        emu->thunk_syscall(*cpu, static_cast<uint32_t>(cpu->regs[9]));
         return;
     }
     emu->syscall(*cpu);
 }
-static_assert(arm64emu::GraphicThunk::SYSCALL_NUMBER == arm64emu::FrostJIT::THUNK_SVC_NUMBER,
-              "generated SVC exits keep thunk calls inline by this x8 value");
 namespace arm64emu {
-bool FrostJIT::run_pending_svc(CPU& cpu, Emulator& emu) {
+bool FrostJIT::run_pending_svc(CPU& cpu, ExecutionContext& emu) {
     const uint64_t svc_pc = cpu.jit_svc_pc;
     cpu.jit_svc_pc = 0;  // before the syscall: clone copies this CPU
     if (cpu.pc != svc_pc) return false;

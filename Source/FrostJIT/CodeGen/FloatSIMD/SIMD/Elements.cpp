@@ -1,6 +1,6 @@
 // SIMD element ops: two-register misc, conversions, ADDP, narrowing, TBL/TBX, INS, ZIP/UZP/TRN.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include <cstddef>

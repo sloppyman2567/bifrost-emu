@@ -3,7 +3,9 @@
 // FrostJIT.hpp is private to the JIT: including it outside Source/FrostJIT
 // rebuilds the emulator on every JIT change. The emulator holds instances by
 // pointer (Emulator.hpp forward-declares the class) and drives them through
-// these functions, which forward to the members in EmulatorBridge.cpp.
+// these functions. Context-only functions live in FrostRuntime.cpp,
+// jit_call_helper in CallHelper.cpp, and Emulator-specific methods in
+// EmulatorBridge.cpp.
 #pragma once
 #include "FrostJIT/Runtime/CodeInvalidation.hpp"
 #include <cstddef>
@@ -19,8 +21,10 @@ class CPU;
 struct FrostJITDelete { void operator()(FrostJIT* jit) const; };
 using FrostJITPtr = std::unique_ptr<FrostJIT, FrostJITDelete>;
 FrostJITPtr make_frost_jit();
+FrostJITPtr make_standalone_jit(Memory& memory);
 
-uint64_t frost_run_block(FrostJIT& jit, CPU& cpu, Emulator& emu);
+class ExecutionContext;
+uint64_t frost_run_block(FrostJIT& jit, CPU& cpu, ExecutionContext& emu);
 void frost_invalidate_range(FrostJIT& jit, uint64_t addr, uint64_t size, CodeInvalidation reason);
 void frost_invalidate_all(FrostJIT& jit);
 void frost_set_direct_window(FrostJIT& jit, uint8_t* base, const Memory* mem);

@@ -25,7 +25,7 @@
 //     ops that don't zero-extend), so ZEXTs are kept.
 #include "FrostJIT/IR/Builder.hpp"        // emit/load_imm/swar helpers + g_alloc
 #include "FrostJIT/IR/IR.hpp"      // public IR types
-#include "System/Core/Emulator.hpp"  // for cond_true()
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <cstdio>
 #include <cstdlib>

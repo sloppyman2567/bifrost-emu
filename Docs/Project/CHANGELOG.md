@@ -8,7 +8,15 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [Unreleased]
+## [2.1.0]
+
+### Library
+
+- Embed FrostJIT in a C or C++ program with `make lib-frost`. You can load ARM64 code at
+  address zero, set guest thread pointers and handle SVC, BRK and HLT immediates yourself.
+  See [Embedding](../Development/EMBEDDING.md#standalone-cpu-library-libfrostjit).
+- Use `run()` for JIT execution or `step()` and `run(budget)` for exact interpreter counts.
+  Another thread can call `stop()` even when the guest spins in a loop.
 
 ### FrostJIT
 
@@ -33,6 +41,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Shortened the x86 masks for small bitfields. One CoreMark matrix loop emits six fewer bytes.
 - Let BMI2 shifts read a pinned count directly in eligible loops, including an Android zlib path.
 - Avoided a repeated block-table lookup when retiring translated code.
+- Single-threaded programs now get signals such as `alarm` timers and Ctrl-C while the JIT runs one
+  of their loops; before, a program that spun waiting for its handler hung. Each loop repeat now
+  checks for them, which costs about 4% on CoreMark.
 
 ### Android
 

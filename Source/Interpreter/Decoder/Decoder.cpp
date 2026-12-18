@@ -39,7 +39,7 @@
 //   5. BRK/HLT bit[4:0] = 0 check enforced (matches ARM ARM).
 //   6. Add/sub extended register bits[23:22] = 00 check enforced.
 #include "Interpreter/Decoder/Decoder.hpp"
-#include "System/Core/Emulator.hpp"
+#include "Bifrost/Types.hpp"
 namespace arm64emu {
 // ── Condition codes ─────────────────────────────────────────────────────
 bool cond_true(uint32_t cond, uint32_t pstate) {

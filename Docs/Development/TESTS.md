@@ -122,6 +122,15 @@ It also checks ordinary `EINTR`, a non-restarted `poll`, a short read, a handler
 and a handler that leaves with `siglongjmp`. The same fixture runs natively and through QEMU.
 Bifrost leaves Android signal restart behavior unchanged.
 
+### Signals and `stop()` during a JIT loop (2026-12-18)
+
+`Tests/Apps/test_alarm_spin.c` (`run_tests.sh` entry `alarm_spin`) sets an alarm and spins in `main` until its handler runs,
+then does the same inside a called function. Without the single-threaded epoch poll the JIT run never got the signal; it now
+passes in about two seconds with and without the JIT. `Tests/Unit/frost_cpu_api.cpp` (`make test-frost-cpu`, part of `make verify`
+and run in both chain layouts) calls `frost::CPU::stop()` from a second thread while `run()` spins in four loop shapes (an
+unconditional loop, a `cbz` to itself, a loop in a called function and a loop across two blocks) and expects `Stopped` within
+five seconds. Neither covers a signal that arrives while a guest callback runs above live generated frames.
+
 ### Guest identity (2026-11-23)
 
 `Tests/Unit/test_uname_consistency.c` (`run_tests.sh` entry `uname_consistency`) checks that `uname`, `gethostname()`,

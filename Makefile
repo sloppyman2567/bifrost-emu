@@ -74,6 +74,7 @@ TARGET   ?= $(BUILD_DIR)/bifrost-emu
 # The emulator build that install-asgard.py records as the one an installed Asgard belongs with (Scripts/Android/android_pairing.py).
 export BIFROST_BUILT_EMULATOR := $(TARGET)
 LIB      := $(OBJDIR)/libbifrost.a
+FROST_LIB := $(OBJDIR)/libfrostjit.a
 DESKTOP_LIB := $(OBJDIR)/libbifrost-desktop.so
 CONFIG_STAMP := $(OBJDIR)/.build-config
 SOURCE_STAMP := $(OBJDIR)/.source-list
@@ -83,7 +84,7 @@ CROSS_CC ?= $(MUSL_CC)
 
 # Auto-discover all .cpp under Source/ except the C API (added to
 # LIB_SOURCES below so libbifrost.a exposes Bifrost.h), plus Source/Main.cpp.
-SOURCES  := $(shell find Source -name '*.cpp' -not -path 'Source/System/API/*' -not -path Source/Main.cpp | sort) Source/Main.cpp
+SOURCES  := $(shell find Source -name '*.cpp' -not -path 'Source/System/API/*' -not -path 'Source/FrostCPU/*' -not -path Source/Main.cpp | sort) Source/Main.cpp
 ifeq ($(USE_TRACY),1)
 ifeq ($(wildcard Tools/tracy/public/TracyClient.cpp),)
 $(error USE_TRACY=1 needs the Tracy sources: run Tools/Fetch/fetch-tracy.sh)
@@ -115,6 +116,17 @@ else
     $(warning "libffi not found — native bridge adapter (Source/System/API/NativeBridge.cpp) disabled; install libffi-dev")
 endif
 LIB_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(LIB_SOURCES))
+
+# Standalone FrostJIT CPU library (no Bifrost OS layer): FrostJIT + interpreter +
+# guest Memory/CPU + Source/FrostCPU (frost::CPU and its C API).
+FROST_LIB_SOURCES := $(filter-out Source/FrostJIT/Runtime/EmulatorBridge.cpp,$(filter Source/FrostJIT/%,$(SOURCES))) \
+    $(shell find Source/Interpreter -name '*.cpp' | sort) \
+    Source/System/Memory/Memory.cpp Source/System/Memory/Allocation.cpp \
+    Source/System/Memory/Discard.cpp Source/System/Memory/HostUserfault.cpp \
+    Source/System/Core/DecodeCache.cpp \
+    $(shell find Source/FrostCPU -name '*.cpp' | sort)
+FROST_LIB_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(FROST_LIB_SOURCES))
+DEPS += $(FROST_LIB_OBJECTS:.o=.d) $(OBJDIR)/Tests/Unit/frost_cpu_api.d
 # Source/System/API/*.o files generate .d files via the pattern rule below, but DEPS above
 # only covered OBJECTS (Source/* + main) — the api objects' deps were never
 # included, so a header layout change left stale api objects in libbifrost.a
@@ -431,6 +443,23 @@ $(LIB): $(LIB_OBJECTS) $(SOURCE_STAMP) Makefile
 	mv $@.tmp $@
 	@echo "Built $@ (excludes Source/Main.cpp; link your own driver)"
 
+# Standalone FrostJIT CPU library (Include/FrostJIT/FrostCPU.hpp).
+.PHONY: frostlib lib-frost test-frost-cpu
+frostlib: $(FROST_LIB)
+lib-frost: $(FROST_LIB)
+	cp $(FROST_LIB) libfrostjit.a
+
+$(FROST_LIB): $(FROST_LIB_OBJECTS) Makefile
+	@rm -f $@.tmp
+	ar rcs $@.tmp $(FROST_LIB_OBJECTS)
+	mv $@.tmp $@
+	@echo "Built $@ (standalone FrostJIT CPU library; link with -pthread -ldl)"
+
+test-frost-cpu: $(FROST_LIB) $(OBJDIR)/Tests/Unit/frost_cpu_api.o
+	$(CXX) -pthread $(OBJDIR)/Tests/Unit/frost_cpu_api.o $(FROST_LIB) -ldl -o $(OBJDIR)/frost_cpu_api
+	$(OBJDIR)/frost_cpu_api
+	BIFROST_NO_CHAIN_SKIP=1 $(OBJDIR)/frost_cpu_api
+
 # Debug + ASan/UBSan build uses isolated objects and can coexist with release.
 debug:
 	$(MAKE) BUILD_PROFILE=debug BUILD_DIR=build/debug TARGET=build/debug/bifrost-emu-dbg \
@@ -485,7 +514,7 @@ test: $(TARGET)
 
 # Differential replay plus separate threaded oracle runs (no shared-memory replay).
 SHELL := /bin/bash
-verify: $(TARGET) test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork
+verify: $(TARGET) test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork test-frost-cpu
 	@bash Scripts/Testing/verify_jit.sh "$(TARGET)"
 
 
@@ -678,7 +707,7 @@ uninstall-global:
 	$(MAKE) PREFIX=/usr/local uninstall-asgard uninstall uninstall-rootfs
 
 clean:
-	rm -rf build bifrost-emu bifrost-emu-dbg *.o *.d libbifrost.a libbifrost-desktop.so
+	rm -rf build bifrost-emu bifrost-emu-dbg *.o *.d libbifrost.a libfrostjit.a libbifrost-desktop.so
 
 # ── One-click setup ───────────────────────────────────────────────────
 # `make setup` runs the bundled bootstrap script: builds the emulator,

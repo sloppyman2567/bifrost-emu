@@ -4,14 +4,15 @@
 // split out of Interpreter.cpp. This file holds the
 // B, BL, Bcond, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET, SVC_IMM, BRK_IMM,
 // HLT_IMM, CLREX_INST, HINT, MRS_SYS, MSR_SYS cases of the dispatch
-// switch, extracted into a member function (execute_branch) for
-// readability. The main switch in Interpreter.cpp dispatches to this method.
+// switch, extracted into interp_execute_branch() for readability. The main
+// switch in Interpreter.cpp dispatches to this function.
 //
-// No behavior change — pure file split. The method is a member of Emulator
-// (declared in Source/System/Core/Emulator.hpp) so it has full access to mem_,
-// brk_verbose_, syscall(), etc.
-#include "System/Core/Emulator.hpp"
+// No behavior change — pure file split. Host access goes through the
+// ExecutionContext (guest memory, syscall, signal delivery and halt).
+#include "Interpreter/Core/Interpreter.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/CrashReport.hpp"
+#include "System/Core/Signals.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <atomic>
@@ -19,17 +20,19 @@
 #include <cstdlib>
 #include <cstring>
 namespace arm64emu {
-// execute_branch — handle branch and system instruction classes.
+// interp_execute_branch — handle branch and system instruction classes.
 //
-// Called from Emulator::execute() for:
+// Called from interp_execute() for:
 //   InstClass::B, BL, Bcond, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET,
 //   InstClass::SVC_IMM, BRK_IMM, HLT_IMM, CLREX_INST, HINT,
 //   InstClass::MRS_SYS, MSR_SYS
 //
 // The signature mirrors execute() (inst + next_pc + cpu + d) for
 // consistency. `inst` is currently only used by the SVC debug path
-// (indirectly via d.raw), but kept for symmetry with execute_fp().
-void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const DecodedInst& d) {
+// (indirectly via d.raw), but kept for symmetry with interp_execute_fp().
+void interp_execute_branch(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU& cpu,
+                           const DecodedInst& d) {
+    Memory& mem = ctx.mem();
     (void)inst;  // raw bits are available via d.raw; inst kept for API symmetry
     switch (d.cls) {
         case InstClass::B:
@@ -98,7 +101,7 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
                 uint64_t old_pc = cpu.pc;
                 uint64_t return_pc = old_pc + 4;
                 cpu.pc = return_pc;
-                syscall(cpu);
+                ctx.syscall(cpu);
                 if (cpu.pc != return_pc) {
                     // Syscall changed PC (execve, rt_sigreturn, or
                     // signal delivery) — propagate to next_pc so
@@ -116,13 +119,13 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
             // saved pc at the BRK itself (Linux do_el0_brk64; QEMU
             // EXCP_BKPT). A handler resumes wherever it sets the pc; the
             // default disposition ends the whole process by SIGTRAP.
-            if (force_signal(*this, cpu, signals_, BIFROST_SIGTRAP, TRAP_BRKPT_EMU, cpu.pc)) {
+            if (ctx.raise_signal(cpu, BIFROST_SIGTRAP, TRAP_BRKPT_EMU, cpu.pc)) {
                 next_pc = cpu.pc;
                 return;
             }
             next_pc = cpu.pc;
             uint16_t imm = (d.raw >> 5) & 0xFFFF;
-            if (brk_verbose_) {
+            if (ctx.brk_verbose()) {
                 fprintf(stderr, "[emu] BRK #%u at pc=0x%llx (terminating)\n",
                         imm, static_cast<unsigned long long>(cpu.pc));
                 fflush(stderr);
@@ -130,7 +133,7 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
             // shared crash path: short line always via report_crash,
             // full regs detail only with crash flags.
             if (imm == 1000) {
-                report_crash(cpu, mem_, "brk #1000", cpu.regs[0], nullptr);
+                report_crash(cpu, mem, "brk #1000", cpu.regs[0], nullptr);
             }
             // Debug aid: when musl's a_crash() fires (BRK #1000),
             // dump registers + chunk header so we can see what
@@ -153,7 +156,7 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
                 if (chunk > 0x1000) {
                     uint8_t buf[64];
                     try {
-                        mem_.read(chunk - 16, buf, 64);
+                        mem.read(chunk - 16, buf, 64);
                         fprintf(stderr, "  [x6-16 .. x6+48]:");
                         for (int i = 0; i < 64; i++) {
                             if ((i & 15) == 0) fprintf(stderr, "\n   ");
@@ -171,7 +174,7 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
                     for (int row = 0; row < 64; row++) {
                         uint8_t line[16];
                         try {
-                            mem_.read(page + row * 16, line, 16);
+                            mem.read(page + row * 16, line, 16);
                             fprintf(stderr, "   %03llx:",
                                     (unsigned long long)(row * 16));
                             for (int i = 0; i < 16; i++) {
@@ -199,7 +202,7 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
                 for (int i = 0; i < 16; i++) {
                     uint64_t v = 0;
                     try {
-                        mem_.read(sp_v + i * 8, &v, 8);
+                        mem.read(sp_v + i * 8, &v, 8);
                     } catch (...) { v = 0; }
                     fprintf(stderr, "   [sp+0x%02x] 0x%llx\n",
                             i * 8, (unsigned long long)v);
@@ -214,8 +217,8 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
                 for (int fr = 1; fr < 32; fr++) {
                     if (fp_v == 0 || fp_v == 0xffffffffffffffffULL) break;
                     uint64_t next_fp = 0, lr = 0;
-                    try { mem_.read(fp_v, &next_fp, 8); } catch (...) { break; }
-                    try { mem_.read(fp_v + 8, &lr, 8); } catch (...) { break; }
+                    try { mem.read(fp_v, &next_fp, 8); } catch (...) { break; }
+                    try { mem.read(fp_v + 8, &lr, 8); } catch (...) { break; }
                     fprintf(stderr, "   #%d  fp=0x%llx lr=0x%llx\n",
                             fr, (unsigned long long)fp_v,
                             (unsigned long long)lr);
@@ -232,6 +235,7 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
             uint16_t imm = (d.raw >> 5) & 0xFFFF;
             cpu.running = false;
             cpu.exit_code = imm;
+            ctx.halt(cpu, imm);
             return;
         }
         case InstClass::CLREX_INST:
@@ -320,8 +324,8 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
                     // emit it). rt==31 carries no address (IALLU form) →
                     // full flush; otherwise invalidate one 64-byte line
                     // (CTR_EL0 IminLine=4 → 64-byte lines).
-                    if (rt == 31) invalidate_jit_all();
-                    else invalidate_jit_range(v & ~63ULL, 64, CodeInvalidation::CacheMaintenance);
+                    if (rt == 31) ctx.invalidate_code(0, 0, true);
+                    else ctx.invalidate_code(v & ~63ULL, 64, false);
                     return;
                 }
                 if (crn == 4 && crm == 2 && op2 == 0) {
@@ -350,8 +354,8 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
             // EL1 cache maintenance (IC IALLU / DC CISW et al, op0==1):
             // same invalidation as the EL0 forms above. rt==31 → full.
             if (crn == 7) {
-                if (rt == 31) invalidate_jit_all();
-                else invalidate_jit_range(v & ~63ULL, 64, CodeInvalidation::CacheMaintenance);
+                if (rt == 31) ctx.invalidate_code(0, 0, true);
+                else ctx.invalidate_code(v & ~63ULL, 64, false);
             }
             // EL1+ sysregs: NOP in user mode.
             return;
@@ -359,7 +363,7 @@ void Emulator::execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const 
         default:
             // Not a branch/system class — should never be called here.
             // The dispatcher in Interpreter.cpp only routes branch/system
-            // cases to execute_branch(); reaching this default is a logic bug.
+            // cases to interp_execute_branch(); reaching this default is a logic bug.
             break;
     }
 }

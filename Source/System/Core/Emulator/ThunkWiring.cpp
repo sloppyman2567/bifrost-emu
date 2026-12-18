@@ -515,6 +515,10 @@ uint64_t Emulator::call_guest_function_impl(CPU& cpu, uint64_t fn,
             while (cpu.running && cpu.pc != SENTINEL_LR &&
                    sdl_running->load(std::memory_order_acquire) &&
                    !group_exit_requested() && Clock::now() < deadline) {
+                // This loop is the callback's dispatcher, and it may run above live generated frames
+                // (jit_call_depth > 0), where run_block never clears the flag: a request that unwound the
+                // callback's frames (Preemption.hpp) is handled by the outer loop once the callback returns.
+                cpu.jit_dispatch_requested = false;
                 if (auto* jit = jit_.get()) frost_run_block(*jit, cpu, *this);
                 else step(cpu);
             }

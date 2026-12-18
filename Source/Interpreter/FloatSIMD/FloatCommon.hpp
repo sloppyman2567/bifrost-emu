@@ -5,7 +5,8 @@
 // Everything here is static inline so each
 // translation unit gets its own copy, as when they lived in Dispatch.cpp.
 #pragma once
-#include "System/Core/Emulator.hpp"
+#include "System/Core/CPU.hpp"
+#include "Interpreter/Core/Interpreter.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Interpreter/FloatSIMD/Crypto.hpp"
@@ -764,7 +765,7 @@ static inline bool arm_simd_shift_imm(uint32_t op, CPU& cpu) {
     if (!scalar && !Q) cpu.v[rd].hi = 0;
     return true;
 }
-// SIMD_DP fields decoded once by execute_fp and shared by every group.
+// SIMD_DP fields decoded once by interp_execute_fp and shared by every group.
 struct SimdDpFields {
     uint32_t op;
     bool Q, U;

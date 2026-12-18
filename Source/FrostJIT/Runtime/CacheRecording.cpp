@@ -24,7 +24,7 @@
 #include "FrostJIT/Runtime/PersistentCache.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Memory/Memory.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -36,7 +36,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 namespace arm64emu {
-extern "C" void jit_interp_step(Emulator* emu, CPU* cpu);
+extern "C" void jit_interp_step(ExecutionContext* emu, CPU* cpu);
 namespace {
 // The guest PC bias of the proof compile: page aligned, moves values across
 // the 4 GiB boundary and mixes bits so a non-linear use of a PC shows.
@@ -52,7 +52,7 @@ enum class Reloc : uint8_t { GuestPc = 1, CodeAbs, Image, JitObject, Window, Pag
 
 struct NativeBody {
     uint32_t code_bytes, reloc_count, edge_count, fault_count, word_count, dep_count, dep_words;
-    uint32_t chain_entry_off, chain_patch_off, taken_chain_patch_off, selfloop_patch_off, selfloop_jcc_back;
+    uint32_t chain_entry_off, chain_patch_off, taken_chain_patch_off, selfloop_patch_off;
     int32_t instr_count, call_interp_count;
     uint32_t flags;
     int64_t chain_target_rel, taken_target_rel;
@@ -76,7 +76,7 @@ static size_t reloc_width(Reloc kind) {
 struct EdgeRecord { uint32_t slot_off, cold_off; int64_t target_rel; uint8_t cold_entry, pad[7]; };
 struct FaultRecord { uint32_t site_off, stub_off; };
 struct DepRecord { int64_t pc_rel; uint32_t count, pad; };
-static_assert(sizeof(RelocRecord) == 24 && sizeof(EdgeRecord) == 24 && sizeof(DepRecord) == 16);
+static_assert(sizeof(NativeBody) == 72 && sizeof(RelocRecord) == 24 && sizeof(EdgeRecord) == 24 && sizeof(DepRecord) == 16);
 constexpr uint32_t kEndsWithBranch = 1, kHasSvc = 2, kHasCall = 4, kHasSelfloop = 8, kHasTakenSlot = 16,
     kVerifiedOnce = 32, kReadsPstate = 64, kSkipsFlagStore = 128, kHasChainTarget = 256, kHasTakenTarget = 512;
 
@@ -177,7 +177,7 @@ bool FrostJIT::wide_guest_pc(uint64_t value) const {
 }
 
 // ── Setup ──────────────────────────────────────────────────────────────
-bool FrostJIT::disk_cache_ready(Emulator& emu) {
+bool FrostJIT::disk_cache_ready(ExecutionContext& emu) {
     // An instance kept across a data TBI change (no fresh JIT could replace it) stops using the cache it
     // opened: its records belong to the other setting.
     if (disk_cache_checked_) return disk_cache_ != nullptr && disk_cache_tbi_ == data_tbi();
@@ -518,7 +518,6 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
             ea.has_taken_chain_slot != eb.has_taken_chain_slot || ea.has_selfloop_slot != eb.has_selfloop_slot ||
             (ea.has_taken_chain_slot && ea.taken_chain_patch_off - a.block_start != eb.taken_chain_patch_off - b.block_start) ||
             (ea.has_selfloop_slot && ea.selfloop_patch_off - a.block_start != eb.selfloop_patch_off - b.block_start) ||
-            ea.selfloop_jcc_back != eb.selfloop_jcc_back ||
             ea.instr_count != eb.instr_count || ea.call_interp_count != eb.call_interp_count ||
             ea.emitted_bytes != eb.emitted_bytes || ea.ends_with_branch != eb.ends_with_branch ||
             ea.has_svc != eb.has_svc || ea.has_call != eb.has_call || ea.verified_once != eb.verified_once ||
@@ -541,7 +540,6 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
     body.chain_patch_off = uint32_t(ea.chain_patch_off - a.block_start);
     body.taken_chain_patch_off = ea.has_taken_chain_slot ? uint32_t(ea.taken_chain_patch_off - a.block_start) : 0;
     body.selfloop_patch_off = ea.has_selfloop_slot ? uint32_t(ea.selfloop_patch_off - a.block_start) : 0;
-    body.selfloop_jcc_back = ea.selfloop_jcc_back;
     body.instr_count = ea.instr_count;
     body.call_interp_count = ea.call_interp_count;
     body.flags = (ea.ends_with_branch ? kEndsWithBranch : 0) | (ea.has_svc ? kHasSvc : 0) | (ea.has_call ? kHasCall : 0) |
@@ -580,7 +578,7 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
     return kRecordOk;
 }
 
-void FrostJIT::finish_recording(Emulator& emu, uint64_t start_pc, size_t block_start,
+void FrostJIT::finish_recording(ExecutionContext& emu, uint64_t start_pc, size_t block_start,
                                 const BlockEntry& entry, bool inlined_leaf) {
     struct Clear { FrostJIT* j; ~Clear() { j->recording_ = false; j->imm64_fields_.clear(); } } clear{this};
     CompileCapture a;
@@ -669,7 +667,7 @@ bool FrostJIT::verify_against_store(uint64_t start_pc, const std::vector<uint8_t
 }
 
 // ── Install ────────────────────────────────────────────────────────────
-uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emulator*) {
+uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*) {
     (void)emu;
     if (disk_cache_->mode() != PersistentCache::Mode::On) return nullptr;
     Memory::CodeOrigin origin;
@@ -849,9 +847,9 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
         return nullptr;
     }
     BlockEntry entry;
-    entry.fn = reinterpret_cast<uint64_t (*)(CPU*, Emulator*)>(code_buf_ + entry_start);
+    entry.fn = reinterpret_cast<uint64_t (*)(CPU*, ExecutionContext*)>(code_buf_ + entry_start);
     if (body.chain_entry_off != UINT32_MAX)
-        entry.chain_entry = reinterpret_cast<uint64_t (*)(CPU*, Emulator*)>(code_buf_ + entry_start + body.chain_entry_off);
+        entry.chain_entry = reinterpret_cast<uint64_t (*)(CPU*, ExecutionContext*)>(code_buf_ + entry_start + body.chain_entry_off);
     entry.emitted_bytes = code_buf_used_ - entry_start;
     entry.chain_patch_off = uint32_t(block_start + body.chain_patch_off);
     entry.chain_target_pc = (body.flags & kHasChainTarget) ? start_pc + uint64_t(body.chain_target_rel) : 0;
@@ -860,7 +858,6 @@ uint64_t (*FrostJIT::install_cached(Emulator& emu, uint64_t start_pc))(CPU*, Emu
     entry.taken_chain_target_pc = (body.flags & kHasTakenTarget) ? start_pc + uint64_t(body.taken_target_rel) : 0;
     entry.has_selfloop_slot = body.flags & kHasSelfloop;
     entry.selfloop_patch_off = entry.has_selfloop_slot ? uint32_t(block_start + body.selfloop_patch_off) : 0;
-    entry.selfloop_jcc_back = uint16_t(body.selfloop_jcc_back);
     entry.instr_count = body.instr_count;
     entry.call_interp_count = body.call_interp_count;
     entry.ends_with_branch = body.flags & kEndsWithBranch;

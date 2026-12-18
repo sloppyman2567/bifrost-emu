@@ -33,7 +33,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "System/Core/DebugFlags.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "Bifrost/Version.hpp"  // CODENAME
 #include <atomic>
@@ -103,12 +103,12 @@ static_assert(sizeof(((CPU*)0)->regs[0]) == 8, "CPU reg element must be 8 bytes"
 //
 // jit_interp_step() was moved to InterpreterBridge.cpp.
 extern "C" {
-    uint64_t jit_load_mem_slow(Emulator* emu, CPU* cpu, uint64_t addr, int width);
-    void     jit_store_mem_slow(Emulator* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
+    uint64_t jit_load_mem_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, int width);
+    void     jit_store_mem_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
 }
 } // namespace arm64emu
 namespace arm64emu {
-extern "C" uint64_t jit_call_helper(CPU* cpu, Emulator* emu, uint64_t target_pc);
+extern "C" uint64_t jit_call_helper(CPU* cpu, ExecutionContext* emu, uint64_t target_pc);
 // ── Thread-local per-thread JIT state (Task 3: shared-JIT mode) ────────
 // These are thread-local so that multiple threads sharing a single FrostJIT
 // instance don't corrupt each other's watchdog/hotness counters. Each
@@ -1219,7 +1219,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 // Slot initially targets slow_path; override to the block fn
                 // when already translated, else record for later patching
                 // (end of the target's translate_block).
-                uint64_t (*tfn)(CPU*, Emulator*) = with_table([&](const FrostJIT& t) {
+                uint64_t (*tfn)(CPU*, ExecutionContext*) = with_table([&](const FrostJIT& t) {
                     const auto it = t.blocks_.find(bp.target);
                     return it == t.blocks_.end() ? nullptr : it->second.fn;
                 });

@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 namespace arm64emu {
-class Emulator;
+class ExecutionContext;
 class CPU;
 struct NativeStructureParams {
     uint8_t first=0, base=0, offset_reg=31, size=1, count=1, structure=1, lane=0;
@@ -22,5 +22,5 @@ inline NativeStructureParams NativeStructureParams::unpack(uint64_t b) {
     p.lane=(b>>25)&15; p.load=(b>>29)&1; p.q=(b>>30)&1;
     p.single=(b>>31)&1; p.replicate=(b>>32)&1; p.post=(b>>33)&1; return p;
 }
-uint64_t native_structure(Emulator*, CPU*, uint64_t descriptor);
+uint64_t native_structure(ExecutionContext*, CPU*, uint64_t descriptor);
 }

@@ -14,7 +14,9 @@
 #include "Bifrost/Types.hpp"
 #include "Bifrost/Version.hpp"
 #include "System/Core/CPU.hpp"
+#include "System/Core/GuestDebugger.hpp"
 #include "System/Core/NativeLibc.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/Emulator/GuestTimers.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/Signals.hpp"
@@ -137,7 +139,7 @@ private:
     std::atomic<FrostJIT*> current_{nullptr};
 };
 
-class Emulator {
+class Emulator : public ExecutionContext {
 public:
     // guest_window_max caps the guest address space (see Memory::Memory).
     explicit Emulator(uint64_t guest_window_max = Memory::WINDOW_SIZE_MAX);
@@ -191,15 +193,15 @@ public:
     uint64_t load_vdso();
     // True if pc falls within the mapped vDSO (used by the syscall
     // dispatcher and JIT vDSO clock fast path).
-    bool in_vdso_range(uint64_t pc) const {
+    bool in_vdso_range(uint64_t pc) const override {
         return vdso_base_ != 0 && pc >= vdso_base_ && pc < vdso_base_ + vdso_size_;
     }
     // Execute one instruction on the given CPU. Used by the interpreter,
     // JIT CALL_INTERP fallback, IR executor, and thread manager.
-    void step(CPU& cpu);
+    void step(CPU& cpu) override;
     // Execute a syscall on the given CPU (reads x8 for number, x0-x5 for
     // args, writes return to x0). Used by the IR executor for SVC.
-    void syscall(CPU& cpu);
+    void syscall(CPU& cpu) override;
     // SVC hook: invoked at the top of syscall() for EVERY guest syscall
     // (interpreter + JIT native svc both funnel through Emulator::syscall;
     // the JIT thunk fast path for num==0x1000 bypasses it). Returns 1 to
@@ -346,7 +348,7 @@ public:
     bool group_exit_requested() const {
         return group_exit_.load(std::memory_order_acquire);
     }
-    mode_t guest_umask() const { return guest_umask_; }
+    uint32_t guest_umask() const override { return guest_umask_; }
     // Guest resource limits (getrlimit/setrlimit/prlimit64): seeded from the host's real limits, held
     // per guest process (a fork child copies them, execve keeps them) and changed only here, never on
     // the host, whose own descriptor and stack limits the emulator needs. RLIMIT_NOFILE is enforced on
@@ -355,14 +357,14 @@ public:
     static constexpr int GUEST_RLIM_NLIMITS = 16;
     bool get_rlimit(int resource, Rlimit64& out);
     int set_rlimit(int resource, const Rlimit64& value);  // 0 or -errno
-    void set_guest_umask(mode_t m) { guest_umask_ = m & 0777; }
+    void set_guest_umask(uint32_t m) override { guest_umask_ = static_cast<mode_t>(m & 0777); }
     // Build the default guest environment, propagating locale/timezone-
     // related host env vars. Used by build_initial_stack when set_guest_env
     // was not called. Also used by execve to give the new process image
     // a consistent environment.
     static std::vector<std::string> build_default_guest_env();
     // ── Accessors (public) ────────────────────────────────────────────
-    Memory&         mem()      { return mem_; }
+    Memory&         mem()      override { return mem_; }
     DynamicLinker* dyn_linker(){ return dyn_linker_.get(); }
     NativeLibcRoutines& native_libc() { return native_libc_; }
     FrostGraphics& graphics() { return graphics_; }
@@ -370,10 +372,10 @@ public:
     SignalTable&    signals()  { return signals_; }
     Yggdrasil&      vfs()      { return vfs_; }
     FdTable&        fds()      { return fds_; }
-    const std::string& elf_path() const { return elf_path_; }
+    const std::string& elf_path() const override { return elf_path_; }
     CPU&            main_cpu() { return main_cpu_; }
     GuestDebugger& debugger() { return *debugger_; }
-    bool debugger_poll(CPU& cpu) {
+    bool debugger_poll(CPU& cpu) override {
         if (__builtin_expect(cpu.debug_control && cpu.debug_control->work.load(std::memory_order_acquire), 0))
             return debugger_->poll(cpu);
         return false;
@@ -383,11 +385,24 @@ public:
     // instance globals directly). Single active emulator per host process.
     static Emulator* active_emulator() { return g_active_emu_; }
     FrostJIT*       jit() { return jit_.get(); }
+    FrostJIT*       current_jit() override { return jit_.get(); }
+    // ── ExecutionContext: host services called by FrostJIT ───────────
+    bool            raise_signal(CPU& cpu, int signo, int si_code, uint64_t fault_addr) override;
+    bool            brk_verbose() const override { return brk_verbose_; }
+    void            invalidate_code(uint64_t addr, uint64_t size, bool all) override {
+        if (all) invalidate_jit_all();
+        else invalidate_jit_range(addr, size, CodeInvalidation::CacheMaintenance);
+    }
+    void            thunk_syscall(CPU& cpu, uint32_t sym_id) override;
+    bool            vdso_clock(CPU& cpu, uint64_t num) override;
+    NativeLibcKind  native_libc_kind(uint64_t pc) override { return native_libc_.find(pc); }
+    bool            run_native_libc(CPU& cpu, NativeLibcKind kind) override { return native_libc_.run(mem_, cpu, kind); }
+    uint64_t        libc_object_relative_offset(uint64_t pc) override;
     void            enable_jit();
     // A JIT whose code budget ran out asks for a successor (FrostJIT::translate_entry). Makes a
     // fresh instance current and retires `full`; false when too many retired instances are
     // still unreleased, and `full` then stays the current (interpreter-falling-back) one.
-    bool            renew_jit(FrostJIT* full, const char* reason = "code cache full");
+    bool            renew_jit(FrostJIT* full, const char* reason = "code cache full") override;
     // A userfaultfd now exists: replace a JIT that compiled unguarded accesses (FrostJIT::access_unguarded).
     void            require_jit_guards();
     // After execve: give the new image a fresh JIT. A fork child inherits the parent's FrostJIT
@@ -955,33 +970,6 @@ private:
                                  std::vector<std::string>& argv,
                                  ElfLoader::Loaded& info,
                                  const std::vector<std::string>* exec_env = nullptr);
-    void execute(uint32_t inst, uint64_t& next_pc, CPU& cpu);
-    // ── Interpreter dispatch helpers ───────────────────────────────────
-    // execute() hands whole groups of InstClass cases to per-category
-    // member functions (Source/Interpreter/FloatSIMD/ and Core/BranchSystem.cpp)
-    // that have full access to Emulator state (mem_, brk_verbose_, syscall(), etc.).
-    // The signature mirrors execute() (inst + next_pc + cpu + d) so the
-    // dispatcher can call them with the same locals it already has.
-    //   execute_fp     — FMOV_VD1, FMOV_RVD1, SIMD_LD1, SIMD_ST1,
-    //                    SIMD_DP, FP_SCALAR  (Source/Interpreter/FloatSIMD/Dispatch.cpp
-    //                    dispatches to SIMD/*.cpp / FloatScalar.cpp)
-    //   execute_branch — B, BL, Bcond, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET,
-    //                    SVC_IMM, BRK_IMM, HLT_IMM, CLREX_INST, HINT,
-    //                    MRS_SYS, MSR_SYS    (Source/Interpreter/Core/BranchSystem.cpp)
-    void execute_fp(uint32_t inst, uint64_t& next_pc, CPU& cpu, const DecodedInst& d);
-    // execute_fp's groups (Source/Interpreter/FloatSIMD/SIMD/*.cpp, FloatScalar.cpp).
-    // SIMD_DP groups return true when they handled the instruction and
-    // run in a fixed order because their encodings overlap.
-    bool exec_simd_three(const SimdDpFields& f, CPU& cpu);
-    bool exec_simd_misc(const SimdDpFields& f, CPU& cpu);
-    bool exec_simd_imm(const SimdDpFields& f, CPU& cpu);
-    bool exec_simd_arith(const SimdDpFields& f, CPU& cpu);
-    bool exec_simd_dp_groups(const SimdDpFields& f, CPU& cpu);
-    // AdvSIMD scalar forms that are their vector operation on element 0
-    // (FloatScalar.cpp); runs the vector groups on scratch registers.
-    bool exec_simd_scalar_lane(uint32_t op, CPU& cpu);
-    void exec_fp_scalar(const DecodedInst& d, CPU& cpu);
-    void execute_branch(uint32_t inst, uint64_t& next_pc, CPU& cpu, const DecodedInst& d);
     int  spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
                       uint64_t entry_pc, uint64_t arg, uint64_t tls, uint64_t ptid_ptr);
     void join_threads();

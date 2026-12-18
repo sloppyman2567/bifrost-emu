@@ -22,7 +22,7 @@
 // IR is roughly 40% smaller than the naive IR and runs ~3x faster in
 // the x86 codegen.
 #include "FrostJIT/IR/IR.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <cstdlib>
 #include <cstring>

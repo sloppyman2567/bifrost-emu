@@ -29,13 +29,18 @@ loads the Android guest executable. A Linux ELF can launch directly, without Asg
 The JIT and interpreter can both dispatch guest syscalls and call host thunks.
 A guest rootfs is not a security sandbox; see [guest trust](../Project/SECURITY.md#guest-trust).
 
+FrostJIT and the reference interpreter also form a standalone ARM64 CPU library
+(`libfrostjit.a`, `frost::CPU` in `Include/FrostJIT/FrostCPU.hpp`). It needs no
+Bifrost OS layer: the CPU owns its guest memory and returns exit reasons for
+supervisor calls, breakpoints, faults and halts. See the [JIT guide](JIT.md#standalone-cpu-library).
+
 ## Where to start
 
 | Responsibility | Directory and entry points |
 |---|---|
 | CLI and configuration | `Source/Main.cpp`, `Source/System/Core/Config.cpp` |
 | Emulator startup and lifetime | `Source/System/Core/Emulator/`: `Lifecycle.cpp`, `ElfLoading.cpp`, `GuestStartup.cpp`, `Android.cpp`, `ThunkWiring.cpp`, `GuestTimers.cpp` (POSIX timers) |
-| Decode and reference execution | `Source/Interpreter/Decoder/`, `Core/`, `FloatSIMD/` |
+| Decode and reference execution | `Source/Interpreter/Decoder/`, `Core/` (`Interpreter.hpp` entry points), `FloatSIMD/` |
 | Host-native `memcpy`/`memmove`/`memset` | `Source/System/Core/NativeLibc.*` (registry and host routines), `Source/System/Loader/DynamicLinker/Symbols.cpp` (symbols), `Source/FrostJIT/Compiler/CallHelpers.cpp` (`emit_native_libc_entry`); see the [JIT guide](JIT.md#host-native-memcpy-memmove-and-memset) |
 | LL/SC exclusive monitor | `Source/System/Core/ExclusiveMonitor.hpp` (shared by the interpreter, the JIT helpers and `Source/FrostJIT/CodeGen/Integer/Atomics.cpp`) |
 | JIT pipeline | `Source/FrostJIT/`: `IR/`, `Compiler/`, `CodeGen/`, `RegisterAlloc/`, `Backend/`, `Runtime/`, `Carry/` ([hot-block promotion](JIT.md#lean-first-carry-when-hot), branch profiles and loop reports); `Compiler/SideExit.cpp` is the mid-block CBZ/CBNZ exit, `Compiler/RegisterPassing.cpp` the guest registers handed along chain edges in host registers |
@@ -49,6 +54,7 @@ A guest rootfs is not a security sandbox; see [guest trust](../Project/SECURITY.
 | Graphics and display | `Source/System/Graphics/`: `Display/`, `Input/`, `Thunks/`, `TextureCodec/` (ASTC to BC7) |
 | Host audio and API forwarding | `Source/System/Audio/Audio.cpp` (the mixer, with `StereoDownmix.hpp`, `StreamResampler.hpp` and `StreamDeclick.hpp`), `AudioThunk/` |
 | Embedding interfaces | `Include/Bifrost/` C++ API, `Source/System/API/` C API and native bridge |
+| Standalone CPU library | `Source/FrostCPU/`, `Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): `frost::CPU` owns one vCPU, guest memory and FrostJIT, with exit reasons; `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test |
 
 Paths in this table are relative to the repository root. Headers that describe
 an implementation live beside it under `Source/`; public C++ headers live in
@@ -68,6 +74,17 @@ replay (only under `BIFROST_JIT_VERIFY`). IR construction and optimization are i
 `IR/Passes/`; translation is in `IR/Translate/`. `IR/IR.hpp`
 declares `IROp` and `IRInst` and includes the typed parameter structs
 (`IR/Parameters.hpp`) and their inline factories/readers (`IR/Factories.hpp`).
+
+FrostJIT calls its host only through `Runtime/ExecutionContext.hpp` (guest memory, one
+interpreter step, syscalls, signals, halt and cache invalidation, native helpers and JIT
+lifetime). Bifrost's `Emulator` implements that interface with Linux and Android behaviour;
+the standalone `frost::CPU` implements it with its own memory and exit reasons. Files under
+`Source/FrostJIT/` do not include `System/Core/Emulator.hpp`. `Runtime/FrostRuntime.cpp` holds
+the context-only bridge functions, `Runtime/CallHelper.cpp` owns `jit_call_helper` and
+`Runtime/RuntimeSampler.cpp` the BIFROST_PROF sampler; `Runtime/EmulatorBridge.cpp` keeps only
+Emulator-specific methods. The interpreter entry points in `Interpreter/Core/Interpreter.hpp`
+also take an `ExecutionContext`, and `CPU.hpp` includes neither `Memory.hpp` nor the debugger
+header.
 
 `CodeGen/Integer/` and `CodeGen/FloatSIMD/` emit operation families, including
 the `FloatSIMD/SIMD/` subdirectory. `Backend/X86Emitter.cpp` encodes host
@@ -198,6 +215,9 @@ dependency files mirror their paths inside each build configuration. A source
 manifest triggers relinking after removals or renames; static archives are
 created fresh and replaced after success so removed members cannot survive.
 SDL/GL and headless builds retain separate directories under `build/`.
+`Source/FrostCPU/` is excluded from the Bifrost executable and `libbifrost.a`;
+`libfrostjit.a` compiles FrostJIT (without `Runtime/EmulatorBridge.cpp`), the
+interpreter, guest memory/CPU support and `Source/FrostCPU/`.
 Generated guest binaries, runtime state and downloaded dependencies are ignored.
 
 ## Validation after a move or split

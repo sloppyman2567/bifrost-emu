@@ -1,0 +1,102 @@
+// FrostCPU.hpp — standalone ARM64 CPU emulation API on FrostJIT.
+//
+// A frost::CPU owns one vCPU, its guest memory and a FrostJIT instance; it
+// needs no Bifrost OS layer, Linux guest process or graphics/audio backend. Map
+// guest pages, write ARM64 code, then run() (JIT) or run(budget) / step()
+// (interpreter, exact instruction budget). Events stop execution and return
+// an ExitReason: supervisor calls (SVC), breakpoints (BRK),
+// memory faults, illegal instructions and HLT.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+namespace frost {
+
+enum class ExitReason : uint8_t {
+    None = 0,            // step() or run(budget) ran normally (no event)
+    Stopped,             // stop() was called
+    BudgetExpired,       // run(budget) used its instruction budget
+    SupervisorCall,      // SVC executed; pc is after the SVC, registers unchanged
+    Breakpoint,          // BRK executed; pc is at the BRK
+    MemoryFault,         // unmapped or protected access; see fault_address()
+    IllegalInstruction,  // undefined instruction
+    Halt,                // HLT executed; pc is after the HLT
+};
+
+// Guest page permissions; bit values match Memory's GUEST_PROT_*.
+enum Prot : uint8_t {
+    Read = 1,
+    Write = 2,
+    Exec = 4,
+    ReadWrite = Read | Write,
+    ReadExec = Read | Exec,
+    ReadWriteExec = Read | Write | Exec,
+};
+
+struct CpuState {
+    uint64_t x[31];      // x0..x30
+    uint64_t sp;
+    uint64_t pc;
+    uint32_t nzcv;       // architectural NZCV, bits 31:28
+    uint64_t v[32][2];   // v0..v31, [lo, hi]
+    uint32_t fpcr;
+    uint32_t fpsr;
+    uint64_t tpidr_el0;
+    uint64_t tpidrro_el0;
+};
+
+class CPU {
+public:
+    CPU();
+    ~CPU();
+    CPU(const CPU&) = delete;
+    CPU& operator=(const CPU&) = delete;
+
+    // Guest memory: page-aligned address, size rounded up to a page.
+    bool map(uint64_t addr, uint64_t size, uint8_t prot = ReadWrite);
+    bool unmap(uint64_t addr, uint64_t size);
+    bool protect(uint64_t addr, uint64_t size, uint8_t prot);
+    bool write(uint64_t addr, const void* data, size_t len);
+    bool read(uint64_t addr, void* out, size_t len) const;
+    // Drop JIT translations for the range (zero size = all translations).
+    void invalidate(uint64_t addr, uint64_t size);
+
+    // Reset architectural state and event state (translations stay valid).
+    void reset();
+
+    // run(): execute through FrostJIT until an event or stop().
+    ExitReason run();
+    // run(budget): execute at most budget instructions in the reference
+    // interpreter (exact count); budget == 0 is the same as run().
+    ExitReason run(uint64_t budget);
+    // Execute one instruction in the reference interpreter; returns None when
+    // it completed without an event.
+    ExitReason step();
+    // Callable from another thread while run(), run(budget) or step() executes:
+    // it returns Stopped soon after, also from a loop in translated code. A
+    // stop() before run() starts is dropped (each run clears the request).
+    void stop();
+    ExitReason exit_reason() const;
+    uint64_t fault_address() const;
+    // imm16 for SupervisorCall, Breakpoint or Halt, otherwise zero.
+    uint16_t trap_immediate() const;
+
+    void set_pc(uint64_t pc);
+    uint64_t get_pc() const;
+    void set_sp(uint64_t sp);
+    uint64_t get_sp() const;
+    void set_x(unsigned reg, uint64_t value);  // reg 0..30
+    uint64_t get_x(unsigned reg) const;
+    void set_nzcv(uint32_t nzcv);
+    uint32_t get_nzcv() const;
+    void get_state(CpuState& state) const;
+    void set_state(const CpuState& state);
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace frost

@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <vector>
 namespace arm64emu {
-class Emulator;
+class ExecutionContext;
 struct DecodedInst;
 namespace jit_analysis {
 // CMN x,k can use CMP x,-k with subtraction carry polarity. Zero would
@@ -23,6 +23,6 @@ constexpr int kNzcvScanWords = 6;
 int nzcv_dead_prefix(const uint32_t (&words)[kNzcvScanWords]);
 // A loop only needs the verdict and may contain fewer words.
 bool nzcv_dead_in(const std::vector<uint32_t>& words);
-LeafScanResult leaf_scan(Emulator& emu, uint64_t target);
+LeafScanResult leaf_scan(ExecutionContext& emu, uint64_t target);
 } // namespace jit_analysis
 } // namespace arm64emu

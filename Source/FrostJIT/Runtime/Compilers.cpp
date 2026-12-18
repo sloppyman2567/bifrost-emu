@@ -123,7 +123,7 @@ bool FrostJIT::take_code_lease() {
     return true;
 }
 
-bool FrostJIT::parallel_compiles(Emulator& emu) {
+bool FrostJIT::parallel_compiles(ExecutionContext& emu) {
     const int decided = parallel_compiles_.load(std::memory_order_acquire);
     if (decided >= 0) return decided != 0;
     // Undecided until the last line: a thread that took the serialized path meanwhile would compile in the core's last chunk.
@@ -134,7 +134,7 @@ bool FrostJIT::parallel_compiles(Emulator& emu) {
     return compilers != 0;
 }
 // Prepares the core to share its buffer; the caller holds pool_mutex_. Returns how many may compile at once, 0 to serialize.
-int FrostJIT::set_up_compilers(Emulator& emu) {
+int FrostJIT::set_up_compilers(ExecutionContext& emu) {
     // Every compiler holds a chunk of its own: a small code cache has room for few.
     const int wanted = std::min<int>(dbg().jit_compilers ? dbg().jit_compilers
                                                          : std::min<int>(kMaxCompilers, static_cast<int>(std::thread::hardware_concurrency())),
@@ -207,7 +207,7 @@ void FrostJIT::release_compiler(FrostJIT* compiler, uint64_t pc) {
     if (wake_done) pool_done_.notify_all();
 }
 
-bool FrostJIT::compile_entry_parallel(Emulator& emu, uint64_t pc, BlockEntry& out, TranslationClock& clock) {
+bool FrostJIT::compile_entry_parallel(ExecutionContext& emu, uint64_t pc, BlockEntry& out, TranslationClock& clock) {
     auto copy_locked = [&] {
         const auto it = blocks_.find(pc);
         if (it == blocks_.end()) return false;

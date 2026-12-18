@@ -13,17 +13,17 @@
 using namespace arm64emu;
 
 namespace arm64emu {
-extern "C" uint64_t jit_load_mem_slow(Emulator*, CPU*, uint64_t, int);
-extern "C" void jit_store_mem_slow(Emulator*, CPU*, uint64_t, uint64_t, int);
+extern "C" uint64_t jit_load_mem_slow(ExecutionContext*, CPU*, uint64_t, int);
+extern "C" void jit_store_mem_slow(ExecutionContext*, CPU*, uint64_t, uint64_t, int);
 }
 extern "C" {
 uint64_t g_call_rsp, g_out[4], g_addr, g_val, g_load_val;
 int g_w, g_calls;
 void *g_emu, *g_cpu;
-void fake_store(Emulator* e, CPU* c, uint64_t addr, uint64_t val, int w) {
+void fake_store(ExecutionContext* e, CPU* c, uint64_t addr, uint64_t val, int w) {
     g_calls++; g_emu = e; g_cpu = c; g_addr = addr; g_val = val; g_w = w;
 }
-uint64_t fake_load(Emulator*, CPU*, uint64_t addr, int w) {   // zero-extended, like the real helper
+uint64_t fake_load(ExecutionContext*, CPU*, uint64_t addr, int w) {   // zero-extended, like the real helper
     g_calls++; g_addr = addr;
     return w == 8 ? g_load_val : (g_load_val & ((1ULL << (8 * w)) - 1));
 }
@@ -105,7 +105,7 @@ static void test_store_slow(Harness& h) {
         h.j.emit_mov_imm64(R9, reinterpret_cast<uint64_t>(&g_out[0]));
         h.record(s, 0); h.record(R10, 1);
         h.retarget(reinterpret_cast<void*>(&arm64emu::jit_store_mem_slow), reinterpret_cast<void*>(&fake_store));
-        CPU cpu{}; cpu.jit_emu = reinterpret_cast<Emulator*>(0x1234);
+        CPU cpu{}; cpu.jit_emu = reinterpret_cast<ExecutionContext*>(0x1234);
         g_calls = 0; g_addr = g_val = 0; g_w = 0; g_emu = g_cpu = nullptr;
         h.end_and_run(&cpu, reinterpret_cast<void*>(0x2222));
         const uint64_t want = (s == a) ? A : V;
@@ -136,7 +136,7 @@ static void test_load_slow(Harness& h) {
             h.j.emit_mov_imm64(R9, reinterpret_cast<uint64_t>(&g_out[0]));
             h.record(d, 0);
             h.retarget(reinterpret_cast<void*>(&arm64emu::jit_load_mem_slow), reinterpret_cast<void*>(&fake_load));
-            CPU cpu{}; cpu.jit_emu = reinterpret_cast<Emulator*>(0x1234);
+            CPU cpu{}; cpu.jit_emu = reinterpret_cast<ExecutionContext*>(0x1234);
             g_calls = 0; g_addr = 0;
             h.end_and_run(&cpu, window);
             CHECK(g_calls == slow, "load slow=%d: %d helper calls", slow, g_calls);

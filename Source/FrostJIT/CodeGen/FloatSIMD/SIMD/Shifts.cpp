@@ -1,6 +1,6 @@
 // SIMD shift-by-immediate family (SHL/USHR/SSHR/USRA/SSRA/URSRA/SRSRA/SLI/SRI) and AES.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/Emulator.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include <cstddef>
