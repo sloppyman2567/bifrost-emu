@@ -134,9 +134,15 @@ public:
     // Map [addr, addr+size) read/write (ELF segments, brk, stacks).
     // Overlapping pages receive the union of their permissions.
     bool map_range(uint64_t addr, uint64_t size);
+    // Standalone CPUs have no Linux null-page or stack reservation. Claim
+    // only vacant pages (including address zero), never merge permissions.
+    bool map_fresh(uint64_t addr, uint64_t size, uint8_t prot);
+    bool map_fresh_shared(uint64_t addr, uint64_t size, int fd, uint64_t offset, uint8_t prot);
     bool is_mapped(uint64_t addr, uint64_t size) const;
+    // Embedders expose direct host pointers. Only publish permissions the
+    // host actually granted when require_host_prot is set.
     bool mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot,
-                        int* error = nullptr);
+                        int* error = nullptr, bool require_host_prot = false);
     // Install a read-only shared device backing over an existing mapping.
     bool map_device_readonly(uint64_t addr, uint64_t size, int host_fd);
     // Put fresh anonymous storage back under [addr, addr+size) after host code
@@ -493,6 +499,8 @@ private:
         uint8_t prot = 0;
     };
     bool range_mapped_locked(uint64_t lo, uint64_t hi) const;
+    int map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
+                      uint8_t prot, bool shared, bool fresh);
     bool range_overlaps_locked(uint64_t lo, uint64_t hi) const;
     uint64_t mmap_noreplace(uint64_t addr, uint64_t size, bool noreserve,
                             uint8_t prot, bool ordinary_hint);
@@ -518,7 +526,7 @@ private:
     void zero_range_locked(uint64_t lo, uint64_t hi, bool noreserve);
     // Validated, aligned range. File moves must catch host protection failures
     // before publishing a run, so they can retry by page or discard the target.
-    bool protect_range(uint64_t lo, uint64_t hi, uint8_t prot, int* error, bool file_move);
+    bool protect_range(uint64_t lo, uint64_t hi, uint8_t prot, int* error, bool require_host_prot);
     bool set_direct_prot(uint64_t lo, uint64_t hi, int prot) const;
     void read_access(uint64_t addr, void* dst, size_t n, uint8_t access) const;
     // Use shared_mutex for reader-writer locking.

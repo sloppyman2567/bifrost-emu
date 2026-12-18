@@ -15,6 +15,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Embed FrostJIT in a C or C++ program with `make lib-frost`. You can load ARM64 code at
   address zero, set guest thread pointers and handle SVC, BRK and HLT immediates yourself.
   See [Embedding](../Development/EMBEDDING.md#standalone-cpu-library-libfrostjit).
+- Run multiple vCPUs on separate threads with shared memory and independent registers.
+  Map a file or memfd directly into guest memory, or access guest RAM through checked host pointers.
+  New mappings now reject overlaps. Unmap the old pages first to replace them.
 - Use `run()` for JIT execution or `step()` and `run(budget)` for exact interpreter counts.
   Another thread can call `stop()` even when the guest spins in a loop.
 

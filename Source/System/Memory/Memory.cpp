@@ -784,11 +784,25 @@ int Memory::map_shared_file(uint64_t addr, uint64_t size, int fd,
 }
 int Memory::map_file(uint64_t addr, uint64_t size, int fd,
                      uint64_t offset, uint8_t prot, bool shared) {
+    return map_file_impl(addr, size, fd, offset, prot, shared, false);
+}
+bool Memory::map_fresh_shared(uint64_t addr, uint64_t size, int fd, uint64_t offset, uint8_t prot) {
+    return map_file_impl(addr, size, fd, offset, prot, true, true) == 0;
+}
+int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
+                          uint8_t prot, bool shared, bool fresh) {
     if (!size || (addr & PAGE_MASK) || (offset & PAGE_MASK) ||
         size > UINT64_MAX - PAGE_MASK) return EINVAL;
     const uint64_t length = (size + PAGE_MASK) & ~PAGE_MASK;
-    if (!is_valid_guest_range(addr, length) || offset > INT64_MAX - length)
+    if (addr >= window_size_ || length > window_size_ - addr || offset > INT64_MAX - length)
         return EINVAL;
+    if (fresh) {
+        // Direct host pointers must not reach pages beyond EOF (SIGBUS).
+        struct stat st{};
+        if (::fstat(fd, &st)) return errno;
+        if ((prot & ~7) || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+            offset + length > static_cast<uint64_t>(st.st_size)) return EINVAL;
+    } else if (!is_valid_guest_range(addr, length)) return EINVAL;
     const int mode = ::fcntl(fd, F_GETFL);
     if (mode < 0) return errno;
     const bool writable = (mode & O_ACCMODE) != O_RDONLY;
@@ -801,7 +815,9 @@ int Memory::map_file(uint64_t addr, uint64_t size, int fd,
     owner->shared = shared;
     owner->file_offset = offset;
     std::unique_lock<std::shared_mutex> lock(mu_);
-    if (!range_mapped_locked(addr, addr + length)) return EINVAL;
+    if (fresh) {
+        if (range_overlaps_locked(addr, addr + length)) return EEXIST;
+    } else if (!range_mapped_locked(addr, addr + length)) return EINVAL;
     int host_prot = 0;
     if (prot & (GUEST_PROT_READ | GUEST_PROT_EXEC)) host_prot |= PROT_READ;
     if (prot & GUEST_PROT_WRITE) host_prot |= PROT_WRITE;
@@ -860,7 +876,7 @@ bool Memory::map_device_readonly(uint64_t addr, uint64_t size, int host_fd) {
     if (!size || (addr & PAGE_MASK) || (size & PAGE_MASK)) return false;
     return map_shared_file(addr, size, host_fd, 0, GUEST_PROT_READ) == 0;
 }
-bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* error) {
+bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* error, bool require_host_prot) {
     if (error) *error = ENOMEM;
     if ((addr & PAGE_MASK) || (prot & ~uint8_t(7))) return false;
     if (size == 0) return true;
@@ -869,9 +885,9 @@ bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* err
         __builtin_add_overflow(end, PAGE_MASK, &end)) return false;
     end &= ~PAGE_MASK;
     if (end <= addr || end > window_size_) return false;
-    return protect_range(addr, end, prot, error, /*file_move=*/false);
+    return protect_range(addr, end, prot, error, require_host_prot);
 }
-bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error, bool file_move) {
+bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error, bool require_host_prot) {
     std::unique_lock<std::shared_mutex> g(mu_);
     if (!range_mapped_locked(addr, end)) return false;
     if (prot & GUEST_PROT_WRITE) {
@@ -883,9 +899,30 @@ bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error
             }
         }
     }
-    // Preserve ordinary mprotect semantics. A moving file's temporary target
-    // may still be writable: never publish a failed run as protected.
-    if (!set_direct_prot(addr, end, prot) && file_move) return false;
+    // A sealed shared fd can reject write access even when opened read/write.
+    // The host may have changed a prefix before failing. Restore each original
+    // run before returning with the old guest flags and mapping index.
+    if (!set_direct_prot(addr, end, prot) && require_host_prot) {
+        if (error) *error = errno;
+        auto it = vmas_.upper_bound(addr);
+        if (it != vmas_.begin()) --it;
+        for (; it != vmas_.end() && it->first < end; ++it)
+            (void)set_direct_prot(std::max(addr, it->first), std::min(end, it->second.end), it->second.prot);
+        return false;
+    }
+    set_mapping_locked(addr, end, prot, false, /*keep_uffd=*/true);
+    return true;
+}
+bool Memory::map_fresh(uint64_t addr, uint64_t size, uint8_t prot) {
+    if (!size || ((addr | size) & PAGE_MASK) || (prot & ~7) ||
+        addr >= window_size_ || size > window_size_ - addr) return false;
+    const uint64_t end = addr + size;
+    std::unique_lock<std::shared_mutex> g(mu_);
+    if (range_overlaps_locked(addr, end)) return false;
+    // Low pages normally stay resident after unmap. Discard their old
+    // contents before publishing a fresh mapping, including PROT_NONE.
+    if (::madvise(direct_window_ + addr, size, MADV_DONTNEED) != 0 ||
+        !set_direct_prot(addr, end, prot)) return false;
     set_mapping_locked(addr, end, prot, false, /*keep_uffd=*/true);
     return true;
 }

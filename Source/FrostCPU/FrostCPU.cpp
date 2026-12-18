@@ -1,4 +1,4 @@
-// FrostCPU.cpp — standalone ARM64 CPU on FrostJIT, with its own guest memory
+// FrostCPU.cpp — standalone ARM64 CPU on FrostJIT, with shared guest memory
 // and OS-independent exit reasons (the ExecutionContext implementation).
 #include "FrostJIT/FrostCPU.hpp"
 #include "Bifrost/Types.hpp"
@@ -11,9 +11,13 @@
 #include "System/Core/NativeLibc.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Memory/Memory.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
+#include <utility>
 
 namespace frost {
 namespace {
@@ -33,12 +37,51 @@ bool page_range(uint64_t limit, uint64_t addr, uint64_t size, uint64_t& rounded)
     rounded = (size + kPageSize - 1) & ~(kPageSize - 1);
     return rounded <= limit && addr <= limit - rounded;
 }
+
+struct AddressSpace {
+    // One lock per host entry, never per translated block. Exclusive changes
+    // fail fast so a guest waiting on its host cannot deadlock the host.
+    std::shared_mutex execution;
+    arm64emu::Memory memory{false};
+    arm64emu::FrostJITPtr jit = arm64emu::make_standalone_jit(memory);
+    bool has_shared_files = false;
+    uint64_t reservation_generation = 0;
+
+    void invalidate(uint64_t addr, uint64_t size) {
+        if (!size || size > UINT64_MAX - addr) {
+            arm64emu::frost_invalidate_all(*jit);
+            return;
+        }
+        using arm64emu::CodeInvalidation;
+        arm64emu::frost_invalidate_range(*jit, addr, size, CodeInvalidation::CacheMaintenance);
+        if (!has_shared_files) return;
+
+        // A guest can write through an RW alias and execute through an RX one.
+        // The snapshot shares file identities by device and inode, even across
+        // separate fds. Intersect file offsets, not guest virtual addresses.
+        const auto maps = memory.mappings_snapshot();
+        for (const auto& src : maps) {
+            if (src.start >= addr + size) break;
+            if (!src.shared || src.end <= addr) continue;
+            const auto lo = src.offset + (std::max(addr, src.start) - src.start);
+            const auto hi = src.offset + (std::min(addr + size, src.end) - src.start);
+            for (const auto& dst : maps) {
+                if (!dst.shared || !(dst.prot & Exec) || dst.file != src.file || &src == &dst) continue;
+                const auto first = std::max(lo, dst.offset);
+                const auto last = std::min(hi, dst.offset + (dst.end - dst.start));
+                if (first < last)
+                    arm64emu::frost_invalidate_range(*jit, dst.start + (first - dst.offset),
+                                                    last - first, CodeInvalidation::CacheMaintenance);
+            }
+        }
+    }
+};
 } // namespace
 
 struct CPU::Impl : arm64emu::ExecutionContext {
-    arm64emu::Memory guest_memory{false};
+    std::shared_ptr<AddressSpace> space;
     arm64emu::CPU core;
-    arm64emu::FrostJITPtr jit;
+    uint64_t seen_reservation_generation = 0;
     ExitReason reason = ExitReason::None;
     uint64_t fault_addr = 0;
     uint16_t immediate = 0;
@@ -46,9 +89,14 @@ struct CPU::Impl : arm64emu::ExecutionContext {
     uint32_t umask = 022;
     std::string elf_name;
 
-    Impl() : jit(arm64emu::make_standalone_jit(guest_memory)) {}
+    explicit Impl(std::shared_ptr<AddressSpace> shared) : space(std::move(shared)) {}
 
     void begin_run() {
+        // Host writes and remaps can replace data between LDXR and STXR.
+        if (seen_reservation_generation != space->reservation_generation) {
+            core.excl_clear();
+            seen_reservation_generation = space->reservation_generation;
+        }
         reason = ExitReason::None;
         fault_addr = 0;
         immediate = 0;
@@ -63,7 +111,7 @@ struct CPU::Impl : arm64emu::ExecutionContext {
     void execute_one(arm64emu::CPU& cpu) {
         if (!cpu.running || take_stop(cpu)) return;
         try {
-            uint32_t inst = guest_memory.fetch_inst(cpu.pc);
+            uint32_t inst = space->memory.fetch_inst(cpu.pc);
             uint64_t next_pc = cpu.pc + 4;
             arm64emu::interp_execute(*this, inst, next_pc, cpu);
             // These traps all use bits 20:5. Capture the executed word before
@@ -83,7 +131,7 @@ struct CPU::Impl : arm64emu::ExecutionContext {
     }
 
     // ── ExecutionContext ────────────────────────────────────────────────
-    arm64emu::Memory& mem() override { return guest_memory; }
+    arm64emu::Memory& mem() override { return space->memory; }
 
     void step(arm64emu::CPU& cpu) override { execute_one(cpu); }
 
@@ -114,8 +162,7 @@ struct CPU::Impl : arm64emu::ExecutionContext {
     }
 
     void invalidate_code(uint64_t addr, uint64_t size, bool all) override {
-        if (all || !size) arm64emu::frost_invalidate_all(*jit);
-        else arm64emu::frost_invalidate_range(*jit, addr, size, arm64emu::CodeInvalidation::CacheMaintenance);
+        space->invalidate(addr, all ? 0 : size);
     }
 
     bool in_vdso_range(uint64_t) const override { return false; }
@@ -137,62 +184,101 @@ struct CPU::Impl : arm64emu::ExecutionContext {
     uint32_t guest_umask() const override { return umask; }
     void set_guest_umask(uint32_t v) override { umask = v; }
     const std::string& elf_path() const override { return elf_name; }
-    arm64emu::FrostJIT* current_jit() override { return jit.get(); }
+    arm64emu::FrostJIT* current_jit() override { return space->jit.get(); }
     bool renew_jit(arm64emu::FrostJIT*, const char*) override { return false; }
 };
 
-CPU::CPU() : impl_(std::make_unique<Impl>()) {}
+CPU::CPU() : impl_(std::make_unique<Impl>(std::make_shared<AddressSpace>())) {}
+CPU::CPU(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+std::unique_ptr<CPU> CPU::create_vcpu() {
+    auto& space = *impl_->space;
+    std::unique_lock lock(space.execution, std::try_to_lock);
+    if (!lock) return nullptr;
+    auto sibling = std::unique_ptr<CPU>(new CPU(std::make_unique<Impl>(impl_->space)));
+    // Before either CPU can run, retire patched ST code and switch to MT publication.
+    arm64emu::frost_enter_multithreaded(*space.jit);
+    return sibling;
+}
 
 CPU::~CPU() = default;
 
 bool CPU::map(uint64_t addr, uint64_t size, uint8_t prot) {
-    if (prot & ~uint8_t(7)) return false;
-    uint64_t rounded = 0;
-    if (!page_range(impl_->guest_memory.window_size(), addr, size, rounded)) return false;
-    if (!impl_->guest_memory.map_range(addr, rounded)) return false;
-    const uint8_t gprot = to_guest_prot(prot);
-    if (gprot != (arm64emu::Memory::GUEST_PROT_READ | arm64emu::Memory::GUEST_PROT_WRITE) &&
-        !impl_->guest_memory.mprotect_guest(addr, rounded, gprot)) {
-        return false;
-    }
-    arm64emu::frost_invalidate_range(*impl_->jit, addr, rounded, arm64emu::CodeInvalidation::Map);
+    auto& space = *impl_->space;
+    std::unique_lock lock(space.execution, std::try_to_lock);
+    uint64_t rounded;
+    if (!lock || (prot & ~7) || !page_range(space.memory.window_size(), addr, size, rounded) ||
+        !space.memory.map_fresh(addr, rounded, to_guest_prot(prot))) return false;
+    ++space.reservation_generation;
+    arm64emu::frost_invalidate_range(*space.jit, addr, rounded, arm64emu::CodeInvalidation::Map);
     return true;
 }
 
+bool CPU::map_shared(uint64_t addr, uint64_t size, int fd, uint64_t offset, uint8_t prot) {
+    auto& space = *impl_->space;
+    std::unique_lock lock(space.execution, std::try_to_lock);
+    uint64_t rounded;
+    if (!lock || (prot & ~7) || !page_range(space.memory.window_size(), addr, size, rounded) ||
+        !space.memory.map_fresh_shared(addr, rounded, fd, offset, to_guest_prot(prot))) return false;
+    space.has_shared_files = true;
+    ++space.reservation_generation;
+    arm64emu::frost_invalidate_range(*space.jit, addr, rounded, arm64emu::CodeInvalidation::Map);
+    return true;
+}
+
+const void* CPU::host_read_ptr(uint64_t addr, size_t len) const {
+    return impl_->space->memory.guest_to_host_ptr(addr, arm64emu::Memory::GUEST_PROT_READ, len);
+}
+
+void* CPU::host_write_ptr(uint64_t addr, size_t len) {
+    return impl_->space->memory.guest_to_host_ptr(addr, arm64emu::Memory::GUEST_PROT_WRITE, len);
+}
+
 bool CPU::unmap(uint64_t addr, uint64_t size) {
+    std::unique_lock lock(impl_->space->execution, std::try_to_lock);
+    if (!lock) return false;
     uint64_t rounded = 0;
-    if (!page_range(impl_->guest_memory.window_size(), addr, size, rounded)) return false;
-    impl_->guest_memory.untrack_allocation(addr, rounded);
-    arm64emu::frost_invalidate_range(*impl_->jit, addr, rounded, arm64emu::CodeInvalidation::Unmap);
+    if (!page_range(impl_->space->memory.window_size(), addr, size, rounded)) return false;
+    impl_->space->memory.untrack_allocation(addr, rounded);
+    ++impl_->space->reservation_generation;
+    arm64emu::frost_invalidate_range(*impl_->space->jit, addr, rounded, arm64emu::CodeInvalidation::Unmap);
     return true;
 }
 
 bool CPU::protect(uint64_t addr, uint64_t size, uint8_t prot) {
+    std::unique_lock lock(impl_->space->execution, std::try_to_lock);
+    if (!lock) return false;
     if (prot & ~uint8_t(7)) return false;
     uint64_t rounded = 0;
-    if (!page_range(impl_->guest_memory.window_size(), addr, size, rounded)) return false;
-    if (!impl_->guest_memory.mprotect_guest(addr, rounded, to_guest_prot(prot))) return false;
-    arm64emu::frost_invalidate_range(*impl_->jit, addr, rounded, arm64emu::CodeInvalidation::Protect);
+    if (!page_range(impl_->space->memory.window_size(), addr, size, rounded)) return false;
+    if (!impl_->space->memory.mprotect_guest(addr, rounded, to_guest_prot(prot), nullptr,
+                                              /*require_host_prot=*/true)) return false;
+    ++impl_->space->reservation_generation;
+    arm64emu::frost_invalidate_range(*impl_->space->jit, addr, rounded, arm64emu::CodeInvalidation::Protect);
     return true;
 }
 
 bool CPU::write(uint64_t addr, const void* data, size_t len) {
+    std::unique_lock lock(impl_->space->execution, std::try_to_lock);
+    if (!lock) return false;
     if (!len) return true;
     if (!data) return false;
     try {
-        impl_->guest_memory.write(addr, data, len);
+        impl_->space->memory.write(addr, data, len);
     } catch (const arm64emu::UnmappedMemory&) {
         return false;
     }
-    arm64emu::frost_invalidate_range(*impl_->jit, addr, len, arm64emu::CodeInvalidation::CacheMaintenance);
+    ++impl_->space->reservation_generation;
+    impl_->space->invalidate(impl_->space->memory.data_address(addr), len);
     return true;
 }
 
 bool CPU::read(uint64_t addr, void* out, size_t len) const {
     if (!len) return true;
     if (!out) return false;
+    std::shared_lock lock(impl_->space->execution);
     try {
-        impl_->guest_memory.read(addr, out, len);
+        impl_->space->memory.read(addr, out, len);
     } catch (const arm64emu::UnmappedMemory&) {
         return false;
     }
@@ -200,11 +286,12 @@ bool CPU::read(uint64_t addr, void* out, size_t len) const {
 }
 
 void CPU::invalidate(uint64_t addr, uint64_t size) {
-    impl_->invalidate_code(addr, size, !size);
+    impl_->space->invalidate(addr, size);
 }
 
 void CPU::reset() {
     Impl& s = *impl_;
+    std::shared_lock lock(s.space->execution);
     arm64emu::CPU& c = s.core;
     std::memset(c.regs, 0, sizeof(c.regs));
     c.sp = 0;
@@ -236,11 +323,12 @@ void CPU::reset() {
 
 ExitReason CPU::run() {
     Impl& s = *impl_;
+    std::shared_lock lock(s.space->execution);
     s.begin_run();
     while (s.core.running) {
         if (s.stop_requested) { s.reason = ExitReason::Stopped; break; }
         try {
-            arm64emu::frost_run_block(*s.jit, s.core, s);
+            arm64emu::frost_run_block(*s.space->jit, s.core, s);
         } catch (arm64emu::UnmappedMemory& e) {
             s.fault_addr = e.addr;
             s.set_reason(ExitReason::MemoryFault);
@@ -260,6 +348,7 @@ ExitReason CPU::run() {
 ExitReason CPU::run(uint64_t budget) {
     if (budget == 0) return run();
     Impl& s = *impl_;
+    std::shared_lock lock(s.space->execution);
     s.begin_run();
     uint64_t done = 0;
     while (done < budget && s.core.running && s.reason == ExitReason::None) {
@@ -277,6 +366,7 @@ ExitReason CPU::run(uint64_t budget) {
 
 ExitReason CPU::step() {
     Impl& s = *impl_;
+    std::shared_lock lock(s.space->execution);
     s.begin_run();
     s.execute_one(s.core);
     if (s.reason == ExitReason::None && !s.core.running) s.reason = ExitReason::Halt;

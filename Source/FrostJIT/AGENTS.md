@@ -32,7 +32,7 @@ A new history section can make an older "not measured" or "next section" line wr
 - FrostJIT reaches its host only through `Runtime/ExecutionContext.hpp`: guest memory, one interpreter step, syscalls
   (including the thunk path), signals, halt and cache invalidation, native libc, vDSO clocks, debugger polling, umask,
   ELF path and JIT renewal. Bifrost's `Emulator` implements it, and the standalone `frost::CPU`
-  (`Source/FrostCPU/FrostCPU.cpp`) implements it with its own memory and exit reasons. Files in `Source/FrostJIT/` must
+  (`Source/FrostCPU/FrostCPU.cpp`) shares memory and translations across siblings and keeps exits per vCPU. Files in `Source/FrostJIT/` must
   not include `System/Core/Emulator.hpp` or call `Emulator` members directly; a new host need goes on the interface and
   both implementations. `Source/FrostCPU/` is excluded from Bifrost and `libbifrost.a`; `libfrostjit.a` compiles
   FrostJIT without `Runtime/EmulatorBridge.cpp`, the interpreter, Memory/CPU support and `Source/FrostCPU/`.

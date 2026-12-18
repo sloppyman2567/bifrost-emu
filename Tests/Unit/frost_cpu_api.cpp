@@ -5,11 +5,16 @@
 #include "FrostJIT/FrostCPU.hpp"
 #include "FrostJIT/frost_cpu.h"
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <functional>
+#include <sys/mman.h>
 #include <thread>
+#include <unistd.h>
 
 using namespace frost;
 
@@ -56,6 +61,128 @@ static void test_memory() {
     CHECK(!cpu.read(0x20000, &out, 8));
     CHECK(!cpu.map(0x10001, 0x1000, ReadWrite));  // unaligned
     CHECK(!cpu.map(0x30000, 0, ReadWrite));       // zero size
+}
+
+static void test_shared_vcpus() {
+    auto first = std::make_unique<CPU>();
+    CHECK(first->map(0x10000, 4096, ReadWriteExec));
+    CHECK(first->map(0x20000, 4096));
+    const uint32_t code[] = {
+        0xc85ffc02, add_x_imm(2, 2, 1), // ldaxr x2,[x0]; add x2,x2,#1
+        0xc803fc02, 0x35ffffa3,         // stlxr w3,x2,[x0]; cbnz w3,retry
+        subs_x_imm(1, 1, 1), bne_rel(-20), svc(0x1234)
+    };
+    CHECK(first->write(0x10000, code, sizeof(code)));
+    first->set_pc(0x10000);
+    first->set_x(0, 0x20000);
+    first->set_x(1, 1);
+    CHECK(first->run() == ExitReason::SupervisorCall);  // warm ST translations
+    auto second = first->create_vcpu();
+    CHECK(second != nullptr);
+    if (!second) return;
+    CHECK(second->get_x(0) == 0 && second->get_pc() == 0 && second->exit_reason() == ExitReason::None);
+    CHECK(first->get_pc() == 0x1001c && first->trap_immediate() == 0x1234);
+    std::barrier start(2);
+    auto increment = [&start](CPU& cpu, unsigned id) {
+        cpu.set_pc(0x10000);
+        cpu.set_x(0, 0x20000);
+        cpu.set_x(1, 10000);
+        cpu.set_x(4, id);
+        start.arrive_and_wait();
+        cpu.run();
+    };
+    std::thread worker(increment, std::ref(*second), 2);
+    increment(*first, 1);
+    worker.join();
+    CHECK(first->exit_reason() == ExitReason::SupervisorCall && second->exit_reason() == ExitReason::SupervisorCall);
+    CHECK(first->get_x(4) == 1 && second->get_x(4) == 2);
+    uint64_t value = 0;
+    CHECK(first->read(0x20000, &value, sizeof(value)) && value == 20001);
+    // Don't let STXR succeed against a replacement page containing the same value.
+    second->set_pc(0x10000);
+    CHECK(second->step() == ExitReason::None);
+    CHECK(first->unmap(0x20000, 4096) && first->map(0x20000, 4096));
+    CHECK(first->write(0x20000, &value, sizeof(value)));
+    second->set_pc(0x10008);
+    CHECK(second->step() == ExitReason::None && second->get_x(3) == 1);
+
+    const uint32_t patch = svc(0xabcd);
+    CHECK(first->write(0x10000, &patch, sizeof(patch)));
+    first.reset();
+    second->set_pc(0x10000);
+    CHECK(second->run() == ExitReason::SupervisorCall && second->trap_immediate() == 0xabcd);
+    CHECK(second->unmap(0x20000, 4096) && second->map(0x20000, 4096));
+    CHECK(second->read(0x20000, &value, sizeof(value)) && value == 0);
+}
+
+static void test_host_mapping() {
+    std::FILE* file = std::tmpfile();
+    CHECK(file != nullptr);
+    if (!file) return;
+    const int fd = fileno(file);
+    CHECK(ftruncate(fd, 3 * 4096) == 0);
+    CPU cpu;
+    CHECK(!cpu.map_shared(0, 4096, fd, 1));
+    CHECK(!cpu.map_shared(0, 4097, fd, 8192));  // beyond EOF after rounding
+    CHECK(cpu.map_shared(0, 8192, fd, 4096));
+    uint32_t from_host = 0xabcdef01, seen = 0;
+    CHECK(pwrite(fd, &from_host, 4, 4096) == 4);
+    CHECK(cpu.read(0, &seen, 4) && seen == from_host);
+    ++from_host;
+    CHECK(cpu.write(0, &from_host, 4));
+    CHECK(pread(fd, &seen, 4, 4096) == 4 && seen == from_host);
+    CHECK(!cpu.map(4096, 8192));
+    CHECK(!cpu.map_shared(4096, 8192, fd));
+    CHECK(!cpu.host_read_ptr(8192, 1));
+    CHECK(cpu.map_shared(0x10000, 4096, fd, 8192, ReadExec));
+    auto peer = cpu.create_vcpu();
+    CHECK(peer != nullptr);
+    std::fclose(file);
+    if (!peer) return;
+    CHECK(!peer->host_write_ptr(0x10000, 4));
+    CHECK(!peer->host_read_ptr(8191, 2));
+    CHECK(!peer->host_read_ptr(0, 0));
+    const uint32_t prog[] = {movz_x(0, 1), svc()};
+    CHECK(cpu.write(4096, prog, sizeof(prog)));
+    auto execute = [&] {
+        peer->set_pc(0x10000);
+        CHECK(peer->run() == ExitReason::SupervisorCall);
+        return peer->get_x(0);
+    };
+    CHECK(execute() == 1);
+    const uint32_t patch = movz_x(0, 2);
+    CHECK(cpu.write(4096, &patch, sizeof(patch)));
+    CHECK(execute() == 2);  // invalidate through the other file alias
+    void* ptr = cpu.host_write_ptr(4096, 4);
+    CHECK(ptr != nullptr);
+    if (ptr) {
+        std::memcpy(ptr, prog, 4);
+        cpu.invalidate(4096, 4);
+        CHECK(execute() == 1);
+    }
+    CHECK(peer->protect(4096, 4096, Read));
+    CHECK(!cpu.host_write_ptr(4095, 2) && cpu.host_read_ptr(4095, 2));
+    CHECK(peer->unmap(4096, 4096));
+    CHECK(!cpu.host_read_ptr(4096, 1) && cpu.host_read_ptr(0, 1));
+    CHECK(cpu.map(4096, 4096));
+    CHECK(cpu.write(4096, &patch, 4) && execute() == 1);
+    CHECK(cpu.protect(0x10000, 4096, Read));
+    peer->set_pc(0x10000);
+    CHECK(peer->run() == ExitReason::MemoryFault);
+
+#if defined(F_SEAL_FUTURE_WRITE) && defined(MFD_ALLOW_SEALING)
+    // The file is open for writing, but a new shared alias cannot gain write access.
+    const int sealed = memfd_create("frost-pages", MFD_ALLOW_SEALING | MFD_CLOEXEC);
+    if (sealed >= 0) {
+        if (ftruncate(sealed, 4096) == 0 && fcntl(sealed, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) == 0) {
+            CHECK(cpu.map_shared(0x11000, 4096, sealed, 0, Read));
+            CHECK(!peer->protect(0x10000, 8192, ReadWrite));
+            CHECK(!cpu.host_write_ptr(0x11000, 4) && !cpu.host_write_ptr(0x10000, 4));
+            CHECK(cpu.host_read_ptr(0x10000, 8192));
+        }
+        close(sealed);
+    }
+#endif
 }
 
 static void test_guest_abi() {
@@ -287,7 +414,16 @@ static void test_c_api() {
     st = {};
     frost_cpu_get_state(c, &st);
     CHECK(st.tpidr_el0 == 7 && st.tpidrro_el0 == 9);
+    frost_cpu* peer = frost_cpu_create_vcpu(c);
+    CHECK(peer != nullptr && frost_cpu_host_read_ptr(peer, 0x10000, 4));
+    CHECK(!frost_cpu_host_write_ptr(peer, 0x10000, 4));
     frost_cpu_free(c);
+    if (peer) {
+        frost_cpu_set_pc(peer, 0x10000);
+        CHECK(frost_cpu_run(peer) == FROST_EXIT_SUPERVISOR_CALL);
+        CHECK(frost_cpu_trap_immediate(peer) == 0x9876);
+        frost_cpu_free(peer);
+    }
 }
 
 int main() {
@@ -296,6 +432,8 @@ int main() {
     test_jit_and_events();
     test_stop_from_thread();
     test_state();
+    test_shared_vcpus();
+    test_host_mapping();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

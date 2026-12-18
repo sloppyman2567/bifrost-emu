@@ -1,7 +1,7 @@
 // FrostCPU.hpp — standalone ARM64 CPU emulation API on FrostJIT.
 //
-// A frost::CPU owns one vCPU, its guest memory and a FrostJIT instance; it
-// needs no Bifrost OS layer, Linux guest process or graphics/audio backend. Map
+// Each CPU has private registers. Sibling vCPUs share memory and FrostJIT.
+// The library needs no Bifrost OS layer, Linux guest process or graphics/audio backend. Map
 // guest pages, write ARM64 code, then run() (JIT) or run(budget) / step()
 // (interpreter, exact instruction budget). Events stop execution and return
 // an ExitReason: supervisor calls (SVC), breakpoints (BRK),
@@ -53,8 +53,22 @@ public:
     CPU(const CPU&) = delete;
     CPU& operator=(const CPU&) = delete;
 
-    // Guest memory: page-aligned address, size rounded up to a page.
+    // A fresh vCPU (reset registers, independent events and stop request).
+    // Siblings share memory and translations and may run on separate threads.
+    // Returns null while the address space is busy. Any sibling can outlive its creator.
+    std::unique_ptr<CPU> create_vcpu();
+
+    // Guest memory: vacant page-aligned address, size rounded up to a page.
+    // Stop all siblings before host memory changes. Map/protect/unmap/write
+    // return false if execution is in progress.
     bool map(uint64_t addr, uint64_t size, uint8_t prot = ReadWrite);
+    // MAP_SHARED alias of a regular file or memfd. Offset must be page aligned.
+    // The fd can be closed on success. Do not shrink the backing while mapped.
+    bool map_shared(uint64_t addr, uint64_t size, int fd, uint64_t offset = 0, uint8_t prot = ReadWrite);
+    // Borrow a checked range until protection, unmapping or last CPU destruction.
+    // Synchronize access and invalidate executable bytes after external writes.
+    const void* host_read_ptr(uint64_t addr, size_t len) const;
+    void* host_write_ptr(uint64_t addr, size_t len);
     bool unmap(uint64_t addr, uint64_t size);
     bool protect(uint64_t addr, uint64_t size, uint8_t prot);
     bool write(uint64_t addr, const void* data, size_t len);
@@ -96,6 +110,7 @@ public:
     struct Impl;
 
 private:
+    explicit CPU(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };
 

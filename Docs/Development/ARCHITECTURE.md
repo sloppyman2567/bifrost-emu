@@ -31,7 +31,7 @@ A guest rootfs is not a security sandbox; see [guest trust](../Project/SECURITY.
 
 FrostJIT and the reference interpreter also form a standalone ARM64 CPU library
 (`libfrostjit.a`, `frost::CPU` in `Include/FrostJIT/FrostCPU.hpp`). It needs no
-Bifrost OS layer: the CPU owns its guest memory and returns exit reasons for
+Bifrost OS layer. Sibling vCPUs share guest memory and report their own exits for
 supervisor calls, breakpoints, faults and halts. See the [JIT guide](JIT.md#standalone-cpu-library).
 
 ## Where to start
@@ -54,7 +54,7 @@ supervisor calls, breakpoints, faults and halts. See the [JIT guide](JIT.md#stan
 | Graphics and display | `Source/System/Graphics/`: `Display/`, `Input/`, `Thunks/`, `TextureCodec/` (ASTC to BC7) |
 | Host audio and API forwarding | `Source/System/Audio/Audio.cpp` (the mixer, with `StereoDownmix.hpp`, `StreamResampler.hpp` and `StreamDeclick.hpp`), `AudioThunk/` |
 | Embedding interfaces | `Include/Bifrost/` C++ API, `Source/System/API/` C API and native bridge |
-| Standalone CPU library | `Source/FrostCPU/`, `Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): `frost::CPU` owns one vCPU, guest memory and FrostJIT, with exit reasons; `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test |
+| Standalone CPU library | `Source/FrostCPU/`, `Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): each `frost::CPU` has private registers and events, and siblings share guest memory and FrostJIT. `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test |
 
 Paths in this table are relative to the repository root. Headers that describe
 an implementation live beside it under `Source/`; public C++ headers live in
@@ -78,7 +78,7 @@ declares `IROp` and `IRInst` and includes the typed parameter structs
 FrostJIT calls its host only through `Runtime/ExecutionContext.hpp` (guest memory, one
 interpreter step, syscalls, signals, halt and cache invalidation, native helpers and JIT
 lifetime). Bifrost's `Emulator` implements that interface with Linux and Android behaviour;
-the standalone `frost::CPU` implements it with its own memory and exit reasons. Files under
+the standalone `frost::CPU` uses a shared address space and per-vCPU exits. Files under
 `Source/FrostJIT/` do not include `System/Core/Emulator.hpp`. `Runtime/FrostRuntime.cpp` holds
 the context-only bridge functions, `Runtime/CallHelper.cpp` owns `jit_call_helper` and
 `Runtime/RuntimeSampler.cpp` the BIFROST_PROF sampler; `Runtime/EmulatorBridge.cpp` keeps only

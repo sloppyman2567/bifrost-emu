@@ -4,7 +4,7 @@ FrostJIT translates AArch64 code to x86-64 as it runs. It is on by default and r
 and FMA3 (with AVX enabled by the host OS). Use `--no-jit` to run only the reference interpreter.
 The JIT and the reference interpreter reach the host only through `Runtime/ExecutionContext.hpp`.
 Bifrost's `Emulator` implements it with Linux and Android behaviour; the standalone CPU library's
-`frost::CPU` implements it with its own memory and exit reasons (see
+`frost::CPU` implements it with an address space and per-vCPU exits (see
 [Standalone CPU library](#standalone-cpu-library)).
 
 Start here for the translation pipeline. Use the [FrostJIT source contracts](../../Source/FrostJIT/AGENTS.md)
@@ -205,11 +205,16 @@ also copies it to `./libfrostjit.a`. Link it with `-pthread -ldl`. The host test
 `make verify` runs it in both chain layouts.
 
 The public C++ API is `Include/FrostJIT/FrostCPU.hpp` (`frost::CPU`), with a C API in
-`Include/FrostJIT/frost_cpu.h`. A `frost::CPU` owns one vCPU, its guest memory and a FrostJIT
-instance:
+`Include/FrostJIT/frost_cpu.h`. A `frost::CPU` owns one vCPU. Siblings share a reference-counted
+address space containing guest memory and one FrostJIT instance. The first `create_vcpu()`
+retires single-threaded translations before either CPU resumes. The shared cache uses the
+existing multithreaded mode, including the epoch ticker and an RWX code buffer. If the host
+denies that transition, execution falls back to the interpreter.
 
-- `map`, `unmap`, `protect`, `read`, `write` and `invalidate` work on guest pages; `map` takes
-  `Read`/`Write`/`Exec` bits and page-aligned addresses.
+- `map` creates zeroed pages and `map_shared` maps a host fd into a vacant guest range.
+  Host writes and explicit invalidation follow executable aliases by file identity and offset.
+  A host write or mapping change clears outstanding exclusive reservations at the next entry.
+  See [Embedding](EMBEDDING.md#sharing-memory-between-vcpus) for threading and pointer lifetimes.
 - `run()` executes until an event or `stop()`, using FrostJIT. `run(budget)` and `step()` execute
   in the reference interpreter for an exact instruction count; `run(0)` is `run()`. `stop()` can
   be called from another thread and makes a running `run()` return `Stopped` soon after, even

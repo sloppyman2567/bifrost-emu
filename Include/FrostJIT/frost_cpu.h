@@ -42,8 +42,18 @@ typedef struct frost_cpu_state {
 } frost_cpu_state;
 
 frost_cpu* frost_cpu_new(void);
+/* Fresh registers, shared memory and translations. Returns NULL if busy.
+ * Run different vCPUs on different threads. Free each handle independently. */
+frost_cpu* frost_cpu_create_vcpu(frost_cpu* sibling);
 void frost_cpu_free(frost_cpu* cpu);
 
+/* Use vacant 4 KiB pages. Stop sibling vCPUs before host memory changes.
+ * The shared fd must cover all rounded pages. Keep its size stable after mapping.
+ * Borrowed pointers expire on protect, unmap or destruction of the last vCPU.
+ * Invalidate code after direct writes. */
+int frost_cpu_map_shared(frost_cpu* cpu, uint64_t addr, uint64_t size, int fd, uint64_t offset, uint8_t prot);
+const void* frost_cpu_host_read_ptr(const frost_cpu* cpu, uint64_t addr, size_t len);
+void* frost_cpu_host_write_ptr(frost_cpu* cpu, uint64_t addr, size_t len);
 int frost_cpu_map(frost_cpu* cpu, uint64_t addr, uint64_t size, uint8_t prot);
 int frost_cpu_unmap(frost_cpu* cpu, uint64_t addr, uint64_t size);
 int frost_cpu_protect(frost_cpu* cpu, uint64_t addr, uint64_t size, uint8_t prot);

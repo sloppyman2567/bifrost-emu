@@ -415,7 +415,7 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
         }
         const auto restore = [&](uint64_t at, uint64_t bytes, uint8_t prot) {
             return apply_run(at, bytes, prot, [&](uint64_t off, uint64_t len, uint8_t p) {
-                return protect_range(target + off, target + off + len, p, nullptr, /*file_move=*/true);
+                return protect_range(target + off, target + off + len, p, nullptr, /*require_host_prot=*/true);
             });
         };
         if (!ok || !runs(std::min(old_aligned, new_aligned), restore) ||

@@ -2,6 +2,34 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../Development/JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Standalone vCPUs and host mappings (2026-12-18)
+
+Siblings share one Memory and JIT. The first sibling retires patched code with
+`enter_multithreaded` before its handle escapes. A shared lock spans a host run,
+step or budget. Creation and mapping changes take the exclusive lock without
+waiting. Each CPU discards its exclusive reservation on entry after a host write
+or mapping change. Fresh mappings reject overlap, including inaccessible pages.
+
+The first alias test returned 1 after the host had changed a MOV immediate to 2.
+Only the writable guest address was invalidated. The library now translates the
+changed range to file offsets and invalidates overlapping executable aliases
+using the mapping snapshot's file identity. A separate memfd probe with
+`F_SEAL_FUTURE_WRITE` found `protect` reporting success and returning a write pointer
+while the host mapping stayed read-only. The standalone path now requires host
+permission changes to succeed and restores the old runs on failure. The same
+probe now returns false and a null pointer.
+
+Both chain layouts passed `test-frost-cpu` in graphics and headless builds.
+`make verify` passed 120 differential fixtures, 19 threaded oracles and one
+active-optimization oracle. Six focused memory, futex and alarm fixtures passed
+with JIT and interpreter. A temporary C11 host ran four vCPUs on separate stacks
+after closing the memfd and freeing the creator. Each sorted 32,768 elements
+using freestanding AArch64 musl qsort. All five batches matched native results
+in both chain layouts and with software guards. A separate four-worker LL/SC
+test reached 200,010 including ten warmup increments. A stop and busy-state
+probe passed 32 iterations. These tests did not cover arbitrary host pointers,
+live remapping, or multi-process guest execution.
+
 ## Standalone guest traps and thread registers (2026-12-18)
 
 A standalone SVC at PC zero spun in the JIT and returned at PC 4 in the interpreter.
