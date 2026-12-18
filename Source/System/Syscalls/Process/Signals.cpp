@@ -62,7 +62,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             // Blocked signals pending for this thread or the process
             // (Linux do_sigpending).
             if (a1 > 8) { ret_err(EINVAL); return 0; }
-            const uint64_t own = emu.android_runtime() ? cpu.sigpending.load() : cpu.pending_signal_mask();
+            const uint64_t own = cpu.pending_signal_mask();
             const uint64_t pending = (own | emu.shared_sigpending()) & cpu.sigmask.load();
             if (a0 != 0) {
                 try {
@@ -134,7 +134,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
                 // re-raising from inside its handler gets it at rt_sigreturn, before the faulting
                 // instruction runs again. Result first: the frame saves x0 (see tgkill).
                 ret_host(0);
-                if (!cpu.push_pending(info, !emu.android_runtime())) cpu.sigpending.fetch_or(bit);
+                if (!cpu.push_pending(info, true)) cpu.sigpending.fetch_or(bit);
                 emu.refresh_signalfds();
                 deliver_unblocked_pending(emu, cpu);
                 return 0;
@@ -143,7 +143,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             if (signal_kills_process(emu, *target, sig)) {
                 emu.signal_exit(cpu, sig);
             } else {
-                if (!target->push_pending(info, !emu.android_runtime())) target->sigpending.fetch_or(bit);
+                if (!target->push_pending(info, true)) target->sigpending.fetch_or(bit);
                 emu.refresh_signalfds();
                 if (!(target->sigmask.load() & bit)) emu.kick_cpu_wait(*target);
             }

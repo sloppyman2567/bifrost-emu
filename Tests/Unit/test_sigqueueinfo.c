@@ -179,9 +179,80 @@ static void test_values(void) {
     CHECK(usr_code == SI_QUEUE && usr_value == 0x42, "unblocked: SI_QUEUE and si_value");
 }
 
+// ── thread-directed signals keep SI_TKILL and the sender ────────────────
+static volatile sig_atomic_t tkill_code, tkill_pid, tkill_uid, tkill_calls;
+static void tkill_handler(int sig, siginfo_t *info, void *raw) {
+    (void)sig; (void)raw;
+    tkill_code = info->si_code;
+    tkill_pid = info->si_pid;
+    tkill_uid = info->si_uid;
+    tkill_calls++;
+}
+
+static void test_thread_directed_siginfo(void) {
+    struct sigaction action, old_action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = tkill_handler;
+    action.sa_flags = SA_SIGINFO;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGUSR1, &action, &old_action);
+    const int tid = (int)thread_id();
+
+    // Unblocked: the handler runs with SI_TKILL and the sender's pid and uid.
+    tkill_calls = 0;
+    CHECK(syscall(SYS_tkill, tid, SIGUSR1) == 0, "tkill returns 0");
+    CHECK(tkill_calls == 1 && tkill_code == SI_TKILL && tkill_pid == getpid() && tkill_uid == getuid(),
+          "tkill: SI_TKILL and sender pid/uid");
+
+    // Blocked: the signal is queued, seen by rt_sigpending, and dequeued with the same siginfo.
+    sigset_t set, previous;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &set, &previous);
+    tkill_calls = 0;
+    CHECK(syscall(SYS_tgkill, getpid(), tid, SIGUSR1) == 0, "tgkill returns 0");
+    CHECK(tkill_calls == 0, "blocked tgkill: not delivered yet");
+    uint64_t pending = 0;
+    CHECK(syscall(SYS_rt_sigpending, &pending, sizeof(pending)) == 0, "rt_sigpending");
+    CHECK((pending & (1ULL << (SIGUSR1 - 1))) != 0, "rt_sigpending sees the queued tkill");
+    siginfo_t info;
+    memset(&info, 0, sizeof(info));
+    struct timespec none = {0, 0};
+    CHECK(sigtimedwait(&set, &info, &none) == SIGUSR1, "sigtimedwait takes the queued tkill");
+    CHECK(info.si_code == SI_TKILL && info.si_pid == getpid() && info.si_uid == getuid(),
+          "queued tkill: SI_TKILL and sender pid/uid");
+    CHECK(syscall(SYS_rt_sigpending, &pending, sizeof(pending)) == 0 &&
+          (pending & (1ULL << (SIGUSR1 - 1))) == 0, "rt_sigpending clears after take");
+    sigprocmask(SIG_SETMASK, &previous, NULL);
+    sigaction(SIGUSR1, &old_action, NULL);
+}
+
+// ── process-wide realtime signals queue separately ───────────────────────
+static void test_realtime_queue(void) {
+    const int rt = SIGRTMIN;
+    sigset_t set, previous;
+    sigemptyset(&set);
+    sigaddset(&set, rt);
+    sigprocmask(SIG_BLOCK, &set, &previous);
+    union sigval first = {.sival_int = 0x111}, second = {.sival_int = 0x222};
+    CHECK(sigqueue(getpid(), rt, first) == 0, "rt sigqueue first");
+    CHECK(sigqueue(getpid(), rt, second) == 0, "rt sigqueue second");
+    siginfo_t info;
+    memset(&info, 0, sizeof(info));
+    struct timespec none = {0, 0};
+    CHECK(sigtimedwait(&set, &info, &none) == rt && info.si_code == SI_QUEUE &&
+          info.si_value.sival_int == 0x111, "rt first value kept");
+    memset(&info, 0, sizeof(info));
+    CHECK(sigtimedwait(&set, &info, &none) == rt && info.si_code == SI_QUEUE &&
+          info.si_value.sival_int == 0x222, "rt second value kept in order");
+    sigprocmask(SIG_SETMASK, &previous, NULL);
+}
+
 int main(void) {
     test_crash_reraise();
     test_values();
+    test_thread_directed_siginfo();
+    test_realtime_queue();
     if (failures) return 1;
     printf("ALL PASS\n");
     return 0;

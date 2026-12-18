@@ -64,16 +64,16 @@
   PID, including after execve.
   `setsid` is real for a host-fork child of a plain run (forkpty, daemons: `getsid`, `/proc` and the pty's `TIOCGSID` then agree); the PID-1 model
   answers 1, and the Android runtime keeps EPERM because its supervisor owns the session its helpers share.
-- Linux guest forks are registered in `GuestChildren.cpp`. Explicit `SIGCHLD` ignore and
+- Guest forks are registered in `GuestChildren.cpp`. Explicit `SIGCHLD` ignore and
   `SA_NOCLDWAIT` discard statuses for those children, never for native host subprocesses.
-  Default disposition keeps statuses waitable. `SA_NOCLDWAIT` still delivers Linux's child
+  Default disposition keeps statuses waitable. `SA_NOCLDWAIT` still delivers the child
   notification with the real PID, exit status and code. The scoped registry is reset after fork.
 - Linux `signalfd4` reads the same task and shared pending sets as `rt_sigtimedwait`. Its pipe
   is readiness only, not another signal queue. A child after fork uses a new wake pipe; a descriptor
   watched by several tasks can wake a peer that cannot consume another task's directed signal.
   The Linux descriptor wait paths bound their internal sleep and recheck the
   guest queue; a host signal may interrupt another thread or arrive just before sleeping.
-  Ordinary duplicate signals coalesce; the bounded Linux realtime pending queue
+  Ordinary duplicate signals coalesce; the bounded realtime pending queue
   keeps separate payloads in order. Host SIGINFO provides the sender's PID.
 - Host-forwarded signals and `kill` of the own process are process-directed:
   route them through `Emulator::send_process_signal` (Linux
@@ -130,8 +130,9 @@
 - POSIX timers (107-111) are `GuestTimers` (`Core/Emulator/`): one host timerfd per timer, so arming, absolute times,
   intervals and expiry counts are the kernel's, and a service thread queues each expiry (`Emulator::send_timer_signal`).
   A timer keeps one signal queued; later expiries raise its overrun. A forked child inherits none and `execve` destroys
-  them. CPU-time clocks return ENOTSUP. A signal every thread blocks goes to the process-wide set, which keeps no
-  timer details. `test_posix_timers` passes on a native kernel too; qemu-aarch64 is not a reference (it rewrites ids).
+  them. CPU-time clocks return ENOTSUP. A signal every thread blocks goes to the process-wide set, whose slot keeps
+  the timer id, value and overrun; a later expiry of that timer raises the overrun. `test_posix_timers` passes on a
+  native kernel too; qemu-aarch64 is not a reference (it rewrites ids).
 - `rt_sigtimedwait` really blocks for its requested bounded wait; futex requeue
   reads its count from the correct ABI slot. Preserve the relevant regressions.
 - A futex word in a writable MAP_SHARED file mapping (`Memory::shared_futex_word`:

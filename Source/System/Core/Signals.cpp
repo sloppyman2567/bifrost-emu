@@ -1153,16 +1153,12 @@ void Emulator::install_host_signal_handlers() {
         48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
     };
     for (int sig : forwarded) {
-        if (!android_runtime_) {
-            // Retain kernel sender info without installing any guest
-            // disposition on the host.
-            struct sigaction detailed = sa;
-            detailed.sa_sigaction = &Emulator::host_linux_signal_handler;
-            detailed.sa_flags = SA_SIGINFO;
-            ::sigaction(sig, &detailed, nullptr);
-        } else {
-            ::sigaction(sig, &sa, nullptr);
-        }
+        // Retain kernel sender info without installing any guest
+        // disposition on the host.
+        struct sigaction detailed = sa;
+        detailed.sa_sigaction = &Emulator::host_linux_signal_handler;
+        detailed.sa_flags = SA_SIGINFO;
+        ::sigaction(sig, &detailed, nullptr);
     }
     // Internal kick: a no-op handler whose only job is to make a host
     // syscall blocked on this thread return EINTR, so kill_other_threads /
@@ -1247,7 +1243,7 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         // default (SIGCHLD, SIGURG, SIGWINCH, SIGCONT). This matches
         // the kernel behavior of "ignore by default" for these.
         const std::optional<SigAction> act = signals_.lookup(sig);
-        const bool linux_child = sig == BIFROST_SIGCHLD && !android_runtime_;
+        const bool linux_child = sig == BIFROST_SIGCHLD;
         if (linux_child && signal.si_code > 0) {
             if (!is_linux_guest_child(signal.sender_pid) || (act && act->handler == 1))
                 continue;
@@ -1269,7 +1265,7 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         }
         // A host kill is process-directed: the draining thread may block
         // it while another thread, or a sigwait, should receive it.
-        if (send_process_signal(cpu, sig, android_runtime_ ? nullptr : &signal)) {
+        if (send_process_signal(cpu, sig, &signal)) {
             any_delivered = true;
             // Handler frame set up, pc changed — stop here and let the
             // handler run. Further queued signals wait for the next
@@ -1280,8 +1276,13 @@ bool Emulator::drain_host_signals(CPU& cpu) {
     return any_delivered;
 }
 bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSig* info) {
+    // kill() of the guest's own process is SI_USER with the sender's pid and uid (Linux prepare_kill_siginfo).
+    CPU::PendingSig kill_info;
+    if (!info) {
+        kill_info = CPU::PendingSig{signo, SI_USER_EMU, 0, vfs_.process_ids().pid, vfs_.process_uid()};
+        info = &kill_info;
+    }
     if (!SignalTable::is_blocked(current, signo) || is_uncatchable(signo)) {
-        if (!info) return deliver_signal(*this, current, signals_, signo);
         const CPU::PendingSig* previous = current.active_siginfo;
         current.active_siginfo = info;
         const bool delivered = deliver_signal(*this, current, signals_, signo, info->si_code, info->fault_addr);
@@ -1304,12 +1305,12 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
             // Ordinary signals coalesce. Linux realtime signals keep every
             // queued payload within the emulator's existing queue budget.
             const uint64_t bit = sig_bit(signo);
-            if (!android_runtime_ && signo >= BIFROST_SIGRTMIN &&
+            if (signo >= BIFROST_SIGRTMIN &&
                 shared_linux_realtime_.size() < CPU::PENDING_QUEUE_CAP) {
-                shared_linux_realtime_.push_back(info ? *info : CPU::PendingSig{signo, SI_USER_EMU, 0});
+                shared_linux_realtime_.push_back(*info);
             } else if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) {
-                if (info) shared_siginfo_[signo] = *info;
-                shared_siginfo_valid_ = info ? (shared_siginfo_valid_ | bit) : (shared_siginfo_valid_ & ~bit);
+                shared_siginfo_[signo] = *info;
+                shared_siginfo_valid_ |= bit;
             }
             shared_sigpending_.fetch_or(bit, std::memory_order_acq_rel);
         }
@@ -1319,8 +1320,7 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
         signal_exit(current, signo);
         return false;
     }
-    const auto pending = info ? *info : CPU::PendingSig{signo, SI_USER_EMU, 0};
-    if (!target->push_pending(pending, !android_runtime_))
+    if (!target->push_pending(*info, true))
         target->sigpending.fetch_or(sig_bit(signo));
     refresh_signalfds();
     kick_cpu_wait(*target);

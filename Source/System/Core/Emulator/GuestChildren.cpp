@@ -1,4 +1,4 @@
-// GuestChildren.cpp — Linux guest child lifetimes. Host libraries also create child
+// GuestChildren.cpp — guest child lifetimes. Host libraries also create child
 // processes, so never install the guest's SIG_IGN/SA_NOCLDWAIT on the host.
 #include "System/Core/Emulator.hpp"
 #include <algorithm>
@@ -45,7 +45,7 @@ void Emulator::sweep_linux_children_locked(bool autoreap) {
 }
 
 int Emulator::install_guest_sigaction(int signo, uint64_t action, uint64_t old_action) {
-    if (android_runtime_ || signo != BIFROST_SIGCHLD || !action)
+    if (signo != BIFROST_SIGCHLD || !action)
         return signals_.install(mem_, signo, action, old_action);
 
     std::lock_guard<std::mutex> lk(linux_children_mu_);
@@ -54,7 +54,6 @@ int Emulator::install_guest_sigaction(int signo, uint64_t action, uint64_t old_a
 }
 
 bool Emulator::finish_linux_child_wait(pid_t pid, bool reaped) {
-    if (android_runtime_) return true;
     std::lock_guard<std::mutex> lk(linux_children_mu_);
     const auto child = linux_children_.find(pid);
     if (child == linux_children_.end()) return !linux_child_discarded_locked(pid);
@@ -86,7 +85,6 @@ bool Emulator::linux_child_discarded_locked(pid_t pid) const {
 }
 
 bool Emulator::linux_child_wait_preserves_output(pid_t pid) {
-    if (android_runtime_) return false;
     std::lock_guard<std::mutex> lk(linux_children_mu_);
     return linux_autoreaps_children() ||
            (!linux_children_.contains(pid) && linux_child_discarded_locked(pid));

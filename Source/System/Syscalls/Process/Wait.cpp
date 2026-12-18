@@ -62,7 +62,7 @@ static int guest_waitid(Emulator& emu, CPU& cpu, idtype_t type, id_t id,
                 Emulator* emu;
                 pid_t pid;
                 ~Observer() { if (emu) emu->end_linux_child_observation(pid); }
-            } observer{(flags & WNOWAIT) && !emu.android_runtime() ? &emu : nullptr,
+            } observer{(flags & WNOWAIT) ? &emu : nullptr,
                        type == P_PID ? static_cast<pid_t>(id) : 0};
             if (observer.emu) observer.emu->begin_linux_child_observation(observer.pid);
             int result = ::waitid(type, id, info, flags);

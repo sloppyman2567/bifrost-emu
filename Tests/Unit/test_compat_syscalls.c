@@ -152,6 +152,16 @@ static void test_identity(void) {
     char line[128];
     CHECK(syscall(SYS_getresuid, &ruid, &euid, &suid) == 0, "getresuid");
     CHECK(syscall(SYS_getresgid, &rgid, &egid, &sgid) == 0, "getresgid");
+    errno = 0;
+    CHECK(syscall(SYS_getresuid, (void*)0, &euid, &suid) == -1 && errno == EFAULT,
+          "getresuid NULL result pointer is EFAULT");
+    errno = 0;
+    CHECK(syscall(SYS_getresgid, &rgid, (void*)0, &sgid) == -1 && errno == EFAULT,
+          "getresgid NULL result pointer is EFAULT");
+    ruid = 0xffffffff;
+    errno = 0;
+    CHECK(syscall(SYS_getresuid, &ruid, (void*)0, &suid) == -1 && errno == EFAULT && ruid == getuid(),
+          "getresuid writes an earlier pointer before EFAULT");
     CHECK(ruid == getuid() && euid == geteuid() && suid == geteuid(), "getresuid agrees with getuid");
     CHECK(rgid == getgid() && egid == getegid() && sgid == getegid(), "getresgid agrees with getgid");
     CHECK(getauxval(AT_UID) == getuid() && getauxval(AT_EUID) == geteuid(), "AT_UID agrees with getuid");

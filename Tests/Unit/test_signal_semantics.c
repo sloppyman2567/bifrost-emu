@@ -521,8 +521,8 @@ static int test_child_reaping(void) {
                 return 7;
             continue;
         }
-        // The kernel discards the status without waiting on it: Android and
-        // host subprocesses are separate from this guest action.
+        // The kernel discards the status without waiting on it: host subprocesses
+        // are separate from this guest action.
         int tries;
         for (tries = 0; tries < 200 && kill(child, 0) == 0; ++tries) usleep(1000);
         if (tries == 200 || errno != ESRCH) return 8;

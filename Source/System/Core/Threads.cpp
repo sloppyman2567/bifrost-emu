@@ -1004,7 +1004,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     if (child_pid < 0) {
         return -1;
     }
-    if (child_pid > 0 && !android_runtime_) linux_children_.insert_or_assign(child_pid, false);
+    if (child_pid > 0) linux_children_.insert_or_assign(child_pid, false);
     if (child_pid == 0) {
         linux_children_.clear();
         recently_reaped_linux_children_.fill({});

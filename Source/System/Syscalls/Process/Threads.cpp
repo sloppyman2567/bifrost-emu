@@ -919,12 +919,15 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 // first and leave x0 alone afterwards (writing it after left x0 = 0 for the
                 // handler and restored the first argument as the result).
                 ret_host(0);
-                if (!emu.android_runtime() && SignalTable::is_blocked(cpu, sig)) {
-                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
-                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
+                    emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                if (SignalTable::is_blocked(cpu, sig)) {
                     if (!cpu.push_pending(pending, true)) cpu.sigpending.fetch_or(1ULL << (sig - 1));
                 } else {
-                    deliver_signal(emu, cpu, signals_, sig);
+                    const CPU::PendingSig* previous = cpu.active_siginfo;
+                    cpu.active_siginfo = &pending;
+                    deliver_signal(emu, cpu, signals_, sig, SI_TKILL_EMU, 0);
+                    cpu.active_siginfo = previous;
                 }
                 emu.refresh_signalfds();
                 return 0;
@@ -943,10 +946,9 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (target && signal_kills_process(emu, *target, sig)) {
                     emu.signal_exit(cpu, sig);
                 } else if (target) {
-                    const bool android = emu.android_runtime();
-                    const CPU::PendingSig pending{sig, android ? SI_USER_EMU : SI_TKILL_EMU, 0,
-                        android ? 0 : emu.vfs().process_ids().pid, android ? 0 : emu.vfs().process_uid()};
-                    if (!target->push_pending(pending, !android)) {
+                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
+                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                    if (!target->push_pending(pending, true)) {
                         // Queue full — fall back to setting the bit in
                         // sigpending so the signal isn't lost. The
                         // bit-based delivery path in deliver_pending_signals
@@ -974,12 +976,15 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             if (sig < 1 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
             if (tid == cpu.tid || tid == 0) {
                 ret_host(0);  // before delivery, as in tgkill: the handler frame saves x0
-                if (!emu.android_runtime() && SignalTable::is_blocked(cpu, sig)) {
-                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
-                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
+                    emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                if (SignalTable::is_blocked(cpu, sig)) {
                     if (!cpu.push_pending(pending, true)) cpu.sigpending.fetch_or(1ULL << (sig - 1));
                 } else {
-                    deliver_signal(emu, cpu, signals_, sig);
+                    const CPU::PendingSig* previous = cpu.active_siginfo;
+                    cpu.active_siginfo = &pending;
+                    deliver_signal(emu, cpu, signals_, sig, SI_TKILL_EMU, 0);
+                    cpu.active_siginfo = previous;
                 }
                 emu.refresh_signalfds();
                 return 0;
@@ -989,10 +994,9 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (target && signal_kills_process(emu, *target, sig)) {
                     emu.signal_exit(cpu, sig);
                 } else if (target) {
-                    const bool android = emu.android_runtime();
-                    const CPU::PendingSig pending{sig, android ? SI_USER_EMU : SI_TKILL_EMU, 0,
-                        android ? 0 : emu.vfs().process_ids().pid, android ? 0 : emu.vfs().process_uid()};
-                    if (!target->push_pending(pending, !android)) {
+                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
+                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+                    if (!target->push_pending(pending, true)) {
                         target->sigpending.fetch_or(1ULL << (sig - 1));
                     }
                     emu.refresh_signalfds();

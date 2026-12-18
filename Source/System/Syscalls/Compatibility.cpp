@@ -508,7 +508,9 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         case 150: { // getresgid(rgid, egid, sgid)
             uint32_t id = num == 148 ? emu.vfs().process_uid() : emu.vfs().process_gid();
             for (uint64_t pointer : {a0, a1, a2}) {
-                if (!pointer && !emu.android_runtime()) continue;
+                // Linux kernel/sys.c writes each pointer with put_user, so a NULL one is EFAULT
+                // (the guest's zero page is mapped here, so the store itself would not fault).
+                if (!pointer) { ret_err(EFAULT); return 0; }
                 try { mem_.store<uint32_t>(pointer, id); }
                 catch (...) { ret_err(EFAULT); return 0; }
             }

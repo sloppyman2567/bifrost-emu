@@ -585,7 +585,7 @@ closes; the RPC size limit is not a lifetime memory quota.
 
 ## Android syscall gaps
 
-The Android runtime still differs from the Linux guest path in five areas.
+The Android runtime still differs from the Linux guest path in four areas.
 Both FrostJIT and the interpreter use these syscall handlers.
 
 | Call or flag | Expected Linux behavior | Current Android behavior |
@@ -594,7 +594,13 @@ Both FrostJIT and the interpreter use these syscall handlers.
 | [`execve` permission checks](https://man7.org/linux/man-pages/man2/execve.2.html) | A file without execute permission should fail with `EACCES`. | [`read_exec_candidate`](../../../Source/System/Syscalls/Process/Exec.cpp) skips the execute check. A script can reach interpreter lookup before the caller gets an error. |
 | [`SA_RESTART`](https://man7.org/linux/man-pages/man7/signal.7.html) | After a handler returns, an interrupted blocking pipe read that transferred no bytes or a blocking child wait should resume when the handler requested restart. | [Pipe reads](../../../Source/System/Syscalls/Files/Descriptors.cpp) and [child waits](../../../Source/System/Syscalls/Process/Wait.cpp) can return `EINTR`. Android bypasses the [restart logic](../../../Source/System/Core/Signals.cpp). |
 | [`signalfd4` and `poll`](https://man7.org/linux/man-pages/man2/signalfd.2.html) | A matching blocked signal that is already pending makes the descriptor readable. | [Android uses a host descriptor](../../../Source/System/Syscalls/Files/EventIO.cpp) that can miss signals pending in the guest. |
-| [`SIGCHLD` and `waitpid`](https://man7.org/linux/man-pages/man2/waitpid.2.html) | Explicitly setting `SIGCHLD` to `SIG_IGN` discards a child's exit status. Waiting for that child after exit should fail with `ECHILD`. | Android skips [guest child reaping](../../../Source/System/Core/Emulator/GuestChildren.cpp), so the parent can still collect the exit status. |
+
+The Android-only branches for signals, guest child reaping and `getresuid`/`getresgid` are gone. Android now
+follows the Linux behavior: standard signals coalesce and realtime signals queue separately; `tkill`, `tgkill`
+and `rt_sigqueueinfo` keep the sender's pid and uid; `rt_sigpending` includes queued signals; POSIX timer signals
+keep their timer id, value and overrun in the process-wide pending set; host-forwarded signals keep sender details;
+and a NULL result pointer to `getresuid` or `getresgid` returns `EFAULT`. `test_signal_semantics`,
+`test_sigqueueinfo`, `test_posix_timers` and `test_compat_syscalls` cover these in Linux and Android runs.
 
 The separate environment bug is fixed. Android `execve` passes the caller's `envp` to the new image, including
 an empty environment. See the [Bionic regression](../../../Tests/Unit/android_noninterp_exec.c)

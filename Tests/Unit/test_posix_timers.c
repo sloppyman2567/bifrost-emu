@@ -147,6 +147,32 @@ static void test_overrun(void) {
     pthread_sigmask(SIG_SETMASK, &previous, NULL);
 }
 
+// The same contract for a process-directed timer signal that every thread blocks
+// (the process-wide pending set).
+static void test_process_wide_overrun(void) {
+    sigset_t set, previous;
+    sigemptyset(&set);
+    sigaddset(&set, SIGRTMIN + 4);
+    pthread_sigmask(SIG_BLOCK, &set, &previous);
+    struct raw_sigevent event = {11, SIGRTMIN + 4, SIGEV_SIGNAL, 0, {0}};
+    int id = -1;
+    check(raw_create(CLOCK_MONOTONIC, &event, &id) == 0, "process-wide overrun create");
+    check(raw_set(id, 0, 2000000, 2000000, NULL) == 0, "process-wide overrun arm");
+    sleep_ms(80);
+    struct timespec none = {1, 0};
+    siginfo_t info;
+    memset(&info, 0, sizeof(info));
+    check(sigtimedwait(&set, &info, &none) == SIGRTMIN + 4, "process-wide blocked timer signal waits");
+    check(info.si_code == SI_TIMER_RAW && info.si_timerid == id, "process-wide sigtimedwait sees the timer");
+    check(info.si_value.sival_ptr == (void*)11, "process-wide sigtimedwait sees si_value");
+    check(info.si_overrun >= 3, "process-wide overrun counted the missed expiries");
+    struct itimerspec old;
+    check(raw_set(id, 0, 0, 0, &old) == 0, "process-wide disarm");
+    while (sigtimedwait(&set, &info, &(struct timespec){0, 5000000}) > 0) {}
+    syscall(SYS_timer_delete, id);
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
+}
+
 static void test_interval_and_absolute(void) {
     install(SIGUSR1);
     fired = 0;
@@ -306,6 +332,7 @@ int main(int argc, char** argv) {
     test_null_event();
     test_thread_id();
     test_overrun();
+    test_process_wide_overrun();
     test_interval_and_absolute();
     test_none_and_gettime();
     test_errors();

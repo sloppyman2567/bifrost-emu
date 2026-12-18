@@ -205,24 +205,29 @@ int Emulator::send_timer_signal(const GuestTimers::Event& event, int id, int ove
         }
     }
     if (!target) {
-        if (android_runtime_) {
-            shared_sigpending_.fetch_or(1ULL << (signo - 1), std::memory_order_acq_rel);
-            return overrun;
-        }
+        const auto bit = 1ULL << (signo - 1);
+        int total = overrun;
         {
-            const auto bit = 1ULL << (signo - 1);
             std::lock_guard<std::mutex> lock(threads_mu_);
-            if (!(shared_sigpending() & bit)) {
+            CPU::PendingSig& pending = shared_siginfo_[signo];
+            const bool same_timer = (shared_sigpending() & bit) && (shared_siginfo_valid_ & bit) &&
+                                    pending.si_code == SI_TIMER_EMU && pending.timer_id == id;
+            if (same_timer) {
+                // A later expiry of the same timer raises the queued signal's overrun (Linux posix_timer_event).
+                const int64_t sum = int64_t(pending.timer_overrun) + 1 + overrun;
+                pending.timer_overrun = sum > INT32_MAX ? INT32_MAX : static_cast<int>(sum);
+                total = pending.timer_overrun;
+            } else if (!(shared_sigpending() & bit)) {
                 CPU::PendingSig signal{signo, SI_TIMER_EMU, event.value};
                 signal.timer_id = id;
                 signal.timer_overrun = overrun;
-                shared_siginfo_[signo] = signal;
+                pending = signal;
                 shared_siginfo_valid_ |= bit;
                 shared_sigpending_.fetch_or(bit, std::memory_order_acq_rel);
             }
         }
         refresh_signalfds();
-        return overrun;
+        return total;
     }
     const int merged = target->merge_timer_overrun(id, overrun);
     if (merged >= 0) return merged;

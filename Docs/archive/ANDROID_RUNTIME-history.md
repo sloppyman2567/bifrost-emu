@@ -4,6 +4,23 @@ These investigations describe the builds tested at the time. For current behavio
 [the Android runtime guide](../Development/Android/ANDROID_RUNTIME.md) and
 [the runtime working rules](../../Source/System/Android/AGENTS.md).
 
+### Android signal and identity parity (2026-12-18)
+
+The first group of Android-only syscall branches was merged into the shared Linux path. `getresuid`/`getresgid`
+now return `EFAULT` for a NULL pointer (Linux `kernel/sys.c`). Guest forks on Android are registered and follow
+the guest's `SIGCHLD` policy (`SIG_IGN` and `SA_NOCLDWAIT` auto-reap; statuses are discarded), with the real child
+exit details kept in the notification. Signals now share one queue rule: standard signals coalesce, realtime
+signals keep separate payloads, `tkill`/`tgkill` carry `SI_TKILL` and the sender pid/uid (also for unblocked
+self-delivery), host-forwarded signals keep their kernel siginfo, `rt_sigpending` reads the per-thread queue, and
+POSIX timer signals keep `SI_TIMER`, `si_timerid`, `si_value` and overrun in the process-wide pending set.
+
+Checked with a temporary rootfs in JIT and `--no-jit`, with and without `--android-runtime`:
+`test_signal_semantics`, `test_sigqueueinfo`, `test_posix_timers` and `test_compat_syscalls` passed in all four
+combinations (`test_signal_semantics` failed the `SIG_IGN` child check on Android before the change).
+`test_signalfd`, `test_sig_restart`, `test_sigtimedwait` and `test_poll_signals` passed with the JIT and `--no-jit`
+without `--android-runtime`. No Android app or game was run; the `signalfd4` and `SA_RESTART` Android differences
+stay open.
+
 ### Android syscall audit (2026-12-18)
 
 At `136cb80c`, the same static AArch64 fixtures ran under the same temporary

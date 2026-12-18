@@ -262,7 +262,7 @@ public:
     void register_signalfd(const std::shared_ptr<yggdrasil::SignalFdNode>& node);
     void refresh_signalfds();
     bool take_signalfd_signal(CPU& cpu, uint64_t mask, CPU::PendingSig& out);
-    // Linux guest child policy, without changing the host process's SIGCHLD disposition.
+    // Guest child policy, without changing the host process's SIGCHLD disposition.
     int install_guest_sigaction(int signo, uint64_t action, uint64_t old_action);
     bool finish_linux_child_wait(pid_t pid, bool reaped);
     bool linux_child_wait_preserves_output(pid_t pid);
