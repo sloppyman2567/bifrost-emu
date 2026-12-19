@@ -30,10 +30,11 @@ BENCHES = {
     # not vendored. Select it explicitly after provisioning Tests/Unit/coremark.elf.
     "coremark": ("Tests/Unit/coremark.elf", None, None),
 }
-# Fixed iteration count: must stay above CoreMark's 10-second minimum.
-# crcfinal depends on it (0x4983 at 200000, checked against QEMU 11.1.1).
-COREMARK_ITERATIONS = "200000"
-COREMARK_CRC = ("0xe714", "0x1fd7", "0x8e3a", "0x4983")
+# Fixed iteration count: a run must last at least 10 seconds or CoreMark reports "Errors detected" with correct CRCs.
+# 200000 got too short for the JIT; 400000 takes about 18 s with FrostJIT and 11 s natively on a Ryzen 7 5800X3D.
+# crcfinal depends on it (0x65c5 at 400000; native, FrostJIT and QEMU 11.1.3 agree).
+COREMARK_ITERATIONS = "400000"
+COREMARK_CRC = ("0xe714", "0x1fd7", "0x8e3a", "0x65c5")
 
 
 def sha256_file(path: Path) -> str:
