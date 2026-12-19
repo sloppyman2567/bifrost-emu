@@ -7,9 +7,13 @@ graphics/audio adapters.
 ## Where things are
 
 - [Docs/Development/ARCHITECTURE.md](Docs/Development/ARCHITECTURE.md): source layout, subsystem ownership and entry points. Start here.
-- `External/frostjit/`: the CPU core (FrostJIT, interpreter, guest memory, `libfrostjit.a`), kept ready to become its own
-  repository: its own build file (`frostjit.mk`, which the Makefile includes), docs and rules. Write paths inside it
-  relative to that folder in its docs, and name Bifrost files as Bifrost's.
+- `External/frostjit/`: the CPU core (FrostJIT, interpreter, guest memory, `libfrostjit.a`), a git subtree of its own
+  repository, `https://github.com/sloppyman2567/FrostJIT` (`main`), on the remote `frostjit`. It has its own build file
+  (`frostjit.mk`, which the Makefile includes), docs and rules. Write paths inside it relative to that folder in its docs,
+  and name Bifrost files as Bifrost's. From Bifrost's root, pull core changes with
+  `git subtree pull --prefix=External/frostjit frostjit main` and push changes made here with
+  `git subtree push --prefix=External/frostjit frostjit main`. Add the remote once with
+  `git remote add frostjit https://github.com/sloppyman2567/FrostJIT.git`.
 - [External/frostjit/Docs/JIT.md](External/frostjit/Docs/JIT.md): **read before any JIT, shared decoder or IR work.** Keep it short (how it works now). [Docs/Development/PROFILING.md](Docs/Development/PROFILING.md): profiler and trace switches.
 - [Docs/Development/TESTS.md](Docs/Development/TESTS.md), [Docs/Development/ROOTFS.md](Docs/Development/ROOTFS.md), `Docs/Development/Android/`: tests, guest rootfs, Android runtime.
 - [Docs/Players/INSTALL.md](Docs/Players/INSTALL.md): the plain install, update and remove steps for people; keep it in step with the README quick start

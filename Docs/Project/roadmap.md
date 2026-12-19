@@ -145,9 +145,11 @@ no follow-up run has confirmed it.
 
 - Move the register-passing and vector-cache state out of `FrostJIT.hpp` the way the pre-scan tables went, and pull the four pre-scans that
   are still inline out of `translate_block`.
-- Move the CPU core (FrostJIT, the interpreter and guest memory) into its own repository, so Machcompat can use it without
-  all of Bifrost. Its files are now in `External/frostjit/`, which builds and tests on its own. Next is giving that folder
-  its own repository and pulling it back into Bifrost.
+- The CPU core (FrostJIT, the interpreter and guest memory) has its own repository,
+  `https://github.com/sloppyman2567/FrostJIT`, so Machcompat can use it without all of Bifrost. Bifrost keeps it at
+  `External/frostjit/` as a git subtree on the `frostjit` remote. Pull core changes with
+  `git subtree pull --prefix=External/frostjit frostjit main`, and push changes made in Bifrost with
+  `git subtree push --prefix=External/frostjit frostjit main`.
 
 ### Testing
 
