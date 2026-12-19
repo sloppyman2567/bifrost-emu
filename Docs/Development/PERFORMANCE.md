@@ -54,6 +54,10 @@ iterations (Dynarmic and ARMeilleure weren't rerun):
 | `-O2` (`coremark-o2.elf`) | 38,338 | 22,463 | 58.59% |
 | `-O3` (`coremark.elf`) | 38,741 | 23,931 | 61.77% |
 
+On December 18 the `-O3` build ran at 57% to 59% of native in [two sets on a busy desktop](../archive/perf/coremark-and-small-programs-2026-12-18.md).
+Run back to back with the December 15 build, the current one was about 4% slower. That's the cost of the check that
+lets `stop()`, `alarm` and Ctrl-C end a program stuck in a JIT loop.
+
 The release-candidate results below used a different guest build and can't
 show how much faster FrostJIT became at matched flags.
 
@@ -184,15 +188,15 @@ the program's own work.
 
 ## Small programs
 
-Each benchmark with the interpreter and with the JIT in rc.2, pinned to one core (median of three runs, November 29). The JIT times include translating.
+Each benchmark with the interpreter and with the JIT in the 2.1.0 development build, pinned to one core (median of three runs, December 18). The JIT times include translating. The [run details](../archive/perf/coremark-and-small-programs-2026-12-18.md) compare them with November 29.
 
 | Benchmark | Interpreter | JIT | Speedup |
 |---|---|---|---|
-| fib(35) | 6.74 s | 0.056 s | ~120x |
-| memcpy 256 MiB | 202 MiB/s | ~12,750 MiB/s | ~63x |
-| qsort 100K ints | 4.25 s | 0.063 s | ~67x |
-| matrix 256×256 | 12.0 MFLOPS | ~1,286 MFLOPS | ~107x |
-| bench_mips (800M instructions) | ~53 MIPS | ~4,545 MIPS | ~86x |
+| fib(35) | 7.51 s | 0.054 s | ~139x |
+| memcpy 256 MiB | 183 MiB/s | ~12,240 MiB/s | ~67x |
+| qsort 100K ints | 4.68 s | 0.061 s | ~77x |
+| matrix 256×256 | 11.7 MFLOPS | ~1,227 MFLOPS | ~105x |
+| bench_mips (800M instructions) | ~45 MIPS | ~4,219 MIPS | ~93x |
 
 You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2 and PCLMULQDQ when the CPU
 has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](../Apps/doom3.md).
