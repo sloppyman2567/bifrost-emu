@@ -1,0 +1,291 @@
+# JIT guide
+
+FrostJIT translates AArch64 code to x86-64 as it runs. It is on by default and requires SSE4.1
+and FMA3 (with AVX enabled by the host OS). Use `--no-jit` to run only the reference interpreter.
+The JIT and the reference interpreter reach the host only through `Runtime/ExecutionContext.hpp`.
+Bifrost's `Emulator` implements it with Linux and Android behaviour; the standalone CPU library's
+`frost::CPU` implements it with an address space and per-vCPU exits (see
+[Standalone CPU library](#standalone-cpu-library)).
+
+Start here for the translation pipeline. Use the [FrostJIT source contracts](../Source/FrostJIT/AGENTS.md)
+when changing an emitter or runtime path, and the [decoder contracts](../Source/Interpreter/AGENTS.md)
+when changing shared instruction semantics. Profiling switches and benchmarks run through a host (Bifrost's `Docs/Development/PROFILING.md`
+and `PERFORMANCE.md`); the [JIT history](archive/JIT-history.md) keeps traces, measurements and rejected approaches.
+The [older guide](archive/JIT-guide-2.0.0-beta.3.md) is a historical reference, not the current contract.
+
+## Overview
+
+### Translation path
+
+The [block compiler](../Source/FrostJIT/Compiler/BlockCompiler.cpp) fetches guest instructions,
+uses the shared decoder to build typed IR, optimizes it, validates it when requested, and plans
+the stack frame and register caches before emitting x86-64. The runtime publishes the result and
+links eligible exits directly to already compiled blocks. In the table, each row names
+the source directory and the files to start with.
+
+| Step | Source, relative to `Source/` |
+|---|---|
+| Shared decode and reference execution | `Interpreter/Decoder/`, `Interpreter/Core/`, `Interpreter/FloatSIMD/` |
+| Build and optimize IR | `FrostJIT/IR/`: `Translate/`, `IR.hpp`, `Factories.hpp`, `Passes/` |
+| Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp`, `BlockAnalysis.cpp`, `BlockFrame.cpp`, `LeanPrescan.cpp`, `SideExit.cpp` |
+| Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
+| Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
+| Dispatch, publish and retire code | `FrostJIT/Runtime/`: `Dispatch.cpp`, `CodeCache.cpp`, `Compilers.cpp`, `CodeRecycling.cpp` |
+
+A translation can call the interpreter for a supported instruction without native lowering.
+Blocks with too many fallbacks can run wholly in the interpreter. Unsupported encodings
+must still raise an error, not silently succeed.
+
+## Blocks
+
+### Lean first, Carry when hot
+
+**Lean** is the baseline: a block normally holds up to 32 guest instructions. An eligible
+loop back to its own start can grow to twice that limit. Lean already optimizes inside a block.
+
+**Carry** uses the same compiler, with more freedom to follow hot control flow. With Carry
+on (the default), eligible Lean blocks are recompiled after 2,048 entries. A promoted path can
+span up to 64 guest instructions and have up to six forward conditional exits; it can also
+follow a proven short jump or one direct call with a proven return. Profiling can make the
+retranslation follow the more common side of a branch. A branch that leaves early uses a side exit
+that restores the guest values as they stood at that branch, not at the end of the block.
+
+`BIFROST_CARRY=0` disables Carry. `BIFROST_CARRY_AFTER=0` asks for it at the first
+eligible fresh translation; it doesn't exercise the normal promotion path.
+`BIFROST_JIT_BLOCK_LIMIT` overrides the ordinary length limits. Disk hits have
+[separate promotion rules](#persistent-translation-cache).
+
+### Loop pins
+
+A self-loop can keep selected guest general-purpose registers in fixed host registers
+across iterations. Helper calls, exits and allocator pressure limit which registers qualify.
+A hot multithreaded scalar loop with an unconditional back edge can also keep its pins
+when the repeat profile and actual IR qualify. Back edges still check for interruption.
+Eligible untagged multithreaded `CBZ`/`CBNZ` loops fall through to the existing epoch
+check and branch straight back when it matches. This keeps the same poll on each
+repeat. The entry stop check and the exit's guest state are unchanged.
+A full-width copy between two pins can keep later readers on the destination pin if it
+is not rewritten before or during their last use. The guest writes and memory accesses
+still happen in order. Exits and faults publish the live pinned values even when their
+allocator mappings are marked clean. See `Compiler/SideExit.cpp` and the [pinning contracts](../Source/FrostJIT/AGENTS.md).
+
+### Register passing
+
+A chained exit can pass clean guest register values to its successor in host registers.
+Ordinary blocks can fill missing values with a partial-entry stub. A self-loop can also
+accept values directly into its fixed pins when the edge supplies every advertised pin
+in the expected host register. Otherwise it loads all pins from CPU state. Both entries
+load any pins outside the layout and run the same stop check before the loop body.
+The layout must agree with the guest registers saved in the CPU state. A pin or pending
+write can be newer than that saved state and must be committed at the correct exit.
+Use `BIFROST_NO_REG_PASS=1` to isolate this path. See
+[RegisterPassing.cpp](../Source/FrostJIT/Compiler/RegisterPassing.cpp).
+
+## Guest state and memory
+
+Inside generated code, not every guest value is in its canonical CPU slot. NZCV can stay
+in host flags, vectors in XMM registers and the saved guest PC can lag behind a chain.
+An exit, helper or fault that can observe state must receive the right values at its own
+guest instruction boundary. Preserve that contract before folding a write or moving it
+past a branch or memory operation.
+
+### Registered native memory faults
+
+Native memory accesses use the guest window. Tagged accesses normalize a copy of the address
+and retain the required bounds and page checks. Eligible untagged Linux accesses can use the
+shared JIT's unchecked fast path; it isn't the tagged Android path or a sandbox boundary.
+Software checks cover pages tracked through userfaultfd, where host protection alone can't
+express the guest state. A guarded scalar S/D store can write its cached XMM lane
+straight to memory without staging the bits in a general-purpose register. The guard,
+access width and registered recovery site stay the same.
+See [Memory.cpp](../Source/FrostJIT/CodeGen/Integer/Memory.cpp).
+
+[FaultHandler.cpp](../Source/FrostJIT/Runtime/FaultHandler.cpp) uses registered fault
+sites to reach recovery code for the exact instruction. Recovery restores guest state and
+steps that instruction in the interpreter. A faster guard or addressing form must not
+change which access faults or which state the guest sees.
+
+### Guest memory barriers
+
+Atomics and exclusive accesses must preserve order and the shared reservation protocol
+even when they run entirely in generated code. `DMB LD` and `DMB ST` need no host
+instruction; full `DMB` and `DSB` use a locked x86 operation. Both remain barriers in the IR.
+
+### Integer arithmetic
+
+When BMI2 is available, a nonzero immediate rotate that writes a different host
+register uses one `RORX` instead of a copy and a rotate. In-place and zero-count
+rotates keep their old form. `BIFROST_NO_RORX=1` restores the copy and rotate.
+An AND with a zero-extended 32-bit immediate can use a 32-bit host AND
+even for an X result. This does not change width-sensitive flag setting.
+Bitfield lowering uses small immediates for low-field masks when they fit.
+BMI2 variable shifts can take a loop-pinned count without a separate copy.
+See [the integer emitters](../Source/FrostJIT/CodeGen/Integer/) and the source contracts
+for the supported paths.
+
+### Host-native memcpy, memmove and memset
+
+For recognized guest routines, the runtime can use the host implementation for copies or
+fills of at least 1 KiB. It falls back to the guest routine when addresses fail validation
+or a `memcpy` overlaps. `BIFROST_NO_NATIVE_LIBC=1` disables this path. The host finds the routines
+(`Source/System/Core/NativeLibc.hpp` here, Bifrost's `NativeLibc.cpp`).
+
+## Floating point and SIMD
+
+The vector cache keeps values in XMM registers within a block where supported. It writes back
+whole guest vectors, including zeroed upper lanes for narrow results where Arm requires it.
+Common operations lower inline; other forms use a helper or an interpreter step. Preserve
+aliasing, NaNs, signed zero, the operation's FPCR and FPSR behavior, and the state a fallback can see.
+In a loop, a helper or interpreter step first stores every cached vector the loop writes:
+a value written later in the body can still be pending from the previous pass.
+Native scalar arithmetic does not generally model every guest FP mode, exception flag or trap.
+The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and tests.
+Indexed packed FMA takes the old accumulator directly from its pin.
+Scalar FMA can update its accumulator in place when an earlier scalar operation
+cleared all bits above the result. A NaN exit restores the saved accumulator
+before the interpreter reads it.
+Signed fixed-point conversion reads the source GPR in place and can write a scaled result
+directly into a full vector pin with the upper lanes cleared.
+
+
+## Multithreaded code
+
+A single-threaded JIT can patch jumps to chain blocks. On the first transition to concurrent
+execution it retires those translations. From then on published instructions aren't patched;
+an edge reads its target from an atomic data cell. Retirement unlinks edges, and backward edges
+and indirect dispatch poll for interruption so guest threads can return to the runtime.
+Single-threaded code polls the same counter on patched backward edges and self-loops. A queued
+host signal or `frost::CPU::stop()` advances it, so a spinning loop returns to the runtime even
+without the ticker that multithreaded code uses.
+An indirect branch looks up its target in the current thread's table. It uses
+masked PC bits as a scaled index and compares the full guest address before chaining.
+
+### Several compilers at once
+
+Guest threads can translate in separate compiler instances and code chunks, then publish
+through the core's shared tables. Threads requesting the same block wait for the in-flight translation.
+Verification and disk-cache mode serialize translation, as does `BIFROST_JIT_COMPILERS=1`.
+See [Compilers.cpp](../Source/FrostJIT/Runtime/Compilers.cpp).
+
+## The code cache
+
+### A full cache
+
+The in-memory code budget defaults to 512 MiB (`BIFROST_JIT_CACHE_MB`). Guest code and mapping
+changes invalidate affected blocks; recording a retirement doesn't immediately free the bytes.
+The shared JIT recycles old sealed 256 KiB chunks only after threads are clear of generated
+frames that could still use them. If recycling can't proceed, it can replace the JIT and
+reap the old instance later. Each retirement uses the same locked lookup to inspect
+and remove a block. See [CodeCache.cpp](../Source/FrostJIT/Runtime/CodeCache.cpp)
+and [CodeRecycling.cpp](../Source/FrostJIT/Runtime/CodeRecycling.cpp).
+
+### Code published through shared mappings
+
+A runtime can write a function at one guest address and execute it at another.
+For shared file mappings, Bifrost follows cache maintenance, protection changes
+and discards to executable views of the same file bytes. A line flush covers
+only that line in each view. Private mappings keep their own translations.
+The standalone library uses the same lookup for writes and explicit invalidation.
+The lookup runs when publishing code and changing mappings. Ordinary generated
+loads and stores keep their existing paths.
+
+### Persistent translation cache
+
+The separate disk cache is experimental and off by default (`--jit-disk-cache` opts in).
+It saves eligible file-backed **Lean** translations, not Carry code. Recording proves that
+address fields can be relocated, and replay checks the file identity, guest instructions and
+dependencies before publishing. `--jit-disk-cache=verify` checks single-emission recordings
+against another compile at a shifted address; it is not the interpreter replay switch.
+
+An eligible hit can promote in memory after 5,120 entries by default. With no override,
+a saved hotness hint can shorten some budgets to 256, but neither bypasses validation nor
+stores Carry code. A positive `BIFROST_CARRY_AFTER` overrides the replay threshold;
+`=0` leaves hits Lean. See [CacheRecording.cpp](../Source/FrostJIT/Runtime/CacheRecording.cpp) and Bifrost's cold and warm
+procedure (`Docs/Development/PROFILING.md`).
+
+## Planned codegen: retaining guest state across regions
+
+Current Carry follows bounded paths, not arbitrary nested calls or indirect branches.
+Longer regions that keep guest state resident across those boundaries are planned, not enabled.
+Bifrost's roadmap (`Docs/Project/roadmap.md`) sets the goal; the
+[design notes](archive/JIT-history.md#region-planning-what-solar-smashs-block-edges-cost-2026-12-08)
+explain the measurements behind it.
+
+## Standalone CPU library
+
+FrostJIT and the reference interpreter can be used without Bifrost's Linux process, syscalls,
+loader, graphics or audio. The build rules are in `frostjit.mk`: this folder's `Makefile` includes it, and so does a
+host's (Bifrost's, from `External/frostjit/`). `make frostlib` builds `<build dir>/libfrostjit.a`; `make lib-frost`
+also copies it to `./libfrostjit.a`. Link it with `-pthread -ldl`. The API test is
+`make test-frost-cpu` (`Tests/Unit/frost_cpu_api.cpp`), linked against `libfrostjit.a` only, in both chain layouts.
+
+The library includes no host header: `make core-include-check` compiles its sources with only this folder's `Include/`
+and `Source/` on the include path. It reaches its host through `ExecutionContext` and
+three link-time hooks in `Runtime/HostHooks.hpp`, which `Source/FrostCPU/` defines for the standalone build. Its switches
+are in `Source/System/Core/CoreDebugFlags.hpp`.
+
+`frost-run` (`Tests/FrostRun/`, `make frost-run`) runs a static AArch64 Linux program on the library alone, using only the
+public API: an ELF loader, the initial stack, threads, futexes, anonymous memory and console output. `make test-frost-run`
+runs the JIT fixtures on it with the JIT and with `--no-jit`. Fixtures that need a signal delivered
+to their own handler, fork, timers or glibc are listed in `Scripts/Testing/test_frost_run.sh` and still run only under
+`bifrost-emu`. frost-run pauses every thread for `mmap`, `munmap`, `mprotect` and new threads, as the API requires, so the
+fixtures don't race code invalidation against running threads there. `bifrost-emu` covers that.
+`frost::kLinuxHwcap` in `FrostCPU.hpp` is the AT_HWCAP both runners report.
+
+The public C++ API is `Include/FrostJIT/FrostCPU.hpp` (`frost::CPU`), with a C API in
+`Include/FrostJIT/frost_cpu.h`. A `frost::CPU` owns one vCPU. Siblings share a reference-counted
+address space containing guest memory and one FrostJIT instance. The first `create_vcpu()`
+retires single-threaded translations before either CPU resumes. The shared cache uses the
+existing multithreaded mode, including the epoch ticker and an RWX code buffer. If the host
+denies that transition, execution falls back to the interpreter.
+
+- `map` creates zeroed pages and `map_shared` maps a host fd into a vacant guest range.
+  Host writes and explicit invalidation follow executable aliases by file identity and offset.
+  A host write or mapping change clears outstanding exclusive reservations at the next entry.
+  See [Embedding](EMBEDDING.md#sharing-memory-between-vcpus) for threading and pointer lifetimes.
+- `run()` executes until an event or `stop()`, using FrostJIT. `run(budget)` and `step()` execute
+  in the reference interpreter for an exact instruction count; `run(0)` is `run()`. `stop()` can
+  be called from another thread and makes a running `run()` return `Stopped` soon after, even
+  inside a loop; a `stop()` before `run()` starts is dropped.
+- `ExitReason` reports `None`, `Stopped`, `BudgetExpired`, `SupervisorCall`, `Breakpoint`,
+  `MemoryFault`, `IllegalInstruction` and `Halt`. Read `fault_address()` on a memory fault.
+  SVC and HLT advance PC by four. BRK leaves PC at the breakpoint. Read `trap_immediate()`
+  (C `frost_cpu_trap_immediate`) for the 16-bit operand before resuming.
+- Standalone SVC blocks end with an interpreter step for the trap. All x8 values belong to
+  the guest. The Bifrost pending syscall and thunk paths are bypassed, even at PC zero.
+- `get_state` and `set_state` include general registers, PC, SP, NZCV, vectors, FPCR, FPSR,
+  TPIDR_EL0 and TPIDRRO_EL0. Restoring state clears the local exclusive reservation.
+  `reset` clears registers and events while keeping guest mappings and translations.
+
+The implementation is `Source/FrostCPU/FrostCPU.cpp` (the `ExecutionContext` implementation),
+`FrostCapi.cpp` (C wrapper) and `FrostCrashReport.cpp`/`FrostFaultTrace.cpp` (small host stubs for
+`CrashReport` and process profiling, plus per-thread fault tracing). `Source/FrostCPU/` is not compiled into Bifrost.
+
+## Checking a change
+
+Check the shared decoder and interpreter before changing native lowering. Use the typed IR
+factories and keep fallback prediction in `BlockAnalysis.cpp` in step with the emitted path.
+For encoding changes, update the specs in [Tools/CodeGen](../Tools/CodeGen/), not the generated headers.
+
+In this folder (the fixtures need an AArch64 musl cross compiler as `MUSL_CC`):
+
+```sh
+make frost-fixtures
+make check
+```
+
+From a Bifrost checkout, which also runs the fixtures under `bifrost-emu` with `BIFROST_JIT_VERIFY`:
+
+```sh
+make setup-tests
+make verify
+bash Scripts/Testing/run_tests.sh --strict --filter 'jit|simd|fp'
+bash Scripts/Testing/run_tests.sh --no-jit --strict --filter 'jit|simd|fp'
+```
+
+`BIFROST_IR_VALIDATE=1` checks typed IR operands. `BIFROST_JIT_VERIFY=1` compares eligible
+single-threaded blocks against the interpreter on their first dispatch by default; it
+disables some optimizations and stops replay when a second thread starts. Run threaded
+and active-optimization fixtures normally, and confirm the changed path is hit. For
+the core's own checks, see the [README](../README.md#build-and-test); for instruction comparisons, IR and x86 dumps
+and timing controls, see Bifrost's `Docs/Development/TESTS.md` and `PROFILING.md`.

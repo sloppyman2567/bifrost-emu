@@ -1,0 +1,3 @@
+/build/
+/libfrostjit.a
+/Tests/Unit/*.elf

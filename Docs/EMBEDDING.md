@@ -1,0 +1,124 @@
+# Embedding the CPU core
+
+Use `libfrostjit.a` to run AArch64 user code on an x86-64 Linux host, through `frost::CPU`
+(`Include/FrostJIT/FrostCPU.hpp`) or its C API (`Include/FrostJIT/frost_cpu.h`). Your program
+loads the guest bytes, maps memory and handles traps. You choose the calling
+convention and services. The library has no guest loader, Linux syscall layer,
+Android runtime or graphics and audio dependencies. A guest kernel would also
+need privileged instructions, devices and an MMU, which this API doesn't provide.
+
+Run `make` in this folder to build `build/release/libfrostjit.a` (a host that includes
+`frostjit.mk`, like Bifrost, builds it with `make lib-frost`). Copy `libfrostjit.a` and
+`Include/FrostJIT/` together. Compile C callers with the C header
+`FrostJIT/frost_cpu.h` and link their objects with the C++ linker.
+For a C++ caller, use `c++ -std=c++20 -IInclude host.cpp libfrostjit.a -pthread -ldl -o host`.
+
+This example defines service 0xcafe to increment x0. The guest resumes after
+the SVC and halts with a second immediate.
+
+```cpp
+#include <FrostJIT/FrostCPU.hpp>
+
+int main() {
+    frost::CPU cpu;
+    const uint32_t code[] = {0xd4195fc1, 0xd45e01a0};  // svc #0xcafe; hlt #0xf00d
+    if (!cpu.map(0, 4096) || !cpu.write(0, code, sizeof(code)) ||
+        !cpu.protect(0, 4096, frost::ReadExec)) return 1;
+    cpu.set_pc(0);
+    cpu.set_x(0, 41);
+    if (cpu.run() != frost::ExitReason::SupervisorCall ||
+        cpu.trap_immediate() != 0xcafe) return 2;
+    cpu.set_x(0, cpu.get_x(0) + 1);
+    if (cpu.run() != frost::ExitReason::Halt ||
+        cpu.trap_immediate() != 0xf00d || cpu.get_x(0) != 42) return 3;
+    return 0;
+}
+```
+
+For compiled functions, map a writable stack and set SP before entry. To catch
+a return, point x30 at a mapped HLT instruction. Use `get_state` and `set_state`
+to switch register contexts, including the guest thread pointers. Restoring
+registers leaves the guest mappings intact.
+
+FrostJIT normally installs process-wide SIGSEGV and SIGBUS handlers to recover
+guest memory faults. If your host needs to own those handlers, set
+`BIFROST_JIT_SOFTWARE_GUARD=1` before the first CPU is created. This selects
+explicit memory checks. See the [JIT guide](JIT.md#standalone-cpu-library)
+for event and instruction budget details. Run `make test-frost-cpu` to test both
+chain layouts.
+
+The library has its own version, separate from its hosts': `FROST_VERSION_STRING` in
+`frost_cpu.h` is the one you built against, and `frost_cpu_version()` returns the one you
+linked.
+
+To run Linux programs on it, report `frost::kLinuxHwcap` as `AT_HWCAP`. It lists the
+optional instructions the CPU runs. `Tests/FrostRun/` is a small example: it runs static
+Linux programs on this API alone, with threads, futexes and anonymous memory.
+
+### Sharing memory between vCPUs
+
+A new `frost::CPU` starts with a private address space. Call `create_vcpu()` on it
+to create a sibling with fresh registers and the same memory and translations.
+The C equivalent is `frost_cpu_create_vcpu(cpu)`. Each handle has its own PC,
+thread pointers, exit reason and stop request. You can destroy the handles in
+any order once their own execution has ended.
+
+This example runs the same code on two host threads. The guest loads x0 from
+the shared page at x1, then adds its own x2 and calls the host.
+
+```cpp
+#include <FrostJIT/FrostCPU.hpp>
+#include <thread>
+
+int main() {
+    frost::CPU first;
+    const uint32_t code[] = {0xf9400020, 0x8b020000, 0xd4000001};
+    const uint64_t value = 40;
+    if (!first.map(0x10000, 4096) || !first.write(0x10000, code, sizeof(code)) ||
+        !first.protect(0x10000, 4096, frost::ReadExec) ||
+        !first.map(0x20000, 4096) || !first.write(0x20000, &value, sizeof(value))) return 1;
+    auto second = first.create_vcpu();
+    if (!second) return 2;
+    auto run = [](frost::CPU& cpu, unsigned id) {
+        cpu.set_pc(0x10000);
+        cpu.set_x(1, 0x20000);
+        cpu.set_x(2, id);
+        cpu.run();
+    };
+    std::thread worker([&] { run(*second, 2); });
+    run(first, 1);
+    worker.join();
+    return first.exit_reason() == frost::ExitReason::SupervisorCall &&
+           second->exit_reason() == frost::ExitReason::SupervisorCall &&
+           first.get_x(0) == 41 && second->get_x(0) == 42 ? 0 : 3;
+}
+```
+
+Give each vCPU its own stack for code that uses SP. Run a given handle on one
+thread at a time. Only `stop()` may be called concurrently on that handle.
+Stop all siblings and wait for their runs to return before adding vCPUs or
+changing memory from the host. While execution is active, `create_vcpu()`
+returns null and `map`, `map_shared`, `protect`, `unmap` and `write` return false.
+Guest threads can still access shared data concurrently using guest synchronization.
+
+### Zero-copy host memory
+
+- `map(addr, size)` creates zeroed anonymous pages. Both mapping functions
+  require a vacant range and a 4 KiB aligned guest address. Size rounds up to
+  whole pages. Use `protect` to change permissions or `unmap` before reusing a range.
+- `cpu.map_shared(addr, size, fd, offset, frost::ReadWrite)` maps a regular
+  file or Linux memfd with shared writes. The offset must be 4 KiB aligned.
+  Size the file to cover the rounded range before mapping. A host mapping of
+  the same bytes with `MAP_SHARED` sees the guest's writes directly. You can
+  close the original fd after success. Never truncate the backing while mapped.
+- `host_read_ptr(addr, len)` and `host_write_ptr(addr, len)` borrow pointers
+  into either kind of memory. They return null for empty, inaccessible or
+  partly unmapped ranges. Synchronize access and discard pointers when the
+  range is protected or unmapped, or the last sibling is destroyed.
+- After editing code through a pointer or the backing file, call
+  `cpu.invalidate(addr, len)` before resuming. This covers executable aliases
+  in that address space. Repeat for other independent address spaces using the
+  same backing. `cpu.write` does this automatically.
+
+The matching C functions are `frost_cpu_map_shared`, `frost_cpu_host_read_ptr`,
+`frost_cpu_host_write_ptr` and `frost_cpu_invalidate`.

@@ -1,0 +1,397 @@
+// Flags.cpp — FrostJIT flag materialization helpers.
+//
+// split out of FrostJIT.cpp. Holds the
+// clobber_flags() and materialize_flags_to_pstate() methods, which
+// manage the lazy materialization of guest NZCV flags from host RFLAGS
+// to cpu.pstate. These are called by compile_ir_inst (in FrostJIT.cpp
+// and Dispatch.cpp) before any instruction that would clobber
+// RFLAGS or at block exits.
+#include "FrostJIT/Compiler/BlockAnalysis.hpp"
+#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include <cstdint>
+#include <cstring>
+namespace arm64emu {
+// ── clobber_flags ───────────────────────────────────────────────────────
+// If the host RFLAGS currently hold valid guest NZCV (flags_in_host_),
+// materialize them to cpu.pstate BEFORE a flag-clobbering instruction
+// overwrites them. Without this, any ALU op after ADDS/SUBS/TST would
+// lose the flags, causing wrong branch decisions downstream.
+void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
+    if (flags_in_host_) {
+        dead = dead || host_flags_match_pstate() || nzcv_flags_dead_ahead();
+        // The NZCV pack uses only RAX, saved when mapped. Allocator-safe
+        // callers need no eviction. Other callers can use all three fixed
+        // scratch registers afterwards, or hold an untracked value in RAX.
+        constexpr uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX);
+        if (!preserve_gprs) {
+            flush_dirty_host_regs(scratch);
+            flush_scratch_host_regs(scratch);
+        }
+        const bool keep_rax = !preserve_gprs || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0;
+        if (!dead) emit_materialize_flags(flags_from_sub_, keep_rax);
+        flags_in_host_ = false;
+        if (!preserve_gprs) invalidate_host_regs(scratch);
+    }
+}
+// ── NZCV left out of memory ─────────────────────────────────────────────
+// A guarded access needs NZCV in memory only for its fault exit, and the gate compare overwrites RFLAGS, so clobber_flags used to pack
+// the flags before every access while they were live. Between here and the next full flag setter (ADDS, SUBS, TST) of the block, if
+// nothing else can see NZCV, the pack is dead (no guarded access in between) or can move into the fault exits: they recompute the flags
+// from the setter's inputs, guest registers or constants that nothing writes before the last such access (nzcv_lazy_). The window
+// holds only the ops nzcv_lazy_safe_op allows, so no exit, call or interpreter step runs while the flags are out of memory; anything
+// else that gets compiled meanwhile stores them first (resolve_nzcv_lazy).
+bool FrostJIT::nzcv_lazy_safe_op(const IRInst& inst) {
+    switch (inst.op) {
+        case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
+        case IROp::LOAD_REG: case IROp::STORE_REG:
+        case IROp::LOAD_MEM: case IROp::STORE_MEM:
+        case IROp::ADD: case IROp::SUB: case IROp::MUL:
+        case IROp::AND: case IROp::OR: case IROp::XOR:
+        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
+        case IROp::UBFM: case IROp::SBFM:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The flags in RFLAGS at op `at` come from the nearest ADDS/SUBS/TST before it (flags_in_host_ and not loaded from memory): how to
+// compute them again from guest registers and constants, valid as long as none of those registers is written.
+bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvRecompute& r) const {
+    size_t s = at;
+    while (s-- > 0) {
+        const IRInst& x = insts[s];
+        if (x.op == IROp::ADDS || x.op == IROp::SUBS || x.op == IROp::TST) break;
+        // Ops that leave NZCV alone: the straight-line ones, and readers that go on in the block.
+        const bool reader = x.op == IROp::CSEL ||
+            ((x.op == IROp::BRCOND || x.op == IROp::BRCOND_ZERO || x.op == IROp::BRCOND_BIT) && x.aux == 1);
+        if (!nzcv_lazy_safe_op(x) && !reader) return false;
+        if (s == 0) return false;
+    }
+    if (s >= at) return false;
+    const IRInst& setter = insts[s];
+    r = NzcvRecompute{};
+    if (setter.op == IROp::TST) { r.kind = 2; r.w64 = setter.tst_params().sf; }
+    else { r.kind = setter.op == IROp::SUBS ? 0 : 1; r.w64 = setter.addsub_params().bits == 64; }
+    auto writes = [](const IRInst& x, int g) {
+        return (x.op == IROp::STORE_REG && !x.is_fp_store() && x.dest == g) || (writes_arch_gpr_directly(x) && x.dest == g);
+    };
+    // Which guest register (or constant) holds operand v at the setter: the nearest LOAD_REG or STORE_REG that ties v to a register,
+    // with no write to that register between it and the setter.
+    auto source = [&](uint16_t v, int8_t& reg, int64_t& imm) {
+        if (v == 32) { reg = -1; imm = 0; return true; }  // XZR
+        if (v <= 32) return false;                          // a register vreg itself: not produced by the translator
+        for (size_t k = s; k-- > 0;) {
+            const IRInst& x = insts[k];
+            int g = -1;
+            if (x.op == IROp::IMM && x.dest == v) { reg = -1; imm = static_cast<int64_t>(x.imm_value()); return true; }
+            if (x.op == IROp::LOAD_REG && !x.is_fp_load() && x.dest == v) g = x.src1;
+            else if (x.op == IROp::STORE_REG && !x.is_fp_store() && x.src1 == v) g = x.dest;
+            else if (x.dest == v) return false;  // computed: no register holds it
+            if (g < 0) continue;
+            if (g > 30) return false;
+            for (size_t m = k + 1; m < s; ++m) if (writes(insts[m], g)) return false;
+            reg = static_cast<int8_t>(g);
+            return true;
+        }
+        return false;
+    };
+    if (!source(setter.src1, r.a, r.a_imm) || !source(setter.src2, r.b, r.b_imm)) return false;
+    // An in-place ADDS/SUBS by a constant can be undone on the fault
+    // path from its committed result, modulo the guest width. For a
+    // register source a_imm is otherwise zero. Accept only the direct
+    // writeback of this setter; any later write still invalidates it.
+    size_t begin = s + 1;
+    if (r.a >= 0 && r.b < 0 && r.kind != 2 && r.b_imm > 0 && r.b_imm <= INT32_MAX && data_tbi() &&
+        begin < at && insts[begin].op == IROp::STORE_REG && !insts[begin].is_fp_store() &&
+        insts[begin].dest == r.a && insts[begin].src1 == setter.dest && setter.dest > 32) {
+        r.a_imm = r.kind == 0 ? r.b_imm : -r.b_imm;
+        ++begin;
+    }
+    // Nothing between the setter and here writes them either.
+    for (size_t m = begin; m < at; ++m)
+        if ((r.a >= 0 && writes(insts[m], r.a)) || (r.b >= 0 && writes(insts[m], r.b))) return false;
+    return true;
+}
+
+bool FrostJIT::nzcv_flags_dead_ahead() {
+    if (!nzcv_scan_ok_ || !cur_insts_ || !defer_guards_ || nzcv_lazy_.active) return false;
+    const std::vector<IRInst>& insts = *cur_insts_;
+    const size_t at = cur_op_index_;
+    NzcvRecompute r;
+    bool have = false, tried = false, wrote = false;
+    size_t last_site = SIZE_MAX;
+    for (size_t i = at; i < insts.size(); ++i) {
+        const IRInst& x = insts[i];
+        if (x.op == IROp::ADDS || x.op == IROp::SUBS || x.op == IROp::TST) {
+            if (last_site == SIZE_MAX) return true;  // nothing between can see NZCV: the pack is dead
+            nzcv_lazy_ = r;
+            nzcv_lazy_.active = true;
+            nzcv_lazy_until_ = last_site;
+            return true;
+        }
+        if (!nzcv_lazy_safe_op(x)) return false;
+        if (x.op == IROp::LOAD_MEM || x.op == IROp::STORE_MEM) {
+            // A cached block may omit a dead pack between pure operations.
+            // Keep all memory guards and their shifted proof on the eager path.
+            if (recording_ || record_oracle_) return false;
+            // Check through the first fault site: an op that clobbers host flags
+            // can also overwrite a setter input before the access.
+            if (!tried) { tried = true; have = nzcv_recipe(insts, i, r); }
+            if (!have || wrote) return false;  // its fault exit could not recompute the flags
+            last_site = i;
+        }
+        // An access faults before its result is written: a write by this op counts from the next one.
+        if (have && ((x.op == IROp::STORE_REG && !x.is_fp_store() && (x.dest == r.a || x.dest == r.b)) ||
+                     (writes_arch_gpr_directly(x) && (x.dest == r.a || x.dest == r.b))))
+            wrote = true;
+    }
+    return false;  // the block ends first: its exit stores the flags
+}
+
+// Into RFLAGS the way the setter left them (cmp, add into a scratch, or test, in its width), then emit_materialize_flags. From memory
+// in a fault exit, where every guest register is in cpu.regs; inline (resolve_nzcv_lazy) a register the allocator holds outside
+// RAX/RCX/RDX is read there, the others from cpu.regs (those three were flushed).
+void FrostJIT::emit_nzcv_recompute(bool from_memory) {
+    const NzcvRecompute& r = nzcv_lazy_;
+    if (from_memory) core_->nzcv_recompute_exits.fetch_add(1, std::memory_order_relaxed);
+    auto home = [&](int g) {
+        if (from_memory || g < 0) return -1;
+        const int h = vreg_home_[g];
+        return (h < 0 || h == RAX || h == RCX || h == RDX) ? -1 : h;
+    };
+    if (r.a < 0) emit_mov_imm64(RAX, static_cast<uint64_t>(r.a_imm));
+    else if (const int h = home(r.a); h >= 0) emit_mov_reg(RAX, h);
+    else emit_load(RAX, CPU_REG, REGS_OFF + 8 * r.a);
+    if (r.a >= 0 && r.a_imm) {
+        // lea rax,[rax + disp32]; the following 32-bit operation ignores
+        // the high half when the original setter wrote Wn.
+        emit_byte(0x48); emit_byte(0x8D); emit_byte(0x80); emit_u32(static_cast<uint32_t>(r.a_imm));
+    }
+    static constexpr uint8_t kRegOp[3] = {0x3B, 0x03, 0x85};  // cmp r, r/m; add r, r/m; test r/m, r
+    static constexpr uint8_t kImmExt[3] = {7, 0, 0};          // 81 /7 cmp, 81 /0 add, F7 /0 test
+    const bool imm_fits = r.b < 0 && (!r.w64 || r.b_imm == static_cast<int64_t>(static_cast<int32_t>(r.b_imm)));
+    if (r.b < 0 && imm_fits) {
+        if (r.w64) emit_byte(0x48);
+        emit_byte(r.kind == 2 ? 0xF7 : 0x81);
+        emit_byte(modrm(3, kImmExt[r.kind], RAX));
+        emit_u32(static_cast<uint32_t>(r.b_imm));
+    } else if (r.b < 0) {
+        emit_mov_imm64(RCX, static_cast<uint64_t>(r.b_imm));
+        if (r.w64) emit_byte(0x48);
+        emit_byte(kRegOp[r.kind]);
+        emit_byte(modrm(3, RAX, RCX));
+    } else if (const int h = home(r.b); h >= 0) {
+        if (const uint8_t px = rex(r.w64, false, false, h >= 8); px != 0x40) emit_byte(px);
+        emit_byte(kRegOp[r.kind]);
+        emit_byte(modrm(3, RAX, h & 7));
+    } else {
+        if (r.w64) emit_byte(0x48);
+        emit_byte(kRegOp[r.kind]);
+        emit_modrm_disp(RAX, CPU_REG, REGS_OFF + 8 * r.b);
+    }
+    emit_materialize_flags(r.kind == 0, false);
+}
+
+void FrostJIT::resolve_nzcv_lazy() {
+    if (!nzcv_lazy_.active) return;
+    constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);
+    flush_dirty_host_regs(FLAGS3);
+    flush_scratch_host_regs(FLAGS3);
+    emit_nzcv_recompute(false);
+    invalidate_host_regs(FLAGS3);
+    nzcv_lazy_.active = false;
+}
+
+// Materialize host flags to pstate. Preserve RFLAGS when a later instruction
+// still consumes them; BRCOND has already consumed its condition and opts out.
+// Its exits load RAX with the next PC right after, so RAX, flushed here, is not
+// saved around the pack either. Both branch exits still commit guest NZCV. No-op if flags aren't
+// currently in host. Does NOT clear flags_in_host_ — the caller manages that,
+// since BRCOND emits this on both paths before clearing flags_in_host_ at the
+// end.
+void FrostJIT::materialize_flags_to_pstate(bool preserve_flags, bool dead) {
+    if (!flags_in_host_) return;
+    dead = dead || host_flags_match_pstate();
+    constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);
+    if (!dead && preserve_flags) emit_pushfq();
+    flush_dirty_host_regs(FLAGS3);
+    flush_scratch_host_regs(FLAGS3);
+    if (!dead) emit_materialize_flags(flags_from_sub_, preserve_flags);
+    if (!dead && preserve_flags) emit_popfq();
+    invalidate_host_regs(FLAGS3);
+}
+
+// ucomiss/ucomisd a, b leave: greater CF=0 ZF=0, less CF=1 ZF=0, equal ZF=1, unordered CF=ZF=PF=1 (SF=OF=0 always). Read
+// as the ARM outcome of fcmp a, b (greater N=0 Z=0 C=1 V=0, less N=1, equal Z=1 C=1, unordered C=1 V=1), every condition
+// but EQ/NE is one jcc on those flags, with the operands swapped (ucomis b, a) where the plain order would need two:
+//   a, b order:   GE jae, LT jb, GT ja, LE jbe, VS jp, VC jnp
+//   b, a order:   HI jb, LS jae, MI ja, PL jbe, CS jbe, CC ja
+// EQ is ZF and not PF, NE is not ZF or PF (unordered sets ZF too): the cc is the ZF half, je/jne, and the branch
+// adds a jp (BRCOND: `jp over; je` for EQ, `jp taken; jne taken` for NE). The operand order does not matter there.
+bool FrostJIT::fp_raw_flags_cc(uint8_t arm_cond, bool& swapped, uint8_t& cc) {
+    swapped = false;
+    switch (arm_cond & 0xF) {
+        case 0x0: cc = 0x4; return true;                  // EQ (with the parity jump)
+        case 0x1: cc = 0x5; return true;                  // NE (with the parity jump)
+        case 0xA: cc = 0x3; return true;                  // GE
+        case 0xB: cc = 0x2; return true;                  // LT
+        case 0xC: cc = 0x7; return true;                  // GT
+        case 0xD: cc = 0x6; return true;                  // LE
+        case 0x6: cc = 0xA; return true;                  // VS
+        case 0x7: cc = 0xB; return true;                  // VC
+        case 0x8: swapped = true; cc = 0x2; return true;  // HI
+        case 0x9: swapped = true; cc = 0x3; return true;  // LS
+        case 0x4: swapped = true; cc = 0x7; return true;  // MI
+        case 0x5: swapped = true; cc = 0x6; return true;  // PL
+        case 0x2: swapped = true; cc = 0x6; return true;  // CS
+        case 0x3: swapped = true; cc = 0x7; return true;  // CC
+        default: return false;
+    }
+}
+// Two small integers whose `cmp` leaves the flags a subtraction would give for each ARM outcome (SF=N, ZF=Z, CF=!C,
+// OF=V): greater 1-0, equal 0-0, less 0-1, unordered 0x80000000-1 (signed overflow). mov and cmov keep the ucomis flags.
+// In the swapped order (ucomis b, a) "greater" is CF=1 and "less" is CF=0 and ZF=0.
+void FrostJIT::emit_fp_raw_flags_to_sub(bool swapped) {
+    emit_mov_imm32_zext(RAX, 0);
+    emit_byte(0x0F); emit_byte(swapped ? 0x92 : 0x97); emit_byte(0xC0);   // setb al (swapped) / seta al
+    emit_mov_imm32_zext(RCX, 0);
+    emit_byte(0x0F); emit_byte(swapped ? 0x97 : 0x92); emit_byte(0xC1);   // seta cl (swapped) / setb cl
+    if (swapped) {
+        emit_mov_imm32_zext(RDX, 1);
+        emit_byte(0x0F); emit_byte(0x4A); emit_byte(0xCA);                // cmovp ecx, edx: unordered b = 1
+    }
+    emit_mov_imm32_zext(RDX, 0x80000000);
+    emit_byte(0x0F); emit_byte(0x4A); emit_byte(0xC2);                    // cmovp eax, edx: unordered a = INT_MIN
+    emit_byte(0x39); emit_byte(0xC8);                                     // cmp eax, ecx
+}
+void FrostJIT::materialize_fp_raw_flags_to_pstate(bool dead) {
+    constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);
+    flush_dirty_host_regs(FLAGS3);
+    flush_scratch_host_regs(FLAGS3);
+    if (!dead) {
+        emit_fp_raw_flags_to_sub(fp_raw_swapped_);
+        emit_materialize_flags(true, false);
+    }
+    invalidate_host_regs(FLAGS3);
+}
+
+bool FrostJIT::exit_flags_dead(uint64_t pc) {
+    if (!flag_scan_active_ || !window_base_ || !guest_memory_) return false;
+    for (const auto& dep : flag_deps_scratch_)
+        if (dep.pc == pc) return true;  // only dead verdicts are recorded
+    // Read the words directly, only from pages that are plainly mapped and
+    // executable: this is a prediction about code that may never run, so it
+    // must not populate a missing page or raise a fault.
+    constexpr int kWords = jit_analysis::kNzcvScanWords;
+    constexpr uint64_t kBytes = kWords * 4;
+    const uint64_t window = guest_memory_->window_size();
+    const uint64_t at = fetch_address(pc);  // the shifted proof compile reads the real words
+    if ((at & 3) || at > window || kBytes > window - at) return false;
+    const auto* flags = guest_memory_->direct_page_flags();
+    constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+    for (uint64_t p = at / Memory::PAGE_SIZE; p <= (at + kBytes - 1) / Memory::PAGE_SIZE; ++p) {
+        const uint8_t f = flags[p].load(std::memory_order_acquire);
+        if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return false;
+    }
+    uint32_t words[kWords];
+    std::memcpy(words, window_base_ + at, sizeof words);
+    const int used = jit_analysis::nzcv_dead_prefix(words);
+    if (!used) return false;
+    flag_deps_scratch_.push_back({pc, std::vector<uint32_t>(words, words + used)});
+    flag_store_skipped_ = true;
+    return true;
+}
+// A growth hint only: the words it reads are translated (and recorded) only if
+// the block grows, and a block that does not grow depends on none of them.
+// Like exit_flags_dead it reads plainly mapped executable pages directly, so a
+// prediction never populates a missing page or raises a fault.
+int FrostJIT::selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int limit) {
+    if (!window_base_ || !guest_memory_ || count >= limit) return 0;
+    const uint64_t window = guest_memory_->window_size();
+    const auto* flags = guest_memory_->direct_page_flags();
+    constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+    for (int n = count; n < limit; ++n, pc += 4) {
+        const uint64_t at = fetch_address(pc);
+        if ((at & 3) || at > window - 4) return 0;
+        const uint8_t f = flags[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
+        if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return 0;
+        uint32_t word;
+        std::memcpy(&word, window_base_ + at, sizeof word);
+        DecodedInst d;
+        if (!decode(d, word) || jit_analysis::instr_will_call_interp(d)) return 0;
+        switch (d.cls) {
+            case InstClass::B: case InstClass::Bcond: case InstClass::CBZ: case InstClass::CBNZ:
+            case InstClass::TBZ: case InstClass::TBNZ:
+                return pc + static_cast<uint64_t>(d.imm) == start_pc ? n + 1 : 0;
+            case InstClass::BL: case InstClass::BLR: case InstClass::BR: case InstClass::RET:
+            case InstClass::SVC: case InstClass::BRK: case InstClass::UNKNOWN:
+                return 0;
+            default:
+                break;
+        }
+    }
+    return 0;
+}
+// A hint in the same way: it decides only where a Carry translation goes on, and the words it reads become part of a block only
+// if they are then translated. It walks the path a Carry translation takes: an unconditional jump is taken, and a backward
+// conditional branch that goes elsewhere ends the path, as it ends a block, and so does code that can't be read past the target's
+// first word (the target itself must be readable). A forward conditional branch refuses the tail: its
+// copy would share the branch's follow decision with the blocks that already hold it, though it is reached another way here
+// (bench_sort: a flip measured in one copy made the loop in another leave at every pass).
+int FrostJIT::jump_tail_length(uint64_t from, uint64_t start, int limit) {
+    if (!window_base_ || !guest_memory_) return -1;
+    const uint64_t window = guest_memory_->window_size();
+    const auto* flags = guest_memory_->direct_page_flags();
+    constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+    uint64_t pc = from;
+    for (int n = 0; n < limit; ++n) {
+        const uint64_t at = fetch_address(pc);
+        if ((at & 3) || at > window - 4) return n ? n : -1;
+        const uint8_t f = flags[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
+        if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return n ? n : -1;
+        uint32_t word;
+        std::memcpy(&word, window_base_ + at, sizeof word);
+        DecodedInst d;
+        if (!decode(d, word)) return n ? n : -1;
+        const uint64_t target = pc + static_cast<uint64_t>(d.imm);
+        switch (d.cls) {
+            case InstClass::Bcond: case InstClass::CBZ: case InstClass::CBNZ: case InstClass::TBZ: case InstClass::TBNZ:
+                return d.imm <= 0 && target != from && target != start ? n + 1 : -1;
+            case InstClass::B:
+                if (target == from || target == start) return -1;
+                pc = target;
+                break;
+            case InstClass::BL: case InstClass::BLR: case InstClass::BR: case InstClass::RET:
+            case InstClass::SVC: case InstClass::BRK: case InstClass::UNKNOWN:
+                return n + 1;
+            default:
+                pc += 4;
+                break;
+        }
+    }
+    return -1;
+}
+// ── Block chaining helpers ──────────────────────────────────────────────
+// Patch a block's 5-byte chain slot (originally `ret` + 4 NOPs) in place
+// to `jmp rel32` → target_fn. x86 is icache-coherent, so no explicit
+// cache flush is needed, but we emit a memory barrier to ensure the
+// patched bytes are visible to any in-flight execution on the same core.
+// single source of truth for "will this instruction route
+// to CALL_INTERP in the IR translator?" Used by the block splitter to
+// pre-scan before translating. If this list gets out of sync with
+// Integer.cpp's default case, the splitter would misclassify
+// instructions.
+//
+// Note: SIMD_LD1, SIMD_ST1, SIMD_DUP, and SIMD_LOGICAL have native IR
+// paths (IROp::SIMD_LDST / SIMD_DUP / SIMD_LOGICAL) and do NOT route to
+// CALL_INTERP for the common cases — they are deliberately NOT listed
+// here so the block splitter doesn't fragment blocks around them.
+// SIMD_LOGICAL falls back to CALL_INTERP only for unrecognized opcodes
+// (its `default:` case), but that's rare enough to accept the risk.
+//
+// instr_will_call_interp() was moved to
+// BlockCompiler.cpp (it's only used by translate_block).
+} // namespace arm64emu
