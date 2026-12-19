@@ -216,8 +216,33 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
     switch (inst.op) {
         case IROp::SIMD_SCALAR_DUP: {
             const auto p = inst.scalar_dup_params();
+            const int byte = p.lane * p.esize;
+            if (vec_cache_active_) {
+                const int xd = vec_xmm(inst.dest), xs = vec_xmm(inst.src1);
+                if (xd < 0 || xs < 0 || fp_cache_active_) {
+                    emit_call_interp(inst.arm_pc, false);
+                    return true;
+                }
+                // Scalar MOV clears every other bit, even for Vd == Vn.
+                if (p.esize == 4) {
+                    emit_vex3(3, false, xs, 1, xd, xs, true, 0x21);  // vinsertps
+                    emit_byte((p.lane << 6) | 0x0e);
+                } else if (p.esize == 8 && !byte) {
+                    emit_vex3(1, false, 0, 2, xd, xs, true, 0x7e);  // vmovq
+                } else {
+                    // Move the element to the top, then zero-fill down to lane zero.
+                    const int left = 16 - byte - p.esize;
+                    if (left) {
+                        emit_vex3(1, false, xd, 1, 7, xs, true, 0x73);  // vpslldq
+                        emit_byte(left);
+                    }
+                    emit_vex3(1, false, xd, 1, 3, left ? xd : xs, true, 0x73);  // vpsrldq
+                    emit_byte(16 - p.esize);
+                }
+                vec_cache_mark_dirty(inst.dest);
+                return true;
+            }
             flush_invalidate_host_regs(1u << RAX);
-            int byte = p.lane * p.esize;
             int off = vlo_off(inst.src1) + byte;
             switch (p.esize) {
                 case 1: emit_load8(RAX, CPU_REG, off); break;

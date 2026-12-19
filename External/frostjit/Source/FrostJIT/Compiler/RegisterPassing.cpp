@@ -59,7 +59,10 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
         const IRInst& op = ops[i];
         const bool side = (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO ||
                            op.op == IROp::BRCOND_BIT) && op.aux == 1;
-        if ((!side && !rp_straight_line(op.op)) || writes_arch_gpr_directly(op)) {
+        // CSEL reads both operands and NZCV. Only admit temporary results
+        // here, independently of the LR and entry-layout proofs above.
+        const bool select = op.op == IROp::CSEL && op.dest > 32;
+        if ((!side && !select && !rp_straight_line(op.op)) || writes_arch_gpr_directly(op)) {
             std::fill_n(previous, 31, 0);
             continue;
         }
@@ -73,7 +76,7 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
                 case IROp::STORE_MEM: case IROp::ADD: case IROp::SUB: case IROp::MUL:
                 case IROp::AND: case IROp::OR: case IROp::XOR:
                 case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-                case IROp::ADDS: case IROp::SUBS: case IROp::TST:
+                case IROp::CSEL: case IROp::ADDS: case IROp::SUBS: case IROp::TST:
                     previous[op.src2] = 0;
                     break;
                 default: break;

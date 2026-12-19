@@ -458,17 +458,20 @@ EDGE_ACCESS(edge_ld_b, "ld1 {v0.b}[11],", 1)
 EDGE_ACCESS(edge_ld_h, "ld1 {v0.h}[5],", 2)
 EDGE_ACCESS(edge_ld_s, "ld1 {v0.s}[2],", 4)
 EDGE_ACCESS(edge_ld_d, "ld1 {v0.d}[1],", 8)
+EDGE_ACCESS(edge_ld_d0, "ld1 {v0.d}[0],", 8)
 EDGE_ACCESS(edge_ld_q, "ldr q0,", 16)
 EDGE_ACCESS(edge_st_b, "st1 {v0.b}[11],", 1)
 EDGE_ACCESS(edge_st_h, "st1 {v0.h}[5],", 2)
 EDGE_ACCESS(edge_st_s, "st1 {v0.s}[2],", 4)
 EDGE_ACCESS(edge_st_d, "st1 {v0.d}[1],", 8)
+EDGE_ACCESS(edge_st_d0, "st1 {v0.d}[0],", 8)
 EDGE_ACCESS(edge_st_q, "str q0,", 16)
 static void lane_edge_cases(void) {
     static const struct { void (*fn)(uint8_t *, const uint8_t *, EdgeOut *); const char *name; int size, at, load; } access[] = {
         {edge_ld_b, "ld1.b", 1, 11, 1}, {edge_ld_h, "ld1.h", 2, 10, 1}, {edge_ld_s, "ld1.s", 4, 8, 1},
         {edge_ld_d, "ld1.d", 8, 8, 1},  {edge_ld_q, "ldr q", 16, 0, 1}, {edge_st_b, "st1.b", 1, 11, 0},
         {edge_st_h, "st1.h", 2, 10, 0}, {edge_st_s, "st1.s", 4, 8, 0},  {edge_st_d, "st1.d", 8, 8, 0},
+        {edge_ld_d0, "ld1.d[0]", 8, 0, 1}, {edge_st_d0, "st1.d[0]", 8, 0, 0},
         {edge_st_q, "str q", 16, 0, 0},
     };
     edge_pages = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

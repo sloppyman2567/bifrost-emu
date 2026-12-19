@@ -16,6 +16,11 @@
 // A mid-block exit and a fault both need the previous x3. Only a
 // successful load on the continuing path overwrites it.
 extern uint64_t replace_after_branch(const uint64_t *p, uint64_t seed, uint64_t take);
+// Straight-line Carry: only a failed load observes the earlier x3 write.
+extern uint64_t replace_after_select(const uint64_t *p, uint64_t seed);
+__asm__(".text\n.align 4\n.global replace_after_select\n.type replace_after_select,%function\n"
+        "replace_after_select:\n cmp x1,#4\n add x3,x1,#17\n csel x4,x3,x1,hi\n"
+        " ldr x3,[x0]\n add x0,x3,x4\n ret\n.size replace_after_select,.-replace_after_select\n");
 // x0 = a, x1 = b, x2 = n.
 extern uint64_t chain(uint64_t a, uint64_t b, uint64_t n);
 // x0 = n, x1 = seed.
@@ -131,6 +136,8 @@ static void run_all(int rounds) {
         const uint64_t seed = UINT64_C(0xfedcba9876543210) + i;
         const uint64_t n = 1 + i % 9, inc = seed ^ (i * 37u);
         CHECK(enter_pins(seed, n, inc) == 5 * seed + 10 + n * (5 * inc + 4), "enter_pins(%u)", i);
+        CHECK(replace_after_select(values + 2, i) == values[2] + i + (i > 4 ? 17 : 0),
+              "replace_after_select(%u)", i);
         const unsigned take = i % 8 == 0;
         const uint64_t want = take ? (uint32_t)(seed + 17) : values[2];
         CHECK(replace_after_branch(values + 2, seed, take) == want, "replace_after_branch(%u)", i);
@@ -205,6 +212,13 @@ static void fault_case(void) {
     } else {
         CHECK(fault_addr == (uint64_t)(base + per_page) && fault_x3 == 15,
               "deferred w3 at fault: %llx", (unsigned long long)fault_x3);
+    }
+    if (!sigsetjmp(resume, 1)) {
+        replace_after_select(base + per_page, 9);
+        CHECK(0, "replace_after_select did not fault");
+    } else {
+        CHECK(fault_addr == (uint64_t)(base + per_page) && fault_x3 == 26,
+              "straight-line x3 at fault: %llx", (unsigned long long)fault_x3);
     }
     // Warm the caller before making the same load fault inside its callee.
     for (unsigned i = 0; i < 4096; ++i)

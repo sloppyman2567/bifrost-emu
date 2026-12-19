@@ -2,6 +2,51 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep vector lanes, intermediate writes and flags in registers (2026-12-19)
+
+In a Subway Surfers capture, the Unity block at library offset `0xa8a710`
+accounted for 0.67% of sampled user cycles. The two adjacent LD1 instructions at
+`0xa8a788` and `0xa8a78c` loaded opposite D lanes. The translator treated Q=0
+like the invalid .1D arrangement of a multiple-structure operation. In a
+single-lane LD1 or ST1, Q selects the lane. The old helper got the right result
+but ended the block after publishing eleven vectors. The replay now emits two
+PINSRQs. The low-lane page-edge tests check both loads and stores.
+
+In a separate C crowd simulation the steering loop used a scalar MOV to read
+the second float of a vector. With the vector cache on it now uses VINSERTPS
+instead of storing the vector and rereading a lane through CPU state.
+`jit_scalar_dup` checks all widths including self-copies.
+
+Carry now considers straight-line overwrites across memory accesses even
+without a side branch, and can look through a CSEL with a temporary result.
+The `replace_after_select` test moved the old x3 store from the main path
+into the load's fault tail. In Zstd at guest PC `0x41d2f4`, the two selects
+after a store and a pair load no longer reload NZCV. Both still have a saved
+copy at the fault sites. HI/LS selects after a direct carry producer use CMC
+around the select. The existing flags loader needs only RAX.
+
+Compared the Bifrost checkout at `ec768afd` with the same release build after
+all four changes on a Ryzen 7 5800X3D. Each entry is the percentage change in
+the median of three process-wide user-mode perf counts, pinned to one logical
+CPU and reversing the order on the second pair. Other validation was running.
+Loads and stores count dispatches using the separate Zen 3 LS_DISPATCH masks,
+excluding the combined load/store mask. They include guest work and host
+overhead. The smaller cycle differences overlap run-to-run variation.
+
+| Workload | Cycles | Instructions | Load dispatches | Store dispatches |
+|---|---:|---:|---:|---:|
+| Unity block replay, 30,000 batches of 256 iterations | −66.3% | −58.1% | −65.6% | −75.9% |
+| C crowd simulation, 1,536 actors over 12,000 frames | −24.7% | −3.7% | −11.5% | −15.6% |
+| Zstd level 3, single-thread compression of about 50 MiB of repeated source text | −2.9% | −2.9% | −2.9% | −7.2% |
+| CoreMark, 20,000 iterations | −1.1% | −0.4% | +0.2% | −3.1% |
+
+The Unity replay used synthetic inputs, tagged addresses and the multithreaded
+JIT layout. The 255 vectors written before its exit matched QEMU byte for byte.
+It does not measure game FPS or frame times. The crowd checksum, Zstd archive
+and CoreMark CRCs matched the baseline. The short CoreMark runs are counter
+comparisons only. A separate 300,000-iteration run validated. The temporary
+replay and simulation were not added to the tree.
+
 ## Pass clean registers into pinned loops (2026-12-18)
 
 CoreMark's matrix loops at `0x401de0` and `0x401f84` already kept their pins across

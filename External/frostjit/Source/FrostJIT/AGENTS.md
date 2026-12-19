@@ -129,7 +129,9 @@ A new history section can make an older "not measured" or "next section" line wr
   and a block that calls out gets none, because the call drops every copy. Verifying a change: a temporary compare of each layout entry with `cpu.regs[]` before every
   slot (a `cmp reg, [rbx+disp]; je; ud2` per entry, not kept) over the JIT tests and CoreMark found a layout recorded for the wrong slot.
   `jit_reg_pass` covers it.
-- Inside a Carry block, `plan_carry_writes` runs after the use scan and before the kill lists. A skipped STORE_REG
+- In eligible non-loop Carry blocks, `plan_carry_writes` runs after the use scan and before the kill lists.
+  A fault alone can observe an intermediate write. A temporary CSEL result is safe to cross only after
+  checking both inputs for architectural reads. This does not extend the LR proof. A skipped STORE_REG
   must clear the old guest mapping without binding a clean copy. Its source is live through the last observer,
   including a use added solely for recovery. Side exits and deferred faults use the captured op index and allocator
   layout, before NZCV recovery or any clobber. A scalar access declined by `compile_guarded_mem` commits inline.
@@ -233,7 +235,10 @@ A new history section can make an older "not measured" or "next section" line wr
   recomputes. Anything else compiled while a recipe is pending (and the unguarded LOAD_MEM/STORE_MEM fallback, whose helper can raise a guest fault)
   calls `resolve_nzcv_lazy` first. Add an op to `nzcv_lazy_safe_op` only if it cannot exit, call out, read NZCV or fault except through
   `emit_memory_fault_exit`. `jit_nzcv_fault` covers every setter form; removing the recompute fails it.
-- `flags_match_pstate_` (host flags loaded by a BRCOND, unchanged since) lets exits and
+- CSEL only needs RAX to reload NZCV. With direct carry, HI/LS must restore CF after SETcc or CMOVcc.
+  Only keep flags across a flag-neutral unguarded access after publishing them for the fault handler.
+  Test both paths with `jit_csel` and `jit_nzcv_fault`.
+- `flags_match_pstate_` (host flags already published or loaded by a BRCOND, unchanged since) lets exits and
   `clobber_flags` skip the store; every flag setter must clear it, and only public
   Lean compiles use it (`host_flags_match_pstate()`). NZCV lives in `CPU::nzcv_host` as the
   `lahf; seto al` image (N bit 15, Z bit 14, bit 8 = x86 CF = NOT ARM C, V bit 0):
@@ -273,8 +278,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - `SIMD_STRUCT_LANE` is the single-lane `LD1`/`ST1` and the LD2-LD4/ST2-ST4 single-structure form: one element of each named
   register at `base + i*size`, with the post-index as separate IR. It is a cached vector op, not a memory boundary: a load
   reads *and* writes its destination so the other lanes stay in the allocator's XMM, and `compile_simd_lane_` inserts with
-  `pinsrd`/`pinsrw`/`pinsrb` or extracts with `pextr*` in the live slot. QEMU is the reference for the semantics: only the
-  named lane changes, a 64-bit arrangement keeps its upper half (it is not cleared), and the post-index moves by `count*size`;
+  `pinsrq`/`pinsrd`/`pinsrw`/`pinsrb` or extracts with `pextr*` in the live slot. For single-register D-lane LD1/ST1,
+  Q selects the lane. Low D lanes of multi-register forms still use the helper. QEMU checks that only the
+  named lane changes, a 64-bit arrangement keeps its upper half and the immediate post-index moves by `count*size`.
   `jit_neon_struct` checks all four element sizes and both widths. Hosts without SSE4.1 step the instruction through
   `emit_call_interp`. XMM0 is its only scratch; adding a clobber set or `memory_operands` would turn it back into a boundary.
 - `SMADDL`/`UMADDL`/`SMSUBL`/`UMSUBL` (and `smull`, `umull`, `smnegl`, `umnegl`) are not IR ops: the translator lowers them to `SEXT`/`ZEXT`
@@ -302,6 +308,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `access_unguarded` allows it. A 16-byte access keeps its page checks in its own tail: the shared cold stubs exist
   for widths up to 8 (`flush_deferred_guards` checks `g.width`). Pairs, register lists and lane forms of several
   registers keep `emit_memory_guard`. `jit_neon_struct` faults each of these at a page edge, with software guards too.
+- `SIMD_SCALAR_DUP` overwrites the whole destination. Read the source first even for an alias
+  and clear all bits above the selected element (`jit_scalar_dup`).
 - `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert
   reads Vd). Their cache-off paths read and write `cpu.v`, and a cached operand without an XMM would fall to
   `emit_call_interp`, which the allocator does not expect: the admission scan guarantees the XMMs.

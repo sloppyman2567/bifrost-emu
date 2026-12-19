@@ -1316,7 +1316,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             if (eager_uses) note_vreg_use(v, static_cast<uint16_t>(i));
             if (v > highest_used) highest_used = v;
         });
-        if (rp_mirrors_ && block_has_side_exit_ && !has_brcond_skip && !no_opt_ && fault_sites_)
+        // A straight-line block can also overwrite a register across a
+        // faultable access. Its fault tail is the only observer in that case.
+        if (rp_mirrors_ && !has_brcond_skip && !no_opt_ && fault_sites_)
             plan_carry_writes(ir_block.insts);
         vreg_last_use_high_ = highest_used;
         // Carry can extend a value to an implicit observer, and releasing

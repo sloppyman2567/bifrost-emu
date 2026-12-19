@@ -179,6 +179,22 @@ static void native_load_branch(int key) {
     const uint64_t signed_arg = key < 8 ? (uint64_t)key : INT64_MAX;
     const uint32_t overflow = flags_of(ADD, 1, signed_arg, 1);
     for (int fail = 0; fail <= 1; ++fail) {
+        // ADD carry is set and Z is clear only for the wrapped input.
+        // Check both the signal frame and the following selects.
+        const uint64_t arg = key < 8 ? (uint64_t)key : UINT64_MAX;
+        uint64_t hi, lo, flags;
+        expected_x19 = arg;
+        expected_nzcv = flags_of(ADD, 1, arg, 2);
+        const int before = faults;
+        __asm__ volatile(
+            "adr x9, 1f\n str x9, [%[epc]]\n mov x19, %[arg]\n b 2f\n"
+            "2: cmn x19, #2\n 1: str x19, [%[dst]]\n"
+            "csel %[hi], x19, xzr, hi\n csel %[lo], x19, xzr, ls\n mrs %[flags], nzcv"
+            : [hi] "=&r"(hi), [lo] "=&r"(lo), [flags] "=&r"(flags)
+            : [epc] "r"(&expected_pc), [arg] "r"(arg), [dst] "r"(fail ? (void *)page : &scratch)
+            : "x9", "x19", "cc", "memory");
+        if (faults != before + fail || flags != expected_nzcv || (!fail && scratch != arg) ||
+            hi != (key >= 8 ? arg : 0) || lo != (key < 8 ? arg : 0)) ++bad;
         LOAD_BRANCH("ands w19, w19, #0xf", "eq", word, masked,
                     masked ? 0 : 0x40000000u, !masked, fail);
         LOAD_BRANCH("ands x19, x19, #0xff00", "cc", word << 8, masked64,

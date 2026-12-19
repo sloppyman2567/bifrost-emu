@@ -92,8 +92,9 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                     // One element per named register, at base + i*size; every other lane keeps its
                     // value (QEMU keeps the upper half of a 64-bit arrangement). The block stays
                     // alive: the guard steps the instruction on a fault, so no register has changed.
-                    // `.1D` (Q=0) has no encoding, and a list wrapping past V31 keeps the helper.
-                    if((p.size!=8 || p.q) && unsigned(p.first)+p.count<=32) {
+                    // For LD1/ST1 of a D lane, Q selects the lane, not the vector width.
+                    // Keep the helper for wrapping lists and low D lanes of LD2–4/ST2–4.
+                    if((p.size!=8 || p.q || p.count==1) && unsigned(p.first)+p.count<=32) {
                         const uint16_t base=load_arm_reg(block,d.rn,true);
                         block.insts.push_back(IRInst::make_struct_lane(base,p,cur_pc));
                         if(p.post) {

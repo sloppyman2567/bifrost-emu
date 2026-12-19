@@ -148,6 +148,7 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
         case IROp::SIMD_FP_ARITH:
         case IROp::SIMD_LOGICAL:
             read(inst.src1); read(inst.src2); write(inst.dest); return true;
+        case IROp::SIMD_SCALAR_DUP:
         case IROp::SIMD_FP_UNARY:
             read(inst.src1); write(inst.dest); return true;
         case IROp::SIMD_PERMUTE:  // ZIP/UZP/TRN: both sources, whole destination

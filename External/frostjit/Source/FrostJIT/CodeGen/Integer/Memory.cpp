@@ -104,21 +104,22 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
     memory_fault_stub_ = 0;
-    // Keep an already-published NZCV through a direct integer MOV/MOVZX
-    // into the adjacent B.cond. There is no returning software gate on the
-    // unguarded path, and the registered fault still reads NZCV from CPU.
+    // An unguarded integer access emits a flag-neutral MOV. Publish
+    // NZCV for the fault handler but keep RFLAGS for a nearby select or
+    // branch. Each half of a pair must qualify independently.
     bool keep_host_nzcv = false;
-    if (unguarded && load && fp_xmm < 0 && flags_in_host_ && !fp_raw_flags_live() &&
-        !nzcv_lazy_.active && flag_scan_active_ && skip_fixups_.empty() &&
-        !decoded.is_vec && !decoded.writeback && !decoded.pc_relative && decoded.opc_ls == 1 &&
-        (decoded.cls == InstClass::LDR_IMM || decoded.cls == InstClass::LDR_UNS ||
-         decoded.cls == InstClass::LDR_REG) &&
-        cur_insts_ && cur_op_index_ + 2 < cur_insts_->size() && !sext_load_requested(inst)) {
-        const auto& write = (*cur_insts_)[cur_op_index_ + 1];
-        const auto& branch = (*cur_insts_)[cur_op_index_ + 2];
-        keep_host_nzcv = write.op == IROp::STORE_REG && !write.is_fp_store() &&
-            write.src1 == inst.dest && write.arm_pc == inst.arm_pc &&
-            branch.op == IROp::BRCOND;
+    if (unguarded && flags_in_host_ && !fp_raw_flags_live() && !nzcv_lazy_.active &&
+        flag_scan_active_ && skip_fixups_.empty() && cur_insts_ && !decoded.is_vec &&
+        !decoded.writeback && !decoded.pc_relative && !data_tbi() &&
+        (!load || !sext_load_requested(inst))) {
+        for (size_t i = cur_op_index_ + 1; i < cur_insts_->size() && i <= cur_op_index_ + 5; ++i) {
+            const auto& next = (*cur_insts_)[i];
+            if (next.op == IROp::NOP || (next.op == IROp::LOAD_REG && !next.is_fp_load()) ||
+                (next.op == IROp::STORE_REG && !next.is_fp_store()) ||
+                (next.op == inst.op && next.arm_pc == inst.arm_pc)) continue;
+            keep_host_nzcv = next.op == IROp::CSEL || next.op == IROp::BRCOND;
+            break;
+        }
     }
     if (keep_host_nzcv) {
         if (!host_flags_match_pstate()) {

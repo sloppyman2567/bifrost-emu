@@ -87,7 +87,9 @@ Inside generated code, not every guest value is in its canonical CPU slot. NZCV 
 in host flags, vectors in XMM registers and the saved guest PC can lag behind a chain.
 An exit, helper or fault that can observe state must receive the right values at its own
 guest instruction boundary. Preserve that contract before folding a write or moving it
-past a branch or memory operation.
+past a branch or memory operation. In eligible Carry blocks a register write that
+a later write replaces can stay in a temporary, even across a conditional select.
+A fault or side exit in between still publishes the earlier value.
 
 ### Registered native memory faults
 
@@ -120,6 +122,9 @@ An AND with a zero-extended 32-bit immediate can use a 32-bit host AND
 even for an X result. This does not change width-sensitive flag setting.
 Bitfield lowering uses small immediates for low-field masks when they fit.
 BMI2 variable shifts can take a loop-pinned count without a separate copy.
+Conditional selects can use live host flags directly, including unsigned HI and LS
+after an addition. A direct unguarded integer load or store can keep those flags
+for a nearby select or branch while saving a copy for fault recovery.
 See [the integer emitters](../Source/FrostJIT/CodeGen/Integer/) and the source contracts
 for the supported paths.
 
@@ -140,6 +145,9 @@ In a loop, a helper or interpreter step first stores every cached vector the loo
 a value written later in the body can still be pending from the previous pass.
 Native scalar arithmetic does not generally model every guest FP mode, exception flag or trap.
 The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and tests.
+Scalar lane moves can extract an element in XMM registers and clear all remaining
+bits. Single-register LD1 and ST1 handle either 64-bit lane inline, preserving the
+other lane and updating the base only after a successful access.
 Indexed packed FMA takes the old accumulator directly from its pin.
 Scalar FMA can update its accumulator in place when an earlier scalar operation
 cleared all bits above the result. A NaN exit restores the saved accumulator

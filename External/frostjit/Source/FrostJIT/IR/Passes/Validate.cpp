@@ -53,8 +53,8 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
             }
             case IROp::SIMD_STRUCT_LANE: {
                 auto p=inst.native_structure_params();
-                if ((p.size!=1 && p.size!=2 && p.size!=4 && p.size!=8) || (p.size==8 && !p.q) ||
-                    !p.single || p.replicate || p.structure<1 || p.structure>4 ||
+                if ((p.size!=1 && p.size!=2 && p.size!=4 && p.size!=8) || (p.size==8 && p.lane!=unsigned(p.q)) ||
+                    (p.size==8 && !p.q && p.count!=1) || !p.single || p.replicate || p.structure<1 || p.structure>4 ||
                     p.count<1 || p.count>4 || p.first+p.count>32 || p.lane*p.size>=16) {
                     std::fprintf(out,"[ir-validate] invalid structure lane descriptor\n"); ok=false;
                 }

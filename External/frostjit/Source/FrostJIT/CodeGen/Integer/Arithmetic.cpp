@@ -759,57 +759,18 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             //   CSNEG Rd = cond ? Rn : -Rm
             //
             // Strategy (register-resident, no full flush):
-            //   1. Ensure flags in host RFLAGS (targeted FLAGS3 flush when
-            //      loading from pstate — preserves vregs in every other reg,
-            //      BRCOND/CCMP precedent; the old flush_all_vregs+
-            //      invalidate_all_vregs evicted everything and made every
-            //      CSEL in a loop body nuke the register cache).
-            //   2. Ensure both operands in their own registers
-            //      (ensure_two_vregs — variant-2-safe) — no RAX/RCX staging.
-            //   3. d = fresh reg excluding both operands; compute the ELSE
-            //      value into d (mov/lea/not/neg). CSINC uses LEA (flags-
-            //      free); CSINV/CSNEG pushfq/popfq around the transform.
-            //   4. cmovcc d, s1 — cond TRUE selects the then-value. CMOV
-            //      reads RFLAGS without modifying them.
-            //   5. HI/LS carry inversion: cmc before the cmovcc and a
-            //      RESTORING cmc after (the old emitter never restored CF —
-            //      a later flag consumer or the epilogue materialize would
-            //      see the flipped carry when flags were already in host).
-            //
-            // Carry polarity: arm_cond_to_x86() assumes SUB convention
-            // (ARM C = NOT x86 CF). When flags came from ADD/TST
-            // (carry_is_direct), CS/CC need swapped mapping, HI/LS need cmc.
-            // If we loaded flags from pstate, the flags in pstate are
-            // already correct and the epilogue should NOT re-materialize.
-            // If we didn't load (flags were already in host), the epilogue
-            // must still materialize them.
-            bool loaded_from_pstate = !flags_in_host_;
-            // Direct-carry HI/LS (flags from ADD/TST still in host): the
-            // resolver's cmc mapping assumes the SUB convention — cmc+JA
-            // would compute the INVERTED selection. The old full-flush
-            // emitter got this right for free (it always reloaded flags
-            // from pstate, which normalizes CF). Round-trip via pstate
-            // here: materialize the in-host flags, then the normal load
-            // path below re-establishes them with SUB convention.
-            if (flags_in_host_ && !flags_from_sub_ &&
-                (cp.cond & 0xE) == 0x8) {
-                materialize_flags_to_pstate();  // sets flags_in_host_ = false
-                loaded_from_pstate = true;      // pstate is now current; the
-                                                // epilogue must NOT re-materialize
-            }
-            if (!flags_in_host_) {
-                constexpr uint16_t FLAGS3 =
-                    (1u << RAX) | (1u << RCX) | (1u << RDX);
-                flush_dirty_host_regs(FLAGS3);
-                flush_scratch_host_regs(FLAGS3);
+            // The reload only clobbers RAX. Keep RCX/RDX and their live
+            // operands in place. For ADD/TST the resolver swaps CS/CC and
+            // requests a temporary CMC around HI/LS. Both selection paths
+            // restore CF before another consumer or fault can observe it.
+            const bool loaded_from_pstate = !flags_in_host_;
+            if (loaded_from_pstate) {
+                flush_invalidate_host_regs(1u << RAX);
                 emit_load_flags_from_pstate();
-                invalidate_host_regs(FLAGS3);
-                flags_in_host_ = true; flags_match_pstate_ = false;
-                flags_from_sub_ = true;  // CF is now in SUB convention
+                flags_in_host_ = true;
+                flags_match_pstate_ = false;
+                flags_from_sub_ = true;
             }
-            // Resolve condition code. With flags_from_sub_=true (SUB convention,
-            // whether originally from SUB or normalized after loading),
-            // resolve_arm_cond_with_carry uses the default mapping.
             bool need_cmc = false;
             uint8_t cc = resolve_arm_cond_with_carry(cp.cond, need_cmc);
             // W-form fusion: the next op is a ZEXT 32 reading only this result.
@@ -819,14 +780,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 // architectural destination is committed eagerly.
                 if (inst.dest <= 31) store_reg_to_vreg(inst.dest, d);
                 set_vreg_reg(inst.dest, d);
-                // If we loaded flags from pstate, clear flags_in_host_ so the
-                // epilogue doesn't re-materialize. The flags in pstate are
-                // already correct (CSEL doesn't modify flags). Re-materializing
-                // with the loaded x86 flags would corrupt the C flag: the load
-                // inverted CF based on the from_sub bit, and materialize(false)
-                // would set ARM C = x86 CF (the inverted value), losing the C.
-                // If flags were already in host (not loaded), keep flags_in_host_
-                // so the epilogue materializes them normally.
+                // Reloaded flags are already published. Otherwise keep the
+                // producer's original convention live for later consumers.
                 if (loaded_from_pstate) flags_in_host_ = false;
             };
             // CSET (cond ? 1 : 0, either way round): setcc + movzx, no operand
