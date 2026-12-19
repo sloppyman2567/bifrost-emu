@@ -36,7 +36,8 @@ is written relative to this folder.
   target, its options or a `frost_cpu_*` function breaks it.
 - The version is `FROST_VERSION_*` in `Include/FrostJIT/frost_cpu.h` (`frost_cpu_version()` returns the linked
   library's), separate from Bifrost's and numbered the same way: a minor bump for a release with new things, a major one
-  for a milestone or a change Machcompat must adapt to. Bump it only when asked.
+  for a milestone or a change Machcompat must adapt to. Bump it only when asked, and keep the version in the first
+  line of `README.md` in step.
 
 ## Working rules
 
