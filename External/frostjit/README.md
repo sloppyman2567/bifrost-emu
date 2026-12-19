@@ -1,6 +1,6 @@
 # FrostJIT
 
-FrostJIT runs AArch64 user code on x86-64 Linux. It's the CPU core of
+FrostJIT 1.0.0 is a fast ARM64 CPU library for x86-64 Linux. It's the CPU core of
 [Bifrost](https://github.com/sloppyman2567/bifrost-emu): a JIT that translates guest code to x86-64 as it runs, a
 reference interpreter, guest memory, and the `frost::CPU` API that puts them together as a library.
 
