@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host-native memcpy/memmove/memset (Source/System/Core/NativeLibc.hpp): the fixtures give the same results with the
+# Host-native memcpy/memmove/memset (External/frostjit/Source/System/Core/NativeLibc.hpp): the fixtures give the same results with the
 # native path on and off, it runs where it should (a static musl binary through its .symtab, a dynamic glibc binary
 # through the linker's ifunc-resolved symbols, several threads) and stays off where it must (BIFROST_NO_NATIVE_LIBC,
 # the interpreter, differential replay, which would re-run the guest routine for one block and diverge).
@@ -8,7 +8,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
 if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
 # Relative to the repository root: a sandboxed run (BIFROST_ROOT) resolves an absolute path inside the rootfs.
-single=Tests/Unit/jit_native_libc.elf
+single=External/frostjit/Tests/Unit/jit_native_libc.elf
 glibc=Tests/Unit/jit_native_libc_glibc.elf
 threads=Tests/Unit/test_native_libc_mt.elf
 for f in "$single" "$threads"; do

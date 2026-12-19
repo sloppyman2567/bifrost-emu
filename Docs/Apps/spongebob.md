@@ -83,7 +83,7 @@ fallback profile diffed across one equip (`BIFROST_FALLBACK_PROFILE` with
 `%p`, per process) listed the instructions the repack interpreted. Run against
 QEMU, vector `FCVTL` (half to single, `0x0E217800`) returned garbage: only the
 single-to-double form was implemented. Related half-precision and NaN defects
-were fixed with it; see [the JIT guide](../archive/JIT-history.md#half-precision-conversions-and-arm-nan-results-2026-10-12).
+were fixed with it; see [the JIT guide](../../External/frostjit/Docs/archive/JIT-history.md#half-precision-conversions-and-arm-nan-results-2026-10-12).
 The user confirmed the character, portrait and lobby draw correctly afterwards.
 Native-density rendering was ruled out first with `BIFROST_ANDROID_LOGICAL_PIXELS=1`.
 
@@ -95,7 +95,7 @@ logged instruction bytes; the emulated `/proc/self/maps` has no file names):
 a NULL class at `+0x135`, a garbage array allocation, and a Boehm free-list
 link containing the text `mscorlib`. Two threads had allocated the same
 object. The cause was a replayed STLR store releasing the GC allocation lock
-held by another thread; see [the JIT guide](../Development/JIT.md#guest-memory-barriers).
+held by another thread; see [the JIT guide](../../External/frostjit/Docs/JIT.md#guest-memory-barriers).
 The crash is rare in the game (a 240 s unattended run did not reproduce it);
 the guest fixtures reproduce it in most runs.
 

@@ -8,7 +8,7 @@
 // FP register (e.g. the voxel game's chunk math). No libm, static-friendly
 // so `make setup-tests` can build it.
 //
-// Reference: interpreter semantics in Source/Interpreter/FloatSIMD/Dispatch.cpp (0x5E200800).
+// Reference: interpreter semantics in External/frostjit/Source/Interpreter/FloatSIMD/Dispatch.cpp (0x5E200800).
 
 #include <stdio.h>
 #include <stdint.h>

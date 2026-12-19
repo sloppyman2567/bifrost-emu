@@ -37,9 +37,9 @@ and `BIFROST_ZSTD` / `BIFROST_HOST_ZSTD` select the guest / host fixtures.
   result. All W-form shifts now carry width 32; constant folding also truncates
   the source and result and interprets bit 31 as the sign for SAR.
 
-`Tests/Unit/jit_variable_shift_source.c` checks all four variable shift/rotate
+`External/frostjit/Tests/Unit/jit_variable_shift_source.c` checks all four variable shift/rotate
 operations at both widths for 256 count values, preserving high packed bits and
-bits outside the effective count. `Tests/Unit/jit_shifted_operand_width.c` checks
+bits outside the effective count. `External/frostjit/Tests/Unit/jit_shifted_operand_width.c` checks
 shifted W operands with nonzero upper X bits, including a block-local constant
 fold. Both focused tests fail on the pre-fix build and pass after the repairs.
 

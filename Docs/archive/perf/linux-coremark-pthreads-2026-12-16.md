@@ -1,7 +1,7 @@
 # Linux CoreMark with one to eight workers
 
 December 16, 2026 · [Performance overview](../../Development/PERFORMANCE.md#coremark-several-threads) ·
-[Historical rc.1 measurements](../JIT-history.md#coremark-native-and-multithreaded-2026-11-25)
+[Historical rc.1 measurements](../../../External/frostjit/Docs/archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25)
 
 ## Results
 

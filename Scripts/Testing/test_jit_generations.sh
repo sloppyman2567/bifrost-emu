@@ -8,7 +8,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
-fixture="$repo/Tests/Unit/jit_cache_generations.elf"
+fixture="$repo/External/frostjit/Tests/Unit/jit_cache_generations.elf"
 if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
 if [[ ! -f "$fixture" ]]; then echo "Missing $(basename "$fixture"); build with make cross" >&2; exit 1; fi
 logs=$(mktemp -d /tmp/bifrost-generations-test.XXXXXX)

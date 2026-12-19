@@ -169,7 +169,7 @@ cd Scripts/Android && QT_QPA_PLATFORM=offscreen python3 test_android_package.py 
 
 Tested on a Ryzen 7 5800X3D at `f5b67318` plus the working tree; no game was run. Overhead numbers are from
 `mtbench` (a throwaway guest fixture of eleven kernels kept outside the repository), median of five, ST vs the same
-kernel with an idle second vCPU, against a clean `e7ed1b3c` build; they are in [JIT.md](JIT-history.md#mt-preemption-epoch-forward-edges-and-cell-calls-2026-10-23).
+kernel with an idle second vCPU, against a clean `e7ed1b3c` build; they are in [JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#mt-preemption-epoch-forward-edges-and-cell-calls-2026-10-23).
 
 Passed: `test_jit_mt` (all five modes), `test_jit_mt_publication` (default and `BIFROST_NO_CHAIN_SKIP=1`),
 `test_jit_tier2_discovery/feedback/measure/mutex` (20 promotion-stress runs), `test_jit_cache`,
@@ -1028,7 +1028,7 @@ CoreMark pairs at 110,000 iterations validate all five CRCs, with median
 scores 9,971.897/9,911.696 iterations/s. Five measured zstd compression
 pairs on a deterministic 16 MiB input take median process CPU
 177.342/179.026 ms; each decompression round trip matches SHA-256. Compile
-time and measurement limits are in the [JIT guide](JIT-history.md#allocation-costs-mixed-fp-and-region-layouts-2026-10-16).
+time and measurement limits are in the [JIT guide](../../External/frostjit/Docs/archive/JIT-history.md#allocation-costs-mixed-fp-and-region-layouts-2026-10-16).
 Temporary harnesses, logs, binaries and JSON results remain under `/tmp`.
 Actual gameplay and hitch reduction on this executable are not established.
 
@@ -1069,7 +1069,7 @@ A temporary harness executes the actual 31-instruction Unity block from the
 SpongeBob capture. Its complete vector outputs, architectural NZCV and written
 memory match QEMU and the interpreter before and after the change. Internal
 JIT `pstate` bit 27 is excluded from the architectural NZCV comparison. The
-[JIT guide](JIT-history.md#cached-integer-simd-2026-10-15) records generated-code and
+[JIT guide](../../External/frostjit/Docs/archive/JIT-history.md#cached-integer-simd-2026-10-15) records generated-code and
 timing results with their scope. The already-running SpongeBob session was
 preserved on its original executable; hat-change latency on the new binary
 has not been measured.
@@ -1101,7 +1101,7 @@ broader SIMD/FP/fault selection passes 41/41 with IR and scalar allocator
 validation. `make verify TARGET=build/release-sdl1-gl1/bifrost-emu` passes
 87 differential fixtures and seven threaded result oracles, and
 `make generated-check` passes. Independent QEMU runs validate both temporary
-pressure benchmarks; [JIT.md](JIT-history.md#tier-1-vector-allocation-under-pressure-2026-10-15)
+pressure benchmarks; [JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#tier-1-vector-allocation-under-pressure-2026-10-15)
 records the FMA gain and the remaining FADD regression explicitly.
 The final strict suite passes 326/326 in JIT and 317/317 in the interpreter
 with nine expected skips. SDL/GL executable/library and separate headless
@@ -1149,7 +1149,7 @@ The SDL/GL executable/library and separate headless executable/library build;
 pass (87 differential fixtures and seven threaded oracle runs). The broader
 SIMD/FP/memory-recovery selection passes 42/42 in JIT and 41/41 in the
 interpreter with one JIT-only skip. Synthetic performance observations and
-their bounds are recorded in [JIT.md](JIT-history.md#inline-pixel-conversion-helpers-2026-10-15).
+their bounds are recorded in [JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#inline-pixel-conversion-helpers-2026-10-15).
 The full strict JIT suite also passes 326/326, including its real-world
 binaries and dynamic-linker checks; the complete interpreter suite was not
 repeated for this change.
@@ -1267,7 +1267,7 @@ also passes both polynomial fixtures, including interpreter CRC execution.
 
 The live Azur Lane captures use the installed game, GPU access, boundary traces
 and per-process fallback inventories. The final profile has 9,451 samples with
-zero loss; see [JIT measurement limits](JIT-history.md#azur-lane-polynomial-instructions-2026-10-15).
+zero loss; see [JIT measurement limits](../../External/frostjit/Docs/archive/JIT-history.md#azur-lane-polynomial-instructions-2026-10-15).
 The native profiling launch used the installed managed root with a temporary
 read-only launcher DEX and a native host DNS bridge, without the normal Python
 session/process supervisor. Cross-process WebView behavior is therefore outside
@@ -1331,7 +1331,7 @@ this bounded check.
 
 ## Tier-1 hot-path code reduction (2026-10-14)
 
-The codegen/dispatch batch described in [JIT.md](JIT-history.md#tier-1-hot-path-code-reduction-2026-10-14)
+The codegen/dispatch batch described in [JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#tier-1-hot-path-code-reduction-2026-10-14)
 passed the following checks with host-device access:
 
 - SDL/GL executable/library and separate headless executable/library builds;
@@ -2299,7 +2299,7 @@ established by these checks.
 
 ## Planned codegen and CoreMark acceptance
 
-The [state-retention codegen plan](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)
+The [state-retention codegen plan](../../External/frostjit/Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)
 and [roadmap milestones](roadmap-2026-11-25.md#jit-codegen-retain-guest-state-across-hot-regions)
 are future work. Use these acceptance gates as each stage is implemented:
 
@@ -2700,7 +2700,7 @@ This is the headless `onCreate` checkpoint, with zero presented frames; it
 does not establish gameplay performance or rendering correctness. Existing
 interactive sessions were left running on their original binaries.
 The scoped vector-throughput and data-mapping benchmarks, their results,
-and the remaining native-FP semantic gaps are documented in [JIT.md](../Development/JIT.md).
+and the remaining native-FP semantic gaps are documented in [JIT.md](../../External/frostjit/Docs/JIT.md).
 
 ### SpongeBob managed Activity creation (2026-10-07)
 
@@ -2776,7 +2776,7 @@ times, including startup and translation, using the same binary with/without
 These synthetic observations show about 0–9% shorter execution in this sample;
 they do not establish game FPS gains or results on another Linux host. The
 signal API/context and async-signal-safety design were checked against Linux
-man-pages linked from [JIT.md](../Development/JIT.md#registered-native-memory-faults).
+man-pages linked from [JIT.md](../../External/frostjit/Docs/JIT.md#registered-native-memory-faults).
 
 ### Guest memory as one host reservation (2026-10-07)
 
@@ -3430,7 +3430,7 @@ checks pass in both engines.
 per-thread/JIT-owner sampler registration and the full reserved growth range.
 It uses deterministic range checks rather than statistical sample thresholds
 and is not another guest-inventory entry. Optional dispatch statistics expose
-both cache ways and table lookups; see [JIT.md](../Development/JIT.md).
+both cache ways and table lookups; see [JIT.md](../../External/frostjit/Docs/JIT.md).
 
 ### Guest-call helpers
 
@@ -3707,7 +3707,7 @@ result (`build/android-spongebob-stubs-final/jit.json`).
 The remaining stop is unhandled `frecps v3.4s,v16.4s,v18.4s` (0x4e32fe03),
 raising guest SIGILL. SQLite file-locking errors and broader GL mapping
 semantics remain separate gaps. See [runtime details](../Development/Android/ANDROID_RUNTIME.md)
-and [instruction/graphics trace](../Development/JIT.md).
+and [instruction/graphics trace](../../External/frostjit/Docs/JIT.md).
 
 
 ### Synchronous signal-wait follow-up (2026-10-07)

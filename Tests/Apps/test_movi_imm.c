@@ -2,9 +2,9 @@
 //
 // The 0x0F0004xx encodings share the SHIFT table's SSHR mask, so they used
 // to be swallowed as "esize=1 shift" and fell back to CALL_INTERP. Now they
-// are native JIT code (Family::MODIMM from Tools/CodeGen/simd_dp.txt). This
+// are native JIT code (Family::MODIMM from External/frostjit/Tools/CodeGen/simd_dp.txt). This
 // test pins the exact encodings with .inst and checks the full 128-bit
-// result, mirroring the interpreter block in Source/Interpreter/FloatSIMD/Dispatch.cpp.
+// result, mirroring the interpreter block in External/frostjit/Source/Interpreter/FloatSIMD/Dispatch.cpp.
 //
 // No libm, static-friendly so `make setup-tests` can build it.
 

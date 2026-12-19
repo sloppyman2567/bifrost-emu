@@ -20,13 +20,11 @@
 #
 # Directory layout (see Docs/Development/ARCHITECTURE.md):
 #
-#   Source/FrostJIT/     — JIT: IR, Compiler, CodeGen, RegisterAlloc,
-#                          Backend, Runtime
-#   Source/Interpreter/  — Decoder, Core (integer/branch), FloatSIMD
-#   Source/System/       — Core, Memory, Loader, Syscalls, VFS, Android,
-#                          Graphics, Audio, API
-#   Include/             — public Bifrost/ API + Generated/ opgen tables
-# Includes are spelled relative to Source/ or Include/.
+#   External/frostjit/   — the CPU core (FrostJIT, interpreter, guest memory, frost::CPU), with its own
+#                          Source/, Include/, tests and build rules (frostjit.mk, included below)
+#   Source/System/       — Core, Loader, Syscalls, VFS, Android, Graphics, Audio, API
+#   Include/             — public Bifrost/ API + Generated/ tables
+# Includes are spelled relative to Source/ or Include/, in Bifrost or in the core.
 
 # Host tools found off PATH (Scripts/Setup/find-host-tools.sh links them into build/host-bin, e.g. debugfs
 # from /usr/sbin) and the SDL3 that Tools/Fetch/fetch-sdl3.py builds into Tools/sdl3 are visible to every
@@ -45,10 +43,10 @@ BUILD_PROFILE ?= release
 # `make debug` builds the debug profile with ASan and UBSan. These are defaults set here, not command-line values: a command-line
 # CXXFLAGS would override every `CXXFLAGS +=` below (the ffmpeg flags, and the generated-include path of CacheRecording.cpp).
 ifeq ($(BUILD_PROFILE),debug)
-CXXFLAGS ?= -O0 -g -std=c++20 -pthread -Wall -Wextra -fsanitize=address,undefined -I$(INCDIR) -ISource -MMD -MP
+CXXFLAGS ?= -O0 -g -std=c++20 -pthread -Wall -Wextra -fsanitize=address,undefined -I$(INCDIR) -ISource $(FROST_INCLUDES) -MMD -MP
 LDFLAGS  ?= -pthread -fsanitize=address,undefined
 endif
-CXXFLAGS ?= -O3 -std=c++20 -pthread -Wall -Wextra -I$(INCDIR) -ISource -MMD -MP
+CXXFLAGS ?= -O3 -std=c++20 -pthread -Wall -Wextra -I$(INCDIR) -ISource $(FROST_INCLUDES) -MMD -MP
 LDFLAGS  ?= -pthread
 
 # Android's host-backed Codec2 transport. Builds without these optional host
@@ -74,7 +72,6 @@ TARGET   ?= $(BUILD_DIR)/bifrost-emu
 # The emulator build that install-asgard.py records as the one an installed Asgard belongs with (Scripts/Android/android_pairing.py).
 export BIFROST_BUILT_EMULATOR := $(TARGET)
 LIB      := $(OBJDIR)/libbifrost.a
-FROST_LIB := $(OBJDIR)/libfrostjit.a
 DESKTOP_LIB := $(OBJDIR)/libbifrost-desktop.so
 CONFIG_STAMP := $(OBJDIR)/.build-config
 SOURCE_STAMP := $(OBJDIR)/.source-list
@@ -82,9 +79,19 @@ MUSL_CC ?= Tools/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc
 GLIBC_CC ?= Tools/aarch64-linux-gnu-cross/bin/aarch64-none-linux-gnu-gcc
 CROSS_CC ?= $(MUSL_CC)
 
+# The CPU core: its sources, libfrostjit.a, its checks and its generated tables. Bifrost's own switch header also
+# keys the JIT disk cache.
+FROST_DIR := External/frostjit
+FROST_SWITCH_HEADERS := Source/System/Core/DebugFlags.hpp
+include $(FROST_DIR)/frostjit.mk
+# The included rules come first; a bare `make` still builds `all`.
+.DEFAULT_GOAL := all
+
 # Auto-discover all .cpp under Source/ except the C API (added to
-# LIB_SOURCES below so libbifrost.a exposes Bifrost.h), plus Source/Main.cpp.
-SOURCES  := $(shell find Source -name '*.cpp' -not -path 'Source/System/API/*' -not -path 'Source/FrostCPU/*' -not -path Source/Main.cpp | sort) Source/Main.cpp
+# LIB_SOURCES below so libbifrost.a exposes Bifrost.h), plus Source/Main.cpp and the core's
+# sources (FROST_SOURCES: everything but the standalone frost::CPU wrapper).
+SOURCES  := $(shell find Source -name '*.cpp' -not -path 'Source/System/API/*' -not -path Source/Main.cpp | sort) \
+    $(FROST_SOURCES) Source/Main.cpp
 ifeq ($(USE_TRACY),1)
 ifeq ($(wildcard Tools/tracy/public/TracyClient.cpp),)
 $(error USE_TRACY=1 needs the Tracy sources: run Tools/Fetch/fetch-tracy.sh)
@@ -97,7 +104,7 @@ LDFLAGS  += -ldl
 SOURCES  += Tools/tracy/public/TracyClient.cpp
 endif
 OBJECTS  := $(patsubst %.cpp,$(OBJDIR)/%.o,$(SOURCES))
-DEPS     := $(OBJECTS:.o=.d)   # auto-generated header dependency files
+DEPS     += $(OBJECTS:.o=.d)   # auto-generated header dependency files
 
 # Library objects (everything except Source/Main.cpp, PLUS the C API wrapper)
 # and the native bridge adapter (if libffi is available, see below).
@@ -117,24 +124,6 @@ else
 endif
 LIB_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(LIB_SOURCES))
 
-# Standalone FrostJIT CPU library (no Bifrost OS layer): FrostJIT + interpreter +
-# guest Memory/CPU + Source/FrostCPU (frost::CPU and its C API).
-FROST_LIB_SOURCES := $(filter-out Source/FrostJIT/Runtime/EmulatorBridge.cpp,$(filter Source/FrostJIT/%,$(SOURCES))) \
-    $(shell find Source/Interpreter -name '*.cpp' | sort) \
-    Source/System/Memory/Memory.cpp Source/System/Memory/Allocation.cpp \
-    Source/System/Memory/Discard.cpp Source/System/Memory/HostUserfault.cpp \
-    Source/System/Core/DecodeCache.cpp \
-    $(shell find Source/FrostCPU -name '*.cpp' | sort)
-# The headers the core may include: its own folders plus the shared headers it owns outside them. `core-include-check`
-# compiles FROST_LIB_SOURCES against these alone.
-FROST_LIB_HEADERS := $(shell find Source/FrostJIT Source/Interpreter Source/FrostCPU Source/System/Memory Include/FrostJIT \
-        \( -name '*.hpp' -o -name '*.h' -o -name '*.inc' \) | sort) \
-    Source/System/Core/CPU.hpp Source/System/Core/CoreDebugFlags.hpp Source/System/Core/SignalAbi.hpp \
-    Source/System/Core/ExclusiveMonitor.hpp Source/System/Core/HostPagePolicy.hpp Source/System/Core/NativeLibc.hpp \
-    Source/System/Core/TracyProfile.hpp Include/Bifrost/Types.hpp \
-    Include/Generated/SIMDTable.hpp Include/Generated/FixedPointTable.hpp Include/Generated/NativeSimdTable.hpp
-FROST_LIB_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(FROST_LIB_SOURCES))
-DEPS += $(FROST_LIB_OBJECTS:.o=.d) $(OBJDIR)/Tests/Unit/frost_cpu_api.d
 # Source/System/API/*.o files generate .d files via the pattern rule below, but DEPS above
 # only covered OBJECTS (Source/* + main) — the api objects' deps were never
 # included, so a header layout change left stale api objects in libbifrost.a
@@ -143,7 +132,7 @@ DEPS += $(LIB_OBJECTS:.o=.d)
 # host test objects get their own .d files from the explicit recipes below.
 DEPS += $(OBJDIR)/test_capi_host.d $(OBJDIR)/test_nb_host.d
 
-HEADERS  := $(shell find Include Source -name '*.hpp' -o -name '*.h')
+HEADERS  := $(shell find Include Source $(FROST_DIR)/Include $(FROST_DIR)/Source -name '*.hpp' -o -name '*.h')
 
 ifeq ($(USE_SDL2),1)
     SDL2_CFLAGS ?= $(shell sdl2-config --cflags 2>/dev/null)
@@ -190,41 +179,6 @@ ifneq ($(USE_TRACY),1)
 endif
 endif
 endif
-
-# Regenerate the opcode-decode tables (SIMDTable.hpp) from the specs.
-# Requires python3. The generated headers are committed, so a plain `make`
-# does NOT invoke this; run `make opgen` explicitly when a spec changes.
-OPGEN_SPECS := Tools/CodeGen/simd_dp.txt
-OPGEN_GEN   := Tools/CodeGen/opgen.py
-OPGEN_OUTS  := Include/Generated/SIMDTable.hpp
-
-opgen: $(OPGEN_OUTS)
-
-$(OPGEN_OUTS): $(OPGEN_SPECS) $(OPGEN_GEN)
-	python3 Tools/CodeGen/opgen.py $(OPGEN_SPECS) $@
-
-# CI/navigation guard: fail if the committed generated header has drifted
-# from the spec (i.e. someone edited the spec but forgot `make opgen`).
-opgen-check:
-	python3 Tools/CodeGen/opgen.py --check $(OPGEN_SPECS) $(OPGEN_OUTS)
-
-# Native SIMD helper encodings: one spec drives FrostJIT's classifier and a
-# generated guest test checked against QEMU hashes (nativegen-expect needs
-# qemu-aarch64 and the cross toolchain; commit the refreshed expectations).
-NATIVEGEN_ARGS := Tools/CodeGen/native_simd.txt Tools/CodeGen/native_simd_expected.txt \
-	Include/Generated/NativeSimdTable.hpp Tests/Unit/jit_native_simd_gen.c
-
-nativegen:
-	python3 Tools/CodeGen/nativegen.py $(NATIVEGEN_ARGS)
-
-nativegen-check:
-	python3 Tools/CodeGen/nativegen.py --check $(NATIVEGEN_ARGS)
-
-nativegen-expect: nativegen
-	$(MAKE) cross SRC=Tests/Unit/jit_native_simd_gen.c OUT=Tests/Unit/jit_native_simd_gen.elf
-	qemu-aarch64 Tests/Unit/jit_native_simd_gen.elf gen > Tools/CodeGen/native_simd_expected.txt
-	python3 Tools/CodeGen/nativegen.py $(NATIVEGEN_ARGS)
-	$(MAKE) cross SRC=Tests/Unit/jit_native_simd_gen.c OUT=Tests/Unit/jit_native_simd_gen.elf
 
 # GraphicThunk symbol-signature table (same pattern as the SIMD_DP decode
 # tables above): Tools/CodeGen/thunk_dp.txt is the single source of truth
@@ -352,24 +306,6 @@ egl-check:
 thunk-hdr-check:
 	python3 Tools/CodeGen/thunkhdrcheck.py $(THUNK_SPECS) || true
 
-# FP fixed-point conversion decode table (same pattern as SIMD_DP above):
-# Tools/CodeGen/fp_fixconv.txt is the single source of truth for which
-# SCVTF/UCVTF/FCVTZS/FCVTZU #fbits form is which (GPR vs FP register
-# source/dest). Generated into Include/Generated/FixedPointTable.hpp, consumed by
-# the interpreter (Dispatch.cpp), the IR translator (FloatSIMD.cpp)
-# and the JIT block heuristic (BlockCompiler.cpp).
-FPFIX_SPECS := Tools/CodeGen/fp_fixconv.txt
-FPFIX_GEN   := Tools/CodeGen/fpgen.py
-FPFIX_OUTS  := Include/Generated/FixedPointTable.hpp
-
-opgen-fpfixed: $(FPFIX_OUTS)
-
-$(FPFIX_OUTS): $(FPFIX_SPECS) $(FPFIX_GEN)
-	python3 Tools/CodeGen/fpgen.py $(FPFIX_SPECS) $@
-
-opgen-fpfixed-check:
-	python3 Tools/CodeGen/fpgen.py --check $(FPFIX_SPECS) $(FPFIX_OUTS)
-
 # Asgard uses the same metadata implementation without starting a child before its app scope.
 $(DESKTOP_LIB): Source/System/Graphics/Display/DesktopRegistry.cpp Source/System/Graphics/Display/DesktopRegistry.hpp $(CONFIG_STAMP)
 	@mkdir -p $(dir $@)
@@ -413,22 +349,6 @@ $(SOURCE_STAMP): FORCE
 	@printf '%s\n' $(SOURCES) $(LIB_SOURCES) > $@.tmp
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
-# The persistent JIT cache fingerprints the value of every BIFROST_* switch the
-# JIT and the debug flags read (Source/FrostJIT/Runtime/CacheRecording.cpp).
-# Listed from the sources on every build (the quoted names in CoreDebugFlags.hpp
-# and DebugFlags.hpp and any getenv("BIFROST_...") in Source/FrostJIT), so a new
-# switch cannot be missed; the file is replaced only when the list changes.
-JIT_SWITCHES := $(OBJDIR)/generated/JitCodegenSwitches.inc
-$(JIT_SWITCHES): FORCE
-	@mkdir -p $(dir $@)
-	@{ grep -rhoE 'getenv\("BIFROST_[A-Z0-9_]+"' Source/FrostJIT; \
-	   grep -hoE '"BIFROST_[A-Z0-9_]+"' Source/System/Core/CoreDebugFlags.hpp Source/System/Core/DebugFlags.hpp; } | \
-	  grep -oE 'BIFROST_[A-Z0-9_]+' | grep -vE '^BIFROST_JIT_(DISK_CACHE.*|CACHE_APP)$$|^BIFROST_WINDOW_STATS' | \
-	  LC_ALL=C sort -u | sed 's/.*/"&",/' > $@.tmp
-	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
-$(OBJDIR)/Source/FrostJIT/Runtime/CacheRecording.o: $(JIT_SWITCHES)
-$(OBJDIR)/Source/FrostJIT/Runtime/CacheRecording.o: private CXXFLAGS += -I$(OBJDIR)/generated
-
 # Pattern rule: compile any .cpp under Source/ or Source/Main.cpp to an object under BUILD_DIR.
 # Header dependencies are auto-tracked via -MMD -MP (see DEPS above).
 $(OBJDIR)/%.o: %.cpp
@@ -450,39 +370,6 @@ $(LIB): $(LIB_OBJECTS) $(SOURCE_STAMP) Makefile
 	ar rcs $@.tmp $(LIB_OBJECTS)
 	mv $@.tmp $@
 	@echo "Built $@ (excludes Source/Main.cpp; link your own driver)"
-
-# Standalone FrostJIT CPU library (Include/FrostJIT/FrostCPU.hpp).
-.PHONY: frostlib lib-frost test-frost-cpu core-include-check
-frostlib: $(FROST_LIB)
-lib-frost: $(FROST_LIB)
-	cp $(FROST_LIB) libfrostjit.a
-
-$(FROST_LIB): $(FROST_LIB_OBJECTS) Makefile
-	@rm -f $@.tmp
-	ar rcs $@.tmp $(FROST_LIB_OBJECTS)
-	mv $@.tmp $@
-	@echo "Built $@ (standalone FrostJIT CPU library; link with -pthread -ldl)"
-
-test-frost-cpu: $(FROST_LIB) $(OBJDIR)/Tests/Unit/frost_cpu_api.o
-	$(CXX) -pthread $(OBJDIR)/Tests/Unit/frost_cpu_api.o $(FROST_LIB) -ldl -o $(OBJDIR)/frost_cpu_api
-	$(OBJDIR)/frost_cpu_api
-	BIFROST_NO_CHAIN_SKIP=1 $(OBJDIR)/frost_cpu_api
-
-# frost-run: the CPU core's own runner for static AArch64 Linux programs (Tests/FrostRun/). It sees only the public
-# Include/FrostJIT API (no -ISource) and links only libfrostjit.a. `make test-frost-run` runs the JIT fixtures on it.
-.PHONY: frost-run test-frost-run
-FROST_RUN_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(sort $(wildcard Tests/FrostRun/*.cpp)))
-DEPS += $(FROST_RUN_OBJECTS:.o=.d)
-$(FROST_RUN_OBJECTS): private CXXFLAGS := $(filter-out -ISource,$(CXXFLAGS))
-frost-run: $(OBJDIR)/frost-run
-$(OBJDIR)/frost-run: $(FROST_RUN_OBJECTS) $(FROST_LIB)
-	$(CXX) -pthread $(FROST_RUN_OBJECTS) $(FROST_LIB) -ldl -o $@
-test-frost-run: $(OBJDIR)/frost-run
-	@bash Scripts/Testing/test_frost_run.sh $(OBJDIR)/frost-run
-
-# The core's sources compile against FROST_LIB_HEADERS alone (a Bifrost header fails there, though -ISource finds it).
-core-include-check: $(JIT_SWITCHES)
-	@CXX="$(CXX)" bash Scripts/Testing/check_core_includes.sh $(OBJDIR)/generated "$(FROST_LIB_SOURCES)" "$(FROST_LIB_HEADERS)"
 
 # Debug + ASan/UBSan build uses isolated objects and can coexist with release.
 debug:
@@ -512,14 +399,14 @@ check-fwd: $(TARGET)
 # JIT is the default execution mode. The first loop runs every .elf
 # under the JIT (with stdin redirected from /dev/null so interactive
 # programs don't block). The second loop runs the JIT-specific
-# regression suite (Tests/Unit/jit_*.elf) under the interpreter (--no-jit)
+# regression suite (External/frostjit/Tests/Unit/jit_*.elf) under the interpreter (--no-jit)
 # to catch decoder/interpreter drift. Interactive programs that need
 # real stdin (echo, repl, sh, fgets_test, cat-with-args) and the
 # infinite `yes` program are excluded from the auto-loop -- run them
 # by hand.
 test: $(TARGET)
 	@echo "--- Running test suite (JIT, default) ---"
-	@for f in Tests/Asm/*.elf Tests/Unit/*.elf Tests/Apps/*.elf; do \
+	@for f in Tests/Asm/*.elf Tests/Unit/*.elf $(FROST_DIR)/Tests/Unit/*.elf Tests/Apps/*.elf; do \
 	case "$$f" in \
 	*/echo.elf|*/repl.elf|*/sh.elf|*/fgets_test.elf|*/yes.elf|*/cat.elf|*/tr.elf) \
 	echo "--- skipping interactive/infinite: $$f ---"; continue;; \
@@ -529,7 +416,7 @@ test: $(TARGET)
 	|| echo "FAILED (rc=$$?): $$f"; \
 	done
 	@echo "--- Running JIT regression suite under interpreter (--no-jit) ---"
-	@for f in Tests/Unit/jit_*.elf; do \
+	@for f in $(FROST_DIR)/Tests/Unit/jit_*.elf; do \
 	echo "--- $$f (interp) ---"; \
 	timeout 10 ./$(TARGET) --no-jit $$f </dev/null \
 	|| echo "FAILED (rc=$$?): $$f"; \
@@ -544,7 +431,7 @@ verify: $(TARGET) test-register-passing-plan test-native-simd-helpers test-guest
 
 
 # Cross-compile a test program with the bundled musl toolchain.
-# Usage: make cross SRC=Tests/Unit/jit_csel.c OUT=Tests/Unit/jit_csel.elf
+# Usage: make cross SRC=Tests/Unit/hello.c OUT=Tests/Unit/hello.elf
 cross:
 	@if [ -z "$(SRC)" ] || [ -z "$(OUT)" ]; then \
 	echo "Usage: make cross SRC=<file.c> OUT=<file.elf>"; exit 1; \
@@ -625,7 +512,7 @@ install-check:
 			$(if $(filter 1,$(INSTALL_EXISTING)),,--strict) || status=$$?; \
 	fi; \
 	case "$$status" in 0) exit 0 ;; 3) exit 1 ;; esac; \
-	[ "$(INSTALL_EXISTING)" = 1 ] || { newer=$$(find Source Include Plugins -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.inc' \) -newer "$(TARGET)" -print -quit 2>/dev/null); \
+	[ "$(INSTALL_EXISTING)" = 1 ] || { newer=$$(find Source Include Plugins $(FROST_DIR)/Source $(FROST_DIR)/Include -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.inc' \) -newer "$(TARGET)" -print -quit 2>/dev/null); \
 	if [ -n "$$newer" ]; then \
 		echo "error: $(TARGET) is older than $$newer. Run make as your user first (so root owns no build files), then sudo make install." >&2; exit 1; \
 	fi; }
@@ -774,7 +661,7 @@ GLIBC_DYN_SRCS := \
 MUSL_DYN_PAIRS := Tests/Apps/hello_dyn_musl.elf:Tests/Apps/hello_dyn.c \
 	Tests/Apps/test_dyn_full_musl.elf:Tests/Apps/test_dyn_full.c
 GLIBC_DYN_PAIRS := Tests/Apps/hello_dyn_glibc.elf:Tests/Apps/hello_dyn.c \
-	Tests/Unit/jit_native_libc_glibc.elf:Tests/Unit/jit_native_libc.c
+	Tests/Unit/jit_native_libc_glibc.elf:$(FROST_DIR)/Tests/Unit/jit_native_libc.c
 
 # `make setup-tests` fetches the toolchains (if missing) and cross-
 # compiles the test .elf files — it does NOT run the test suite or build
@@ -793,7 +680,7 @@ setup-tests:
 	fi
 	@CC="$(MUSL_CC)"; \
 	count=0; \
-	for src in Tests/Unit/*.c Tests/Apps/*.c; do \
+	for src in Tests/Unit/*.c $(FROST_DIR)/Tests/Unit/*.c Tests/Apps/*.c; do \
 		[ -f "$$src" ] || continue; \
 		case " $(GLIBC_DYN_SRCS) " in *" $$src "*) continue ;; esac; \
 		case "$$src" in Tests/Unit/test_capi.c|Tests/Unit/nb_lib.c) continue ;; esac; \
@@ -915,12 +802,6 @@ test-register-passing-plan:
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CXXFLAGS) Tests/Host/register_passing_plan.cpp -o $(OBJDIR)/register_passing_plan $(LDFLAGS)
 	./$(OBJDIR)/register_passing_plan
-
-.PHONY: test-native-simd-helpers
-test-native-simd-helpers:
-	@mkdir -p $(OBJDIR)
-	$(CXX) $(CXXFLAGS) Tests/Host/native_simd_helpers.cpp Source/FrostJIT/CodeGen/Native/NativeSIMD.cpp Source/System/Core/DecodeCache.cpp -o $(OBJDIR)/native_simd_helpers $(LDFLAGS)
-	./$(OBJDIR)/native_simd_helpers Tools/CodeGen/native_simd_expected.txt
 
 .PHONY: test-guest-debugger-before-fork
 test-guest-debugger-before-fork: $(LIB)

@@ -25,7 +25,7 @@ with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
 FrostJIT now keeps more values in host registers across loop iterations and branches, skips redundant flag saves
 and reuses address registers in some NEON loops without skipping memory checks. See [what got faster](../Development/PERFORMANCE.md).
 
-Before [extending register passing](../Development/JIT.md#planned-codegen-retaining-guest-state-across-regions)
+Before [extending register passing](../../External/frostjit/Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)
 to nested calls, find a game where saving and reloading those registers causes a repeatable slowdown.
 Compare CPU time, startup and frame times in the same scene before and after the change.
 
@@ -146,8 +146,8 @@ no follow-up run has confirmed it.
 - Move the register-passing and vector-cache state out of `FrostJIT.hpp` the way the pre-scan tables went, and pull the four pre-scans that
   are still inline out of `translate_block`.
 - Move the CPU core (FrostJIT, the interpreter and guest memory) into its own repository, so Machcompat can use it without
-  all of Bifrost. The core already builds from its own headers only and runs most JIT tests on its own small runner. Next
-  is moving its files into one folder.
+  all of Bifrost. Its files are now in `External/frostjit/`, which builds and tests on its own. Next is giving that folder
+  its own repository and pulling it back into Bifrost.
 
 ### Testing
 

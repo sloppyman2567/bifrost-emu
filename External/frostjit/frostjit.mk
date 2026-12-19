@@ -1,0 +1,121 @@
+# frostjit.mk — how to build and check the CPU core (FrostJIT, the interpreter, guest memory and the frost::CPU API).
+#
+# Included by the core's own Makefile and by a host's (Bifrost's). Before including it, set:
+#   FROST_DIR   this folder, relative to make's directory ("." in the core's own Makefile)
+#   OBJDIR      the object directory; CXX and CXXFLAGS (with $(FROST_INCLUDES)); MUSL_CC for the guest fixtures
+#   FROST_SWITCH_HEADERS (optional) more headers whose quoted BIFROST_* names key the JIT disk cache
+# The includer provides the pattern rule $(OBJDIR)/%.o: %.cpp and the FORCE target.
+
+FROST_PREFIX   := $(if $(filter .,$(FROST_DIR)),,$(FROST_DIR)/)
+FROST_INCLUDES := -I$(FROST_PREFIX)Include -I$(FROST_PREFIX)Source
+
+# Sources a host compiles into its own program, and the standalone wrapper (frost::CPU, its C API and the standalone
+# definitions of the host hooks) that only libfrostjit.a carries.
+FROST_SOURCES     := $(shell find $(FROST_PREFIX)Source -name '*.cpp' -not -path '$(FROST_PREFIX)Source/FrostCPU/*' | sort)
+FROST_CPU_SOURCES := $(shell find $(FROST_PREFIX)Source/FrostCPU -name '*.cpp' | sort)
+FROST_LIB_SOURCES := $(FROST_SOURCES) $(FROST_CPU_SOURCES)
+FROST_LIB_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(FROST_LIB_SOURCES))
+FROST_LIB         := $(OBJDIR)/libfrostjit.a
+FROST_TEST_OBJECTS := $(OBJDIR)/$(FROST_PREFIX)Tests/Unit/frost_cpu_api.o
+DEPS += $(FROST_LIB_OBJECTS:.o=.d) $(FROST_TEST_OBJECTS:.o=.d)
+
+.PHONY: frostlib lib-frost test-frost-cpu core-include-check frost-run test-frost-run frost-fixtures \
+        test-native-simd-helpers opgen opgen-check opgen-fpfixed opgen-fpfixed-check nativegen nativegen-check \
+        nativegen-expect frost-generated-check
+
+# ── libfrostjit.a ─────────────────────────────────────────────────────────
+frostlib: $(FROST_LIB)
+lib-frost: $(FROST_LIB)
+	cp $(FROST_LIB) libfrostjit.a
+
+$(FROST_LIB): $(FROST_LIB_OBJECTS)
+	@rm -f $@.tmp
+	ar rcs $@.tmp $(FROST_LIB_OBJECTS)
+	mv $@.tmp $@
+	@echo "Built $@ (standalone FrostJIT CPU library; link with -pthread -ldl)"
+
+# The persistent JIT cache fingerprints the value of every BIFROST_* switch the JIT and the debug flags read
+# (Source/FrostJIT/Runtime/CacheRecording.cpp): the quoted names in CoreDebugFlags.hpp and FROST_SWITCH_HEADERS, and
+# any getenv("BIFROST_...") in Source/FrostJIT. Listed on every build, replaced only when the list changes.
+FROST_SWITCH_HEADERS += $(FROST_PREFIX)Source/System/Core/CoreDebugFlags.hpp
+JIT_SWITCHES := $(OBJDIR)/generated/JitCodegenSwitches.inc
+$(JIT_SWITCHES): FORCE
+	@mkdir -p $(dir $@)
+	@{ grep -rhoE 'getenv\("BIFROST_[A-Z0-9_]+"' $(FROST_PREFIX)Source/FrostJIT; \
+	   grep -hoE '"BIFROST_[A-Z0-9_]+"' $(FROST_SWITCH_HEADERS); } | \
+	  grep -oE 'BIFROST_[A-Z0-9_]+' | grep -vE '^BIFROST_JIT_(DISK_CACHE.*|CACHE_APP)$$|^BIFROST_WINDOW_STATS' | \
+	  LC_ALL=C sort -u | sed 's/.*/"&",/' > $@.tmp
+	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
+$(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/CacheRecording.o: $(JIT_SWITCHES)
+$(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/CacheRecording.o: private CXXFLAGS += -I$(OBJDIR)/generated
+
+# ── Checks ────────────────────────────────────────────────────────────────
+test-frost-cpu: $(FROST_LIB) $(FROST_TEST_OBJECTS)
+	$(CXX) -pthread $(FROST_TEST_OBJECTS) $(FROST_LIB) -ldl -o $(OBJDIR)/frost_cpu_api
+	$(OBJDIR)/frost_cpu_api
+	BIFROST_NO_CHAIN_SKIP=1 $(OBJDIR)/frost_cpu_api
+
+# The core's sources compile with only the core's include folders (a host header fails here, though the host's
+# build finds it).
+core-include-check: $(JIT_SWITCHES)
+	@CXX="$(CXX)" bash $(FROST_PREFIX)Scripts/Testing/check_core_includes.sh $(OBJDIR)/generated $(FROST_LIB_SOURCES)
+
+# frost-run (Tests/FrostRun/): runs static AArch64 Linux programs on libfrostjit.a. It sees only Include/ (every other
+# -I is dropped), so it uses the public API alone. `make test-frost-run` runs the JIT fixtures on it.
+FROST_RUN_OBJECTS := $(patsubst %.cpp,$(OBJDIR)/%.o,$(sort $(wildcard $(FROST_PREFIX)Tests/FrostRun/*.cpp)))
+DEPS += $(FROST_RUN_OBJECTS:.o=.d)
+$(FROST_RUN_OBJECTS): private CXXFLAGS := $(filter-out -I%,$(CXXFLAGS)) -I$(FROST_PREFIX)Include
+frost-run: $(OBJDIR)/frost-run
+$(OBJDIR)/frost-run: $(FROST_RUN_OBJECTS) $(FROST_LIB)
+	$(CXX) -pthread $(FROST_RUN_OBJECTS) $(FROST_LIB) -ldl -o $@
+test-frost-run: $(OBJDIR)/frost-run
+	@bash $(FROST_PREFIX)Scripts/Testing/test_frost_run.sh $(OBJDIR)/frost-run
+
+# The guest fixtures (Tests/Unit/jit_*.c), static musl programs: make frost-fixtures MUSL_CC=aarch64-linux-musl-gcc
+FROST_FIXTURES := $(patsubst %.c,%.elf,$(sort $(wildcard $(FROST_PREFIX)Tests/Unit/jit_*.c)))
+frost-fixtures: $(FROST_FIXTURES)
+$(FROST_PREFIX)Tests/Unit/%.elf: $(FROST_PREFIX)Tests/Unit/%.c
+	$(MUSL_CC) -static -O2 -o $@ $<
+
+test-native-simd-helpers:
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CXXFLAGS) $(FROST_PREFIX)Tests/Host/native_simd_helpers.cpp \
+	  $(FROST_PREFIX)Source/FrostJIT/CodeGen/Native/NativeSIMD.cpp $(FROST_PREFIX)Source/System/Core/DecodeCache.cpp \
+	  -o $(OBJDIR)/native_simd_helpers $(LDFLAGS)
+	$(OBJDIR)/native_simd_helpers $(FROST_PREFIX)Tools/CodeGen/native_simd_expected.txt
+
+# ── Generated tables ──────────────────────────────────────────────────────
+# The headers are committed, so a plain build never runs these; run the generator target after editing a spec.
+# The generators run from this folder, so the paths they write into the headers stay relative to it.
+FROST_GEN = cd $(FROST_DIR) && python3
+
+# SIMD data-processing decode table (Include/Generated/SIMDTable.hpp) from Tools/CodeGen/simd_dp.txt.
+OPGEN_ARGS := Tools/CodeGen/simd_dp.txt Include/Generated/SIMDTable.hpp
+opgen:
+	$(FROST_GEN) Tools/CodeGen/opgen.py $(OPGEN_ARGS)
+opgen-check:
+	$(FROST_GEN) Tools/CodeGen/opgen.py --check $(OPGEN_ARGS)
+
+# SCVTF/UCVTF/FCVTZS/FCVTZU #fbits forms (Include/Generated/FixedPointTable.hpp) from Tools/CodeGen/fp_fixconv.txt,
+# used by the interpreter, the IR translator and the block heuristic.
+FPFIX_ARGS := Tools/CodeGen/fp_fixconv.txt Include/Generated/FixedPointTable.hpp
+opgen-fpfixed:
+	$(FROST_GEN) Tools/CodeGen/fpgen.py $(FPFIX_ARGS)
+opgen-fpfixed-check:
+	$(FROST_GEN) Tools/CodeGen/fpgen.py --check $(FPFIX_ARGS)
+
+# Native SIMD helper encodings: one spec drives FrostJIT's classifier and a generated guest test checked against
+# QEMU hashes (nativegen-expect needs qemu-aarch64 and MUSL_CC; commit the refreshed expectations).
+NATIVEGEN_ARGS := Tools/CodeGen/native_simd.txt Tools/CodeGen/native_simd_expected.txt \
+	Include/Generated/NativeSimdTable.hpp Tests/Unit/jit_native_simd_gen.c
+nativegen:
+	$(FROST_GEN) Tools/CodeGen/nativegen.py $(NATIVEGEN_ARGS)
+nativegen-check:
+	$(FROST_GEN) Tools/CodeGen/nativegen.py --check $(NATIVEGEN_ARGS)
+nativegen-expect: nativegen
+	$(MUSL_CC) -static -O2 -o $(FROST_PREFIX)Tests/Unit/jit_native_simd_gen.elf $(FROST_PREFIX)Tests/Unit/jit_native_simd_gen.c
+	qemu-aarch64 $(FROST_PREFIX)Tests/Unit/jit_native_simd_gen.elf gen > $(FROST_PREFIX)Tools/CodeGen/native_simd_expected.txt
+	$(FROST_GEN) Tools/CodeGen/nativegen.py $(NATIVEGEN_ARGS)
+	$(MUSL_CC) -static -O2 -o $(FROST_PREFIX)Tests/Unit/jit_native_simd_gen.elf $(FROST_PREFIX)Tests/Unit/jit_native_simd_gen.c
+
+frost-generated-check: opgen-check opgen-fpfixed-check nativegen-check

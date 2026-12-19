@@ -7,7 +7,10 @@ graphics/audio adapters.
 ## Where things are
 
 - [Docs/Development/ARCHITECTURE.md](Docs/Development/ARCHITECTURE.md): source layout, subsystem ownership and entry points. Start here.
-- [Docs/Development/JIT.md](Docs/Development/JIT.md): **read before any JIT, shared decoder or IR work.** Keep it short (how it works now). [Docs/Development/PROFILING.md](Docs/Development/PROFILING.md): profiler and trace switches.
+- `External/frostjit/`: the CPU core (FrostJIT, interpreter, guest memory, `libfrostjit.a`), kept ready to become its own
+  repository: its own build file (`frostjit.mk`, which the Makefile includes), docs and rules. Write paths inside it
+  relative to that folder in its docs, and name Bifrost files as Bifrost's.
+- [External/frostjit/Docs/JIT.md](External/frostjit/Docs/JIT.md): **read before any JIT, shared decoder or IR work.** Keep it short (how it works now). [Docs/Development/PROFILING.md](Docs/Development/PROFILING.md): profiler and trace switches.
 - [Docs/Development/TESTS.md](Docs/Development/TESTS.md), [Docs/Development/ROOTFS.md](Docs/Development/ROOTFS.md), `Docs/Development/Android/`: tests, guest rootfs, Android runtime.
 - [Docs/Players/INSTALL.md](Docs/Players/INSTALL.md): the plain install, update and remove steps for people; keep it in step with the README quick start
   and the site's Install page (`Tools/Site/install.html`).
@@ -17,7 +20,7 @@ graphics/audio adapters.
   `Guest/` (guest-side code), `Scripts/` and `Tools/` (setup, launcher, site).
 - The version lives in `Include/Bifrost/Version.hpp`; keep README, Makefile, sample config, rootfs `os-release` and
   `Docs/Project/CHANGELOG.md` in step with it. The CPU core has its own version, `FROST_VERSION_*` in
-  `Include/FrostJIT/frost_cpu.h` (see `Source/FrostJIT/AGENTS.md`); a Bifrost version bump leaves it alone.
+  `External/frostjit/Include/FrostJIT/frost_cpu.h` (see `External/frostjit/Source/FrostJIT/AGENTS.md`); a Bifrost version bump leaves it alone.
 
 ## Working rules
 
@@ -34,11 +37,11 @@ graphics/audio adapters.
   never push without explicit approval.
 - Update the docs after the change. Guides describe how things work now; history goes to `Docs/archive/`.
 - Sweep for stale text before committing (root rule): `git grep` every removed or renamed op, function, switch and file, read the
-  comments around each edited declaration and emitter, and recheck the section in `Docs/Development/JIT.md`, `Docs/Project/roadmap.md`,
+  comments around each edited declaration and emitter, and recheck the section in `External/frostjit/Docs/JIT.md`, `Docs/Project/roadmap.md`,
   `Docs/Project/CHANGELOG.md`, `Docs/archive/` and the nearest `AGENTS.md`. A new history section can make an older "not measured" or
   "next section" line wrong.
 - Keep throwaway probes and logs outside the repository. Diagnostic switches belong in
-  `Source/System/Core/CoreDebugFlags.hpp` (anything the CPU core reads, `dbg()`) or `DebugFlags.hpp` (Bifrost only,
+  `External/frostjit/Source/System/Core/CoreDebugFlags.hpp` (anything the CPU core reads, `dbg()`) or `DebugFlags.hpp` (Bifrost only,
   `sys_dbg()`), not in repeated `getenv` calls.
 - Name files after what they implement, never "misc", "common" or "core".
 - A new script with a shebang needs `git update-index --chmod=+x PATH` (`core.fileMode` is false here).
@@ -95,8 +98,7 @@ optional fixtures and remaining limitations: a passing build or smoke launch doe
 
 ## Child DOX Index
 
-- `Source/FrostJIT/AGENTS.md` — compiler, IR, code generation, register allocation, and caching.
-- `Source/Interpreter/AGENTS.md` — shared decoder and reference instruction semantics.
+- `External/frostjit/AGENTS.md` — the CPU core's rail: its layout, host contract and build; it indexes the FrostJIT,
+  interpreter, guest memory and frost-run guides.
 - `Source/System/AGENTS.md` — memory, loader, syscalls, VFS, Android and host integration; narrower guides live
   beside those subsystems.
-- `Tests/FrostRun/AGENTS.md` — `frost-run`, the CPU core's runner for static programs on the public API, and its fixture list.

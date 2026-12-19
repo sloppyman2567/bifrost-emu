@@ -75,7 +75,7 @@ builds the headless library inside that limit (the library's timestamps fit; the
 
 ### Saturating narrowing shifts (2026-11-23)
 
-`Tests/Unit/jit_shrn_sat.c` (`run_tests.sh` entry `jit_shrn_sat`) builds the instruction word for every one of SQSHRN, UQSHRN,
+`External/frostjit/Tests/Unit/jit_shrn_sat.c` (`run_tests.sh` entry `jit_shrn_sat`) builds the instruction word for every one of SQSHRN, UQSHRN,
 SQRSHRN, UQRSHRN, SQSHRUN and SQRSHRUN at every shift for 16-, 32- and 64-bit source lanes, in both destination halves and with
 `Vd == Vn`, runs each on lanes at the rounding, saturation and sign boundaries plus pseudo-random ones, and compares the
 result and FPSR.QC with an exact `__int128` model (32,257 checks); a last loop keeps the source in a vector register. The
@@ -84,7 +84,7 @@ or without the rounding add. It does not run a host without SSE4.1.
 
 ### In-place pin updates (2026-11-23)
 
-`Tests/Unit/jit_pin_inplace.c` (`run_tests.sh` entry `jit_pin_inplace`) runs self-loops that update pinned registers in the
+`External/frostjit/Tests/Unit/jit_pin_inplace.c` (`run_tests.sh` entry `jit_pin_inplace`) runs self-loops that update pinned registers in the
 shapes the optimisation takes: a counter in `x0` with a later reader of the new value, 64-bit add/sub/eor/orr, 32-bit
 add/sub/eor/mul, the old value read before the update, a `madd`, each checked against plain C for several trip counts, and a
 faulting load on either side of the update (the registers in the signal frame must show the update done or not). It passes
@@ -99,7 +99,7 @@ are rewritten before the final store. It does not run threads or a game.
 
 ### Six pinned registers in loops (2026-12-08)
 
-`Tests/Unit/jit_extra_pins.c` (`run_tests.sh` entry `jit_extra_pins`) runs self-loops that keep RSI and RDI pinned beside R12 to R15:
+`External/frostjit/Tests/Unit/jit_extra_pins.c` (`run_tests.sh` entry `jit_extra_pins`) runs self-loops that keep RSI and RDI pinned beside R12 to R15:
 `b.hi`, `cbnz` and `tbnz` back edges with seven or more live registers (CoreMark's matrix loop shape), more temporaries than the
 registers left beside the pins, six registers rewritten every pass, and a fault in the middle of a loop that must report every
 register as it is. Each case runs once with one thread and again after a second thread starts. Differential replay compiles loops
@@ -126,16 +126,16 @@ Bifrost leaves Android signal restart behavior unchanged.
 
 `Tests/Apps/test_alarm_spin.c` (`run_tests.sh` entry `alarm_spin`) sets an alarm and spins in `main` until its handler runs,
 then does the same inside a called function. Without the single-threaded epoch poll the JIT run never got the signal; it now
-passes in about two seconds with and without the JIT. `Tests/Unit/frost_cpu_api.cpp` (`make test-frost-cpu`, part of `make verify`
+passes in about two seconds with and without the JIT. `External/frostjit/Tests/Unit/frost_cpu_api.cpp` (`make test-frost-cpu`, part of `make verify`
 and run in both chain layouts) calls `frost::CPU::stop()` from a second thread while `run()` spins in four loop shapes (an
 unconditional loop, a `cbz` to itself, a loop in a called function and a loop across two blocks) and expects `Stopped` within
 five seconds. Neither covers a signal that arrives while a guest callback runs above live generated frames.
 
 ### The CPU core's own runner (2026-12-18)
 
-`make test-frost-run` runs the JIT fixtures on `frost-run` (`Tests/FrostRun/`), which links only `libfrostjit.a` and uses
-only `Include/FrostJIT/FrostCPU.hpp`. Each fixture runs once with the JIT and once with `--no-jit`, and passes when it exits
-0. 109 of the 134 fixtures run there. The other 25, listed in `Scripts/Testing/test_frost_run.sh`, need a signal delivered
+`make test-frost-run` runs the JIT fixtures on `frost-run` (`External/frostjit/Tests/FrostRun/`), which links only `libfrostjit.a` and uses
+only `External/frostjit/Include/FrostJIT/FrostCPU.hpp`. Each fixture runs once with the JIT and once with `--no-jit`, and passes when it exits
+0. 109 of the 134 fixtures run there. The other 25, listed in `External/frostjit/Scripts/Testing/test_frost_run.sh`, need a signal delivered
 to their own handler, fork, interval timers, userfaultfd or a cache directory, so they still run only under `bifrost-emu`.
 frost-run stops every thread for `mmap`, `munmap`, `mprotect` and thread creation, so the threaded fixtures there never
 change memory while other threads run translated code. `bifrost-emu` still covers that race.
@@ -168,7 +168,7 @@ thread names, GL symbol zones, frames, and the fork program with a viewer connec
 
 ### Mid-block conditional exits (2026-11-24)
 
-`Tests/Unit/jit_side_exit.c` and `Scripts/Testing/test_jit_side_exit.sh` (`run_tests.sh` entry `jit_side_exit`, also a threaded oracle in
+`External/frostjit/Tests/Unit/jit_side_exit.c` and `Scripts/Testing/test_jit_side_exit.sh` (`run_tests.sh` entry `jit_side_exit`, also a threaded oracle in
 `make verify`) run hand-written loops (a list walk, a byte scan with four carried registers, two exits in one loop, a loop faulting
 mid-iteration, one loop per ARM condition for `b.cond` on edge values, and `tbz`/`tbnz` on bits 0 and 63) against C, check that a fault shows the finished iterations' registers in the signal frame, and repeat the loops on five threads, with
 exits on and off, chaining off, the ordinary frame layout and IR validation. With exits on, `-v` must report at least forty blocks formed with a
@@ -176,15 +176,15 @@ mid-block exit. `carried_flags` and `carried_flags_bit` read NZCV after an exit 
 
 ### Several threads translating at once (2026-11-25)
 
-`Tests/Unit/jit_mt_compile.c` (`run_tests.sh` entry `jit_mt_compile`, also a threaded oracle in `make verify`) has eight threads run 1,200 generated
+`External/frostjit/Tests/Unit/jit_mt_compile.c` (`run_tests.sh` entry `jit_mt_compile`, also a threaded oracle in `make verify`) has eight threads run 1,200 generated
 functions each, once, and 400 shared ones. Every seventh function loads from and stores to an unmapped page, with the faults counted exactly; one thread
 keeps rewriting a function the others call, and one forks three times. A model in C gives every result. `jit_mt_compile.elf THREADS FUNCTIONS FORKS`
-sets the sizes. One run rarely shows a race: loop it, with a small `kCodeChunk` ([contract](../../Source/FrostJIT/AGENTS.md)). It does not cover
+sets the sizes. One run rarely shows a race: loop it, with a small `kCodeChunk` ([contract](../../External/frostjit/Source/FrostJIT/AGENTS.md)). It does not cover
 signals other than its own faults, code-cache recycling and renewal (`jit_generations`) or a game.
 
 ### Carry follows the hot side of an exit (2026-11-24)
 
-`Tests/Unit/jit_carry_follow.c` and `Scripts/Testing/test_jit_carry_follow.sh` (`run_tests.sh` entry `jit_carry_follow`, also a threaded oracle in
+`External/frostjit/Tests/Unit/jit_carry_follow.c` and `Scripts/Testing/test_jit_carry_follow.sh` (`run_tests.sh` entry `jit_carry_follow`, also a threaded oracle in
 `make verify`) run loops with a forward `cbnz`, `tbnz` or `b.ne` whose direction comes from a pattern array (always taken, never, taken for bit 1
 only, alternating, mostly), in phases so a branch is flipped and flipped back, and a loop that reads a flag set before the branch on both sides of
 it, and a loop with a call before the branch and one at its target (the flipped block reaches the two-call limit at that call), against C, then repeat them on four threads (each with its own pattern array: a shared one made the fixture fail with Carry off). They run with
@@ -200,7 +200,7 @@ exits are not recorded).
 
 ### Register passing (2026-11-24)
 
-`Tests/Unit/jit_reg_pass.c` and `Scripts/Testing/test_jit_reg_pass.sh` (`run_tests.sh` entry `jit_reg_pass`, also a threaded oracle in `make verify`) run
+`External/frostjit/Tests/Unit/jit_reg_pass.c` and `Scripts/Testing/test_jit_reg_pass.sh` (`run_tests.sh` entry `jit_reg_pass`, also a threaded oracle in `make verify`) run
 hand-written block chains (unconditional branches, a diamond, registers moved between each other across edges, a call in the middle of a chain,
 a block reading registers three predecessors write, a register handed over blocks that do not touch it, a block whose predecessors hold different
 parts of its entry registers, a pinned loop with changing and invariant inputs, and a loop faulting mid-iteration) against C, check that the signal frame shows the finished
@@ -212,7 +212,7 @@ A last run keeps the default, Lean first: `-v` must report blocks given Carry an
 
 ### NZCV at a fault inside a block (2026-11-29)
 
-`Tests/Unit/jit_nzcv_fault.c` (`run_tests.sh` entry `jit_nzcv_fault`, also a threaded oracle in `make verify`) sets the flags with `cmp`, `cmn` or `tst`
+`External/frostjit/Tests/Unit/jit_nzcv_fault.c` (`run_tests.sh` entry `jit_nzcv_fault`, also a threaded oracle in `make verify`) sets the flags with `cmp`, `cmn` or `tst`
 (64 and 32 bits, register and immediate operands, all four flags), faults on a load or store, and sets them again; the handler checks the NZCV, pc and
 x19 of the signal frame. It also covers a load that overwrites a compare input, a fault on the second access, and a control whose input is rewritten
 before the access. A separate SIGILL probe branches to a reserved word followed by a compare. Its signal frame must show the preceding
@@ -220,14 +220,14 @@ block's flags, not the cleared flags from before that block. The memory probes r
 
 ### Wild pointers without a bound check (2026-11-29)
 
-`Tests/Unit/jit_wild_pointer.c` (`run_tests.sh` entry `jit_wild_pointer`, also a threaded oracle in `make verify`) loads and stores through addresses
+`External/frostjit/Tests/Unit/jit_wild_pointer.c` (`run_tests.sh` entry `jit_wild_pointer`, also a threaded oracle in `make verify`) loads and stores through addresses
 above the 48-bit user range with a zero top byte, 3,000 times each, and checks that every one raises SIGSEGV with that address and pc and that the
 program goes on. QEMU agrees on the faults and pcs but reports address 0 (it passes on the host's non-canonical fault). `test_userfaultfd` warms its
 hot loop before it opens the first userfaultfd, so the JIT must replace that loop's unchecked code; without the replacement three checks fail.
 
 ### Guard gap below guest memory (2026-11-29)
 
-`Tests/Unit/jit_window_bounds.c` (`run_tests.sh` entry `window_bounds`, also in `make verify`) loads and stores at 0xfffffffffffff000,
+`External/frostjit/Tests/Unit/jit_window_bounds.c` (`run_tests.sh` entry `window_bounds`, also in `make verify`) loads and stores at 0xfffffffffffff000,
 0xffffffffffffff00 and 2^64 - 1 GiB, and through a negative offset from zero, at every width, and checks for SIGSEGV with the guest address. Its first
 pass runs code without the bound check, so these addresses wrap below guest memory into the empty gap there; its second pass runs after a userfaultfd,
 with the check. Before the gap existed the first pass failed 72 of 72 checks: the accesses read and wrote the JIT's header page instead. QEMU passes it.
@@ -242,7 +242,7 @@ check the exit counts, loops through calls or any real program.
 
 ### Guest instruction counts (2026-11-23)
 
-`Tests/Unit/jit_stats_count.c` and `Scripts/Testing/test_jit_instruction_count.sh` (`run_tests.sh` entry
+`External/frostjit/Tests/Unit/jit_stats_count.c` and `Scripts/Testing/test_jit_instruction_count.sh` (`run_tests.sh` entry
 `jit_instruction_count`) check that `BIFROST_PROF` prints its report at exit without `-v` (the waiting report with the JIT
 and with `--no-jit`, the JIT sample report with the JIT), that nothing prints without it, and that the JIT's `-v`
 guest-instruction count for a self-loop-and-call workload matches the interpreter's count for the same program (it is
@@ -268,7 +268,7 @@ The maps list is cached between changes of the guest's mappings (`Memory/AGENTS.
 
 ### Host-native memcpy, memmove and memset (2026-11-16)
 
-`Tests/Unit/jit_native_libc.c` (`make verify` runs it too, with the native path off) checks results against byte loops at
+`External/frostjit/Tests/Unit/jit_native_libc.c` (`make verify` runs it too, with the native path off) checks results against byte loops at
 12 sizes from 1 KiB to 1 MiB and several alignments, overlapping moves both ways, an overlapping `memcpy`, the end of a
 mapping, a read-only destination and unreadable or `PROT_NONE` ranges (which must still fault in the guest routine), live
 callee-saved values and nested calls; `Tests/Unit/test_native_libc_mt.c` does it on five threads.
@@ -292,17 +292,17 @@ these paths today, so no guest fixture covers them. It does not check the other 
 ### Persistent JIT cache (2026-10-26)
 
 `Scripts/Testing/test_jit_disk_cache.sh` (`run_tests.sh` entry `jit_disk_cache`, about 2 s) runs
-`Tests/Unit/jit_dispatch_cache_growth.elf` with the cache in a temporary directory: a recording run, a reuse
+`External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf` with the cache in a temporary directory: a recording run, a reuse
 run (over 90 % hits), verify mode (no mismatch), damaged `main.bin` and truncated segments (rejected, results
 correct), a 1 MiB budget (file bytes on disk stay within it), two concurrent writers and their merge, a codegen
-switch (separate fingerprint), `Tests/Unit/jit_disk_cache_relocated.elf` mapping one code page from a file at
+switch (separate fingerprint), `External/frostjit/Tests/Unit/jit_disk_cache_relocated.elf` mapping one code page from a file at
 0x10000000 and then 0x7000000000 (verify finds the record equal to a fresh compile, the high mapping reuses it;
 the previous distance-based immediate rule failed this). It also runs that fixture with a parked thread:
 its exact loop must record a typed stop-PC relocation, then pass verification and replay at the
 second address. The script checks a fourth build whose budget holds about two of the three existing directories
 (older ones pruned, nothing it records dropped) and a group-writable cache directory (cache off, program
 unaffected). It passed 10 runs in a row when it was written. It does not cover Android apps, code-cache renewals in a game or
-network filesystems; [JIT.md](JIT.md#persistent-translation-cache)
+network filesystems; [JIT.md](../../External/frostjit/Docs/JIT.md#persistent-translation-cache)
 records the manual checks.
 
 ### Thread memory and the guest's RAM view (2026-10-25)
@@ -324,7 +324,7 @@ constant recycling.
 
 ### Code-cache generations (2026-10-25)
 
-`Tests/Unit/jit_cache_generations.c`, run by `Scripts/Testing/test_jit_generations.sh` (about 8 s), forces a
+`External/frostjit/Tests/Unit/jit_cache_generations.c`, run by `Scripts/Testing/test_jit_generations.sh` (about 8 s), forces a
 1 MiB code budget so the shared JIT is replaced about 500 times while threads sleep in nanosleep and futex,
 one waits in a futex inside a nested call, two run nested call loops that compile throughout, the main thread
 rewrites code with instruction-cache maintenance, a 3 ms timer delivers signals, and a child forks afterwards;
@@ -340,7 +340,7 @@ change: `jit_bfm_extract` times out (exit 124; the 95 s against the 30 s limit r
 re-measured on the old tree), and `jit_dispatch_cache_growth` is a threaded fixture that `verify_jit.sh` runs
 under differential replay, which logs a PC divergence and "suspended" (identical output from the pre-change
 binary). The full strict suite and the Android tests were not run. One real game, Melon Playground, ran five
-minutes on this build while being played and stayed up (memory numbers in [JIT.md](JIT.md)).
+minutes on this build while being played and stayed up (memory numbers in [JIT.md](../../External/frostjit/Docs/JIT.md)).
 
 ## Running tests
 
@@ -351,6 +351,7 @@ Run these from the checkout with the corresponding fixtures installed:
 ```sh
 bash Scripts/Testing/run_tests.sh --strict --filter 'jit_disk_cache|jit_carry_follow'
 python3 Scripts/Android/test_asgard.py  # shared Binder broker, including thread-slot reuse
+make -C External/frostjit check MUSL_CC=$PWD/Tools/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc  # the CPU core alone
 ```
 
 The cache tests check reuse and promotion, not launch speed. The [Binder tests](Android/ANDROID_BINDER.md#verification)

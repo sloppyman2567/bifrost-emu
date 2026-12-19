@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Register passing between chained blocks (Source/FrostJIT/Compiler/RegisterPassing.cpp). jit_reg_pass.elf runs hand-written block chains,
+# Register passing between chained blocks (External/frostjit/Source/FrostJIT/Compiler/RegisterPassing.cpp). jit_reg_pass.elf runs hand-written block chains,
 # a diamond, register moves across edges, a call in the middle of a chain, a merge, a register handed over blocks that do not touch it, a
 # block whose predecessors hold different parts of its entry registers and a faulting loop against C, then repeats them on four threads.
 # It runs with BIFROST_CARRY=1 (the feature on), with BIFROST_NO_REG_PASS=1, with BIFROST_REG_PASS_THROUGH=1 and BIFROST_NO_REG_PASS_PARTIAL=1,
@@ -10,7 +10,7 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
 [[ $EMU = /* ]] || EMU="$PWD/$EMU"
-FIXTURE="$REPO_ROOT/Tests/Unit/jit_reg_pass.elf"
+FIXTURE="$REPO_ROOT/External/frostjit/Tests/Unit/jit_reg_pass.elf"
 for need in "$EMU" "$FIXTURE"; do [[ -e "$need" ]] || { echo "missing: $need" >&2; exit 2; }; done
 fail=0
 check() { if [[ $2 == "$3" ]]; then echo "PASS $1"; else echo "FAIL $1 (expected '$2', got '$3')"; fail=1; fi; }

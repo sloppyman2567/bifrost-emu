@@ -47,7 +47,7 @@ namespace arm64emu {
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-// Forward-declare FrostJIT: code outside Source/FrostJIT holds it by pointer and uses it
+// Forward-declare FrostJIT: code outside the CPU core holds it by pointer and uses it
 // through FrostJIT/Runtime/EmulatorBridge.hpp, never FrostJIT.hpp.
 namespace arm64emu { class FrostJIT; }
 // Forward-declare syscall handlers (defined in Source/System/Syscalls/*.cpp) so
@@ -423,7 +423,7 @@ public:
     // maintenance, mprotect) or every overlap is retired (mapping changes).
     void invalidate_jit_range(uint64_t addr, uint64_t size, CodeInvalidation reason);
     void invalidate_jit_all();
-    // Defined in Source/FrostJIT/Runtime/EmulatorBridge.cpp so the FrostJIT definition is visible.
+    // Defined in Source/System/Core/Emulator/JitBridge.cpp so the FrostJIT definition is visible.
     void jit_step(CPU& cpu);
     void print_jit_stats();
     // Guest instructions retired so far (run-loop interpreter steps plus generated-code counters); the dispatch

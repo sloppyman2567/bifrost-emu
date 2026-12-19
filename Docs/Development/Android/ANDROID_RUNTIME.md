@@ -39,7 +39,7 @@ emulator built before this option starts the realm without it and says so. The b
 `asgard.py --debug binder,futex run org.example.app`. Channels: `audio`, `binder`,
 `dynlink`, `fault`, `frame`, `futex`, `input`, `media`, `mmap`, `poll`,
 `process`, `thunk`, `x11` and `all` (the emulator's blanket `BIFROST_TRACE`).
-Each sets the matching trace switches in `Source/System/Core/CoreDebugFlags.hpp` or `DebugFlags.hpp`;
+Each sets the matching trace switches in `External/frostjit/Source/System/Core/CoreDebugFlags.hpp` or `DebugFlags.hpp`;
 only logging switches are mapped. Sessions started by the command inherit
 them. A realm broker keeps the channels it was started with (`realm stop`, then
 start it with `--debug`) so `binder` is seen only that way. An unknown channel
@@ -178,7 +178,7 @@ bash Scripts/Android/test_android_bionic.sh
 The script also rebuilds the Android adapters and runs the managed AAudio
 callback-thread test against them (`SDL_AUDIODRIVER=dummy`, no sound device).
 `bash Scripts/Android/test_android_native_libc.sh` checks that Bionic's `memcpy`, `memmove` and `memset` run the
-host-native path ([JIT guide](../JIT.md#host-native-memcpy-memmove-and-memset)); it takes seconds.
+host-native path ([JIT guide](../../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-and-memset)); it takes seconds.
 
 The fetcher pins the official AOSP `prebuilts/runtime` APEX at revision
 `8aeb37cca394ce39c1311744c60960cbd466aa77` (the `android-15.0.0_r1` repository

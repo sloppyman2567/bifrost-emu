@@ -11,7 +11,7 @@ for name in SDL2/SDL.h SDL2/SDL_syswm.h wayland-util.h GL/gl.h EGL/egl.h; do
 done
 mapfile -d '' -t graphics_sources < <(find Source/System/Graphics \
     Source/System/Android/Surface Source/System/Android/Window -name '*.cpp' -print0)
-"${CXX:-g++}" -std=c++20 -pthread -I"$headers" -IInclude -ISource \
+"${CXX:-g++}" -std=c++20 -pthread -I"$headers" -IInclude -ISource -IExternal/frostjit/Include -IExternal/frostjit/Source \
     -IThirdParty/VulkanHeaders/include -fsyntax-only \
-    "${graphics_sources[@]}" Source/Interpreter/FloatSIMD/Dispatch.cpp Source/System/Audio/Audio.cpp
+    "${graphics_sources[@]}" External/frostjit/Source/Interpreter/FloatSIMD/Dispatch.cpp Source/System/Audio/Audio.cpp
 echo 'Headless graphics SDK independence: PASS'

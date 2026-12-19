@@ -15,6 +15,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Embed FrostJIT in a C or C++ program with `make lib-frost`. You can load ARM64 code at
   address zero, set guest thread pointers and handle SVC, BRK and HLT immediates yourself.
   See [Embedding](../Development/EMBEDDING.md#standalone-cpu-library-libfrostjit).
+- The CPU core now lives in `External/frostjit/`, with its own docs, tests and build. Run `make check` there to
+  build and test it without the rest of Bifrost.
 - Run multiple vCPUs on separate threads with shared memory and independent registers.
   Map a file or memfd directly into guest memory, or access guest RAM through checked host pointers.
   New mappings now reject overlaps. Unmap the old pages first to replace them.
@@ -90,7 +92,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Documentation
 
-- Shortened the [FrostJIT guide](../Development/JIT.md), mapped the [Asgard launch and runtime architecture](../Development/Android/ANDROID_RUNTIME.md),
+- Shortened the [FrostJIT guide](../../External/frostjit/Docs/JIT.md), mapped the [Asgard launch and runtime architecture](../Development/Android/ANDROID_RUNTIME.md),
   and clarified [how Linux programs start](../Development/ARCHITECTURE.md). Updated the [roadmap](roadmap.md)
   to mark shipped setup features and remove the old Azur Lane login item.
 - Updated the [performance notes](../Development/PERFORMANCE.md) with multithreaded Linux CoreMark measurements
@@ -232,7 +234,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - On multithreaded guests, FrostJIT groups the target addresses of direct jumps and calls so
   the CPU can read them without fetching each jump's bookkeeping. An
-  [Android SQLite workload](../archive/JIT-history.md#group-static-branch-targets-in-multithreaded-code-2026-12-15)
+  [Android SQLite workload](../../External/frostjit/Docs/archive/JIT-history.md#group-static-branch-targets-in-multithreaded-code-2026-12-15)
   used less CPU time at the cost of extra metadata.
 - FrostJIT keeps more JPEG and PNG filter calculations in vector registers and reuses shuffle masks when
   writing RGB pixels. RGB JPEG and Paeth-filtered PNG images used less CPU time to decode. Other filters
@@ -241,14 +243,14 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   and can reuse the flags across a load. Two DEFLATE workloads used less CPU time. Faster hashing made
   little difference to whole zstd runs. See the [image and compression results](../Development/PERFORMANCE.md#image-decoding-and-compression).
 - The experimental disk cache skips saving flags that arithmetic overwrites before use.
-  [CRC tests](../archive/JIT-history.md#skip-dead-flag-saves-in-recorded-arithmetic-2026-12-15)
+  [CRC tests](../../External/frostjit/Docs/archive/JIT-history.md#skip-dead-flag-saves-in-recorded-arithmetic-2026-12-15)
   got smaller and faster; one fixed 9×9 matrix test slowed down about 1.5%.
 - With the experimental disk cache on, some single-thread loops now branch directly on
   their countdown instead of saving and rereading flags each pass. See the
-  [Android matrix results](../archive/JIT-history.md#reuse-the-pinned-countdown-in-disk-records-2026-12-15).
+  [Android matrix results](../../External/frostjit/Docs/archive/JIT-history.md#reuse-the-pinned-countdown-in-disk-records-2026-12-15).
 - Some tagged NEON loops reuse the address already in a host register instead of
   spilling and reloading it. Memory checks are unchanged. A
-  [compiled Android kernel](../archive/JIT-history.md#reuse-a-pinned-address-across-tagged-neon-memory-operations-2026-12-15)
+  [compiled Android kernel](../../External/frostjit/Docs/archive/JIT-history.md#reuse-a-pinned-address-across-tagged-neon-memory-operations-2026-12-15)
   used 8.6% less CPU; the separate affine workload did not show a clear change.
 - Adjacent independent full-width NEON multiplications can share one NaN check. The
   [compiled Android mixed workload](../archive/perf/fp-mixed-2026-12-14.md#share-a-nan-check-across-packed-products-2026-12-15)
@@ -256,7 +258,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Fixed atomic compare-and-swap sometimes skipping an update. FrostJIT now uses the current
   expected value in a retry loop and correctly reads zero when the instruction names XZR.
 - Atomic fetch-add can keep the old value in a register instead of writing it to the stack and
-  reading it back. In [compiled counter tests](../archive/JIT-history.md#keep-the-ldadd-result-in-a-register-2026-12-14),
+  reading it back. In [compiled counter tests](../../External/frostjit/Docs/archive/JIT-history.md#keep-the-ldadd-result-in-a-register-2026-12-14),
   throughput was 8–22% higher when four or eight threads shared a counter. One tight single-thread
   test was 1.7% slower, or 0.2% slower across matched code placements. Game performance was not measured.
 - Cold translation skips register scans for newly allocated registers, passes with no candidates, and
@@ -266,7 +268,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   intermediate writes when the next block replaces them, while retaining the state needed at faults and
   other exits. Some loop branches and vector selections no longer leave the compiled path.
 - Short, hot Carry loops can pass registers on side branches without writing the same guest value twice.
-  [One Android decompression workload](../archive/JIT-history.md#pass-registers-from-hot-carry-side-exits-2026-12-14)
+  [One Android decompression workload](../../External/frostjit/Docs/archive/JIT-history.md#pass-registers-from-hot-carry-side-exits-2026-12-14)
   used 8–9% less CPU time. Literal-heavy inputs showed no clear gain; gameplay wasn't measured.
 - Tagged scalar loads can mask a temporary address in place when it has no further uses.
   [Cached Android table lookups](../archive/perf/tagged-scalar-addresses-2026-12-14.md) took about
@@ -280,22 +282,22 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   The [lookup example](../archive/perf/w-shift-extension-2026-12-14.md) saves two instructions per call.
 - Eligible BMI2 left shifts keep ARM condition flags live instead of saving and reloading them around the shift.
   Immediate shifts that do save flags no longer evict host registers they don't use.
-  [Android CoreMark tests](../archive/JIT-history.md#keep-allocated-registers-across-immediate-shifts-2026-12-14)
+  [Android CoreMark tests](../../External/frostjit/Docs/archive/JIT-history.md#keep-allocated-registers-across-immediate-shifts-2026-12-14)
   saw gains in two matched pairs; the Linux control showed no clear change.
 - Small integer bit tests no longer need a separate constant load. The
-  [compiled CRC example](../archive/JIT-history.md#fold-single-use-immediate-tst-masks-2026-12-15)
+  [compiled CRC example](../../External/frostjit/Docs/archive/JIT-history.md#fold-single-use-immediate-tst-masks-2026-12-15)
   emits ten fewer x86 instructions, with no general speedup claimed.
 - Some integer range checks now use one comparison instead of loading a constant, adding it
-  and flipping the carry flag around the branch. [Android CoreMark](../archive/JIT-history.md#fold-positive-cmn-constants-into-a-compare-2026-12-14)
+  and flipping the carry flag around the branch. [Android CoreMark](../../External/frostjit/Docs/archive/JIT-history.md#fold-positive-cmn-constants-into-a-compare-2026-12-14)
   retired 1.49% fewer host instructions in all four pairs; throughput varied.
 - Some single-thread integer loops now branch on their countdown without saving and reloading ARM flags every pass.
-  Memory checks stay in place. [Android CoreMark](../archive/JIT-history.md#keep-single-thread-countdown-flags-out-of-memory-2026-12-14)
+  Memory checks stay in place. [Android CoreMark](../../External/frostjit/Docs/archive/JIT-history.md#keep-single-thread-countdown-flags-out-of-memory-2026-12-14)
   ran 2.6% faster across six matched pairs.
 - Mixed scalar and vector arithmetic can now write a scalar FP32 result and clear the upper lanes in one instruction.
   Together, these changes cut the compiled Android mixed benchmark from 165.13 to 146.71 ms in 16 matched
   pairs. This is a benchmark result, not a measured improvement in game frame times.
 - Plain NEON 32-to-16-bit narrowing no longer builds a redundant mask. The
-  [Android narrowing kernel](../archive/JIT-history.md#drop-the-redundant-mask-before-neon-word-narrowing-2026-12-15)
+  [Android narrowing kernel](../../External/frostjit/Docs/archive/JIT-history.md#drop-the-redundant-mask-before-neon-word-narrowing-2026-12-15)
   used 13% less CPU; the full RGB565 pipeline showed no clear change.
 - Cached NEON byte and halfword unzip uses fewer host instructions without building shuffle masks.
   Broadcasting a cached 32- or 64-bit NEON lane also skips two register copies.
@@ -764,8 +766,8 @@ Fixed:
 
 Other changes:
 
-- Profiling has its own page, [PROFILING.md](../Development/PROFILING.md), and the [JIT guide](../Development/JIT.md) is much shorter. The old guide is
-  [in the archive](../archive/JIT-guide-2.0.0-beta.3.md).
+- Profiling has its own page, [PROFILING.md](../Development/PROFILING.md), and the [JIT guide](../../External/frostjit/Docs/JIT.md) is much shorter. The old guide is
+  [in the archive](../../External/frostjit/Docs/archive/JIT-guide-2.0.0-beta.3.md).
 - `BIFROST_PROF` also shows how long each thread translated or waited for it and, with `BIFROST_PC_HIST=1`, the hottest loops.
 - The JIT's "Tier-1" is now called Lean, and `BIFROST_TIER1_SSA` is now `BIFROST_LEAN_SSA`.
 - Tier-2 regions are gone. They were off by default and gained little. `BIFROST_TIER2`, `BIFROST_TIER2_*`, `BIFROST_T2_REGIONDUMP` and their
@@ -967,7 +969,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   games badge now says 17 playable of 20.
 - The README's performance tables are re-measured (2026-11-08): CoreMark 14,874 iterations/s (shipped build) and 14,753
   (headless) against 12,711 for alpha.2 and 7,992 for QEMU 11.1.1, every CRC valid, and the `bench_*` speedups are 55x to 97x.
-  Method, limits and the near-limit 160,000 iteration count are in [JIT.md](../archive/JIT-history.md#coremark-re-measurement-2026-11-08).
+  Method, limits and the near-limit 160,000 iteration count are in [JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#coremark-re-measurement-2026-11-08).
 - The benchmark runner's CoreMark count is 200,000 iterations (`crcfinal` 0x4983, the value QEMU 11.1.1 prints): 160,000
   finished in 9.7 s on 2026-11-10, under CoreMark's ten-second minimum, so every run was reported invalid.
 - The site's Screenshots page showed no images: its relative `images/...` paths resolved below `/screenshots/`, so every request was
@@ -1294,7 +1296,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   with the AL or NV condition now always compares (it used the immediate flags whenever Z was clear).
 - Host instructions executed fall by 11.9% on CoreMark, 12.2% on `bench_mips`, 5.8% on `bench_sort`, 5.2% on `bench_fib`
   and 3.5% on `bench_dispatch` (instruction counts, not run time; no game was measured). Details and what the sample
-  still shows as waste are in [the JIT guide](../archive/JIT-history.md#pc-stores-behind-the-chain-slot-loop-pins-and-four-peepholes-2026-11-10).
+  still shows as waste are in [the JIT guide](../../External/frostjit/Docs/archive/JIT-history.md#pc-stores-behind-the-chain-slot-loop-pins-and-four-peepholes-2026-11-10).
 
 ### Fixed (a loop's first read of its counter)
 
@@ -1566,14 +1568,14 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   On a reconstructed kernel set cull went from 33.9 to 27.1 times native, collide from 11.4 to 8.1 and particles from 3.4 to 3.0; a
   frame of all nine kernels took 7.3% less time and mispredicted 12.6% fewer branches. Other consumers (`fcsel`, `mrs`) keep the
   old sequence, which is faster when the outcome is predictable. `jit_fcmp_flags` is new (2328 checks, also run under QEMU).
-  [Details](../archive/JIT-history.md#fp-compares-in-the-host-flags-and-where-last-level-misses-come-from-2026-11-07).
+  [Details](../../External/frostjit/Docs/archive/JIT-history.md#fp-compares-in-the-host-flags-and-where-last-level-misses-come-from-2026-11-07).
 
 ### Changed (scalar FP cold steps after the block)
 
 - The ARM-semantic NaN step of every scalar FP operation is emitted after the block, as the vector guards already were, so the hot
   path no longer jumps over a few hundred bytes of cold code per operation. In a profiled loop the executed code spans 29% fewer
   cache lines, and L1 instruction misses fell 20% on a multi-kernel frame; run time did not change on any workload measured here, and
-  total emitted bytes are unchanged. [Details](../archive/JIT-history.md#scalar-fp-cold-steps-after-the-block-2026-11-07).
+  total emitted bytes are unchanged. [Details](../../External/frostjit/Docs/archive/JIT-history.md#scalar-fp-cold-steps-after-the-block-2026-11-07).
 
 ### Added (NEON structure loads and stores in the block)
 
@@ -1583,7 +1585,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   22.7 to 4.2 times a native AVX2 build and 4-bone skinning from 45.8 to 11.2; the other seven kernels did not move. `LD3`/`ST3`
   use a correct but untuned gather. Lane and replicate forms, `.1D` and register lists past V31 keep the helper; Tier-2 stops at
   the op. Checked by `jit_neon_struct` (1699 checks against a reference model, which also passes under QEMU), `--no-jit`,
-  `BIFROST_JIT_VERIFY` and `make verify`; measured on this machine only, with a game running. [Details](../archive/JIT-history.md#ld2-ld4-and-st2-st4-inside-the-block-2026-11-07).
+  `BIFROST_JIT_VERIFY` and `make verify`; measured on this machine only, with a game running. [Details](../../External/frostjit/Docs/archive/JIT-history.md#ld2-ld4-and-st2-st4-inside-the-block-2026-11-07).
 
 ### Fixed (post-index by X30)
 
@@ -2083,7 +2085,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   and single-register `ld1r` no longer call out of translated code; loop bodies of 33 to 64 instructions stay one block instead of
   splitting every iteration; and Q-register loads and stores use the same light bounds check as scalar ones. Skinning went from
   2.72 to 0.71 ms per frame and particles from 0.40 to 0.26; the nine kernels average 4.2 times native, from 5.8 at the start of
-  the day ([details](../archive/JIT-history.md#vector-fmla-by-element-ld1r-loop-bodies-and-q-accesses-2026-11-03)).
+  the day ([details](../../External/frostjit/Docs/archive/JIT-history.md#vector-fmla-by-element-ld1r-loop-bodies-and-q-accesses-2026-11-03)).
 - New `jit_ld1r` test; `jit_simd_fp_indexed` and `jit_guard_stubs` cover the new paths, including 16-byte accesses crossing into
   a missing page. Not checked against QEMU, and no game or CoreMark measurement yet.
 
@@ -2092,7 +2094,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 - **`fmul`, `fmulx`, `fmla` and `fmls` on a scalar and a vector element no longer run in the interpreter.** clang emits them for
   matrix-times-vector code, and Unity's engine library holds about 2,000 to 3,000 of them. A test kernel doing 4-bone skinning
   got 3 times faster (8.25 to 2.72 ms per frame); the vector forms that then dominated it are in the entry above
-  ([details](../archive/JIT-history.md#scalar-fp-by-element-2026-11-03)).
+  ([details](../../External/frostjit/Docs/archive/JIT-history.md#scalar-fp-by-element-2026-11-03)).
 - `jit_fp_pw_elem` now sweeps every form and element over special values, register aliasing and both register caches. It was
   checked against C references and the interpreter, not QEMU.
 
@@ -2102,7 +2104,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   their target to a dead stack slot. A conditional branch that finds its flags only in memory tests HI/LS/GE/LT/GT/LE there, as it
   already did for one-flag conditions, instead of rebuilding them in 14 instructions. `cset` is `setcc` + `movzx`, from five
   instructions. Flag commits skip a needless RAX save, small negative constants take 7 bytes instead of 10, and fault exits drop
-  dead stores ([details](../archive/JIT-history.md#exit-spills-cset-and-two-flag-branches-2026-11-03)).
+  dead stores ([details](../../External/frostjit/Docs/archive/JIT-history.md#exit-spills-cset-and-two-flag-branches-2026-11-03)).
 - On that workload code is 6.6% smaller and a run about 3% faster, on one desktop. CoreMark and games were not measured.
   `jit_csel` and `jit_imm_flags_zext` gain exact checks for the new forms.
 
@@ -2111,7 +2113,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 - **A 4,096-entry indirect-branch table missed constantly in Unity.** Every miss cost a trip through `run_block`, 11.9% of cycles in a
   Subway Surfers profile. Each thread's table now starts at 1,024 entries and quadruples up to 65,536 as targets replace each other. In
   its lobby dispatches fell 47% (64.6M to 34.1M per minute), `run_block` to 2.5% of cycles and cycles about 4.7% (one run against two
-  baselines, which repeated within 1.3%). Dispatch tables took up to about 56 MB more ([details](../archive/JIT-history.md#growing-indirect-branch-tables-and-shared-block-exits-2026-11-03)).
+  baselines, which repeated within 1.3%). Dispatch tables took up to about 56 MB more ([details](../../External/frostjit/Docs/archive/JIT-history.md#growing-indirect-branch-tables-and-shared-block-exits-2026-11-03)).
 - **Generated code is about 5% smaller.** Frame exits are a shared stub and the indirect-branch probe uses short jumps: 64.5 to 61.0 bytes per
   guest instruction in that lobby, with no measurable change in its CPU time. Pinned benchmarks moved under 1%, except `bench_dispatch`,
   2.6% slower. A shared probe reached 57.8 bytes but made `bench_dispatch` 44% slower, so it was dropped.
@@ -2131,7 +2133,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   `lock not` on a per-CPU word, which orders loads and stores the same way for the write-back memory guests use, without
   touching flags: 4.05 ns in a guest store/barrier/load loop. `DMB ISHLD`/`ISHST` and other load- or store-only barriers emit
   nothing, as x86 never reorders those accesses (0.55 ns, from 17). The barrier stays in the IR, so translation still moves
-  nothing across it ([details](../Development/JIT.md#guest-memory-barriers)).
+  nothing across it ([details](../../External/frostjit/Docs/JIT.md#guest-memory-barriers)).
 - `test_atomic_stress` adds an ISHST/ISHLD message-passing check; its store-buffer checks fail 16 to 29% of rounds when full
   barriers emit nothing. A Subway Surfers profile with the change has not been taken yet, so the in-game gain is unmeasured.
 
@@ -2166,7 +2168,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 
 - **A third less generated code on a mixed test workload.** Each Tier-1 guarded memory access carried its own page checks and
   fault exit, which normally never run. One copy per JIT now serves them all
-  ([details and limits](../archive/JIT-history.md#shared-cold-stubs-and-smaller-encodings-2026-11-02)). Battle Cats launches measured 103.5 bytes per
+  ([details and limits](../../External/frostjit/Docs/archive/JIT-history.md#shared-cold-stubs-and-smaller-encodings-2026-11-02)). Battle Cats launches measured 103.5 bytes per
   guest instruction before and 70.6 after, in runs of different lengths; frame rates were not measured. Accesses are slower
   while an ART compaction has software checks on (2.5 to 4.3 ns per four accesses in a loop).
 - **Smaller encodings and less hot work.** No bare REX prefixes or zero displacements, no RAX save around the flag commit
@@ -2229,7 +2231,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 ### Documentation (2026-11-01)
 
 - **Smaller guides:** dated checkpoints and per-game investigations moved, unchanged, out of `JIT.md` (3,247 to about
-  1,550 lines) and `ANDROID_RUNTIME.md` (4,253 to about 3,120) into [the JIT history](../archive/JIT-history.md) and
+  1,550 lines) and `ANDROID_RUNTIME.md` (4,253 to about 3,120) into [the JIT history](../../External/frostjit/Docs/archive/JIT-history.md) and
   [the runtime history](../archive/ANDROID_RUNTIME-history.md). Each guide lists what moved under "Recorded changes", and
   links across the docs follow. 2.0.0-alpha.2 moved to [its own archive file](../archive/CHANGELOG-2.0.0-alpha.2.md).
 - **Links:** those pointing at sections that left `TESTS.md` earlier now reach the test history.
@@ -2604,7 +2606,7 @@ milestone is not complete. Older version labels below are historical records.
   160,000 iterations with `crcfinal` 0xa14c, the value QEMU 11.1.1 prints for that count.
 - Measured medians (three interleaved runs, all CRCs valid): 13,156 iterations/s for the shipped build, 12,981
   for the same source built headless, 12,332 for the alpha.2 release commit built headless, 7,710 for QEMU 11.1.1.
-  Method and limits: [JIT.md](../archive/JIT-history.md#coremark-checkpoint-2026-10-27). The `bench_*` table in the README was
+  Method and limits: [JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#coremark-checkpoint-2026-10-27). The `bench_*` table in the README was
   rerun the same day.
 - `run_tests.sh --strict`: 375/375 with the JIT, 360/360 with `--no-jit` (15 JIT-only tests are not selected
   there). `make verify`: 100 differential fixtures and 10 threaded oracle runs. `make generated-check` passed.
@@ -2907,7 +2909,7 @@ milestone is not complete. Older version labels below are historical records.
   earlier session, the JIT was replaced twice and both old copies were released; not a controlled comparison,
   and hitching was not recorded. `[JIT] generations:` (with `--verbose` or `BIFROST_STATS_PERIOD`) shows whether
   generations are released and how many threads delay it. Details in
-  [JIT.md](../archive/JIT-history.md#code-cache-generations-and-syscall-exits-2026-10-25). New `jit_generations` test.
+  [JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#code-cache-generations-and-syscall-exits-2026-10-25). New `jit_generations` test.
 
 ### Wheel, trackpad pinch and middle-drag zoom and pan touch apps (2026-10-25)
 

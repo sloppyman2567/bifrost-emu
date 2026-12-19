@@ -11,10 +11,10 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
-fixture="$repo/Tests/Unit/jit_dispatch_cache_growth.elf"
+fixture="$repo/External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf"
 if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
-relocated="$repo/Tests/Unit/jit_disk_cache_relocated.elf"
-countdown="$repo/Tests/Unit/jit_countdown.elf"
+relocated="$repo/External/frostjit/Tests/Unit/jit_disk_cache_relocated.elf"
+countdown="$repo/External/frostjit/Tests/Unit/jit_countdown.elf"
 for f in "$fixture" "$relocated" "$countdown"; do
     if [[ ! -f "$f" ]]; then echo "Missing $(basename "$f"); build with make setup-tests" >&2; exit 1; fi
     if [[ "${f%.elf}.c" -nt "$f" ]]; then echo "Stale $(basename "$f"); rebuild with make setup-tests" >&2; exit 1; fi

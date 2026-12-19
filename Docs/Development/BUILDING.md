@@ -104,14 +104,14 @@ Useful switches:
   launch. [Compare cold and warm runs](PROFILING.md#compare-cold-and-warm-jit-runs) before assuming a speedup.
 
 [`bifrost.toml.sample`](../../bifrost.toml.sample) lists every option. The diagnostic switches are listed in
-`Source/System/Core/CoreDebugFlags.hpp` (JIT, interpreter and guest memory) and `DebugFlags.hpp` (everything else).
+`External/frostjit/Source/System/Core/CoreDebugFlags.hpp` (JIT, interpreter and guest memory) and `DebugFlags.hpp` (everything else).
 
 ## Contributing
 
 1. Fork the repository and follow the existing code style.
 2. Build guest fixtures with `make setup-tests`, then run the relevant JIT and
    interpreter checks (`make check-all` for provisioned coverage).
-3. For JIT changes, read the [JIT guide](JIT.md) and run `make verify`;
+3. For JIT changes, read the [JIT guide](../../External/frostjit/Docs/JIT.md) and run `make verify`;
    report existing verifier failures separately from new ones.
 4. Preserve upstream notices for reused code and include validation evidence
    with your pull request. Original contributions, including tests, use the

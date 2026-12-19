@@ -29,7 +29,7 @@ ran=0
 failed=0
 for model in "${REFUSED[@]}"; do
     qemu-x86_64 -cpu "$model" "$EMU" --version >/dev/null 2>&1 || continue
-    if timeout 60 qemu-x86_64 -cpu "$model" "$EMU" Tests/Unit/jit_cls.elf 2>&1 | grep -q 'the JIT needs a CPU'; then
+    if timeout 60 qemu-x86_64 -cpu "$model" "$EMU" External/frostjit/Tests/Unit/jit_cls.elf 2>&1 | grep -q 'the JIT needs a CPU'; then
         echo "PASS $model refused"
     else
         echo "FAIL $model: no refusal"
@@ -43,7 +43,7 @@ for model in "${MODELS[@]}"; do
     fi
     ran=$((ran + 1))
     for fixture in "${FIXTURES[@]}"; do
-        elf="Tests/Unit/$fixture.elf"
+        elf="External/frostjit/Tests/Unit/$fixture.elf"
         if [ ! -f "$elf" ]; then
             echo "FAIL $model $fixture: $elf is missing"
             failed=$((failed + 1))

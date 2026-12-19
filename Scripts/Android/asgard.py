@@ -409,7 +409,7 @@ def ensure_broker(state, emu):
 
 PACKAGE_FILES = (".apk", ".apkm", ".apks", ".xapk")
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024 * 1024  # android_package.MAX_TOTAL: larger files fail to install
-# Debug channels, like WINEDEBUG: each turns on trace switches that Source/System/Core/CoreDebugFlags.hpp or
+# Debug channels, like WINEDEBUG: each turns on trace switches that External/frostjit/Source/System/Core/CoreDebugFlags.hpp or
 # DebugFlags.hpp reads when it is present. Only logging switches belong here, never ones that change execution.
 DEBUG_CHANNELS = {
     "audio": ("BIFROST_AUDIO_TRACE",),

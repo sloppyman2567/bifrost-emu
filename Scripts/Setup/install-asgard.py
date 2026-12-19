@@ -464,9 +464,10 @@ SOURCE_SUFFIXES = (".cpp", ".hpp", ".h", ".c", ".inc")
 
 
 def newer_source(emulator):
-    """The first C or C++ source or header under Source/, Include/ or Plugins/ that is newer than `emulator`, or None."""
+    """The first C or C++ source or header under Source/, Include/, Plugins/ or the CPU core's Source/ and Include/
+    that is newer than `emulator`, or None."""
     limit = emulator.stat().st_mtime_ns
-    for top in ("Source", "Include", "Plugins"):
+    for top in ("Source", "Include", "Plugins", "External/frostjit/Source", "External/frostjit/Include"):
         for directory, _, files in os.walk(ROOT / top):
             for name in files:
                 if name.endswith(SOURCE_SUFFIXES) and (Path(directory) / name).stat().st_mtime_ns > limit:

@@ -4,8 +4,8 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
 [[ $emu = /* ]] || emu="$PWD/$emu"
-fixture="$repo/Tests/Unit/jit_mt_loops.elf"
-[[ -f $fixture && ! $repo/Tests/Unit/jit_mt_loops.c -nt $fixture ]] || {
+fixture="$repo/External/frostjit/Tests/Unit/jit_mt_loops.elf"
+[[ -f $fixture && ! $repo/External/frostjit/Tests/Unit/jit_mt_loops.c -nt $fixture ]] || {
     echo 'Build a fresh jit_mt_loops.elf first' >&2; exit 1;
 }
 logs=$(mktemp -d)

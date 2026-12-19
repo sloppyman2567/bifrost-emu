@@ -1,5 +1,5 @@
 // Bionic's memcpy, memmove and memset under the guest's own linker (linker64): the host-native path
-// (Source/System/Core/NativeLibc.hpp) finds them through the mapped libc.so's symbol table. Freestanding, like
+// (External/frostjit/Source/System/Core/NativeLibc.hpp) finds them through the mapped libc.so's symbol table. Freestanding, like
 // android_bionic_bootstrap.c: the actual pinned Bionic DSOs are linked, no host headers or startup objects.
 // Results are checked against byte loops (built with -fno-builtin so they stay loops); Scripts/Android/
 // test_android_native_libc.sh checks that the native path ran, and that BIFROST_NO_NATIVE_LIBC=1 gives the same results.

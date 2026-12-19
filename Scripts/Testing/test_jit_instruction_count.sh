@@ -7,7 +7,7 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
 [[ $EMU = /* ]] || EMU="$PWD/$EMU"
-COUNT="$REPO_ROOT/Tests/Unit/jit_stats_count.elf"
+COUNT="$REPO_ROOT/External/frostjit/Tests/Unit/jit_stats_count.elf"
 REPORT="$REPO_ROOT/Tests/Unit/test_wait_profile.elf"
 for need in "$EMU" "$COUNT" "$REPORT"; do [[ -e "$need" ]] || { echo "missing: $need" >&2; exit 2; }; done
 

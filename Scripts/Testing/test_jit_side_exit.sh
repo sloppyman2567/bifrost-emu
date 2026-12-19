@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Mid-block conditional exits (Source/FrostJIT/Compiler/SideExit.cpp). jit_side_exit.elf checks every loop shape against C (CBZ, CBNZ, TBZ, TBNZ and
+# Mid-block conditional exits (External/frostjit/Source/FrostJIT/Compiler/SideExit.cpp). jit_side_exit.elf checks every loop shape against C (CBZ, CBNZ, TBZ, TBNZ and
 # all 14 B.cond conditions), a fault inside a loop, and the same loops on five threads. It runs with exits on and off, with chaining off, and in the ordinary frame layout; with exits
 # on, the -v statistics must show that blocks with a mid-block exit were translated (otherwise the test proves nothing).
 set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
 [[ $EMU = /* ]] || EMU="$PWD/$EMU"
-FIXTURE="$REPO_ROOT/Tests/Unit/jit_side_exit.elf"
+FIXTURE="$REPO_ROOT/External/frostjit/Tests/Unit/jit_side_exit.elf"
 for need in "$EMU" "$FIXTURE"; do [[ -e "$need" ]] || { echo "missing: $need" >&2; exit 2; }; done
 fail=0
 check() { if [[ $2 == "$3" ]]; then echo "PASS $1"; else echo "FAIL $1 (expected '$2', got '$3')"; fail=1; fi; }

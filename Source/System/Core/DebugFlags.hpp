@@ -40,7 +40,7 @@ struct DebugFlags {
     bool allbt2     = false;  // BIFROST_ALLBT2      — allbt frame walk
     bool btraw      = false;  // BIFROST_BTRAW       — raw (unsymbolized) frames
     bool exec_trace = false;  // BIFROST_EXEC_TRACE  — thread exec tracing
-    // ── JIT instances (Runtime/EmulatorBridge.cpp) ───────────────────
+    // ── JIT instances (System/Core/Emulator/JitBridge.cpp) ───────────────────
     bool no_shared_jit = false;  // BIFROST_NO_SHARED_JIT: one JIT per thread instead of one shared instance
     bool block_prof = false;  // BIFROST_BLOCK_PROF: print the block-end reason counters at exit
     bool process_trace = false; // BIFROST_PROCESS_TRACE — shared-VM process clones and group exits
@@ -73,7 +73,7 @@ struct DebugFlags {
     bool render_log = true;
     bool frame_trace = false;  // BIFROST_FRAME_TRACE — per-present frame counter
     // BIFROST_PROF=tracy[:TARGET] — a Tracy timeline instead of the sampler (needs a `make USE_TRACY=1` build). Without a
-    // target this process is profiled; with one, the process whose name or command line matches (Source/System/Core/TracyProfile.hpp).
+    // target this process is profiled; with one, the process whose name or command line matches (External/frostjit/Source/System/Core/TracyProfile.hpp).
     bool tracy = false;
     std::string tracy_target;
     // ── loader / syscall diagnostics ─────────────────────────────────

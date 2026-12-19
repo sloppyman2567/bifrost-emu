@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bionic's memcpy, memmove and memset under linker64: the host-native path (Source/System/Core/NativeLibc.hpp) finds them
+# Bionic's memcpy, memmove and memset under linker64: the host-native path (External/frostjit/Source/System/Core/NativeLibc.hpp) finds them
 # in the mapped libc.so's symbol table (Bionic's own linker loads it, so the emulator's DynamicLinker never sees them).
 # The fixture gives the same results with the path on and off; it runs where it should and stays off where it must
 # (BIFROST_NO_NATIVE_LIBC, the interpreter). Needs clang, lld and the pinned runtime (Tools/Android/fetch-android-runtime.py).

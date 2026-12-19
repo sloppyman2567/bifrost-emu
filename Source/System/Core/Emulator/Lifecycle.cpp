@@ -184,7 +184,7 @@ int Emulator::run() {
             bool use_jit_now = jit_enabled_ && jit_ &&
                                (jit_threshold_ == 0 || interp_count_ >= jit_threshold_);
             if (use_jit_now) {
-                // JIT dispatch — defined in Source/FrostJIT/Runtime/EmulatorBridge.cpp so the
+                // JIT dispatch — defined in Source/System/Core/Emulator/JitBridge.cpp so the
                 // FrostJIT definition is available. Falls back to
                 // step() for any instruction it can't handle.
                 jit_step(main_cpu_);
@@ -466,7 +466,7 @@ void Emulator::step(CPU& cpu) {
     if (cpu.debug_skip_poll) cpu.debug_skip_poll = false;
     else { debugger_poll(cpu); cpu.debug_skip_poll = false; }
     if (!cpu.running) return;
-    // BIFROST_PROF sampling-flag toggle (see EmulatorBridge.cpp): the
+    // BIFROST_PROF sampling-flag toggle (see JitBridge.cpp): the
     // SIGPROF handler buckets time spent in the interpreter vs JIT.
     extern thread_local bool prof_in_interp;
     extern bool bifrost_prof_active();

@@ -15,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SUFFIX = ".build-info.json"
 MAX_RECORD_BYTES = 1024 * 1024
 HOST_SOURCE_SUFFIXES = {".cpp", ".cc", ".cxx", ".c", ".hpp", ".hh", ".h", ".inc", ".S"}
+# Folders whose sources make compiles: Bifrost's own and the CPU core's (External/frostjit, see frostjit.mk).
+SOURCE_ROOTS = ("Source", "External/frostjit/Source")
+BUILD_INPUT_DIRS = SOURCE_ROOTS + ("Include", "External/frostjit/Include", "Plugins")
 
 
 def git(root, *args):
@@ -45,22 +48,23 @@ def checkout(root):
         revision = git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
             return None
-        entries = git(root, "ls-files", "--cached", "-z", "--", "Makefile", "Source", "Include", "Plugins")
+        entries = git(root, "ls-files", "--cached", "-z", "--", "Makefile", "External/frostjit/frostjit.mk",
+                      *BUILD_INPUT_DIRS)
     except (OSError, KeyError, UnicodeError, subprocess.SubprocessError):
         return None
     files = set()
     for relative in set(entries.rstrip(b"\0").split(b"\0")) - {b""}:
         path = Path(os.fsdecode(relative))
-        if path == Path("Makefile") or path.suffix in HOST_SOURCE_SUFFIXES:
+        if path in (Path("Makefile"), Path("External/frostjit/frostjit.mk")) or path.suffix in HOST_SOURCE_SUFFIXES:
             files.add(path)
     # Make discovers local translation units as well as tracked sources; an
-    # untracked .cpp under Source or a local header in its include roots can
+    # untracked .cpp under a source root or a local header in its include roots can
     # affect the build. Do not scan arbitrary checkout files or documentation.
-    for directory in ("Source", "Include", "Plugins"):
+    for directory in BUILD_INPUT_DIRS:
         for source in (root / directory).rglob("*"):
             path = source.relative_to(root)
             if (path.suffix in HOST_SOURCE_SUFFIXES - {".cpp"} or
-                    (path.suffix == ".cpp" and path.parts[0] == "Source" and
+                    (path.suffix == ".cpp" and directory in SOURCE_ROOTS and
                      path.parts[:3] != ("Source", "System", "API"))):
                 files.add(path)
     return revision, sorted(files, key=os.fsencode)

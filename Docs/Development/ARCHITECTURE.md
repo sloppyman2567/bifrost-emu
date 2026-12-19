@@ -30,9 +30,9 @@ The JIT and interpreter can both dispatch guest syscalls and call host thunks.
 A guest rootfs is not a security sandbox; see [guest trust](../Project/SECURITY.md#guest-trust).
 
 FrostJIT and the reference interpreter also form a standalone ARM64 CPU library
-(`libfrostjit.a`, `frost::CPU` in `Include/FrostJIT/FrostCPU.hpp`). It needs no
+(`libfrostjit.a`, `frost::CPU` in `External/frostjit/Include/FrostJIT/FrostCPU.hpp`). It needs no
 Bifrost OS layer. Sibling vCPUs share guest memory and report their own exits for
-supervisor calls, breakpoints, faults and halts. See the [JIT guide](JIT.md#standalone-cpu-library).
+supervisor calls, breakpoints, faults and halts. See the [JIT guide](../../External/frostjit/Docs/JIT.md#standalone-cpu-library).
 
 ## Where to start
 
@@ -40,11 +40,11 @@ supervisor calls, breakpoints, faults and halts. See the [JIT guide](JIT.md#stan
 |---|---|
 | CLI and configuration | `Source/Main.cpp`, `Source/System/Core/Config.cpp` |
 | Emulator startup and lifetime | `Source/System/Core/Emulator/`: `Lifecycle.cpp`, `ElfLoading.cpp`, `GuestStartup.cpp`, `Android.cpp`, `ThunkWiring.cpp`, `GuestTimers.cpp` (POSIX timers) |
-| Decode and reference execution | `Source/Interpreter/Decoder/`, `Core/` (`Interpreter.hpp` entry points), `FloatSIMD/` |
-| Host-native `memcpy`/`memmove`/`memset` | `Source/System/Core/NativeLibc.*` (registry and host routines), `Source/System/Loader/DynamicLinker/Symbols.cpp` (symbols), `Source/FrostJIT/Compiler/CallHelpers.cpp` (`emit_native_libc_entry`); see the [JIT guide](JIT.md#host-native-memcpy-memmove-and-memset) |
-| LL/SC exclusive monitor | `Source/System/Core/ExclusiveMonitor.hpp` (shared by the interpreter, the JIT helpers and `Source/FrostJIT/CodeGen/Integer/Atomics.cpp`) |
-| JIT pipeline | `Source/FrostJIT/`: `IR/`, `Compiler/`, `CodeGen/`, `RegisterAlloc/`, `Backend/`, `Runtime/`, `Carry/` ([hot-block promotion](JIT.md#lean-first-carry-when-hot), branch profiles and loop reports); `Compiler/SideExit.cpp` is the mid-block CBZ/CBNZ exit, `Compiler/RegisterPassing.cpp` the guest registers handed along chain edges in host registers |
-| Guest address space and mappings | `Source/System/Memory/`: `Memory.cpp` (mapping index, access, file backing), `Allocation.cpp`, `Discard.cpp` (madvise, userfaultfd), `HostUserfault.cpp` (the host kernel's userfaultfd behind it) |
+| Decode and reference execution | `External/frostjit/Source/Interpreter/Decoder/`, `Core/` (`Interpreter.hpp` entry points), `FloatSIMD/` |
+| Host-native `memcpy`/`memmove`/`memset` | `Source/System/Core/NativeLibc.cpp` (registry and host routines; the header `NativeLibc.hpp` is the core's), `Source/System/Loader/DynamicLinker/Symbols.cpp` (symbols), `External/frostjit/Source/FrostJIT/Compiler/CallHelpers.cpp` (`emit_native_libc_entry`); see the [JIT guide](../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-and-memset) |
+| LL/SC exclusive monitor | `External/frostjit/Source/System/Core/ExclusiveMonitor.hpp` (shared by the interpreter, the JIT helpers and `External/frostjit/Source/FrostJIT/CodeGen/Integer/Atomics.cpp`) |
+| JIT pipeline | `External/frostjit/Source/FrostJIT/`: `IR/`, `Compiler/`, `CodeGen/`, `RegisterAlloc/`, `Backend/`, `Runtime/`, `Carry/` ([hot-block promotion](../../External/frostjit/Docs/JIT.md#lean-first-carry-when-hot), branch profiles and loop reports); `Compiler/SideExit.cpp` is the mid-block CBZ/CBNZ exit, `Compiler/RegisterPassing.cpp` the guest registers handed along chain edges in host registers |
+| Guest address space and mappings | `External/frostjit/Source/System/Memory/`: `Memory.cpp` (mapping index, access, file backing), `Allocation.cpp`, `Discard.cpp` (madvise, userfaultfd), `HostUserfault.cpp` (the host kernel's userfaultfd behind it) |
 | ELF and dynamic linking | `Source/System/Loader/ElfLoader.cpp`, `DynamicLinker/` |
 | Linux syscall dispatch | `Source/System/Syscalls/Syscalls.cpp`; families in `Files/`, `Process/`, `Memory.cpp`, `Time.cpp`, `Compatibility.cpp`; Bifrost-private calls in `HostCalls/` |
 | Guest tracing | `Source/System/Core/GuestDebugger.*`: fork-family task ownership, cooperative ptrace stops, memory/regset commands, wait events and related-task procfs status |
@@ -54,7 +54,7 @@ supervisor calls, breakpoints, faults and halts. See the [JIT guide](JIT.md#stan
 | Graphics and display | `Source/System/Graphics/`: `Display/`, `Input/`, `Thunks/`, `TextureCodec/` (ASTC to BC7) |
 | Host audio and API forwarding | `Source/System/Audio/Audio.cpp` (the mixer, with `StereoDownmix.hpp`, `StreamResampler.hpp` and `StreamDeclick.hpp`), `AudioThunk/` |
 | Embedding interfaces | `Include/Bifrost/` C++ API, `Source/System/API/` C API and native bridge |
-| Standalone CPU library | `Source/FrostCPU/`, `Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): each `frost::CPU` has private registers and events, and siblings share guest memory and FrostJIT. `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test, and `make test-frost-run` runs the JIT fixtures on `frost-run` (`Tests/FrostRun/`), a static-program runner on the public API |
+| Standalone CPU library | `External/frostjit/Source/FrostCPU/`, `External/frostjit/Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): each `frost::CPU` has private registers and events, and siblings share guest memory and FrostJIT. `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test, and `make test-frost-run` runs the JIT fixtures on `frost-run` (`External/frostjit/Tests/FrostRun/`), a static-program runner on the public API |
 
 Paths in this table are relative to the repository root. Headers that describe
 an implementation live beside it under `Source/`; public C++ headers live in
@@ -64,7 +64,7 @@ for example `FrostJIT/Compiler/FrostJIT.hpp` and `Bifrost/Emulator.hpp`.
 
 ## FrostJIT
 
-Read [the JIT guide](JIT.md) before changing the compiler or JIT-facing decoder.
+Read [the JIT guide](../../External/frostjit/Docs/JIT.md) before changing the compiler or JIT-facing decoder.
 `Compiler/BlockAnalysis.cpp` predicts fallback boundaries, scans candidate
 inline leaves and decides whether a successor overwrites NZCV first; `BlockCompiler.cpp` orchestrates Lean translation, emission and
 publication. `BlockFrame.cpp` sizes the scratch frame and selects vector or scalar FP caching before the prologue.
@@ -80,11 +80,11 @@ interpreter step, syscalls, signals, halt and cache invalidation, native helpers
 lifetime). Bifrost's `Emulator` implements that interface with Linux and Android behaviour;
 the standalone `frost::CPU` uses a shared address space and per-vCPU exits. Three process-wide
 hooks (`Runtime/HostHooks.hpp`: crash report, fault-trace slot, translation timing) are defined at
-link time by Bifrost and by `Source/FrostCPU/`. Files under `Source/FrostJIT/` do not include
+link time by Bifrost and by `External/frostjit/Source/FrostCPU/`. Files under `External/frostjit/Source/FrostJIT/` do not include
 `System/Core/Emulator.hpp`, and the core as a whole includes only its own headers
 (`make core-include-check`). `Runtime/FrostRuntime.cpp` holds the context-only bridge functions,
 `Runtime/CallHelper.cpp` owns `jit_call_helper` and `Runtime/RuntimeSampler.cpp` the BIFROST_PROF sampler;
-`Runtime/EmulatorBridge.cpp` keeps only Emulator-specific methods. The interpreter entry points in `Interpreter/Core/Interpreter.hpp`
+Bifrost's `Source/System/Core/Emulator/JitBridge.cpp` keeps only Emulator-specific methods. The interpreter entry points in `Interpreter/Core/Interpreter.hpp`
 also take an `ExecutionContext`, and `CPU.hpp` includes neither `Memory.hpp` nor the debugger
 header.
 
@@ -92,7 +92,7 @@ header.
 the `FloatSIMD/SIMD/` subdirectory. `Backend/X86Emitter.cpp` encodes host
 instructions; `RegisterAlloc/RegisterAllocator.cpp` manages scalar homes and
 spills. Runtime dispatch, fault recovery, code caching, profiling and emulator
-bridges live in `Runtime/`. Code outside `Source/FrostJIT/` uses a JIT only through
+bridges live in `Runtime/`. Code outside `External/frostjit/Source/FrostJIT/` uses a JIT only through
 `Runtime/EmulatorBridge.hpp` (free functions and an owning pointer); `Compiler/FrostJIT.hpp`
 is private to the JIT, so changing it rebuilds only the JIT. `Runtime/Compilers.cpp` lets several threads
 translate at once, `Runtime/GrowingTables.hpp`, `Runtime/CodeIndex.hpp` and `Runtime/PcFilter.hpp`
@@ -204,7 +204,7 @@ decoder or syscall dispatch table can reasonably remain large.
 | `Tools/Site/` | The project site (home, install, games, screenshots, changelog and JIT pages, with a collapsible sidebar): `build-site.py` builds it from `Docs/Players/COMPATIBILITY.md`, `Docs/Development/PERFORMANCE.md`, `Docs/Players/SCREENSHOTS.md`, `compatibility.json` and the version into `layout.html` (sidebar) with `home.html`, `install.html`, `games.html`, `screenshots.html`, `changelog.html` and `jit.html` (`.github/workflows/pages.yml` deploys it) |
 | `Tests/Unit/`, `Tests/Apps/`, `Tests/Asm/` | Guest fixtures, application probes and assembly tests |
 | `Tests/Host/` | Native host checks and Java framework probe sources |
-| `Tests/FrostRun/` | `frost-run`: runs static Linux programs on the standalone CPU library |
+| `External/frostjit/` | The CPU core (FrostJIT, interpreter, guest memory, `frost::CPU`) with its own build file, docs, guest fixtures and `frost-run` runner; see its `AGENTS.md` |
 | `ThirdParty/` | Vendored headers, registries and dependencies |
 | `Docs/Development/Android/`, `Docs/Apps/`, `Docs/archive/` | Android contracts, per-app notes, and dated history |
 
@@ -218,10 +218,10 @@ dependency files mirror their paths inside each build configuration. A source
 manifest triggers relinking after removals or renames; static archives are
 created fresh and replaced after success so removed members cannot survive.
 SDL/GL and headless builds retain separate directories under `build/`.
-`Source/FrostCPU/` is excluded from the Bifrost executable and `libbifrost.a`;
-`libfrostjit.a` compiles FrostJIT (without `Runtime/EmulatorBridge.cpp`), the
-interpreter, guest memory/CPU support and `Source/FrostCPU/`. `FROST_LIB_HEADERS` lists the
-headers those sources may include, and `make core-include-check` compiles them against that list alone.
+The CPU core in `External/frostjit/` has its own build rules in `frostjit.mk`, which the Makefile includes; it
+can also build and test on its own (`make -C External/frostjit check`). Bifrost compiles the core's sources
+into its own program, except `Source/FrostCPU/` (the standalone `frost::CPU`), which only `libfrostjit.a`
+carries. `make core-include-check` compiles the core with only its own include folders.
 Generated guest binaries, runtime state and downloaded dependencies are ignored.
 
 ## Validation after a move or split
@@ -234,4 +234,4 @@ before treating their failures as runtime regressions. Graphics runs need GPU
 and display access; audio-only stress tests may intentionally select dummy audio.
 
 See [the test guide](TESTS.md), [Android runtime guide](Android/ANDROID_RUNTIME.md)
-and [JIT guide](JIT.md) for the exact contracts and current validation limits.
+and [JIT guide](../../External/frostjit/Docs/JIT.md) for the exact contracts and current validation limits.

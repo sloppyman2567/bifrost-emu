@@ -1,9 +1,10 @@
 # Shared runtime and host integration
 
 See [the source map](../../Docs/Development/ARCHITECTURE.md) for subsystem entry points.
-`Core/Emulator/` owns startup/lifetime, `Memory/` guest mappings, `Loader/`
+`Core/Emulator/` owns startup/lifetime, `Loader/`
 ELF/dynamic linking, `Syscalls/` Linux ABI translation, `VFS/` guest paths and
-devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs.
+devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs. Guest memory is the CPU core's
+(`External/frostjit/Source/System/Memory/`, its [contract](../../External/frostjit/Source/System/Memory/AGENTS.md)).
 
 - Linux semantics are the default for Android guests: syscalls, exec, signals, the VFS and the loader take the same
   path as for glibc and musl guests. An `android_runtime_` branch that changes what the guest sees needs a comment
@@ -72,7 +73,6 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
 
 ## Scoped contracts
 
-- [Memory](Memory/AGENTS.md): mappings, discard/remap, userfaultfd and null pages.
 - [Loader](Loader/AGENTS.md): ELF identity, library selection and thread TLS.
 - [Graphics](Graphics/AGENTS.md): trampolines, guest handles and mapped buffers.
 - [Audio](Audio/AGENTS.md): callback ownership and Bionic adapter wiring.

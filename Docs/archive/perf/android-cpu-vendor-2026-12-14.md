@@ -45,7 +45,7 @@ output payloads matched the reference, excluding timestamps.
 The FrostJIT CoreMark result comes from the earlier [Android CoreMark
 comparison](fresh-2026-12-14.md), using the same NDK r30 ARM64 executable
 and 350,000 iterations. The FrostJIT mixed result comes from the
-[rebuilt checkout test](../JIT-history.md#clear-upper-lanes-on-mixed-fp-writes-2026-12-14),
+[rebuilt checkout test](../../../External/frostjit/Docs/archive/JIT-history.md#clear-upper-lanes-on-mixed-fp-writes-2026-12-14),
 using the same ARM64 mixed executable and 16 counterbalanced pairs against
 the older FrostJIT build. Both ran on the same physical Ryzen, but FrostJIT
 ran directly on Linux and the vendor comparison ran in a KVM guest.

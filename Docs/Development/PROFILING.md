@@ -20,7 +20,7 @@ BIFROST_JIT_DISK_CACHE_DIR="$cache" ./bifrost-emu -v --jit-disk-cache ./program
 
 Let each run exit normally. Check `recorded` on the first run and `hits` on the second
 in `[JIT] disk cache:`. A hit skips Lean compilation, not validation or later
-[Carry promotion](JIT.md#persistent-translation-cache). The usual cache is under
+[Carry promotion](../../External/frostjit/Docs/JIT.md#persistent-translation-cache). The usual cache is under
 `$XDG_CACHE_HOME/bifrost/jit` or `~/.cache/bifrost/jit`.
 
 For a baseline, repeat with `--no-jit-disk-cache`. Compare the same startup milestone
@@ -187,7 +187,7 @@ are not recorded.
 
 ## Fault, block-entry and FWD bisection traces
 
-These opt-in switches are parsed once in `Source/System/Core/CoreDebugFlags.hpp` or `DebugFlags.hpp`. Each
+These opt-in switches are parsed once in `External/frostjit/Source/System/Core/CoreDebugFlags.hpp` or `DebugFlags.hpp`. Each
 trace line is written by a single `fprintf`, so lines from concurrent guest
 threads do not interleave.
 

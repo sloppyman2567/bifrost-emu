@@ -265,46 +265,46 @@ UNIT_TESTS=(
     "uname_consistency|Tests/Unit/test_uname_consistency.elf||5|test_uname_consistency: ALL PASS"
     "mmap_hint|Tests/Unit/test_mmap_hint.elf||10|test_mmap_hint: ALL PASS"
     "hello|Tests/Unit/hello.elf||5"
-    "addsub_imm|Tests/Unit/jit_addsub_imm.elf||5|PASS"
-    "bitfield|Tests/Unit/jit_bitfield.elf||5|PASS"
-    "block_split|Tests/Unit/jit_block_split.elf||5|PASS"
-    "carry|Tests/Unit/jit_carry.elf||5|PASS"
-    "bfext|Tests/Unit/jit_bfext.elf||5|PASS"
-    "cls|Tests/Unit/jit_cls.elf||5|PASS"
-    "csel|Tests/Unit/jit_csel.elf||5|PASS"
-    "extend|Tests/Unit/jit_extend.elf||5|PASS"
-    "fma|Tests/Unit/jit_fma.elf||5|PASS"
-    "fp_scalar|Tests/Unit/jit_fp_scalar.elf||5|PASS"
-    "int_fp_conv|Tests/Unit/jit_int_fp_conv.elf||5|ALL TESTS PASSED"
-    "ldp_stp|Tests/Unit/jit_ldp_stp.elf||5|PASS"
-    "madd|Tests/Unit/jit_madd.elf||5|PASS"
-    "maddl|Tests/Unit/jit_maddl.elf||10|maddl: PASS"
-    "jit_mulh_shift|Tests/Unit/jit_mulh_shift.elf||10|jit_mulh_shift: PASS"
-    "fcmp_branch|Tests/Unit/jit_fcmp_branch.elf||20|fcmp_branch: PASS"
-    "fcmp_loop_exit|Tests/Unit/jit_fcmp_loop_exit.elf||20|fcmp_loop_exit: 1092 runs, PASS"
-    "neon|Tests/Unit/jit_neon.elf||5|PASS"
-    "neon_advanced|Tests/Unit/jit_neon_advanced.elf||5|PASS"
-    "neon_cmp|Tests/Unit/jit_neon_cmp.elf||5|checks passed"
-    "fp_compare_zero|Tests/Unit/jit_fp_compare_zero.elf||5|checks passed"
-    "simd_mul32|Tests/Unit/jit_simd_mul32.elf||5|simd_mul32: ALL PASS"
-    "simd_fmov_imm|Tests/Unit/jit_simd_fmov_imm.elf||5|simd_fmov_imm: ALL PASS"
-    "scalar_dup|Tests/Unit/jit_scalar_dup.elf||5|scalar_dup: ALL PASS"
-    "vector_cold_step|Tests/Unit/jit_vector_cold_step.elf||5|vector_cold_step: ALL PASS"
-    "simd_fminmax_zero|Tests/Unit/jit_simd_fminmax_zero.elf||10|ALL PASS"
-    "fp_scalar_fminmax|Tests/Unit/jit_fp_scalar_fminmax.elf||10|ALL PASS"
-    "jit_fp_frint_current|Tests/Unit/jit_fp_frint_current.elf||10|ALL PASS"
-    "native_simd_alias|Tests/Unit/jit_native_simd_alias.elf||5|ALL PASS"
-    "simd_unary_fp|Tests/Unit/jit_simd_unary_fp.elf||5|simd_unary_fp: ALL PASS"
-    "simd_fp_indexed|Tests/Unit/jit_simd_fp_indexed.elf||5|simd_fp_indexed: ALL PASS"
-    "jit_ld1r|Tests/Unit/jit_ld1r.elf||5|jit_ld1r: ALL PASS"
-    "jit_neon_struct|Tests/Unit/jit_neon_struct.elf||15|jit_neon_struct: ALL PASS"
-    "jit_fcmp_flags|Tests/Unit/jit_fcmp_flags.elf||10|jit_fcmp_flags: ALL PASS"
-    "jit_addsub_sp_operand|Tests/Unit/jit_addsub_sp_operand.elf||10|jit_addsub_sp_operand: ALL PASS"
-    "jit_unallocated_dp_register|Tests/Unit/jit_unallocated_dp_register.elf||10|jit_unallocated_dp_register: ALL PASS"
-    "round_away|Tests/Unit/jit_round_away.elf||5|round_away: ALL PASS"
-    "jit_fcvt_unsigned|Tests/Unit/jit_fcvt_unsigned.elf||20|jit_fcvt_unsigned: 120000 cases, ALL PASS"
-    "jit_fcvt_fixed|Tests/Unit/jit_fcvt_fixed.elf||20|jit_fcvt_fixed: ALL PASS"
-    "doom_gap|Tests/Unit/jit_doom_gap.elf||10|doom_gap: ALL PASS"
+    "addsub_imm|External/frostjit/Tests/Unit/jit_addsub_imm.elf||5|PASS"
+    "bitfield|External/frostjit/Tests/Unit/jit_bitfield.elf||5|PASS"
+    "block_split|External/frostjit/Tests/Unit/jit_block_split.elf||5|PASS"
+    "carry|External/frostjit/Tests/Unit/jit_carry.elf||5|PASS"
+    "bfext|External/frostjit/Tests/Unit/jit_bfext.elf||5|PASS"
+    "cls|External/frostjit/Tests/Unit/jit_cls.elf||5|PASS"
+    "csel|External/frostjit/Tests/Unit/jit_csel.elf||5|PASS"
+    "extend|External/frostjit/Tests/Unit/jit_extend.elf||5|PASS"
+    "fma|External/frostjit/Tests/Unit/jit_fma.elf||5|PASS"
+    "fp_scalar|External/frostjit/Tests/Unit/jit_fp_scalar.elf||5|PASS"
+    "int_fp_conv|External/frostjit/Tests/Unit/jit_int_fp_conv.elf||5|ALL TESTS PASSED"
+    "ldp_stp|External/frostjit/Tests/Unit/jit_ldp_stp.elf||5|PASS"
+    "madd|External/frostjit/Tests/Unit/jit_madd.elf||5|PASS"
+    "maddl|External/frostjit/Tests/Unit/jit_maddl.elf||10|maddl: PASS"
+    "jit_mulh_shift|External/frostjit/Tests/Unit/jit_mulh_shift.elf||10|jit_mulh_shift: PASS"
+    "fcmp_branch|External/frostjit/Tests/Unit/jit_fcmp_branch.elf||20|fcmp_branch: PASS"
+    "fcmp_loop_exit|External/frostjit/Tests/Unit/jit_fcmp_loop_exit.elf||20|fcmp_loop_exit: 1092 runs, PASS"
+    "neon|External/frostjit/Tests/Unit/jit_neon.elf||5|PASS"
+    "neon_advanced|External/frostjit/Tests/Unit/jit_neon_advanced.elf||5|PASS"
+    "neon_cmp|External/frostjit/Tests/Unit/jit_neon_cmp.elf||5|checks passed"
+    "fp_compare_zero|External/frostjit/Tests/Unit/jit_fp_compare_zero.elf||5|checks passed"
+    "simd_mul32|External/frostjit/Tests/Unit/jit_simd_mul32.elf||5|simd_mul32: ALL PASS"
+    "simd_fmov_imm|External/frostjit/Tests/Unit/jit_simd_fmov_imm.elf||5|simd_fmov_imm: ALL PASS"
+    "scalar_dup|External/frostjit/Tests/Unit/jit_scalar_dup.elf||5|scalar_dup: ALL PASS"
+    "vector_cold_step|External/frostjit/Tests/Unit/jit_vector_cold_step.elf||5|vector_cold_step: ALL PASS"
+    "simd_fminmax_zero|External/frostjit/Tests/Unit/jit_simd_fminmax_zero.elf||10|ALL PASS"
+    "fp_scalar_fminmax|External/frostjit/Tests/Unit/jit_fp_scalar_fminmax.elf||10|ALL PASS"
+    "jit_fp_frint_current|External/frostjit/Tests/Unit/jit_fp_frint_current.elf||10|ALL PASS"
+    "native_simd_alias|External/frostjit/Tests/Unit/jit_native_simd_alias.elf||5|ALL PASS"
+    "simd_unary_fp|External/frostjit/Tests/Unit/jit_simd_unary_fp.elf||5|simd_unary_fp: ALL PASS"
+    "simd_fp_indexed|External/frostjit/Tests/Unit/jit_simd_fp_indexed.elf||5|simd_fp_indexed: ALL PASS"
+    "jit_ld1r|External/frostjit/Tests/Unit/jit_ld1r.elf||5|jit_ld1r: ALL PASS"
+    "jit_neon_struct|External/frostjit/Tests/Unit/jit_neon_struct.elf||15|jit_neon_struct: ALL PASS"
+    "jit_fcmp_flags|External/frostjit/Tests/Unit/jit_fcmp_flags.elf||10|jit_fcmp_flags: ALL PASS"
+    "jit_addsub_sp_operand|External/frostjit/Tests/Unit/jit_addsub_sp_operand.elf||10|jit_addsub_sp_operand: ALL PASS"
+    "jit_unallocated_dp_register|External/frostjit/Tests/Unit/jit_unallocated_dp_register.elf||10|jit_unallocated_dp_register: ALL PASS"
+    "round_away|External/frostjit/Tests/Unit/jit_round_away.elf||5|round_away: ALL PASS"
+    "jit_fcvt_unsigned|External/frostjit/Tests/Unit/jit_fcvt_unsigned.elf||20|jit_fcvt_unsigned: 120000 cases, ALL PASS"
+    "jit_fcvt_fixed|External/frostjit/Tests/Unit/jit_fcvt_fixed.elf||20|jit_fcvt_fixed: ALL PASS"
+    "doom_gap|External/frostjit/Tests/Unit/jit_doom_gap.elf||10|doom_gap: ALL PASS"
     # An exec'd fork child drops the parent's memory instead of copying it (host /proc measurement).
     "fork_exec_memory|Scripts/Testing/test_fork_exec_memory.sh||75|fork_exec_memory: ALL PASS|HOST_JIT"
     # BIFROST_FORK_STUCK_SECONDS: a fork child that does not finish an execve reports where it is blocked.
@@ -358,84 +358,84 @@ UNIT_TESTS=(
     "sdl_surface_format|Scripts/Testing/test_sdl_surface_format.sh||60|ALL PASS: copied SDL surface formats and palettes|HOST_JIT"
     "window_stats|Scripts/Testing/test_window_stats.sh||150|window_stats regression: ALL PASS|HOST_JIT"
     "jit_emitter_slow_paths|Scripts/Testing/test_jit_emitter_slow_paths.sh||90|jit_emitter_slow_paths: ALL PASS|HOST_JIT"
-    "jit_cache_invalidation|Tests/Unit/jit_cache_invalidation.elf||15|jit_cache_invalidation: ALL PASS"
-    "jit_dispatch_cache_growth|Tests/Unit/jit_dispatch_cache_growth.elf||15|jit_dispatch_cache_growth: ALL PASS"
-    "jit_unmap_reuse_race|Tests/Unit/jit_unmap_reuse_race.elf||30|jit_unmap_reuse_race: ALL PASS"
-    "jit_selfloop_writeback|Tests/Unit/jit_selfloop_writeback.elf||15|jit_selfloop_writeback: ALL PASS"
-    "jit_selfloop_pins|Tests/Unit/jit_selfloop_pins.elf||15|jit_selfloop_pins: ALL PASS"
+    "jit_cache_invalidation|External/frostjit/Tests/Unit/jit_cache_invalidation.elf||15|jit_cache_invalidation: ALL PASS"
+    "jit_dispatch_cache_growth|External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf||15|jit_dispatch_cache_growth: ALL PASS"
+    "jit_unmap_reuse_race|External/frostjit/Tests/Unit/jit_unmap_reuse_race.elf||30|jit_unmap_reuse_race: ALL PASS"
+    "jit_selfloop_writeback|External/frostjit/Tests/Unit/jit_selfloop_writeback.elf||15|jit_selfloop_writeback: ALL PASS"
+    "jit_selfloop_pins|External/frostjit/Tests/Unit/jit_selfloop_pins.elf||15|jit_selfloop_pins: ALL PASS"
     # Self-loops with RSI and RDI pinned beside R12-R15; replay compiles loops without pins, so it checks itself.
-    "jit_extra_pins|Tests/Unit/jit_extra_pins.elf||15|jit_extra_pins: ALL PASS"
-    "jit_countdown|Tests/Unit/jit_countdown.elf||15|jit_countdown: ALL PASS"
-    "jit_pin_inplace|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS"
+    "jit_extra_pins|External/frostjit/Tests/Unit/jit_extra_pins.elf||15|jit_extra_pins: ALL PASS"
+    "jit_countdown|External/frostjit/Tests/Unit/jit_countdown.elf||15|jit_countdown: ALL PASS"
+    "jit_pin_inplace|External/frostjit/Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS"
     # A register copied after umov wrote its source keeps that value when the source changes.
-    "jit_fwd_direct_write|Tests/Unit/jit_fwd_direct_write.elf||15|jit_fwd_direct_write: 61/61 checks passed"
-    "jit_dispatch_cache|Tests/Unit/jit_dispatch_cache.elf||15|jit_dispatch_cache: ALL PASS"
-    "jit_call_helpers|Tests/Unit/jit_call_helpers.elf||15|jit_call_helpers: ALL PASS"
-    "jit_call_depth|Tests/Unit/jit_call_helpers.elf 20000 deep||15|jit_call_helpers: ALL PASS deep calls"
-    "jit_mt_loops|Tests/Unit/jit_mt_loops.elf||30|jit_mt_loops: ALL PASS"
+    "jit_fwd_direct_write|External/frostjit/Tests/Unit/jit_fwd_direct_write.elf||15|jit_fwd_direct_write: 61/61 checks passed"
+    "jit_dispatch_cache|External/frostjit/Tests/Unit/jit_dispatch_cache.elf||15|jit_dispatch_cache: ALL PASS"
+    "jit_call_helpers|External/frostjit/Tests/Unit/jit_call_helpers.elf||15|jit_call_helpers: ALL PASS"
+    "jit_call_depth|External/frostjit/Tests/Unit/jit_call_helpers.elf 20000 deep||15|jit_call_helpers: ALL PASS deep calls"
+    "jit_mt_loops|External/frostjit/Tests/Unit/jit_mt_loops.elf||30|jit_mt_loops: ALL PASS"
     # Eight threads translating at once: faulting accesses, shared and rewritten code, a fork in the middle.
-    "jit_mt_compile|Tests/Unit/jit_mt_compile.elf||60|jit_mt_compile: ALL PASS"
-    "shift_register|Tests/Unit/jit_shift_register.elf||5|checks passed"
-    "neon_permute|Tests/Unit/jit_neon_permute.elf||5|checks passed"
-    "neon_fixups|Tests/Unit/jit_neon_fixups.elf||5|checks passed"
-    "neon_roundingshift|Tests/Unit/jit_neon_roundingshift.elf||5|checks passed"
-    "neon_pngfix|Tests/Unit/jit_neon_pngfix.elf||5|checks passed"
-    "mvni_softfloat|Tests/Unit/jit_mvni_softfloat.elf||5|checks passed"
-    "rev|Tests/Unit/jit_rev.elf||5|PASS"
-    "simd|Tests/Unit/jit_simd.elf||5|PASS"
-    "simd_misc|Tests/Unit/jit_simd_misc.elf||5|checks passed"
-    "simd_recip|Tests/Unit/jit_simd_recip.elf||10|45/45 checks passed"
-    "simd_faddp|Tests/Unit/jit_simd_faddp.elf||5|14/14 checks passed"
-    "simd_fixconv|Tests/Unit/jit_simd_fixconv.elf||5|35/35 checks passed"
+    "jit_mt_compile|External/frostjit/Tests/Unit/jit_mt_compile.elf||60|jit_mt_compile: ALL PASS"
+    "shift_register|External/frostjit/Tests/Unit/jit_shift_register.elf||5|checks passed"
+    "neon_permute|External/frostjit/Tests/Unit/jit_neon_permute.elf||5|checks passed"
+    "neon_fixups|External/frostjit/Tests/Unit/jit_neon_fixups.elf||5|checks passed"
+    "neon_roundingshift|External/frostjit/Tests/Unit/jit_neon_roundingshift.elf||5|checks passed"
+    "neon_pngfix|External/frostjit/Tests/Unit/jit_neon_pngfix.elf||5|checks passed"
+    "mvni_softfloat|External/frostjit/Tests/Unit/jit_mvni_softfloat.elf||5|checks passed"
+    "rev|External/frostjit/Tests/Unit/jit_rev.elf||5|PASS"
+    "simd|External/frostjit/Tests/Unit/jit_simd.elf||5|PASS"
+    "simd_misc|External/frostjit/Tests/Unit/jit_simd_misc.elf||5|checks passed"
+    "simd_recip|External/frostjit/Tests/Unit/jit_simd_recip.elf||10|45/45 checks passed"
+    "simd_faddp|External/frostjit/Tests/Unit/jit_simd_faddp.elf||5|14/14 checks passed"
+    "simd_fixconv|External/frostjit/Tests/Unit/jit_simd_fixconv.elf||5|35/35 checks passed"
     # Vector FCVT*: lane results and FPSR in every mode and arrangement, hashed under QEMU.
-    "fcvt_fpsr|Tests/Unit/jit_fcvt_fpsr.elf||10|cases passed"
+    "fcvt_fpsr|External/frostjit/Tests/Unit/jit_fcvt_fpsr.elf||10|cases passed"
     # Vector FP NaN/zero rules, including native exceptional exits.
-    "simd_fp_nan|Tests/Unit/jit_simd_fp_nan.elf||10|checks passed"
-    "simd_widen_reduce|Tests/Unit/jit_simd_widen_reduce.elf||5|checks passed"
-    "simd_fp_lanes|Tests/Unit/jit_simd_fp_lanes.elf||10|forms passed"
-    # Generated from Tools/CodeGen/native_simd.txt (make nativegen / nativegen-expect).
+    "simd_fp_nan|External/frostjit/Tests/Unit/jit_simd_fp_nan.elf||10|checks passed"
+    "simd_widen_reduce|External/frostjit/Tests/Unit/jit_simd_widen_reduce.elf||5|checks passed"
+    "simd_fp_lanes|External/frostjit/Tests/Unit/jit_simd_fp_lanes.elf||10|forms passed"
+    # Generated from External/frostjit/Tools/CodeGen/native_simd.txt (make nativegen / nativegen-expect).
     # The interpreter can take over 30 seconds to check both FPCR.DN modes.
-    "native_simd_gen|Tests/Unit/jit_native_simd_gen.elf||90|encodings passed"
+    "native_simd_gen|External/frostjit/Tests/Unit/jit_native_simd_gen.elf||90|encodings passed"
     # Inline native SIMD: every USHL/SSHL count byte and aliased Vd.
-    "native_simd_inline|Tests/Unit/jit_native_simd_inline.elf||10|native_simd_inline: ALL PASS"
-    "simd_reserved_forms|Tests/Unit/jit_simd_reserved_forms.elf||10|checks passed"
+    "native_simd_inline|External/frostjit/Tests/Unit/jit_native_simd_inline.elf||10|native_simd_inline: ALL PASS"
+    "simd_reserved_forms|External/frostjit/Tests/Unit/jit_simd_reserved_forms.elf||10|checks passed"
     # Base ARMv8.0 forms from the SIMD coverage sweep, hashed under QEMU.
-    "simd_base_forms|Tests/Unit/jit_simd_base_forms.elf||10|169 checks passed"
+    "simd_base_forms|External/frostjit/Tests/Unit/jit_simd_base_forms.elf||10|169 checks passed"
     # msr nzcv reads its source vreg, not a cpu.regs slot the optimizer
     # skipped storing because the block overwrites the register next.
-    "msr_nzcv|Tests/Unit/jit_msr_nzcv.elf||10|64000/64000 checks passed"
-    "simd_addlv|Tests/Unit/jit_simd_addlv.elf||5|checks passed"
-    "simd_pairlong|Tests/Unit/jit_simd_pairlong.elf||5|3072 checks passed"
-    "simd_minmax|Tests/Unit/jit_simd_minmax.elf||40|432000 checks passed"
-    "simd_pixel|Tests/Unit/jit_simd_pixel.elf||60|376104 checks passed"
-    "simd_round|Tests/Unit/jit_simd_round.elf||10|158628 checks passed"
-    "vec_pressure_loop|Tests/Unit/jit_vec_pressure_loop.elf||5|32 lanes passed"
-    "simd_pmull|Tests/Unit/jit_simd_pmull.elf||15|10240 checks passed"
-    "crc32_instructions|Tests/Unit/jit_crc32.elf||5|checks passed"
-    "simd_sat_narrow|Tests/Unit/jit_simd_sat_narrow.elf||5|672 checks passed"
+    "msr_nzcv|External/frostjit/Tests/Unit/jit_msr_nzcv.elf||10|64000/64000 checks passed"
+    "simd_addlv|External/frostjit/Tests/Unit/jit_simd_addlv.elf||5|checks passed"
+    "simd_pairlong|External/frostjit/Tests/Unit/jit_simd_pairlong.elf||5|3072 checks passed"
+    "simd_minmax|External/frostjit/Tests/Unit/jit_simd_minmax.elf||40|432000 checks passed"
+    "simd_pixel|External/frostjit/Tests/Unit/jit_simd_pixel.elf||60|376104 checks passed"
+    "simd_round|External/frostjit/Tests/Unit/jit_simd_round.elf||10|158628 checks passed"
+    "vec_pressure_loop|External/frostjit/Tests/Unit/jit_vec_pressure_loop.elf||5|32 lanes passed"
+    "simd_pmull|External/frostjit/Tests/Unit/jit_simd_pmull.elf||15|10240 checks passed"
+    "crc32_instructions|External/frostjit/Tests/Unit/jit_crc32.elf||5|checks passed"
+    "simd_sat_narrow|External/frostjit/Tests/Unit/jit_simd_sat_narrow.elf||5|672 checks passed"
     # XTN/SQXTN/UQXTN/SQXTUN, base and *2, in blocks where the vector cache keeps the narrowed register in an XMM.
-    "neon_xtn|Tests/Unit/jit_neon_xtn.elf||5|13 checks, 0 failures"
-    "jit_shrn_sat|Tests/Unit/jit_shrn_sat.elf||15|jit_shrn_sat: ALL PASS"
+    "neon_xtn|External/frostjit/Tests/Unit/jit_neon_xtn.elf||5|13 checks, 0 failures"
+    "jit_shrn_sat|External/frostjit/Tests/Unit/jit_shrn_sat.elf||15|jit_shrn_sat: ALL PASS"
     "simd_sat|Tests/Unit/test_simd_sat.elf||5|ALL PASS"
-    "fp_pw_elem|Tests/Unit/jit_fp_pw_elem.elf||5|ALL PASS"
+    "fp_pw_elem|External/frostjit/Tests/Unit/jit_fp_pw_elem.elf||5|ALL PASS"
     "loop|Tests/Unit/loop.elf||5|Loop value"
     "test_fb|Tests/Unit/test_fb.elf||5|mode:"
     "test_float|Tests/Unit/test_float.elf||5|3.14"
     "test_jit_native|Tests/Unit/test_jit_native.elf||10|ALL PASS"
     "test_malloc|Tests/Unit/test_malloc.elf||5|malloc test done"
     "test_simd_arith|Tests/Unit/test_simd_arith.elf||10|ALL PASS"
-    "memory_guard_address|Tests/Unit/jit_memory_guard_address.elf||15|ALL PASS"
-    "guard_stubs|Tests/Unit/jit_guard_stubs.elf||20|ALL PASS"
+    "memory_guard_address|External/frostjit/Tests/Unit/jit_memory_guard_address.elf||15|ALL PASS"
+    "guard_stubs|External/frostjit/Tests/Unit/jit_guard_stubs.elf||20|ALL PASS"
     # Host-native memcpy/memmove/memset: results against byte loops, overlaps, mapping edges and denied access (which the
     # guest routine must still fault on); threads separately (verify mode forbids a second CPU). test_jit_native_libc.sh
     # checks that the native path ran where it should and stayed off where it must.
-    "native_libc|Tests/Unit/jit_native_libc.elf||60|ALL PASS"
+    "native_libc|External/frostjit/Tests/Unit/jit_native_libc.elf||60|ALL PASS"
     "native_libc_mt|Tests/Unit/test_native_libc_mt.elf||30|ALL PASS|JIT"
-    "bitfield_regalloc|Tests/Unit/jit_bitfield_regalloc.elf||10|ALL PASS"
-    "ccmp_forward|Tests/Unit/jit_ccmp_forward.elf||10|ALL PASS"
-    "same_operand|Tests/Unit/jit_same_operand.elf||10|ALL PASS"
-    "variable_shift_source|Tests/Unit/jit_variable_shift_source.elf||10|ALL PASS"
-    "shifted_operand_width|Tests/Unit/jit_shifted_operand_width.elf||10|shifted_operand_width: PASS"
+    "bitfield_regalloc|External/frostjit/Tests/Unit/jit_bitfield_regalloc.elf||10|ALL PASS"
+    "ccmp_forward|External/frostjit/Tests/Unit/jit_ccmp_forward.elf||10|ALL PASS"
+    "same_operand|External/frostjit/Tests/Unit/jit_same_operand.elf||10|ALL PASS"
+    "variable_shift_source|External/frostjit/Tests/Unit/jit_variable_shift_source.elf||10|ALL PASS"
+    "shifted_operand_width|External/frostjit/Tests/Unit/jit_shifted_operand_width.elf||10|shifted_operand_width: PASS"
     "test_tls_static|Tests/Unit/test_tls_static.elf||10|ALL PASS"
     # Multi-threaded pthread test (default: 4 threads, fib(35)).
     # Exercises clone/clone3 + futex (FUTEX_WAIT/WAKE/REQUEUE) +
@@ -546,10 +546,10 @@ UNIT_TESTS=(
     "test_jit_const_rev|Tests/Unit/test_jit_const_rev.elf||15|jit_const_rev: ALL PASS"
     "test_jit_loop_pin|Tests/Unit/test_jit_loop_pin.elf||30|jit_loop_pin: ALL PASS"
     "test_memory_permissions|Tests/Unit/test_memory_permissions.elf||30|ALL PASS"
-    "jit_host_fault|Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
-    "jit_nzcv_fault|Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
-    "jit_wild_pointer|Tests/Unit/jit_wild_pointer.elf||30|ALL PASS|JIT"
-    "interp_host_fault|Tests/Unit/jit_host_fault.elf single||15|ALL PASS|INTERP"
+    "jit_host_fault|External/frostjit/Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
+    "jit_nzcv_fault|External/frostjit/Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
+    "jit_wild_pointer|External/frostjit/Tests/Unit/jit_wild_pointer.elf||30|ALL PASS|JIT"
+    "interp_host_fault|External/frostjit/Tests/Unit/jit_host_fault.elf single||15|ALL PASS|INTERP"
     # Fixed mapping contents, concurrent fd reads during mmap, mremap
     # relocation contracts, and active alternate-stack changes (47 checks).
     "test_vm_signal_contracts|Tests/Unit/test_vm_signal_contracts.elf||30|ALL PASS"
@@ -562,47 +562,47 @@ UNIT_TESTS=(
     # LSE inline-asm test — forces CAS/LDADD/LDSET/LDCLR/LDEOR/SWP via
     # -march=armv8.1-a+lse, testing the JIT's native lock-prefixed codegen.
     "test_lse_inline|Tests/Unit/test_lse_inline.elf||10|ALL PASS"
-    "jit_lse_widths|Tests/Unit/jit_lse_widths.elf||20|checks passed"
+    "jit_lse_widths|External/frostjit/Tests/Unit/jit_lse_widths.elf||20|checks passed"
     # NEW (Turn 56): CCMP 32-bit flag computation test. Validates the fix
     # for the JIT using 64-bit sub for 32-bit CCMP (wrong Sign Flag).
-    "jit_ccmp|Tests/Unit/jit_ccmp.elf||30|ALL PASS"
+    "jit_ccmp|External/frostjit/Tests/Unit/jit_ccmp.elf||30|ALL PASS"
     # NEW (Turn 57): FCVT and FP load/store test. Validates the fix for
     # FCVT being misidentified as SCVTF (mask collision), and FP LDR/STR
     # accessing cpu.regs[] instead of cpu.v_lo[].
-    "jit_fcvt|Tests/Unit/jit_fcvt.elf||5|ALL PASS"
+    "jit_fcvt|External/frostjit/Tests/Unit/jit_fcvt.elf||5|ALL PASS"
 
     # NEW (Turn 89): FRINT (FP round to integer) native JIT codegen test.
     # Validates the fix for FRINTA/FRINTX/FRINTI being silently NOP'd
     # (is_fp_1source decoder bug) and the IR translator passing vregs
     # instead of FP reg indices. Tests all 7 FRINT variants (N/P/M/Z/A/X/I)
     # for both single and double precision.
-    "jit_frint|Tests/Unit/jit_frint.elf||5|PASS"
-    "fp_half_convert|Tests/Unit/jit_fp_half_convert.elf||5|checks passed"
-    "mov_alias|Tests/Unit/jit_mov_alias.elf||5|checks passed"
-    "extend_width|Tests/Unit/jit_extend_width.elf||5|checks passed"
-    "window_bounds|Tests/Unit/jit_window_bounds.elf||10|checks passed"
+    "jit_frint|External/frostjit/Tests/Unit/jit_frint.elf||5|PASS"
+    "fp_half_convert|External/frostjit/Tests/Unit/jit_fp_half_convert.elf||5|checks passed"
+    "mov_alias|External/frostjit/Tests/Unit/jit_mov_alias.elf||5|checks passed"
+    "extend_width|External/frostjit/Tests/Unit/jit_extend_width.elf||5|checks passed"
+    "window_bounds|External/frostjit/Tests/Unit/jit_window_bounds.elf||10|checks passed"
 
     # NEW (Turn 63): SCVTF/UCVTF/FCVTZS/FCVTZU with FP source/dest —
     # the "Advanced SIMD scalar two-register miscellaneous" group (0x5E...).
     # GCC emits these for `(double)long_var` when the long is already in
     # an FP register. Without this fix, `(double)19` returned 0.0, which
     # broke toybox `time` (rusage delta computation used SCVTF).
-    "jit_scvtf_fp|Tests/Unit/jit_scvtf_fp.elf||5|ALL PASS"
+    "jit_scvtf_fp|External/frostjit/Tests/Unit/jit_scvtf_fp.elf||5|ALL PASS"
     # NEW: FCSEL native FP conditional select (VBLENDVPS/VPD). All 16
     # conditions x single+double, the HI/LS cmc path (flags from ADDS),
     # the pstate-load path (flag setter and fcsel in different blocks +
     # volatile int op between), NaN bitwise selection, +0.0/-0.0 bit-exact,
     # and real C ternaries.
-    "jit_fcsel|Tests/Unit/jit_fcsel.elf||5|fcsel: PASS"
-    "fcsel_high_regs|Tests/Unit/jit_fcsel_high_regs.elf||5|61 checks passed"
+    "jit_fcsel|External/frostjit/Tests/Unit/jit_fcsel.elf||5|fcsel: PASS"
+    "fcsel_high_regs|External/frostjit/Tests/Unit/jit_fcsel_high_regs.elf||5|61 checks passed"
     # PRFM (prefetch) must be a NOP (it was decoded as a load and clobbered
     # the prfop field's register number); LDAPR/LDAPRB/LDAPRH (ARMv8.3 RCpc
     # acquire loads) were misdecoded as an LSE CAS.
-    "jit_prfm_ldapr|Tests/Unit/jit_prfm_ldapr.elf||5|checks passed"
+    "jit_prfm_ldapr|External/frostjit/Tests/Unit/jit_prfm_ldapr.elf||5|checks passed"
     # SIMD&FP LDR/STR register offset: Q forms scale the index by 16.
-    "jit_simd_ldst_regoff|Tests/Unit/jit_simd_ldst_regoff.elf||5|checks passed"
+    "jit_simd_ldst_regoff|External/frostjit/Tests/Unit/jit_simd_ldst_regoff.elf||5|checks passed"
     # Two-operand ALU loads under full register pressure (OpenSSL SHA-256).
-    "jit_two_operand_pressure|Tests/Unit/jit_two_operand_pressure.elf||5|1920/1920 checks passed"
+    "jit_two_operand_pressure|External/frostjit/Tests/Unit/jit_two_operand_pressure.elf||5|1920/1920 checks passed"
     # Compatibility syscalls: permissive no-ops (NUMA/ioprio/timeofday/
     # vhangup/swapoff) and explicit -ENOSYS/-EPERM stubs (fanotify/bpf/
     # userfaultfd/mqueue/quotactl).
@@ -610,26 +610,26 @@ UNIT_TESTS=(
     "android_binder|Tests/Unit/android_binder.elf||10|checks passed"
     "android_binder_features|Tests/Unit/android_binder_features.elf||10|checks passed"
     "android_binder_objects|Tests/Unit/android_binder_objects.elf||10|checks passed"
-    "jit_bfm_masks|Tests/Unit/jit_bfm_masks.elf||30|checks passed"
-    "jit_bfm_extract|Tests/Unit/jit_bfm_extract.elf||60|checks passed"
-    "jit_android_semantics|Tests/Unit/jit_android_semantics.elf||10|checks passed"
-    "jit_literal_load|Tests/Unit/jit_literal_load.elf||10|checks passed"
+    "jit_bfm_masks|External/frostjit/Tests/Unit/jit_bfm_masks.elf||30|checks passed"
+    "jit_bfm_extract|External/frostjit/Tests/Unit/jit_bfm_extract.elf||60|checks passed"
+    "jit_android_semantics|External/frostjit/Tests/Unit/jit_android_semantics.elf||10|checks passed"
+    "jit_literal_load|External/frostjit/Tests/Unit/jit_literal_load.elf||10|checks passed"
     "test_shared_alias|Tests/Unit/test_shared_alias.elf||30|checks passed"
     "futex_shared_memfd|Tests/Unit/futex_shared_memfd.elf||30|FUTEX_SHARED_MEMFD_OK"
-    "jit_call_exit|Tests/Unit/jit_call_exit.elf||10|checks passed"
-    "jit_blr_lr|Tests/Unit/jit_blr_lr.elf||10|checks passed"
+    "jit_call_exit|External/frostjit/Tests/Unit/jit_call_exit.elf||10|checks passed"
+    "jit_blr_lr|External/frostjit/Tests/Unit/jit_blr_lr.elf||10|checks passed"
     # termios2 ioctls (glibc 2.42+ isatty/tcgetattr/tcsetattr).
     "test_termios2|Tests/Unit/test_termios2.elf||10|checks passed"
     # Guest-created ptys: kernel ABI, then the libc view (forkpty + exec of toybox).
     "test_pty|Tests/Unit/test_pty.elf||20|checks passed"
     "test_forkpty|Tests/Unit/test_forkpty.elf||30|test_forkpty: ALL PASS"
-    "jit_interp_exit|Tests/Unit/jit_interp_exit.elf||10|2001/2001 checks passed"
-    "jit_flags_passthrough|Tests/Unit/jit_flags_passthrough.elf||10|checks passed"
-    "jit_flags_exit_dead|Tests/Unit/jit_flags_exit_dead.elf||30|ALL PASS"
-    "jit_fp_ldst_cache|Tests/Unit/jit_fp_ldst_cache.elf||30|ALL PASS"
-    "jit_llsc_native|Tests/Unit/jit_llsc_native.elf||120|ALL PASS"
-    "jit_branch_flags|Tests/Unit/jit_branch_flags.elf||30|ALL PASS"
-    "jit_imm_flags_zext|Tests/Unit/jit_imm_flags_zext.elf||30|ALL PASS"
+    "jit_interp_exit|External/frostjit/Tests/Unit/jit_interp_exit.elf||10|2001/2001 checks passed"
+    "jit_flags_passthrough|External/frostjit/Tests/Unit/jit_flags_passthrough.elf||10|checks passed"
+    "jit_flags_exit_dead|External/frostjit/Tests/Unit/jit_flags_exit_dead.elf||30|ALL PASS"
+    "jit_fp_ldst_cache|External/frostjit/Tests/Unit/jit_fp_ldst_cache.elf||30|ALL PASS"
+    "jit_llsc_native|External/frostjit/Tests/Unit/jit_llsc_native.elf||120|ALL PASS"
+    "jit_branch_flags|External/frostjit/Tests/Unit/jit_branch_flags.elf||30|ALL PASS"
+    "jit_imm_flags_zext|External/frostjit/Tests/Unit/jit_imm_flags_zext.elf||30|ALL PASS"
     "socket_msg_layout|Tests/Unit/socket_msg_layout.elf||10|checks passed"
     "android_syscall_options|Tests/Unit/android_syscall_options.elf||10|checks passed"
     "android_service_manager|Tests/Unit/android_service_manager.elf||10|android_service_manager: ALL PASS"
@@ -1415,8 +1415,8 @@ if [ "$RUN_UNIT" = "1" ]; then
     OLD_RUN_ENV=("${RUN_ENV[@]}")
     RUN_ENV=("BIFROST_JIT_SOFTWARE_GUARD=1" "${RUN_ENV[@]}")
     run_category "Unit tests (software guards)" \
-        "jit_pin_inplace_software_guard|Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS|JIT" \
-        "jit_neon_struct_software_guard|Tests/Unit/jit_neon_struct.elf||15|jit_neon_struct: ALL PASS|JIT"
+        "jit_pin_inplace_software_guard|External/frostjit/Tests/Unit/jit_pin_inplace.elf||15|jit_pin_inplace: ALL PASS|JIT" \
+        "jit_neon_struct_software_guard|External/frostjit/Tests/Unit/jit_neon_struct.elf||15|jit_neon_struct: ALL PASS|JIT"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
 [ "$RUN_INTEGRATION" = "1" ] && run_category "Integration tests" "${INTEGRATION_TESTS[@]}"
@@ -1489,8 +1489,8 @@ if [ "$RUN_UNIT" = "1" ]; then
     OLD_RUN_ENV=("${RUN_ENV[@]}")
     RUN_ENV=("BIFROST_NO_VEC_CACHE=1" "BIFROST_NO_FP_CACHE=1" "${RUN_ENV[@]}")
     run_category "Uncached FP registers" \
-        "simd_fp_indexed_uncached|Tests/Unit/jit_simd_fp_indexed.elf||5|simd_fp_indexed: ALL PASS" \
-        "fp_pw_elem_uncached|Tests/Unit/jit_fp_pw_elem.elf||5|ALL PASS"
+        "simd_fp_indexed_uncached|External/frostjit/Tests/Unit/jit_simd_fp_indexed.elf||5|simd_fp_indexed: ALL PASS" \
+        "fp_pw_elem_uncached|External/frostjit/Tests/Unit/jit_fp_pw_elem.elf||5|ALL PASS"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
 [ "$RUN_INTERACTIVE" = "1" ] && run_category "Interactive tests" "${INTERACTIVE_TESTS[@]}"

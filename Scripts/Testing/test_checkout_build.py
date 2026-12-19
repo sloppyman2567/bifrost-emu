@@ -16,10 +16,11 @@ class CheckoutBuildTests(unittest.TestCase):
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(temporary)
-        for name in ("Makefile", "Scripts/Setup/checkout_build.py"):
+        for name in ("Makefile", "External/frostjit/frostjit.mk", "Scripts/Setup/checkout_build.py"):
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, dest)
+        (self.root / "External/frostjit/Source/FrostCPU").mkdir(parents=True)
         self.main = self.root / "Source/Main.cpp"
         self.part = self.root / "Source/Part.cpp"
         desktop = self.root / "Source/System/Graphics/Display/DesktopRegistry.cpp"
@@ -31,7 +32,7 @@ class CheckoutBuildTests(unittest.TestCase):
         self.build = self.root / "build/release-sdl0-gl0"
         self.executable = self.build / "bifrost-emu"
         self.git("init")
-        self.git("add", "Source", "Makefile")
+        self.git("add", "Source", "Makefile", "External")
         self.git("commit", "-m", "fixture")
         self.make("-j2", "all")
 

@@ -134,7 +134,7 @@ cases including null, literal plus, incomplete escapes and unpaired surrogates.
 Median thread CPU in microseconds per decode on the Ryzen 7 5800X3D,
 three fresh processes with four batches of nine calls per path in each.
 Each row repeats the pattern 256 times. Both paths ran on the same
-[updated JIT](JIT-history.md#indirect-dispatch-in-android-uri-decoding-2026-12-17).
+[updated JIT](../../External/frostjit/Docs/archive/JIT-history.md#indirect-dispatch-in-android-uri-decoding-2026-12-17).
 
 | Pattern | Stock Android | Prototype |
 |---|---:|---:|
@@ -605,7 +605,7 @@ invoked `Toast.show`, which reached unsupported `notification.enqueueToast`.
 It ended before the scheduled late-scene profile. This is a concrete service
 failure, not an established cause of the prior stutter.
 
-The [startup codegen audit](JIT-history.md#azur-lane-generated-code-audit-2026-10-14)
+The [startup codegen audit](../../External/frostjit/Docs/archive/JIT-history.md#azur-lane-generated-code-audit-2026-10-14)
 precedes the regular login-scene delays. Remaining work is real toast lifecycle,
 input/focus/scroll reproduction on an attached WebView, desktop IME composition,
 implicit browser intent resolution and supported callback delivery. Browser
@@ -719,7 +719,7 @@ Receive copyback failures close transferred descriptors. `socket_msg_layout`
 passes native Linux, JIT and interpreter checks for deliberately divergent FD
 numbers, duplicate transfers, shared mmap contents, seals and CLOEXEC. The
 `sendmmsg`/`recvmmsg` ancillary paths remain outside this fix. The renderer also
-exposed the halfword atomic encoding/result bug documented in [JIT.md](../Development/JIT.md).
+exposed the halfword atomic encoding/result bug documented in [JIT.md](../../External/frostjit/Docs/JIT.md).
 
 The managed EGL adapter exports the Android 15 public EGL symbol inventory.
 It filters host extensions to supported guest contracts, implements blob-cache
@@ -1284,7 +1284,7 @@ This supersedes the earlier managed-audio checkpoint's unknown null-object
 failure. Unity's aligned stack frame was broken by ignored AND-to-SP writes;
 logical immediates now honor SP/WSP in both engines. The next crash came from
 GLES returning a host mapped-buffer pointer to guest code; GLES now uses the
-existing guest-buffer map/unmap/flush policies. See [JIT.md](../Development/JIT.md).
+existing guest-buffer map/unmap/flush policies. See [JIT.md](../../External/frostjit/Docs/JIT.md).
 
 ActivityProbe now implements the newly observed calls explicitly:
 
@@ -1328,7 +1328,7 @@ The play runner now also recognizes Java `FATAL EXCEPTION` lines as guest
 failures, including the two earlier automatic-exit logs.
 
 The reciprocal-family follow-up clears the FRECPS native SIGILL (see
-[JIT.md](JIT-history.md#reciprocal-estimates-and-refinement-spongebob-2026-10-07)).
+[JIT.md](../../External/frostjit/Docs/archive/JIT-history.md#reciprocal-estimates-and-refinement-spongebob-2026-10-07)).
 The installed game now remains alive for the 120-second bounded run and
 submits 540 frames, but the user reports a white screen after animation and
 frame submission stops. `sensorservice` is absent from the native Binder

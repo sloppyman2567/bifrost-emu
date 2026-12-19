@@ -3,7 +3,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${1:-$repo/bifrost-emu}
-fixtures=${2:-$repo/Tests/Unit}
+fixtures=${2:-$repo/External/frostjit/Tests/Unit}
 [[ "$emu" = /* ]] || emu="$PWD/$emu"
 logs=$(mktemp -d)
 trap 'rm -rf -- "$logs"' EXIT

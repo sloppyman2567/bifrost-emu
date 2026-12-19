@@ -62,8 +62,8 @@ show how much faster FrostJIT became at matched flags.
 CoreMark (December 9, 2026), measured on a Ryzen 7 5800X3D with the CPU governor on `performance`. Each number is the median of three runs of at least ten
 seconds, pinned to one core. The development build was measured by itself on December 9. It is rc.3 plus 60 commits, among them twelve host registers
 and six-register loop pins. The rc.3, native and QEMU rows were measured on December 3; the rc.2 and rc.1 rows were measured on November 29, taking turns,
-while the desktop was in use, and the beta.3 row is from November 25. How it was measured: [rc.3](../archive/JIT-history.md#rc3-measurements-2026-12-03),
-[rc.2](../archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](../archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
+while the desktop was in use, and the beta.3 row is from November 25. How it was measured: [rc.3](../../External/frostjit/Docs/archive/JIT-history.md#rc3-measurements-2026-12-03),
+[rc.2](../../External/frostjit/Docs/archive/JIT-history.md#rc2-measurements-2026-11-29), [the rest](../../External/frostjit/Docs/archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25).
 
 | Build | Median iterations/s |
 |---|---|
@@ -99,7 +99,7 @@ runs ranged from 173,521 to 191,828 iterations/s. QEMU wasn't timed for this
 comparison; the one-thread and historical results above used different builds.
 
 [Raw run scores, build fingerprints and native compiler comparison](../archive/perf/linux-coremark-pthreads-2026-12-16.md) ·
-[Historical rc.1 multithreaded numbers, including 16 threads and QEMU](../archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25)
+[Historical rc.1 multithreaded numbers, including 16 threads and QEMU](../../External/frostjit/Docs/archive/JIT-history.md#coremark-native-and-multithreaded-2026-11-25)
 
 ## Cross-engine checks, December 14
 
@@ -218,4 +218,4 @@ The graphics queue still needs buffers. Solar Smash also retained separate Chrom
 Nine kernels rebuilt from engine shapes (hash, a VM loop, an audio mixer, collision, particles, culling, animation blending,
 skinning and 4x4 matrix multiplication) take about 3.9 times as long as an x86-64 build of the same source, as a geometric
 mean. The worst is culling at about 13 times. They are a reconstruction that isn't in the tree, so they can't be re-run from a
-checkout. Details: [the 2026-12-04 checkpoint](../archive/JIT-history.md#common-neon-forms-out-of-the-interpreter-2026-12-04).
+checkout. Details: [the 2026-12-04 checkpoint](../../External/frostjit/Docs/archive/JIT-history.md#common-neon-forms-out-of-the-interpreter-2026-12-04).
