@@ -51,7 +51,12 @@ is written relative to this folder.
 - Update the docs after the change: the guide says how things work now, history goes to `Docs/archive/`. Sweep for
   stale text before committing: grep every removed or renamed op, function, switch and file, read the comments around
   each edited declaration, and recheck the guide's section, the history and the nearest `AGENTS.md`.
-- Edit the core in Bifrost's `External/frostjit/` until it has its own repository; then the host pulls it back.
+- This folder is the CPU core's own repository, `https://github.com/sloppyman2567/FrostJIT` (`main`). Bifrost keeps it at
+  `External/frostjit/` as a git subtree and owns the `frostjit` remote. Give core changes to the core repository first,
+  then pull them into Bifrost from its root with `git subtree pull --prefix=External/frostjit frostjit main`. Send
+  changes made in Bifrost's `External/frostjit/` back with
+  `git subtree push --prefix=External/frostjit frostjit main`. Add the remote once with
+  `git remote add frostjit https://github.com/sloppyman2567/FrostJIT.git`.
 
 ## Build and validation
 
