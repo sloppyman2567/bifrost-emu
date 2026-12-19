@@ -1,0 +1,154 @@
+# native_simd.txt — encodings FrostJIT runs through specialized native SIMD
+# helpers (Source/FrostJIT/CodeGen/Native/NativeSIMD.cpp, one run<KIND> body
+# per KIND). GENERATOR INPUT: Tools/CodeGen/nativegen.py emits
+# Include/Generated/NativeSimdTable.hpp and Tests/Unit/jit_native_simd_gen.c.
+# Run `make nativegen` after editing; `make nativegen-expect` refreshes the
+# QEMU expectations the generated test checks.
+#
+# Format:  NAME  KIND  MASK  MATCH  PINS  [GUARD...]
+#   (w & MASK) == MATCH and GUARD (a C expression) must hold. Rows are tried
+#   in file order and the first match wins; KIND enumerators follow first
+#   appearance. GUARD sees w, sz (23:22), q (30), u (29), imm5 (20:16),
+#   h (22:19), fp_lanes (sz bit 22 set needs Q) and across_size (sz < 2, or
+#   sz == 2 with Q). PINS lists register fields the generated test fixes:
+#   d (4:0) = v2, n (9:5) = v0/x0, m (20:16) = v1. Every other unmasked bit
+#   is enumerated. The translator consults this table before the interpreter
+#   fallback, so a row may only accept forms its helper implements.
+
+BSL        Select         0xBFE0FC00 0x2E601C00 d,n,m  -
+BIT        Select         0xBFE0FC00 0x2EA01C00 d,n,m  -
+BIF        Select         0xBFE0FC00 0x2EE01C00 d,n,m  -
+DUP_ELEM   Dup            0xBFE0FC00 0x0E000400 d,n    imm5 && imm5 != 16 && ((imm5 & 7) || q)
+INS_GPR    Insert         0xFFE0FC00 0x4E001C00 d,n    imm5 && imm5 != 16
+EXT        Extract        0xBFE08400 0x2E000000 d,n,m  ((w >> 11) & 15) < (q ? 16u : 8u)
+SHRN       NarrowShift    0xBF80FC00 0x0F008400 d,n    h && h < 8
+RSHRN      NarrowShift    0xBF80FC00 0x0F008C00 d,n    h && h < 8
+SSHLL      WidenShift     0x9F80FC00 0x0F00A400 d,n    h && h < 8
+SHLL       WidenHigh      0xBF3FFC00 0x2E213800 d,n    sz < 3
+FCVTN_D    NarrowFp       0xBFFFFC00 0x0E616800 d,n    -
+FCVTL_S    WidenFp        0xBFFFFC00 0x0E617800 d,n    -
+FCMGE      CompareFp      0xBF20FC00 0x2E20E400 d,n,m  fp_lanes
+FCMEQ      CompareFp      0xBFA0FC00 0x0E20E400 d,n,m  fp_lanes
+FCMGT_Z    CompareZeroFp  0xBFBFFC00 0x0EA0C800 d,n    fp_lanes
+FCMEQ_Z    CompareZeroFp  0xBFBFFC00 0x0EA0D800 d,n    fp_lanes
+FCMLT_Z    CompareZeroFp  0xBFBFFC00 0x0EA0E800 d,n    fp_lanes
+FCMGE_Z    CompareZeroFp  0xBFBFFC00 0x2EA0C800 d,n    fp_lanes
+FCMLE_Z    CompareZeroFp  0xBFBFFC00 0x2EA0D800 d,n    fp_lanes
+CMGT_Z     CompareZeroInt 0xBF3FFC00 0x0E208800 d,n    sz < 3 || q
+CMGE_Z     CompareZeroInt 0xBF3FFC00 0x2E208800 d,n    sz < 3 || q
+CMEQ_Z     CompareZeroInt 0xBF3FFC00 0x0E209800 d,n    sz < 3 || q
+CMLE_Z     CompareZeroInt 0xBF3FFC00 0x2E209800 d,n    sz < 3 || q
+CMLT_Z     CompareZeroInt 0xBF3FFC00 0x0E20A800 d,n    sz < 3 || q
+FMOV_IMM   ImmediateFp    0x9FF8FC00 0x0F00F400 d      !u || q
+SSHL       VariableShift  0x9F20FC00 0x0E204400 d,n,m  sz < 3 || q
+FRINTN     RoundFp        0xBFBFFC00 0x0E218800 d,n    fp_lanes
+FRINTA     RoundFp        0xBFBFFC00 0x2E218800 d,n    fp_lanes
+FRINTM     RoundFp        0xBFBFFC00 0x0E219800 d,n    fp_lanes
+FRINTX     RoundFp        0xBFBFFC00 0x2E219800 d,n    fp_lanes
+FRINTZ     RoundFp        0xBFBFFC00 0x0EA19800 d,n    fp_lanes
+FRINTI     RoundFp        0xBFBFFC00 0x2EA19800 d,n    fp_lanes
+FRINTP     RoundFp        0xBFBFFC00 0x0EA18800 d,n    fp_lanes
+SCVTF_2D   Convert64      0xBFFFFC00 0x0E61D800 d,n    q
+UCVTF_2D   Convert64      0xBFFFFC00 0x2E61D800 d,n    q
+FCVTZU_2D  Convert64      0xBFFFFC00 0x2EE1B800 d,n    q
+FCVTZS_2D  Convert64      0xBFFFFC00 0x0EE1B800 d,n    q
+ADD_D      ScalarAdd      0xFFE0FC00 0x5EE08400 d,n,m  -
+ADDV       ReduceAdd      0xBF3FFC00 0x0E31B800 d,n    across_size
+REV64      Reverse        0xBF3FFC00 0x0E200800 d,n    sz < 3
+REV32      Reverse        0xBF3FFC00 0x2E200800 d,n    sz < 2
+REV16      Reverse        0xBF3FFC00 0x0E201800 d,n    sz == 0
+MLA        MultiplyAdd    0xBF20FC00 0x0E209400 d,n,m  sz < 3
+MLS        MultiplyAdd    0xBF20FC00 0x2E209400 d,n,m  sz < 3
+MUL_B      MultiplyAdd    0xBF20FC00 0x0E209C00 d,n,m  sz == 0
+FMLA_ELEM  IndexedFma     0xBFC0F400 0x0F801000 d,n,m  -
+SADDLV     AcrossLong     0x9F3FFC00 0x0E303800 d,n    across_size
+SMAXV      AcrossMinMax   0x9F3EFC00 0x0E30A800 d,n    across_size
+SADDL      WidenThree     0x9F20FC00 0x0E200000 d,n,m  sz < 3
+SSUBL      WidenThree     0x9F20FC00 0x0E202000 d,n,m  sz < 3
+SADDW      WidenThree     0x9F20FC00 0x0E201000 d,n,m  sz < 3
+SSUBW      WidenThree     0x9F20FC00 0x0E203000 d,n,m  sz < 3
+SMLAL      WidenThree     0x9F20FC00 0x0E208000 d,n,m  sz < 3
+SMLSL      WidenThree     0x9F20FC00 0x0E20A000 d,n,m  sz < 3
+SMULL      WidenThree     0x9F20FC00 0x0E20C000 d,n,m  sz < 3
+SADDLP     PairLong       0x9F3FFC00 0x0E202800 d,n    sz < 3
+SADALP     PairLong       0x9F3FFC00 0x0E206800 d,n    sz < 3
+FMAXP      PairFp         0xBFA0FC00 0x2E20F400 d,n,m  fp_lanes
+FMINP      PairFp         0xBFA0FC00 0x2EA0F400 d,n,m  fp_lanes
+FMAXNMP    PairFp         0xBFA0FC00 0x2E20C400 d,n,m  fp_lanes
+FMINNMP    PairFp         0xBFA0FC00 0x2EA0C400 d,n,m  fp_lanes
+FCVTL_H    HalfFp         0xBFFFFC00 0x0E217800 d,n    -
+FCVTN_H    HalfFp         0xBFFFFC00 0x0E216800 d,n    -
+
+# Pixel and media integer forms: halving add/subtract, rounding shifts, bit test, absolute-difference accumulate.
+SHADD      HalvingAdd     0xBF20FC00 0x0E200400 d,n,m  sz < 3
+UHADD      HalvingAdd     0xBF20FC00 0x2E200400 d,n,m  sz < 3
+SRHADD     HalvingAdd     0xBF20FC00 0x0E201400 d,n,m  sz < 3
+URHADD     HalvingAdd     0xBF20FC00 0x2E201400 d,n,m  sz < 3
+SHSUB      HalvingAdd     0xBF20FC00 0x0E202400 d,n,m  sz < 3
+UHSUB      HalvingAdd     0xBF20FC00 0x2E202400 d,n,m  sz < 3
+SRSHR      RoundShift     0xBF80FC00 0x0F002400 d,n    h && (h < 8 || q)
+URSHR      RoundShift     0xBF80FC00 0x2F002400 d,n    h && (h < 8 || q)
+SRSHR_D    RoundShift     0xFF80FC00 0x5F002400 d,n    h >= 8
+URSHR_D    RoundShift     0xFF80FC00 0x7F002400 d,n    h >= 8
+CMTST      TestBits       0xBF20FC00 0x0E208C00 d,n,m  sz < 3 || q
+SABA       AbsDiffAcc     0xBF20FC00 0x0E207C00 d,n,m  sz < 3
+UABA       AbsDiffAcc     0xBF20FC00 0x2E207C00 d,n,m  sz < 3
+FADDP      PairwiseFp     0xBFA0FC00 0x2E20D400 d,n,m  fp_lanes
+FRECPS     Reciprocal     0xBFA0FC00 0x0E20FC00 d,n,m  fp_lanes
+FRSQRTS    Reciprocal     0xBFA0FC00 0x0EA0FC00 d,n,m  fp_lanes
+FRECPE     Reciprocal     0xBFBFFC00 0x0EA1D800 d,n    fp_lanes
+FRSQRTE    Reciprocal     0xBFBFFC00 0x2EA1D800 d,n    fp_lanes
+FCVTN_V    RoundConvertFp 0x9FBFFC00 0x0E21A800 d,n    fp_lanes
+FCVTP_V    RoundConvertFp 0x9FBFFC00 0x0EA1A800 d,n    fp_lanes
+FCVTM_V    RoundConvertFp 0x9FBFFC00 0x0E21B800 d,n    fp_lanes
+FCVTA_V    RoundConvertFp 0x9FBFFC00 0x0E21C800 d,n    fp_lanes
+
+# Saturating and rounding integer forms. The byte and halfword vector SQADD/UQADD/SQSUB/UQSUB
+# have their own inline lowering (simd_dp.txt), so these rows start at 32-bit lanes.
+SQADD      SatAddSub      0x9F20FC00 0x0E200C00 d,n,m  sz >= 2 && (sz < 3 || q)
+SQSUB      SatAddSub      0x9F20FC00 0x0E202C00 d,n,m  sz >= 2 && (sz < 3 || q)
+SQADD_S    SatAddSub      0xDF20FC00 0x5E200C00 d,n,m  -
+SQSUB_S    SatAddSub      0xDF20FC00 0x5E202C00 d,n,m  -
+SQSHL      SatRoundShift  0x9F20FC00 0x0E204C00 d,n,m  sz < 3 || q
+SRSHL      SatRoundShift  0x9F20FC00 0x0E205400 d,n,m  sz < 3 || q
+SQRSHL     SatRoundShift  0x9F20FC00 0x0E205C00 d,n,m  sz < 3 || q
+SQSHL_S    SatRoundShift  0xDF20FC00 0x5E204C00 d,n,m  -
+SRSHL_D    SatRoundShift  0xDF20FC00 0x5E205400 d,n,m  sz == 3
+SQRSHL_S   SatRoundShift  0xDF20FC00 0x5E205C00 d,n,m  -
+SSHL_D     SatRoundShift  0xDF20FC00 0x5E204400 d,n,m  sz == 3
+SQDMULH    SatMulHigh     0x9F20FC00 0x0E20B400 d,n,m  sz == 1 || sz == 2
+SQDMULH_S  SatMulHigh     0xDF20FC00 0x5E20B400 d,n,m  sz == 1 || sz == 2
+SQDMULH_E  SatMulHigh     0xBF00E400 0x0F00C000 d,n,m  sz == 1 || sz == 2
+SQDMULH_ES SatMulHigh     0xFF00E400 0x5F00C000 d,n,m  sz == 1 || sz == 2
+SUQADD     SatUnary       0x9F3FFC00 0x0E203800 d,n    sz < 3 || q
+SQABS      SatUnary       0x9F3FFC00 0x0E207800 d,n    sz < 3 || q
+SUQADD_S   SatUnary       0xDF3FFC00 0x5E203800 d,n    -
+SQABS_S    SatUnary       0xDF3FFC00 0x5E207800 d,n    -
+SQSHLU     SatShiftImm    0xBF80FC00 0x2F006400 d,n    h && (h < 8 || q)
+SQSHL_I    SatShiftImm    0x9F80FC00 0x0F007400 d,n    h && (h < 8 || q)
+SQSHLU_S   SatShiftImm    0xFF80FC00 0x7F006400 d,n    h
+SQSHL_IS   SatShiftImm    0xDF80FC00 0x5F007400 d,n    h
+SQDMLAL    SatMulLong     0xBF20FC00 0x0E209000 d,n,m  sz == 1 || sz == 2
+SQDMLSL    SatMulLong     0xBF20FC00 0x0E20B000 d,n,m  sz == 1 || sz == 2
+SQDMULL    SatMulLong     0xBF20FC00 0x0E20D000 d,n,m  sz == 1 || sz == 2
+SQDMLAL_S  SatMulLong     0xFF20FC00 0x5E209000 d,n,m  sz == 1 || sz == 2
+SQDMLSL_S  SatMulLong     0xFF20FC00 0x5E20B000 d,n,m  sz == 1 || sz == 2
+SQDMULL_S  SatMulLong     0xFF20FC00 0x5E20D000 d,n,m  sz == 1 || sz == 2
+SQDMLAL_E  SatMulLong     0xBF00F400 0x0F003000 d,n,m  sz == 1 || sz == 2
+SQDMLSL_E  SatMulLong     0xBF00F400 0x0F007000 d,n,m  sz == 1 || sz == 2
+SQDMULL_E  SatMulLong     0xBF00F400 0x0F00B000 d,n,m  sz == 1 || sz == 2
+SQDMLAL_ES SatMulLong     0xFF00F400 0x5F003000 d,n,m  sz == 1 || sz == 2
+SQDMLSL_ES SatMulLong     0xFF00F400 0x5F007000 d,n,m  sz == 1 || sz == 2
+SQDMULL_ES SatMulLong     0xFF00F400 0x5F00B000 d,n,m  sz == 1 || sz == 2
+
+# Vector conversions with fraction bits (immh:immb): .2s/.4s when immh is 01xx, .2d when 1xxx.
+CVTF_FIX   FixedConvert   0x9F80FC00 0x0F00E400 d,n    (h >= 4 && h < 8) || (h >= 8 && q)
+FCVTZ_FIX  FixedConvert   0x9F80FC00 0x0F00FC00 d,n    (h >= 4 && h < 8) || (h >= 8 && q)
+
+# Scalar pairwise reductions (ADDP Dd; FADDP, FMAXP, FMINP, FMAXNMP, FMINNMP) and FP across-lanes on .4s.
+ADDP_D     PairScalar     0xFFFFFC00 0x5EF1B800 d,n    -
+FADDP_S    PairScalar     0xFFBFFC00 0x7E30D800 d,n    -
+FMAXNMP_S  PairScalar     0xFF3FFC00 0x7E30C800 d,n    -
+FMAXP_S    PairScalar     0xFF3FFC00 0x7E30F800 d,n    -
+FMAXNMV    AcrossFp       0xFF7FFC00 0x6E30C800 d,n    -
+FMAXV      AcrossFp       0xFF7FFC00 0x6E30F800 d,n    -

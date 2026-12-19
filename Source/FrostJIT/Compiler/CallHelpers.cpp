@@ -1,0 +1,627 @@
+// CallHelpers.cpp — FrostJIT codegen helpers.
+//
+// split out of FrostJIT.cpp. Holds:
+//   - emit_fmov_helper  — GPR↔FP register move helper (used by FMOV ops)
+//   - emit_call_interp  — emit a CALL_INTERP call site inside a block
+//     (used when the JIT can't codegen an op and falls back to the
+//     interpreter for one instruction)
+#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+namespace arm64emu {
+// Validate native memory accesses before dereferencing the host window.
+// The cold path commits the state BEFORE this instruction, steps the actual
+// guest instruction (including signal delivery), then returns immediately.
+// It never rejoins the block or enters a patched chain with handler state.
+void FrostJIT::emit_memory_guard(const IRInst& inst) {
+    memory_fault_stub_ = 0;
+    if (inst.op == IROp::SIMD_STRUCT_MEM && struct_guard_emitted_) {  // already emitted by compile_ir_inst
+        struct_guard_emitted_ = false;
+        return;
+    }
+    if (!guest_memory_) return;
+    uint16_t address;
+    uint64_t offset = 0;
+    unsigned size;
+    uint8_t access;
+    switch (inst.op) {
+        case IROp::LOAD_MEM:
+        case IROp::STORE_MEM: {
+            auto p = inst.op == IROp::LOAD_MEM ? inst.load_mem_params()
+                                              : inst.store_mem_params();
+            address = inst.src1; offset = p.offset; size = p.width;
+            access = inst.op == IROp::LOAD_MEM ? Memory::GUEST_PROT_READ
+                                              : Memory::GUEST_PROT_WRITE;
+            break;
+        }
+        case IROp::SIMD_LD16: {
+            auto p = inst.ld16_params();
+            address = inst.src1; offset = p.offset;
+            size = 16 * (p.count ? p.count : 1);
+            access = Memory::GUEST_PROT_READ;
+            break;
+        }
+        case IROp::SIMD_ST16: {
+            auto p = inst.st16_params();
+            address = inst.src1; offset = p.offset;
+            size = 16 * (p.count ? p.count : 1);
+            access = Memory::GUEST_PROT_WRITE;
+            break;
+        }
+        case IROp::SIMD_STRUCT_MEM: {
+            // The whole span is checked before any vector register changes; a failure steps the
+            // guest instruction, which also performs the post-index update.
+            const auto p = inst.native_structure_params();
+            address = inst.src1; offset = 0;
+            size = p.count * (p.q ? 16u : 8u);
+            access = p.load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE;
+            break;
+        }
+        case IROp::SIMD_STRUCT_LANE: {
+            // The elements are contiguous, so one check covers every named register. As above, the
+            // step on failure is what keeps the destination's other lanes unchanged.
+            const auto p = inst.native_structure_params();
+            address = inst.src1; offset = 0;
+            size = p.count * p.size;
+            access = p.load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE;
+            break;
+        }
+        case IROp::ATOMIC:
+            address = inst.src1; size = inst.atomic_params().width;
+            access = Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE;
+            break;
+        case IROp::LDXR_FAST: case IROp::STXR_FAST: case IROp::STLR_FAST:
+            address = inst.src1; size = inst.llsc_width();
+            access = inst.op == IROp::LDXR_FAST ? Memory::GUEST_PROT_READ
+                                               : Memory::GUEST_PROT_WRITE;
+            break;
+        default: return;
+    }
+    // Check a pair's entire footprint before its first load/store changes
+    // any architectural register. In particular LDP may alias rt with rn.
+    bool whole_instruction = size > 16;
+    if (inst.arm_pc) {
+        DecodedInst d;
+        // A Q-register pair is two independent 16-byte accesses: a vector
+        // register cannot alias the base, loads write only their own register
+        // and stores only memory, so an instruction restarted after a fault on
+        // either half repeats the first half harmlessly. They take the same
+        // recoverable native path as a single LDR/STR Q.
+        const bool q_pair_native = (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16) &&
+            decode(d, guest_memory_->fetch_inst(fetch_address(inst.arm_pc))) && d.is_vec &&
+            (d.cls == InstClass::LDP || d.cls == InstClass::STP) && ((d.raw >> 30) & 3) == 2;
+        if (!q_pair_native && decode(d, guest_memory_->fetch_inst(fetch_address(inst.arm_pc))) &&
+            (d.cls == InstClass::LDP || d.cls == InstClass::STP)) {
+            whole_instruction = true;
+            uint64_t first_offset = d.mode == 1 ? 0 : static_cast<uint64_t>(d.disp);
+            if (offset == first_offset) {
+                unsigned opc = (d.raw >> 30) & 3;
+                unsigned element = d.is_vec ? (4u << opc) : (opc == 2 ? 8 : 4);
+                size = 2 * element;
+            }
+        }
+    }
+    const bool recoverable = fault_sites_ && inst.arm_pc && !whole_instruction &&
+        (inst.op == IROp::LOAD_MEM || inst.op == IROp::STORE_MEM ||
+         inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 || inst.op == IROp::ATOMIC ||
+         inst.op == IROp::LDXR_FAST || inst.op == IROp::STXR_FAST || inst.op == IROp::STLR_FAST);
+    clobber_flags();
+    const uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX) |
+        (recoverable ? ALLOC_CALLER_SAVED_MASK : 0);
+    flush_invalidate_host_regs(scratch);
+    load_vreg_to_reg(RAX, address);
+    // The software-only path preserves the scratch registers for its emitter.
+    // Recovery sites instead spill/invalidate every caller-saved vreg above:
+    // their stubs can only depend on untouched architectural pins and storage.
+    if (!recoverable) { emit_push(RAX); emit_push(RCX); emit_push(RDX); }
+    if (offset) {
+        emit_mov_imm64(RDX, offset);
+        emit_add_reg(RAX, RDX);
+    }
+    emit_untag_data_address(RAX);
+    std::vector<size_t> cold;
+    emit_window_limit(RCX, size);
+    emit_cmp_reg(RAX, RCX);
+    cold.push_back(emit_jcc_rel32_placeholder(7)); // JA (also catches wrap/negative addresses)
+    size_t bypass_pages = 0;
+    if (recoverable) {
+        // The bound remains mandatory: base+an arbitrary 64-bit guest address
+        // could wrap into unrelated host storage without taking a host fault.
+        // Cached code observes fallback activation without recompilation.
+        emit_test_software_checks();
+        bypass_pages = emit_jcc_rel32_placeholder(4); // JE: ordinary host-MMU permissions
+    }
+    emit_mov_reg(RCX, RAX);
+    if (size > 1) emit_add_reg_imm(RCX, size - 1);
+    emit_shift_imm8(RAX, 5, 12);
+    emit_shift_imm8(RCX, 5, 12);
+    const uint64_t flags = reinterpret_cast<uint64_t>(guest_memory_->direct_page_flags());
+    const uint8_t required = Memory::GUEST_PAGE_MAPPED | access;
+    // A userfaultfd-missing page fails the compare: the interpreter step
+    // either populates it or raises SIGBUS (Memory::check_access).
+    const uint8_t mask = required | Memory::GUEST_PAGE_UFFD_MISSING;
+    emit_mov_imm64(RDX, flags);
+    note_host_reloc(HostReloc::PageFlags);
+    emit_add_reg(RDX, RAX);
+    emit_load8(RDX, RDX, 0);
+    emit_alu_imm(RDX, 4, mask); // AND
+    emit_alu_imm(RDX, 7, required); // CMP
+    cold.push_back(emit_jcc_rel32_placeholder(5)); // JNE
+    // Most accesses stay on one page. Check it once, while retaining both
+    // checks for a crossing access (and the UFFD-missing bit in either).
+    if (size > 1) {
+        emit_cmp_reg(RAX, RCX);
+        size_t same_page = emit_jcc_rel32_placeholder(4); // JE
+        emit_mov_imm64(RDX, flags);
+        note_host_reloc(HostReloc::PageFlags);
+        emit_add_reg(RDX, RCX);
+        emit_load8(RAX, RDX, 0);
+        emit_alu_imm(RAX, 4, mask);
+        emit_alu_imm(RAX, 7, required);
+        cold.push_back(emit_jcc_rel32_placeholder(5));
+        patch_jcc_rel32(same_page, static_cast<int32_t>(code_buf_used_ - (same_page + 6)));
+    }
+    size_t hot = emit_jmp_rel32_placeholder();
+    const size_t cold_offset = code_buf_used_;
+    for (size_t p : cold)
+        patch_jcc_rel32(p, static_cast<int32_t>(cold_offset - (p + 6)));
+    if (!recoverable) { emit_pop(RDX); emit_pop(RCX); emit_pop(RAX); }
+    emit_memory_fault_exit(inst, recoverable);
+    patch_jmp_rel32(hot, static_cast<int32_t>(code_buf_used_ - (hot + 5)));
+    if (bypass_pages)
+        patch_jcc_rel32(bypass_pages, static_cast<int32_t>(code_buf_used_ - (bypass_pages + 6)));
+    if (!recoverable) { emit_pop(RDX); emit_pop(RCX); emit_pop(RAX); }
+}
+// Only the first trip can equal the saved count: a -1 loop exits at zero
+// before revisiting any value, even when entered at zero. Preserve incoming
+// NZCV on first-trip faults. Later trips reconstruct all four bits, including
+// overflow and borrow, from the preceding subtraction. RAX is dead here.
+void FrostJIT::emit_countdown_flags(bool guard) {
+    size_t first = 0;
+    if (guard) {
+        emit_load(RAX, RBP, countdown_slot_);
+        emit_cmp_reg(RAX, countdown_pin_);
+        first = emit_jcc_rel32_placeholder(4);
+    }
+    emit_mov_reg(RAX, countdown_pin_);
+    emit_alu_imm(RAX, 0, 1);
+    emit_alu_imm(RAX, 5, 1);
+    emit_materialize_flags(true, false);
+    if (guard) patch_jcc_rel32(first, static_cast<int32_t>(code_buf_used_ - (first + 6)));
+}
+// Emit only the cold exit. Keep compiler mappings intact so the hot path
+// retains its registers. All mapped inputs must still hold their original
+// values when entering this stub, including after a redirected host fault.
+void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
+    if (recoverable) memory_fault_stub_ = code_buf_used_;
+    // Every path below ends the frame, so scratch values need no stack store.
+    // A self-loop may carry a dirty architectural pin from a write
+    // later in the previous iteration, even when it is statically clean
+    // at this guard. Commit all mapped architectural registers on this exit
+    // (a superset of the dirty ones).
+    for (int v = 0; v < 32; ++v)
+        if (vreg_home_[v] >= 0) emit_store_arm(v, vreg_home_[v]);
+    // NZCV the hot path left out of memory (nzcv_lazy_): every guest register is in cpu.regs now, so recompute it from there.
+    if (nzcv_lazy_.active) emit_nzcv_recompute(true);
+    if (countdown_pin_ >= 0) emit_countdown_flags(true);
+    // Include loop-carried vector writes, preserving compile-time dirtiness
+    // so the normal epilogue still emits its own writeback.
+    vec_cache_writeback_all_pinned(false);
+    if (recoverable && use_cold_stubs()) {
+        emit_mov_imm_to_rax(inst.arm_pc);
+        const size_t exit = emit_jmp_rel32_placeholder();
+        patch_jmp_rel32(exit, static_cast<int32_t>(fault_exit_stub_ - (exit + 5)));
+        return;
+    }
+    emit_mov_imm64(RAX, inst.arm_pc);
+    if (recording_) note_host_reloc(HostReloc::GuestPc);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    emit_load_emu(RDI);
+    emit_mov_reg(RSI, CPU_REG);
+    if (recoverable) {
+        // The helper returns cpu.pc and reads block_pc only for fault tracing.
+        // NZCV is in memory (committed before the access, or recomputed above), so the host flags are dead: one
+        // push aligns the call, and the epilogue's `mov rsp, rbp` drops it.
+        if (dbg().fault_trace) emit_mov_imm64(RDX, current_start_pc_);
+        emit_push(RAX);
+        // Recorded guards store the relocated fault PC above and always leave
+        // the frame. They need no chain-entry PC stub of their own: that stub
+        // would also hide the common entry from cached Carry budgeting.
+        const bool calls_out_before = block_calls_out_;
+        emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
+        if (recording_ && chain_entry_pc_off_ == SIZE_MAX) block_calls_out_ = calls_out_before;
+    } else {
+        if (dbg().fault_trace) {
+            emit_mov_imm64(RDX, current_start_pc_);
+            emit_call_aligned(&jit_guard_step, 0);
+        } else {
+            emit_call_aligned(&jit_interp_step, 0);
+        }
+        emit_load(RAX, CPU_REG, PC_OFF);
+    }
+    emit_frame_return(true);
+}
+// XMM0 holds a tentative packed FP result; architectural inputs are intact.
+// A rare ARM-semantic step preserves all live GPRs and reloads pinned vectors.
+// The caller finishes the guard after committing the native result. Lean
+// defers the step with its captured register layout; outside a block's
+// deferred guards an inline cold step is patched. Neither path changes compiler mappings or dirty flags.
+FrostJIT::SimdFpGuard FrostJIT::emit_simd_fp_nan_guard(const IRInst& inst, int esize, bool q, bool mask_ready) {
+    if (!mask_ready) {
+        if (has_fma3()) {
+            emit_vex_fp_binop(1, 0, 0, 0xC2, esize == 8);
+            emit_byte(3); // vcmpunordps/pd xmm1,xmm0,xmm0
+        } else {
+            emit_byte(0x0F); emit_byte(0x28); emit_byte(0xC8); // movaps xmm1,xmm0
+            if (esize == 8) emit_byte(0x66);
+            emit_byte(0x0F); emit_byte(0xC2); emit_byte(0xC8); emit_byte(3); // cmpunordps/pd
+        }
+    }
+    if (has_sse41()) {
+        if (!q) {
+            // Inactive lanes may contain NaNs/zeros; only test the low half.
+            emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x7E); emit_byte(0xC9); // movq xmm1,xmm1
+        }
+        emit_byte(0x66); emit_byte(0x0F); emit_byte(0x38); emit_byte(0x17); emit_byte(0xC9); // ptest xmm1,xmm1
+    } else {
+        emit_push(RAX);
+        if (esize == 8) emit_byte(0x66);
+        emit_byte(0x0F); emit_byte(0x50); emit_byte(0xC1); // movmskps/pd eax,xmm1
+        emit_byte(0xA9); emit_u32(q ? (esize == 8 ? 3 : 15) : (esize == 8 ? 1 : 3));
+        emit_pop(RAX); // POP leaves the TEST flags intact.
+    }
+    if (defer_guards_) {
+        const size_t branch = emit_jcc_rel32_placeholder(5); // JNE: exceptional lanes
+        const size_t index = deferred_fp_steps_.size();
+        deferred_fp_steps_.push_back({inst, branch, 0, capture_guard_state()});
+        return {index, true};
+    }
+    const size_t hot = emit_jcc_rel32_placeholder(4); // JE: no exceptional lanes
+    emit_fp_interp_step(inst);
+    const size_t done = emit_jmp_rel32_placeholder();
+    patch_jcc_rel32(hot, static_cast<int32_t>(code_buf_used_ - (hot + 6)));
+    return {done, false};
+}
+void FrostJIT::finish_simd_fp_guard(SimdFpGuard guard) {
+    if (guard.deferred) deferred_fp_steps_[guard.site].resume = code_buf_used_;
+    else patch_jmp_rel32(guard.site, static_cast<int32_t>(code_buf_used_ - (guard.site + 5)));
+}
+void FrostJIT::flush_deferred_fp_steps() {
+    for (auto& step : deferred_fp_steps_) {
+        patch_jcc_rel32(step.branch, static_cast<int32_t>(code_buf_used_ - (step.branch + 6)));
+        if (step.extra) patch_jcc_rel32(step.extra, static_cast<int32_t>(code_buf_used_ - (step.extra + 6)));
+        const size_t first = step.state.op_index;
+        swap_guard_state(step.state);
+        // Restore the pre-instruction value before publishing any pins.
+        if (step.restore_acc >= 0)
+            emit_vex3(1, false, 0, 0, step.restore_acc, 0, true, 0x28); // vmovaps xd,xmm0
+        if (step.replay_count) {
+            // All protected operands still hold pre-group values. Re-emit the
+            // original per-op guard and commit, including its PC check, so a
+            // finite neighbour never takes a spurious interpreter step.
+            defer_guards_ = false;
+            for (unsigned j = 0; j < step.replay_count; ++j)
+                compile_simd_floating_point_((*cur_insts_)[first + j]);
+            defer_guards_ = true;
+        } else emit_fp_interp_step(step.inst);
+        const size_t back = emit_jmp_rel32_placeholder();
+        patch_jmp_rel32(back, static_cast<int32_t>(step.resume - (back + 5)));
+        swap_guard_state(step.state);
+    }
+    deferred_fp_steps_.clear();
+}
+// Scalar FP: each `cold_sites` JCC was taken before the result's commit,
+// which the caller has just emitted. The cold sites land on the ARM-semantic
+// step and rejoin after the commit. Lean emits the step after the
+// block with the layout captured here, as the vector guards do, so the hot
+// path falls through with no jump over it; otherwise hot code jumps past it.
+void FrostJIT::emit_fp_cold_tail(const IRInst& inst, std::initializer_list<size_t> cold_sites) {
+    if (defer_guards_ && cold_sites.size() >= 1 && cold_sites.size() <= 2) {
+        auto site = cold_sites.begin();
+        DeferredFpStep step{inst, *site, code_buf_used_, capture_guard_state()};
+        if (cold_sites.size() == 2) step.extra = *(site + 1);
+        deferred_fp_steps_.push_back(std::move(step));
+        return;
+    }
+    const size_t done = emit_jmp_rel32_placeholder();
+    for (size_t site : cold_sites)
+        patch_jcc_rel32(site, static_cast<int32_t>(code_buf_used_ - (site + 6)));
+    emit_fp_interp_step(inst);
+    patch_jmp_rel32(done, static_cast<int32_t>(code_buf_used_ - (done + 5)));
+}
+// JP to the cold step when scalar XMM0 is a NaN (ucomiss/ucomisd sets PF).
+size_t FrostJIT::emit_fp_nan_check(bool is_double) {
+    if (is_double) emit_byte(0x66);
+    emit_byte(0x0F); emit_byte(0x2E); emit_byte(0xC0);  // ucomis xmm0, xmm0
+    return emit_jcc_rel32_placeholder(0xA);             // JP
+}
+// Commit GPRs and pinned vectors, step the interpreter over inst, then
+// reload pinned vectors and restore the saved GPRs. Compile-time mappings
+// and dirty flags are left untouched.
+void FrostJIT::emit_fp_interp_step(const IRInst& inst) {
+    flush_all_vregs_keep();
+    for (int v = 0; v < 32; ++v)
+        if (vreg_home_[v] >= 0) emit_store_arm(v, vreg_home_[v]);
+    // Include dirtiness carried from later writes on a previous loop trip.
+    vec_cache_writeback_all_pinned(false);
+    const int saved[] = {RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11};
+    for (int r : saved) emit_push(r);
+    emit_mov_imm64(RAX, inst.arm_pc);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    emit_load_emu(RDI);
+    emit_mov_reg(RSI, CPU_REG);
+    emit_call_aligned(&jit_fp_interp_step, 9);
+    emit_load(RAX, CPU_REG, PC_OFF);
+    emit_mov_imm64(RCX, inst.arm_pc + 4);
+    emit_cmp_reg(RAX, RCX);
+    const size_t resume = emit_jcc_rel32_placeholder(4);
+    // An unexpected decode/fetch fault must leave with the handler's state.
+    emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp,rbp
+    emit_pop(R15); emit_pop(R14); emit_pop(R13);
+    emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
+    emit_ret();
+    patch_jcc_rel32(resume, static_cast<int32_t>(code_buf_used_ - (resume + 6)));
+    // Reload every slot (memory is current after the step, including a
+    // vector guard's destination), but keep compile-time validity: the hot
+    // path skips this reload, so slots it left memory-authoritative after a
+    // helper clobber must stay invalid.
+    if (vec_cache_active_)
+        for (int i = 0; i < vec_pinned_count_; ++i) {
+            const int v = vec_pinned_[i];
+            const bool valid = vec_valid_[v];
+            vec_emit_load_lo_hi(vec_cache_[v], v);
+            vec_valid_[v] = valid;
+        }
+    for (int i = 8; i >= 0; --i) emit_pop(saved[i]);
+}
+// ── emit_fmov_helper + emit_call_interp ─────────────────────────────────
+void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,
+                                uint16_t src1, uint16_t dest) {
+    int32_t fp_off = fp_field == 0 ? vlo_off(idx) : vhi_off(idx);
+    if (dir == 0) {
+        // GPR → FP: load src1 vreg into RAX, store to fp_off.
+        // We use RAX as a scratch for the memory store. src1's cached
+        // value is NOT modified by the store, so we keep src1's mapping
+        // intact for later readers.
+        //
+        // If src1 is cached in a reg OTHER than RAX, RAX's occupant (possibly a dirty vreg) must be spilled BEFORE
+        // `emit_mov_reg(RAX, s)` overwrites it: losing it printed printf("%f", 3.14) as "2.000000" under BIFROST_ENABLE_FWD=1
+        // (the bfxil result holding x1's low 48 bits sat in RAX and was clobbered by the FMOV_G2F that copies x9 to v[0].lo).
+        int s = ensure_vreg(src1, RAX);
+        // ── FP-cache path (FMOV_G2F only — lo half): ────────────────
+        // Store the GPR value into the pinned XMM (reg-reg) instead of
+        // memory, mark it dirty, and zero v_hi in memory as usual. The
+        // G2FHI form (fp_field=1) always uses the memory path — v_hi is
+        // never cached in fp-cache blocks.
+        if (vec_cache_active_ && fp_field == 0) {
+            int xd = vec_xmm(idx);
+            if (xd >= 0) {
+                emit_vmovq_gpr_to_xmm(xd, s);
+                vec_cache_mark_dirty(idx);
+                // MOVQ clears bits 127:64 of a full-width cached vector; the
+                // lo-only scalar cache keeps v_hi in memory.
+                if (fp_cache_active_) fp_zero_hi(idx);
+                // src1 stays cached in s (value not modified).
+                return;
+            }
+        }
+        if (s != RAX) {
+            clobber_host_reg(RAX);  // spill dirty vreg in RAX before reuse
+            emit_mov_reg(RAX, s);
+        }
+        emit_store(CPU_REG, fp_off, RAX);
+        // FMOV_G2F (fp_field==0) also zeros v[idx].hi per ARM semantics.
+        // The zero-load clobbers RAX, so we must spill any dirty vreg
+        // cached there BEFORE overwriting. Use a DIFFERENT reg (RCX) for
+        // the zero to avoid clobbering src1 in RAX entirely.
+        if (fp_field == 0) {
+            const int32_t hi_off = vhi_off(static_cast<int>(idx));
+            // Use RCX as scratch for the zero (doesn't disturb src1 in RAX).
+            // clobber_host_reg(RCX) spills any dirty vreg cached in RCX.
+            clobber_host_reg(RCX);
+            emit_mov_imm32_zext(RCX, 0);
+            emit_store(CPU_REG, hi_off, RCX);
+        }
+        // src1 stays cached in its reg (RAX or wherever ensure_vreg put it).
+        // No mapping drop needed — the store didn't modify src1.
+    } else {
+        // FP → GPR: load fp_off into a fresh vreg for dest.
+        int d = alloc_reg();
+        if (vec_cache_active_ && fp_field == 0) {
+            int xs = vec_xmm(idx);
+            if (xs >= 0) {
+                // Pinned source: reg-reg move (no memory).
+                emit_vmovq_xmm_to_gpr(d, xs);
+                set_vreg_reg(dest, d);
+                return;
+            }
+        }
+        emit_load(d, CPU_REG, fp_off);
+        set_vreg_reg(dest, d);
+    }
+}
+// ── emit_call_interp ───────────────────────────────────────────────────
+void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
+    // Write dirty guest registers back before handing control to the interpreter.
+    flush_all_vregs();
+    // Materialize host flags to pstate if valid.
+    if (flags_in_host_) {
+        if (!host_flags_match_pstate()) emit_materialize_flags(flags_from_sub_);
+        flags_in_host_ = false;
+        // Flag packing preserves RAX here. Conservatively discard all three scratch mappings;
+        // their guest values were already written back.
+        invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
+    }
+    // flush_all_vregs already called above (before
+    // materialize_flags). All dirty vregs are now in cpu.regs[]/stack.
+    // SP (vreg 31) may have been flushed above, but force-check here
+    // in case the materialize introduced a new dirty SP (it shouldn't).
+    if (vreg_home_[31] >= 0 && vreg_dirty_[31]) {
+        evict_vreg(31);
+    }
+    // ── Vector cache guard ──────────────────────────────────────────────
+    // jit_interp_step is a real host function call; per the SysV ABI all
+    // XMM0-15 are caller-saved and would clobber the guest vectors pinned
+    // in XMM3-15. Write them back to cpu.v_lo/v_hi before the call and
+    // reload them after. Cached vector ops can step here themselves (64-bit
+    // SSHR/SSRA/SRSRA have no SSE form), so publish every pin written
+    // anywhere in the block, as the BL path does: in a self-loop a value
+    // written after this call is clean at this codegen point but carried
+    // dirty into the next iteration, and the reload below would drop it.
+    if (vec_cache_active_) {
+        vec_cache_writeback_all_pinned();
+    }
+    emit_push(WIN_REG);  // save R10 (caller-saved)  — 1 push
+    emit_push(RAX);      // save RAX                 — 2 pushes (EVEN → no align fixup needed)
+    // Set cpu.pc = arm_pc.
+    emit_mov_imm_to_rax(arm_pc);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    // Set args: RDI = emu, RSI = cpu.
+    emit_load_emu(RDI);
+    emit_mov_reg(RSI, CPU_REG);
+    emit_call_aligned(&jit_interp_step, /*num_pushed=*/2);
+    emit_pop(RAX);       // restore RAX
+    emit_pop(WIN_REG);   // restore WIN_REG
+    // Reload PC into RAX.
+    emit_load(RAX, CPU_REG, PC_OFF);
+    // invalidate ALL cache mappings after the call.
+    // We can't keep callee-saved vregs cached because the interpreter
+    // may have modified cpu.regs[] for registers that the JIT has
+    // cached as non-dirty. A STORE_REG earlier in the block may have
+    // written to cpu.regs[R], but a vreg loaded from R before that
+    // STORE_REG would still hold the OLD value. After the interpreter
+    // call, we must reload everything from cpu.regs[] to be safe.
+    invalidate_all_vregs();
+    if (vec_cache_active_) {
+        vec_emit_prologue_loads();
+    }
+    if (!ends_block) {
+        uint64_t next_pc = arm_pc + 4;
+        if (next_pc <= 0xFFFFFFFFULL) {
+            emit_mov_imm32_zext(RCX, static_cast<uint32_t>(next_pc));
+        } else {
+            emit_mov_imm64(RCX, next_pc);
+        }
+        emit_cmp_reg(RCX, RAX);
+        size_t jne_patch = emit_jcc_rel32_placeholder(5);
+        call_interp_branch_patches_.push_back(jne_patch);
+    }
+}
+// ── emit_native_libc_entry — host-native memcpy/memmove/memset ─────────────
+// Emitted at the chain entry of the block that starts a registered guest routine (NativeLibc.hpp), where RBX is the
+// CPU, nothing is cached in a host register and every guest register is in cpu.regs[]. A call below
+// kNativeLibcMinBytes skips all of it. A larger one stores cpu.pc, calls the helper, and when the helper did the
+// whole routine (it leaves cpu.pc at the return address instead of the routine's own entry) leaves through the dynamic
+// exit that CALL_INTERP uses for a changed pc: it returns to the dispatcher, which runs the caller. When the helper
+// declines, execution falls into the block's own code, which runs the guest routine as usual.
+void FrostJIT::emit_native_libc_entry(uint64_t start_pc, uint32_t kind) {
+    record_needs_proof_ = true;  // the shifted PC is not the registered entry
+    // The inline pc store below is explicit, so this call does not also need the chain entry's.
+    const bool calls_out_before = block_calls_out_;
+    emit_load_arm(RAX, 2);                                  // x2: the size
+    emit_alu_imm(RAX, 7, static_cast<int32_t>(kNativeLibcMinBytes));  // cmp rax, imm32 (unsigned compare below)
+    const size_t small = emit_jcc_rel32_placeholder(0x2);   // jb: too small to repay the exit
+    emit_mov_imm_to_rax(start_pc);
+    emit_store(CPU_REG, PC_OFF, RAX);                       // cpu.pc = the routine's entry
+    emit_load_emu(RDI);
+    emit_mov_reg(RSI, CPU_REG);
+    emit_mov_imm32(RDX, static_cast<int32_t>(kind));
+    emit_push(WIN_REG);  // R10 is the window base for the whole chain; the helper may clobber it (caller-saved)
+    emit_call_aligned(reinterpret_cast<void*>(&jit_native_libc), /*num_pushed=*/1);
+    emit_pop(WIN_REG);
+    emit_load(RAX, CPU_REG, PC_OFF);                        // the pc the helper left
+    if (start_pc <= 0xFFFFFFFFULL) emit_mov_imm32_zext(RCX, static_cast<uint32_t>(start_pc));
+    else emit_mov_imm64(RCX, start_pc);
+    emit_cmp_reg(RCX, RAX);
+    call_interp_branch_patches_.push_back(emit_jcc_rel32_placeholder(5));  // jne: handled, leave with RAX = pc
+    patch_jcc_rel32(small, static_cast<int32_t>(code_buf_used_ - (small + 6)));
+    block_calls_out_ = calls_out_before;
+}
+// ── emit_call_vdso_clock — native vDSO clock fast path ─────────────────
+// Like emit_call_interp, but calls jit_vdso_clock_svc(emu, cpu, svc_pc)
+// instead of stepping the interpreter. Used for SVC instructions that live
+// inside the vDSO mapping: the clock stubs (gettimeofday/clock_gettime/
+// clock_getres) are handled by reading the host clock directly, skipping
+// step()/decode/syscall-dispatch entirely. Non-clock vDSO svcs (e.g.
+// __kernel_rt_sigreturn) fall back to Emulator::syscall() inside the helper.
+void FrostJIT::emit_call_vdso_clock(uint64_t arm_pc) {
+    flush_all_vregs();
+    if (flags_in_host_) {
+        if (!host_flags_match_pstate()) emit_materialize_flags(flags_from_sub_);
+        flags_in_host_ = false;
+        invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
+    }
+    if (vreg_home_[31] >= 0 && vreg_dirty_[31]) {
+        evict_vreg(31);
+    }
+    emit_push(WIN_REG);  // save R10 (caller-saved)  — 1 push
+    emit_push(RAX);      // save RAX                 — 2 pushes (EVEN → no align fixup)
+    // Set cpu.pc = svc_pc (the helper advances it to svc_pc+4).
+    emit_mov_imm_to_rax(arm_pc);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    // Set args: RDI = emu, RSI = cpu, RDX = svc_pc.
+    emit_load_emu(RDI);
+    emit_mov_reg(RSI, CPU_REG);
+    emit_mov_reg(RDX, RAX);
+    emit_call_aligned(&jit_vdso_clock_svc, /*num_pushed=*/2);
+    emit_pop(RAX);       // restore RAX
+    emit_pop(WIN_REG);   // restore WIN_REG
+    // Reload PC into RAX.
+    emit_load(RAX, CPU_REG, PC_OFF);
+    // The helper may have touched cpu.regs[]/vregs — reload everything.
+    invalidate_all_vregs();
+}
+// ── emit_call_native_svc — syscall exit ─────────────────────────────────
+// A thunk SVC (x8 == THUNK_SVC_NUMBER: the GraphicThunk/AudioThunk/DisplayThunk
+// trampolines) is short and very frequent, so it keeps the inline call into
+// jit_native_svc. Every other SVC can block for as long as the guest likes
+// (futex, epoll, sleep), and a thread blocked inside a generated-code frame
+// pins that code in memory. It records the SVC's address in cpu.jit_svc_pc and
+// leaves the block instead; run_block and jit_call_helper then run the syscall
+// from C++ (FrostJIT::run_pending_svc), which also advances cpu.pc, so the
+// semantics match the interpreter's SVC_IMM case: the PC is already the return
+// address while the syscall runs, and the syscall may change cpu.pc.
+// SVC is a vector-cache boundary with unknown effects: compile_ir_inst writes
+// the pinned vectors back and switches the cache off before this is emitted,
+// so no writeback/reload round-trip is needed here.
+void FrostJIT::emit_call_native_svc(uint64_t arm_pc) {
+    flush_all_vregs();
+    if (flags_in_host_) {
+        if (!host_flags_match_pstate()) emit_materialize_flags(flags_from_sub_);
+        flags_in_host_ = false;
+        invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
+    }
+    if (vreg_home_[31] >= 0 && vreg_dirty_[31]) {
+        evict_vreg(31);
+    }
+    // flush_all_vregs left cpu.regs[] current, so x8 is read from memory.
+    emit_load(RCX, CPU_REG, REGS_OFF + 8 * 8);
+    emit_alu_imm(RCX, 7, THUNK_SVC_NUMBER);  // CMP
+    const size_t thunk = emit_jcc_rel32_placeholder(0x4);  // JE
+    emit_mov_imm_to_rax(arm_pc);
+    emit_store(CPU_REG, offsetof(CPU, jit_svc_pc), RAX);
+    const size_t joined = emit_jmp_rel32_placeholder();
+    patch_jcc_rel32(thunk, static_cast<int32_t>(code_buf_used_ - (thunk + 6)));
+    emit_push(WIN_REG);  // save R10 (caller-saved)  — 1 push
+    emit_push(RAX);      // save RAX                 — 2 pushes (EVEN → no align fixup)
+    // Set cpu.pc = svc_pc (the helper advances it to svc_pc+4).
+    emit_mov_imm_to_rax(arm_pc);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    // Set args: RDI = emu, RSI = cpu, RDX = svc_pc.
+    emit_load_emu(RDI);
+    emit_mov_reg(RSI, CPU_REG);
+    emit_mov_reg(RDX, RAX);
+    emit_call_aligned(&jit_native_svc, /*num_pushed=*/2);
+    emit_pop(RAX);       // restore RAX
+    emit_pop(WIN_REG);   // restore WIN_REG
+    // Reload PC into RAX (the syscall may have changed cpu.pc).
+    emit_load(RAX, CPU_REG, PC_OFF);
+    // Pending SVC: RAX is its address, which the epilogue stores as cpu.pc.
+    patch_jmp_rel32(joined, static_cast<int32_t>(code_buf_used_ - (joined + 5)));
+    // The helper may have touched cpu.regs[]/vregs — reload everything.
+    invalidate_all_vregs();
+}
+} // namespace arm64emu
