@@ -80,8 +80,9 @@ The layout must agree with the guest registers saved in the CPU state. A pin or 
 write can be newer than that saved state and must be committed at the correct exit.
 Use `BIFROST_NO_REG_PASS=1` to isolate this path. See
 [RegisterPassing.cpp](../Source/FrostJIT/Compiler/RegisterPassing.cpp).
-On a plain terminal CBZ/CBNZ or TBZ/TBNZ, a temporary in RAX can die
-after the test. RAX holds the next PC and cannot pass a guest value.
+A terminal CBZ/CBNZ or TBZ/TBNZ can release a temporary in RAX after
+its final test, including at a loop back edge. Earlier exits use their
+own snapshots. RAX holds the next PC and cannot pass a guest value.
 
 ## Guest state and memory
 
@@ -147,8 +148,11 @@ Vector logic, MOVI/MVNI, immediate ORR/BIC and inline LD2–LD4/ST2–ST4
 declare which guest vectors they read and write, which host registers they
 borrow and whether they overwrite flags. The dispatcher applies the scratch
 mask after the memory guard. Cached ORR/BIC keeps the comparison flags live.
-Its memory path saves live flags before the integer operation. Other emitters
-still manage their own integer scratch registers and flags.
+Its memory path saves live flags before the integer operation.
+Before a vector immediate borrows a GPR, the allocator can move a dirty
+temporary to a free register for a nearby integer reader. It leaves
+constants to rematerialization and keeps the spill path under pressure.
+Other emitters still manage their own integer scratch registers and flags.
 
 The vector cache keeps values in XMM registers within a block where supported. It writes back
 whole guest vectors, including zeroed upper lanes for narrow results where Arm requires it.

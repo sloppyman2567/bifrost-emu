@@ -49,6 +49,15 @@ __asm__(".text\n.align 4\n.global enter_pins\n.type enter_pins,%function\nenter_
         " add x0,x0,x3\n add x0,x0,x4\n add x0,x0,x5\n add x0,x0,x6\n ret\n"
         ".size enter_pins,.-enter_pins\n");
 
+// The vector instruction limits loop pins to the four accumulators.
+// The counter is tested as a temporary and read again on fall-through.
+extern uint64_t test_counter(uint64_t n, uint64_t seed);
+__asm__(".text\n.align 4\n.global test_counter\n.type test_counter,%function\ntest_counter:\n"
+        " mov x4,x0\n mov x2,x1\n mov x3,x1\n mov x0,x1\n b 1f\n"
+        "1: movi v0.4s,#1\n add x0,x0,x1\n add x1,x1,x2\n add x2,x2,x3\n add x3,x3,x0\n"
+        " sub x4,x4,#1\n cbnz x4,1b\n add x0,x0,x4\n ret\n"
+        ".size test_counter,.-test_counter\n");
+
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); ++failures; } } while (0)
 
@@ -257,6 +266,14 @@ static void fault_case(void) {
 static void *worker(void *arg) { (void)arg; run_all(3); return NULL; }
 
 int main(void) {
+    uint64_t a = 17, b = 17, c = 17, d = 17;
+    for (int i = 0; i < 8192; ++i) {
+        a += b;
+        b += c;
+        c += d;
+        d += a;
+    }
+    CHECK(test_counter(8192, 17) == a, "terminal counter with loop pins");
     run_all(10);
     fault_case();
     pthread_t threads[4];

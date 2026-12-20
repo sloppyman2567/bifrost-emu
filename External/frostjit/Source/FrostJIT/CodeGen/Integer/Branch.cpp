@@ -335,13 +335,14 @@ void FrostJIT::emit_taken_path_epilogue(uint64_t canonical_layout) {
 // All of these set rax_holds_next_pc_=true and return 1 (ends block)
 // except CALL_INTERP, mid-block exits and followed direct edges.
 int FrostJIT::compile_ir_branch(const IRInst& inst) {
-    // TEST/BT has consumed its input. On a plain terminal edge, a dying
-    // scratch in RAX has no reader for a stack copy on either successor.
-    // Keep the normal writeback for other occupants and loop/Carry layouts.
-    auto release_test_rax = [&](uint64_t target) {
+    // TEST/BT consumed the last input. Earlier exits have their own
+    // snapshots and a back edge reads pins, never a block-local scratch
+    // slot. A deferred write ends before its replacement STORE_REG,
+    // so its last observer precedes this terminal branch.
+    auto release_test_rax = [&]() {
         const int v = inst.src1;
-        if (v > 32 && reg_vreg_[RAX] == v && target != current_start_pc_ &&
-            !pinned_host_regs_ && !carry_profile_ && !block_has_side_exit_ &&
+        if (v > 32 && reg_vreg_[RAX] == v && !(pinned_host_regs_ & (1u << RAX)) &&
+            !carry_profile_ && !nzcv_lazy_.active &&
             cur_op_index_ + 1 == kill_ops_ && vreg_last_use_this_op(v))
             rp_release(v);  // RAX carries the next PC, never a register-passing slot.
         else
@@ -362,7 +363,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             if (const uint8_t prefix = rex(bp.sf, s1 >= 8, false, s1 >= 8); prefix != 0x40) emit_byte(prefix);
             emit_byte(0x85); emit_byte(modrm(3, s1 & 7, s1 & 7));
             // RAX will hold the next PC. Any necessary stores preserve TEST flags.
-            release_test_rax(bp.target);
+            release_test_rax();
             // With the entry stop check and no vector layout to reconcile,
             // let this untagged repeat fall into its existing epoch poll.
             // Keep the normal branch layout when recording/proving cache
@@ -437,7 +438,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             emit_byte(0x0F); emit_byte(0xBA);
             emit_byte(modrm(3, 4, s1 & 7)); // BT /4 (not BTS /5)
             emit_byte(bp.bit);
-            release_test_rax(bp.target);
+            release_test_rax();
             // jcc: TBZ (cond=0, EQ) → JNC (bit==0, CF=0) → JAE (cc=3)
             //      TBNZ (cond=1, NE) → JC (bit==1, CF=1) → JB (cc=2)
             uint8_t cc = (bp.cond == 0) ? 3 /*JNC/JAE*/ : 2 /*JC/JB*/;

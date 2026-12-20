@@ -107,6 +107,28 @@ static void test_orr_bic(void) {
     CHECK(out[0] == 0xF0u && out[1] == 0xF0u, "orr then bic v.4s");
 }
 
+// Keep a full-width sum live across two scratch users. The first
+// reader uses the same temporary twice. Without the vector cache the
+// immediates also borrow RCX.
+static void test_live_sum(void) {
+    uint64_t sum = 7, n = 8192, lane, expected = sum;
+    for (uint64_t i = n; i; --i) {
+        uint64_t a = expected + i, b = (a ^ i) + a;
+        uint64_t c = b + expected, d = c ^ i;
+        expected = (2 * (d + b) + d) ^ c;
+    }
+    __asm__ volatile (
+        "movi v0.4s,#0\n"
+        "1: add x8,%0,%1\n eor x9,x8,%1\n add x10,x9,x8\n"
+        "add x11,x10,%0\n eor x12,x11,%1\n add x13,x12,x10\n"
+        "orr v0.4s,#128\n bic v0.4s,#1\n add x14,x13,x13\n"
+        "add %0,x14,x12\n eor %0,%0,x11\n sub %1,%1,#1\n cbnz %1,1b\n"
+        "umov %2,v0.d[0]"
+        : "+&r"(sum), "+&r"(n), "=r"(lane)
+        :: "v0", "x8", "x9", "x10", "x11", "x12", "x13", "x14");
+    CHECK(sum == expected && lane == 0x8000000080ULL, "live sum across ORR and BIC");
+}
+
 // Both the cached VEX path and the integer memory path must keep the
 // comparison and its live inputs intact. The narrow EOR aliases a source.
 static void test_live_flags(void) {
@@ -219,6 +241,7 @@ int main(void) {
     test_mvni_msl();
     test_orr_bic();
     test_live_flags();
+    test_live_sum();
     test_fmov_2d_imm();
     test_fmov_2d_neg();
     test_fmov_4s_imm();

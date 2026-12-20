@@ -25,6 +25,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- FrostJIT can keep a temporary in a spare register across vector immediates.
+  It also skips a stack write after the final test of some loop counters.
 - FrostJIT can pass register values straight into a loop, saving reloads on the way in.
 - Fixed stale code when a guest writes through one shared mapping and executes through another.
 - Fixed wrong results in loops that use a 64-bit `SSHR`, `SSRA` or `SRSRA` and update another

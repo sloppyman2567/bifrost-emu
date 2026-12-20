@@ -2,6 +2,62 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Forced spills at vector immediates and terminal tests (2026-12-20)
+
+Compared with Bifrost `0fc3f91b` on a Ryzen 7 5800X3D, GCC release build
+with SDL and GL. A temporary probe logged the dirty occupant, free register
+and next use. The allocation profile and x86 dump placed both accesses
+inside the repeated body. The timing builds had no probe. The two changes
+were also built separately and run in alternating order.
+
+- In a loop like `jit_mvni_softfloat`'s live sum, ORR at guest `0x400180`
+  spilled RAX to `[rbp-0x90]`. BIC borrowed RAX again, then ADD reloaded
+  both identical inputs with one load. One move to free R8 replaced both
+  stack operations. With live comparison flags the first attempt added a
+  push/pop around LAHF later in the loop. Keep that case on the old path.
+- At CoreMark's `0x4011ec`, TEST consumed RAX before a store to
+  `[rbp-0x10]` that neither successor read. Earlier exits restore snapshots.
+  Rejecting every block with deferred writes brought back spills at
+  `0x402b84` and `0x402bf4`. Each deferred write has a replacement before
+  the terminal branch, so that restriction was removed.
+- `clobber_host_reg` can run before the current read. `flush_dirty_host_regs`
+  calls `evict_vreg`, which preserves dirty values or skips the store for
+  rematerializable constants. `flush_scratch_host_regs` alone leaves mappings
+  intact. None can infer death from a missing *later* use. Structure guards
+  already flush RAX/RCX/RDX before the body and still need the address.
+  Helpers, guards and generic flushes keep their existing behavior.
+
+Six alternating runs per build on CPU 3. Medians below are user-mode
+process totals in millions, including startup. Parentheses give cycle
+ranges. The host was shared and every cycle range overlapped.
+
+| Workload | Cycles before | Cycles after | Instructions before → after | Dispatched loads before → after | Dispatched stores before → after |
+|---|---:|---:|---:|---:|---:|
+| SIMD sum, 20M iterations | 302 (300–412) | 302 (299–409) | 827.67 → 807.68 | 135.20 → 115.11 | 138.30 → 118.28 |
+| Pinned counter, 20M iterations | 167 (164–296) | 166 (163–183) | 487.31 → 467.31 | 134.79 → 134.89 | 58.18 → 38.19 |
+| CoreMark, 5,000 iterations | 1105 (1099–1125) | 1112 (1105–1130) | 3547.63 → 3547.40 | 967.75 → 968.79 | 563.34 → 564.12 |
+| Mixed simulation, 1,000 frames | 547 (544–736) | 556 (545–739) | 1597.75 → 1597.68 | 324.14 → 324.26 | 219.88 → 219.79 |
+| Unity transform | 633 (617–731) | 637 (630–708) | 2893.29 → 2893.23 | 715.52 → 715.20 | 102.51 → 102.46 |
+| Unity worker | 333 (328–354) | 332 (329–332) | 1182.64 → 1182.57 | 362.99 → 363.12 | 246.04 → 246.08 |
+| Zstd -3, baseline executable | 507 (492–522) | 499 (492–535) | 1061.23 → 1061.33 | 370.00 → 370.61 | 222.66 → 222.95 |
+| Zstd decompress | 253 (248–304) | 254 (249–265) | 509.87 → 510.01 | 168.69 → 168.75 | 84.65 → 84.66 |
+| Cold structure fixture | 164 (130–185) | 152 (129–185) | 231.03 → 231.13 | 86.67 → 88.75 | 26.77 → 27.15 |
+
+Both 250,000-iteration CoreMark runs validated with CRC 0x5275. Zstd
+round trips matched byte for byte. The simulation hash was 3efffcac83273436.
+The transform matched on 4,080 output bytes. The worker reported completion
+only. No matched gameplay capture or frame-time claim.
+
+A temporary pressure sweep kept 3–16 values live with the vector cache off.
+It exercised two clobbers and a full register file. Across translated blocks
+spills/reloads/evictions went from 161/130/160 to 154/123/153. Zstd on a
+128 KiB sample kept 22 rematerializations and 21 avoided constant stores.
+These counts describe emission. QEMU, the interpreter and the JIT agreed
+on the pressure sweep, both focused fixtures and smaller application runs.
+Ten verbose `jit_neon_struct no-fault` runs gave median compile times of
+8.80 and 8.24 ms (7.92–16.46 and 8.03–16.67). Both emitted 707,649 bytes
+with no cache growth or overflow.
+
 ## Tag-strip count in a register and covered-address reuse (2026-12-20)
 
 Android r30 CoreMark's inlined list reversal (`core_bench_list`, loop block

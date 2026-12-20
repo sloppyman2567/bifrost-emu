@@ -473,6 +473,47 @@ void FrostJIT::drop_vreg(int v) {
     vreg_last_use_[v] = 0;  // clear LRU timestamp
     dirty_host_regs_ &= ~(1u << r);  // vreg no longer dirty in r
 }
+// Called before a declared SIMD immediate body, with no GPR inputs in
+// flight. Only bridge a short run of such bodies. Avoid both scratch
+// registers even on the cached path: the next ORR/BIC may use memory.
+void FrostJIT::relocate_simd_temps(uint16_t clobbers) {
+    uint16_t candidates = dirty_host_regs_ & clobbers & ~pinned_host_regs_;
+    // Freeing RAX under live flags can force a push/pop around LAHF.
+    if (!candidates || flags_in_host_ || nzcv_lazy_.active || !carry_writes_.empty() || !cur_insts_) return;
+    const unsigned blocked = pinned_host_regs_ | clobbers | (1u << RAX) | (1u << RCX);
+    while (candidates) {
+        const int from = __builtin_ctz(candidates);
+        candidates &= candidates - 1;
+        const int v = reg_vreg_[from];
+        if (v <= 32 || rp_arch_of_[v] || jit_consts_.count(v)) continue;
+        const int next = next_use_after(v, cur_op_index_);
+        if (next < 0 || size_t(next) > cur_op_index_ + 3) continue;
+        // Require an actual integer reader, not an aux field or a fixed
+        // register consumer that would immediately spill the new home.
+        const auto& reader = (*cur_insts_)[next];
+        if (reader.src1 != v && reader.src2 != v) continue;
+        switch (reader.op) {
+            case IROp::ADD: case IROp::SUB: case IROp::AND: case IROp::OR: case IROp::XOR:
+                break;
+            default: continue;
+        }
+        bool straight = true;
+        for (size_t i = cur_op_index_ + 1; i < size_t(next); ++i) {
+            const auto op = (*cur_insts_)[i].op;
+            if (op != IROp::SIMD_MOVI && op != IROp::SIMD_ORRIMM) straight = false;
+        }
+        if (!straight) continue;
+        for (int to : ALLOC_REGS) {
+            if ((blocked & (1u << to)) || to == rp_dest_hint_ || reg_vreg_[to] != -1) continue;
+            emit_mov_reg(to, from);
+            reg_vreg_[from] = -1;
+            reg_vreg_[to] = v;
+            vreg_home_[v] = to;
+            dirty_host_regs_ = (dirty_host_regs_ & ~(1u << from)) | (1u << to);
+            break;
+        }
+    }
+}
 // Evict the occupant of `host_reg` if dirty, then clear the mapping.
 // Use this BEFORE clobbering `host_reg` with a computation that doesn't
 // preserve the old value (e.g. emit_mov_imm64(RAX, ...) in FP_MOVI).
@@ -885,9 +926,8 @@ void FrostJIT::invalidate_host_regs(uint16_t mask) {
 // unmaps) all dirty vregs — so at flush_scratch time any remaining cached
 // scratch is CLEAN, and the dirty-flag invariant (dirty=false ⇒ the stack
 // slot holds the current value) makes the store redundant. The
-// `vreg_dirty_[v]` guard keeps the defensive standalone-call behavior the
-// header comment describes: a scratch whose value lives ONLY in the host reg
-// still gets spilled.
+// `vreg_dirty_[v]` guard keeps the defensive standalone-call behavior
+// for a scratch whose value lives only in the host register.
 void FrostJIT::flush_scratch_host_regs(uint16_t mask) {
     uint16_t m = mask;
     while (m) {

@@ -275,6 +275,9 @@ A new history section can make an older "not measured" or "next section" line wr
   `instruction_effects` uses the guest masks before allocation. Resolve cache-dependent scratch only at emission,
   after `vec_prepare_operands` and the guard. A false result from `fixed_effects` leaves GPRs and flags to the
   emitter. Unknown vector effects still synchronize. Don't put helpers or side exits under a straight-line declaration.
+  `relocate_simd_temps` only runs for MOVI/MVNI and ORR/BIC before the scratch flush. They have no GPR
+  inputs. Reserve RAX and RCX across the whole run, including cache changes. A new immediate scratch register
+  must be excluded there too. Live host flags can turn a freed RAX into an extra save/restore around LAHF.
   Run `make test-frost-effects` with Capstone to check host writes and test both cache modes for live NZCV.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`
   helper that still serves the replicate loads (`LD2R`-`LD4R`), `.1D` and register lists that wrap past V31. The translator emits the

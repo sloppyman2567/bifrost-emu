@@ -100,6 +100,8 @@ bool FrostJIT::compile_ir_simd(const IRInst& inst) {
     if (declared) {
         // The memory guard has already run with the original register layout.
         if (effects.clobbers_flags) clobber_flags(false, /*preserve_gprs=*/true);
+        if (inst.op == IROp::SIMD_MOVI || inst.op == IROp::SIMD_ORRIMM)
+            relocate_simd_temps(effects.gpr_clobbers);
         if (effects.gpr_clobbers) flush_invalidate_host_regs(effects.gpr_clobbers);
     }
 #ifdef FROST_CHECK_EFFECTS
