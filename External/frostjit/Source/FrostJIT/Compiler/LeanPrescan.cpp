@@ -95,6 +95,11 @@ void FrostJIT::scan_result_constraints(const std::vector<IRInst>& insts) {
                     gpr_clobbers_.push_back({static_cast<uint16_t>(i), effects.gpr_clobbers});
                 continue;
             }
+            case IROp::FP_F2I: case IROp::FP_F2I_FIXED: case IROp::FRINT:
+                if (const auto mask = scalar_fp_scratch(op))
+                    gpr_clobbers_.push_back({static_cast<uint16_t>(i), mask});
+                continue;
+            case IROp::ADCS: case IROp::SBCS:
             case IROp::SMULH: case IROp::UMULH: case IROp::UDIV: case IROp::SDIV:
                 gpr_clobbers_.push_back({static_cast<uint16_t>(i), integer_scratch(op.op)});
                 continue;

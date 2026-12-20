@@ -134,16 +134,17 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     } else {
         clobber_flags(false, /*preserve_gprs=*/true);
     }
-    const uint16_t saved_pins = pinned_host_regs_;
+    GprScope regs(*this);
+    const uint16_t outer = unavailable_gprs();
     int address, value = -1;
     if (prior >= 0) {
         address = prior;
-        pinned_host_regs_ |= (1u << prior);
+        regs.hold(prior);
         if (!load) value = ensure_vreg(inst.src2);
     } else if (load || fp_store_xmm >= 0) address = ensure_vreg(inst.src1);
     else ensure_two_vregs(inst.src1, inst.src2, &address, &value);
-    pinned_host_regs_ |= (1u << address);
-    if (value >= 0) pinned_host_regs_ |= (1u << value);
+    regs.hold(address);
+    if (value >= 0) regs.hold(value);
     // A tagged address (guest data TBI) is untagged in a copy: the access
     // and its checks use `effective`, the guest register keeps its tag.
     // For a zero displacement the destination can also supply the count.
@@ -183,7 +184,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         cur_op_index_ < guard_cover_.size()) {
         const DeferredGuard& prev = deferred_guards_.back();
         if (prev.end && prev.end == code_buf_used_ && guard_cover_[cur_op_index_] == prev.state.op_index &&
-            reg_vreg_[prev.effective] < 0 && !(pinned_host_regs_ & (1u << prev.effective))) {
+            reg_vreg_[prev.effective] < 0 && !(unavailable_gprs() & (1u << prev.effective))) {
             same = prev.effective;
             same_disp = prev.disp;
         }
@@ -198,18 +199,17 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // or an implicit input to a fault snapshot.
     const bool consume = same < 0 && load && !mp.offset && data_tbi() && !bzhi && defer_guards_ &&
         !decoded.is_vec && decoded.cls != InstClass::LDP && decoded.cls != InstClass::LDAR &&
-        !rp_mirrors_ && carry_writes_.empty() && !(saved_pins & (1u << address)) &&
+        !rp_mirrors_ && carry_writes_.empty() && !(outer & (1u << address)) &&
         inst.src1 > 32 && inst.src1 != inst.dest && reg_vreg_[address] == inst.src1 &&
         vreg_last_use_this_op(inst.src1);
     if (same >= 0) {
         effective = same;
-        pinned_host_regs_ |= (1u << effective);
+        regs.hold(effective);
     } else if (consume) {
         kill_vreg(inst.src1);
         emit_untag_data_address(effective, true);
     } else if (prior < 0 && !fold_offset && (mp.offset || data_tbi())) {
-        effective = alloc_reg();
-        pinned_host_regs_ |= (1u << effective);
+        effective = regs.scratch();
         // WIN_REG holds the window base here: the bound compare below reads its header page too.
         if (!mp.offset && bzhi) {
             clear_tag(effective, address, effective);
@@ -224,15 +224,13 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         }
     }
     // A covered access needs no scratch register for the compare.
-    const int temp = covered ? -1 : alloc_reg();
-    if (!covered) pinned_host_regs_ |= (1u << temp);
+    const int temp = covered ? -1 : regs.scratch();
     if (stack_bzhi) clear_tag(effective, effective, temp);
     // The page-check scratch doubles as the integer load result. A covered
     // store or a load directly into a pin or XMM needs neither use.
     const int pin = load && fp_xmm < 0 && defer_guards_ ? pin_for_dest(inst.dest) : -1;
     const bool need_result = load && fp_xmm < 0 && pin < 0;
-    const int page = (!covered || need_result) ? alloc_reg() : -1;
-    if (page >= 0) pinned_host_regs_ |= (1u << page);
+    const int page = (!covered || need_result) ? regs.scratch(need_result ? inst.dest : -1) : -1;
 
     std::vector<size_t> cold;
     if (decoded.cls == InstClass::LDAR && mp.width > 1) {
@@ -326,7 +324,6 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         guard.site_index = fault_last_site_;
         memory_fault_stub_ = 0;
         deferred_guards_.push_back(std::move(guard));
-        pinned_host_regs_ = saved_pins;
         if (cur_op_index_ < guard_checked_.size()) guard_checked_[cur_op_index_] = covered || gated;
         if (fp_load_done_ == cur_op_index_) {
             // After the capture: the fault exit sees the layout before the load.
@@ -357,7 +354,6 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     } else {
         emit_store_mem(effective, 0, value, mp.width, true);
     }
-    pinned_host_regs_ = saved_pins;
     return true;
 }
 // A single Q-register load or store, or one element of a single-lane LD1/ST1
@@ -447,8 +443,8 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     memory_fault_stub_ = 0;
     clobber_flags(false, /*preserve_gprs=*/true);
     const int address = prior >= 0 ? prior : reuse >= 0 ? reuse : ensure_vreg(inst.src1);
-    const uint16_t saved_pins = pinned_host_regs_;
-    pinned_host_regs_ |= (1u << address);
+    GprScope regs(*this);
+    regs.hold(address);
     int effective = address;
     if (reuse >= 0) {
         if (delta) {
@@ -457,8 +453,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
             emit_modrm_disp(reuse, reuse, delta);
         }
     } else if (!covered && (disp || data_tbi())) {
-        effective = alloc_reg();
-        pinned_host_regs_ |= (1u << effective);
+        effective = regs.scratch();
         if (disp) {
             emit_byte(rex(true, effective >= 8, false, address >= 8));
             emit_byte(0x8D);
@@ -469,13 +464,11 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         emit_untag_data_address(effective, true);  // WIN_REG holds the window base: the bound compare reads it too
     }
     // An unguarded access has no compare and no page checks, so it needs neither scratch register.
-    // Each is pinned before the next allocation, which would otherwise hand out the same register.
+    // Each is reserved before the next allocation, which would otherwise hand out the same register.
     int temp = -1, page = -1;
     if (!covered) {
-        temp = alloc_reg();
-        pinned_host_regs_ |= (1u << temp);
-        page = alloc_reg();
-        pinned_host_regs_ |= (1u << page);
+        temp = regs.scratch();
+        page = regs.scratch();
     }
 #ifdef FROST_CHECK_EFFECTS
     // The guard and its failure path precede each checked transfer. A
@@ -514,7 +507,6 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
             check_transfer(begin, v, xmm);
 #endif
         }
-        pinned_host_regs_ = saved_pins;
         return true;
     }
     std::vector<size_t> cold;
@@ -586,7 +578,6 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     guard.site_index = fault_last_site_;
     memory_fault_stub_ = 0;
     deferred_guards_.push_back(std::move(guard));
-    pinned_host_regs_ = saved_pins;
     return true;
 }
 // The fault exit reads only the host-register mappings, their dirty bits and

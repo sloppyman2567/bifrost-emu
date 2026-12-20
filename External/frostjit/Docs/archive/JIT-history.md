@@ -2,6 +2,23 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Scoped scratch registers (2026-12-20)
+
+Four alternating runs against Bifrost `9c04c610` on the Ryzen 7 5800X3D
+used the SDL and GL build. A five-million-iteration scalar FP loop with
+six live integer inputs retired 12.95% fewer instructions and used 36.54%
+fewer median user cycles. Its loop block went from four stack spills to
+zero and five reloads to one. Hot code shrank from 741 to 685 bytes and
+cold code grew from 480 to 518. With the vector cache off, retired
+instructions fell 11.98%.
+
+Forcing RAX for scratch bypassed register-passing preferences and added
+0.81% instructions to the Unity worker. Restoring the allocator's choice
+left a 0.004% increase. Median cycles rose 1.6% on the worker, 2.3% on
+the Unity probe and 3.0% on a cold structure-transfer run. These short
+runs establish no gameplay gain. Fourteen fixtures matched QEMU across
+the interpreter and eight JIT configurations.
+
 ## Choosing results around fixed clobbers (2026-12-20)
 
 Compared against Bifrost `9657fcbc` on a Ryzen 7 5800X3D with SDL and GL.

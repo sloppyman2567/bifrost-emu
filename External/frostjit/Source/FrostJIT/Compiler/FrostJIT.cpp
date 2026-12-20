@@ -667,7 +667,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                             else if (inst.src1 > 32 && vreg_last_use_this_op(inst.src1) &&
                                      !(pinned_host_regs_ & (1u << s1))) d = s1;
                             else if (const int pin = pin_for_dest(inst.dest, s1); pin >= 0) d = pin;
-                            else d = alloc_reg_excluding(s1, -1);
+                            else d = alloc_reg_excluding(s1, -1, inst.dest);
                             if (d != s1) emit_mov_reg(d, s1);
                         }
                         if (const uint8_t prefix = rex(!imm_32, false, false, d >= 8); prefix != 0x40) emit_byte(prefix);
@@ -728,7 +728,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 else if (consumable(inst.src1, s1)) d = s1;
                 else if (!is_sub && consumable(inst.src2, s2)) d = s2;
                 else if (const int pin = pin_for_dest(inst.dest, s1, s2); pin >= 0) d = pin;
-                else d = alloc_reg_excluding(s1, s2 == s1 ? -1 : s2);
+                else d = alloc_reg_excluding(s1, s2 == s1 ? -1 : s2, discard_result ? -1 : inst.dest);
                 // Addition may consume src2 in place; subtraction must
                 // retain operand order, including equal-source aliases.
                 if (!is_sub && d == s2) s2 = s1;
@@ -843,46 +843,19 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // ADD convention (x86 CF = ARM C), so it then emits cmc.
             bool is_sub = (inst.op == IROp::SBCS);
             bool is_32bit = (inst.addsub_params().bits == 32);
-            // Load flags from pstate (we need CF in x86 CF).
-            // If flags_in_host_, materialize first (to preserve pstate),
-            // then we already have flags in host.
+            // Both paths will force the inputs to RAX/RCX. The NZCV
+            // pack and reload only use RAX. Keep unrelated RDX mappings.
+            flush_invalidate_host_regs(integer_scratch(inst.op));
             if (flags_in_host_) {
-                // Materialize to pstate (clobbers RAX/RCX/RDX).
-                emit_pushfq();
-                constexpr uint16_t FLAGS3a = (1u<<RAX)|(1u<<RCX)|(1u<<RDX);
-                flush_dirty_host_regs(FLAGS3a);
-                if (!host_flags_match_pstate()) emit_materialize_flags(flags_from_sub_);
-                emit_popfq();
-                invalidate_host_regs(FLAGS3a);
-                // Host flags are in the convention indicated by flags_from_sub_.
-                // For SBCS: need SUB convention (x86 CF = NOT ARM C).
-                //   If flags_from_sub_=true: already SUB. OK.
-                //   If flags_from_sub_=false: ADD convention. Need cmc.
-                // For ADCS: need ADD convention (x86 CF = ARM C).
-                //   If flags_from_sub_=false: already ADD. OK.
-                //   If flags_from_sub_=true: SUB convention. Need cmc.
-                if (is_sub && !flags_from_sub_) {
-                    emit_byte(0xF5);  // cmc: ADD → SUB
-                } else if (!is_sub && flags_from_sub_) {
-                    emit_byte(0xF5);  // cmc: SUB → ADD
+                if (!host_flags_match_pstate()) {
+                    emit_pushfq();
+                    emit_materialize_flags(flags_from_sub_);
+                    emit_popfq();
                 }
+                if (is_sub != flags_from_sub_) emit_byte(0xF5);  // CMC
             } else {
-                // emit_load_flags_from_pstate only clobbers
-                // RAX/RCX/RDX. Use targeted flush+invalidate to preserve
-                // vregs cached in every other register.
-                // No pushfq/popfq: the goal is to LOAD flags, and
-                // popfq would restore the pre-load (garbage) flags.
-                constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);
-                flush_dirty_host_regs(FLAGS3);
-                flush_scratch_host_regs(FLAGS3);
                 emit_load_flags_from_pstate();
-                // Normalize CF to SUB convention (x86 CF = NOT ARM C).
-                invalidate_host_regs(FLAGS3);
-                // For SBCS: CF is now NOT ARM C. Correct.
-                // For ADCS: need ARM C. cmc to invert.
-                if (!is_sub) {
-                    emit_byte(0xF5);  // cmc: SUB → ADD
-                }
+                if (!is_sub) emit_byte(0xF5);  // stored CF is the inverse of C
             }
             // Force src1 into RAX, src2 into RCX (same pattern as SHL/ADDS).
             force_two_vregs_to(inst.src1, RAX, inst.src2, RCX);
@@ -896,10 +869,9 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             } else if (inst.dest != 0) {
                 // RCX holds src2 (an unmapped copy when src1 == src2), so
                 // it must not become the destination the mov overwrites.
-                const uint32_t saved_pins = pinned_host_regs_;
-                pinned_host_regs_ |= 1u << s2;
+                GprScope inputs(*this);
+                inputs.hold(s2);
                 d = alloc_reg_for(inst.dest, s1);
-                pinned_host_regs_ = saved_pins;
                 if (d != s1) emit_mov_reg(d, s1);
             } else {
                 d = s1;

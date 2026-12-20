@@ -379,7 +379,7 @@ void FrostJIT::rp_prepare_hints(const IRBlock& block, uint64_t start_pc) {
 // nothing reads again.
 int FrostJIT::rp_take_hint(int excl1, int excl2) {
     const int host = rp_dest_hint_;
-    if (host < 0 || host == excl1 || host == excl2 || (pinned_host_regs_ & (1u << host))) return -1;
+    if (host < 0 || host == excl1 || host == excl2 || (unavailable_gprs() & (1u << host))) return -1;
     const int holder = reg_vreg_[host];
     if (holder >= 0) {
         if (holder > 30 || vreg_dirty_[holder] || next_use_after(holder, cur_op_index_) >= 0) return -1;

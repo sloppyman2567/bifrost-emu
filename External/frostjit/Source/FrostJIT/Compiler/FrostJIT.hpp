@@ -2102,6 +2102,26 @@ private:
     //                    Loaded once before the body, never stored or passed.
     int8_t   arch_pin_[32];
     uint16_t pinned_host_regs_ = 0;
+    uint16_t reserved_gprs_ = 0;
+    uint16_t unavailable_gprs() const { return pinned_host_regs_ | reserved_gprs_; }
+
+    // Compile-time borrowing only. A held input keeps its mapping. Scratch
+    // has no owner until an emitter explicitly binds a result to it.
+    class GprScope {
+        FrostJIT& jit;
+        const uint16_t saved;
+    public:
+        explicit GprScope(FrostJIT& j) : jit(j), saved(j.reserved_gprs_) {}
+        GprScope(const GprScope&) = delete;
+        ~GprScope() { jit.reserved_gprs_ = saved; }
+        void hold(int reg) { jit.reserved_gprs_ |= 1u << reg; }
+        int scratch(int result = -1) {
+            // Preserve the guard's existing register-passing preferences.
+            const int reg = jit.alloc_reg(-1, result);
+            hold(reg);
+            return reg;
+        }
+    };
     int8_t   tag_count_reg_ = -1;
     bool     keep_store_dest_ = false;
     // IR ops that write an arch GPR `dest` (<= 30) directly via
@@ -2186,8 +2206,14 @@ private:
     bool selfloop_pins_in_place() const;    // false: the body cannot be re-entered from here
     void flush_all_vregs_but_pins();        // before a two-path conditional branch
     void invalidate_all_vregs();
+    static uint16_t scalar_fp_scratch(const IRInst& inst) {
+        // Rounding away from zero uses the same pair as FP-to-integer.
+        if (inst.op == IROp::FRINT && (inst.fp_frint_params().mode & 7) != 6) return 0;
+        return (1u << RAX) | (1u << RCX);
+    }
     static constexpr uint16_t integer_scratch(IROp op) {
         switch (op) {
+            case IROp::ADCS: case IROp::SBCS: return (1u << RAX) | (1u << RCX);
             case IROp::SMULH: case IROp::UMULH: return (1u << RAX) | (1u << RDX);
             case IROp::SDIV: case IROp::UDIV: return (1u << RAX) | (1u << RCX) | (1u << RDX);
             default: return 0;

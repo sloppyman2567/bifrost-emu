@@ -136,43 +136,35 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // flags survive), consume them directly. If not, load from
             // pstate (normalize CF to SUB convention). Do NOT call
             // clobber_flags() — the whole point is to consume live flags.
-            bool loaded_from_pstate = !flags_in_host_;
-            // The body clobbers RAX (src1/zero) and RCX (src2/mask);
-            // the flags-load path additionally uses RDX
-            // (emit_load_flags_from_pstate is RAX/RCX/RDX-only since the
-            // R8-scratch fix — see the contract comment in X86Emitter.cpp).
-            uint16_t clob = (1u << RAX) | (1u << RCX);
-            if (loaded_from_pstate) clob |= (1u << RDX);
-            flush_invalidate_host_regs(clob);
+            const bool loaded_from_pstate = !flags_in_host_;
+            GprScope regs(*this);
             if (loaded_from_pstate) {
+                flush_invalidate_host_regs(1u << RAX);
                 emit_load_flags_from_pstate();
                 flags_from_sub_ = true;
                 flags_in_host_ = true; flags_match_pstate_ = false;
             }
+            // Mask construction is flag-neutral. The two registers must
+            // stay distinct even when neither has an allocator mapping.
+            const int mask = regs.scratch();
+            const int sign = regs.scratch();
+#ifdef FROST_CHECK_EFFECTS
+            const size_t begin = code_buf_used_;
+#endif
             // Condition code (SUB convention; HI/LS after ADD/TST need cmc).
             bool need_cmc = false;
             uint8_t cc = resolve_arm_cond_with_carry(fp.cond, need_cmc);
             if (need_cmc) emit_byte(0xF5);  // cmc — invert CF for HI/LS
-            // Build the mask: mask = (cond) ? sign-bit-set : 0, flags-neutral.
-            // mov rax,0; mov rcx, imm; cmovcc rax,rcx; vmovq xmm0,rax.
-            emit_mov_imm32_zext(RAX, 0);
-            // Mask sign bit: only lane0's sign bit matters — the blend
-            // dest is a scalar stored via movss/movsd (low 32/64 bits), so
-            // the upper lanes are never observable in scalar-fp blocks.
-            // Double: bit63. Single: bit31.
-            emit_mov_imm64(RCX, is_double ? 0x8000000000000000ULL
-                                          : 0x0000000080000000ULL);
-            if (fp.cond == 0xE || fp.cond == 0xF) {
-                // AL/NV: the interpreter's cond_true() treats both as
-                // always-true (Decoder.cpp), so mask = sign-bit-set →
-                // select src1 unconditionally.
-                emit_mov_reg(RAX, RCX);
-            } else {                   // cmov rax, rcx = 48 0F 4x C1
-                emit_byte(0x48); emit_byte(0x0F);
-                emit_byte(static_cast<uint8_t>(0x40 + cc));
-                emit_byte(0xC1);
+            emit_mov_imm32_zext(mask, 0);
+            emit_mov_const(sign, is_double ? 0x8000000000000000ULL : 0x80000000ULL);
+            if (fp.cond >= 14) {  // AL and NV select the first operand
+                emit_mov_reg(mask, sign);
+            } else {
+                emit_byte(rex(true, mask >= 8, false, sign >= 8));
+                emit_byte(0x0F); emit_byte(static_cast<uint8_t>(0x40 + cc));
+                emit_byte(modrm(3, mask & 7, sign & 7));
             }
-            emit_vmovq_gpr_to_xmm(0, RAX);   // XMM0 = mask (blendv mask operand)
+            emit_vmovq_gpr_to_xmm(0, mask);
             if (need_cmc) emit_byte(0xF5);   // cmc — restore CF
             // Operands. VBLENDVPS/VPD semantics (Intel): DEST = (mask lane
             // sign bit SET) ? SRC2(ModRM.rm) : SRC1(VEX.vvvv). So the
@@ -189,6 +181,14 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             emit_byte(0x00);          // /is4: mask register = XMM0
             fp_store_operand(1, inst.dest, is_double);
             fp_zero_hi(inst.dest);
+#ifdef FROST_CHECK_EFFECTS
+            InstructionEffects effects;
+            effects.gpr_clobbers = (1u << mask) | (1u << sign);
+            effects.xmm_clobbers = 7;
+            effects.writes = 1u << inst.dest;
+            effects.clobbers_flags = need_cmc;
+            check_body(inst.arm_pc, begin, effects);
+#endif
             // If we loaded flags from pstate, clear flags_in_host_ so the
             // epilogue doesn't re-materialize with the CF-normalized x86
             // flags (mirror Arithmetic.cpp:482-498).
@@ -204,11 +204,11 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             const FpBinopParams bp = inst.fp_binop_params();
             bool is_double = (bp.ftype == 1);
             const uint8_t opc = bp.opcode;
-            clobber_flags();
-            // Only sign/absolute masks borrow RAX. Ordinary arithmetic,
-            // result canonicalization and the NaN guard use XMM scratch;
-            // the cold interpreter step saves/restores live GPR mappings.
-            if (opc == 8 || opc == 0xD) flush_invalidate_host_regs(1u << RAX);
+            clobber_flags(false, /*preserve_gprs=*/true);
+            // Allocate before the NaN branch. Its snapshot must include
+            // any eviction needed for the sign mask on the normal path.
+            GprScope regs(*this);
+            const int bits = opc == 8 || opc == 0xD ? regs.scratch() : -1;
             // A cached operand is read where it is; another is loaded into XMM0 (src1) or XMM1 (src2, or its element
             // for FMUL/FMULX by element). The result is built in XMM0.
             const int a = fp_resolve_operand(inst.src1, 0, is_double);
@@ -267,8 +267,8 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 // pushing every HUD quad off-screen under JIT).
                 uint64_t smask = is_double ? 0x8000000000000000ULL
                                            : 0x80000000ULL;
-                emit_mov_imm64(RAX, smask);
-                emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC8);
+                emit_mov_const(bits, smask);
+                emit_vmovq_gpr_to_xmm(1, bits);
                 emit_byte(0x66); emit_byte(0x0F); emit_byte(0x57); emit_byte(0xC1);
             }
             if (opc == 0xD) {  // FABD: take absolute value of the difference
@@ -276,8 +276,8 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 // bit 63, single clears bit 31.
                 uint64_t mask = is_double ? 0x7FFFFFFFFFFFFFFFULL
                                           : 0x000000007FFFFFFFULL;
-                emit_mov_imm64(RAX, mask);
-                emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC8);
+                emit_mov_const(bits, mask);
+                emit_vmovq_gpr_to_xmm(1, bits);
                 emit_byte(0x66); emit_byte(0x0F); emit_byte(0x54); emit_byte(0xC1);
             }
             // Store result: movsd/movss [rbx+off], xmm0
@@ -294,9 +294,12 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             const FpUnopParams up = inst.fp_unop_params();
             bool is_double = (up.ftype == 1);
             const uint8_t opc = up.opcode;
-            clobber_flags();
-            // FABS/FNEG build their mask in RAX; FMOV/FSQRT do not use it.
-            if (opc == 1 || opc == 2) flush_invalidate_host_regs(1u << RAX);
+            if (opc == 3) clobber_flags(false, /*preserve_gprs=*/true);  // FSQRT NaN test
+            GprScope regs(*this);
+            const int bits = opc == 1 || opc == 2 ? regs.scratch() : -1;
+#ifdef FROST_CHECK_EFFECTS
+            const size_t begin = code_buf_used_;
+#endif
             // FABS, FNEG and FSQRT read a cached source where it is (VEX, result in XMM0); FMOV copies it there.
             int s = 0;
             if (opc >= 1 && opc <= 3) s = fp_resolve_operand(inst.src1, 0, is_double);
@@ -316,16 +319,16 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 // cleared bit 63, leaving a negative float negative).
                 uint64_t mask = is_double ? 0x7FFFFFFFFFFFFFFFULL
                                           : 0x000000007FFFFFFFULL;
-                emit_mov_imm64(RAX, mask);
-                emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC8);
+                emit_mov_const(bits, mask);
+                emit_vmovq_gpr_to_xmm(1, bits);
                 emit_masked(0x54);
             } else if (opc == 2) {
                 // FNEG — flip the sign bit (XOR sign mask). Width-aware
                 // for the same reason as FABS.
                 uint64_t smask = is_double ? 0x8000000000000000ULL
                                            : 0x0000000080000000ULL;
-                emit_mov_imm64(RAX, smask);
-                emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC8);
+                emit_mov_const(bits, smask);
+                emit_vmovq_gpr_to_xmm(1, bits);
                 emit_masked(0x57);
             }
             size_t special = 0;
@@ -339,6 +342,15 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // unpinned → memory) then zero v_hi.
             fp_store_operand(0, inst.dest, is_double);
             fp_zero_hi(inst.dest);
+#ifdef FROST_CHECK_EFFECTS
+            if (opc != 3) {
+                InstructionEffects effects;
+                if (bits >= 0) effects.gpr_clobbers = 1u << bits;
+                effects.xmm_clobbers = bits >= 0 ? 3 : 1;
+                effects.writes = 1u << inst.dest;
+                check_body(inst.arm_pc, begin, effects);
+            }
+#endif
             if (opc == 3) emit_fp_cold_tail(inst, {special});
             return true;
         }
@@ -350,10 +362,6 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // no arithmetic. Replaces the old 4-op GPR round-trip.
             const FpMovParams mp = inst.fp_mov_params();
             bool is_double = (mp.ftype == 1);
-            clobber_flags();
-            // movsd/movss preserve flags; clobber_flags() is a conservative
-            // marker matching FP_UNOP/FP_BINOP. Neither the copy nor
-            // upper-lane canonicalization touches a GPR.
             // Load lo[src1] into XMM0 (reg-reg move when pinned), store lo
             // into dest (pinned → reg-reg + dirty, else memory).
             fp_load_operand(0, inst.src1, is_double);
@@ -403,10 +411,8 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             }
             // Validate FP register index (src1 is an FP reg index 0-31).
             check_fp_reg_index(inst.src1, "FP_F2I src1");
-            clobber_flags();
-            // FP_F2I clobbers RAX (CVTTSD2SI result) and, in the unsigned
-            // path, RCX (2^63 constant). Flush+invalidate both.
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX) | (1u << RDX));
+            clobber_flags(false, /*preserve_gprs=*/true);
+            flush_invalidate_host_regs(scalar_fp_scratch(inst));
             // Load FP value into XMM0 (reg-reg move when the fp cache pins
             // src1, else memory load). `prefix` is reused below for the
             // CVTTSD2SI/CVTSI2SD family.
@@ -611,8 +617,8 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             bool fp_dest = fp.fp_reg;  // subop 3: int result into an FP reg
             int fbits = static_cast<int>(fp.fbits);  // 0 = plain integer form (no scale)
             check_fp_reg_index(inst.src1, "FP_F2I_FIXED src1");
-            clobber_flags();
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX) | (1u << RDX));
+            clobber_flags(false, /*preserve_gprs=*/true);
+            flush_invalidate_host_regs(scalar_fp_scratch(inst));
             // Load FP value into XMM0 (as double; promote single via cvtss2sd).
             // fp_load_operand: reg-reg move when the fp cache pins src1.
             if (is_double) {
@@ -1043,28 +1049,32 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
         }
         // ── FMOV immediate (load decoded FP immediate) ──────────────
         case IROp::FP_MOVI: {
-            // v[dest].lo = imm; v[dest].hi = 0
-            // clobber_host_reg evicts any dirty GPR vreg
-            // cached in RAX BEFORE we overwrite it with the immediate.
-            clobber_host_reg(RAX);
-            emit_mov_imm64(RAX, inst.fp_movi_params().bits);
-            int xd = vec_xmm(inst.dest);
+            GprScope regs(*this);
+            const int bits = regs.scratch();
+#ifdef FROST_CHECK_EFFECTS
+            const size_t begin = code_buf_used_;
+#endif
+            emit_mov_const(bits, inst.fp_movi_params().bits);
+            const int xd = vec_xmm(inst.dest);
             if (xd >= 0) {
-                emit_vmovq_gpr_to_xmm(xd, RAX);
+                emit_vmovq_gpr_to_xmm(xd, bits);
                 vec_cache_mark_dirty(inst.dest);
             } else {
-                emit_store(CPU_REG, vlo_off(static_cast<int>(inst.dest)), RAX);
+                emit_store(CPU_REG, vlo_off(inst.dest), bits);
             }
             fp_zero_hi(inst.dest);
+#ifdef FROST_CHECK_EFFECTS
+            InstructionEffects effects;
+            effects.gpr_clobbers = 1u << bits;
+            effects.xmm_clobbers = 1;
+            effects.writes = 1u << inst.dest;
+            check_body(inst.arm_pc, begin, effects);
+#endif
             return true;
         }
-        // ── FCVT: float <-> double conversion ────────────────────────
-        // ── FCVT: float <-> double conversion ────────────────────────
         case IROp::FCVT_S2D:
         case IROp::FCVT_D2S: {
-            // FCVT only clobbers RAX (zero store).
-            clobber_flags();
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX) | (1u << RDX));
+            clobber_flags(false, /*preserve_gprs=*/true);
             // FCVT_S2D reads a single, FCVT_D2S a double. cvtss2sd (F3) / cvtsd2ss (F2) into XMM0, from the cached
             // source where there is one.
             bool src_double = (inst.op == IROp::FCVT_D2S);

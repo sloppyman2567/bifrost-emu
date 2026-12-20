@@ -35,6 +35,7 @@
 #include <array>
 #include <bitset>
 #include <mutex>
+#include <stdexcept>
 #include <unistd.h>
 namespace arm64emu {
 void FrostJIT::write_allocation_profile(size_t begin, size_t hot_end, size_t cold_begin) {
@@ -478,7 +479,7 @@ void FrostJIT::drop_vreg(int v) {
 // set_vreg_reg and the usual last-use release handle both choices.
 int FrostJIT::avoid_gpr_clobbers(int v, int candidate, int excl1, int excl2) {
     if (v <= 32 || v > vreg_last_use_high_ ||
-        rp_dest_hint_ >= 0 || (pinned_host_regs_ & (1u << candidate))) return candidate;
+        rp_dest_hint_ >= 0 || (unavailable_gprs() & (1u << candidate))) return candidate;
     const int last = vreg_last_use_op_[v];
     if (last <= int(cur_op_index_) + 1) return candidate;
     while (next_clobber_ < gpr_clobbers_.size() && gpr_clobbers_[next_clobber_].index <= cur_op_index_)
@@ -490,7 +491,7 @@ int FrostJIT::avoid_gpr_clobbers(int v, int candidate, int excl1, int excl2) {
         avoid |= gpr_clobbers_[i].mask;
     if (avoid & (1u << candidate)) {
         for (int r : ALLOC_REGS)
-            if (r != excl1 && r != excl2 && !((avoid | pinned_host_regs_) & (1u << r)) &&
+            if (r != excl1 && r != excl2 && !((avoid | unavailable_gprs()) & (1u << r)) &&
                 reg_vreg_[r] == -1) return r;
     }
     return candidate;
@@ -500,10 +501,10 @@ int FrostJIT::avoid_gpr_clobbers(int v, int candidate, int excl1, int excl2) {
 // flight. Only bridge a short run of such bodies. Avoid both scratch
 // registers even on the cached path: the next ORR/BIC may use memory.
 void FrostJIT::relocate_simd_temps(uint16_t clobbers) {
-    uint16_t candidates = dirty_host_regs_ & clobbers & ~pinned_host_regs_;
+    uint16_t candidates = dirty_host_regs_ & clobbers & ~unavailable_gprs();
     // Freeing RAX under live flags can force a push/pop around LAHF.
     if (!candidates || flags_in_host_ || nzcv_lazy_.active || !carry_writes_.empty() || !cur_insts_) return;
-    const unsigned blocked = pinned_host_regs_ | clobbers | (1u << RAX) | (1u << RCX);
+    const unsigned blocked = unavailable_gprs() | clobbers | (1u << RAX) | (1u << RCX);
     while (candidates) {
         const int from = __builtin_ctz(candidates);
         candidates &= candidates - 1;
@@ -564,13 +565,13 @@ int FrostJIT::alloc_reg(int preferred, int result) {
     if (preferred < 0) preferred = rp_take_hint(-1, -1);  // register passing: the op's result should land in its canonical register
     // Try preferred first.
     if (preferred >= 0 && reg_vreg_[preferred] == -1 &&
-        !(pinned_host_regs_ & (1u << preferred))) {
+        !(unavailable_gprs() & (1u << preferred))) {
         return preferred;
     }
     // Try each alloc reg in order.
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
         int r = ALLOC_REGS[i];
-        if (pinned_host_regs_ & (1u << r)) continue;
+        if (unavailable_gprs() & (1u << r)) continue;
         if (reg_vreg_[r] == -1) return result < 0 ? r : prefer_result_home(result, r);
     }
     // All regs taken — evict the cached vreg whose NEXT use is furthest in
@@ -584,7 +585,7 @@ int FrostJIT::alloc_reg(int preferred, int result) {
     int best_score = -1;  // furthest next use wins; dead (no next use) = INT_MAX
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
         int r = ALLOC_REGS[i];
-        if (pinned_host_regs_ & (1u << r)) continue;
+        if (unavailable_gprs() & (1u << r)) continue;
         int v = reg_vreg_[r];
         if (v < 0) continue;
         int nu = next_use_after(v, cur_op_index_);
@@ -596,9 +597,9 @@ int FrostJIT::alloc_reg(int preferred, int result) {
             best_r = r;
         }
     }
-    // All regs are occupied, so best_r is always set; keep a defensive
-    // fallback anyway (evicting ALLOC_REGS[0] matches the pre-Belady LRU).
-    if (best_r < 0) best_r = ALLOC_REGS[0];
+    // Pin planning must leave enough room for each lowering. Never
+    // silently overwrite an active reservation on a broken scratch budget.
+    if (best_r < 0) throw std::logic_error("no unreserved GPR available");
     evict_vreg(reg_vreg_[best_r]);
     return best_r;
 }
@@ -610,7 +611,7 @@ int FrostJIT::alloc_reg_excluding(int excl1, int excl2, int result) {
     // First pass: look for a free reg (skipping excluded ones).
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
         int r = ALLOC_REGS[i];
-        if (pinned_host_regs_ & (1u << r)) continue;
+        if (unavailable_gprs() & (1u << r)) continue;
         if (r == excl1 || r == excl2) continue;
         if (reg_vreg_[r] == -1) return result < 0 ? r : prefer_result_home(result, r, excl1, excl2);
     }
@@ -621,7 +622,7 @@ int FrostJIT::alloc_reg_excluding(int excl1, int excl2, int result) {
     int best_score = -1;  // furthest next use wins; dead (no next use) = INT_MAX
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
         int r = ALLOC_REGS[i];
-        if (pinned_host_regs_ & (1u << r)) continue;
+        if (unavailable_gprs() & (1u << r)) continue;
         if (r == excl1 || r == excl2) continue;
         int v = reg_vreg_[r];
         if (v < 0) continue;
@@ -658,7 +659,7 @@ int FrostJIT::alloc_reg_excluding(int excl1, int excl2, int result) {
     best_score = -1;
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
         int r = ALLOC_REGS[i];
-        if (pinned_host_regs_ & (1u << r)) continue;
+        if (unavailable_gprs() & (1u << r)) continue;
         if (r == excl2) continue;
         int v = reg_vreg_[r];
         if (v < 0) { best_r = r; break; }  // free beats any eviction
@@ -730,20 +731,18 @@ void FrostJIT::ensure_two_vregs(uint16_t v1, uint16_t v2, int* r1, int* r2) {
         *r2 = r;
         return;
     }
-    const uint32_t saved_pins = pinned_host_regs_;
-    // Protect an already-cached first operand while loading the second.
-    // next_use_after excludes this op, so an operand consumed here can
-    // otherwise be selected as the eviction victim, then immediately
-    // spilled/reloaded just to establish the pair.
-    if (vreg_home_[v1] >= 0) {
-        pinned_host_regs_ |= 1u << vreg_home_[v1];
-        ensure_vreg(v2);
-    } else {
-        const int h2 = ensure_vreg(v2);
-        pinned_host_regs_ |= 1u << h2;
-        ensure_vreg(v1);
+    // next_use_after excludes this op. Protect the first input from
+    // eviction until both operands are resident, including in outer scopes.
+    {
+        GprScope inputs(*this);
+        if (vreg_home_[v1] >= 0) {
+            inputs.hold(vreg_home_[v1]);
+            ensure_vreg(v2);
+        } else {
+            inputs.hold(ensure_vreg(v2));
+            ensure_vreg(v1);
+        }
     }
-    pinned_host_regs_ = saved_pins;
     *r1 = vreg_home_[v1];
     *r2 = vreg_home_[v2];
     if (*r1 < 0 || *r2 < 0 || *r1 == *r2) {

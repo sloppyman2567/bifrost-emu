@@ -8,9 +8,8 @@
  *   native IR op (IROp::FP_CSEL) compiled to x86 VBLENDVPS/VPD with a
  *   flags-derived sign mask in XMM0.
  *
- *   The mask semantics: DEST = (mask lane-sign-bit SET) ? SRC1 : SRC2.
- *   ARM n is the cond-TRUE operand → VEX.vvvv (SRC1), ARM m is the
- *   cond-FALSE operand → ModRM.rm (SRC2). Every test selects between two
+ *   A set mask sign bit selects the ModRM.rm input (ARM n).
+ *   A clear bit selects the VEX.vvvv input (ARM m). Every test selects between two
  *   clearly distinct values (1.0f vs 2.0f, or +0.0 vs -0.0 bits) so a
  *   reversed vvvv/rm silently fails.
  *
@@ -260,7 +259,35 @@ static void test_all_conds_d(void) {
     CHECK(fcsel_d_nv(1.0, 2.0, 1) == 1.0,  "d_nv_false");
 }
 
+// Keep six integer results across both mask registers, then use the
+// same comparison again after FCSEL. Exercise both outcomes in one loop.
+static uint64_t live_scratch(uint64_t n, uint64_t seed) {
+    uint64_t sum = seed;
+    __asm__ volatile(
+        "fmov d16,#2.0\n fmov d17,#3.0\n"
+        "1: add x8,%0,%1\n eor x9,x8,%1\n add x10,x9,x8\n"
+        "add x11,x10,%0\n eor x12,x11,%1\n add x13,x12,x10\n"
+        "cmp %1,#1024\n fneg d18,d16\n fabs d19,d18\n"
+        "fcsel d20,d19,d17,hi\n cset x14,hi\n"
+        "fmadd d21,d20,d17,d16\n fcvt s22,d21\n fcvtzu x15,s22\n"
+        "add %0,x8,x9\n add %0,%0,x10\n eor %0,%0,x11\n"
+        "add %0,%0,x12\n add %0,%0,x13\n add %0,%0,x14\n add %0,%0,x15\n"
+        "sub %1,%1,#1\n cbnz %1,1b"
+        : "+&r"(sum), "+&r"(n) ::
+          "x8","x9","x10","x11","x12","x13","x14","x15","cc",
+          "v16","v17","v18","v19","v20","v21","v22");
+    return sum;
+}
+
 int main(void) {
+    uint64_t expected = 7;
+    for (uint64_t i = 4096; i; --i) {
+        uint64_t a = expected + i, b = a ^ i, c = a + b;
+        uint64_t d = c + expected, e = d ^ i, f = e + c;
+        expected = ((a + b + c) ^ d) + e + f + (i > 1024 ? 9 : 11);
+    }
+    CHECK(live_scratch(4096, 7) == expected, "live GPRs and flags across FP scratch");
+
     test_all_conds_s();
     test_all_conds_d();
 

@@ -25,6 +25,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- Scalar floating-point operations can keep more integer values in registers
+  while they use temporary registers.
 - FrostJIT can put a result in a spare register when a later instruction
   will need its usual register. This saves copies and stack accesses in some loops.
 - Conditional selects that produce zero or one, variable shifts and scalar

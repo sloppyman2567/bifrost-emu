@@ -73,6 +73,7 @@ allocator mappings are marked clean. See `Compiler/SideExit.cpp` and the [pinnin
 
 The [pre-scan](../Source/FrostJIT/Compiler/LeanPrescan.cpp) records where
 vector immediates, structure transfers, integer-to-float conversions,
+float-to-integer conversions, round-away FRINT, ADCS/SBCS,
 high multiplies and division can overwrite fixed host registers.
 For a temporary that lives across one of those operations, the allocator
 can choose a free register that survives. Three-operand instructions can
@@ -80,6 +81,11 @@ also write there directly instead of reusing a dying input.
 Pins, explicit operands and register-passing hints take priority.
 The actual emitter still checks its scratch needs and can relocate or
 spill a value. Blocks with a forward skip use the ordinary choices.
+
+Emitters use nested `GprScope` reservations to protect operands and
+scratch registers during allocation. Guarded memory accesses and scalar
+FP selects use these scopes. Each scope restores the previous reservations
+on exit. Loop pins have a separate lifetime.
 
 ### Register passing
 
@@ -320,7 +326,8 @@ With Capstone development headers and the x86 library installed, run
 It decodes the declared straight-line bodies during translation and rejects
 undeclared GPR, XMM or flag writes. It also rejects calls, jumps and returns
 inside those bodies. It covers the declared SIMD bodies, CSET after flag
-setup, BMI2 shifts, UBFM/SBFM, straight-line SCVTF/UCVTF and individual
+setup, BMI2 shifts, UBFM/SBFM, FCSEL, FP_MOVI, non-square-root scalar unary
+operations, straight-line SCVTF/UCVTF and individual
 Q and lane transfers after their guards. The branching U64 conversion,
 CL fallback, allocator setup, guard decisions and recovery code stay
 outside the check. Use fault tests and differential runs for memory

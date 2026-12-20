@@ -716,6 +716,9 @@ A new history section can make an older "not measured" or "next section" line wr
   `vreg_home_[v]` only for `v <= max_vreg_`. Exits taken before a pin's rewrite store every mapped architectural
   register, not only dirty ones (`emit_memory_fault_exit`, `emit_fp_interp_step`); keep that for any new mid-block exit.
   `jit_selfloop_pins` and `jit_fp_ldst_cache` cover both.
+- Use `GprScope` for temporary GPR reservations. Allocation, eviction, relocation and
+  register-passing hints must respect `unavailable_gprs()`. Reserve scratch before a branch
+  if allocation can move a live value that both paths need.
 - `scan_result_constraints` records fixed GPR clobbers by IR position. Keep each mask shared with
   the emitter. Only pass a result vreg to `alloc_reg` or `alloc_reg_excluding` for a definition.
   `prefer_result_home` can redirect a dying input only when the emitter can write another register

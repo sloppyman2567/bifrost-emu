@@ -81,9 +81,11 @@ $(FROST_CHECKED): $(OBJDIR)/checked/%.o: $(FROST_PREFIX)Source/FrostJIT/%.cpp $(
 DEPS += $(FROST_CHECKED:.o=.d)
 .PHONY: test-frost-effects
 test-frost-effects: $(FROST_RUN_OBJECTS) $(FROST_LIB) $(FROST_CHECKED) \
-        $(addprefix $(FROST_PREFIX)Tests/Unit/,jit_mvni_softfloat.elf jit_neon_struct.elf jit_csel.elf jit_scvtf_fp.elf jit_int_fp_conv.elf jit_mulh_shift.elf)
+        $(addprefix $(FROST_PREFIX)Tests/Unit/,jit_mvni_softfloat.elf jit_neon_struct.elf jit_csel.elf jit_scvtf_fp.elf jit_int_fp_conv.elf jit_mulh_shift.elf jit_fcsel.elf)
 	$(CXX) -pthread $(FROST_RUN_OBJECTS) $(FROST_CHECKED) $(FROST_LIB) -lcapstone -ldl -o $(OBJDIR)/frost-run-effects
 	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_csel.elf
+	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_fcsel.elf
+	BIFROST_NO_VEC_CACHE=1 $(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_fcsel.elf
 	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_scvtf_fp.elf
 	BIFROST_NO_VEC_CACHE=1 $(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_scvtf_fp.elf
 	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_mvni_softfloat.elf

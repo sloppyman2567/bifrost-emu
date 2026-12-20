@@ -114,9 +114,8 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
             }
             check_fp_reg_index(inst.dest, "FRINT dest");
             check_fp_reg_index(inst.src1, "FRINT src1");
-            // FRINT only clobbers RAX (zero store to v[dest].hi).
-            clobber_flags();
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
+            clobber_flags(false, /*preserve_gprs=*/true);
+            if (const auto scratch = scalar_fp_scratch(inst)) flush_invalidate_host_regs(scratch);
             const FpFrintParams fp = inst.fp_frint_params();
             const bool is_double = fp.bits == 64;
             const bool current_round = fp.mode == 4 || fp.mode == 5;
@@ -230,8 +229,9 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
                 emit_call_interp(inst.arm_pc, false);
                 return false;
             }
-            clobber_flags();
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX) | (1u << RDX));
+            // The arithmetic and NaN test use XMMs. The cold interpreter
+            // step saves live GPRs and restores them before rejoining.
+            clobber_flags(false, /*preserve_gprs=*/true);
             // Width encoding: 64 = double (D), 32 = single (S); the
             // translator emits `ftype ? 64 : 32` for FMADD/FRINT.
             const FpFusedParams fp = inst.fp_fused_params();
