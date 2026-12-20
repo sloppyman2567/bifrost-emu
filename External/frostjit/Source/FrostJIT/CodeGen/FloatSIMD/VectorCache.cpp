@@ -20,7 +20,7 @@ namespace arm64emu {
 // Ops that either have a cached fast path for pinned XMM operands
 // (including unary and indexed FP) or are GPR-only
 // ops that neither read cpu.v_lo/v_hi nor clobber XMM3-15. Everything
-// else is a synchronization boundary unless vec_inst_effects describes it.
+// else is a synchronization boundary unless instruction_effects describes it.
 // (If a whitelisted GPR op does fall through to emit_call_interp, the
 // guard inside emit_call_interp writes back + reloads the pinned XMM
 // regs around the host call, so the cache stays correct.)
@@ -146,7 +146,6 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
         case IROp::SIMD_ARITH:
         case IROp::SIMD_CMP:
         case IROp::SIMD_FP_ARITH:
-        case IROp::SIMD_LOGICAL:
             read(inst.src1); read(inst.src2); write(inst.dest); return true;
         case IROp::SIMD_SCALAR_DUP:
         case IROp::SIMD_FP_UNARY:
@@ -164,10 +163,7 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             write(inst.dest); return true;
         }
         case IROp::SIMD_DUP:
-        case IROp::SIMD_MOVI:
             write(inst.dest); return true;
-        case IROp::SIMD_ORRIMM:
-            read(inst.dest); write(inst.dest); return true;
         case IROp::SIMD_ST16: {
             const auto p = inst.st16_params();
             for (unsigned i = 0; i < (p.count ? p.count : 1); ++i)
@@ -188,8 +184,9 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
     }
 }
 
-bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) const {
+bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effects) const {
     effects = {};
+    if (fixed_effects(inst, effects, /*emitting=*/false)) return true;
     if (vec_inst_operands(inst, effects.reads, effects.writes)) return true;
     auto read = [&](unsigned v) { effects.reads |= uint32_t(1) << (v & 31); };
     auto write = [&](unsigned v) { effects.writes |= uint32_t(1) << (v & 31); };
@@ -209,17 +206,6 @@ bool FrostJIT::vec_inst_effects(const IRInst& inst, VectorEffects& effects) cons
         // Inline variable shifts borrow XMM0-5. A C++ helper has the full
         // SysV XMM clobber set, irrespective of the compiler used to build it.
         effects.xmm_clobbers = native_simd_inlinable(word) ? 0x003f : 0xffff;
-        return true;
-    }
-    if (inst.op == IROp::SIMD_STRUCT_MEM) {
-        // LD2-LD4 / ST2-ST4 read or write v_lo/v_hi directly and use only XMM0-2 and XMM12-15
-        // (compile_simd_structure_), which the allocator fills last.
-        const NativeStructureParams params = inst.native_structure_params();
-        for (unsigned i = 0; i < params.count; ++i) {
-            if (params.load) write(params.first + i); else read(params.first + i);
-        }
-        effects.memory_operands = true;
-        effects.xmm_clobbers = 0xF007;
         return true;
     }
     if (inst.op == IROp::SIMD_STRUCT_LANE) {
@@ -274,7 +260,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     uint32_t used = 0, written = 0;
     unsigned uses[32] = {};
     auto& operand_sets = vec_operand_sets_;
-    auto& effects_by_op = vec_effects_by_op_;
+    auto& effects_by_op = effects_by_op_;
     operand_sets.clear();
     effects_by_op.clear();
     bool boundary = false, skip = false;
@@ -284,8 +270,8 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     for (size_t i = 0; i < block.insts.size(); ++i) {
         const auto& inst = block.insts[i];
         vec_packed_fp_ |= inst.op == IROp::SIMD_FP_ARITH || inst.op == IROp::SIMD_FP_FMA;
-        VectorEffects effects;
-        if (!vec_inst_effects(inst, effects)) {
+        InstructionEffects effects;
+        if (!instruction_effects(inst, effects)) {
             boundary = true;
             zero_above_s = zero_above_d = 0;
             effects_by_op.push_back({UINT32_MAX, UINT32_MAX, 0, false});

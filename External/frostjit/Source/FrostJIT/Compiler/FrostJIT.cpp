@@ -182,8 +182,8 @@ bool FrostJIT::compile_ir_inst(const IRInst& inst) {
     fp_hi_zeroed_vreg_ = -1;
     auto compile = [&]() {
         if (!vec_allocator_active_) return compile_ir_inst_body(inst);
-        VectorEffects effects;
-        if (vec_inst_effects(inst, effects)) {
+        InstructionEffects effects;
+        if (instruction_effects(inst, effects)) {
             if (effects.memory_operands) {
                 // A guard that fails commits state and steps the instruction; with the cache switched off
                 // below it would not publish the dirty pinned vectors. Emit it first, cache still active.
@@ -243,8 +243,8 @@ bool FrostJIT::compile_ir_inst(const IRInst& inst) {
         profile_ranges_.push_back({begin, code_buf_used_, profile_op_kind(inst.op), spilled});
     }
     if (allocation_profile_active_) {
-        VectorEffects effects;
-        const bool boundary = !vec_inst_effects(inst, effects) || effects.memory_operands;
+        InstructionEffects effects;
+        const bool boundary = !instruction_effects(inst, effects) || effects.memory_operands;
         allocation_events_.push_back({inst.arm_pc, begin, code_buf_used_, unsigned(inst.op), delta,
             vec_spills_ - spills, vec_reloads_ - reloads, vec_evictions_ - evictions, boundary});
     }

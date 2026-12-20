@@ -267,12 +267,17 @@ A new history section can make an older "not measured" or "next section" line wr
   source is read. The generated fixture pins V0-V2, so a change there also needs a differential over aliased and high registers.
 - Vector FMLA/FMLS by element are `SIMD_FP_FMA` with a lane (`fp_decode::vector_fp_fma_by_element`,
   checked before the native SIMD table). Single-register LD1R is `LOAD_MEM` + `SIMD_DUP`.
+- `fixed_effects` in `CodeGen/FloatSIMD/SIMD/Dispatch.cpp` describes straight-line bodies with fixed scratch.
+  `instruction_effects` uses the guest masks before allocation. Resolve cache-dependent scratch only at emission,
+  after `vec_prepare_operands` and the guard. A false result from `fixed_effects` leaves GPRs and flags to the
+  emitter. Unknown vector effects still synchronize. Don't put helpers or side exits under a straight-line declaration.
+  Run `make test-frost-effects` with Capstone to check host writes and test both cache modes for live NZCV.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`
   helper that still serves the replicate loads (`LD2R`-`LD4R`), `.1D` and register lists that wrap past V31. The translator emits the
   post-index base update as separate IR after it, so the op itself never writes a GPR. Its guard covers the whole span with
   software checks and steps the guest instruction on any failure, and `compile_ir_inst` emits it before the vector cache is
   switched off (`struct_guard_emitted_`): the fault exit publishes dirty pinned vectors only while the cache is active.
-  `compile_simd_structure_` uses XMM0-2 and XMM12-15 only; `vec_inst_effects` declares that clobber set (0xF007) and the
+  `compile_simd_structure_` uses XMM0-2 and XMM12-15 only; `fixed_effects` declares that clobber set (0xF007) and the
   registers read or written, so change them together. A post-index `Rm` is any of X0-X30 and only 31
   selects the immediate: the interpreter, the helper and the translator agree, and `jit_neon_struct` checks X30.
 - `SIMD_STRUCT_LANE` is the single-lane `LD1`/`ST1` and the LD2-LD4/ST2-ST4 single-structure form: one element of each named
@@ -311,7 +316,7 @@ A new history section can make an older "not measured" or "next section" line wr
   checked address live until the final transfer. Check write permission for ST1 before the first store.
   Broadcast STP and multi-register lane forms keep `emit_memory_guard`. See `jit_neon_struct` for page-edge retries.
   The inline LD2–LD4 and ST2–ST4 emitter uses RAX for the address and RDX for shuffle masks. Update its
-  scratch mask if a new lowering uses any other GPR.
+  scratch mask in `fixed_effects` if a new lowering uses any other GPR.
 - `SIMD_SCALAR_DUP` overwrites the whole destination. Read the source first even for an alias
   and clear all bits above the selected element (`jit_scalar_dup`).
 - `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert

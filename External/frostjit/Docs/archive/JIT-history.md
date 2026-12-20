@@ -2,6 +2,23 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Shared effects for straight-line SIMD (2026-12-19)
+
+The first four declarations cover vector logic, MOVI/MVNI, immediate ORR/BIC
+and multiple structures. In separate test builds, omitting RAX, XMM0 or the
+flag clobber made the Capstone checker reject MOVABS, VMOVQ and integer OR,
+respectively. The cached and uncached immediate tests also matched QEMU.
+
+Six alternating pairs against the previous build (`48ec0e07`) on a Ryzen 7
+5800X3D ran a 20-million-iteration loop with a comparison, ORR, BIC, EOR
+and conditional select. Median retired instructions fell from 788M to 728M
+and median user cycles from 219M to 209M. With the vector cache disabled
+the figures were 1,128M to 1,088M instructions and 478M to 474M cycles.
+The Unity transform replay and mixed simulation showed no clear timing gain.
+Four pairs on `jit_cache_pressure single` (4,000 generated functions) used
+0.25% more instructions and 0.65% more median cycles, with overlapping
+cycle ranges. This includes translation and execution.
+
 ## Register use across vector operations and branches (2026-12-19)
 
 Compared with the LD1 build (`0d279997`) on a Ryzen 7 5800X3D. Six rounds

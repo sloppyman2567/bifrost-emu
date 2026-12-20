@@ -204,7 +204,6 @@ bool FrostJIT::compile_simd_moves_(const IRInst& inst) {
         // Q=0); vmovddup broadcasts the pattern to both halves for Q=1.
         case IROp::SIMD_MOVI: {
             const SimdMoviParams mp = inst.movi_params();
-            clobber_host_reg(RAX);
             emit_mov_imm64(RAX, mp.pattern);
             {
                 int xd = vec_xmm(static_cast<int>(inst.dest));
@@ -233,9 +232,6 @@ bool FrostJIT::compile_simd_moves_(const IRInst& inst) {
         // exactly like the interpreter's apply_or_bic_u{32,16}.
         case IROp::SIMD_ORRIMM: {
             const SimdOrrImmParams op = inst.orrimm_params();
-            clobber_flags();
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
-            clobber_host_reg(RAX);
             emit_mov_imm64(RAX, op.pattern);
             {
                 int xd = vec_xmm(static_cast<int>(inst.dest));

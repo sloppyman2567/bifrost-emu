@@ -107,6 +107,23 @@ static void test_orr_bic(void) {
     CHECK(out[0] == 0xF0u && out[1] == 0xF0u, "orr then bic v.4s");
 }
 
+// Both the cached VEX path and the integer memory path must keep the
+// comparison and its live inputs intact. The narrow EOR aliases a source.
+static void test_live_flags(void) {
+    for (uint64_t x = 1; x <= 3; ++x) {
+        uint64_t selected, out[2];
+        __asm__ volatile (
+            "add x9, %[x], #7\n add x10, %[x], #13\n cmp %[x], #2\n"
+            "movi v0.4s, #0x11\n movi v1.4s, #0x20\n"
+            "orr v0.4s, #0x80\n bic v0.4s, #1\n eor v0.8b, v0.8b, v1.8b\n"
+            "csel %[s], x9, x10, lo\n str q0, [%[out]]"
+            : [s] "=&r"(selected) : [x] "r"(x), [out] "r"(out)
+            : "x9", "x10", "v0", "v1", "memory", "cc");
+        CHECK(selected == x + (x < 2 ? 7 : 13), "live NZCV and GPRs across vector logic");
+        CHECK(out[0] == 0xb0000000b0ULL && out[1] == 0, "aliased vector logic clears high half");
+    }
+}
+
 static void test_fmov_2d_imm(void) {
     // cmode=0xF op=1 FMOV (vector, immediate): 64-bit double constant.
     // imm8=0x34 → 0x4034000000000000 = 20.0, replicated to both lanes.
@@ -201,6 +218,7 @@ int main(void) {
     test_movi_msl();
     test_mvni_msl();
     test_orr_bic();
+    test_live_flags();
     test_fmov_2d_imm();
     test_fmov_2d_neg();
     test_fmov_4s_imm();

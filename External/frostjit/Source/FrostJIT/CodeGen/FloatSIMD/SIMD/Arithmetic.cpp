@@ -40,10 +40,6 @@ bool FrostJIT::compile_simd_arithmetic_(const IRInst& inst) {
             //   EOR  (2): pxor     = 66 0F EF /r
             //   BIC/ORN/EON (3-5): invert b with pcmpeqd + pxor,
             //                     then apply pand/por/pxor to a and ~b.
-            clobber_flags();
-            // SIMD_LOGICAL touches no GPRs: the SSE2 XMM half-loop and the
-            // VEX vec-cache path both use XMM0-2 only, and the RBX base
-            // register is reserved (never holds a cached vreg). No GPR flush.
             const auto logic = inst.logical_params();
             uint8_t opc = logic.subop;
             // Opcodes 3-5 apply the same operation after inverting b.
@@ -60,7 +56,6 @@ bool FrostJIT::compile_simd_arithmetic_(const IRInst& inst) {
                 int xd = vec_xmm(inst.dest), xs1 = vec_xmm(inst.src1),
                     xs2 = vec_xmm(inst.src2);
                 if (xd >= 0 && xs1 >= 0 && xs2 >= 0 && opc <= 5) {
-                    clobber_flags();
                     // 0F map, pp=1 (66): vpand DB / vpor EB / vpxor EF /
                     // vpandn DF / vpcmpeqd 76. VEX.NDS: vvvv=src1, rm=src2.
                     if (opc == 0) {

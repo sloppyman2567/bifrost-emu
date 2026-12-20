@@ -141,6 +141,14 @@ or a `memcpy` overlaps. `BIFROST_NO_NATIVE_LIBC=1` disables this path. The host 
 
 ## Floating point and SIMD
 
+The vector allocator and SIMD dispatcher share `InstructionEffects`.
+Vector logic, MOVI/MVNI, immediate ORR/BIC and inline LD2–LD4/ST2–ST4
+declare which guest vectors they read and write, which host registers they
+borrow and whether they overwrite flags. The dispatcher applies the scratch
+mask after the memory guard. Cached ORR/BIC keeps the comparison flags live.
+Its memory path saves live flags before the integer operation. Other emitters
+still manage their own integer scratch registers and flags.
+
 The vector cache keeps values in XMM registers within a block where supported. It writes back
 whole guest vectors, including zeroed upper lanes for narrow results where Arm requires it.
 Common operations lower inline; other forms use a helper or an interpreter step. Preserve
@@ -281,6 +289,14 @@ The implementation is `Source/FrostCPU/FrostCPU.cpp` (the `ExecutionContext` imp
 `CrashReport` and process profiling, plus per-thread fault tracing). `Source/FrostCPU/` is not compiled into Bifrost.
 
 ## Checking a change
+
+With Capstone development headers and the x86 library installed, run
+`make test-frost-effects` to build a separate `frost-run-effects` runner.
+It decodes the declared straight-line bodies during translation and rejects
+undeclared GPR, XMM or flag writes. It also rejects calls, jumps and returns
+inside those bodies. The check excludes allocator setup, guards, memory
+effects and unconverted emitters. Use the ordinary fault and differential
+tests for guest behavior. Normal builds have no Capstone dependency.
 
 Check the shared decoder and interpreter before changing native lowering. Use the typed IR
 factories and keep fallback prediction in `BlockAnalysis.cpp` in step with the emitted path.

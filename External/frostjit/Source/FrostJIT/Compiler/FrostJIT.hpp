@@ -2696,7 +2696,7 @@ private:
     // Both paths retain the existing FMA3/AVX host feature requirement.
     bool vec_cache_may_enable(const IRBlock& block);
     bool vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& writes) const;
-    struct VectorEffects {
+    struct InstructionEffects {
         uint32_t reads = 0, writes = 0;
         // Old destinations remain observable on a scalar FP cold exit even
         // when the arithmetic itself does not read them.
@@ -2704,10 +2704,15 @@ private:
         bool forward_acc = false; // scalar FMA preserves known-zero upper lanes
         bool memory_operands = false;
         uint16_t xmm_clobbers = 0;
+        // Fixed host scratch belongs to the selected inline body only. A
+        // guard, helper or unconverted emitter manages its own clobbers.
+        uint16_t gpr_clobbers = 0;
+        bool clobbers_flags = false;
     };
-    bool vec_inst_effects(const IRInst& inst, VectorEffects& effects) const;
+    bool fixed_effects(const IRInst& inst, InstructionEffects& effects, bool emitting) const;
+    bool instruction_effects(const IRInst& inst, InstructionEffects& effects) const;
     std::vector<uint32_t> vec_operand_sets_;         // vec_cache_may_enable's
-    std::vector<VectorEffects> vec_effects_by_op_;
+    std::vector<InstructionEffects> effects_by_op_;
     void vec_prepare_operands(uint32_t reads, uint32_t writes);
     void vec_drop_dynamic();
     // BIFROST_PROF: an op with unknown vector effects was emitted in a block that

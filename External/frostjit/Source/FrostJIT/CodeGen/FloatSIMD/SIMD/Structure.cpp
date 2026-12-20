@@ -2,7 +2,7 @@
 // inside the block.
 //
 // SIMD_STRUCT_MEM runs in memory mode: the allocator publishes the vector registers it reads and any pinned
-// vector living in an XMM it clobbers (see vec_inst_effects), so v_lo/v_hi are authoritative for it. The guard
+// vector living in an XMM it clobbers (see instruction_effects), so v_lo/v_hi are authoritative for it. The guard
 // that precedes it (emit_memory_guard) checks the whole span and, on any failure, steps the guest instruction, so the loads
 // below cannot fault and a vector register changes only after every byte has been read. The post-index base
 // update is separate IR the translator emits after this op.
@@ -72,7 +72,7 @@ bool scatter_mask(int n, int e, bool q, int s, int j, uint8_t m[16]) {
 // Single-lane LD1/ST1 and the LD2-LD4/ST2-ST4 single-structure lane forms: register i takes or
 // gives the element at base + i*size, and every other lane keeps its value (QEMU keeps the upper
 // half of a 64-bit arrangement). Unlike SIMD_STRUCT_MEM this runs inside the vector cache:
-// vec_inst_effects says a load reads and writes its destination, so the allocator has already made
+// instruction_effects says a load reads and writes its destination, so the allocator has already made
 // that register resident and the lane is inserted into or taken out of the live XMM, with no
 // writeback, no dispatcher round trip and no block end.
 bool FrostJIT::compile_simd_lane_(const IRInst& inst) {
@@ -120,16 +120,11 @@ bool FrostJIT::compile_simd_structure_(const IRInst& inst) {
     const int n = p.count, e = p.size, first = p.first;
     const bool q = p.q, load = p.load;
     const int total = n * (q ? 16 : 8), chunks = (total + 15) / 16;
-    // XMM0-2 and XMM12-15 only: vec_inst_effects tells the allocator this op clobbers exactly these (0xF007),
+    // XMM0-2 and XMM12-15 only: instruction_effects tells the allocator this op clobbers exactly these (0xF007),
     // so a loop's pinned vectors, which fill XMM3 upwards, normally survive it. x0-x2 and x12 hold the memory
     // chunks (load) or source registers (store); x13-x15 are scratch, with x15 also the mask-build scratch.
     constexpr int SRC[4] = {0, 1, 2, 12};
 
-    clobber_flags();
-    // The guard has finished. The inline transfer uses RAX for the address
-    // and load_mask uses RDX to build shuffle constants.
-    constexpr uint16_t SCRATCH = (1u << RAX) | (1u << RDX);
-    flush_invalidate_host_regs(SCRATCH);
     load_vreg_to_reg(RAX, inst.src1);
     emit_untag_data_address(RAX);
 

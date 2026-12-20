@@ -269,7 +269,7 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
             // intact. All sources (including aliases) are read before Vd.
             const int xd = vec_xmm(inst.dest);
             if (defer_guards_ && vec_allocator_active_ && xd >= 0 &&
-                vec_effects_by_op_[cur_op_index_].forward_acc) {
+                effects_by_op_[cur_op_index_].forward_acc) {
                 emit_vex3(2, is_double, xs1, 1, xd, xs2, true, opcode);
                 emit_fp_ucomis(is_double, xd, xd);
                 const size_t special = emit_jcc_rel32_placeholder(0xA);

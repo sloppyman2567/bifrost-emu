@@ -71,6 +71,16 @@ $(OBJDIR)/frost-run: $(FROST_RUN_OBJECTS) $(FROST_LIB)
 test-frost-run: $(OBJDIR)/frost-run
 	@bash $(FROST_PREFIX)Scripts/Testing/test_frost_run.sh $(OBJDIR)/frost-run
 
+# Decode declared inline bodies only in a separate runner. Linking the checked
+# object first keeps the ordinary archive and all production binaries untouched.
+.PHONY: test-frost-effects
+test-frost-effects: $(FROST_RUN_OBJECTS) $(FROST_LIB) $(FROST_PREFIX)Tests/Unit/jit_mvni_softfloat.elf $(FROST_PREFIX)Tests/Unit/jit_neon_struct.elf
+	$(CXX) $(CXXFLAGS) -DFROST_CHECK_EFFECTS -c $(FROST_PREFIX)Source/FrostJIT/CodeGen/FloatSIMD/SIMD/Dispatch.cpp -o $(OBJDIR)/checked-effects.o
+	$(CXX) -pthread $(FROST_RUN_OBJECTS) $(OBJDIR)/checked-effects.o $(FROST_LIB) -lcapstone -ldl -o $(OBJDIR)/frost-run-effects
+	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_mvni_softfloat.elf
+	BIFROST_NO_VEC_CACHE=1 $(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_mvni_softfloat.elf
+	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_neon_struct.elf no-fault
+
 # The guest fixtures (Tests/Unit/jit_*.c), static musl programs: make frost-fixtures MUSL_CC=aarch64-linux-musl-gcc
 FROST_FIXTURES := $(patsubst %.c,%.elf,$(sort $(wildcard $(FROST_PREFIX)Tests/Unit/jit_*.c)))
 frost-fixtures: $(FROST_FIXTURES)

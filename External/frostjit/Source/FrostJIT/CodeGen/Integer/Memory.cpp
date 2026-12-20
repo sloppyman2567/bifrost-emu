@@ -495,7 +495,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     guard.access = code_buf_used_;
     memory_fault_stub_ = 1;  // placeholder; flush_deferred_guards patches the site
     const uint64_t sites_before = fault_sites_added_;
-    // vec_inst_effects made the register resident when the block caches vectors (a lane load reads it too).
+    // instruction_effects made the register resident when the block caches vectors (a lane load reads it too).
     const int pinned = (lane < 0 || !fp_cache_active_) ? vec_xmm(reg) : -1;
     auto access = [&](int xmm) {
         register_memory_fault_site();
