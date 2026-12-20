@@ -49,10 +49,7 @@ FrostJIT::InstructionEffects FrostJIT::conversion_effects(const IRInst& inst, Fp
     if (fp.fp_reg) effects.reads = 1u << (inst.src1 & 31);
     effects.writes = effects.recovery_reads = 1u << (inst.dest & 31);
     effects.xmm_clobbers = fp.fbits ? 3 : 1;  // XMM0 result, XMM1 scale
-    if (fp.is_unsigned && fp.sf) {
-        effects.gpr_clobbers = (1u << RAX) | (1u << RCX);
-        effects.clobbers_flags = true;
-    }
+    effects.clobbers_flags = fp.is_unsigned && fp.sf;
     return effects;
 }
 
@@ -130,13 +127,11 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 emit_call_interp(inst.arm_pc, false);
                 return true;
             }
-            // Flags: mirror integer CSEL (Arithmetic.cpp). If flags
-            // are already in host RFLAGS (e.g. after TST/CCMP in an
-            // fp-cache block — fp-cache FP ops are RFLAGS-neutral, so the
-            // flags survive), consume them directly. If not, load from
-            // pstate (normalize CF to SUB convention). Do NOT call
-            // clobber_flags() — the whole point is to consume live flags.
-            const bool loaded_from_pstate = !flags_in_host_;
+            // As for integer CSEL, consume live flags directly or test
+            // stored NZCV without evicting RAX when a mask suffices.
+            bool true_if_set = false;
+            const uint32_t direct_mask = stored_flag_mask(fp.cond, true_if_set);
+            const bool loaded_from_pstate = !flags_in_host_ && !direct_mask;
             GprScope regs(*this);
             if (loaded_from_pstate) {
                 flush_invalidate_host_regs(1u << RAX);
@@ -153,8 +148,12 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
 #endif
             // Condition code (SUB convention; HI/LS after ADD/TST need cmc).
             bool need_cmc = false;
-            uint8_t cc = resolve_arm_cond_with_carry(fp.cond, need_cmc);
-            if (need_cmc) emit_byte(0xF5);  // cmc — invert CF for HI/LS
+            const uint8_t cc = direct_mask ? (true_if_set ? 5 : 4)
+                                           : resolve_arm_cond_with_carry(fp.cond, need_cmc);
+            if (direct_mask) {
+                emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, NZCV_OFF);
+                emit_u32(direct_mask);
+            } else if (need_cmc) emit_byte(0xF5);  // cmc — invert CF for HI/LS
             emit_mov_imm32_zext(mask, 0);
             emit_mov_const(sign, is_double ? 0x8000000000000000ULL : 0x80000000ULL);
             if (fp.cond >= 14) {  // AL and NV select the first operand
@@ -186,7 +185,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             effects.gpr_clobbers = (1u << mask) | (1u << sign);
             effects.xmm_clobbers = 7;
             effects.writes = 1u << inst.dest;
-            effects.clobbers_flags = need_cmc;
+            effects.clobbers_flags = direct_mask || need_cmc;
             check_body(inst.arm_pc, begin, effects);
 #endif
             // If we loaded flags from pstate, clear flags_in_host_ so the
@@ -814,23 +813,21 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             check_fp_reg_index(inst.dest, "SCVTF/UCVTF destination");
             if (fp_src) check_fp_reg_index(inst.src1, "SCVTF/UCVTF source");
 
-            // Only U64 needs the branching sticky-bit conversion. Keep its
-            // existing fixed registers and flag handling outside the checker.
+            // Save NZCV before reserving scratch. Allocate both U64 temporaries
+            // before the branch so even a spill happens on both paths.
             const bool sticky = is_unsigned && fp.sf;
-            if (effects.clobbers_flags) clobber_flags();
-            if (effects.gpr_clobbers) flush_invalidate_host_regs(effects.gpr_clobbers);
+            if (effects.clobbers_flags) clobber_flags(false, /*preserve_gprs=*/true);
+            GprScope scope(*this);
             const int input = !sticky && !fp_src ? ensure_vreg(inst.src1) : -1;
-            // A signed GPR is read in place. MOVD from an XMM or a W copy
-            // zero-extends the input for the signed 64-bit conversion of U32.
-            // Reuse the staging register for the scale after conversion.
-            // Never overwrite a live signed input to construct the scale.
-            int scratch = -1;
-            if (sticky) scratch = RAX;
-            else if (fp_src || is_unsigned || fbits)
-                scratch = input < 0 ? alloc_reg() : alloc_reg_excluding(input, -1);
+            if (input >= 0) scope.hold(input);
+            // MOVD or a W copy zero-extends U32. The scale can reuse staging
+            // after conversion, but must never overwrite a live signed input.
+            const int scratch = fp_src || is_unsigned || fbits ? scope.scratch() : -1;
+            const int low = sticky ? scope.scratch() : -1;
             const int src = fp_src || is_unsigned ? scratch : input;
 #ifdef FROST_CHECK_EFFECTS
             if (scratch >= 0) effects.gpr_clobbers |= 1u << scratch;
+            if (low >= 0) effects.gpr_clobbers |= 1u << low;
             const size_t begin = code_buf_used_;
 #endif
             if (fp_src) {
@@ -842,13 +839,13 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 } else if (fp.sf) emit_load(src, CPU_REG, vlo_off(inst.src1));
                 else emit_load32(src, CPU_REG, vlo_off(inst.src1));
             } else if (sticky) {
-                load_vreg_to_reg(RAX, inst.src1);
+                load_vreg_to_reg(src, inst.src1);
             } else if (is_unsigned) {
                 emit_rex_if_needed(input >= 8, false, src >= 8);
                 emit_byte(0x89); emit_byte(modrm(3, input & 7, src & 7));
             }
             if (sticky) {
-                emit_u64_to_fp_xmm0(is_double);
+                emit_u64_to_fp_xmm0(is_double, src, low);
             } else {
                 const bool wide = fp.sf || is_unsigned;
                 emit_byte(is_double ? 0xF2 : 0xF3);
@@ -883,7 +880,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 fp_zero_hi(inst.dest);
             }
 #ifdef FROST_CHECK_EFFECTS
-            if (!sticky) check_body(inst.arm_pc, begin, effects);
+            check_body(inst.arm_pc, begin, effects, -1, sticky ? BodyFlow::U64Conversion : BodyFlow::Straight);
 #endif
             return true;
         }

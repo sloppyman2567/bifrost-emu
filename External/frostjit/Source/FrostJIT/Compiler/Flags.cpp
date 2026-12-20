@@ -16,7 +16,12 @@ namespace arm64emu {
 // image. Its carry bit is the inverse of ARM C. A live producer instead
 // needs its own flag convention, including raw FP compare flags.
 uint32_t FrostJIT::stored_flag_mask(uint8_t cond, bool& true_if_set) const {
-    if (flags_in_host_ || cond >= 8) return 0;
+    if (flags_in_host_ || cond >= 10) return 0;
+    // HI requires both stored bits clear. LS accepts either bit set.
+    if (cond >= 8) {
+        true_if_set = cond == 9;
+        return kHostC | kHostZ;
+    }
     constexpr uint32_t masks[] = {kHostZ, kHostC, kHostN, kHostV};
     true_if_set = ((cond & 1) == 0) != ((cond >> 1) == 1);
     return masks[cond >> 1];

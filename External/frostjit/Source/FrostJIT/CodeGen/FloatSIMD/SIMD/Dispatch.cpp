@@ -66,7 +66,7 @@ static int gpr_index(unsigned reg) {
     return -1;
 }
 
-void FrostJIT::check_body(uint64_t pc, size_t begin, const InstructionEffects& effects, int result) {
+void FrostJIT::check_body(uint64_t pc, size_t begin, const InstructionEffects& effects, int result, BodyFlow flow) {
     if (code_buf_overflow_) return;
     if (code_buf_used_ <= begin) {
         std::fprintf(stderr, "FrostJIT effects: missing body at guest %#llx\n", (unsigned long long)pc);
@@ -94,14 +94,36 @@ void FrostJIT::check_body(uint64_t pc, size_t begin, const InstructionEffects& e
                      (unsigned long long)pc, reason, ins->mnemonic, ins->op_str);
         std::abort();
     };
+    // U64 branches over the large arm to one signed conversion. The
+    // large arm jumps over that instruction to the shared scale/store.
+    enum class Arm { Straight, Test, Large, Small };
+    Arm arm = flow == BodyFlow::U64Conversion ? Arm::Test : Arm::Straight;
+    uint64_t small = 0, join = 0;
     while (size) {
         if (!cs_disasm_iter(handle, &code, &size, &offset, ins)) {
             std::fprintf(stderr, "FrostJIT effects: decode failed at guest %#llx + %#llx\n",
                          (unsigned long long)pc, (unsigned long long)offset);
             std::abort();
         }
-        if (cs_insn_group(handle, ins, CS_GRP_CALL) || cs_insn_group(handle, ins, CS_GRP_JUMP) ||
-            cs_insn_group(handle, ins, CS_GRP_RET)) fail("unexpected control flow");
+        if (arm == Arm::Small) {
+            if ((ins->id != X86_INS_CVTSI2SD && ins->id != X86_INS_CVTSI2SS) || offset != join)
+                fail("invalid U64 conversion join");
+            arm = Arm::Straight;
+        }
+        if (cs_insn_group(handle, ins, CS_GRP_JUMP)) {
+            const auto& x86 = ins->detail->x86;
+            if (x86.op_count != 1 || x86.operands[0].type != X86_OP_IMM) fail("indirect jump");
+            const uint64_t target = x86.operands[0].imm;
+            if (arm == Arm::Test && ins->id == X86_INS_JNS) {
+                small = target;
+                arm = Arm::Large;
+            } else if (arm == Arm::Large && ins->id == X86_INS_JMP && offset == small) {
+                join = target;
+                arm = Arm::Small;
+            } else fail("unexpected jump");
+        }
+        if (cs_insn_group(handle, ins, CS_GRP_CALL) || cs_insn_group(handle, ins, CS_GRP_RET))
+            fail("unexpected control flow");
         cs_regs reads, writes;
         uint8_t nr, nw;
         if (cs_regs_access(handle, ins, reads, &nr, writes, &nw) != CS_ERR_OK) fail("unknown register effects");
@@ -116,6 +138,7 @@ void FrostJIT::check_body(uint64_t pc, size_t begin, const InstructionEffects& e
             fail(name ? name : "unknown destination");
         }
     }
+    if (arm != Arm::Straight) fail("incomplete U64 conversion");
     cs_free(ins, 1);
     cs_close(&handle);
 }

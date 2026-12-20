@@ -211,8 +211,8 @@ int main(void) {
     CHECK(inv_r2 == 0x35014541u, "csinv_false");
 
     /* ── FCMP-producer selects (2026-08-21 R8-scratch regression) ──
-     * FCMP materializes NZCV to pstate (flags_in_host_=false), so every
-     * following conditional select runs the load-flags-from-pstate path.
+     * With NZCV in memory, selects can test a mask directly or reload
+     * the full flags for conditions such as GE.
      * emit_load_flags_from_pstate once used R8 as scratch while the CSEL
      * emitter flushed only RAX/RCX/RDX — a CMOVcc else-value staged in
      * R8 was silently destroyed and every cset after an fcmp returned 0

@@ -2343,9 +2343,8 @@ private:
     // the call, the caller falls through to the integer switch.
     // Defined in Dispatch.cpp.
     void emit_fp_round_away(bool is_double); // XMM0 in/out; scratch XMM1/2, RAX/RCX
-    // RAX (integer) -> XMM0 in the target precision, ONE rounding step.
-    // Scratch RAX/RCX. Defined in Dispatch.cpp.
-    void emit_u64_to_fp_xmm0(bool is_double);
+    // Both GPRs are scratch. The input arrives in value, the result leaves in XMM0.
+    void emit_u64_to_fp_xmm0(bool is_double, int value, int low);
     bool compile_ir_inst_fp_(const IRInst& inst);
     bool fp_handled_ = false;  // reset before each compile_ir_inst_fp_ call
     // ── FP-arithmetic / SIMD sub-dispatchers (split out of
@@ -2756,7 +2755,9 @@ private:
     };
     // Defined only in the checked runner. The result register is separate
     // from scratch, since allocation may place it in any free GPR.
-    void check_body(uint64_t pc, size_t begin, const InstructionEffects& effects, int result = -1);
+    enum class BodyFlow { Straight, U64Conversion };
+    void check_body(uint64_t pc, size_t begin, const InstructionEffects& effects, int result = -1,
+                    BodyFlow flow = BodyFlow::Straight);
     static InstructionEffects conversion_effects(const IRInst& inst, FpFixedParams& fp);
     bool fixed_effects(const IRInst& inst, InstructionEffects& effects, bool emitting) const;
     bool instruction_effects(const IRInst& inst, InstructionEffects& effects) const;

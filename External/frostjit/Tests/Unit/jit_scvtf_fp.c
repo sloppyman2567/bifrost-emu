@@ -205,6 +205,24 @@ int main(void) {
     CHECK(selected == src && scaled == -1.0 && positive == 4294967294.0,
           "conversions preserve flags, source width and live GPR");
 
+    // Just above a halfway case at 2^63, the sticky bit decides rounding.
+    // Exercise both branches with live NZCV, a reused X input and Dd == Dn.
+    const uint64_t inputs[] = { 6, 0x8000000000000401ULL };
+    for (int i = 0; i < 2; ++i) {
+        uint64_t bits;
+        __asm__ volatile (
+            "fmov d24, %[x]\n cmp %[x], #7\n"
+            "ucvtf d25, %[x], #1\n ucvtf d24, d24\n"
+            "csel %[sel], %[x], xzr, hi\n fmov %[bits], d25\n str q24, [%[out]]"
+            : [sel] "=&r"(selected), [bits] "=&r"(bits)
+            : [x] "r"(inputs[i]), [out] "r"(lanes)
+            : "v24", "v25", "cc", "memory");
+        CHECK(selected == (i ? inputs[i] : 0) &&
+              bits == (i ? 0x43d0000000000001ULL : 0x4008000000000000ULL) &&
+              lanes[0] == (i ? 0x43e0000000000001ULL : 0x4018000000000000ULL) &&
+              lanes[1] == 0, "U64 rounding, flags and live input");
+    }
+
     // Final summary.
     n = snprintf(msg, sizeof(msg), "passes=%d failures=%d\n", passes, failures);
     write(2, msg, n);

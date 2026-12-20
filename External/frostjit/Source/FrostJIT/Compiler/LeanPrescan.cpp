@@ -88,13 +88,6 @@ void FrostJIT::scan_result_constraints(const std::vector<IRInst>& insts) {
                     gpr_clobbers_.push_back({static_cast<uint16_t>(i), effects.gpr_clobbers});
                 continue;
             }
-            case IROp::FP_I2F: case IROp::FP_I2F_FIXED: {
-                FpFixedParams fp;
-                const auto effects = conversion_effects(op, fp);
-                if (effects.gpr_clobbers)
-                    gpr_clobbers_.push_back({static_cast<uint16_t>(i), effects.gpr_clobbers});
-                continue;
-            }
             case IROp::FP_F2I: case IROp::FP_F2I_FIXED: case IROp::FRINT:
                 if (const auto mask = scalar_fp_scratch(op))
                     gpr_clobbers_.push_back({static_cast<uint16_t>(i), mask});

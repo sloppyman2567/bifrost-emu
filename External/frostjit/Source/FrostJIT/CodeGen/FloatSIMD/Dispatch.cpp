@@ -29,21 +29,22 @@
 #include <cmath>
 #include <vector>
 namespace arm64emu {
-// Unsigned 64-bit integer in RAX to XMM0. Borrows RCX and flags.
+// Unsigned 64-bit integer to XMM0. Both arms use the same reserved registers.
 // Unsigned x >= 2^63 halves with a sticky low bit, converts, and doubles:
 // y = (x >> 1) | (x & 1) keeps round-to-nearest-even exact in one rounding
 // (the GCC/LLVM lowering). cvt(x - 2^63) + 2^63 rounds twice (1-ULP errors).
-void FrostJIT::emit_u64_to_fp_xmm0(bool is_double) {
+void FrostJIT::emit_u64_to_fp_xmm0(bool is_double, int value, int low) {
     const uint8_t prefix = is_double ? 0xF2 : 0xF3;
-    auto cvt64 = [&] {  // cvtsi2sd/ss xmm0, rax
-        emit_byte(prefix); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x2A); emit_byte(0xC0);
+    auto cvt64 = [&] {
+        emit_byte(prefix); emit_byte(rex(true, false, false, value >= 8));
+        emit_byte(0x0F); emit_byte(0x2A); emit_byte(modrm(3, 0, value & 7));
     };
-    emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);   // test rax, rax
+    emit_test_reg(value, value);
     const size_t jns_small = emit_jcc_rel32_placeholder(0x9);  // JNS: x < 2^63
-    emit_byte(0x48); emit_byte(0x89); emit_byte(0xC1);   // mov rcx, rax
-    emit_byte(0x83); emit_byte(0xE1); emit_byte(0x01);   // and ecx, 1
-    emit_byte(0x48); emit_byte(0xD1); emit_byte(0xE8);   // shr rax, 1
-    emit_byte(0x48); emit_byte(0x09); emit_byte(0xC8);   // or rax, rcx
+    emit_mov_reg(low, value);
+    emit_alu_imm(low, 4, 1);       // AND
+    emit_shift_imm8(value, 5, 1);  // SHR
+    emit_or_reg(value, low);
     cvt64();
     emit_byte(prefix); emit_byte(0x0F); emit_byte(0x58); emit_byte(0xC0);  // adds* xmm0, xmm0
     const size_t jmp_done = emit_jmp_rel32_placeholder();

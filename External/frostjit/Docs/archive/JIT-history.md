@@ -2,6 +2,29 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Unsigned conversion and stored flags (2026-12-20)
+
+A five-million-iteration loop kept three sums live across CMP, UCVTF D24,
+X9, #1 and CSEL HI. On Bifrost `0c281e26` the conversion spilled a value
+and CSEL reloaded it. Reserving scratch before the conversion split moved
+the spill to CSEL. Testing stored CF and ZF together removed that spill
+and reload from the whole loop. All builds still loaded the conversion
+input. The final three integer values matched QEMU.
+
+Eight runs per SDL/GL build on CPU 3, reversing order each round.
+Whole-process user instructions fell from 362.0 million to 342.0 million
+with both changes. Conversion alone stayed at 362.0 million. Median user
+cycles were 220.1, 218.5 and 219.4 million respectively for baseline,
+conversion alone and both. The ranges overlap. Short CoreMark runs also
+overlapped. Separate 300,000-iteration runs validated with CRC 0xcc42
+before and after. No gameplay or compilation latency measurement.
+
+The checked runner rejected a missing low-bit scratch declaration and
+a JNS target displaced by one byte in separate temporary builds. Eight
+conversion, select and compare fixtures matched QEMU with the interpreter
+and eight JIT configurations. The branch check covers this conversion's
+local split and join only. Calls and recovery paths remain outside it.
+
 ## Scoped scratch registers (2026-12-20)
 
 Four alternating runs against Bifrost `9c04c610` on the Ryzen 7 5800X3D

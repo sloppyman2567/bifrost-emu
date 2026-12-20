@@ -250,7 +250,8 @@ A new history section can make an older "not measured" or "next section" line wr
   store than a reader's load misses store forwarding) and clobbers RAX only, and
   `emit_load_flags_from_pstate` (`add al, 0x7f; sahf`) clobbers RAX only. A constant NZCV goes
   through `host_from_arm_nzcv`; C++ uses `nzcv()`/`set_nzcv()`, never the raw bits. BRCOND, its side exit,
-  CCMP and CSET share `stored_flag_mask` for one-flag conditions. It returns zero for live host flags.
+  CCMP, CSET, CSEL and FCSEL share `stored_flag_mask` for single flags and HI/LS. HI tests both
+  stored CF and ZF clear. LS tests either set. The mask is zero for live host flags.
   The direct CSET clears its destination before TEST. Other forms zero-extend after SETcc.
   `clobber_flags(dead, true)` keeps every mapping. Use it only when the caller uses no
   untracked fixed scratch: the NZCV pack saves RAX only if mapped or holding the next PC.
@@ -281,11 +282,12 @@ A new history section can make an older "not measured" or "next section" line wr
   must be excluded there too. Live host flags can turn a freed RAX into an extra save/restore around LAHF.
   Run `make test-frost-effects` with Capstone to check host writes and test both cache modes for live NZCV.
   Add each checked translation unit to `FROST_CHECKED`. Keep the class declaration identical across builds.
-  `check_body` accepts a separate allocated GPR result and checks straight-line code only. A guarded vector
+  `check_body` accepts a separate allocated GPR result and defaults to straight-line code. A guarded vector
   transfer starts after its guard, with the original fault snapshot. A cold exit has its own contract.
 - `conversion_effects` describes both integer-to-FP IR forms. MOVD must drop the high half of an unsigned
   W source before CVTSI2S converts it as a signed 64-bit value. The scale may reuse staging only after that
-  conversion. Keep the branching unsigned 64-bit path outside the straight-line check.
+  conversion. Reserve both U64 scratch registers before the split. `BodyFlow::U64Conversion` checks
+  that JNS targets the small conversion after JMP and JMP skips just that conversion.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`
   helper that still serves the replicate loads (`LD2R`-`LD4R`), `.1D` and register lists that wrap past V31. The translator emits the
   post-index base update as separate IR after it, so the op itself never writes a GPR. Its guard covers the whole span with

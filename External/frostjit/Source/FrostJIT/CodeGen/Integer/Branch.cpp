@@ -484,9 +484,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
         case IROp::BRCOND: {
             if (inst.aux == 1) return compile_cond_side_exit(inst);  // a mid-block exit (SideExit.cpp)
             const BrCondParams bp = inst.brcond_params();
-            // A condition on a single flag (EQ/NE: Z, CS/CC: C, MI/PL: N, VS/VC: V)
-            // needs no host flags when they are still in cpu.nzcv_host: test that
-            // bit in memory and branch. Nothing is loaded, clobbered or stored back.
+            // Test stored NZCV directly for single flags and HI/LS.
             // The stored C bit is x86 CF, the inverse of ARM C.
             bool direct_taken_if_set = false;
             const uint32_t direct_mask = stored_flag_mask(bp.cond, direct_taken_if_set);
@@ -494,7 +492,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // needs NZCV converts them itself.
             const bool fp_raw = fp_raw_flags_live();
             if (!flags_in_host_ && !direct_mask) {
-                // Two-flag conditions reload RFLAGS (mov eax; add al; sahf). The
+                // Other conditions reload RFLAGS (mov eax; add al; sahf). The
                 // load clobbers only RAX, so vregs in every other register stay
                 // cached across it. No pushfq/popfq: the goal is to LOAD flags.
                 flush_dirty_host_regs(1u << RAX);

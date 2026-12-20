@@ -775,13 +775,13 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // operands in place. For ADD/TST the resolver swaps CS/CC and
             // requests a temporary CMC around HI/LS. Both selection paths
             // restore CF before another consumer or fault can observe it.
-            // Match the CSET fold in the pre-scan. With stored NZCV a
-            // single-bit test needs no fixed GPR and no flag restoration.
+            // A masked test of stored NZCV needs no fixed GPR. Emit it
+            // after operand setup, immediately before SETcc or CMOVcc.
             uint64_t c1 = 0, c2 = 0;
             const bool cset = csel_const(inst.src1, c1) && csel_const(inst.src2, c2) &&
                               c1 <= 1 && c2 <= 1 && c1 != c2;
             bool true_if_set = false;
-            const uint32_t mask = cset ? stored_flag_mask(cp.cond, true_if_set) : 0;
+            const uint32_t mask = stored_flag_mask(cp.cond, true_if_set);
             const bool loaded_from_pstate = !flags_in_host_ && !mask;
             if (loaded_from_pstate) {
                 flush_invalidate_host_regs(1u << RAX);
@@ -791,7 +791,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 flags_from_sub_ = true;
             }
             bool need_cmc = false;
-            uint8_t cc = resolve_arm_cond_with_carry(cp.cond, need_cmc);
+            const uint8_t cc = mask ? (true_if_set ? 5 : 4)
+                                    : resolve_arm_cond_with_carry(cp.cond, need_cmc);
             // W-form fusion: the next op is a ZEXT 32 reading only this result.
             const bool w32 = cur_op_index_ < zext32_fused_.size() && zext32_fused_[cur_op_index_];
             auto finish = [&](int d) {
@@ -814,7 +815,6 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     emit_xor_reg(d, d);
                     emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, NZCV_OFF);
                     emit_u32(mask);
-                    cc = true_if_set ? 5 : 4;
                 }
                 const uint8_t scc = c1 == 1 ? cc : static_cast<uint8_t>(cc ^ 1);
                 if (need_cmc) emit_byte(0xF5);  // invert CF for HI/LS
@@ -869,7 +869,10 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 else emit_neg_reg(d);
                 emit_popfq();
             }
-            if (need_cmc) emit_byte(0xF5);  // invert CF for HI/LS
+            if (mask) {
+                emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, NZCV_OFF);
+                emit_u32(mask);
+            } else if (need_cmc) emit_byte(0xF5);  // invert CF for HI/LS
             // cmovcc d, s1: [REX.W] 0F 4x /r — dest d in the REG field,
             // source s1 in r/m (REX.R=d, REX.B=s1; cc same as jcc). The 32-bit
             // form (W-form fusion) clears bits 63:32 whether or not it moves.
@@ -1077,12 +1080,12 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             const bool is_sub = cp.is_sub;
             const bool is_32 = !cp.sf;
             const bool always = (cp.cond & 0xE) == 0xE;  // AL and NV are both true
-            // A single-flag condition tests its bit of cpu.nzcv_host when the
+            // A masked condition tests cpu.nzcv_host directly when the
             // flags are in memory (BRCOND's form; the stored C bit is NOT ARM C).
             bool direct_true_if_set = false;
             const uint32_t direct_mask = stored_flag_mask(cp.cond, direct_true_if_set);
             if (!flags_in_host_ && !always && !direct_mask) {
-                // Two-flag conditions reload RFLAGS; the load clobbers only RAX.
+                // Other conditions reload RFLAGS; the load clobbers only RAX.
                 flush_dirty_host_regs(1u << RAX);
                 flush_scratch_host_regs(1u << RAX);
                 emit_load_flags_from_pstate();

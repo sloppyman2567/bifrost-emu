@@ -25,6 +25,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- Unsigned 64-bit conversions and conditional selects can keep more values in
+  registers. Unsigned comparisons can test saved flags directly.
 - Scalar floating-point operations can keep more integer values in registers
   while they use temporary registers.
 - FrostJIT can put a result in a spare register when a later instruction

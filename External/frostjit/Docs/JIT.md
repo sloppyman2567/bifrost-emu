@@ -72,7 +72,7 @@ allocator mappings are marked clean. See `Compiler/SideExit.cpp` and the [pinnin
 ### Choosing a result register
 
 The [pre-scan](../Source/FrostJIT/Compiler/LeanPrescan.cpp) records where
-vector immediates, structure transfers, integer-to-float conversions,
+vector immediates, structure transfers,
 float-to-integer conversions, round-away FRINT, ADCS/SBCS,
 high multiplies and division can overwrite fixed host registers.
 For a temporary that lives across one of those operations, the allocator
@@ -148,8 +148,9 @@ Bitfield lowering uses small immediates for low-field masks when they fit.
 BMI2 variable shifts read the count directly and leave comparison flags
 live. The CL fallback saves guest flags first. Bitfield extracts can
 save flags without evicting the registers that hold their inputs.
-When NZCV is in memory, a single-flag CSET tests the stored bit directly.
-Branches and conditional compares use the same bit and carry convention.
+When NZCV is in memory, integer and FP selects, branches and conditional
+compares can test the stored bits directly. HI needs both the inverted
+carry bit and the zero bit clear. LS needs either bit set.
 Conditional selects can use live host flags directly, including unsigned HI and LS
 after an addition. A direct unguarded integer load or store can keep those flags
 for a nearby select or branch while saving a copy for fault recovery.
@@ -201,7 +202,8 @@ before the interpreter reads it.
 Signed integer-to-float conversions read a GPR in place. Scalar SIMD
 inputs and unsigned W inputs use an allocated temporary, which can also
 hold the scale after conversion. These paths preserve host flags.
-Unsigned X inputs still use RAX and RCX for the sticky-bit rounding path.
+Unsigned 64-bit conversions reserve two available registers before testing
+the high bit. Both paths join with the result in XMM0 before scaling.
 A signed fixed-point result can go directly into a full vector pin with
 the upper lanes cleared.
 
@@ -323,13 +325,13 @@ The implementation is `Source/FrostCPU/FrostCPU.cpp` (the `ExecutionContext` imp
 
 With Capstone development headers and the x86 library installed, run
 `make test-frost-effects` to build a separate `frost-run-effects` runner.
-It decodes the declared straight-line bodies during translation and rejects
-undeclared GPR, XMM or flag writes. It also rejects calls, jumps and returns
-inside those bodies. It covers the declared SIMD bodies, CSET after flag
+It decodes the declared bodies during translation and rejects undeclared
+GPR, XMM or flag writes. It rejects calls, returns and jumps except for
+the two local jumps in unsigned 64-bit conversion, whose targets it checks.
+It covers the declared SIMD bodies, CSET after flag
 setup, BMI2 shifts, UBFM/SBFM, FCSEL, FP_MOVI, non-square-root scalar unary
-operations, straight-line SCVTF/UCVTF and individual
-Q and lane transfers after their guards. The branching U64 conversion,
-CL fallback, allocator setup, guard decisions and recovery code stay
+operations, SCVTF/UCVTF and individual Q and lane transfers after their guards.
+The CL fallback, allocator setup, guard decisions and recovery code stay
 outside the check. Use fault tests and differential runs for memory
 effects and guest behavior. Normal builds have no Capstone dependency.
 
