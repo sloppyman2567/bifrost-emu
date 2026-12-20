@@ -80,6 +80,8 @@ The layout must agree with the guest registers saved in the CPU state. A pin or 
 write can be newer than that saved state and must be committed at the correct exit.
 Use `BIFROST_NO_REG_PASS=1` to isolate this path. See
 [RegisterPassing.cpp](../Source/FrostJIT/Compiler/RegisterPassing.cpp).
+On a plain terminal CBZ/CBNZ or TBZ/TBNZ, a temporary in RAX can die
+after the test. RAX holds the next PC and cannot pass a guest value.
 
 ## Guest state and memory
 
@@ -112,6 +114,8 @@ change which access faults or which state the guest sees.
 Atomics and exclusive accesses must preserve order and the shared reservation protocol
 even when they run entirely in generated code. `DMB LD` and `DMB ST` need no host
 instruction; full `DMB` and `DSB` use a locked x86 operation. Both remain barriers in the IR.
+Guarded LDAR checks alignment directly in the low address byte before
+the memory check. Misaligned loads still go to the interpreter.
 
 ### Integer arithmetic
 
@@ -148,10 +152,13 @@ The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and t
 Scalar lane moves can extract an element in XMM registers and clear all remaining
 bits. Single-register LD1 and ST1 handle either 64-bit lane inline, preserving the
 other lane and updating the base only after a successful access.
-For LD1 loads of two to four Q registers, the guarded emitter checks the full
-span before loading the first register. It reuses the checked address for
+For LD1 and ST1 lists of two to four Q registers, the guarded emitter checks
+the full span before the first transfer. It reuses the checked address for
 each vector and keeps unrelated host registers live. If the check fails,
 the interpreter runs the whole instruction with the original base.
+The inline LD2–LD4 and ST2–ST4 emitters reserve only the address and
+shuffle-mask registers after the check. A single packed FMA keeps live
+integer registers when saving NZCV, including across a NaN fallback.
 Indexed packed FMA takes the old accumulator directly from its pin.
 Scalar FMA can update its accumulator in place when an earlier scalar operation
 cleared all bits above the result. A NaN exit restores the saved accumulator

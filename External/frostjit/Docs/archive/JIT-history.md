@@ -2,6 +2,28 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Register use across vector operations and branches (2026-12-19)
+
+Compared with the LD1 build (`0d279997`) on a Ryzen 7 5800X3D. Six rounds
+rotated the baseline, one change and all five changes. Figures are changes
+in the median process user counters. Each row compares with its own baseline.
+
+| Workload | Change tested alone | Instructions | Stores dispatched | Cycles | Cycles with all five |
+|---|---|---:|---:|---:|---:|
+| Unity transform replay `0xa8a710` | Preserve GPRs when packing NZCV before FMA | -1.6% | -18.8% | -2.4% | -1.8% |
+| Tagged ST1 loop | Check four Q registers together | -27.4% | -39.5% | -28.9% | -29.4% |
+| Tagged ST4 loop | Narrow the scratch mask | 0.0% | 0.0% | +0.2% | +0.1% |
+| ST4 with more live integers | Same mask | -6.5% | -17.7% | -6.7% | -6.2% |
+| CoreMark, 10,000 iterations | Release dying RAX branch input | -0.2% | -1.1% | -0.4% | -0.8% |
+| Unity worker replay `0x57bc38` | Test LDAR alignment in place | -0.8% | 0.0% | -0.6% | -0.6% |
+
+The store loops ran ten million iterations each and matched QEMU. The
+two CoreMark blocks at `0x402b6c` and `0x402bdc` lost their stack store
+between TEST and JNE. The worker replay replaced two copy-and-mask
+sequences with byte tests. Cycle ranges overlapped for both workloads.
+The short CoreMark runs measure counters only. A separate 300,000-iteration
+run validated. Neither Unity replay measures frame times.
+
 ## Keep registers live across LD1 lists (2026-12-19)
 
 The Unity loop at `0xa8a710` contains six two-register LD1s and one four-register

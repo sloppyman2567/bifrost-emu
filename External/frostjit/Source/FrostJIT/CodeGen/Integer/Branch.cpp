@@ -341,9 +341,9 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
     auto release_test_rax = [&](uint64_t target) {
         const int v = inst.src1;
         if (v > 32 && reg_vreg_[RAX] == v && target != current_start_pc_ &&
-            !rp_mirrors_ && !pinned_host_regs_ && !carry_profile_ && !block_has_side_exit_ &&
+            !pinned_host_regs_ && !carry_profile_ && !block_has_side_exit_ &&
             cur_op_index_ + 1 == kill_ops_ && vreg_last_use_this_op(v))
-            kill_vreg(v);
+            rp_release(v);  // RAX carries the next PC, never a register-passing slot.
         else
             clobber_host_reg(RAX);
     };

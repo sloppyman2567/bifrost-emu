@@ -216,8 +216,10 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         // accesses on the existing interpreter path instead of allowing a
         // native access to tear across a cache-line/page boundary. Before the
         // gate: the checked path rejoins at the access.
-        emit_mov_reg(temp, effective);
-        emit_alu_imm(temp, 4, mp.width - 1);
+        // TEST r/m8, imm8 checks the low address bits without a scratch copy.
+        // Force REX for SPL..DIL and extend the register number for R8B..R15B.
+        if (effective >= 4) emit_byte(effective < 8 ? 0x40 : 0x41);
+        emit_byte(0xF6); emit_byte(modrm(3, 0, effective & 7)); emit_byte(mp.width - 1);
         cold.push_back(emit_jcc_rel32_placeholder(5));
     }
     // The gate reads 0 while some page needs software checks, which can start
@@ -339,8 +341,8 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
 // compare as for a scalar access. A 16-byte access may cross a page in bytes
 // 8-15, so its page checks stay in its own tail rather than the shared stubs
 // (the 16-byte stub serves integer pairs only). Adjacent Q transfers from
-// one tagged pair can share a 32-byte inline check. LD1 lists of Q registers
-// always check the entire span in software before the first load.
+// one tagged pair can share a 32-byte inline check. LD1/ST1 lists of Q registers
+// always check the entire span in software before the first transfer.
 bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     if (!defer_guards_ || !fault_sites_ || !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
     bool load;
@@ -360,9 +362,10 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     }
     const int64_t disp = static_cast<int64_t>(offset);
     if (disp < INT32_MIN || disp > INT32_MAX) return false;
-    // LD1 register lists must pass the whole software check before changing
-    // any destination. Keep the checked address and live mappings across it.
-    const bool list = inst.op == IROp::SIMD_LD16 && count >= 2 && count <= 4;
+    // Check a whole LD1/ST1 list before changing any destination. Broadcast
+    // STP uses a repeated register and keeps its existing pair emitter.
+    const bool list = lane < 0 && count >= 2 && count <= 4 &&
+        (load || !inst.st16_params().broadcast);
     if (count != 1 && !list) return false;
     const bool unguarded = !list && access_unguarded();
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
@@ -447,20 +450,24 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         pinned_host_regs_ |= (1u << page);
     }
     if (list) {
-        constexpr uint8_t required = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_READ;
+        const uint8_t required = Memory::GUEST_PAGE_MAPPED |
+            (load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE);
         const auto passed = emit_guard_page_checks(effective, temp, page, 16 * count,
                                                    required, required | Memory::GUEST_PAGE_UFFD_MISSING, true);
         emit_memory_fault_exit(inst, false);
         patch_guard_jumps(passed, code_buf_used_);
         for (unsigned i = 0; i < count; ++i) {
-            const int dst = (reg + i) & 31;
-            const int xmm = vec_xmm(dst);
-            emit_byte(0x66);  // movupd xmm, [WIN_REG + effective + 16*i]
+            const int v = (reg + i) & 31;
+            const int xmm = vec_xmm(v);
+            if (!load && xmm < 0) load_v16(0, v);
+            emit_byte(0x66);  // movupd between XMM and [WIN_REG + effective + 16*i]
             emit_byte(rex(false, xmm >= 8, effective >= 8, true));
-            emit_byte(0x0F); emit_byte(0x10);
+            emit_byte(0x0F); emit_byte(load ? 0x10 : 0x11);
             emit_modrm_sib_win(xmm >= 0 ? xmm : 0, effective, 16 * i);
-            if (xmm >= 0) vec_cache_mark_dirty(dst);
-            else store_v16(0, dst);
+            if (load) {
+                if (xmm >= 0) vec_cache_mark_dirty(v);
+                else store_v16(0, v);
+            }
         }
         pinned_host_regs_ = saved_pins;
         return true;

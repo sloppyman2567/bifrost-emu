@@ -528,6 +528,19 @@ static void lane_edge_cases(void) {
                      : "memory", "v31", "v0", "v1", "v2");
     CHECK(edge_count == 1 && edge_pc == ins, "LD1 list did not fault once at the load");
     CHECK(base == start + 64 && !memcmp(out, start, 64), "LD1 list retry changed base or data");
+    // Retry a wrapped store across a read-only page. A read permission
+    // check alone would send the last vector to a protected host page.
+    memset(start, 0, 64);
+    mprotect(edge_pages + 4096, 4096, PROT_READ);
+    base = start;
+    edge_count = 0;
+    __asm__ volatile("ldp q31, q0, [%[in]]\n ldp q1, q2, [%[in], #32]\n"
+                     "adr %[ins], 1f\n"
+                     "1: st1 {v31.16b,v0.16b,v1.16b,v2.16b}, [%[b]], #64"
+                     : [b] "+&r"(base), [ins] "=&r"(ins) : [in] "r"(out)
+                     : "memory", "v31", "v0", "v1", "v2");
+    CHECK(edge_count == 1 && edge_pc == ins, "ST1 list did not fault once at the store");
+    CHECK(base == start + 64 && !memcmp(out, start, 64), "ST1 list retry changed base or data");
     sigaction(SIGSEGV, &old, NULL);
     munmap(edge_pages, 8192);
 }

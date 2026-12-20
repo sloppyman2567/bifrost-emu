@@ -440,7 +440,9 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
                 emit_call_interp(inst.arm_pc, false);
                 return true;
             }
-            clobber_flags();
+            // The packed FMA uses only XMM scratch. The NaN step saves and
+            // restores live GPRs, so packing NZCV need not evict them.
+            clobber_flags(false, /*preserve_gprs=*/true);
             const int xd = vec_xmm(inst.dest), xn = vec_xmm(inst.src1), xm = vec_xmm(inst.src2);
             const bool cached = xd >= 0 && xn >= 0 && xm >= 0;
             auto broadcast = [&](int dst, int src) {
