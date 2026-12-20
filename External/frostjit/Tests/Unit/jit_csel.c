@@ -13,6 +13,7 @@
  *   because the -O2 codegen for repeated CHECK macros triggers a JIT
  *   bug (unmapped read at 0x8000001000).  This is a known JIT issue,
  *   not a test bug. */
+#include <math.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -23,9 +24,6 @@ static int fails = 0;
     else      { printf("NG %s\n", tag); fails++; } \
 } while (0)
 
-/* Each function = one CSEL → one CALL_INTERP, well within the
- * MAX_CALL_INTERP_PER_BLOCK = 2 limit. */
-
 __attribute__((noinline)) static int64_t csel_max(int64_t a, int64_t b) { return a > b ? a : b; }
 __attribute__((noinline)) static int64_t csel_min(int64_t a, int64_t b) { return a < b ? a : b; }
 __attribute__((noinline)) static int64_t csel_abs(int64_t a) { return a < 0 ? -a : a; }
@@ -35,7 +33,7 @@ __attribute__((noinline)) static int csel_sign(int v) { return (v > 0) ? 1 : (v 
 __attribute__((noinline)) static int csinc_test(int cond, int v) { return cond ? v : v + 1; }
 
 /* CSET/CSETM/CINC and a W-form CSEL for every condition: the JIT emits
- * CSET as setcc+movzx (its constants never reach a register), a W-form
+ * CSET with SETcc (its constants never reach a register), a W-form
  * CSEL as a 32-bit CMOV that must clear bits 63:32 of dirty sources, and
  * CSETM's -1 as a sign-extended imm32. Flags come from MSR (cpu.pstate),
  * CMP and CMN (host flags, carry inverted for HI/LS after CMN). */
@@ -275,6 +273,15 @@ int main(void) {
         CHECK(tr_ok, "fcmp_csinc_csinv_csneg_d");
     }
 
+    // Two stored-flag tests must leave both the live sum and the original
+    // NZCV available to the following multi-flag consumer.
+    uint64_t sum, carry, zero, chosen;
+    __asm__ volatile (
+        "msr nzcv, %4\n add %0, %4, #37\n cset %1, cs\n cset %w2, eq\n"
+        "csel %3, %0, xzr, hi"
+        : "=&r"(sum), "=&r"(carry), "=&r"(zero), "=&r"(chosen)
+        : "r"(0x20000000ULL) : "cc");
+    CHECK(sum == 0x20000025 && carry == 1 && !zero && chosen == sum, "stored_cset_live_sum");
     CHECK(cset_forms_ok(), "cset_csetm_cinc_csel_w_all_conditions");
     CHECK(always_forms_ok(), "csel_csinc_csinv_csneg_al_nv");
 

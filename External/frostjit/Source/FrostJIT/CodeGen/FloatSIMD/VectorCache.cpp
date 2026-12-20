@@ -227,7 +227,7 @@ bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effec
         case IROp::FMADD: case IROp::FMSUB: case IROp::FNMADD: case IROp::FNMSUB:
             read(inst.src1); read(inst.src2); read(inst.fp_fused_params().acc);
             write(inst.dest); break;
-        case IROp::FP_MOVI: case IROp::FP_I2F:
+        case IROp::FP_MOVI:
             write(inst.dest); break;
         case IROp::FP_F2I: case IROp::FMOV_F2G:
             read(inst.src1); break;
@@ -239,9 +239,11 @@ bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effec
             read(inst.src1);
             if (inst.fp_f2i_fixed_params().fp_reg) write(inst.dest);
             break;
-        case IROp::FP_I2F_FIXED:
-            if (inst.fp_i2f_fixed_params().fp_reg) read(inst.src1);
-            write(inst.dest); break;
+        case IROp::FP_I2F: case IROp::FP_I2F_FIXED: {
+            FpFixedParams fp;
+            effects = conversion_effects(inst, fp);
+            return true;
+        }
         case IROp::FMOV_G2F:
             write(inst.dest); break;
         default:

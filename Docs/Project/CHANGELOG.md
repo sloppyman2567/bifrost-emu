@@ -25,6 +25,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- Conditional selects that produce zero or one, variable shifts and scalar
+  integer-to-float conversions can keep more values in registers.
 - FrostJIT can keep a temporary in a spare register across vector immediates.
   It also skips a stack write after the final test of some loop counters.
 - FrostJIT can pass register values straight into a loop, saving reloads on the way in.

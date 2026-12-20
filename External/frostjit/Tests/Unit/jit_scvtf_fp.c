@@ -188,6 +188,23 @@ int main(void) {
     write(2, msg, n);
     CHECK(delta > 3.0 && delta < 3.2, "Rusage delta computation works");
 
+    // Dirty high bits must not enter the U32 conversion. Keep the input
+    // and comparison live across both a scaled GPR and an aliased FP form.
+    const uint64_t src = 0xdeadbeeffffffffeULL;
+    uint64_t lanes[2], selected;
+    double scaled, positive;
+    __asm__ volatile (
+        "fmov d24, %[src]\n cmp %[src], #1\n"
+        "ucvtf s24, s24\n scvtf d25, %w[src], #1\n ucvtf d26, %w[src]\n"
+        "csel %[selected], %[src], xzr, hi\n str q24, [%[lanes]]\n"
+        "str d25, %[scaled]\n str d26, %[positive]"
+        : [selected] "=&r"(selected), [scaled] "=m"(scaled), [positive] "=m"(positive)
+        : [src] "r"(src), [lanes] "r"(lanes)
+        : "v24", "v25", "v26", "cc", "memory");
+    CHECK(lanes[0] == 0x4f800000 && lanes[1] == 0, "UCVTF S24,S24 clears upper lanes");
+    CHECK(selected == src && scaled == -1.0 && positive == 4294967294.0,
+          "conversions preserve flags, source width and live GPR");
+
     // Final summary.
     n = snprintf(msg, sizeof(msg), "passes=%d failures=%d\n", passes, failures);
     write(2, msg, n);

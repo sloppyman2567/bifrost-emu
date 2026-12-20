@@ -36,6 +36,26 @@
 #include <cstring>
 #include <cmath>
 namespace arm64emu {
+// The vector planner and emitter agree on the source register and fixed
+// scratch. The allocator chooses any additional GPR after operand setup.
+FrostJIT::InstructionEffects FrostJIT::conversion_effects(const IRInst& inst, FpFixedParams& fp) {
+    if (inst.op == IROp::FP_I2F) {
+        const auto p = inst.fp_i2f_params();
+        fp = {p.ftype, p.is_unsigned, p.sf, 0, false};
+    } else {
+        fp = inst.fp_i2f_fixed_params();  // also unscaled scalar SIMD forms
+    }
+    InstructionEffects effects;
+    if (fp.fp_reg) effects.reads = 1u << (inst.src1 & 31);
+    effects.writes = effects.recovery_reads = 1u << (inst.dest & 31);
+    effects.xmm_clobbers = fp.fbits ? 3 : 1;  // XMM0 result, XMM1 scale
+    if (fp.is_unsigned && fp.sf) {
+        effects.gpr_clobbers = (1u << RAX) | (1u << RCX);
+        effects.clobbers_flags = true;
+    }
+    return effects;
+}
+
 // ── FrostJIT::compile_ir_fparith ──────────────────────────────────────
 // Handles all scalar FP arithmetic / conversion / move IR ops. Returns
 // true if the op was handled, false if not (caller falls through to the
@@ -570,28 +590,6 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             return true;
         }
         // ── int→FP conversion (SCVTF/UCVTF) ────────────────────────
-        case IROp::FP_I2F: {
-            // v[dest].lo = (float/double)(regs[src1]); v_hi = 0.
-            // sf selects the source width (Wn/Xn); emit_int_to_fp_xmm0 holds
-            // the signed/unsigned and single-rounding details.
-            const FpI2FParams fp = inst.fp_i2f_params();
-            bool is_double = (fp.ftype == 1);
-            bool is_unsigned = fp.is_unsigned;
-            bool is_64bit_src = fp.sf;
-            // Validate FP register index (dest is an FP reg index 0-31).
-            check_fp_reg_index(inst.dest, "FP_I2F dest");
-            clobber_flags();
-            // emit_int_to_fp_xmm0 clobbers RAX (GPR load) and RCX (sticky
-            // bit, unsigned path). Flush+invalidate both.
-            flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
-            load_vreg_to_reg(RAX, inst.src1);
-            emit_int_to_fp_xmm0(is_double, is_unsigned, is_64bit_src);
-            // Store to v[dest].lo (fp_store_operand: pinned dest → reg-reg + dirty,
-            // unpinned → memory) and zero v_hi.
-            fp_store_operand(0, inst.dest, is_double);
-            fp_zero_hi(inst.dest);
-            return true;
-        }
         // ── fixed-point FP→int (FCVTZS/FCVTZU with scale) ───────────
         case IROp::FP_F2I_FIXED: {
             // Semantics: scale FP value by 2^fbits, truncate toward zero,
@@ -800,65 +798,87 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             }
             return true;
         }
-        // ── fixed-point int→FP (SCVTF/UCVTF with scale) ─────────────
+        case IROp::FP_I2F:
         case IROp::FP_I2F_FIXED: {
-            // Semantics: convert int to FP, divide by 2^fbits. Shares
-            // emit_int_to_fp_xmm0 with FP_I2F, then scales in place.
-            const FpFixedParams fp = inst.fp_i2f_fixed_params();
-            bool is_double = (fp.w == 1);
-            bool is_unsigned = fp.is_unsigned;
-            bool is_64bit_src = fp.sf;
-            bool fp_src = fp.fp_reg;  // subop 2: int bits in an FP reg
-            int fbits = static_cast<int>(fp.fbits);  // 0 = plain integer form (no scale)
-            check_fp_reg_index(inst.dest, "FP_I2F_FIXED dest");
-            clobber_flags();
-            if (!fp_src && !is_unsigned) {
-                // Signed CVTSI2S reads its integer directly without
-                // clobbering the allocator's register holding it.
-                const int xs = ensure_vreg(inst.src1, RAX);
-                emit_byte(is_double ? 0xF2 : 0xF3);
-                if (is_64bit_src || xs >= 8) emit_byte(rex(is_64bit_src, false, false, xs >= 8));
-                emit_byte(0x0F); emit_byte(0x2A); emit_byte(modrm(3, 0, xs & 7));
+            FpFixedParams fp;
+            InstructionEffects effects = conversion_effects(inst, fp);
+            const bool is_double = fp.w == 1;
+            const bool fp_src = fp.fp_reg, is_unsigned = fp.is_unsigned;
+            const int fbits = fp.fbits;
+            check_fp_reg_index(inst.dest, "SCVTF/UCVTF destination");
+            if (fp_src) check_fp_reg_index(inst.src1, "SCVTF/UCVTF source");
+
+            // Only U64 needs the branching sticky-bit conversion. Keep its
+            // existing fixed registers and flag handling outside the checker.
+            const bool sticky = is_unsigned && fp.sf;
+            if (effects.clobbers_flags) clobber_flags();
+            if (effects.gpr_clobbers) flush_invalidate_host_regs(effects.gpr_clobbers);
+            const int input = !sticky && !fp_src ? ensure_vreg(inst.src1) : -1;
+            // A signed GPR is read in place. MOVD from an XMM or a W copy
+            // zero-extends the input for the signed 64-bit conversion of U32.
+            // Reuse the staging register for the scale after conversion.
+            // Never overwrite a live signed input to construct the scale.
+            int scratch = -1;
+            if (sticky) scratch = RAX;
+            else if (fp_src || is_unsigned || fbits)
+                scratch = input < 0 ? alloc_reg() : alloc_reg_excluding(input, -1);
+            const int src = fp_src || is_unsigned ? scratch : input;
+#ifdef FROST_CHECK_EFFECTS
+            if (scratch >= 0) effects.gpr_clobbers |= 1u << scratch;
+            const size_t begin = code_buf_used_;
+#endif
+            if (fp_src) {
+                const int xs = vec_xmm(inst.src1);
+                if (xs >= 0) {
+                    emit_byte(0x66);
+                    if (fp.sf || xs >= 8 || src >= 8) emit_byte(rex(fp.sf, xs >= 8, false, src >= 8));
+                    emit_byte(0x0F); emit_byte(0x7E); emit_byte(modrm(3, xs & 7, src & 7));
+                } else if (fp.sf) emit_load(src, CPU_REG, vlo_off(inst.src1));
+                else emit_load32(src, CPU_REG, vlo_off(inst.src1));
+            } else if (sticky) {
+                load_vreg_to_reg(RAX, inst.src1);
+            } else if (is_unsigned) {
+                emit_rex_if_needed(input >= 8, false, src >= 8);
+                emit_byte(0x89); emit_byte(modrm(3, input & 7, src & 7));
+            }
+            if (sticky) {
+                emit_u64_to_fp_xmm0(is_double);
             } else {
-                flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
-                // AdvSIMD scalar sees integer bits in Vn.lo, not a GPR.
-                if (fp_src) {
-                    check_fp_reg_index(inst.src1, "FP_I2F_FIXED FP src1");
-                    const int xs = vec_xmm(inst.src1);
-                    if (xs >= 0) emit_vmovq_xmm_to_gpr(RAX, xs);
-                    else if (is_64bit_src) emit_load(RAX, CPU_REG, vlo_off(inst.src1));
-                    else emit_load32(RAX, CPU_REG, vlo_off(inst.src1));
-                } else load_vreg_to_reg(RAX, inst.src1);
-                emit_int_to_fp_xmm0(is_double, is_unsigned, is_64bit_src);
+                const bool wide = fp.sf || is_unsigned;
+                emit_byte(is_double ? 0xF2 : 0xF3);
+                if (wide || src >= 8) emit_byte(rex(wide, false, false, src >= 8));
+                emit_byte(0x0F); emit_byte(0x2A); emit_byte(modrm(3, 0, src & 7));
             }
             // Scale after rounding in the target precision. 2^-fbits is
             // exact, and fbits <= 64 keeps nonzero results above FLT_MIN.
+            const int xd = fbits && !fp_cache_active_ && !fp_src && !is_unsigned ? vec_xmm(inst.dest) : -1;
             if (fbits != 0) {
                 const uint64_t inv_bits = is_double
                     ? (static_cast<uint64_t>(1023 - fbits) << 52)   // 2^-fbits double
                     : (static_cast<uint64_t>(127 - fbits) << 23);   // 2^-fbits float
-                flush_invalidate_host_regs(1u << RCX);
-                if (is_double) emit_mov_imm64(RCX, inv_bits);
-                else emit_mov_imm32_zext(RCX, static_cast<uint32_t>(inv_bits));
+                if (is_double) emit_mov_imm64(scratch, inv_bits);
+                else emit_mov_imm32_zext(scratch, static_cast<uint32_t>(inv_bits));
                 emit_byte(0x66);
-                if (is_double) emit_byte(0x48);
-                emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC9);
-                const int xd = !fp_cache_active_ && !fp_src && !is_unsigned ? vec_xmm(inst.dest) : -1;
+                if (is_double || scratch >= 8) emit_byte(rex(is_double, false, false, scratch >= 8));
+                emit_byte(0x0F); emit_byte(0x6E); emit_byte(modrm(3, 1, scratch & 7));
                 if (xd >= 0) {
                     // The scale's MOVD/MOVQ cleared its high lanes. VEX
                     // scalar multiply takes those lanes from its first
                     // input, so the pinned result needs no separate clear.
                     emit_vex3(1, false, 1, is_double ? 3 : 2, xd, 0, true, 0x59);
                     vec_cache_mark_dirty(inst.dest);
-                    return true;
+                } else {
+                    emit_byte(is_double ? 0xF2 : 0xF3);
+                    emit_byte(0x0F); emit_byte(0x59); emit_byte(0xC1);  // muls* xmm0, xmm1
                 }
-                emit_byte(is_double ? 0xF2 : 0xF3);
-                emit_byte(0x0F); emit_byte(0x59); emit_byte(0xC1);  // muls* xmm0, xmm1
             }
-            // fp_store_operand: pinned dest → reg-reg + dirty, else memory.
-            fp_store_operand(0, inst.dest, is_double);
-            // Zero v[dest].hi
-            fp_zero_hi(inst.dest);
+            if (xd < 0) {
+                fp_store_operand(0, inst.dest, is_double);
+                fp_zero_hi(inst.dest);
+            }
+#ifdef FROST_CHECK_EFFECTS
+            if (!sticky) check_body(inst.arm_pc, begin, effects);
+#endif
             return true;
         }
         // ── FP compare (FCMP/FCMPE) ────────────────────────────────

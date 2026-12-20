@@ -12,6 +12,16 @@
 #include <cstdint>
 #include <cstring>
 namespace arm64emu {
+// EQ/NE, CS/CC, MI/PL and VS/VC test one bit of the stored LAHF/SETO
+// image. Its carry bit is the inverse of ARM C. A live producer instead
+// needs its own flag convention, including raw FP compare flags.
+uint32_t FrostJIT::stored_flag_mask(uint8_t cond, bool& true_if_set) const {
+    if (flags_in_host_ || cond >= 8) return 0;
+    constexpr uint32_t masks[] = {kHostZ, kHostC, kHostN, kHostV};
+    true_if_set = ((cond & 1) == 0) != ((cond >> 1) == 1);
+    return masks[cond >> 1];
+}
+
 // ── clobber_flags ───────────────────────────────────────────────────────
 // If the host RFLAGS currently hold valid guest NZCV (flags_in_host_),
 // materialize them to cpu.pstate BEFORE a flag-clobbering instruction

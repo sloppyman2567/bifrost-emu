@@ -2,6 +2,77 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Instruction effects for integer FP and vector transfers (2026-12-20)
+
+Baseline Bifrost `c78e5189`, SDL/GL release builds, Ryzen 7 5800X3D.
+Joined sampled user instruction pointers to emitted IR ranges with a GPR
+spill. These rank candidates within a workload. Sampling can skid, and a
+range contains the whole operation, so the counts aren't spill counts.
+
+- In CoreMark the CSEL ranges led with 88 samples, then LOAD_REG (29)
+  and UBFM (27). At `0x4013f0` a CSET spilled RAX, restored all flags and
+  reloaded RAX later. XOR, TEST of the stored Z bit and SETE now use
+  the allocated result. The Unity transform also sampled a CSEL range
+  (56 samples), but the new one-bit path didn't materially change its work.
+- In the mixed simulation FP_I2F_FIXED led (318), then FP_I2F (101),
+  FP_F2I (31) and SIMD_ST16 (24). At `0x400d68`, UCVTF S24,S24 spilled
+  RAX and RCX, copied 64 bits from XMM7, cleared the high half and
+  converted. MOVD into EDX and CVTSI2SS now leave both other values in
+  place. The two stores and two reloads disappeared from the hot path.
+  The fault tails still publish the values at their own instruction.
+- In Zstd compression SHR led (111), then NEG (13) and CLZ (12).
+  At `0x41a8cc` the two SHRX operands went to stack and back to pack
+  NZCV. Preserving flags through SHRX alone left a spill and reload on
+  the next UBFM. Packing there with mapped GPRs preserved removed the
+  remaining pair. The CL fallback still packs before the shift.
+- The Unity worker had no sampled range matching that filter. Guarded Q,
+  list and lane transfers gained write checks. Their access order, guard,
+  fault registration and recovery code are unchanged.
+
+The Capstone runner checks byte, dword and full-width GPR destinations.
+Omitting CSET's result in a temporary build failed at `0x401b38` on
+`sete dl`. The checker excludes branchy U64 conversion and allocator setup.
+It cannot prove reads, memory ordering or fault state. Eight guest fixtures
+matched QEMU and the interpreter across normal JIT, cache overrides,
+forced CL, software guards, Lean, immediate Carry and register passing off.
+A separate conversion matrix covered signed and unsigned W/X and S/D
+inputs, aliases, dirty upper bits and scales 0, 1, width minus one and
+width. All engines produced 7a88005d78762300. QEMU's Haswell model passed
+the CSET, shift and scalar conversion fixtures. The host glibc required
+x86-64-v3 and would not start with BMI2 masked.
+
+Six alternating runs on CPU 3. User-mode process totals in millions,
+including startup. Median cycles with observed ranges in parentheses.
+The host was shared, and some runs overlapped validation. Every cycle
+range overlapped. The instruction reductions don't establish a speedup.
+
+| Workload | Cycles before | Cycles after | Instructions before → after | Dispatched loads before → after | Dispatched stores before → after |
+|---|---:|---:|---:|---:|---:|
+| CoreMark, 5,000 iterations | 1143 (1113–1473) | 1159 (1123–1585) | 3547.41 → 3546.53 | 968.31 → 964.66 | 563.84 → 561.48 |
+| Mixed simulation, 1,000 frames | 700 (603–775) | 666 (556–710) | 1598.16 → 1584.79 | 311.85 → 308.24 | 214.41 → 210.15 |
+| Unity transform | 682 (662–741) | 719 (636–825) | 2893.40 → 2893.50 | 713.57 → 713.13 | 102.22 → 102.01 |
+| Unity worker | 351 (342–376) | 342 (337–351) | 1182.63 → 1182.80 | 362.29 → 362.41 | 245.93 → 245.95 |
+| Zstd -3, baseline executable | 508 (494–520) | 502 (485–552) | 1063.05 → 1050.94 | 370.26 → 364.51 | 222.64 → 216.22 |
+| Zstd decompress | 251 (246–294) | 252 (245–275) | 510.15 → 506.94 | 168.54 → 166.74 | 84.65 → 82.69 |
+| Cold structure fixture | 131 (125–141) | 128 (126–133) | 231.11 → 231.23 | 90.82 → 90.92 | 27.56 → 27.58 |
+
+The simulation hash was 3efffcac83273436. Zstd produced identical bytes
+and restored the input. The Unity transform matched over 4,080 bytes.
+The worker reported completion only. No gameplay capture. Eight verbose
+structure runs gave median compile times of 8.09 and 8.24 ms with 707,649
+and 707,604 bytes emitted. Both stayed within the same cache allocation.
+
+Both full CoreMark runs validated at 250,000 iterations (CRC 0x5275).
+The candidate took 50.79B cycles versus 48.17B before. Eight more
+30,000-iteration runs per build gave medians of 6.08B versus 5.91B
+and ranges of 5.93–6.33B versus 5.75–6.94B.
+A temporary build of each revision inserted 0 to 77 bytes of INT3
+padding in steps of seven before each block. At 20,000 iterations the
+candidate used fewer cycles at seven of twelve placements. Paired cycle
+changes ranged from −2.53% to +3.99% with median −0.49%. Instructions
+fell about 0.03% throughout. Short runs checked CRCs only and were below
+CoreMark's ten-second floor. No padding is in the release build.
+
 ## Forced spills at vector immediates and terminal tests (2026-12-20)
 
 Compared with Bifrost `0fc3f91b` on a Ryzen 7 5800X3D, GCC release build

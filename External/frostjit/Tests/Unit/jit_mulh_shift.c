@@ -56,6 +56,13 @@ static __attribute__((noinline)) int check_masked_zero(U a) {
 }
 
 static int check(U a, U b) {
+    // A variable shift followed by a bitfield alias must preserve the
+    // carry produced by the addition.
+    U index, carry;
+    __asm__ volatile(
+        "cmn %2, %3\n lsr %0, %2, %3\n lsl %0, %0, #2\n cset %1, cs"
+        : "=&r"(index), "=r"(carry) : "r"(a), "r"(b) : "cc");
+    if (index != ((a >> (b & 63)) << 2) || carry != (a + b < a)) return 0;
     U u, s, square, selected, w, x, y;
     __asm__ volatile(
         "cmp %7, %8\n"

@@ -488,24 +488,11 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // needs no host flags when they are still in cpu.nzcv_host: test that
             // bit in memory and branch. Nothing is loaded, clobbered or stored back.
             // The stored C bit is x86 CF, the inverse of ARM C.
-            uint32_t direct_mask = 0;
             bool direct_taken_if_set = false;
+            const uint32_t direct_mask = stored_flag_mask(bp.cond, direct_taken_if_set);
             // Raw ucomis flags from the FP_CMP just before (fp_raw_flags_live): one jcc on them, and each exit that
             // needs NZCV converts them itself.
             const bool fp_raw = fp_raw_flags_live();
-            if (!flags_in_host_) {
-                switch (bp.cond & 0xF) {
-                    case 0: direct_mask = kHostZ; direct_taken_if_set = true;  break;  // EQ
-                    case 1: direct_mask = kHostZ; direct_taken_if_set = false; break;  // NE
-                    case 2: direct_mask = kHostC; direct_taken_if_set = false; break;  // CS
-                    case 3: direct_mask = kHostC; direct_taken_if_set = true;  break;  // CC
-                    case 4: direct_mask = kHostN; direct_taken_if_set = true;  break;  // MI
-                    case 5: direct_mask = kHostN; direct_taken_if_set = false; break;  // PL
-                    case 6: direct_mask = kHostV; direct_taken_if_set = true;  break;  // VS
-                    case 7: direct_mask = kHostV; direct_taken_if_set = false; break;  // VC
-                    default: break;
-                }
-            }
             if (!flags_in_host_ && !direct_mask) {
                 // Two-flag conditions reload RFLAGS (mov eax; add al; sahf). The
                 // load clobbers only RAX, so vregs in every other register stay

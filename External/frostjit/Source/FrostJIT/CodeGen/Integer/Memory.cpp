@@ -477,6 +477,17 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         page = alloc_reg();
         pinned_host_regs_ |= (1u << page);
     }
+#ifdef FROST_CHECK_EFFECTS
+    // The guard and its failure path precede each checked transfer. A
+    // cached store reads its pin without writing any host register. An
+    // uncached transfer stages through XMM0, including partial lanes.
+    auto check_transfer = [&](size_t begin, int v, int xmm) {
+        InstructionEffects effects;
+        if (xmm < 0) effects.xmm_clobbers = 1;
+        else if (load) effects.writes = 1u << v;
+        check_body(inst.arm_pc, begin, effects);
+    };
+#endif
     if (list) {
         const uint8_t required = Memory::GUEST_PAGE_MAPPED |
             (load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE);
@@ -487,6 +498,9 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         for (unsigned i = 0; i < count; ++i) {
             const int v = (reg + i) & 31;
             const int xmm = vec_xmm(v);
+#ifdef FROST_CHECK_EFFECTS
+            const size_t begin = code_buf_used_;
+#endif
             if (!load && xmm < 0) load_v16(0, v);
             emit_byte(0x66);  // movupd between XMM and [WIN_REG + effective + 16*i]
             emit_byte(rex(false, xmm >= 8, effective >= 8, true));
@@ -496,6 +510,9 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
                 if (xmm >= 0) vec_cache_mark_dirty(v);
                 else store_v16(0, v);
             }
+#ifdef FROST_CHECK_EFFECTS
+            check_transfer(begin, v, xmm);
+#endif
         }
         pinned_host_regs_ = saved_pins;
         return true;
@@ -559,6 +576,9 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         }
         access(pinned >= 0 ? pinned : 0);
     }
+#ifdef FROST_CHECK_EFFECTS
+    check_transfer(guard.access, reg, pinned);
+#endif
     if (tagged_q && gated && cur_op_index_ + 1 < cur_insts_->size() &&
         (*cur_insts_)[cur_op_index_ + 1].op == inst.op)
         guard.pair_end = code_buf_used_;

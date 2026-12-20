@@ -1804,6 +1804,7 @@ private:
     // Flag materialization.
     void emit_materialize_flags(bool from_sub = false, bool keep_rax = true);
     void emit_load_flags_from_pstate();
+    uint32_t stored_flag_mask(uint8_t cond, bool& true_if_set) const;
     // After emit_load_flags_from_pstate, x86 CF = ARM C XOR from_sub.
     // This helper emits runtime code to normalize CF to SUB convention
     // (x86 CF = NOT ARM C) by inverting CF when from_sub=0. After this,
@@ -2302,7 +2303,7 @@ private:
     void emit_fp_round_away(bool is_double); // XMM0 in/out; scratch XMM1/2, RAX/RCX
     // RAX (integer) -> XMM0 in the target precision, ONE rounding step.
     // Scratch RAX/RCX. Defined in Dispatch.cpp.
-    void emit_int_to_fp_xmm0(bool is_double, bool is_unsigned, bool is_64bit_src);
+    void emit_u64_to_fp_xmm0(bool is_double);
     bool compile_ir_inst_fp_(const IRInst& inst);
     bool fp_handled_ = false;  // reset before each compile_ir_inst_fp_ call
     // ── FP-arithmetic / SIMD sub-dispatchers (split out of
@@ -2711,6 +2712,10 @@ private:
         uint16_t gpr_clobbers = 0;
         bool clobbers_flags = false;
     };
+    // Defined only in the checked runner. The result register is separate
+    // from scratch, since allocation may place it in any free GPR.
+    void check_body(uint64_t pc, size_t begin, const InstructionEffects& effects, int result = -1);
+    static InstructionEffects conversion_effects(const IRInst& inst, FpFixedParams& fp);
     bool fixed_effects(const IRInst& inst, InstructionEffects& effects, bool emitting) const;
     bool instruction_effects(const IRInst& inst, InstructionEffects& effects) const;
     std::vector<uint32_t> vec_operand_sets_;         // vec_cache_may_enable's

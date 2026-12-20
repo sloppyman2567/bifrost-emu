@@ -442,6 +442,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 }
             }
             const auto emit_bmi2_shift = [&](int d, int value, int count) {
+#ifdef FROST_CHECK_EFFECTS
+                const size_t begin = code_buf_used_;
+#endif
                 const int pp = inst.op == IROp::SHL ? 1 : inst.op == IROp::SAR ? 2 : 3;
                 // VEX.0F38 F7 /r, inverted R/B and vvvv (the count).
                 emit_byte(0xC4);
@@ -449,6 +452,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 emit_byte((inst.gpr_shift_params().width == 32 ? 0 : 0x80) | ((count ^ 15) << 3) | pp);
                 emit_byte(0xF7);
                 emit_byte(modrm(3, d, value));
+#ifdef FROST_CHECK_EFFECTS
+                check_body(inst.arm_pc, begin, {}, d);
+#endif
             };
             // SHL would force live NZCV out of RFLAGS. SHLX leaves it intact for
             // a following select or branch. Only reuse a consumed scratch value
@@ -527,9 +533,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     return 0;
                 }
             }
-            clobber_flags();
-            // BMI2 takes the count directly from a register and masks it to
-            // five or six bits according to width. ROR still needs CL.
+            // BMI2 only writes the allocated destination. Both operands
+            // are read before the write, and the compare flags stay live.
             if (inst.op != IROp::ROR && has_bmi2() && !dbg().no_bmi2_shift) {
                 int value, count;
                 ensure_two_vregs(inst.src1, inst.src2, &value, &count);
@@ -538,6 +543,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 set_vreg_reg(inst.dest, d);
                 return 0;
             }
+            // The CL form may overwrite host flags, even though the guest
+            // shift preserves NZCV. Keep its existing scratch protocol.
+            clobber_flags();
             // x86 variable shifts use CL for the count. We force src2 into
             // RCX (clobbering its previous occupant), but leave src1 in
             // whatever reg it's cached in. dest is computed in src1's reg
@@ -763,7 +771,14 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // operands in place. For ADD/TST the resolver swaps CS/CC and
             // requests a temporary CMC around HI/LS. Both selection paths
             // restore CF before another consumer or fault can observe it.
-            const bool loaded_from_pstate = !flags_in_host_;
+            // Match the CSET fold in the pre-scan. With stored NZCV a
+            // single-bit test needs no fixed GPR and no flag restoration.
+            uint64_t c1 = 0, c2 = 0;
+            const bool cset = csel_const(inst.src1, c1) && csel_const(inst.src2, c2) &&
+                              c1 <= 1 && c2 <= 1 && c1 != c2;
+            bool true_if_set = false;
+            const uint32_t mask = cset ? stored_flag_mask(cp.cond, true_if_set) : 0;
+            const bool loaded_from_pstate = !flags_in_host_ && !mask;
             if (loaded_from_pstate) {
                 flush_invalidate_host_regs(1u << RAX);
                 emit_load_flags_from_pstate();
@@ -784,14 +799,19 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 // producer's original convention live for later consumers.
                 if (loaded_from_pstate) flags_in_host_ = false;
             };
-            // CSET (cond ? 1 : 0, either way round): setcc + movzx, no operand
-            // registers. The fold-lookahead pre-scan (BlockCompiler.cpp) skips
-            // the IMMs feeding this form, so the test must stay exactly
-            // "both operands XZR or block constants, values 0 and 1".
-            uint64_t c1 = 0, c2 = 0;
-            if (inst.op == IROp::CSEL && csel_const(inst.src1, c1) &&
-                csel_const(inst.src2, c2) && c1 <= 1 && c2 <= 1 && c1 != c2) {
+            if (cset) {
                 const int d = alloc_reg();
+#ifdef FROST_CHECK_EFFECTS
+                const size_t begin = code_buf_used_;
+#endif
+                if (mask) {
+                    // Clear the full result before TEST so SETcc can write
+                    // just the low byte. Guest NZCV stays in memory.
+                    emit_xor_reg(d, d);
+                    emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, NZCV_OFF);
+                    emit_u32(mask);
+                    cc = true_if_set ? 5 : 4;
+                }
                 const uint8_t scc = c1 == 1 ? cc : static_cast<uint8_t>(cc ^ 1);
                 if (need_cmc) emit_byte(0xF5);  // invert CF for HI/LS
                 // setcc r8: a REX prefix (even 0x40) selects SPL..DIL, not AH..BH.
@@ -799,8 +819,15 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 emit_byte(0x0F); emit_byte(0x90 + scc); emit_byte(modrm(3, 0, d & 7));
                 if (need_cmc) emit_byte(0xF5);  // restore CF for later consumers
                 // movzx r32, r8 clears bits 63:8 without touching RFLAGS.
-                if (d >= 4) emit_byte(rex(false, d >= 8, false, d >= 8));
-                emit_byte(0x0F); emit_byte(0xB6); emit_byte(modrm(3, d & 7, d & 7));
+                if (!mask) {
+                    if (d >= 4) emit_byte(rex(false, d >= 8, false, d >= 8));
+                    emit_byte(0x0F); emit_byte(0xB6); emit_byte(modrm(3, d & 7, d & 7));
+                }
+#ifdef FROST_CHECK_EFFECTS
+                InstructionEffects effects;
+                effects.clobbers_flags = mask || need_cmc;
+                check_body(inst.arm_pc, begin, effects, d);
+#endif
                 finish(d);
                 return 0;
             }
@@ -878,7 +905,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // worked in; it is spilled only if a later clobber or block exit
             // needs its memory home, as LOAD_MEM already does. Nothing else
             // is flushed, so vregs cached in other registers survive the op.
-            clobber_flags();  // shifts/ands clobber RFLAGS
+            // The shifts and masks can overwrite flags but have no fixed
+            // GPR scratch. Preserve the incoming value even in RAX.
+            clobber_flags(false, /*preserve_gprs=*/true);
             // Work in the allocator's choice of register (the source's own when
             // it dies here), so no fixed register is evicted: a bitfield op
             // pinned to RAX forced a spill/reload pair of whatever lived there.
@@ -889,6 +918,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             } else {
                 d = result_reg(inst.src1, s1);
             }
+#ifdef FROST_CHECK_EFFECTS
+            const size_t begin = code_buf_used_;
+#endif
             // A zero-extended field above bit 0 that is not a plain shift (ubfx) is `rorx d, s1, lsb` then a mask when BMI2
             // is there: the rotate writes a third register, so the source needs no copy first.
             const int field_len = imms - immr + 1;
@@ -986,6 +1018,14 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                     sar_imm(immr - 1 - imms);
                 }
             }
+#ifdef FROST_CHECK_EFFECTS
+            // An in-place full-width extract can be a no-op.
+            if (code_buf_used_ != begin) {
+                InstructionEffects effects;
+                effects.clobbers_flags = true;
+                check_body(inst.arm_pc, begin, effects, d);
+            }
+#endif
             if (inst.dest == inst.src1) {
                 vreg_dirty_[inst.dest] = true;
                 dirty_host_regs_ |= (1u << d);
@@ -1035,21 +1075,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             const bool always = (cp.cond & 0xE) == 0xE;  // AL and NV are both true
             // A single-flag condition tests its bit of cpu.nzcv_host when the
             // flags are in memory (BRCOND's form; the stored C bit is NOT ARM C).
-            uint32_t direct_mask = 0;
             bool direct_true_if_set = false;
-            if (!flags_in_host_) {
-                switch (cp.cond & 0xF) {
-                    case 0: direct_mask = kHostZ; direct_true_if_set = true;  break;  // EQ
-                    case 1: direct_mask = kHostZ; direct_true_if_set = false; break;  // NE
-                    case 2: direct_mask = kHostC; direct_true_if_set = false; break;  // CS
-                    case 3: direct_mask = kHostC; direct_true_if_set = true;  break;  // CC
-                    case 4: direct_mask = kHostN; direct_true_if_set = true;  break;  // MI
-                    case 5: direct_mask = kHostN; direct_true_if_set = false; break;  // PL
-                    case 6: direct_mask = kHostV; direct_true_if_set = true;  break;  // VS
-                    case 7: direct_mask = kHostV; direct_true_if_set = false; break;  // VC
-                    default: break;
-                }
-            }
+            const uint32_t direct_mask = stored_flag_mask(cp.cond, direct_true_if_set);
             if (!flags_in_host_ && !always && !direct_mask) {
                 // Two-flag conditions reload RFLAGS; the load clobbers only RAX.
                 flush_dirty_host_regs(1u << RAX);

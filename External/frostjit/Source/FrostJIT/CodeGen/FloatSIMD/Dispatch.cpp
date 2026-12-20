@@ -29,28 +29,15 @@
 #include <cmath>
 #include <vector>
 namespace arm64emu {
-// SCVTF/UCVTF core: convert the integer in RAX to XMM0 (single or double).
-// Signed 32-bit uses cvtsi2s* eax; everything else converts a 64-bit value.
-// Unsigned 32-bit zero-extends first (Xn's upper half is not part of Wn).
+// Unsigned 64-bit integer in RAX to XMM0. Borrows RCX and flags.
 // Unsigned x >= 2^63 halves with a sticky low bit, converts, and doubles:
 // y = (x >> 1) | (x & 1) keeps round-to-nearest-even exact in one rounding
 // (the GCC/LLVM lowering). cvt(x - 2^63) + 2^63 rounds twice (1-ULP errors).
-void FrostJIT::emit_int_to_fp_xmm0(bool is_double, bool is_unsigned, bool is_64bit_src) {
+void FrostJIT::emit_u64_to_fp_xmm0(bool is_double) {
     const uint8_t prefix = is_double ? 0xF2 : 0xF3;
     auto cvt64 = [&] {  // cvtsi2sd/ss xmm0, rax
         emit_byte(prefix); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x2A); emit_byte(0xC0);
     };
-    if (!is_unsigned) {
-        emit_byte(prefix);
-        if (is_64bit_src) emit_byte(0x48);
-        emit_byte(0x0F); emit_byte(0x2A); emit_byte(0xC0);  // cvtsi2s* xmm0, rax/eax
-        return;
-    }
-    if (!is_64bit_src) {  // < 2^32: one signed 64-bit convert is exact-rounded
-        emit_byte(0x89); emit_byte(0xC0);  // mov eax, eax
-        cvt64();
-        return;
-    }
     emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);   // test rax, rax
     const size_t jns_small = emit_jcc_rel32_placeholder(0x9);  // JNS: x < 2^63
     emit_byte(0x48); emit_byte(0x89); emit_byte(0xC1);   // mov rcx, rax

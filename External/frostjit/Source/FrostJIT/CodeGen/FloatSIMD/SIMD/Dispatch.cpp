@@ -50,7 +50,36 @@ bool FrostJIT::fixed_effects(const IRInst& inst, InstructionEffects& e, bool emi
 #ifdef FROST_CHECK_EFFECTS
 // Only the test runner links this object. Decode the actual straight-line
 // body after guards and allocator spills, independently of the emitter.
-static void check_writes(uint64_t pc, const uint8_t* code, size_t size, uint16_t gprs, uint16_t xmms, bool flags) {
+static int gpr_index(unsigned reg) {
+    // Accept the byte, dword and full-width forms used by these bodies.
+    // High-byte and 16-bit writes are outside the declared lowerings.
+    static constexpr unsigned aliases[][3] = {
+        {X86_REG_AL, X86_REG_EAX, X86_REG_RAX}, {X86_REG_CL, X86_REG_ECX, X86_REG_RCX},
+        {X86_REG_DL, X86_REG_EDX, X86_REG_RDX}, {X86_REG_BL, X86_REG_EBX, X86_REG_RBX},
+        {X86_REG_SPL, X86_REG_ESP, X86_REG_RSP}, {X86_REG_BPL, X86_REG_EBP, X86_REG_RBP},
+        {X86_REG_SIL, X86_REG_ESI, X86_REG_RSI}, {X86_REG_DIL, X86_REG_EDI, X86_REG_RDI},
+    };
+    for (int i = 0; i < 8; ++i)
+        for (unsigned alias : aliases[i]) if (alias == reg) return i;
+    for (unsigned base : {X86_REG_R8B, X86_REG_R8D, X86_REG_R8})
+        if (reg >= base && reg < base + 8) return 8 + (reg - base);
+    return -1;
+}
+
+void FrostJIT::check_body(uint64_t pc, size_t begin, const InstructionEffects& effects, int result) {
+    if (code_buf_overflow_) return;
+    if (code_buf_used_ <= begin) {
+        std::fprintf(stderr, "FrostJIT effects: missing body at guest %#llx\n", (unsigned long long)pc);
+        std::abort();
+    }
+    const uint8_t* code = code_buf_ + begin;
+    size_t size = code_buf_used_ - begin;
+    const unsigned gprs = effects.gpr_clobbers | (result < 0 ? 0u : 1u << result);
+    uint16_t xmms = effects.xmm_clobbers;
+    for (uint32_t mask = effects.writes; mask; mask &= mask - 1) {
+        const int slot = vec_xmm(__builtin_ctz(mask));
+        if (slot >= 0) xmms |= 1u << slot;
+    }
     csh handle = 0;
     if (cs_open(CS_ARCH_X86, CS_MODE_64, &handle) != CS_ERR_OK ||
         cs_option(handle, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK || cs_support(CS_SUPPORT_DIET)) {
@@ -78,12 +107,10 @@ static void check_writes(uint64_t pc, const uint8_t* code, size_t size, uint16_t
         if (cs_regs_access(handle, ins, reads, &nr, writes, &nw) != CS_ERR_OK) fail("unknown register effects");
         for (unsigned i = 0; i < nw; ++i) {
             const unsigned r = writes[i];
-            if (r == X86_REG_EFLAGS && flags) continue;
+            if (r == X86_REG_EFLAGS && effects.clobbers_flags) continue;
             if (r >= X86_REG_XMM0 && r <= X86_REG_XMM15 && (xmms & (1u << (r - X86_REG_XMM0)))) continue;
             // Fail closed on any register form outside the converted bodies.
-            const int gpr = r == X86_REG_RAX || r == X86_REG_EAX ? 0 :
-                            r == X86_REG_RCX || r == X86_REG_ECX ? 1 :
-                            r == X86_REG_RDX || r == X86_REG_EDX ? 2 : -1;
+            const int gpr = gpr_index(r);
             if (gpr >= 0 && (gprs & (1u << gpr))) continue;
             const char* name = cs_reg_name(handle, r);
             fail(name ? name : "unknown destination");
@@ -118,13 +145,7 @@ bool FrostJIT::compile_ir_simd(const IRInst& inst) {
             std::fprintf(stderr, "FrostJIT effects: missing body at guest %#llx\n", (unsigned long long)inst.arm_pc);
             std::abort();
         }
-        uint16_t allowed = effects.xmm_clobbers;
-        for (uint32_t mask = effects.writes; mask; mask &= mask - 1) {
-            const int slot = vec_xmm(__builtin_ctz(mask));
-            if (slot >= 0) allowed |= 1u << slot;
-        }
-        check_writes(inst.arm_pc, code_buf_ + begin, code_buf_used_ - begin,
-                     effects.gpr_clobbers, allowed, effects.clobbers_flags);
+        check_body(inst.arm_pc, begin, effects);
     }
 #endif
     return handled;

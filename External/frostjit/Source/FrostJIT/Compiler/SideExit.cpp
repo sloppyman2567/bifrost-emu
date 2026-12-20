@@ -131,21 +131,8 @@ int FrostJIT::compile_bit_side_exit(const IRInst& inst) {
 // with SUB-convention host flags like any other: the compare does not fuse raw ucomis flags with a mid-block exit.
 int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     const BrCondParams bp = inst.brcond_params();
-    uint32_t direct_mask = 0;
     bool direct_taken_if_set = false;
-    if (!flags_in_host_) {
-        switch (bp.cond & 0xF) {
-            case 0: direct_mask = kHostZ; direct_taken_if_set = true;  break;
-            case 1: direct_mask = kHostZ; direct_taken_if_set = false; break;
-            case 2: direct_mask = kHostC; direct_taken_if_set = false; break;
-            case 3: direct_mask = kHostC; direct_taken_if_set = true;  break;
-            case 4: direct_mask = kHostN; direct_taken_if_set = true;  break;
-            case 5: direct_mask = kHostN; direct_taken_if_set = false; break;
-            case 6: direct_mask = kHostV; direct_taken_if_set = true;  break;
-            case 7: direct_mask = kHostV; direct_taken_if_set = false; break;
-            default: break;
-        }
-    }
+    const uint32_t direct_mask = stored_flag_mask(bp.cond, direct_taken_if_set);
     if (!flags_in_host_ && !direct_mask) {
         flush_dirty_host_regs(1u << RAX);
         flush_scratch_host_regs(1u << RAX);

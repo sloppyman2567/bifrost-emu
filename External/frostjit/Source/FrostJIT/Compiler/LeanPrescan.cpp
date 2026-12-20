@@ -89,7 +89,7 @@ void FrostJIT::scan_w32_and_sext_loads(const std::vector<IRInst>& insts) {
                 if (op.gpr_shift_params().width != 32 || !has_bmi2() || dbg().no_bmi2_shift) continue;
                 break;
             // CMOV r32 clears bits 63:32 even when it does not move; the
-            // CSET form's movzx always does.
+            // CSET clears the result before TEST or zero-extends after SETcc.
             case IROp::CSEL: break;
             // MOVSX r32 sign-extends into the low 32 bits only.
             case IROp::SEXT:

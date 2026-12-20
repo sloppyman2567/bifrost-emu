@@ -71,15 +71,27 @@ $(OBJDIR)/frost-run: $(FROST_RUN_OBJECTS) $(FROST_LIB)
 test-frost-run: $(OBJDIR)/frost-run
 	@bash $(FROST_PREFIX)Scripts/Testing/test_frost_run.sh $(OBJDIR)/frost-run
 
-# Decode declared inline bodies only in a separate runner. Linking the checked
-# object first keeps the ordinary archive and all production binaries untouched.
+# Check only the emitters with declared bodies. Link those objects first
+# so production binaries and the ordinary archive stay independent of Capstone.
+FROST_CHECKED := $(addprefix $(OBJDIR)/checked/,CodeGen/FloatSIMD/SIMD/Dispatch.o CodeGen/Integer/Arithmetic.o \
+    CodeGen/FloatSIMD/FloatArithmetic.o CodeGen/Integer/Memory.o)
+$(FROST_CHECKED): $(OBJDIR)/checked/%.o: $(FROST_PREFIX)Source/FrostJIT/%.cpp $(JIT_SWITCHES)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -DFROST_CHECK_EFFECTS -c $< -o $@
+DEPS += $(FROST_CHECKED:.o=.d)
 .PHONY: test-frost-effects
-test-frost-effects: $(FROST_RUN_OBJECTS) $(FROST_LIB) $(FROST_PREFIX)Tests/Unit/jit_mvni_softfloat.elf $(FROST_PREFIX)Tests/Unit/jit_neon_struct.elf
-	$(CXX) $(CXXFLAGS) -DFROST_CHECK_EFFECTS -c $(FROST_PREFIX)Source/FrostJIT/CodeGen/FloatSIMD/SIMD/Dispatch.cpp -o $(OBJDIR)/checked-effects.o
-	$(CXX) -pthread $(FROST_RUN_OBJECTS) $(OBJDIR)/checked-effects.o $(FROST_LIB) -lcapstone -ldl -o $(OBJDIR)/frost-run-effects
+test-frost-effects: $(FROST_RUN_OBJECTS) $(FROST_LIB) $(FROST_CHECKED) \
+        $(addprefix $(FROST_PREFIX)Tests/Unit/,jit_mvni_softfloat.elf jit_neon_struct.elf jit_csel.elf jit_scvtf_fp.elf jit_int_fp_conv.elf jit_mulh_shift.elf)
+	$(CXX) -pthread $(FROST_RUN_OBJECTS) $(FROST_CHECKED) $(FROST_LIB) -lcapstone -ldl -o $(OBJDIR)/frost-run-effects
+	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_csel.elf
+	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_scvtf_fp.elf
+	BIFROST_NO_VEC_CACHE=1 $(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_scvtf_fp.elf
 	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_mvni_softfloat.elf
 	BIFROST_NO_VEC_CACHE=1 $(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_mvni_softfloat.elf
+	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_int_fp_conv.elf
+	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_mulh_shift.elf
 	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_neon_struct.elf no-fault
+	BIFROST_NO_VEC_CACHE=1 BIFROST_JIT_SOFTWARE_GUARD=1 $(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_neon_struct.elf no-fault
 
 # The guest fixtures (Tests/Unit/jit_*.c), static musl programs: make frost-fixtures MUSL_CC=aarch64-linux-musl-gcc
 FROST_FIXTURES := $(patsubst %.c,%.elf,$(sort $(wildcard $(FROST_PREFIX)Tests/Unit/jit_*.c)))

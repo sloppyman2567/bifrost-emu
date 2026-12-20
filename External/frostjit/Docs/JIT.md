@@ -127,7 +127,11 @@ rotates keep their old form. `BIFROST_NO_RORX=1` restores the copy and rotate.
 An AND with a zero-extended 32-bit immediate can use a 32-bit host AND
 even for an X result. This does not change width-sensitive flag setting.
 Bitfield lowering uses small immediates for low-field masks when they fit.
-BMI2 variable shifts can take a loop-pinned count without a separate copy.
+BMI2 variable shifts read the count directly and leave comparison flags
+live. The CL fallback saves guest flags first. Bitfield extracts can
+save flags without evicting the registers that hold their inputs.
+When NZCV is in memory, a single-flag CSET tests the stored bit directly.
+Branches and conditional compares use the same bit and carry convention.
 Conditional selects can use live host flags directly, including unsigned HI and LS
 after an addition. A direct unguarded integer load or store can keep those flags
 for a nearby select or branch while saving a copy for fault recovery.
@@ -176,8 +180,12 @@ Indexed packed FMA takes the old accumulator directly from its pin.
 Scalar FMA can update its accumulator in place when an earlier scalar operation
 cleared all bits above the result. A NaN exit restores the saved accumulator
 before the interpreter reads it.
-Signed fixed-point conversion reads the source GPR in place and can write a scaled result
-directly into a full vector pin with the upper lanes cleared.
+Signed integer-to-float conversions read a GPR in place. Scalar SIMD
+inputs and unsigned W inputs use an allocated temporary, which can also
+hold the scale after conversion. These paths preserve host flags.
+Unsigned X inputs still use RAX and RCX for the sticky-bit rounding path.
+A signed fixed-point result can go directly into a full vector pin with
+the upper lanes cleared.
 
 
 ## Multithreaded code
@@ -299,9 +307,12 @@ With Capstone development headers and the x86 library installed, run
 `make test-frost-effects` to build a separate `frost-run-effects` runner.
 It decodes the declared straight-line bodies during translation and rejects
 undeclared GPR, XMM or flag writes. It also rejects calls, jumps and returns
-inside those bodies. The check excludes allocator setup, guards, memory
-effects and unconverted emitters. Use the ordinary fault and differential
-tests for guest behavior. Normal builds have no Capstone dependency.
+inside those bodies. It covers the declared SIMD bodies, CSET after flag
+setup, BMI2 shifts, UBFM/SBFM, straight-line SCVTF/UCVTF and individual
+Q and lane transfers after their guards. The branching U64 conversion,
+CL fallback, allocator setup, guard decisions and recovery code stay
+outside the check. Use fault tests and differential runs for memory
+effects and guest behavior. Normal builds have no Capstone dependency.
 
 Check the shared decoder and interpreter before changing native lowering. Use the typed IR
 factories and keep fallback prediction in `BlockAnalysis.cpp` in step with the emitted path.
