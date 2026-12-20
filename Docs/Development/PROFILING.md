@@ -38,7 +38,7 @@ BIFROST_PROF=1 BIFROST_STATS_PERIOD=30 bifrost-emu program   # and every 30 s
 `BIFROST_PROF=1` samples the host pc at 100 Hz of CPU time (`ITIMER_PROF`) and prints, besides the dispatch / translate /
 interpreter / other split, one line for the JIT samples: how many, on how many threads, how many were lost, and how they divide
 into the parts of a translated block. **Entry** loads the canonical register layout, **body** is the translated instructions,
-**exit** publishes state back, **cold** is recovery and exit code (the same four parts as the `entry`, `lean-ir`, `exit` and
+**exit** publishes state back, **cold** is recovery and exit code (the same four parts as the `entry`, `lean-ir` or `lean-group`, `exit` and
 `cold` rows of the allocation profile), and **shared stubs** is code outside any registered block: the frame-exit and cold-path
 stubs, and blocks loaded from the persistent cache, which are not registered. Below it come the busiest eight threads, each of
 the three busiest followed by its six hottest guest blocks, named by file and offset (`[anon ...]` for anonymous memory), and with
@@ -184,6 +184,11 @@ Android app started from its Zygote, opens its own file). It is large: an Androi
 game wrote 3.3 GB in 15 seconds. The file now stops at `BIFROST_REGALLOC_PROFILE_MB` (default 256 MiB, counting what the file
 already holds, since it is appended to), prints a notice on stderr and leaves a `# cap reached` line; blocks translated after that
 are not recorded.
+
+Include both `lean-ir` and `lean-group` when matching samples to the body.
+A packed FP group or fused loop body has one host range. Its guest PC and
+IR opcode identify the first instruction. Its counters cover the whole
+group. Profiling keeps the normal grouping decision.
 
 ## Fault, block-entry and FWD bisection traces
 

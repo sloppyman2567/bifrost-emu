@@ -96,7 +96,7 @@ void FrostJIT::write_allocation_profile(size_t begin, size_t hot_end, size_t col
             (unsigned long long)evictions, reason, counted ? "ir-delta" : "range-only");
     };
     for (const auto& e : allocation_events_)
-        emit(e.pc, e.begin, e.end, "lean-ir", e.op, e.scalar,
+        emit(e.pc, e.begin, e.end, e.grouped ? "lean-group" : "lean-ir", e.op, e.scalar,
              e.vector_spills, e.vector_reloads, e.vector_evictions,
              e.boundary ? "synchronize" : "allocate");
     const size_t body = allocation_events_.empty() ? hot_end : allocation_events_.front().begin;
@@ -473,6 +473,29 @@ void FrostJIT::drop_vreg(int v) {
     vreg_last_use_[v] = 0;  // clear LRU timestamp
     dirty_host_regs_ &= ~(1u << r);  // vreg no longer dirty in r
 }
+// Only for results that can be written directly to another free register.
+// The candidate may be a dying operand. Don't change its mapping here:
+// set_vreg_reg and the usual last-use release handle both choices.
+int FrostJIT::avoid_gpr_clobbers(int v, int candidate, int excl1, int excl2) {
+    if (v <= 32 || v > vreg_last_use_high_ ||
+        rp_dest_hint_ >= 0 || (pinned_host_regs_ & (1u << candidate))) return candidate;
+    const int last = vreg_last_use_op_[v];
+    if (last <= int(cur_op_index_) + 1) return candidate;
+    while (next_clobber_ < gpr_clobbers_.size() && gpr_clobbers_[next_clobber_].index <= cur_op_index_)
+        ++next_clobber_;
+    // A fixed input can be consumed by the very op that clobbers it.
+    // Only avoid a conflict strictly inside the result's live range.
+    uint16_t avoid = 0;
+    for (size_t i = next_clobber_; i < gpr_clobbers_.size() && gpr_clobbers_[i].index < last; ++i)
+        avoid |= gpr_clobbers_[i].mask;
+    if (avoid & (1u << candidate)) {
+        for (int r : ALLOC_REGS)
+            if (r != excl1 && r != excl2 && !((avoid | pinned_host_regs_) & (1u << r)) &&
+                reg_vreg_[r] == -1) return r;
+    }
+    return candidate;
+}
+
 // Called before a declared SIMD immediate body, with no GPR inputs in
 // flight. Only bridge a short run of such bodies. Avoid both scratch
 // registers even on the cached path: the next ORR/BIC may use memory.
@@ -537,7 +560,7 @@ void FrostJIT::clobber_host_reg(int host_reg) {
     vreg_last_use_[v] = 0;  // clear LRU timestamp
     dirty_host_regs_ &= ~(1u << host_reg);  // host_reg no longer holds dirty vreg
 }
-int FrostJIT::alloc_reg(int preferred) {
+int FrostJIT::alloc_reg(int preferred, int result) {
     if (preferred < 0) preferred = rp_take_hint(-1, -1);  // register passing: the op's result should land in its canonical register
     // Try preferred first.
     if (preferred >= 0 && reg_vreg_[preferred] == -1 &&
@@ -548,7 +571,7 @@ int FrostJIT::alloc_reg(int preferred) {
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
         int r = ALLOC_REGS[i];
         if (pinned_host_regs_ & (1u << r)) continue;
-        if (reg_vreg_[r] == -1) return r;
+        if (reg_vreg_[r] == -1) return result < 0 ? r : prefer_result_home(result, r);
     }
     // All regs taken — evict the cached vreg whose NEXT use is furthest in
     // the future (Belady's optimal algorithm). Dead vregs (no remaining
@@ -582,14 +605,14 @@ int FrostJIT::alloc_reg(int preferred) {
 // Allocate a host reg excluding `excl1` and `excl2`. Used by ALU codegen
 // to place `dest` in a reg that doesn't collide with src1/src2's host regs,
 // so we can compute dest = src1 op src2 without spilling the operands.
-int FrostJIT::alloc_reg_excluding(int excl1, int excl2) {
+int FrostJIT::alloc_reg_excluding(int excl1, int excl2, int result) {
     if (const int h = rp_take_hint(excl1, excl2); h >= 0) return h;  // register passing: the result goes to its canonical register
     // First pass: look for a free reg (skipping excluded ones).
     for (int i = 0; i < NUM_ALLOC_REGS; i++) {
         int r = ALLOC_REGS[i];
         if (pinned_host_regs_ & (1u << r)) continue;
         if (r == excl1 || r == excl2) continue;
-        if (reg_vreg_[r] == -1) return r;
+        if (reg_vreg_[r] == -1) return result < 0 ? r : prefer_result_home(result, r, excl1, excl2);
     }
     // No free reg — evict a non-excluded reg using Belady's next-use (see
     // alloc_reg): evict the vreg whose next use is furthest in the future,

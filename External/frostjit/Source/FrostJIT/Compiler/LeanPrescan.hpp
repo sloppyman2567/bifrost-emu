@@ -10,6 +10,11 @@
 #include <vector>
 namespace arm64emu {
 struct LeanPrescan {
+    // Planning is advisory. Fixed operands, pins and the emitting path's
+    // resolved flush always win. Only operations with scratch need entries.
+    struct GprClobber { uint16_t index, mask; };
+    std::vector<GprClobber> gpr_clobbers_;
+    size_t next_clobber_ = 0;
     // fold_ahead_kind_[i] = fold-lookahead classification of IR op i:
     //   0 = no fold ahead
     //   1 = IMM whose dest's ONLY read is op i+1, and op i+1 is a foldable
@@ -29,7 +34,7 @@ struct LeanPrescan {
     // BMI2-capable W-form SHL/SHR/SAR) defines a scratch vreg read only
     // by op i+1, a ZEXT 32 of it. Op i is emitted in
     // its 32-bit x86 form (bits 63:32 cleared) and the ZEXT emits nothing
-    // when it keeps the same host register (scan_w32_and_sext_loads).
+    // when it keeps the same host register (scan_result_constraints).
     std::vector<uint8_t> zext32_fused_;
     // sext_load_[i] = 1: op i is a LOAD_MEM whose only reader is the SEXT of
     // its own width at i + 1 (LDRSB/LDRSH/LDRSW), so the load sign-extends

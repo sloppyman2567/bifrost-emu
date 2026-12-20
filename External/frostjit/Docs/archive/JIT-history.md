@@ -2,6 +2,56 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Choosing results around fixed clobbers (2026-12-20)
+
+Compared against Bifrost `9657fcbc` on a Ryzen 7 5800X3D with SDL and GL.
+The existing width and load pre-scan now collects sparse GPR masks as
+`scan_result_constraints`. A separate query for every IR op cost up to
+0.40% more process instructions on Zstd decompression. Sharing the scan
+and skipping the search when there are no events reduced that to 0.04%.
+
+In the live-sum loop from `jit_mvni_softfloat`, guest `0x40017c` produced
+v50 in RAX. ORR and BIC at IR positions 14 and 15 needed RAX before
+the final read at 16. LEA now writes R8 directly. The intermediate
+STORE_REG remains. With the cache off, ranking fresh destinations as
+well as dying inputs also removed an RCX stack store and reload.
+The host profiler regression checks an ADD across UMULH. The original
+multiply emitted one spill, the new block has no spills or reloads.
+A separate block with UMULH at IR index 80 returned 44 on both builds
+and QEMU.
+
+Allocation profiling used to disable two packed FP paths. A group now
+has one range attributed to its first PC. With profiling off and on,
+`jit_simd_fp_nan` emitted 135,074 bytes both ways and
+`jit_simd_fp_indexed` emitted 269,493 bytes both ways. The profiles
+contained nine and one grouped ranges respectively.
+
+Six alternating runs on CPU 3. Medians in millions of user-mode events
+for the whole process. Cycle ranges overlap in every row.
+
+| Workload | Cycles before | Cycles after | Instructions before → after | Dispatched loads before → after | Dispatched stores before → after |
+|---|---:|---:|---:|---:|---:|
+| Live sum, 20M iterations | 315 (305–323) | 314 (305–364) | 807.67 → 787.67 | 114.74 → 114.96 | 118.23 → 118.29 |
+| Same, vector cache off | 310 (306–338) | 308 (302–326) | 1047.40 → 987.40 | 215.07 → 195.20 | 218.28 → 198.30 |
+| CoreMark, 5,000 iterations | 1133 (1124–1161) | 1136 (1120–1163) | 3546.57 → 3546.58 | 965.65 → 965.54 | 562.30 → 562.09 |
+| Mixed simulation, 1,000 frames | 534 (528–541) | 532 (528–534) | 1584.42 → 1584.44 | 320.52 → 320.69 | 215.45 → 215.39 |
+| Unity transform | 628 (615–639) | 632 (616–654) | 2893.50 → 2893.61 | 715.58 → 715.16 | 102.59 → 102.63 |
+| Unity worker | 326 (321–355) | 328 (323–336) | 1182.63 → 1182.79 | 363.06 → 363.13 | 246.04 → 246.09 |
+| Zstd -3, baseline executable | 484 (478–566) | 484 (479–503) | 1053.28 → 1053.45 | 366.68 → 366.80 | 217.48 → 217.67 |
+| Zstd decompress | 249 (246–250) | 250 (248–253) | 508.30 → 508.51 | 167.42 → 167.55 | 83.15 → 83.20 |
+| Cold structure fixture | 131 (130–137) | 131 (129–134) | 231.21 → 231.28 | 91.04 → 91.06 | 27.56 → 27.65 |
+
+Eight cold structure runs had median compile times of 8.09 and 8.095 ms.
+Emitted code fell from 707,604 to 703,443 bytes. Both 300,000-iteration
+CoreMark runs validated with CRC 0xcc42. Zstd restored the original bytes
+and the simulation hash was 3efffcac83273436. Unity's transform matched
+on 4,080 bytes, the worker only reported completion. No gameplay capture.
+
+Thirteen focused fixtures matched QEMU and the interpreter across JIT
+variants. Separately, QEMU reported a zero fault address for the high
+address in `jit_guard_stubs` and lacked userfaultfd. The baseline, JIT,
+interpreter and software-guard run each passed all 25,530 fixture checks.
+
 ## Instruction effects for integer FP and vector transfers (2026-12-20)
 
 Baseline Bifrost `c78e5189`, SDL/GL release builds, Ryzen 7 5800X3D.

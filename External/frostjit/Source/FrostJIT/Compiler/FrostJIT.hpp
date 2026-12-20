@@ -2029,8 +2029,10 @@ private:
         unsigned op;
         regalloc_stats_t scalar;
         uint64_t vector_spills, vector_reloads, vector_evictions;
-        bool boundary;
+        bool boundary, grouped;
     };
+    template<class Emit> auto profile_ir(const IRInst& inst, bool grouped, Emit emit);
+    unsigned compile_fp_group(const IRInst& inst, bool try_loop);
     std::vector<AllocationEvent> allocation_events_;
     bool allocation_profile_active_ = false;
     void write_allocation_profile(size_t begin, size_t hot_end, size_t cold_begin);
@@ -2150,12 +2152,14 @@ private:
     //   dirty_host_regs_ & (1u << r)  ⇔  reg_vreg_[r] >= 0 &&
     //                                     vreg_dirty_[reg_vreg_[r]]
     uint16_t dirty_host_regs_ = 0;
-    int  alloc_reg(int preferred = -1);
+    // Pass a result only for an actual definition. Scratch and reload
+    // allocations have no right to redirect an existing value.
+    int  alloc_reg(int preferred = -1, int result = -1);
     // Allocate a host reg, but never return `excl1` or `excl2`.
     // Used by the ALU codegen to ensure dest doesn't collide with src1/src2's
     // host regs. Scans for a free reg (skipping the excluded ones); if all are
     // occupied, evicts a non-excluded reg.
-    int  alloc_reg_excluding(int excl1, int excl2);
+    int  alloc_reg_excluding(int excl1, int excl2, int result = -1);
     void evict_vreg(int v);
     void drop_vreg(int v);  // safe drop — evicts if dirty (use instead of raw clear)
     // Evict the occupant of `host_reg` if it's dirty, then clear the mapping.
@@ -2182,6 +2186,18 @@ private:
     bool selfloop_pins_in_place() const;    // false: the body cannot be re-entered from here
     void flush_all_vregs_but_pins();        // before a two-path conditional branch
     void invalidate_all_vregs();
+    static constexpr uint16_t integer_scratch(IROp op) {
+        switch (op) {
+            case IROp::SMULH: case IROp::UMULH: return (1u << RAX) | (1u << RDX);
+            case IROp::SDIV: case IROp::UDIV: return (1u << RAX) | (1u << RCX) | (1u << RDX);
+            default: return 0;
+        }
+    }
+    int prefer_result_home(int v, int candidate, int excl1 = -1, int excl2 = -1) {
+        if (next_clobber_ == gpr_clobbers_.size()) return candidate;
+        return avoid_gpr_clobbers(v, candidate, excl1, excl2);
+    }
+    int avoid_gpr_clobbers(int v, int candidate, int excl1, int excl2);
     // Move eligible dirty temporaries before a SIMD immediate borrows GPRs.
     void relocate_simd_temps(uint16_t clobbers);
     // ── Targeted flush/invalidate ───────────────────
@@ -2495,8 +2511,8 @@ private:
         uses.push_back(op_index);
     }
     // Lean pre-scans and the helpers around their tables; the tables and what each entry means are in LeanPrescan.hpp.
-    // Fills zext32_fused_ and sext_load_ for one compile unit; needs vreg_last_use_op_.
-    void scan_w32_and_sext_loads(const std::vector<IRInst>& insts);
+    // Fills GPR conflicts, zext32_fused_ and sext_load_ after the last-use scan.
+    void scan_result_constraints(const std::vector<IRInst>& insts);
     bool sext_load_requested(const IRInst& inst) const {
         return inst.op == IROp::LOAD_MEM && cur_op_index_ < sext_load_.size() && sext_load_[cur_op_index_];
     }

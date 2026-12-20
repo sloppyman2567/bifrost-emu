@@ -1431,7 +1431,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             fold_ahead_kind_[i] = 4;
         }
     }
-    scan_w32_and_sext_loads(ir_block.insts);
+    scan_result_constraints(ir_block.insts);
+    // A forward skip can bypass a predicted conflict.
+    if (has_brcond_skip) gpr_clobbers_.clear();
     scan_covered_guards(ir_block.insts);
     scan_pin_inplace(ir_block.insts);
     scan_pin_dests(ir_block.insts);
@@ -1585,15 +1587,10 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // These adjacent vector ops have no GPR inputs, results or side exits.
         if ((inst.op == IROp::SIMD_FP_FMA || inst.op == IROp::SIMD_FP_ARITH) &&
             !dbg().need_store_pc() && !dbg().jit_verify &&
-            !dbg().jit_slow_stores && !recording_ && !record_oracle_ && !allocation_profile_active_ &&
-            !profile_sections_active_ && !nzcv_lazy_.active) {
-            if (inst.op == IROp::SIMD_FP_FMA && !i && loop_block && !dbg().no_selfloop && !dbg().no_chain) {
-                if (unsigned count = compile_fma_loop()) {
-                    i += count - 1;
-                    continue;
-                }
-            }
-            if (unsigned count = compile_packed_fp_group()) {
+            !dbg().jit_slow_stores && !recording_ && !record_oracle_ && !nzcv_lazy_.active) {
+            const bool try_loop = inst.op == IROp::SIMD_FP_FMA && !i && loop_block &&
+                                  !dbg().no_selfloop && !dbg().no_chain;
+            if (unsigned count = compile_fp_group(inst, try_loop)) {
                 i += count - 1;
                 continue;
             }
@@ -1686,6 +1683,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         }
     }
     kill_ops_ = 0;
+    gpr_clobbers_.clear();
+    next_clobber_ = 0;
     fold_ahead_kind_.clear();
     zext32_fused_.clear();
     sext_load_.clear();

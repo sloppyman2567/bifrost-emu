@@ -103,13 +103,16 @@ static bool unsigned_and_imm(IROp op, uint64_t mask) {
 int FrostJIT::compile_ir_alu(const IRInst& inst) {
     // Reuse a consumed scratch value instead of allocating, spilling and
     // copying it. Architectural values and pinned loop state stay live.
-    auto result_reg = [&](int source, int home, int excluded = -1) {
+    // Three-operand encodings can also redirect a dying input without
+    // paying for a copy. Destructive forms only rank fresh destinations.
+    auto result_reg = [&](int source, int home, int excluded = -1, bool independent = false) {
         if (inst.dest != source)
             if (const int pin = pin_for_dest(inst.dest, home, excluded); pin >= 0) return pin;
         if (home != excluded && (inst.dest == source ||
             (source > 32 && vreg_last_use_this_op(source) &&
-             !(pinned_host_regs_ & (1u << home))))) return home;
-        return alloc_reg_excluding(home, excluded);
+             !(pinned_host_regs_ & (1u << home)))))
+            return independent && inst.dest != source ? prefer_result_home(inst.dest, home, excluded) : home;
+        return alloc_reg_excluding(home, excluded, inst.dest);
     };
     const auto emit_rorx_imm = [&](int d, int s, bool wide, uint8_t count) {
         // VEX.LZ.F2.0F3A F0 /r ib; R and B are inverted.
@@ -273,7 +276,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                         if (inst.dest == inst.src1) {
                             d = s1;
                         } else {
-                            d = result_reg(inst.src1, s1);
+                            d = result_reg(inst.src1, s1, -1, inst.op == IROp::ADD || lea_sub || inst.op == IROp::MUL);
                             if (d != s1 && inst.op != IROp::MUL &&
                                 inst.op != IROp::ADD && !lea_sub) emit_mov_reg(d, s1);
                         }
@@ -331,10 +334,11 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             int d;
             if (inst.op == IROp::ADD) {
                 // dest == src1 computes in place (a pinned register's update must stay in its pin).
-                if (inst.dest == inst.src2 || (inst.dest != inst.src1 && pin_for_dest(inst.dest) < 0 && inst.src2 > 32 &&
-                    vreg_last_use_this_op(inst.src2) &&
-                    !(pinned_host_regs_ & (1u << s2)))) d = s2;
-                else d = result_reg(inst.src1, s1, s2 == s1 ? -1 : s2);
+                if (inst.dest == inst.src2) d = s2;
+                else if (inst.dest != inst.src1 && pin_for_dest(inst.dest) < 0 && inst.src2 > 32 &&
+                         vreg_last_use_this_op(inst.src2) && !(pinned_host_regs_ & (1u << s2)))
+                    d = prefer_result_home(inst.dest, s2, s1);
+                else d = result_reg(inst.src1, s1, s2 == s1 ? -1 : s2, true);
                 alu_w32_ = w32;
                 if (scaled) {
                     // lea d, [s1 + s2*2^n]: s2 holds the unshifted operand.
@@ -538,7 +542,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             if (inst.op != IROp::ROR && has_bmi2() && !dbg().no_bmi2_shift) {
                 int value, count;
                 ensure_two_vregs(inst.src1, inst.src2, &value, &count);
-                const int d = result_reg(inst.src1, value, value == count ? -1 : count);
+                const int d = result_reg(inst.src1, value, value == count ? -1 : count, inst.dest != inst.src2);
                 emit_bmi2_shift(d, value, count);
                 set_vreg_reg(inst.dest, d);
                 return 0;
@@ -800,7 +804,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 if (loaded_from_pstate) flags_in_host_ = false;
             };
             if (cset) {
-                const int d = alloc_reg();
+                const int d = alloc_reg(-1, inst.dest);
 #ifdef FROST_CHECK_EFFECTS
                 const size_t begin = code_buf_used_;
 #endif
@@ -843,7 +847,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             }
             // Fresh dest reg excluding both operand regs (variant-2-safe:
             // alloc after both ensures, afab35d contract).
-            int d = alloc_reg_excluding(z1 ? -1 : s1, z2 ? -1 : s2);
+            int d = alloc_reg_excluding(z1 ? -1 : s1, z2 ? -1 : s2, inst.dest);
             // XZR then-value needs a zero REGISTER (cmov has no immediate).
             // It must not take s2's register: an src2 that dies here scores
             // as the best eviction, and the else-value copy below reads s2.
@@ -1187,8 +1191,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // pair and short-circuit to INT_MIN before the idiv. Same fix
             // applies to the 32-bit form (INT32_MIN / -1 → INT32_MIN).
             clobber_flags();
-            // use bitmask helpers instead of open-coded loop.
-            flush_invalidate_host_regs((1u<<RAX)|(1u<<RCX)|(1u<<RDX));
+            flush_invalidate_host_regs(integer_scratch(inst.op));
             load_vreg_to_reg(RAX, inst.src1);  // dividend
             load_vreg_to_reg(RCX, inst.src2);  // divisor
             // For 32-bit division, zero-extend EAX into RAX (clear upper 32).

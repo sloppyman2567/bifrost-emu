@@ -25,6 +25,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- FrostJIT can put a result in a spare register when a later instruction
+  will need its usual register. This saves copies and stack accesses in some loops.
 - Conditional selects that produce zero or one, variable shifts and scalar
   integer-to-float conversions can keep more values in registers.
 - FrostJIT can keep a temporary in a spare register across vector immediates.

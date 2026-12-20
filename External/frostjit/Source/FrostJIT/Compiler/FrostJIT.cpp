@@ -176,8 +176,45 @@ void FrostJIT::grow_inline_cache() {
     pthread_setspecific(inline_cache_key(), tls_inline_cache_);
 }
 thread_local FrostJIT::DispatchStats FrostJIT::tls_dispatch_stats_;
-// emit_load_mem / emit_store_mem live in X86Emitter.cpp
-// (they are pure x86 emission with no regalloc/IR awareness).
+// A fused group has one actual code range. Attribute the group's counters
+// to its first guest PC without splitting it into different machine code.
+template<class Emit>
+auto FrostJIT::profile_ir(const IRInst& inst, bool grouped, Emit emit) {
+    if (profile_sections_active_ && profile_body_begin_ == SIZE_MAX) profile_body_begin_ = code_buf_used_;
+    if (!allocation_profile_active_ && !profile_sections_active_) return emit();
+    const size_t begin = code_buf_used_;
+    const auto before = regalloc_stats_;
+    const uint64_t spills = vec_spills_, reloads = vec_reloads_, evictions = vec_evictions_;
+    const auto result = emit();
+    if (grouped && !result) return result;  // no match, ordinary emission follows
+    regalloc_stats_t delta = regalloc_stats_;
+    delta.spill_arm -= before.spill_arm; delta.spill_stack -= before.spill_stack;
+    delta.reload_arm -= before.reload_arm; delta.reload_stack -= before.reload_stack;
+    delta.evicts -= before.evicts; delta.rematerialized -= before.rematerialized;
+    delta.rematerializable_spills_avoided -= before.rematerializable_spills_avoided;
+    if (profile_sections_active_) {
+        const bool spilled = delta.spill_arm + delta.spill_stack + delta.reload_arm + delta.reload_stack + delta.evicts +
+                             (vec_spills_ - spills) + (vec_reloads_ - reloads) + (vec_evictions_ - evictions) != 0;
+        profile_ranges_.push_back({begin, code_buf_used_, profile_op_kind(inst.op), spilled});
+    }
+    if (allocation_profile_active_) {
+        InstructionEffects effects;
+        const bool boundary = !instruction_effects(inst, effects) || effects.memory_operands;
+        allocation_events_.push_back({inst.arm_pc, begin, code_buf_used_, unsigned(inst.op), delta,
+            vec_spills_ - spills, vec_reloads_ - reloads, vec_evictions_ - evictions, boundary, grouped});
+    }
+    return result;
+}
+
+unsigned FrostJIT::compile_fp_group(const IRInst& inst, bool try_loop) {
+    return profile_ir(inst, true, [&] {
+        if (try_loop) {
+            if (unsigned n = compile_fma_loop()) return n;
+        }
+        return compile_packed_fp_group();
+    });
+}
+
 bool FrostJIT::compile_ir_inst(const IRInst& inst) {
     fp_hi_zeroed_vreg_ = -1;
     auto compile = [&]() {
@@ -226,29 +263,7 @@ bool FrostJIT::compile_ir_inst(const IRInst& inst) {
         for (int i = 0; i < vec_fixed_count_; ++i) vec_valid_[vec_pinned_[i]] = false;
         return ends;
     };
-    if (profile_sections_active_ && profile_body_begin_ == SIZE_MAX) profile_body_begin_ = code_buf_used_;
-    if (!allocation_profile_active_ && !profile_sections_active_) return compile();
-    const size_t begin = code_buf_used_;
-    const auto before = regalloc_stats_;
-    const uint64_t spills = vec_spills_, reloads = vec_reloads_, evictions = vec_evictions_;
-    const bool ends = compile();
-    regalloc_stats_t delta = regalloc_stats_;
-    delta.spill_arm -= before.spill_arm; delta.spill_stack -= before.spill_stack;
-    delta.reload_arm -= before.reload_arm; delta.reload_stack -= before.reload_stack;
-    delta.evicts -= before.evicts; delta.rematerialized -= before.rematerialized;
-    delta.rematerializable_spills_avoided -= before.rematerializable_spills_avoided;
-    if (profile_sections_active_) {
-        const bool spilled = delta.spill_arm + delta.spill_stack + delta.reload_arm + delta.reload_stack + delta.evicts +
-                             (vec_spills_ - spills) + (vec_reloads_ - reloads) + (vec_evictions_ - evictions) != 0;
-        profile_ranges_.push_back({begin, code_buf_used_, profile_op_kind(inst.op), spilled});
-    }
-    if (allocation_profile_active_) {
-        InstructionEffects effects;
-        const bool boundary = !instruction_effects(inst, effects) || effects.memory_operands;
-        allocation_events_.push_back({inst.arm_pc, begin, code_buf_used_, unsigned(inst.op), delta,
-            vec_spills_ - spills, vec_reloads_ - reloads, vec_evictions_ - evictions, boundary});
-    }
-    return ends;
+    return profile_ir(inst, false, compile);
 }
 
 bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
@@ -1067,7 +1082,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 if (v > 32 && !(pinned_host_regs_ & (1u << reg)) && vreg_last_use_this_op(v))
                     kill_vreg(v);
             }
-            flush_invalidate_host_regs((1u << RAX) | (1u << RDX));
+            flush_invalidate_host_regs(integer_scratch(inst.op));
             if (lhs != RAX) emit_mov_reg(RAX, lhs);
             emit_byte(rex(true, false, false, rhs >= 8));
             emit_byte(0xF7);

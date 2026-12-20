@@ -135,22 +135,50 @@ int main() {
             check(after.body_op[PROF_STATE] > before.body_op[PROF_STATE]);
             check(after.body_op[PROF_MEMORY] == before.body_op[PROF_MEMORY]);
         }
+        // ADD x9,x0,#7; UMULH x10,x2,x3; ADD x0,x9,x10; RET.
+        // x9 crosses MUL's fixed RAX/RDX writes with free alternatives.
+        constexpr uint64_t mul = head + 64, pair = head + 128;
+        const uint32_t live[] = {0x91001c09, 0x9bc37c4a, 0x8b0a0120, 0xd65f03c0};
+        // CMP xzr,xzr; FMLA v30.4s,v16.4s,v16.4s; FMLA v31.4s,v31.4s,v16.4s; RET.
+        // Profiling should see one range for the two resident operations.
+        const uint32_t fma[] = {0xeb1f03ff, 0x4e30ce1e, 0x4e30cfff, 0xd65f03c0};
+        emu->mem().write(mul, live, sizeof(live));
+        emu->mem().write(pair, fma, sizeof(fma));
+        auto multiply = emu->jit()->lookup_or_translate(*emu, mul);
+        check(multiply != nullptr);
+        if (multiply) {
+            CPU cpu{};
+            cpu.pc = mul; cpu.regs[30] = stop; cpu.regs[0] = 35;
+            cpu.regs[2] = uint64_t{1} << 63; cpu.regs[3] = 4;
+            check(multiply(&cpu, emu.get()) == stop && cpu.regs[0] == 44 && cpu.regs[9] == 42);
+        }
+        check(emu->jit()->lookup_or_translate(*emu, pair) != nullptr);
         std::ifstream profile(path);
         std::string line; std::getline(profile, line);
         check(line.find("block_pc\tguest_pc\thost_begin\thost_end") == 0);
-        unsigned rows = 0;
+        unsigned rows = 0, products = 0, groups = 0;
         while (std::getline(profile, line)) {
             std::istringstream fields(line);
             std::string block, pc, begin, end, kind;
             if (!(fields >> block >> pc >> begin >> end >> kind)) { check(false); continue; }
             check(std::stoull(begin, nullptr, 0) < std::stoull(end, nullptr, 0));
-            if (kind == "lean-ir") {
+            const auto start = std::stoull(block, nullptr, 0);
+            if (start == mul && kind == "lean-ir") {
+                unsigned op, spills, reloads;
+                if (!(fields >> op >> spills >> reloads)) { check(false); continue; }
+                if (op == unsigned(IROp::UMULH)) ++products;
+                check(spills == 0 && reloads == 0);
+            } else if (start == pair && kind == "lean-group") {
+                check(std::stoull(pc, nullptr, 0) == pair + 4);
+                ++groups;
+            } else if (start == head && kind == "lean-ir") {
                 const auto guest = std::stoull(pc, nullptr, 0);
                 check(guest >= head && guest < head + sizeof(code) && !(guest & 3));
                 ++rows;
             }
         }
         check(rows > 0);
+        check(products == 1 && groups == 1);
     }
     struct itimerval stop{};
     setitimer(ITIMER_PROF, &stop, nullptr);

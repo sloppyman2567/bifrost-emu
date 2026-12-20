@@ -69,6 +69,18 @@ is not rewritten before or during their last use. The guest writes and memory ac
 still happen in order. Exits and faults publish the live pinned values even when their
 allocator mappings are marked clean. See `Compiler/SideExit.cpp` and the [pinning contracts](../Source/FrostJIT/AGENTS.md).
 
+### Choosing a result register
+
+The [pre-scan](../Source/FrostJIT/Compiler/LeanPrescan.cpp) records where
+vector immediates, structure transfers, integer-to-float conversions,
+high multiplies and division can overwrite fixed host registers.
+For a temporary that lives across one of those operations, the allocator
+can choose a free register that survives. Three-operand instructions can
+also write there directly instead of reusing a dying input.
+Pins, explicit operands and register-passing hints take priority.
+The actual emitter still checks its scratch needs and can relocate or
+spill a value. Blocks with a forward skip use the ordinary choices.
+
 ### Register passing
 
 A chained exit can pass clean guest register values to its successor in host registers.

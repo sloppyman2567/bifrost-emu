@@ -860,12 +860,12 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                 }
                 if (inst.src1 <= 31 && !inst.is_fp_load() && vreg_home_[inst.src1] >= 0) {
                     int s = vreg_home_[inst.src1];
-                    d = alloc_reg_excluding(s, -1);
+                    d = alloc_reg_excluding(s, -1, inst.dest);
                     emit_mov_reg(d, s);
                 } else if (inst.is_fp_load()) {
                     // FP register: load from cpu.v[src1].lo (or, when the fp
                     // cache pins src1, the pinned XMM — reg-reg move).
-                    d = alloc_reg();
+                    d = alloc_reg(-1, inst.dest);
                     int xs = vec_xmm(inst.src1);
                     if (xs >= 0) {
                         emit_vmovq_xmm_to_gpr(d, xs);
@@ -873,7 +873,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                         emit_load(d, CPU_REG, vlo_off(inst.src1));
                     }
                 } else {
-                    d = alloc_reg(rp_mirrors_ && inst.src1 <= 30 ? rp_want_host_[inst.src1] : -1);
+                    d = alloc_reg(rp_mirrors_ && inst.src1 <= 30 ? rp_want_host_[inst.src1] : -1, inst.dest);
                     emit_load_arm(d, inst.src1);
                 }
                 set_vreg_reg(inst.dest, d);

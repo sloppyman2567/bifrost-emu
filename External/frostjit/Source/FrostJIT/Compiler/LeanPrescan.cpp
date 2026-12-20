@@ -67,10 +67,12 @@ void FrostJIT::schedule_countdown(std::vector<IRInst>& ops) {
     emit_store(RBP, countdown_slot_, countdown_pin_);
 }
 
-// W-form fusion and sign-extending loads, for Lean blocks
-// alike: both are decided from op i and its only reader at i + 1, through the
-// last-use table of the unit being compiled, and need no materializer.
-void FrostJIT::scan_w32_and_sext_loads(const std::vector<IRInst>& insts) {
+// Collect scratch conflicts in the existing result scan. Only positions
+// before the final op can split a live range. ORR/BIC may need RCX until
+// vector placement resolves the cached form. This mask never forces a spill.
+void FrostJIT::scan_result_constraints(const std::vector<IRInst>& insts) {
+    gpr_clobbers_.clear();
+    next_clobber_ = 0;
     const size_t n = insts.size();
     // W-form fusion: the translator follows each 32-bit ALU result with
     // ZEXT 32. When that ZEXT is the result's only reader, the op can
@@ -80,6 +82,22 @@ void FrostJIT::scan_w32_and_sext_loads(const std::vector<IRInst>& insts) {
     for (size_t i = 0; i + 1 < n; i++) {
         const IRInst& op = insts[i];
         switch (op.op) {
+            case IROp::SIMD_MOVI: case IROp::SIMD_ORRIMM: case IROp::SIMD_STRUCT_MEM: {
+                InstructionEffects effects;
+                if (fixed_effects(op, effects, /*emitting=*/false) && effects.gpr_clobbers)
+                    gpr_clobbers_.push_back({static_cast<uint16_t>(i), effects.gpr_clobbers});
+                continue;
+            }
+            case IROp::FP_I2F: case IROp::FP_I2F_FIXED: {
+                FpFixedParams fp;
+                const auto effects = conversion_effects(op, fp);
+                if (effects.gpr_clobbers)
+                    gpr_clobbers_.push_back({static_cast<uint16_t>(i), effects.gpr_clobbers});
+                continue;
+            }
+            case IROp::SMULH: case IROp::UMULH: case IROp::UDIV: case IROp::SDIV:
+                gpr_clobbers_.push_back({static_cast<uint16_t>(i), integer_scratch(op.op)});
+                continue;
             case IROp::ADD: case IROp::SUB: case IROp::AND:
             case IROp::OR:  case IROp::XOR: case IROp::MUL:
             case IROp::NOT: case IROp::FMOV_F2G: break;

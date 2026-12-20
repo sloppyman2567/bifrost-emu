@@ -561,7 +561,7 @@ A new history section can make an older "not measured" or "next section" line wr
   captured before the access and finalize fault-site offsets before publication.
   Inline cold and slow paths that the hot path skips may reload XMMs at
   runtime but must leave compile-time vector validity and dirtiness unchanged.
-  W-form fusion (`scan_w32_and_sext_loads`) must scope its
+  W-form fusion (`scan_result_constraints`) must scope its
   encoding width to the ALU operation, preserving operand setup and lazy NZCV.
 - Fault exits jump to a frame return already emitted in their compile unit
   (`emit_frame_return(true)`); block exits keep their own (a jump on the
@@ -716,9 +716,15 @@ A new history section can make an older "not measured" or "next section" line wr
   `vreg_home_[v]` only for `v <= max_vreg_`. Exits taken before a pin's rewrite store every mapped architectural
   register, not only dirty ones (`emit_memory_fault_exit`, `emit_fp_interp_step`); keep that for any new mid-block exit.
   `jit_selfloop_pins` and `jit_fp_ldst_cache` cover both.
+- `scan_result_constraints` records fixed GPR clobbers by IR position. Keep each mask shared with
+  the emitter. Only pass a result vreg to `alloc_reg` or `alloc_reg_excluding` for a definition.
+  `prefer_result_home` can redirect a dying input only when the emitter can write another register
+  without an extra copy. Respect exclusions, pins and register passing. An absent prediction never
+  authorizes skipping a flush. Grouped FP emission goes through `profile_ir` once per successful
+  group, even when the allocation or sampling profiler is on.
 - `fp_load_`, `lazy_load_` and `scaled_add_` are Lean pre-scan requests (the per-op tables live in `Compiler/LeanPrescan.hpp`, which `FrostJIT`
   inherits privately; the named scans are in `LeanPrescan.cpp`, the fold-ahead, FP-load, lazy-load and scaled-add scans inline in
-  `translate_block`); `zext32_fused_` and `sext_load_` come from `scan_w32_and_sext_loads`. Every `LOAD_MEM`
+  `translate_block`); `zext32_fused_` and `sext_load_` come from `scan_result_constraints`. Every `LOAD_MEM`
   emitter honours `sext_load_requested` and sets `sext_load_done_`: a load into a pin (`scan_pin_dests`) skips its `SEXT`
   (`jit_pin_inplace_software_guard` covers the paths without fault sites). A lazy
   `LOAD_REG` and an unshifted `SHL` result exist for one op only: `ensure_vreg` and the compile loop materialize a lazy
