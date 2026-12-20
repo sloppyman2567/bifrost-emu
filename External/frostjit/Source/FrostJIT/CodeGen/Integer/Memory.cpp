@@ -339,8 +339,8 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
 // compare as for a scalar access. A 16-byte access may cross a page in bytes
 // 8-15, so its page checks stay in its own tail rather than the shared stubs
 // (the 16-byte stub serves integer pairs only). Adjacent Q transfers from
-// one tagged pair can share a 32-byte inline check; other multi-register
-// forms keep their existing emitters.
+// one tagged pair can share a 32-byte inline check. LD1 lists of Q registers
+// always check the entire span in software before the first load.
 bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     if (!defer_guards_ || !fault_sites_ || !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
     bool load;
@@ -359,8 +359,12 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         load = false; offset = p.offset; count = p.count ? p.count : 1; reg = inst.src2 & 31; width = 16;
     }
     const int64_t disp = static_cast<int64_t>(offset);
-    if (count != 1 || disp < INT32_MIN || disp > INT32_MAX) return false;
-    const bool unguarded = access_unguarded();
+    if (disp < INT32_MIN || disp > INT32_MAX) return false;
+    // LD1 register lists must pass the whole software check before changing
+    // any destination. Keep the checked address and live mappings across it.
+    const bool list = inst.op == IROp::SIMD_LD16 && count >= 2 && count <= 4;
+    if (count != 1 && !list) return false;
+    const bool unguarded = !list && access_unguarded();
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
     // LDP/STP Q produces two adjacent accesses from a single instruction.
@@ -370,7 +374,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     int span = width;
     int reuse = -1;
     int32_t delta = 0;
-    const bool tagged_q = lane < 0 && !unguarded && data_tbi() && use_cold_stubs() &&
+    const bool tagged_q = !list && lane < 0 && !unguarded && data_tbi() && use_cold_stubs() &&
         cur_insts_ && skip_fixups_.empty() && !record_oracle_;
     if (tagged_q) {
         if (!deferred_guards_.empty()) {
@@ -441,6 +445,25 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         pinned_host_regs_ |= (1u << temp);
         page = alloc_reg();
         pinned_host_regs_ |= (1u << page);
+    }
+    if (list) {
+        constexpr uint8_t required = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_READ;
+        const auto passed = emit_guard_page_checks(effective, temp, page, 16 * count,
+                                                   required, required | Memory::GUEST_PAGE_UFFD_MISSING, true);
+        emit_memory_fault_exit(inst, false);
+        patch_guard_jumps(passed, code_buf_used_);
+        for (unsigned i = 0; i < count; ++i) {
+            const int dst = (reg + i) & 31;
+            const int xmm = vec_xmm(dst);
+            emit_byte(0x66);  // movupd xmm, [WIN_REG + effective + 16*i]
+            emit_byte(rex(false, xmm >= 8, effective >= 8, true));
+            emit_byte(0x0F); emit_byte(0x10);
+            emit_modrm_sib_win(xmm >= 0 ? xmm : 0, effective, 16 * i);
+            if (xmm >= 0) vec_cache_mark_dirty(dst);
+            else store_v16(0, dst);
+        }
+        pinned_host_regs_ = saved_pins;
+        return true;
     }
     std::vector<size_t> cold;
     bool gated = false;

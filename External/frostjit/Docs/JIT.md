@@ -148,6 +148,10 @@ The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and t
 Scalar lane moves can extract an element in XMM registers and clear all remaining
 bits. Single-register LD1 and ST1 handle either 64-bit lane inline, preserving the
 other lane and updating the base only after a successful access.
+For LD1 loads of two to four Q registers, the guarded emitter checks the full
+span before loading the first register. It reuses the checked address for
+each vector and keeps unrelated host registers live. If the check fails,
+the interpreter runs the whole instruction with the original base.
 Indexed packed FMA takes the old accumulator directly from its pin.
 Scalar FMA can update its accumulator in place when an earlier scalar operation
 cleared all bits above the result. A NaN exit restores the saved accumulator

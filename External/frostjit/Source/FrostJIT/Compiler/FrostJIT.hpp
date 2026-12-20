@@ -957,9 +957,9 @@ private:
     size_t memory_fault_stub_ = 0; // current IR op, zero when software-only
     bool struct_guard_emitted_ = false; // SIMD_STRUCT_MEM's guard was emitted ahead of the cache switch-off
     bool compile_guarded_mem(const IRInst& inst, int fp_store_xmm = -1);
-    bool compile_guarded_vector(const IRInst& inst);  // single LD16/ST16 and single-lane LD1/ST1
+    bool compile_guarded_vector(const IRInst& inst);  // single Q or lane transfers and LD1 lists of Q registers
     void emit_memory_fault_exit(const IRInst& inst, bool recoverable);
-    // Lean guarded accesses keep only the bounds and sticky software-check
+    // Recoverable Lean accesses keep only the bounds and sticky software-check
     // tests inline. The software page checks and the recoverable fault exit
     // are emitted after the block (flush_deferred_guards) from the GPR/vector
     // cache state captured where the access diverts, so the fast path takes

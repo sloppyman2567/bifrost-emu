@@ -513,6 +513,21 @@ static void lane_edge_cases(void) {
                 CHECK(!memcmp(window, want, 64), "%s at %d: memory wrong", access[a].name, starts[s]);
             }
     }
+    // Only the last byte of a wrapped LD1 list crosses. Retry the entire
+    // instruction and advance the base exactly once.
+    uint8_t *start = edge_pages + 4096 - 63, *base = start, out[64];
+    uint64_t ins;
+    mprotect(edge_pages + 4096, 4096, PROT_READ | PROT_WRITE);
+    for (int i = 0; i < 64; ++i) start[i] = (uint8_t)(i * 7 + 1);
+    mprotect(edge_pages + 4096, 4096, PROT_NONE);
+    edge_count = 0;
+    __asm__ volatile("adr %[ins], 1f\n"
+                     "1: ld1 {v31.16b,v0.16b,v1.16b,v2.16b}, [%[b]], #64\n"
+                     "stp q31, q0, [%[out]]\n stp q1, q2, [%[out], #32]"
+                     : [b] "+&r"(base), [ins] "=&r"(ins) : [out] "r"(out)
+                     : "memory", "v31", "v0", "v1", "v2");
+    CHECK(edge_count == 1 && edge_pc == ins, "LD1 list did not fault once at the load");
+    CHECK(base == start + 64 && !memcmp(out, start, 64), "LD1 list retry changed base or data");
     sigaction(SIGSEGV, &old, NULL);
     munmap(edge_pages, 8192);
 }

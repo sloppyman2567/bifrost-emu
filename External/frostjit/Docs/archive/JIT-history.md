@@ -2,6 +2,23 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Keep registers live across LD1 lists (2026-12-19)
+
+The Unity loop at `0xa8a710` contains six two-register LD1s and one four-register
+LD1. The software guard used fixed scratch registers, then the load emitter
+invalidated all caller-saved mappings and rebuilt the address. Reusing the
+checked address with allocator-selected scratch removed all seven sets of
+three pushes and pops. In an instruction trace of the replay, frame stores
+and loads per iteration fell from 14 and 24 to 3 and 3. GPR copies rose from
+31 to 35. XMM copies stayed at 20.
+
+Eight alternating pairs of tagged replays on a Ryzen 7 5800X3D compared the
+previous build to this change. Median user cycles fell from 860M to 642M,
+instructions from 4.02B to 2.94B, dispatched loads from 904M to 738M and
+stores from 375M to 126M. Each run repeated the loop 30,000 times after
+200 warmups. A separate short replay matched all 4,096 output bytes under
+QEMU with tagged and plain addressing. These are isolated loop measurements.
+
 ## Keep vector lanes, intermediate writes and flags in registers (2026-12-19)
 
 In a Subway Surfers capture, the Unity block at library offset `0xa8a710`

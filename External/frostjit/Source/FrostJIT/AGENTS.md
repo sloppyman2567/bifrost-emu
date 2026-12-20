@@ -306,8 +306,10 @@ A new history section can make an older "not measured" or "next section" line wr
 - A single LD16/ST16 and a single-lane LD1/ST1 of one register in Lean are `compile_guarded_vector`: the scalar
   guard, then one `movupd`, `pinsr*` or `pextr*` on the live XMM, and unguarded like a scalar access where
   `access_unguarded` allows it. A 16-byte access keeps its page checks in its own tail: the shared cold stubs exist
-  for widths up to 8 (`flush_deferred_guards` checks `g.width`). Pairs, register lists and lane forms of several
-  registers keep `emit_memory_guard`. `jit_neon_struct` faults each of these at a page edge, with software guards too.
+  for widths up to 8 (`flush_deferred_guards` checks `g.width`). LD1 lists of two to four Q registers use
+  `compile_guarded_vector` with an inline software check of the full span even in unguarded mode. Keep the
+  checked address live until the final load. A failed check steps the whole instruction before any XMM changes.
+  ST1 lists and multi-register lane forms keep `emit_memory_guard`. See `jit_neon_struct` for page-edge retries.
 - `SIMD_SCALAR_DUP` overwrites the whole destination. Read the source first even for an alias
   and clear all bits above the selected element (`jit_scalar_dup`).
 - `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert
