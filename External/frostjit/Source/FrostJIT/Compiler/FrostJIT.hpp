@@ -1005,6 +1005,10 @@ private:
         GuardState state;
         bool covered = false;  // no gate compare of its own: the tail is the fault exit alone
         size_t pair_end = 0;   // pair or adjacent Q access: normalized scratch is live only here
+        // Scalar access: the code offset after it, 0 if it wrote `effective`. While nothing is emitted past it,
+        // effective + disp is still its untagged address (compile_guarded_mem reuses it for a covered access).
+        size_t end = 0;
+        int32_t disp = 0;
     };
     bool defer_guards_ = false;
     std::vector<DeferredGuard> deferred_guards_;
@@ -1665,6 +1669,7 @@ private:
     bool access_unguarded() const;  // CodeGen/Integer/Memory.cpp
     std::atomic<uint64_t> unguarded_accesses{0};  // accesses compiled without the gate compare (-v), on the core
     void emit_untag_data_address(int reg, bool window_valid = false);
+    bool untag_with_bzhi() const;  // compile_guarded_mem clears the tag with BZHI (CodeGen/Integer/Memory.cpp)
     void emit_mov_reg(int dst, int src);
     void emit_load(int dst, int base, int32_t off);
     void emit_store(int base, int32_t off, int src);
@@ -2089,8 +2094,12 @@ private:
     //                    refreshing the pin) so later reads of `dest` reuse the
     //                    cached value instead of reloading cpu.regs[dest].
     //                    Enabled for self-loop blocks only.
+    //   tag_count_reg_ — a callee-saved pin register holding BZHI's bit count
+    //                    (56) for the whole loop, or -1 (select_arch_pins).
+    //                    Loaded once before the body, never stored or passed.
     int8_t   arch_pin_[32];
     uint16_t pinned_host_regs_ = 0;
+    int8_t   tag_count_reg_ = -1;
     bool     keep_store_dest_ = false;
     // IR ops that write an arch GPR `dest` (<= 30) directly via
     // store_reg_to_vreg / set_vreg_reg instead of STORE_REG. Pin selection

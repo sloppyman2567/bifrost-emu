@@ -33,6 +33,9 @@ bool FrostJIT::access_unguarded() const {
     return core_->renewable_ && fault_sites_ && guest_memory_ && !data_tbi() && !guest_memory_->uffd_tracking() &&
            !recording_ && !record_oracle_ && !dbg().jit_verify && !dbg().need_store_pc();
 }
+bool FrostJIT::untag_with_bzhi() const {
+    return data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_ && !record_oracle_;
+}
 bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 || inst.op == IROp::SIMD_STRUCT_LANE)
         return compile_guarded_vector(inst);
@@ -146,12 +149,15 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // For a zero displacement the destination can also supply the count.
     // For a displaced stack access, LEA must run first: borrow the gate's
     // existing scratch for the count, never the tagged guest register.
-    const bool bzhi = data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_ && !record_oracle_;
+    // A loop with tag_count_reg_ reads the count from there instead.
+    const bool bzhi = untag_with_bzhi();
     const bool stack_bzhi = bzhi && mp.offset && decoded.rn == 31 && !covered;
     const auto clear_tag = [&](int dst, int src, int count) {
         // BZHI reads both operands before writing. VEX.W1.0F38 F5 /r,
         // inverted R, B and vvvv. Keep the index independent of src.
-        if (dst == src) {
+        if (tag_count_reg_ >= 0) {
+            count = tag_count_reg_;  // the loop holds 56 there (select_arch_pins)
+        } else if (dst == src) {
             // Only the low byte of the index is consumed. REX selects
             // SPL..DIL instead of the legacy high bytes, or R8B..R15B.
             if (count >= 4) emit_byte(count < 8 ? 0x40 : 0x41);
@@ -167,20 +173,38 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         emit_byte(0xc0 | ((dst & 7) << 3) | (src & 7));
     };
     int effective = address;
+    // A covered access whose cover is the access just before it, with nothing
+    // emitted since, finds its untagged address in that access's scratch: the
+    // access wrote no register but its result, and its cold paths preserve the
+    // scratch. The cover proves the same base value and offset.
+    int same = -1;
+    int32_t same_disp = 0;
+    if (covered && prior < 0 && data_tbi() && defer_guards_ && !deferred_guards_.empty() &&
+        cur_op_index_ < guard_cover_.size()) {
+        const DeferredGuard& prev = deferred_guards_.back();
+        if (prev.end && prev.end == code_buf_used_ && guard_cover_[cur_op_index_] == prev.state.op_index &&
+            reg_vreg_[prev.effective] < 0 && !(pinned_host_regs_ & (1u << prev.effective))) {
+            same = prev.effective;
+            same_disp = prev.disp;
+        }
+    }
     // With no gate or page checks, only the access needs the sum. A tagged
     // pointer still needs the addition before removing the top byte.
     const bool fold_offset = covered && !data_tbi();
-    const int32_t disp = prior >= 0 ? mp.width : fold_offset ? static_cast<int32_t>(offset) : 0;
+    const int32_t disp = same >= 0 ? same_disp : prior >= 0 ? mp.width : fold_offset ? static_cast<int32_t>(offset) : 0;
     // A dying address temporary is already a private copy. Retire its
     // owner before masking it in place, keeping the host pinned until
     // after the load. Never change an architectural or passable value,
     // or an implicit input to a fault snapshot.
-    const bool consume = load && !mp.offset && data_tbi() && !bzhi && defer_guards_ &&
+    const bool consume = same < 0 && load && !mp.offset && data_tbi() && !bzhi && defer_guards_ &&
         !decoded.is_vec && decoded.cls != InstClass::LDP && decoded.cls != InstClass::LDAR &&
         !rp_mirrors_ && carry_writes_.empty() && !(saved_pins & (1u << address)) &&
         inst.src1 > 32 && inst.src1 != inst.dest && reg_vreg_[address] == inst.src1 &&
         vreg_last_use_this_op(inst.src1);
-    if (consume) {
+    if (same >= 0) {
+        effective = same;
+        pinned_host_regs_ |= (1u << effective);
+    } else if (consume) {
         kill_vreg(inst.src1);
         emit_untag_data_address(effective, true);
     } else if (prior < 0 && !fold_offset && (mp.offset || data_tbi())) {
@@ -264,6 +288,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         // registered site with the real stub offset before publication.
         memory_fault_stub_ = 1;
         const uint64_t sites_before = fault_sites_added_;
+        int written = -1;  // the GPR the access writes
         if (load && fp_xmm >= 0) {
             // movss/movsd xmm, [WIN_REG + effective + disp]: zeroes the bits above, as
             // the MOVQ of the FMOV_G2F did. A fault leaves the XMM untouched.
@@ -281,6 +306,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
             emit_load_mem(into, effective, disp, mp.width, sext, true);
             if (sext) sext_load_done_ = cur_op_index_;
             set_vreg_reg(inst.dest, into);
+            written = into;
         } else if (fp_store_xmm >= 0) {
             // Move the low bits, without changing the XMM or floating-point
             // environment. The original guard, access width and fault site
@@ -294,6 +320,8 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
             emit_store_mem(effective, disp, value, mp.width, true);
         }
         if (gated && span != mp.width) guard.pair_end = code_buf_used_;
+        guard.end = written == effective ? 0 : code_buf_used_;
+        guard.disp = disp;
         guard.has_site = fault_sites_added_ == sites_before + 1;
         guard.site_index = fault_last_site_;
         memory_fault_stub_ = 0;

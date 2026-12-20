@@ -14,7 +14,10 @@
 // and a width no larger. The pair cases at the end run each shape open and closed,
 // and prove that the shapes which keep both checks still fault (a wider or
 // displaced second access crossing into a missing page) and that a covered store
-// still recovers through its registered fault site.
+// still recovers through its registered fault site. On a tagged base the covered
+// access reuses the first one's untagged address, and a pinned loop keeps BZHI's
+// bit count in a register: a list reversal over pointers with a different tag
+// each checks both, including a fault on its covered store.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -283,6 +286,17 @@ static void expect_pair_fault(int kind, uint64_t address, int signo, int code, u
     }
 }
 
+// A self-loop with three pinned registers, the shape of CoreMark's list reversal: x10 next, x9 node, x8 previous.
+__attribute__((noinline)) static uint64_t reverse_list(uint64_t head) {
+    uint64_t prev;
+    __asm__ volatile("mov x8,xzr\n mov x10,%[h]\n cbz x10,2f\n"
+                     "1: mov x9,x10\n ldr x10,[x10]\n str x8,[x9]\n mov x8,x9\n cbnz x10,1b\n"
+                     "2: mov %[p],x8\n"
+                     : [p] "=&r"(prev) : [h] "r"(head) : "x8", "x9", "x10", "memory");
+    return prev;
+}
+static uint64_t tagged(int i, void *at) { return ((uint64_t)(i * 0x1D + 1) & 0xFF) << 56 | (uint64_t)at; }
+
 // `missing` is the first byte of a registered, missing page that follows a readable one (closed gate), or NULL.
 static void check_pairs(char *base, char *missing) {
     static const uint64_t second = 0x1122334455667788ull;
@@ -438,6 +452,36 @@ int main(void) {
         expect_pair_fault(12, (tag | end) + 16, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(7, (tag | end) - 8, SIGSEGV, SEGV_ACCERR, end, 0);
         expect_pair_fault(9, (tag | end) + 8, SIGSEGV, SEGV_ACCERR, end, 0);
+        // Covered accesses on a tagged base: a narrower load and a store of what was loaded.
+        const uint64_t pt = tag | (uint64_t)(base + 256), ro = (uint64_t)base + 3 * PAGE + 64;
+        memcpy(base + 256, &PATTERN, sizeof PATTERN);
+        CHECK(pair_at(3, pt, 0) == PATTERN + (PATTERN & 0xFF));
+        CHECK(pair_at(6, pt, 0) == PATTERN);
+        expect_pair_fault(6, tag | ro, SIGSEGV, SEGV_ACCERR, ro, PATTERN);
+        enum { NODES = 48 };
+        uint64_t *nodes = (uint64_t *)(base + 1024);
+        for (int i = 0; i < 3000; ++i) {
+            for (int n = 0; n < NODES; ++n)
+                nodes[2 * n] = n + 1 < NODES ? tagged(n + 1 + i, &nodes[2 * (n + 1)]) : 0;
+            const uint64_t head = tagged(i, &nodes[0]);
+            int reversed = reverse_list(head) == tagged(NODES - 1 + i, &nodes[2 * (NODES - 1)]) && nodes[0] == 0;
+            for (int n = 1; n < NODES; ++n) reversed &= nodes[2 * n] == tagged(n - 1 + i, &nodes[2 * (n - 1)]);
+            CHECK(reversed);
+        }
+        // The third node is read-only: its load completes, its covered store faults with the loop's state.
+        uint64_t *ro_node = (uint64_t *)((uint64_t)base + 3 * PAGE + 128);
+        nodes[0] = tagged(1, &nodes[2]);
+        nodes[2] = tagged(2, ro_node);
+        caught_signo = 0;
+        if (sigsetjmp(resume, 1) == 0) {
+            reverse_list(tagged(0, &nodes[0]));
+            printf("reverse_list: no fault\n");
+            failures++;
+        } else {
+            CHECK(caught_signo == SIGSEGV && caught_code == SEGV_ACCERR && caught_addr == (uint64_t)ro_node);
+            CHECK(caught_x8 == tagged(1, &nodes[2]) && caught_x9 == tagged(2, ro_node) && caught_x10 == 0);
+            CHECK(nodes[0] == 0 && nodes[2] == tagged(0, &nodes[0]));
+        }
         if (closed) {
             const uint64_t m = (uint64_t)missing;
             expect_indexed_fault((tag | m) - 8, m, SIGBUS, BUS_ADRERR);

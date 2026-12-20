@@ -274,6 +274,20 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
         arch_pin_[candidates[k]] = PIN_REGS[k];
         pinned_host_regs_ |= 1u << PIN_REGS[k];
     }
+    // A loop that untags with BZHI keeps its bit count in the next callee-saved pin register, so each untag is one
+    // instruction. Only while every temporary still fits the smaller pool, and only beside an arch pin: later passes
+    // read a nonzero pinned_host_regs_ as a pinned loop.
+    if (best > 0 && best < NUM_SAVED_PIN_REGS && untag_with_bzhi() &&
+        std::any_of(instructions.begin(), instructions.end(), [](const IRInst& inst) {
+            return inst.op == IROp::LOAD_MEM || inst.op == IROp::STORE_MEM;
+        })) {
+        chosen.fill(false);
+        for (int k = 0; k < best; ++k) chosen[candidates[k]] = true;
+        if (peak_temporaries() <= NUM_ALLOC_REGS - best - 1) {
+            tag_count_reg_ = PIN_REGS[best];
+            pinned_host_regs_ |= 1u << tag_count_reg_;
+        }
+    }
 
     if (best != NUM_PIN_REGS || candidates.size() <= NUM_PIN_REGS || dbg().no_pin_inplace) return;
     // R9/R11/R8 are safe only on paths that use allocator-selected registers

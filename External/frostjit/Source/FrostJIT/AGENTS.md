@@ -204,6 +204,10 @@ A new history section can make an older "not measured" or "next section" line wr
   `guard_checked_` records that the earlier access really emitted its compare. A covered access is still a registered fault site
   with its fault exit (`DeferredGuard::covered` drops only the compare and the page checks); an acquire load is never covered.
   Add an op to the scan's list only if it cannot branch, call, fault or write the base. `jit_guard_stubs` has the pair cases.
+  Under data TBI a covered access also takes its cover's untagged address (`effective` + `DeferredGuard::disp`) instead of
+  untagging again, but only when the cover is the last deferred guard and nothing was emitted since it ended (`DeferredGuard::end`,
+  0 when the access wrote `effective`): its cold paths keep `effective`, so code emitted in between (a flag pack, a reload) must
+  end the reuse. `jit_guard_stubs` (tagged pairs, `reverse_list`) covers it; a wrong reused address crashes the fixture.
 - Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without data TBI in
   the shared JIT, while `Memory::uffd_tracking()` is off, outside recording, verification and store tracing. It relies on two things: guest pages
   fault through host protection, and `redirect_memory_fault` takes a SIGSEGV at a registered site whatever its address (the interpreter replays the
@@ -340,7 +344,11 @@ A new history section can make an older "not measured" or "next section" line wr
   the guest register keeps its tag. Where `WIN_REG` holds the window base (the Lean scalar and 16-byte
   guards, whose bound compare reads the header page through it) the untag is one `and reg, [WIN_REG +
   Memory::JIT_UNTAG_MASK_OFF]`; call it with `window_valid = true` only there. Elsewhere, where the limit
-  is an immediate and `WIN_REG` may not be loaded, it stays `shl reg, 8; shr reg, 8`. A new access path that skips it is correct but interprets every
+  is an immediate and `WIN_REG` may not be loaded, it stays `shl reg, 8; shr reg, 8`. With BMI2, `compile_guarded_mem` untags with `bzhi`
+  (`untag_with_bzhi`); in a pinned loop `select_arch_pins` may reserve the next callee-saved pin register for its count (`tag_count_reg_`,
+  56) when an arch pin exists and every temporary still fits. The block loads it right before `block_body_start_off_`; nothing stores,
+  passes or writes it after that. A wrong count only sends accesses through the bound check to the interpreter, so tests see it as
+  slowness, not a wrong result: check the loop's dump (`BIFROST_CODE_DUMP`). A new access path that skips the untag is correct but interprets every
   tagged (Scudo heap) access. `data_tbi()` is part of the disk-cache fingerprint, and an instance whose setting changes after it opened a cache stops
   using it (`disk_cache_ready`). `prctl` (`Tests/Apps/test_prctl.c`) covers a Linux guest turning it on.
 - A scalar FP load or store is `LOAD_MEM` + `FMOV_G2F` or `FMOV_F2G` + `STORE_MEM`,

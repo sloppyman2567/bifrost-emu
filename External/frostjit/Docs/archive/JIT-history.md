@@ -2,6 +2,45 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Tag-strip count in a register and covered-address reuse (2026-12-20)
+
+Android r30 CoreMark's inlined list reversal (`core_bench_list`, loop block
+`0x23f33c`, five ARM instructions) ran 15 x86 instructions per pass: two moves,
+`mov eax,0x38; bzhi` before the load, the bound `cmp; jae`, the load, the same
+`mov eax,0x38; bzhi` again before the store (the store was already covered, so
+it had no compare), the store, `test; jne` and the three-instruction epoch poll.
+Clang's native x86 loop is six instructions. Two changes take it to 12:
+
+- A pinned loop that untags with BZHI keeps the count (56) in the next free
+  callee-saved pin register (`tag_count_reg_`, `select_arch_pins`), loaded
+  once before the body. It is reserved only next to an arch pin and while the
+  pin picker's temporary estimate still fits the smaller pool.
+- A covered access takes its cover's untagged scratch when the cover is the
+  last deferred guard and no byte was emitted since it ended
+  (`DeferredGuard::end`, `disp`).
+
+On a Ryzen 7 5800X3D, CPU 3, 200,000 iterations, 12 int3-padding placements
+against a headless build of `700f44ae`: retired user instructions fell 2.10%
+at every placement (194.64G to 190.56G). Cycles moved by a median of +0.06%
+and were faster at 4 of 12; a game was running on the machine during the runs,
+and two runs were outliers (the first baseline +17%, one changed run +28%), so
+the cycle result is undecided rather than neutral. All 24 runs validated
+(`crcfinal 0x4983`). The repeated strip sits off the pointer-chase chain, so
+no cycle gain was expected on this host; the 2026-12-18 tag-reuse attempt
+(-1.8% instructions) measured the same.
+
+`jit_guard_stubs` gained tagged covered pairs (including a covered store to a
+read-only page) and a pinned list reversal over pointers with a different tag
+each, with a fault on the covered store mid-loop; with the gate closed every
+access goes through the cold page-check stub and back. Breaking the reuse
+(displacement + 8) crashes the fixture. Breaking the count (60) passes: the
+partly tagged address fails the bound check and the interpreter completes the
+access, so a wrong count shows only as slowness. `make verify`, the
+`jit|prctl|guard` set (76 tests), `test_android_bionic.sh` and
+`test_android_native_libc.sh` passed. Not run: the core's own `make check`
+(include check), Machcompat's `make frostlib` build, Android apps or games,
+and cycle measurements on a quiet machine or on hosts with lower IPC.
+
 ## Shared effects for straight-line SIMD (2026-12-19)
 
 The first four declarations cover vector logic, MOVI/MVNI, immediate ORR/BIC

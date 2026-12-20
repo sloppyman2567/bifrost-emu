@@ -96,7 +96,8 @@ A fault or side exit in between still publishes the earlier value.
 ### Registered native memory faults
 
 Native memory accesses use the guest window. Tagged accesses normalize a copy of the address
-and retain the required bounds and page checks. Eligible untagged Linux accesses can use the
+and retain the required bounds and page checks. A loop keeps the bit count for that in a spare
+register, and an access to the same address right after a checked one reuses its normalized copy. Eligible untagged Linux accesses can use the
 shared JIT's unchecked fast path; it isn't the tagged Android path or a sandbox boundary.
 Software checks cover pages tracked through userfaultfd, where host protection alone can't
 express the guest state. A guarded scalar S/D store can write its cached XMM lane

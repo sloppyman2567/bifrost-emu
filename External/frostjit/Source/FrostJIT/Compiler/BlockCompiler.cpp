@@ -1103,6 +1103,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     {
         for (int i = 0; i < 32; i++) arch_pin_[i] = -1;
         pinned_host_regs_ = 0;
+        tag_count_reg_ = -1;
         keep_store_dest_ = false;
         bool no_selfloop = (mt_active() && dbg().no_chain) ||
             dbg().no_selfloop;
@@ -1197,6 +1198,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         emit_selfloop_stop_entry_check(start_pc);
         selfloop_stop_hoisted_ = true;
     }
+    // Every entry loads the loop's BZHI count (select_arch_pins); a repeat keeps it.
+    if (tag_count_reg_ >= 0) emit_mov_imm32_zext(tag_count_reg_, 56);
     // Record the block body start offset (after prologue). Used for
     // self-loop chaining: the selfloop slot is patched to jmp here.
     block_body_start_off_ = code_buf_used_;
