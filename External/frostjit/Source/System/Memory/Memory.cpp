@@ -512,6 +512,17 @@ void Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
             throw UnmappedMemory(at, write, true);
         if (__builtin_expect(flags & GUEST_PAGE_UFFD_MISSING, 0)) {
             if (flags & GUEST_PAGE_UFFD_REGISTERED) {
+                // As the kernel's fault takes the mapping lock: a move sets the flags first, and until it ends another
+                // CPU can still write the page through its old address. A handler let in now would copy the page
+                // without that write.
+                {
+                    std::shared_lock<std::shared_mutex> g(mu_);
+                    flags = direct_page_flags_[p].load(std::memory_order_acquire);
+                }
+                if ((flags & GUEST_PAGE_UFFD_BITS) != GUEST_PAGE_UFFD_BITS) {
+                    --p;  // filled or unregistered meanwhile: check this page again
+                    continue;
+                }
                 UnmappedMemory fault(at, write);
                 fault.uffd = true;
                 throw fault;
@@ -525,9 +536,8 @@ void Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
                        std::memory_order_acq_rel)) {
                 if (!(flags & GUEST_PAGE_UFFD_MISSING)) break;
                 if (flags & GUEST_PAGE_UFFD_REGISTERED) {
-                    UnmappedMemory fault(at, write);
-                    fault.uffd = true;
-                    throw fault;
+                    --p;  // registered meanwhile: check this page again, as above
+                    break;
                 }
             }
         }

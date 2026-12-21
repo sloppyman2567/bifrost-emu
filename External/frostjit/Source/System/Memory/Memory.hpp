@@ -261,6 +261,11 @@ public:
     // Missing-page tracking starts with the first userfaultfd and stays on.
     // The state lives in direct_page_flags_ for every guest page.
     void enable_uffd_tracking();
+    // Every registered missing page faults on the host too, so native code needs no software check to notice one.
+    // False once the host cannot do that (no userfaultfd or MREMAP_DONTUNMAP, unreadable pagemap, a refused call).
+    bool host_covers_missing() const { return host_covers_missing_.load(std::memory_order_acquire); }
+    // A page of anonymous guest memory: a host SIGBUS there is the host userfaultfd's, never a file's end.
+    bool anonymous_page(uint64_t addr) const;
     bool uffd_tracking() const { return uffd_tracking_.load(std::memory_order_acquire); }
     // For the periodic statistics: pages that need software checks now, how
     // often the flag went on, and whether it is sticky.
@@ -342,8 +347,8 @@ public:
     void set_host_page_moves(bool on) { host_page_moves_.store(on, std::memory_order_relaxed); }
     // ── Host userfaultfd (HostUserfault.cpp) ──────────────────────────
     // Once the caller's host SIGBUS handler passes the faults it does not
-    // claim to resolve_host_userfault, a guest-registered range that Bifrost
-    // empties is registered with the host kernel too.
+    // claim to resolve_host_userfault, every range the guest registers is
+    // registered with the host kernel too.
     static void enable_host_userfault();
     // True: run the faulting host access again. Async-signal-safe.
     static bool resolve_host_userfault(const void* address);
@@ -615,7 +620,12 @@ private:
     std::atomic<int> host_uffd_{kHostUffdUntried};  // -1: the host offers none
     std::map<uint64_t, uint64_t> host_armed_;
     bool open_host_userfault_locked();
-    void arm_host_userfault_locked(uint64_t lo, uint64_t hi);
+    bool arm_host_userfault_locked(uint64_t lo, uint64_t hi);  // false: not armed, and host_covers_missing() is off
+    std::atomic<bool> host_covers_missing_{false};
+    // Nonzero while a range is armed before its page flags say so: resolve_host_userfault waits.
+    std::atomic<int> host_arming_{0};
+    // Moves one run of equal permissions: by the host's page tables, in parts where it spans host mappings, else by copy.
+    void move_run_locked(uint64_t from, uint64_t to, uint64_t bytes, uint8_t prot, bool arm);
     void disarm_host_userfault_locked(uint64_t lo, uint64_t hi);
     bool host_armed_locked(uint64_t addr) const;
     // One page of a fill: 1 installed, 0 write it as usual, negative errno.
@@ -639,9 +649,9 @@ private:
             ? static_cast<uint8_t>(prot | GUEST_PROT_READ) : prot;
     }
     // A page native JIT code must not access through host protection alone:
-    // userfaultfd registered and missing (its host page may read zero; a range
-    // Bifrost emptied is also registered with the host, HostUserfault.cpp). Every other
-    // mapped page's host protection grants exactly its guest access.
+    // userfaultfd registered and missing (its host page may read zero, unless
+    // host_covers_missing(): it then faults there too, HostUserfault.cpp). Every
+    // other mapped page's host protection grants exactly its guest access.
     static constexpr bool software_check_page(uint8_t flags) {
         return (flags & PAGE_MAPPED) &&
                (flags & GUEST_PAGE_UFFD_BITS) == GUEST_PAGE_UFFD_BITS;
@@ -652,10 +662,11 @@ private:
     void set_page_flags_locked(uint64_t page, uint8_t flags);
     // The flag and the gate table together (JIT_WINDOW_LIMITS_OFF).
     void set_software_checks(bool on);
-    // Clear MISSING on pages in [lo, hi) that have a host page-table entry:
-    // native JIT code populates a discarded page without clearing the bit
-    // while the flag is clear. False when /proc/self/pagemap cannot be read.
-    bool refresh_missing_locked(uint64_t lo, uint64_t hi);
+    // Set MISSING on pages in [lo, hi) without a host page-table entry and
+    // clear it on filled ones: native JIT code populates a page without
+    // touching the bit. `armed` pages that hold only zeros are discarded so
+    // they fault. False when /proc/self/pagemap cannot be read.
+    bool refresh_missing_locked(uint64_t lo, uint64_t hi, bool armed);
     // Written under mu_; atomic for software_check_stats.
     std::atomic<uint64_t> software_check_pages_{0}, software_check_activations_{0};
     std::atomic<bool> software_checks_sticky_{false};

@@ -258,13 +258,24 @@ bool FrostJIT::redirect_memory_fault(int signo, void* raw_info, void* context) {
     return false;
 }
 
+void FrostJIT::keep_access_gate(uint64_t pc) {
+    tagged_accesses_.add(pc);
+    invalidate_range(pc, 4, CodeInvalidation::Map);
+}
+
 extern "C" uint64_t jit_fault_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc) {
     const int signo = pending_signo.exchange(0, std::memory_order_relaxed);
+    const uint64_t access_pc = cpu->pc, at = pending_address.load(std::memory_order_relaxed);
+    // A tag makes the host address non-canonical (SI_KERNEL, no address) or a kernel one, both outside the window.
+    const bool outside = signo == SIGSEGV &&
+        (pending_code.load(std::memory_order_relaxed) == SI_KERNEL || at >= emu->mem().window_size());
     if (signo && dbg().fault_trace)
         fprintf(stderr, "[jit-fault] tid=%d host-signal=%d guest-pc=0x%llx addr=0x%llx\n",
                 cpu->tid, signo, static_cast<unsigned long long>(cpu->pc),
                 static_cast<unsigned long long>(pending_address.load(std::memory_order_relaxed)));
-    if (signo == SIGBUS) {
+    // On anonymous memory the host userfaultfd faulted: the interpreter raises the guest's SIGBUS for a page that is still
+    // missing, after any move of it has ended, and otherwise makes the access.
+    if (signo == SIGBUS && !emu->mem().anonymous_page(at)) {
         // File-backed EOF faults cannot be replayed through Memory::read:
         // the host memcpy would fault again outside registered native code.
         const int code = pending_code.load(std::memory_order_relaxed);
@@ -279,6 +290,8 @@ extern "C" uint64_t jit_fault_step(ExecutionContext* emu, CPU* cpu, uint64_t blo
         // and allow an access repaired concurrently with the host fault.
         jit_interp_step(emu, cpu);
     }
+    if (outside)
+        if (FrostJIT* jit = FrostJIT::running(*emu)) jit->keep_access_gate(access_pc);
     return cpu->pc;
 }
 } // namespace arm64emu

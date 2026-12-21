@@ -211,16 +211,21 @@ A new history section can make an older "not measured" or "next section" line wr
   untagging again, but only when the cover is the last deferred guard and nothing was emitted since it ended (`DeferredGuard::end`,
   0 when the access wrote `effective`): its cold paths keep `effective` or strip its tag in place, so code emitted in between (a flag pack, a reload) must
   end the reuse. `jit_guard_stubs` (tagged pairs, `reverse_list`) covers it; a wrong reused address crashes the fixture.
-- Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without data TBI in
-  the shared JIT, while `Memory::uffd_tracking()` is off, outside recording, verification and store tracing. It relies on two things: guest pages
-  fault through host protection, and `redirect_memory_fault` takes a SIGSEGV at a registered site whatever its address (the interpreter replays the
-  access; SIGBUS keeps the window test, as it trusts the address). The userfaultfd syscall calls `Emulator::require_jit_guards`, which renews the JIT
-  (or invalidates it all when a retired instance still waits) so code that skipped the check stops being entered; code still running in a thread
-  until its next dispatch boundary is the remaining window, which no test covers. A new path that reads the gate or software checks must not assume
-  unguarded code checked. An address within `Memory::WINDOW_GUARD_GAP` below 2^64 wraps into the `PROT_NONE` gap below the window and faults; the
+- Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): in the shared JIT every plain scalar, pair, Q and lane access is compiled as
+  covered, outside recording, verification and store tracing. It needs a guest without data TBI or with `lazy_tags`, and either no userfaultfd yet or
+  `Memory::host_covers_missing()`. It relies on three things: guest pages fault through host protection, registered missing pages through the host's
+  userfaultfd, and `redirect_memory_fault` takes a SIGSEGV at a registered site whatever its address (the interpreter replays the
+  access; SIGBUS keeps the window test, as it trusts the address). A SIGBUS on anonymous memory is replayed as well, never raised directly: the
+  page may be filled by then. When the host cannot cover missing pages, the syscall that finds out calls `Emulator::require_jit_guards`, which renews
+  the JIT (or invalidates it all when a retired instance still waits); code still running in a thread until its next dispatch boundary is the
+  remaining window, which no test covers. A new path that reads the gate or software checks must not assume unguarded code checked.
+- A tagged address faults in unguarded code every time, so `jit_fault_step` gives that access its gate back (`keep_access_gate`: its pc goes into
+  `tagged_accesses_` and its blocks are retired). Without it Scudo's tagged chunk headers took 1.8 million faults in one Android container test, with
+  it 8. `PcFilter` never forgets and may answer yes for another pc, which only costs a compare. A fresh JIT instance learns them again.
+- An address within `Memory::WINDOW_GUARD_GAP` below 2^64 wraps into the `PROT_NONE` gap below the window and faults; the
   header page sits under that gap, so nothing may be mapped in it. `jit_wild_pointer` covers wild addresses, `jit_window_bounds` (entry
-  `window_bounds`, which `--filter jit` misses) the wrap into the gap; `test_userfaultfd` warms its hot loop before opening the userfaultfd, and fails
-  without the renewal.
+  `window_bounds`, which `--filter jit` misses) the wrap into the gap, `test_userfaultfd` and `userfaultfd_threads` missing pages. Where the host
+  covers missing pages those fixtures' plain accesses stay unguarded with a userfaultfd open: `make verify` is what runs them with the gate.
 - The disk cache's per-block record is `NativeBody`, packed by `pack_body` and read by `unpack_body` (`CacheRecording.cpp`); bump the
   format version in `PersistentCache.cpp` (and `test_jit_disk_cache.sh`) when it or a recorded slot's encoding changes.
 - A pair (`LDP`/`STP`/`LDPSW`) uses the native guarded path. Its translation must

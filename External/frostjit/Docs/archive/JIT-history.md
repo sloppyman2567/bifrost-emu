@@ -2,6 +2,45 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Android accesses without the bounds check (2026-12-21)
+
+Bifrost `c54f9bb8` plus this change, headless release build on a Ryzen 7 5800X3D, Linux 7.3.
+With the late tag strip a tagged address is caught by the compare; without the
+compare it is non-canonical and faults. So Android's plain accesses can use the
+unguarded path Linux programs had. Two things stood in the way.
+
+Scudo tags its chunk headers. With no fallback the Java test took 125,986 faults and
+the container test 1,778,839. An access that faults on a tag now gets its gate back:
+64 and 8 faults.
+
+ART opens a userfaultfd at startup, and registered missing pages were only software
+flags in some cases: ranges registered with data in them, pages a huge page had filled,
+pages never touched. The last were wrong with the gate too (128 of 256 pages read zero
+in `c54f9bb8`). Every registered range is now armed on the host before pagemap is read.
+
+A stress test with writers during moves then lost single writes. A thread on checked
+code saw the MISSING flags before the host move ended, and its handler copied a page
+another CPU was still writing through its old translation. `check_access` now takes the
+memory lock before it reports the page.
+
+CPU time, user plus kernel, against `c54f9bb8`, disk cache off, alternating pairs:
+
+| Java test | CPU time | wall time |
+|---|---|---|
+| CMC collector (what apps use), 4 pairs | -34% to -36% | -28% to -31% |
+| CC collector, 5 pairs | -22% to -24% | -18% to -22% |
+
+With and without the check in one binary, user cycles only: CoreMark -6% (21 pairs,
+-11% to +18%) and containers -6% (127 pairs, -28% to +53%), both noisy.
+
+56 Java runs with CMC on an overloaded CPU gave the right result, half the loops with the
+disk cache on. With userfaultfd blocked by seccomp every access keeps its gate, and both this
+build and `c54f9bb8` lose a write a few times in ten thousand moves. The stress test makes
+fewer moves than before (2,338 and 2,088 in 4 s against 2,727 and 2,797): unchecked accesses
+find each missing page through a host fault. One Umamusume session ran over 18 minutes without
+a crash; no frame times were taken. Not tested: any other kernel (6.x is what most
+distributions ship), Intel hosts, other games.
+
 ## Disk cache records on its own thread (2026-12-21)
 
 Bifrost `c4424703` plus this change, headless release build on a Ryzen 7 5800X3D.

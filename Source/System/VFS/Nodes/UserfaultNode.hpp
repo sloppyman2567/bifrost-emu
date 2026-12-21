@@ -7,7 +7,7 @@
 // fs/userfaultfd.c and mm/userfaultfd.c. Missing-page state lives in
 // Memory's direct-window page flags; touching a missing registered page
 // raises SIGBUS BUS_ADRERR from the interpreter or the JIT memory guard, or
-// from the host kernel for an access already past its check (HostUserfault.cpp).
+// from the host kernel for an access without one or already past it (HostUserfault.cpp).
 //
 // Not implemented: fault events read() from the descriptor (a context
 // without UFFD_FEATURE_SIGBUS cannot register), write-protect and minor

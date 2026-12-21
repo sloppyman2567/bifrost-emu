@@ -7,14 +7,16 @@
  * and both directions. QEMU 11.1 reports these addresses the same way. (Lower
  * out-of-window addresses such as 2^47 are not used: QEMU reports si_addr 0
  * for them.) Guarded code compares each access with the bound for its width,
- * read from the window's header page. Unguarded code (a Linux guest before
- * any userfaultfd) has no compare: base + address wraps below the window, and
+ * read from the window's header page. Unguarded code
+ * (FrostJIT::access_unguarded) has no compare: base + address wraps below the window, and
  * these accesses must fault in the PROT_NONE guard gap there
  * (Memory::WINDOW_GUARD_GAP, 1 GiB) instead of touching the header page.
  *
  * The checks run again while a userfaultfd-registered page is missing: then
- * the header-page gate reads 0, every access takes the checked path, and that
- * path must still compare with the real window bound.
+ * the header-page gate reads 0, every guarded access takes the checked path,
+ * and that path must still compare with the real window bound. Accesses stay
+ * unguarded there too where the host's userfaultfd covers missing pages; make
+ * verify runs them guarded.
  */
 #define _GNU_SOURCE
 #include <fcntl.h>

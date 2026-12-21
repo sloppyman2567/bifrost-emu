@@ -29,9 +29,10 @@ namespace arm64emu {
 // Scalar native accesses use allocator-selected scratch registers. Only the
 // cold exit spills live state for a C call; successful accesses retain all
 // other mappings.
-bool FrostJIT::access_unguarded() const {
-    return core_->renewable_ && fault_sites_ && guest_memory_ && !data_tbi() && !guest_memory_->uffd_tracking() &&
-           !recording_ && !dbg().jit_verify && !dbg().need_store_pc();
+bool FrostJIT::access_unguarded(uint64_t pc) const {
+    return core_->renewable_ && fault_sites_ && guest_memory_ && (!data_tbi() || lazy_tags()) &&
+           (!guest_memory_->uffd_tracking() || guest_memory_->host_covers_missing()) &&
+           !recording_ && !dbg().jit_verify && !dbg().need_store_pc() && !core_->tagged_accesses_.may_contain(pc);
 }
 bool FrostJIT::lazy_tags() const {
     return data_tbi() && guest_memory_->late_tag_strip() && !recording_;
@@ -87,13 +88,14 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // The access stays a registered fault site, so a host fault still recovers through its fault exit. An
     // acquire load keeps its alignment check, which is not part of the gate.
     // In unguarded mode (access_unguarded) every plain access is compiled the same way.
-    const bool unguarded = defer_guards_ && decoded.cls != InstClass::LDAR && access_unguarded();
+    const bool unguarded = defer_guards_ && decoded.cls != InstClass::LDAR && access_unguarded(inst.arm_pc);
+    const bool tagged = data_tbi() && !unguarded;
     // A tagged integer LDP/STP can share one bounds and page test. The
     // first access must cover the entire pair before either access runs.
     // Leave the two native accesses and both recovery sites intact.
     // A core built before tagged addresses were enabled might have
     // invalidated instead of renewing. It keeps its old scalar path.
-    const bool pair = data_tbi() && !decoded.is_vec && use_cold_stubs() && pair_stubs_ready_ &&
+    const bool pair = tagged && !decoded.is_vec && use_cold_stubs() && pair_stubs_ready_ &&
         decoded.cls == (load ? InstClass::LDP : InstClass::STP) &&
         (mp.width == 4 || mp.width == 8) && cur_insts_ && skip_fixups_.empty() &&
         !recording_;
@@ -120,7 +122,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     bool keep_host_nzcv = false;
     if (unguarded && flags_in_host_ && !fp_raw_flags_live() && !nzcv_lazy_.active &&
         flag_scan_active_ && skip_fixups_.empty() && cur_insts_ && !decoded.is_vec &&
-        !decoded.writeback && !decoded.pc_relative && !data_tbi() &&
+        !decoded.writeback && !decoded.pc_relative && !tagged &&
         (!load || !sext_load_requested(inst))) {
         for (size_t i = cur_op_index_ + 1; i < cur_insts_->size() && i <= cur_op_index_ + 5; ++i) {
             const auto& next = (*cur_insts_)[i];
@@ -191,7 +193,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // scratch. The cover proves the same base value and offset.
     int same = -1;
     int32_t same_disp = 0;
-    if (covered && prior < 0 && data_tbi() && defer_guards_ && !deferred_guards_.empty() &&
+    if (covered && prior < 0 && tagged && defer_guards_ && !deferred_guards_.empty() &&
         cur_op_index_ < guard_cover_.size()) {
         const DeferredGuard& prev = deferred_guards_.back();
         if (prev.end && prev.end == code_buf_used_ && guard_cover_[cur_op_index_] == prev.state.op_index &&
@@ -202,13 +204,13 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     }
     // With no gate or page checks, only the access needs the sum. A tagged
     // pointer still needs the addition before removing the top byte.
-    const bool fold_offset = covered && !data_tbi();
+    const bool fold_offset = covered && !tagged;
     const int32_t disp = same >= 0 ? same_disp : prior >= 0 ? mp.width : fold_offset ? static_cast<int32_t>(offset) : 0;
     // A dying address temporary is already a private copy. Retire its
     // owner before masking it in place, keeping the host pinned until
     // after the load. Never change an architectural or passable value,
     // or an implicit input to a fault snapshot.
-    const bool consume = same < 0 && load && !mp.offset && data_tbi() && !bzhi && defer_guards_ &&
+    const bool consume = same < 0 && load && !mp.offset && tagged && !bzhi && defer_guards_ &&
         !decoded.is_vec && decoded.cls != InstClass::LDP && decoded.cls != InstClass::LDAR &&
         !rp_mirrors_ && carry_writes_.empty() && !(outer & (1u << address)) &&
         inst.src1 > 32 && inst.src1 != inst.dest && reg_vreg_[address] == inst.src1 &&
@@ -219,7 +221,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     } else if (consume) {
         kill_vreg(inst.src1);
         if (!lazy_tag) emit_untag_data_address(effective, true);
-    } else if (prior < 0 && !fold_offset && (mp.offset || data_tbi())) {
+    } else if (prior < 0 && !fold_offset && (mp.offset || tagged)) {
         effective = regs.scratch();
         // WIN_REG holds the window base here: the bound compare below reads its header page too.
         if (!mp.offset && bzhi) {
@@ -403,7 +405,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     const bool list = lane < 0 && count >= 2 && count <= 4 &&
         (load || !inst.st16_params().broadcast);
     if (count != 1 && !list) return false;
-    const bool unguarded = !list && access_unguarded();
+    const bool unguarded = !list && access_unguarded(inst.arm_pc);
     if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
 
     // LDP/STP Q produces two adjacent accesses from a single instruction.

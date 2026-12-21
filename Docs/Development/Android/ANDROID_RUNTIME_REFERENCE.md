@@ -2044,10 +2044,14 @@ never compacts; the Activity probe does.
 Threads still run during that pause: ART registers linear alloc before moving
 it for that reason. So the move shows the destination to no one until its pages
 have arrived, `UFFDIO_COPY` reads its source under the same lock that installs
-it, and a registered range Bifrost empties is registered with the host's
-userfaultfd too (`HostUserfault.cpp`), which faults a thread that had already
-passed its software check. Where the host offers no userfaultfd, only that last
-window stays open.
+it, and every range ART registers is registered with the host's userfaultfd too
+(`HostUserfault.cpp`). Most translated accesses skip the software check and rely
+on that fault; a missing page is reported only once a running move has ended.
+Where the host offers no userfaultfd, every access keeps its check, and a thread
+that has just passed one can still lose a write to the move.
+
+ART picks this collector from `ro.dalvik.vm.enable_uffd_gc`. A bare ART root without
+that property runs the concurrent copying collector, which moves nothing this way.
 
 ### Managed framework service modules (2026-10-09)
 

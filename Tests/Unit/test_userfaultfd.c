@@ -203,8 +203,8 @@ static void check_readonly_move(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     page = (size_t)sysconf(_SC_PAGESIZE);
-    // Warm sum_pages before any userfaultfd exists: under bifrost-emu a Linux guest's JIT then compiles plain accesses without their
-    // check, and opening the userfaultfd below must replace that code, or the hot loop over missing pages reads zeros instead of faulting.
+    // Warm sum_pages before any userfaultfd exists: under bifrost-emu the JIT compiles its plain accesses without their check, so the hot
+    // loop over missing pages below must fault on the host, or be replaced where the host has no userfaultfd, instead of reading zeros.
     char *early = mmap(NULL, PAGES * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     long early_sum = 0;
     for (int i = 0; i < PAGES; i++) early[i * page + 8] = 1;
@@ -510,6 +510,27 @@ int main(void) {
         from = saved_from;
         munmap(mixed, 3 * page);
         close(fd);
+    }
+    // Pages never touched before a partly filled range is registered are missing too.
+    {
+        char *saved_heap = heap;
+        heap = mmap(NULL, PAGES * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(heap != MAP_FAILED);
+        madvise(heap, PAGES * page, MADV_NOHUGEPAGE);  // natively a huge page would fill them all
+        heap[0] = 1;
+        heap[2 * page] = 3;
+        reg = (struct uffdio_register){.range = {.start = (uintptr_t)heap, .len = PAGES * page},
+                                       .mode = UFFDIO_REGISTER_MODE_MISSING};
+        CHECK(ioctl(uffd, UFFDIO_REGISTER, &reg) == 0);
+        prior_faults = faults;
+        zero_fill = 1;
+        CHECK(heap[0] == 1 && heap[2 * page] == 3 && faults == prior_faults);
+        CHECK(heap[page] == 0 && heap[3 * page] == 0 && faults == prior_faults + 2);
+        zero_fill = 0;
+        CHECK(ioctl(uffd, UFFDIO_UNREGISTER, &(struct uffdio_range){
+            .start = (uintptr_t)heap, .len = PAGES * page}) == 0);
+        munmap(heap, PAGES * page);
+        heap = saved_heap;
     }
     CHECK(bad_faults == 0);
     close(uffd);

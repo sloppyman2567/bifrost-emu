@@ -352,6 +352,8 @@ UNIT_TESTS=(
     "memory_allocation_room|Scripts/Testing/test_memory_allocation_room.sh||120|memory_allocation_room: ALL PASS|HOST_JIT"
     # MREMAP_DONTUNMAP of a 1 GiB pool: the host page-table move matches the copy and costs less than half of it.
     "memory_dontunmap|Scripts/Testing/test_memory_dontunmap.sh||120|memory_dontunmap: ALL PASS|HOST_JIT"
+    # Threads write a range while it is registered, moved away and refilled: no write is lost and no old page comes back.
+    "userfaultfd_threads|Scripts/Testing/test_userfaultfd_threads.sh||60|userfaultfd_threads: ALL PASS|HOST_JIT"
     "late_tls|Scripts/Testing/test_late_tls.sh||60|late TLS regression: PASS|HOST_JIT"
     "missing_symbol|Scripts/Testing/test_missing_symbol.sh||120|missing_symbol: ALL PASS|HOST_JIT"
     "rootfs_profile|Scripts/Testing/test_rootfs_profile.sh||60|PASS uninstall removes the profile|HOST_JIT"

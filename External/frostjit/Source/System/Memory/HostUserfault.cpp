@@ -1,12 +1,11 @@
 // HostUserfault.cpp — the host kernel's userfaultfd behind guest SIGBUS-mode registrations.
 //
-// Missing pages are software flags that every access checks before it touches memory. A check can pass just before
-// another thread empties the page, and the access then reads the empty host page. ART's CMC GC relies on the kernel
-// there: it registers linear alloc before moving it because suspended threads may still run (mark_compact.cc,
-// KernelPreparation). So a range the guest holds registered is registered with the host kernel too (SIGBUS feature,
-// user mode) before Bifrost empties it. A late access then faults, the JIT's fault handler turns it into the guest's
-// SIGBUS, and UFFDIO_COPY/ZEROPAGE install pages in one step. The software flags stay the authority: where the host
-// offers no userfaultfd (before Linux 4.14, seccomp), nothing is armed and they work alone.
+// Missing pages are software flags, and every range the guest registers is registered with the host kernel too (SIGBUS
+// feature, user mode). Native code that skips the software check (FrostJIT::access_unguarded) relies on the host fault alone.
+// Checked code needs it as well: a check can pass just before another thread empties the page, and ART's CMC GC registers
+// linear alloc before moving it because suspended threads may still run (mark_compact.cc, KernelPreparation). The JIT's fault
+// handler turns the fault into the guest's SIGBUS, and UFFDIO_COPY/ZEROPAGE install pages in one step. Where the host offers
+// no userfaultfd (before Linux 4.14, seccomp), nothing is armed, host_covers_missing() is false and the flags work alone.
 //
 // Armed means registered on the host. Every path that maps over, copies out of or unregisters a range disarms it
 // first, so the emulator never meets its own registration while it holds mu_.
@@ -63,13 +62,20 @@ bool Memory::open_host_userfault_locked() {
     return opened >= 0;
 }
 
-void Memory::arm_host_userfault_locked(uint64_t lo, uint64_t hi) {
-    if (lo >= hi || !open_host_userfault_locked()) return;
+bool Memory::arm_host_userfault_locked(uint64_t lo, uint64_t hi) {
+    if (lo >= hi) return true;
+    if (!open_host_userfault_locked()) {
+        host_covers_missing_.store(false, std::memory_order_release);
+        return false;
+    }
     uffdio_register range{};
     range.range.start = reinterpret_cast<uintptr_t>(direct_window_ + lo);
     range.range.len = hi - lo;
     range.mode = UFFDIO_REGISTER_MODE_MISSING;
-    if (::ioctl(host_uffd_.load(std::memory_order_relaxed), UFFDIO_REGISTER, &range)) return;
+    if (::ioctl(host_uffd_.load(std::memory_order_relaxed), UFFDIO_REGISTER, &range)) {
+        host_covers_missing_.store(false, std::memory_order_release);
+        return false;
+    }
     // Keep host_armed_ disjoint and coalesced.
     auto it = host_armed_.upper_bound(lo);
     if (it != host_armed_.begin() && std::prev(it)->second >= lo) --it;
@@ -79,6 +85,7 @@ void Memory::arm_host_userfault_locked(uint64_t lo, uint64_t hi) {
         it = host_armed_.erase(it);
     }
     host_armed_.emplace(lo, hi);
+    return true;
 }
 
 void Memory::disarm_host_userfault_locked(uint64_t lo, uint64_t hi) {
@@ -158,6 +165,10 @@ bool Memory::resolve_host_userfault(const void* address) {
     const uint64_t page = (at - base) / PAGE_SIZE;
     const std::atomic<uint8_t>& flags = mem->direct_page_flags_[page];
     const uint64_t start = monotonic_ns();
+    const timespec nap{0, 50000};
+    // Armed, but the flags are not written yet: they say nothing about this page.
+    while (mem->host_arming_.load(std::memory_order_acquire) && monotonic_ns() - start < 1000000000u)
+        ::nanosleep(&nap, nullptr);
     if (!software_check_page(flags.load(std::memory_order_acquire))) {
         // Filled or unregistered since the fault: run the access again. One that keeps faulting is not ours.
         static thread_local uint64_t last_page = ~0ull, since = 0;
@@ -169,7 +180,6 @@ bool Memory::resolve_host_userfault(const void* address) {
         }
         return ++repeats <= 64;
     }
-    const timespec nap{0, 50000};
     while (monotonic_ns() - start < 1000000000u) {
         ::nanosleep(&nap, nullptr);
         if (!software_check_page(flags.load(std::memory_order_acquire))) return true;

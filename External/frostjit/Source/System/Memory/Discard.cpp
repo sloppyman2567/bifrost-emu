@@ -158,9 +158,25 @@ void Memory::enable_uffd_tracking() {
         set_software_checks(true);
     }
     if (fd >= 0) ::close(fd);
+    // A probe move of one page: Linux before 5.7 has no MREMAP_DONTUNMAP.
+    bool moves = false;
+    if (host_page_moves_.load(std::memory_order_relaxed)) {
+        void* probe = ::mmap(nullptr, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (probe != MAP_FAILED) {
+            moves = ::mremap(probe, PAGE_SIZE, PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP,
+                             static_cast<uint8_t*>(probe) + PAGE_SIZE) != MAP_FAILED;
+            ::munmap(probe, 2 * PAGE_SIZE);
+        }
+    }
+    host_covers_missing_.store(moves && !software_checks_sticky_ && open_host_userfault_locked(), std::memory_order_release);
     uffd_tracking_.store(true, std::memory_order_release);
 }
-bool Memory::refresh_missing_locked(uint64_t lo, uint64_t hi) {
+bool Memory::anonymous_page(uint64_t addr) const {
+    std::shared_lock<std::shared_mutex> g(mu_);
+    uint8_t prot = 0;
+    return addr < window_size_ && !file_page_locked(addr) && mapping_prot_at_locked(addr, prot);
+}
+bool Memory::refresh_missing_locked(uint64_t lo, uint64_t hi, bool armed) {
     // A guest write gives a discarded page a host page-table entry: present
     // (bit 63) or swapped (bit 62) in /proc/self/pagemap
     // (Documentation/admin-guide/mm/pagemap.rst). The host's own entries are
@@ -168,17 +184,14 @@ bool Memory::refresh_missing_locked(uint64_t lo, uint64_t hi) {
     // untouched neighbours (seen in Umamusume, where ART's moving space then
     // read zeros instead of faulting). Those are all zero, so a page counts as
     // populated only with nonzero contents; one the guest touched but left
-    // zero stays missing. /proc/self is opened per call: a descriptor kept
+    // zero stays missing. A page without an entry is missing whether or not it
+    // was ever discarded. /proc/self is opened per call: a descriptor kept
     // across fork would read the parent.
     int fd = -1;
     constexpr uint64_t kPresentOrSwapped = 3ull << 62;
     constexpr uint64_t kBatch = 512;
     uint64_t entries[kBatch];
     for (uint64_t p = lo / PAGE_SIZE; p < hi / PAGE_SIZE;) {
-        if (!(direct_page_flags_[p].load(std::memory_order_relaxed) & GUEST_PAGE_UFFD_MISSING)) {
-            ++p;
-            continue;
-        }
         if (fd < 0 && (fd = ::open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC)) < 0) return false;
         const uint64_t count = std::min(kBatch, hi / PAGE_SIZE - p);
         const uint64_t host_page = reinterpret_cast<uintptr_t>(direct_window_) / PAGE_SIZE + p;
@@ -191,9 +204,13 @@ bool Memory::refresh_missing_locked(uint64_t lo, uint64_t hi) {
         for (uint64_t i = 0; i < count; ++i) {
             const uint8_t flags = direct_page_flags_[p + i].load(std::memory_order_relaxed);
             // PAGE_MAPPED: the host page is readable (PROT_NONE pages are not).
-            if ((flags & GUEST_PAGE_UFFD_MISSING) && (flags & PAGE_MAPPED) &&
-                (entries[i] & kPresentOrSwapped) && !page_is_zero(direct_window_ + (p + i) * PAGE_SIZE))
-                set_page_flags_locked(p + i, flags & ~GUEST_PAGE_UFFD_MISSING);
+            if (!(entries[i] & kPresentOrSwapped)) {
+                if (!(flags & GUEST_PAGE_UFFD_MISSING)) set_page_flags_locked(p + i, flags | GUEST_PAGE_UFFD_MISSING);
+            } else if ((flags & GUEST_PAGE_UFFD_MISSING) && (flags & PAGE_MAPPED)) {
+                uint8_t* page = direct_window_ + (p + i) * PAGE_SIZE;
+                if (!page_is_zero(page)) set_page_flags_locked(p + i, flags & ~GUEST_PAGE_UFFD_MISSING);
+                else if (armed) (void)::madvise(page, PAGE_SIZE, MADV_DONTNEED);  // a host page there would not fault
+            }
         }
         p += count;
     }
@@ -219,20 +236,22 @@ int Memory::uffd_register(uint64_t addr, uint64_t len, bool registered) {
     if (ranges.empty()) return -EINVAL;
     for (const auto& [lo, hi] : ranges) {
         if (!registered) disarm_host_userfault_locked(lo, hi);
-        if (registered && !refresh_missing_locked(lo, hi) && !software_checks_sticky_) {
-            software_checks_sticky_ = true;
-            set_software_checks(true);
+        // Armed first: from here on only a fill can populate a page, so what pagemap says stays true.
+        if (registered) {
+            host_arming_.fetch_add(1, std::memory_order_acq_rel);
+            const bool armed = arm_host_userfault_locked(lo, hi);
+            if (!refresh_missing_locked(lo, hi, armed) && !software_checks_sticky_) {
+                software_checks_sticky_ = true;
+                set_software_checks(true);
+                host_covers_missing_.store(false, std::memory_order_release);
+            }
         }
-        bool empty = registered;
         for (uint64_t p = lo / PAGE_SIZE; p < hi / PAGE_SIZE; ++p) {
             const uint8_t flags = direct_page_flags_[p].load(std::memory_order_relaxed);
-            empty = empty && (flags & GUEST_PAGE_UFFD_MISSING);
             set_page_flags_locked(p, registered ? (flags | GUEST_PAGE_UFFD_REGISTERED)
                                                 : (flags & ~GUEST_PAGE_UFFD_REGISTERED));
         }
-        // ART registers its object heap right after moving it away: a range with nothing in it is armed at once.
-        // One that still holds pages is armed when they are moved or discarded.
-        if (empty) arm_host_userfault_locked(lo, hi);
+        if (registered) host_arming_.fetch_sub(1, std::memory_order_acq_rel);
     }
     return 0;
 }
@@ -300,6 +319,38 @@ int64_t Memory::uffd_fill(uint64_t dst, uint64_t src, uint64_t len, bool copy) {
     }
     return filled;
 }
+void Memory::move_run_locked(uint64_t from, uint64_t to, uint64_t bytes, uint8_t prot, bool arm) {
+    // The host move keeps each page's bytes and its run's host protection.
+    if (host_page_moves_.load(std::memory_order_relaxed)) {
+        if (::mremap(direct_window_ + from, bytes, bytes, MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP,
+                     direct_window_ + to) != MAP_FAILED) return;
+        const int error = errno;
+        // Kernels that unmap the destination before they refuse leave a hole there (mm/mremap.c mremap_to).
+        if (::mmap(direct_window_ + to, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+                   -1, 0) == MAP_FAILED) throw std::bad_alloc();
+        (void)set_direct_prot(to, to + bytes, prot);
+        if (error == EFAULT && bytes > PAGE_SIZE) {  // spans host mappings: each part lies in fewer of them
+            const uint64_t half = bytes / PAGE_SIZE / 2 * PAGE_SIZE;
+            move_run_locked(from, to, half, prot, arm);
+            move_run_locked(from + half, to + half, bytes - half, prot, arm);
+            return;
+        }
+    }
+    host_covers_missing_.store(false, std::memory_order_release);  // a copy is not atomic to native code
+    disarm_host_userfault_locked(from, from + bytes);  // the copy reads missing pages too
+    const bool raise = !(prot & GUEST_PROT_WRITE) || !(prot & (GUEST_PROT_READ | GUEST_PROT_EXEC));
+    if (raise) (void)set_direct_prot(from, from + bytes, PROT_READ | PROT_WRITE);
+    (void)set_direct_prot(to, to + bytes, PROT_READ | PROT_WRITE);
+    zero_range_locked(to, to + bytes, true);
+    for (uint64_t at = 0; at < bytes; at += PAGE_SIZE)
+        if (!page_is_zero(direct_window_ + from + at))
+            std::memcpy(direct_window_ + to + at, direct_window_ + from + at, PAGE_SIZE);
+    if (raise) (void)set_direct_prot(from, from + bytes, prot);
+    (void)set_direct_prot(to, to + bytes, prot);
+    if (arm) arm_host_userfault_locked(from, from + bytes);  // before the pages go
+    // Private anonymous pages read back as zero, as after Linux's move.
+    (void)::madvise(direct_window_ + from, bytes, MADV_DONTNEED);
+}
 int64_t Memory::mremap_dontunmap(uint64_t old_addr, uint64_t len, uint64_t fixed_addr) {
     // ART's CMC moves its heap into a from-space reservation placed anywhere.
     // Linux moves page tables (mm/mremap.c move_vma), so untouched pages cost
@@ -357,7 +408,8 @@ int64_t Memory::mremap_dontunmap(uint64_t old_addr, uint64_t len, uint64_t fixed
     // destination at once (ART compacts linear alloc out of the shadow pool). So the destination shows no access
     // until its pages have arrived: such a read waits (check_access takes mu_) instead of returning what was there
     // before, which the handler would install. Only the flags hide it: lowering the host permissions could fault
-    // emulator code that had already passed its check.
+    // emulator code that had already passed its check. Native code that skips the check gets there only through a
+    // fault, and check_access reports none before the move is over.
     if (track && std::any_of(flags.begin(), flags.end(),
                              [](uint8_t f) { return (f & GUEST_PAGE_UFFD_REGISTERED) != 0; })) {
         for (uint64_t i = 0; i < pages; ++i) {
@@ -397,28 +449,7 @@ int64_t Memory::mremap_dontunmap(uint64_t old_addr, uint64_t len, uint64_t fixed
         // check, once the move has emptied the page.
         const bool arm = track && registered;
         if (arm) arm_host_userfault_locked(from, from + bytes);
-        // The host move keeps each page's bytes and its run's host protection.
-        // A refused move changes nothing, so the run is copied instead.
-        const bool moved = host_page_moves_.load(std::memory_order_relaxed) &&
-                           ::mremap(direct_window_ + from, bytes, bytes,
-                                    MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP,
-                                    direct_window_ + to) != MAP_FAILED;
-        if (!moved) {
-            disarm_host_userfault_locked(from, from + bytes);  // the copy reads missing pages too
-            const bool raise = !(prot & GUEST_PROT_WRITE) ||
-                               !(prot & (GUEST_PROT_READ | GUEST_PROT_EXEC));
-            if (raise) (void)set_direct_prot(from, from + bytes, PROT_READ | PROT_WRITE);
-            (void)set_direct_prot(to, to + bytes, PROT_READ | PROT_WRITE);
-            zero_range_locked(to, to + bytes, true);
-            for (uint64_t at = 0; at < bytes; at += PAGE_SIZE)
-                if (!page_is_zero(direct_window_ + from + at))
-                    std::memcpy(direct_window_ + to + at, direct_window_ + from + at, PAGE_SIZE);
-            if (raise) (void)set_direct_prot(from, from + bytes, prot);
-            (void)set_direct_prot(to, to + bytes, prot);
-            if (arm) arm_host_userfault_locked(from, from + bytes);  // before the pages go
-            // Private anonymous pages read back as zero, as after Linux's move.
-            (void)::madvise(direct_window_ + from, bytes, MADV_DONTNEED);
-        }
+        move_run_locked(from, to, bytes, prot, arm);
         // Publish the destination now its pages are there. The moved page keeps its permissions and a missing page
         // stays missing; the new VMA is not registered (no UFFD_FEATURE_EVENT_REMAP). Release order: a guard that
         // sees the page present sees its bytes.

@@ -184,7 +184,7 @@ static void access_past_check() {
         }
         // A registered range that is discarded, and one with nothing in it when registered (ART's object heap).
         m.store<uint64_t>(pool, 11);
-        check(m.uffd_register(pool, SIZE, true) == 0 && !m.host_userfault_armed(pool), "a range with data is not armed");
+        check(m.uffd_register(pool, SIZE, true) == 0 && m.host_userfault_armed(pool), "a range with data is armed as it is registered");
         m.madvise_dontneed(pool, PAGE);
         check(m.host_userfault_armed(pool), "a discard arms the registered pages");
         std::thread refill = filled_later(pool, shadow, true);
@@ -204,6 +204,21 @@ static void access_past_check() {
                   *reinterpret_cast<const volatile uint64_t*>(m.direct_window() + again) == 0,
               "a new mapping over an armed range is ordinary memory");
     }
+}
+
+// One run of equal guest permissions can span several host mappings, which the host refuses to move at once.
+static void move_across_host_mappings() {
+    Memory m(false, Memory::WINDOW_SIZE_MIN);
+    m.enable_uffd_tracking();
+    constexpr uint64_t PAGES = 13;
+    const uint64_t pool = m.mmap_alloc(PAGES * PAGE, 0, true, READ_WRITE), shadow = m.mmap_alloc(PAGES * PAGE, 0, true, READ_WRITE);
+    for (uint64_t p = 0; p < PAGES; ++p) m.store<uint64_t>(pool + p * PAGE, p + 1);
+    check(::madvise(const_cast<uint8_t*>(m.direct_window()) + pool + 5 * PAGE, 3 * PAGE, MADV_DONTDUMP) == 0, "split the host mapping");
+    check(m.mremap_dontunmap(pool, PAGES * PAGE, shadow) == static_cast<int64_t>(shadow), "move across host mappings");
+    bool moved = true;
+    for (uint64_t p = 0; p < PAGES; ++p)
+        moved &= m.load<uint64_t>(shadow + p * PAGE) == p + 1 && m.load<uint64_t>(pool + p * PAGE) == 0;
+    check(moved, "every part arrives and leaves the old range empty");
 }
 
 // Whether this host moves page tables with MREMAP_DONTUNMAP (Linux 5.7 and later).
@@ -227,6 +242,7 @@ int main() {
     else
         std::puts("memory_dontunmap: this kernel has no MREMAP_DONTUNMAP; both runs copied");
     destination_during_move();
+    move_across_host_mappings();
     access_past_check();  // last: arming stays enabled for the process
     std::puts("memory_dontunmap: ALL PASS");
     return 0;

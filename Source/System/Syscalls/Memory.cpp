@@ -412,7 +412,9 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             if (a3 & DONTUNMAP) {
                 // Pages move; the old range stays mapped and becomes empty
                 // (zero, or userfaultfd-missing). Used by ART's CMC GC.
+                const bool covered = mem_.host_covers_missing();
                 const int64_t moved = mem_.mremap_dontunmap(old_addr, old_len, fixed ? a4 : 0);
+                if (covered && !mem_.host_covers_missing()) emu.require_jit_guards();
                 if (moved > 0) {
                     emu.invalidate_jit_range(old_addr, old_len, CodeInvalidation::Remap);
                     emu.invalidate_jit_range(static_cast<uint64_t>(moved), old_len, CodeInvalidation::Remap);
@@ -469,7 +471,9 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // (AllocBlock: full). MADV_REMOVE (9) is not a hint either:
             // see Memory::madvise_remove. Other advices stay no-op.
             if ((int64_t)a2 == 4 /* MADV_DONTNEED */) {
+                const bool covered = mem_.host_covers_missing();
                 mem_.madvise_dontneed(a0, a1);
+                if (covered && !mem_.host_covers_missing()) emu.require_jit_guards();
                 emu.invalidate_jit_range(a0, a1, CodeInvalidation::Discard);
             } else if ((int64_t)a2 == 9 /* MADV_REMOVE */) {
                 const int error = mem_.madvise_remove(a0, madvise_len);

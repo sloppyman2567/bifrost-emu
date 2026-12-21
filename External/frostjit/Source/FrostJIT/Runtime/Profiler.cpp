@@ -98,6 +98,7 @@ FrostJIT::FrostJIT() {
     block_starts_.reserve();
     carry_tripped_.reserve();
     carry_hot_starts_.reserve();
+    tagged_accesses_.reserve();
     // ── FMV: detect CPU features once at construction ──────────────
     // The result is cached for the JIT's lifetime — CPU features don't
     // change at runtime. Polled by compile_ir_inst() when emitting code

@@ -77,8 +77,8 @@ State shared between them goes in `MemoryInternal.hpp`.
   DONTUNMAP moves each run of equal permissions with the host's own
   `mremap(MREMAP_DONTUNMAP)`, so it never reads or copies the pages of ART's
   512 MiB-1 GiB pools under the exclusive `mu_`; the old range's flags turn
-  MISSING before the move. A run the host refuses (Linux before 5.7, or a run
-  across host VMAs on kernels that cannot move those) is copied page by page;
+  MISSING before the move. A run across host VMAs that the host refuses (`EFAULT`)
+  is halved until each part moves (`move_run_locked`); any other refusal (Linux before 5.7) copies it page by page;
   `set_host_page_moves(false)` forces that path for tests. Keep its RSS
   regression, native-kernel comparison and `memory_dontunmap` (both paths leave
   the same flags; the move costs under half the copy). Change page flags
@@ -90,19 +90,29 @@ State shared between them goes in `MemoryInternal.hpp`.
   PAN (`effective_page_prot`): write or execute implies read. Change host
   protection once per run of equal permissions, not per page; page flags and
   userfaultfd bits stay per page.
-- Software page checks are check-then-access, so ranges are also armed on the host (`HostUserfault.cpp`, SIGBUS
-  feature, user mode): registered runs before a DONTUNMAP move or a discard, and a range with nothing in it when
-  registered. Armed pages are installed only by host `UFFDIO_COPY`/`ZEROPAGE`; every path that maps over, copies out
+- Every range the guest registers is also armed on the host (`HostUserfault.cpp`, SIGBUS feature, user mode), whatever it holds.
+  Unguarded JIT code (`FrostJIT::access_unguarded`) notices a missing page only through that fault, and checked code needs
+  it when a page goes between its check and its access. `uffd_register` arms the range first and reads pagemap after, so
+  only a fill can populate a page in between; `host_arming_` makes a fault in that window wait for the flags. A page that
+  is missing but still has a zero host page is discarded, or it would not fault. `host_covers_missing()` says all of this
+  holds (userfaultfd, `MREMAP_DONTUNMAP`, a readable pagemap, no refused call or copied move). It only ever goes off, and a
+  syscall that can turn it off (userfaultfd ioctls, DONTUNMAP, MADV_DONTNEED) then calls `Emulator::require_jit_guards`.
+- Armed pages are installed only by host `UFFDIO_COPY`/`ZEROPAGE`; every path that maps over, copies out
   of or unregisters a range calls `disarm_host_userfault_locked` first, or the emulator faults on its own registration
   under `mu_`. Only the JIT's SIGBUS handler enables arming (`enable_host_userfault`); it replays a fault outside
   generated code once the page is filled (`resolve_host_userfault`), zeroing it after 1 s. `--no-jit`, a refused
-  `userfaultfd` (seccomp, old kernels) and a second `Memory` keep the software flags alone.
+  `userfaultfd` (seccomp, old kernels) and a second `Memory` keep the software flags alone, where an access can still
+  slip between a check and a move and lose a write (seen a few times in ten thousand moves).
 - A move hides a registered destination (flags 0) before the old flags change and publishes it after the pages arrive;
-  `check_access` re-reads the flags under `mu_` for that. `uffd_fill` reads its source under the same exclusive lock
+  `check_access` re-reads the flags under `mu_` for that. It takes `mu_` before it reports a missing page too, as the
+  kernel's fault takes the mapping lock: the flags change before the host move, and until that ends another CPU can still
+  write the page through its old address. A handler let in early copied the page without that write
+  (`userfaultfd_threads`). So never call `check_access` with `mu_` held. `uffd_fill` reads its source under the same exclusive lock
   that installs it. Without either, a handler on another CPU installs what the destination held before the move (seen
   as ART calling a zero entry point).
-- While tracking is on, MADV_DONTNEED marks every discarded private page MISSING, registered or not: registration only
-  clears the bit (`refresh_missing_locked`), it never sets it. The loop runs under the exclusive `mu_` over ART's pools,
+- While tracking is on, MADV_DONTNEED marks every discarded private page MISSING, registered or not. Registration
+  makes the bit exact (`refresh_missing_locked`): set without a host page-table entry, clear with contents, and kept on a
+  zero page that was discarded (a huge page fills untouched neighbours). The loop runs under the exclusive `mu_` over ART's pools,
   so it skips file pages with one ordered walk of `file_pages_` (an entry per mapped file page: a lookup per page made
   a 512 MiB discard take 10 ms with 1 GiB of files mapped) and leaves pages already missing alone. `test_userfaultfd`
   covers a file page between discarded anonymous ones.
@@ -126,7 +136,8 @@ State shared between them goes in `MemoryInternal.hpp`.
   call it per thunk call. Graphics thunks bounce arguments on hot paths, and
   the map grows with every guest mmap.
 - Relevant regressions: `test_shared_alias`, `test_madv_remove`,
-  `test_userfaultfd`, `test_mem_guard`, `test_lse_inline` (store replay),
+  `test_userfaultfd`, `userfaultfd_threads` (writers during moves; JIT run only, skipped where the host refuses userfaultfd),
+  `test_mem_guard`, `test_lse_inline` (store replay),
   `memory_high_gap` (a 16 GiB reservation in a 512 GiB window whose cursor a hinted
   mapping pushed to the top; host `Memory` test, JIT run only), `memory_dontunmap`
   (DONTUNMAP of a 1 GiB pool by host move and by copy, reads of the destination during a move, and accesses past

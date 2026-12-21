@@ -799,6 +799,9 @@ public:
     // default retires every overlap.
     void invalidate_range(uint64_t addr, uint64_t size,
                           CodeInvalidation reason = CodeInvalidation::Unmap);
+    // The access at pc faulted unguarded on a tagged address. A fault each time costs far more than the gate, so its blocks
+    // are compiled again with one.
+    void keep_access_gate(uint64_t pc);
     // Erase the whole block cache (IC IALLU, Xt==XZR form). Same
     // slot-unpatch/TLS-drop discipline as invalidate_range, applied to
     // every block. Rare — full O(N) scan.
@@ -1236,6 +1239,7 @@ private:
     std::atomic<uint64_t> lean_budgeted{0};    // budgets made, on the core
     std::unordered_set<uint64_t> carry_hot_;   // under blocks_mutex_: block pcs translated with Carry from now on
     PcFilter<14> carry_hot_starts_;            // the pcs in carry_hot_
+    PcFilter<16> tagged_accesses_;             // pcs of accesses that keep their gate (keep_access_gate), on the core
     void emit_carry_budget_check();
     void emit_carry_trip_stub(uint64_t start_pc);
     // Retires the block at pc so the next dispatch translates it again, keeping the predecessors it is chained from (under the table lock).
@@ -1677,13 +1681,14 @@ private:
     // the window base here) it is one `and reg, [WIN_REG + JIT_UNTAG_MASK_OFF]`;
     // without it, `shl reg, 8; shr reg, 8`, which needs no register.
     bool data_tbi() const { return guest_memory_ && guest_memory_->data_top_byte_ignore(); }
-    // Plain scalar loads and stores without the gate compare (compile_guarded_mem): a guest without data TBI (a Linux program
-    // that has not enabled the tagged-address ABI) in the shared JIT, before any userfaultfd exists. Guest pages fault through
-    // host protection as always, and an address past the window reaches the host's memory beyond it: a wild pointer faults only
-    // if nothing is mapped there (redirect_memory_fault takes any SIGSEGV at a registered site). An address within
-    // Memory::WINDOW_GUARD_GAP below 2^64 wraps into the PROT_NONE gap below the base and always faults.
-    // Emulator::require_jit_guards replaces the JIT when the guest opens a userfaultfd.
-    bool access_unguarded() const;  // CodeGen/Integer/Memory.cpp
+    // Plain loads and stores without the gate compare (compile_guarded_mem), in the shared JIT. Guest pages fault through host
+    // protection as always, and a registered missing page through the host's userfaultfd (Memory::host_covers_missing); without
+    // that every access keeps its gate once the guest opens one (Emulator::require_jit_guards). An address past the window
+    // reaches the host's memory beyond it: a wild pointer faults only if nothing is mapped there (redirect_memory_fault takes
+    // any SIGSEGV at a registered site). An address within Memory::WINDOW_GUARD_GAP below 2^64 wraps into the PROT_NONE gap
+    // below the base and always faults. A tagged address faults too, so under data TBI this needs lazy_tags (few tags), and an
+    // access that met one keeps its gate (keep_access_gate).
+    bool access_unguarded(uint64_t pc) const;  // CodeGen/Integer/Memory.cpp
     // Data TBI applies to every access, but a tagged address is always past the window bound. With Memory::late_tag_strip the
     // hot path compares the address as it is and the cold tail strips the tag (flush_deferred_guards). A tagged address takes
     // that detour each time, so the host asks for this only where few are.

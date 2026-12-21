@@ -223,14 +223,21 @@ block's flags, not the cleared flags from before that block. The memory probes r
 `External/frostjit/Tests/Unit/jit_wild_pointer.c` (`run_tests.sh` entry `jit_wild_pointer`, also a threaded oracle in `make verify`) loads and stores through addresses
 above the 48-bit user range with a zero top byte, 3,000 times each, and checks that every one raises SIGSEGV with that address and pc and that the
 program goes on. QEMU agrees on the faults and pcs but reports address 0 (it passes on the host's non-canonical fault). `test_userfaultfd` warms its
-hot loop before it opens the first userfaultfd, so the JIT must replace that loop's unchecked code; without the replacement three checks fail.
+hot loop before it opens the first userfaultfd, so that loop's unchecked code must fault on the host's userfaultfd, or be replaced where the host has none.
+
+### Writers during a userfaultfd move (2026-12-21)
+
+`Tests/Unit/test_userfaultfd_threads.c` (`run_tests.sh` entry `userfaultfd_threads`) keeps three threads counting in a range while it is registered,
+moved away and refilled, as ART's moving collector does. A lost write or an old page shows as a wrong count. It passes on the host kernel. An early
+version of the unchecked Android path failed it with 6 to 49 wrong counts in three seconds. It is skipped where the host refuses userfaultfd, as
+Docker does by default. `test_userfaultfd` also checks that pages never touched before registration are missing.
 
 ### Guard gap below guest memory (2026-11-29)
 
 `External/frostjit/Tests/Unit/jit_window_bounds.c` (`run_tests.sh` entry `window_bounds`, also in `make verify`) loads and stores at 0xfffffffffffff000,
 0xffffffffffffff00 and 2^64 - 1 GiB, and through a negative offset from zero, at every width, and checks for SIGSEGV with the guest address. Its first
 pass runs code without the bound check, so these addresses wrap below guest memory into the empty gap there; its second pass runs after a userfaultfd,
-with the check. Before the gap existed the first pass failed 72 of 72 checks: the accesses read and wrote the JIT's header page instead. QEMU passes it.
+with the check in `make verify` or on a host that refuses userfaultfd. Before the gap existed the first pass failed 72 of 72 checks: the accesses read and wrote the JIT's header page instead. QEMU passes it.
 `--filter jit` does not select it.
 
 ### Carry loop report (2026-11-24)

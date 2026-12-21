@@ -15,7 +15,12 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Android apps spend less CPU time on memory checks. FrostJIT now strips a pointer's tag only
   when the bounds check fails, instead of before every access. Small Android test programs used
   about 4% to 11% fewer CPU cycles. Games haven't been measured yet.
-- Set `BIFROST_LAZY_TAG=0` to go back to the old order and compare.
+- Set `BIFROST_LAZY_TAG=0` to go back to the old order and compare. That also keeps the checks described next.
+- Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about
+  35% less CPU time. Umamusume ran fine with it, but its speed hasn't been measured. On systems that block `userfaultfd`,
+  the checks stay on.
+- Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
+  with `userfaultfd`.
 - The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while
   the program runs normally. A long Java test took 3% longer while filling, down from 52%, and 7% less time
   once the cache was full. Games haven't been measured yet.

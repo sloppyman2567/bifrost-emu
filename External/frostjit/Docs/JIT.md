@@ -126,10 +126,15 @@ of the address and retain the required bounds and page checks. A tagged address 
 check, so a host that expects few of them can set `Memory::set_late_tag_strip`: the hot path then checks
 the address as it is, and the cold path strips the tag, checks again and returns to the access. Bifrost
 sets it for Android apps. Without it the tag goes first, and a loop keeps the bit count for that in a spare
-register. Either way an access to the same address right after a checked one reuses its normalized copy. Eligible untagged Linux accesses can use the
-shared JIT's unchecked fast path; it isn't the tagged Android path or a sandbox boundary.
-Software checks cover pages tracked through userfaultfd, where host protection alone can't
-express the guest state. A guarded scalar S/D store can write its cached XMM lane
+register. Either way an access to the same address right after a checked one reuses its normalized copy.
+
+Most plain accesses skip that check altogether in the shared JIT: in Linux programs that don't use tagged addresses, and in hosts that
+strip tags late, which includes Android apps. A bad address then faults on the host, and the interpreter replays the access. An access that
+meets a tagged address is compiled again with its check. This is a fast path, not a sandbox boundary: a wild address can reach
+host memory beyond the guest's.
+
+Pages tracked through userfaultfd can be missing in ways host protection alone can't express. The host's own userfaultfd covers
+them, so unchecked accesses fault there too. Where the host doesn't offer one, every access keeps its check. A guarded scalar S/D store can write its cached XMM lane
 straight to memory without staging the bits in a general-purpose register. The guard,
 access width and registered recovery site stay the same.
 See [Memory.cpp](../Source/FrostJIT/CodeGen/Integer/Memory.cpp).

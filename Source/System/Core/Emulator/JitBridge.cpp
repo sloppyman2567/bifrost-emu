@@ -129,9 +129,9 @@ bool Emulator::renew_jit(FrostJIT* full, const char* reason) {
     }
     return true;
 }
-// The new instance compiles every access with its gate compare (uffd tracking is on). Code of the old one can still run until each
-// thread passes a dispatch boundary, so a page registered missing within that window could be read natively; ART opens its userfaultfd
-// long before it registers missing pages, and an Android process never compiles unguarded code (access_unguarded).
+// Called when the host cannot fault on registered missing pages (Memory::host_covers_missing): the new instance compiles every
+// access with its gate compare. Code of the old one can still run until each thread passes a dispatch boundary, so a page
+// registered missing within that window could be read natively; ART opens its userfaultfd long before it registers missing pages.
 void Emulator::require_jit_guards() {
     if (!jit_ || !jit_enabled_) return;
     FrostJIT* current = jit_.get();
