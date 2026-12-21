@@ -356,6 +356,11 @@ A new history section can make an older "not measured" or "next section" line wr
   result can use the exact scale as the upper-lane source of VEX scalar multiply: MOVD/MOVQ
   already cleared those bits. Keep the lo-only cache's separate architectural high-half write.
   `jit_int_fp_conv` checks both input and output widths and the complete vector contents.
+- Generated code runs with MXCSR matching guest FPCR.RMode and FZ (`HostFloat.hpp`). Enter it only through
+  `GuestFloatScope`. A helper it calls that may run a syscall, an interpreter step or more guest code needs
+  `HostFloatCall`, which also applies a changed FPCR on return; that is why `MSR FPCR` is an interpreter step. MIN/MAX
+  need `emit_fp_minmax_flush`. x86 FTZ tests for a tiny result after rounding and Arm before, so a result that rounds up
+  to the smallest normal is kept under FZ (known gap). FPSR exception flags are not collected from native arithmetic.
 - Scalar `FRINTI`/`FRINTX` use the nearest-even instruction only when guest FPCR.RMode and FZ
   admit it. Guard failure and NaNs share the usual FP cold step; the guard can only skip scratch
   work before the result write. `FRINTX` compares against the original lane and adds IXC to FPSR,

@@ -2298,6 +2298,7 @@ private:
     // the call, the caller falls through to the integer switch.
     // Defined in Dispatch.cpp.
     void emit_fp_round_away(bool is_double); // XMM0 in/out; scratch XMM1/2, RAX/RCX
+    void emit_fp_minmax_flush(bool is_double); // XMM0 in/out; scratch XMM2; clobbers the host flags
     // RAX (integer) -> XMM0 in the target precision, ONE rounding step.
     // Scratch RAX/RCX. Defined in Dispatch.cpp.
     void emit_int_to_fp_xmm0(bool is_double, bool is_unsigned, bool is_64bit_src);

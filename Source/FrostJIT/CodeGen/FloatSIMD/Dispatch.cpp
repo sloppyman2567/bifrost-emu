@@ -89,6 +89,19 @@ void FrostJIT::emit_fp_round_away(bool is_double) {
     patch_jcc_rel32(keep, static_cast<int32_t>(code_buf_used_ - (keep + 6)));
     emit_byte(0x0F); emit_byte(0x28); emit_byte(0xC1); // XMM0=rounded XMM1
 }
+// x86 MIN/MAX return the bits of a subnormal operand even when MXCSR.DAZ compares it as zero; Arm returns the flushed
+// operand. Under guest FPCR.FZ, multiply every lane by 1.0, which flushes a subnormal and is exact for the rest.
+void FrostJIT::emit_fp_minmax_flush(bool is_double) {
+    emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, FPCR_OFF); // test dword [FPCR], imm32
+    emit_u32(1u << 24);
+    const size_t keep = emit_jcc_rel32_placeholder(4);      // JZ
+    sse2_op(0x76, 2, 2);                                    // pcmpeqd xmm2, xmm2
+    sse2_imm(is_double ? 0x73 : 0x72, 2, 6, is_double ? 54 : 25);  // psllq / pslld
+    sse2_imm(is_double ? 0x73 : 0x72, 2, 2, 2);             // psrlq / psrld: 1.0 in every lane
+    if (is_double) sse2_op(0x59, 0, 2);                     // mulpd xmm0, xmm2
+    else sse_fp(0x59, 0, 2);                                // mulps xmm0, xmm2
+    patch_jcc_rel32(keep, static_cast<int32_t>(code_buf_used_ - (keep + 6)));
+}
 // ── FrostJIT::compile_ir_inst_fp_ ──────────────────────────────────────
 // Handles all FP_* and SIMD_* IR ops. Returns true if the op was
 // handled (caller returns the bool as the "ends_block" flag), false if

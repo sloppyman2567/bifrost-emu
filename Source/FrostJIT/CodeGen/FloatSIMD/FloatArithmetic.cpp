@@ -231,6 +231,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 emit_fp_scalar(sse_op, is_double, 0, a, b);          // xmm0 = op(a, b)
                 emit_byte(0x0F); emit_byte(opc == 4 || opc == 6 ? 0x54 : 0x56);
                 emit_byte(modrm(3, 0, 2));                          // andps / orps xmm0, xmm2
+                emit_fp_minmax_flush(is_double);
             } else {
                 emit_fp_scalar(sse_op, is_double, 0, a, b);          // xmm0 = op(a, b)
                 // Arm NaN priority, +qNaN invalid results and FPCR.DN differ

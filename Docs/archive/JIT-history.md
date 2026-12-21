@@ -2,6 +2,41 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Jolly release: instructions that ran and gave wrong results (2026-12-21)
+
+These bugs were bad. The guest got no error, only a wrong value or a missing effect, and the JIT and the
+interpreter agreed on it. The library version is unchanged.
+
+| What the guest did | What it got before | Now |
+|---|---|---|
+| Set a rounding mode or flush-to-zero in FPCR | add, subtract, multiply, divide, fused multiply-add and integer-to-float still rounded to nearest and kept subnormals | rounds and flushes as FPCR says |
+| Read `cntvct_el0` or `cntfrq_el0` | 0 | `CLOCK_MONOTONIC` in nanoseconds, and 1 GHz |
+| Ran `cfinv`, `axflag` or `xaflag` | flags unchanged | flags change |
+| Ran `dc zva` | memory unchanged | 64 bytes cleared |
+| Used a system register or operation the core does not have | reads gave 0, writes vanished | illegal instruction |
+| Ran `pacia`, `pacib`, `pacda`, `pacdb`, `autia` or `autib` | ran as `rbit`, `rev16`, `rev32`, `rev`, `clz` or `cls` | illegal instruction |
+| Ran `stllr` | nothing stored | stores |
+| Read a mapped file that another process had shortened | the host process crashed | memory fault |
+| Ran scalar `fcvtxn` on a NaN with FPCR.DN set | the operand's NaN | the default NaN |
+
+Three habits let them live. Most checks compare the JIT with the interpreter, which share the decoder and the host's
+FP mode, so both were wrong together. The decoder took every system instruction it did not know as a harmless one,
+against this repository's own rule. And a known gap was parked: the fuzz run of 2026-12-18 below found 258 rounding
+cases against QEMU and left them.
+
+Rounding: MXCSR now holds the guest's RMode and FZ while guest code runs, and the host's default outside it
+(`System/Core/HostFloat.hpp`). Every value both sides computed matched QEMU in both engines: 1,620,000 random FP and
+SIMD encodings in nine FPCR settings (about a tenth are valid instructions) and 1,512,000 cases over 504 FP
+instructions in ten. Before, a directed mode gave about 450 wrong results in 50,000 random encodings. Three loops in the default mode (scalar min/max, a BL callee, vector add and min) ran within
+run-to-run noise of the old build on a Ryzen 7 5800X3D.
+
+Still open:
+
+- FPSR's cumulative flags are not set by ordinary arithmetic. A division by zero leaves DZC clear.
+- Under FZ, a result that would round up to the smallest normal number stays. Arm flushes it, because it tests for a
+  tiny result before rounding and x86 tests after.
+- Bifrost, its 25 fixtures that need bifrost-emu, and games were not run.
+
 ## Pass clean registers into pinned loops (2026-12-18)
 
 CoreMark's matrix loops at `0x401de0` and `0x401f84` already kept their pins across

@@ -22,9 +22,9 @@ bool instr_will_call_interp(const DecodedInst& d) {
         classify_native_simd(d.raw) != NativeSimdKind::None) return false;
     switch (d.cls) {
         case InstClass::MRS_SYS:
-            return d.sys != SystemOp::CONSTANT && !is_native_sysreg(d.sys);
+            return d.sys != SystemOp::CONSTANT && !is_native_mrs(d.sys);
         case InstClass::MSR_SYS:
-            return d.sys != SystemOp::ZERO_BLOCK && !is_native_sysreg(d.sys);  // Integer.cpp
+            return d.sys != SystemOp::ZERO_BLOCK && !is_native_msr(d.sys);  // Integer.cpp
         case InstClass::SIMD_DP: {
             // Native SIMD_DP ops are classified by the generated table
             // (arm64emu::simd::classify, from Tools/CodeGen/simd_dp.txt).

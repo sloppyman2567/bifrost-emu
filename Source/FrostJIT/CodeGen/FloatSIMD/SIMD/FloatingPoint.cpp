@@ -385,6 +385,7 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
                         emit_byte(0x0F); emit_byte(0x56); emit_byte(0xC2); // orps xmm0,xmm2
                     }
                 }
+                emit_fp_minmax_flush(is_double);
             } else {
                 special_done = emit_simd_fp_nan_guard(inst, esize, Q, false);
             }

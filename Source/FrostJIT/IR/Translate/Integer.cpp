@@ -871,11 +871,11 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             const bool read = d.cls == InstClass::MRS_SYS;
             if (read && d.sys == SystemOp::CONSTANT) {
                 store_arm_reg(block, d.rt, load_imm(block, d.imm_u));
-            } else if (read && is_native_sysreg(d.sys)) {
+            } else if (read && is_native_mrs(d.sys)) {
                 uint16_t r = g_alloc.alloc();
                 emit_mrs(block, r, d.sys, cur_pc);
                 store_arm_reg(block, d.rt, r);
-            } else if (is_native_sysreg(d.sys)) {
+            } else if (!read && is_native_msr(d.sys)) {
                 emit_msr(block, load_arm_reg(block, d.rt), d.sys, cur_pc);
             } else if (d.sys == SystemOp::ZERO_BLOCK) {
                 // The block lies in one page, so the first store takes any fault before memory changes.

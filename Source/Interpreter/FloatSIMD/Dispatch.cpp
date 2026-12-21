@@ -29,8 +29,15 @@ bool interp_exec_simd_dp_groups(ExecutionContext& ctx, const SimdDpFields& f, CP
 //
 // The signature mirrors execute() (inst + next_pc + cpu + d) for
 // consistency, even though FP/SIMD cases don't write next_pc.
+static void execute_fp(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU& cpu, const DecodedInst& d);
 void interp_execute_fp(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU& cpu,
                        const DecodedInst& d) {
+    const GuestFloatScope float_scope(cpu);
+    execute_fp(ctx, inst, next_pc, cpu, d);
+}
+// Not inlined, so no arithmetic moves across the scope's MXCSR writes.
+__attribute__((noinline)) static void execute_fp(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU& cpu,
+                                                 const DecodedInst& d) {
     Memory& mem = ctx.mem();
     (void)next_pc;  // FP/SIMD cases never write next_pc
     (void)inst;     // == d.raw; the groups read it as op

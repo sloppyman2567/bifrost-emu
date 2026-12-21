@@ -907,7 +907,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
         }
         // ── MRS — read system register ───────────────────────────────
         case IROp::MRS: {
-            // Only is_native_sysreg registers get here; constants were folded by the translator.
+            // Only is_native_mrs registers get here; constants were folded by the translator.
             clobber_flags();  // xor d,d and emit_load don't preserve flags
             const SystemOp sys = inst.mrs_reg();
             int d = alloc_reg_for(inst.dest, RAX);
@@ -968,10 +968,10 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 return false;
             }
             int s = ensure_vreg(inst.src1, RAX);
-            // FPCR/FPSR are 32-bit CPU fields. A 64-bit FPSR store
-            // overwrites the adjacent TPIDR_EL0 and breaks guest TLS.
-            if (sys == SystemOp::FPCR || sys == SystemOp::FPSR)
-                emit_store32(CPU_REG, sys == SystemOp::FPCR ? FPCR_OFF : FPSR_OFF, s);
+            // FPSR is a 32-bit CPU field. A 64-bit store overwrites the
+            // adjacent TPIDR_EL0 and breaks guest TLS.
+            if (sys == SystemOp::FPSR)
+                emit_store32(CPU_REG, FPSR_OFF, s);
             else
                 emit_store(CPU_REG, 808, s);  // TPIDR_EL0
             return false;

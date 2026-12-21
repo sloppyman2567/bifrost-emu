@@ -208,7 +208,7 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
                 special_done = emit_simd_fp_nan_guard(inst, half ? 4 : 8, true);
                 if (half) {
                     emit_vex3(3, false, 0, 1, 0, 0, true, 0x1D); // vcvtps2ph
-                    emit_byte(0);                              // nearest-even, independent of MXCSR
+                    emit_byte(4);                              // round as MXCSR.RC says
                 } else sse2_op(0x5A, 0, 0);                    // cvtpd2ps
                 if (q) {
                     load_vec(1, rd);

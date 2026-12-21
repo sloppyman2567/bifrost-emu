@@ -6,6 +6,7 @@
 #include "FrostJIT/frost_cpu.h"
 #include <atomic>
 #include <barrier>
+#include <cfenv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -372,6 +373,74 @@ static void test_system_instructions() {
     }
 }
 
+static void test_rounding_modes() {
+    CPU cpu;
+    const uint32_t code[] = {
+        0xd51b4400,           // msr fpcr, x0
+        0x1e611802,           // fdiv d2, d0, d1
+        0x1e6118c3,           // fdiv d3, d6, d1
+        0x1e603804,           // fsub d4, d0, d0
+        0x9e6000a6,           // fcvtns x6, d5
+        0x1e6440a7,           // frintn d7, d5
+        0x1e63c14b,           // fcvt h11, d10
+        0x1e6e09ac,           // fmul d12, d13, d14
+        0x1e702a0f,           // fadd d15, d16, d16
+        0x1e605a11,           // fmin d17, d16, d0
+        0x4ee0f612,           // fmin v18.2d, v16.2d, v0.2d
+        svc(),
+        0x1e611808,           // fdiv d8, d0, d1
+        bl_rel(12),           // the callee changes the mode for its caller, as fesetround does
+        0x1e611809, svc(),    // fdiv d9, d0, d1
+        0xd51b4401, 0xd65f03c0,  // msr fpcr, x1; ret
+    };
+    CHECK(cpu.map(0x10000, 4096));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    CHECK(cpu.protect(0x10000, 4096, ReadExec));
+    // By FPCR.RMode: nearest, +infinity, -infinity, zero. The values are QEMU's.
+    const uint64_t third[] = {0x3fd5555555555555, 0x3fd5555555555556, 0x3fd5555555555555, 0x3fd5555555555555};
+    const uint64_t minus_third[] = {0xbfd5555555555555, 0xbfd5555555555555, 0xbfd5555555555556, 0xbfd5555555555555};
+    const uint64_t half[] = {0x3c00, 0x3c01, 0x3c00, 0x3c00};
+    const int caller_modes[] = {FE_TONEAREST, FE_UPWARD};
+    for (uint64_t budget : {0u, 40u}) {  // JIT, interpreter
+        for (unsigned setting = 0; setting < 8; ++setting) {
+            const unsigned mode = setting & 3, next = (mode + 1) & 3;
+            const bool flush = setting & 4;
+            CpuState state{};
+            state.pc = 0x10000;
+            state.x[0] = uint64_t(setting) << 22;
+            state.x[1] = uint64_t(next) << 22;
+            state.v[0][0] = 0x3ff0000000000000;   // 1.0
+            state.v[1][0] = 0x4008000000000000;   // 3.0
+            state.v[5][0] = 0x4004000000000000;   // 2.5
+            state.v[6][0] = 0xbff0000000000000;   // -1.0
+            state.v[10][0] = 0x3ff0000100000000;  // 1 + 2^-20
+            state.v[13][0] = 0x0010000000000000;  // the smallest normal
+            state.v[14][0] = 0x3fe0000000000000;  // 0.5
+            state.v[16][0] = 1;                   // the smallest subnormal
+            cpu.set_state(state);
+            // The calling program's own mode has no effect on the guest and is there afterwards.
+            const int caller = caller_modes[setting & 1];
+            std::fesetround(caller);
+            const ExitReason first = cpu.run(budget);
+            const int caller_after = std::fegetround();
+            cpu.get_state(state);
+            const ExitReason second = cpu.run(budget);
+            std::fesetround(FE_TONEAREST);
+            CHECK(first == ExitReason::SupervisorCall && second == ExitReason::SupervisorCall);
+            CHECK(caller_after == caller);
+            CHECK(state.v[2][0] == third[mode] && state.v[3][0] == minus_third[mode]);
+            CHECK(state.v[4][0] == (mode == 2 ? 0x8000000000000000 : 0));
+            CHECK(state.x[6] == 2 && state.v[7][0] == 0x4000000000000000);
+            CHECK(state.v[11][0] == half[mode]);
+            CHECK(state.v[12][0] == (flush ? 0 : 0x0008000000000000));
+            CHECK(state.v[15][0] == (flush ? 0 : 2));
+            CHECK(state.v[17][0] == (flush ? 0 : 1) && state.v[18][0] == (flush ? 0 : 1));
+            cpu.get_state(state);
+            CHECK(state.v[8][0] == third[mode] && state.v[9][0] == third[next]);
+        }
+    }
+}
+
 static void test_guest_abi() {
     CPU cpu;
     // An SVC at zero cannot use Bifrost's pending-syscall slot (zero = empty).
@@ -626,6 +695,7 @@ int main() {
     test_truncated_file();
     test_zero_block();
     test_system_instructions();
+    test_rounding_modes();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

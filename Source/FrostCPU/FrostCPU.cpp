@@ -8,6 +8,7 @@
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "Interpreter/Core/Interpreter.hpp"
 #include "System/Core/CPU.hpp"
+#include "System/Core/HostFloat.hpp"
 #include "System/Core/NativeLibc.hpp"
 #include "System/Core/SignalAbi.hpp"
 #include "System/Memory/Memory.hpp"
@@ -55,6 +56,19 @@ struct AddressSpace {
         for (auto [alias, length] : memory.executable_aliases(addr, size))
             arm64emu::frost_invalidate_range(*jit, alias, length, CodeInvalidation::CacheMaintenance);
     }
+};
+// The core expects the default MXCSR. The calling program may round or flush its own way, and gets that back.
+class CallerFloatScope {
+public:
+    CallerFloatScope() : saved_(arm64emu::read_mxcsr()) {
+        if (custom()) arm64emu::write_mxcsr(arm64emu::kMxcsrDefault);
+    }
+    ~CallerFloatScope() { if (custom()) arm64emu::write_mxcsr(saved_); }
+    CallerFloatScope(const CallerFloatScope&) = delete;
+    CallerFloatScope& operator=(const CallerFloatScope&) = delete;
+private:
+    bool custom() const { return (saved_ & ~arm64emu::kMxcsrStatus) != arm64emu::kMxcsrDefault; }
+    const unsigned saved_;
 };
 } // namespace
 
@@ -305,6 +319,7 @@ void CPU::reset() {
 ExitReason CPU::run() {
     Impl& s = *impl_;
     std::shared_lock lock(s.space->execution);
+    const CallerFloatScope caller_float;
     s.begin_run();
     while (s.core.running) {
         if (s.stop_requested) { s.reason = ExitReason::Stopped; break; }
@@ -330,6 +345,7 @@ ExitReason CPU::run(uint64_t budget) {
     if (budget == 0) return run();
     Impl& s = *impl_;
     std::shared_lock lock(s.space->execution);
+    const CallerFloatScope caller_float;
     s.begin_run();
     uint64_t done = 0;
     while (done < budget && s.core.running && s.reason == ExitReason::None) {

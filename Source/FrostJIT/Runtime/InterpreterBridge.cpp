@@ -12,6 +12,7 @@
 // through it. The interpreter's step() may throw UnmappedMemory; we
 // catch it here and translate to SIGSEGV delivery.
 #include "System/Core/CPU.hpp"
+#include "System/Core/HostFloat.hpp"
 #include "System/Core/SignalAbi.hpp"
 #include "FrostJIT/Runtime/HostHooks.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
@@ -39,6 +40,7 @@ extern "C" {
 // catch it here and translate to SIGSEGV delivery.
 static void interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu,
                         arm64emu::InterpretedProfileReason reason) {
+    const arm64emu::HostFloatCall host_float(*cpu);
     // Cache the env lookup — this runs on every CALL_INTERP fallback.
     static const bool step_trace_ = dbg().step_trace;
     if (step_trace_) {
@@ -125,6 +127,7 @@ extern "C" void jit_trace_block_entry(arm64emu::CPU* cpu, uint64_t block_pc, uin
 // frames and the execve/rt_sigreturn pc-change check stay consistent.
 extern "C" void jit_vdso_clock_svc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu,
                                    uint64_t svc_pc) {
+    const arm64emu::HostFloatCall host_float(*cpu);
     uint64_t return_pc = svc_pc + 4;
     cpu->pc = return_pc;
     uint64_t num = cpu->regs[8];
@@ -158,8 +161,7 @@ extern "C" uint32_t jit_native_libc(arm64emu::ExecutionContext* emu, arm64emu::C
 // syscall may change cpu.pc (execve, rt_sigreturn, signal delivery) —
 // the caller reloads PC from cpu.pc after the call, which the vDSO
 // clock / emit_call_interp paths already do.
-extern "C" void jit_native_svc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu,
-                               uint64_t svc_pc) {
+static void native_svc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu, uint64_t svc_pc) {
     cpu->pc = svc_pc + 4;
     // Thunk SVCs (num==0x1000, the GraphicThunk/AudioThunk/DisplayThunk
     // trampolines) take the direct thunk path. The guest trampolines load
@@ -171,6 +173,10 @@ extern "C" void jit_native_svc(arm64emu::ExecutionContext* emu, arm64emu::CPU* c
     }
     emu->syscall(*cpu);
 }
+extern "C" void jit_native_svc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu, uint64_t svc_pc) {
+    const arm64emu::HostFloatCall host_float(*cpu);
+    native_svc(emu, cpu, svc_pc);
+}
 namespace arm64emu {
 bool FrostJIT::run_pending_svc(CPU& cpu, ExecutionContext& emu) {
     const uint64_t svc_pc = cpu.jit_svc_pc;
@@ -179,7 +185,7 @@ bool FrostJIT::run_pending_svc(CPU& cpu, ExecutionContext& emu) {
     // With no native frame below, a thread blocked in the syscall does not hold this
     // instance's code (see Generations.hpp); the next dispatch boundary leaves the park.
     if (!cpu.jit_call_depth) jit_generations::park();
-    jit_native_svc(&emu, &cpu, svc_pc);
+    native_svc(&emu, &cpu, svc_pc);
     return true;
 }
 } // namespace arm64emu

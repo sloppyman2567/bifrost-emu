@@ -857,7 +857,7 @@ inline IRInst IRInst::make(IROp op, uint16_t dest, uint16_t src1,
     inst.arm_pc = arm_pc;
     return inst;
 }
-// System register access: imm = SystemOp, one of the is_native_sysreg values.
+// System register access: imm = SystemOp, one that is_native_mrs or is_native_msr accepts.
 inline IRInst IRInst::make_mrs(uint16_t dest, SystemOp reg,
                                uint64_t arm_pc) {
     IRInst inst{};
