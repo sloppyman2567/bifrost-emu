@@ -9,6 +9,8 @@
  * NULL (Hungry Shark World's ad WebView crashed this way). Context A keeps a
  * PBO bound while thread B, in context B, unbinds it and uploads client
  * memory; then A uploads from the PBO at offset 0. Both read back.
+ * Keep a mapping live across the independent context and check that a
+ * third context created with sharing can see and unmap it.
  *
  * Build:
  *   make cross SRC=Tests/Apps/test_gles_contexts.c OUT=Tests/Apps/test_gles_contexts.elf CROSS_EXTRA=-pthread
@@ -78,6 +80,9 @@ FN(unsigned (*)(unsigned), glCheckFramebufferStatus)
 FN(void (*)(int, unsigned *), glGenBuffers)
 FN(void (*)(unsigned, unsigned), glBindBuffer)
 FN(void (*)(unsigned, intptr_t, const void *, unsigned), glBufferData)
+FN(void *(*)(unsigned, intptr_t, intptr_t, unsigned), glMapBufferRange)
+FN(void (*)(unsigned, unsigned, void **), glGetBufferPointerv)
+FN(unsigned char (*)(unsigned), glUnmapBuffer)
 FN(void (*)(int, int, int, int, unsigned, unsigned, void *), glReadPixels)
 
 static void *display, *config;
@@ -86,11 +91,11 @@ static const uint8_t pbo_texels[16] = {255, 0, 0, 255,  0, 255, 0, 255,
 static const uint8_t client_texels[16] = {10, 20, 30, 255,  40, 50, 60, 255,
                                           70, 80, 90, 255,  100, 110, 120, 255};
 
-static void *current_context(void) {
+static void *current_context(void *share) {
     const int surface_attrs[] = {EGL_WIDTH, 4, EGL_HEIGHT, 4, EGL_NONE};
     const int context_attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     void *surface = eglCreatePbufferSurface(display, config, surface_attrs);
-    void *context = eglCreateContext(display, config, NULL, context_attrs);
+    void *context = eglCreateContext(display, config, share, context_attrs);
     return surface && context && eglMakeCurrent(display, surface, surface, context) ? context : NULL;
 }
 
@@ -121,8 +126,17 @@ static int upload_matches(const void *pixels, const uint8_t expected[16], const 
 
 static void *other_context(void *result) {
     *(int *)result = 0;
-    if (!current_context()) { printf("FAIL: second context\n"); return NULL; }
+    if (!current_context(NULL)) { printf("FAIL: second context\n"); return NULL; }
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);  /* none was bound in this context */
+    unsigned buffer;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    glBufferData(GL_PIXEL_UNPACK_BUFFER, sizeof(client_texels), NULL, GL_STATIC_DRAW);
+    void *map = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, sizeof(client_texels), 2 /* WRITE */);
+    if (!map) { printf("FAIL: independent context map\n"); return NULL; }
+    memcpy(map, client_texels, sizeof(client_texels));
+    if (!glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER)) return NULL;
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     *(int *)result = upload_matches(client_texels, client_texels, "client-memory");
     eglMakeCurrent(display, NULL, NULL, NULL);
     return NULL;
@@ -142,6 +156,7 @@ int main(void) {
     LOAD(gles, glTexParameteri) LOAD(gles, glGenFramebuffers) LOAD(gles, glBindFramebuffer)
     LOAD(gles, glFramebufferTexture2D) LOAD(gles, glCheckFramebufferStatus)
     LOAD(gles, glGenBuffers) LOAD(gles, glBindBuffer) LOAD(gles, glBufferData)
+    LOAD(gles, glMapBufferRange) LOAD(gles, glUnmapBuffer) LOAD(gles, glGetBufferPointerv)
     LOAD(gl, glReadPixels)
 
     int major, minor, configs = 0;
@@ -153,18 +168,36 @@ int main(void) {
     if (!eglChooseConfig(display, config_attrs, &config, 1, &configs) || configs < 1) {
         printf("SKIP: no GLES3 pbuffer config\n"); return 77;
     }
-    if (!current_context()) { printf("SKIP: no GLES3 context\n"); return 77; }
+    void *first = current_context(NULL);
+    if (!first) { printf("SKIP: no GLES3 context\n"); return 77; }
     unsigned pbo;
     glGenBuffers(1, &pbo);
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
     glBufferData(GL_PIXEL_UNPACK_BUFFER, sizeof(pbo_texels), pbo_texels, GL_STATIC_DRAW);
 
+    void *map = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, sizeof(pbo_texels), 2 /* WRITE */);
+    if (!map) { printf("FAIL: initial map\n"); return 1; }
+    memcpy(map, pbo_texels, sizeof(pbo_texels));
     int other = 0;
     pthread_t thread;
     if (pthread_create(&thread, NULL, other_context, &other) || pthread_join(thread, NULL) || !other)
         return 1;
-    /* This context's PBO is still bound: pixels == 0 is its offset 0. */
-    if (!upload_matches(NULL, pbo_texels, "pixel-unpack-buffer")) return 1;
+    void *query = NULL;
+    glGetBufferPointerv(GL_PIXEL_UNPACK_BUFFER, 0x88bd /* GL_BUFFER_MAP_POINTER */, &query);
+    if (query != map) { printf("FAIL: independent context changed mapping\n"); return 1; }
+    if (!glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER) ||
+        !upload_matches(NULL, pbo_texels, "pixel-unpack-buffer")) return 1;
+    map = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, sizeof(pbo_texels), 2 /* WRITE */);
+    if (!map) return 1;
+    memcpy(map, client_texels, sizeof(client_texels));
+    if (!current_context(first)) { printf("FAIL: shared context\n"); return 1; }
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+    query = NULL;
+    glGetBufferPointerv(GL_PIXEL_UNPACK_BUFFER, 0x88bd, &query);
+    if (query != map || !glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER)) {
+        printf("FAIL: shared mapping\n"); return 1;
+    }
+    if (!upload_matches(NULL, client_texels, "shared pixel-unpack-buffer")) return 1;
     eglTerminate(display);
     printf("ALL PASS\n");
     return 0;

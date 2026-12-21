@@ -154,7 +154,36 @@ int main(void) {
             }
     }
 
+    LOAD(gles, void (*)(unsigned, unsigned), glBindTexture)
+    glBindTexture(0xdead, 0);
+    if (glGetError() != 0x0500 /* GL_INVALID_ENUM */) {
+        printf("FAIL: unbinding an invalid texture target hid GL_INVALID_ENUM\n");
+        return 1;
+    }
+
     /* Alias rows on the host GPU. */
+    if (has(list, "GL_EXT_map_buffer_range")) {
+        LOAD(gles, void (*)(int, unsigned *), glGenBuffers)
+        LOAD(gles, void (*)(unsigned, unsigned), glBindBuffer)
+        LOAD(gles, void (*)(unsigned, intptr_t, const void *, unsigned), glBufferData)
+        LOAD(gles, unsigned char (*)(unsigned), glUnmapBuffer)
+        LOAD(gles, void *(*)(unsigned, intptr_t, intptr_t, unsigned), glMapBufferRange)
+        __typeof__(glMapBufferRange) map = (__typeof__(map))eglGetProcAddress("glMapBufferRangeEXT");
+        unsigned buffer;
+        const unsigned target = 0x8892; /* GL_ARRAY_BUFFER */
+        glGenBuffers(1, &buffer);
+        glBindBuffer(target, buffer);
+        glBufferData(target, 64, NULL, 0x88e4);
+        unsigned *out = map(target, 16, 4, 2 /* WRITE */);
+        if (!out) { printf("FAIL: EXT map error %#x\n", glGetError()); return 1; }
+        *out = 0x12345678;
+        if (!glUnmapBuffer(target)) return 1;
+        unsigned *in = glMapBufferRange(target, 0, 64, 1 /* READ */);
+        if (!in || in[4] != 0x12345678 || !glUnmapBuffer(target) || glGetError()) {
+            printf("FAIL: EXT map range writeback\n"); return 1;
+        }
+        glBindBuffer(target, 0);
+    }
     if (has(list, "GL_OES_vertex_array_object")) {
         void (*gen)(int, unsigned *) = (void (*)(int, unsigned *))eglGetProcAddress("glGenVertexArraysOES");
         void (*bind)(unsigned) = (void (*)(unsigned))eglGetProcAddress("glBindVertexArrayOES");

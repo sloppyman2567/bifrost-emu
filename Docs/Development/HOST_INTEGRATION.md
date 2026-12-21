@@ -24,11 +24,18 @@ guest stream itself and plays one 48 kHz stereo output on the host. A host
 without a sound device behaves like a silent one: audio streams drain in real
 time, so a guest neither hangs on `/dev/dsp` nor runs unpaced.
 
-Modern GL is covered: `glMapBuffer`/`glMapBufferRange` map the host
-buffer and give the guest a guest-window bounce of the same range, copied
-into the host mapping on flush, on unmap and, for persistent-coherent
-mappings, before buffer-consuming calls (PCWFC); this works for immutable
-`glBufferStorage` buffers. GL3.3+/4.x rows cover
+GL binding state follows the current EGL context. Mapped buffers belong to
+its share group, so independent contexts can use the same buffer number.
+`glMapBuffer`, `glMapBufferRange` and `glMapBufferRangeEXT` give the guest
+a buffer in guest memory. Flush and unmap copy writes into the host mapping.
+Draws and other consumers also see writes to persistent coherent mappings.
+This works with immutable `glBufferStorage` buffers.
+
+Common GL binding calls go straight to the host after checking for a
+redundant bind. Unknown texture targets always reach the driver for
+validation. Use `BIFROST_NO_ELIDE=1` to compare with every bind forwarded.
+
+GL3.3+/4.x rows cover
 uniform blocks, instancing, compute, transform feedback, sampler and
 query objects, DSA (`glCreateBuffers`/`glCreateVertexArrays`),
 `glBufferStorage`, and `glTexImage3D`. GLFW callback setters

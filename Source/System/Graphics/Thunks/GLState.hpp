@@ -14,6 +14,7 @@
 //   - Un tracked queries fall through to the host.
 //   - Thread-safe: a mutex protects all state access.
 #pragma once
+#include "System/Graphics/Thunks/SymbolIds.hpp"
 #include <cstdint>
 #include <string>
 #include <array>
@@ -276,21 +277,15 @@ public:
     bool try_handle_query(const std::string& name, const uint64_t args[12], CPU& cpu);
 
     // Update tracked state after a successful host dispatch.
-    // `name` is the GL symbol name (e.g. "glEnable").
     // `args` contains the original pre-call integer args (x0..).
     // `fv` contains the original pre-call float args (v0..), or nullptr
     //    if the function has no float args.
     // `n_float` is the number of valid float args in `fv`.
-    void track_state_change(const std::string& name, const uint64_t args[12], const float* fv, uint8_t n_float);
+    void track_state_change(Sym sym, const uint64_t args[12], const float* fv, uint8_t n_float);
 
-    // Fast "is this symbol state-tracked?" gate used by the dispatcher
-    // BEFORE track_state_change, so non-GL thunk calls (the vast majority —
-    // buffer/texture uploads, GLFW, SDL) skip the 32-name linear scan in
-    // track_state_change entirely. Membership is static (set at first use);
-    // exact same name set, so this is a pure optimization. Static so the
-    // dispatcher can precompute the flag once per symbol at registration
-    // (the bool is then tested on the hot path instead of a string hash).
-    static bool tracks_state(const std::string& name);
+    static constexpr bool tracks_state(Sym sym) {
+        return sym >= Sym::glEnable && sym <= Sym::glDepthRangef;
+    }
 
 private:
     // ── Internal helpers ─────────────────────────────────────────────
@@ -356,11 +351,11 @@ private:
     // vao -> buffer. Unknown VAOs simply have no entry (no elision).
     std::unordered_map<uint32_t, uint32_t> vao_element_;
     // Per-texture-unit bindings: unit -> target -> texture name.
-    // Flat map: (unit << 16) | target -> texture name. Plus a lock-free
+    // Flat map: (unit << 32) | target -> texture name. Plus a lock-free
     // last-key cache: texture binds repeat the same (unit, target) with
     // varying names, and the map+mutex costs ~25ns of the ~75ns round
     // trip on every check. Invalidated (key=~0) on any unbind/clear.
-    std::unordered_map<uint32_t, uint32_t> texture_bindings_;
+    std::unordered_map<uint64_t, uint32_t> texture_bindings_;
     mutable std::atomic<uint64_t> tex_last_key_{~0ULL};
     mutable std::atomic<uint32_t> tex_last_val_{0};
     // Pixel store / hint state.

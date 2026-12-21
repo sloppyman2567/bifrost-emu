@@ -8,6 +8,17 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [Unreleased]
+
+### Graphics
+
+- Common OpenGL binding calls do less CPU work. Android apps can map buffers
+  independently in separate EGL contexts, even when the buffer numbers match.
+- Fixed range mapping through `glMapBufferRangeEXT` and restored the GL error
+  for unbinding an invalid texture target.
+- Frame traces show how long Bifrost waited for the Android display deadline
+  separately from the buffer swap.
+
 ## [2.1.0] — faster loops, a standalone CPU library and Android program fixes (2026-12-18)
 
 ### Library

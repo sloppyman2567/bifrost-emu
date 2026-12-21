@@ -13,17 +13,18 @@
 #include <string>
 #include <unordered_map>
 namespace arm64emu {
+// Keep tracked state setters together (glEnable through glDepthRangef).
 #define BIFROST_GRAPHIC_SYMS(X) \
  X(eglCreateImageKHR) X(eglCreateImage) X(eglDestroyImageKHR) X(eglDestroyImage) X(glTexSubImage2D) \
  X(glDeleteTextures) X(glTexImage2D) X(glEGLImageTargetTexture2DOES) X(glEGLImageTargetRenderbufferStorageOES) \
  X(eglDupNativeFenceFDANDROID) X(eglCreateSyncKHR) X(eglCreateSync) X(SDL_UpdateWindowSurface) \
  X(SDL_UpdateWindowSurfaceRects) X(SDL_DestroyWindow) X(SDL_SetWindowSize) X(SDL_Quit) X(eglGetDisplay) \
- X(eglCreateWindowSurface) X(glMapBufferRange) X(SDL_PushEvent) X(SDL_PollEvent) X(SDL_WaitEvent) \
+ X(eglCreateContext) X(eglReleaseThread) X(eglCreateWindowSurface) X(glMapBufferRangeEXT) X(glMapBufferRange) X(SDL_PushEvent) X(SDL_PollEvent) X(SDL_WaitEvent) \
  X(SDL_WaitEventTimeout) X(SDL_GetMouseState) X(SDL_GetRelativeMouseState) X(SDL_GetWindowPosition) \
  X(SDL_GetWindowSize) X(SDL_GetDisplayDPI) X(SDL_GetWindowDisplayMode) X(SDL_SetTextInputRect) \
  X(SDL_GetWindowGammaRamp) X(glDrawPixels) X(glBitmap) X(glReadPixels) X(glReadnPixels) X(glDeleteProgram) \
- X(glDeleteVertexArrays) X(glUseProgram) X(glActiveTexture) X(glBindTexture) X(glBindVertexArray) \
- X(glBindBuffer) X(glDrawRangeElements) X(glDrawRangeElementsBaseVertex) X(glDrawElementsIndirect) \
+ X(glDeleteVertexArrays) \
+ X(glDrawRangeElements) X(glDrawRangeElementsBaseVertex) X(glDrawElementsIndirect) \
  X(eglSwapBuffers) X(eglDestroySurface) X(eglMakeCurrent) X(eglGetError) X(eglTerminate) X(eglDestroyContext) \
  X(SDL_GL_SwapWindow) X(SDL_PumpEvents) X(SDL_PeepEvents) X(SDL_ResetKeyboard) X(SDL_CreateSemaphore) \
  X(SDL_DestroySemaphore) X(SDL_CreateCond) X(SDL_DestroyCond) X(SDL_SetRelativeMouseMode) X(SDL_SetWindowGrab) \
@@ -32,7 +33,16 @@ namespace arm64emu {
  X(SDL_CreateWindow) X(SDL_CreateWindowAndRenderer) X(SDL_ShowWindow) \
  X(SDL_iconv_open) X(SDL_iconv) X(SDL_iconv_close) \
  X(SDL_RWsize) X(SDL_RWseek) X(SDL_RWtell) X(SDL_RWread) X(SDL_RWwrite) X(SDL_RWclose) \
- X(SDL_ReadLE16) X(SDL_ReadLE32) X(SDL_ReadBE32)
+ X(SDL_ReadLE16) X(SDL_ReadLE32) X(SDL_ReadBE32) \
+ X(glEnable) X(glDisable) X(glClearColor) X(glColor3f) \
+ X(glColor4f) X(glLineWidth) X(glPointSize) X(glViewport) \
+ X(glActiveTexture) X(glBlendFunc) X(glBlendFuncSeparate) X(glBlendEquation) \
+ X(glBlendEquationSeparate) X(glDepthFunc) X(glDepthMask) X(glCullFace) \
+ X(glFrontFace) X(glPolygonMode) X(glScissor) X(glStencilFunc) \
+ X(glStencilOp) X(glStencilMask) X(glStencilFuncSeparate) X(glStencilOpSeparate) \
+ X(glStencilMaskSeparate) X(glUseProgram) X(glBindBuffer) X(glBindBufferBase) \
+ X(glBindBufferRange) X(glBindTexture) X(glBindFramebuffer) X(glBindRenderbuffer) \
+ X(glBindVertexArray) X(glPixelStorei) X(glHint) X(glDepthRangef)
 enum class Sym : uint8_t {
     None = 0,
 #define X(name) name,

@@ -96,7 +96,6 @@ void GLStateTracker::set_point_size(float s) {
 }
 
 void GLStateTracker::set_active_texture(uint32_t unit) {
-    std::lock_guard<std::mutex> g(mu_);
     active_texture_.store(unit, std::memory_order_relaxed);
 }
 
@@ -194,21 +193,17 @@ void GLStateTracker::set_stencil_mask_separate(uint32_t face, uint32_t mask) {
 }
 
 void GLStateTracker::set_program(uint32_t program) {
-    std::lock_guard<std::mutex> g(mu_);
     current_program_.store(program, std::memory_order_relaxed);
 }
 
 // ── Redundant-bind elision support ────────────────────────────────
-// Getters snapshot under one lock each; the dispatch check-then-call
-// sequence assumes the single-context game pattern (all GL calls flow
-// through dispatch on one context — true for every current target).
+// The current EGL context belongs to one thread at a time. A single
+// atomic value needs no map lock. Binding maps still use the tracker mutex.
 uint32_t GLStateTracker::current_program() const {
-    std::lock_guard<std::mutex> g(mu_);
     return current_program_.load(std::memory_order_relaxed);
 }
 
 uint32_t GLStateTracker::active_texture() const {
-    std::lock_guard<std::mutex> g(mu_);
     return active_texture_.load(std::memory_order_relaxed);
 }
 
@@ -218,8 +213,7 @@ uint32_t GLStateTracker::texture_binding(uint32_t target) const {
     if (tex_last_key_.load(std::memory_order_relaxed) == key)
         return tex_last_val_.load(std::memory_order_relaxed);
     std::lock_guard<std::mutex> g(mu_);
-    uint32_t mkey = (static_cast<uint32_t>(unit) << 16) | (target & 0xFFFF);
-    auto it = texture_bindings_.find(mkey);
+    auto it = texture_bindings_.find(key);
     uint32_t v = it != texture_bindings_.end() ? it->second : 0;
     tex_last_key_.store(key, std::memory_order_relaxed);
     tex_last_val_.store(v, std::memory_order_relaxed);
@@ -330,11 +324,10 @@ uint32_t GLStateTracker::buffer_binding(uint32_t target) const {
 
 void GLStateTracker::set_texture_binding(uint32_t target, uint32_t texture) {
     std::lock_guard<std::mutex> g(mu_);
-    uint32_t unit = active_texture_.load(std::memory_order_relaxed);
-    uint32_t key = (unit << 16) | (target & 0xFFFF);
+    const uint64_t unit = active_texture_.load(std::memory_order_relaxed);
+    const uint64_t key = (unit << 32) | target;
     texture_bindings_[key] = texture;
-    tex_last_key_.store((static_cast<uint64_t>(unit) << 32) | target,
-                        std::memory_order_relaxed);
+    tex_last_key_.store(key, std::memory_order_relaxed);
     tex_last_val_.store(texture, std::memory_order_relaxed);
 }
 
@@ -406,7 +399,8 @@ bool GLStateTracker::get_integerv_locked(uint32_t pname, int32_t& out_val) const
             // Key must use the bind TARGET (GL_TEXTURE_2D), not the
             // query pname (GL_TEXTURE_BINDING_2D) — set_texture_binding
             // keys on target, so 0x8069 here never matched.
-            uint32_t key = (active_texture_.load(std::memory_order_relaxed) << 16) | (GL::TEXTURE_2D & 0xFFFF);
+            const uint64_t unit = active_texture_.load(std::memory_order_relaxed);
+            const uint64_t key = (unit << 32) | GL::TEXTURE_2D;
             auto it = texture_bindings_.find(key);
             out_val = (it != texture_bindings_.end()) ? static_cast<int32_t>(it->second) : 0;
             return true;
@@ -670,39 +664,19 @@ bool GLStateTracker::try_handle_query(const std::string& name, const uint64_t ar
     return false;
 }
 
-bool GLStateTracker::tracks_state(const std::string& name) {
-    // Keep in sync with the name set below (track_state_change). A
-    // function-local static builds the set once on first call.
-    static const std::unordered_set<std::string> kTracked = {
-        "glEnable", "glDisable", "glClearColor", "glColor3f", "glColor4f",
-        "glLineWidth", "glPointSize", "glViewport", "glActiveTexture",
-        "glBlendFunc", "glBlendFuncSeparate", "glBlendEquation",
-        "glBlendEquationSeparate", "glDepthFunc", "glDepthMask",
-        "glCullFace", "glFrontFace", "glPolygonMode", "glScissor",
-        "glStencilFunc", "glStencilOp", "glStencilMask",
-        "glStencilFuncSeparate", "glStencilOpSeparate",
-        "glStencilMaskSeparate",         "glUseProgram", "glBindBuffer",
-        "glBindBufferBase", "glBindBufferRange",
-        "glBindTexture", "glBindFramebuffer", "glBindRenderbuffer",
-        "glBindVertexArray",
-        "glPixelStorei", "glHint", "glDepthRangef",
-    };
-    return kTracked.count(name) != 0;
-}
-
-void GLStateTracker::track_state_change(const std::string& name, const uint64_t args[12], const float* fv, uint8_t n_float) {
+void GLStateTracker::track_state_change(Sym sym, const uint64_t args[12], const float* fv, uint8_t n_float) {
     // Capabilities.
-    if (name == "glEnable") {
+    if (sym == Sym::glEnable) {
         set_enabled(static_cast<uint32_t>(args[0]), true);
         return;
     }
-    if (name == "glDisable") {
+    if (sym == Sym::glDisable) {
         set_enabled(static_cast<uint32_t>(args[0]), false);
         return;
     }
 
     // Float-only AAPCS64 state setters (read from saved fv[]).
-    if (name == "glClearColor") {
+    if (sym == Sym::glClearColor) {
         float r = (n_float > 0) ? fv[0] : 0;
         float g = (n_float > 1) ? fv[1] : 0;
         float b = (n_float > 2) ? fv[2] : 0;
@@ -710,14 +684,14 @@ void GLStateTracker::track_state_change(const std::string& name, const uint64_t 
         set_clear_color(r, g, b, a);
         return;
     }
-    if (name == "glColor3f") {
+    if (sym == Sym::glColor3f) {
         float r = (n_float > 0) ? fv[0] : 0;
         float g = (n_float > 1) ? fv[1] : 0;
         float b = (n_float > 2) ? fv[2] : 0;
         set_color(r, g, b, 1.0f);
         return;
     }
-    if (name == "glColor4f") {
+    if (sym == Sym::glColor4f) {
         float r = (n_float > 0) ? fv[0] : 0;
         float g = (n_float > 1) ? fv[1] : 0;
         float b = (n_float > 2) ? fv[2] : 0;
@@ -725,122 +699,122 @@ void GLStateTracker::track_state_change(const std::string& name, const uint64_t 
         set_color(r, g, b, a);
         return;
     }
-    if (name == "glLineWidth") {
+    if (sym == Sym::glLineWidth) {
         float w = (n_float > 0) ? fv[0] : 1.0f;
         set_line_width(w);
         return;
     }
-    if (name == "glPointSize") {
+    if (sym == Sym::glPointSize) {
         float s = (n_float > 0) ? fv[0] : 1.0f;
         set_point_size(s);
         return;
     }
 
     // Integer/pointer state setters (read from args[]).
-    if (name == "glViewport") {
+    if (sym == Sym::glViewport) {
         set_viewport(static_cast<int>(args[0]),
                      static_cast<int>(args[1]),
                      static_cast<int>(args[2]),
                      static_cast<int>(args[3]));
         return;
     }
-    if (name == "glActiveTexture") {
+    if (sym == Sym::glActiveTexture) {
         set_active_texture(static_cast<uint32_t>(args[0]));
         return;
     }
-    if (name == "glBlendFunc") {
+    if (sym == Sym::glBlendFunc) {
         set_blend_func(static_cast<uint32_t>(args[0]),
                        static_cast<uint32_t>(args[1]));
         return;
     }
-    if (name == "glBlendFuncSeparate") {
+    if (sym == Sym::glBlendFuncSeparate) {
         set_blend_func_separate(static_cast<uint32_t>(args[0]),
                                 static_cast<uint32_t>(args[1]),
                                 static_cast<uint32_t>(args[2]),
                                 static_cast<uint32_t>(args[3]));
         return;
     }
-    if (name == "glBlendEquation") {
+    if (sym == Sym::glBlendEquation) {
         uint32_t mode = static_cast<uint32_t>(args[0]);
         std::lock_guard<std::mutex> g(mu_);
         blend_equation_rgb_ = mode;
         blend_equation_alpha_ = mode;
         return;
     }
-    if (name == "glBlendEquationSeparate") {
+    if (sym == Sym::glBlendEquationSeparate) {
         std::lock_guard<std::mutex> g(mu_);
         blend_equation_rgb_ = static_cast<uint32_t>(args[0]);
         blend_equation_alpha_ = static_cast<uint32_t>(args[1]);
         return;
     }
-    if (name == "glDepthFunc") {
+    if (sym == Sym::glDepthFunc) {
         set_depth_func(static_cast<uint32_t>(args[0]));
         return;
     }
-    if (name == "glDepthMask") {
+    if (sym == Sym::glDepthMask) {
         set_depth_mask(args[0] != 0);
         return;
     }
-    if (name == "glCullFace") {
+    if (sym == Sym::glCullFace) {
         set_cull_face_mode(static_cast<uint32_t>(args[0]));
         return;
     }
-    if (name == "glFrontFace") {
+    if (sym == Sym::glFrontFace) {
         set_front_face(static_cast<uint32_t>(args[0]));
         return;
     }
-    if (name == "glPolygonMode") {
+    if (sym == Sym::glPolygonMode) {
         set_polygon_mode(static_cast<uint32_t>(args[0]),
                          static_cast<uint32_t>(args[1]));
         return;
     }
-    if (name == "glScissor") {
+    if (sym == Sym::glScissor) {
         set_scissor(static_cast<int>(args[0]),
                     static_cast<int>(args[1]),
                     static_cast<int>(args[2]),
                     static_cast<int>(args[3]));
         return;
     }
-    if (name == "glStencilFunc") {
+    if (sym == Sym::glStencilFunc) {
         set_stencil_func(static_cast<uint32_t>(args[0]),
                          static_cast<int>(args[1]),
                          static_cast<uint32_t>(args[2]));
         return;
     }
-    if (name == "glStencilOp") {
+    if (sym == Sym::glStencilOp) {
         set_stencil_op(static_cast<uint32_t>(args[0]),
                        static_cast<uint32_t>(args[1]),
                        static_cast<uint32_t>(args[2]));
         return;
     }
-    if (name == "glStencilMask") {
+    if (sym == Sym::glStencilMask) {
         set_stencil_mask(static_cast<uint32_t>(args[0]));
         return;
     }
-    if (name == "glStencilFuncSeparate") {
+    if (sym == Sym::glStencilFuncSeparate) {
         set_stencil_func_separate(static_cast<uint32_t>(args[0]),
                                   static_cast<uint32_t>(args[1]),
                                   static_cast<int>(args[2]),
                                   static_cast<uint32_t>(args[3]));
         return;
     }
-    if (name == "glStencilOpSeparate") {
+    if (sym == Sym::glStencilOpSeparate) {
         set_stencil_op_separate(static_cast<uint32_t>(args[0]),
                                 static_cast<uint32_t>(args[1]),
                                 static_cast<uint32_t>(args[2]),
                                 static_cast<uint32_t>(args[3]));
         return;
     }
-    if (name == "glStencilMaskSeparate") {
+    if (sym == Sym::glStencilMaskSeparate) {
         set_stencil_mask_separate(static_cast<uint32_t>(args[0]),
                                   static_cast<uint32_t>(args[1]));
         return;
     }
-    if (name == "glUseProgram") {
+    if (sym == Sym::glUseProgram) {
         set_program(static_cast<uint32_t>(args[0]));
         return;
     }
-    if (name == "glBindBuffer") {
+    if (sym == Sym::glBindBuffer) {
         uint32_t target = static_cast<uint32_t>(args[0]);
         uint32_t buffer = static_cast<uint32_t>(args[1]);
         // Record the binding for ANY target in the general map (the
@@ -855,7 +829,7 @@ void GLStateTracker::track_state_change(const std::string& name, const uint64_t 
         }
         return;
     }
-    if (name == "glBindBufferBase" || name == "glBindBufferRange") {
+    if (sym == Sym::glBindBufferBase || sym == Sym::glBindBufferRange) {
         // glBindBufferBase(target, index, buffer)
         // glBindBufferRange(target, index, buffer, offset, size)
         // — buffer is arg 2 in BOTH (the general binding map keys by
@@ -866,34 +840,34 @@ void GLStateTracker::track_state_change(const std::string& name, const uint64_t 
         set_buffer_binding(target, buffer);
         return;
     }
-    if (name == "glBindTexture") {
+    if (sym == Sym::glBindTexture) {
         set_texture_binding(static_cast<uint32_t>(args[0]),
                             static_cast<uint32_t>(args[1]));
         return;
     }
-    if (name == "glBindVertexArray") {
+    if (sym == Sym::glBindVertexArray) {
         set_vao_binding(static_cast<uint32_t>(args[0]));
         return;
     }
-    if (name == "glBindFramebuffer") {
+    if (sym == Sym::glBindFramebuffer) {
         // Framebuffer binding not yet tracked; reserved for future.
         return;
     }
-    if (name == "glBindRenderbuffer") {
+    if (sym == Sym::glBindRenderbuffer) {
         // Renderbuffer binding not yet tracked; reserved for future.
         return;
     }
-    if (name == "glPixelStorei") {
+    if (sym == Sym::glPixelStorei) {
         set_pixel_store_i(static_cast<uint32_t>(args[0]),
                           static_cast<int>(args[1]));
         return;
     }
-    if (name == "glHint") {
+    if (sym == Sym::glHint) {
         set_hint(static_cast<uint32_t>(args[0]),
                  static_cast<uint32_t>(args[1]));
         return;
     }
-    if (name == "glDepthRangef") {
+    if (sym == Sym::glDepthRangef) {
         // glDepthRangef(GLclampf near, GLclampf far) — float-only row,
         // so the values arrive via fv[] (the float dispatch path).
         float n = (n_float > 0) ? fv[0] : 0.0f;

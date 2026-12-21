@@ -36,22 +36,47 @@ namespace {
 // thunk instances); empty when no EGL context is current here.
 struct CurrentContextTracker {
     const GraphicThunkImpl* owner = nullptr;
-    std::shared_ptr<GLStateTracker> tracker;
+    std::shared_ptr<GraphicThunkImpl::Context> context;
 };
 thread_local CurrentContextTracker current_context_tracker;
 }  // namespace
 GLStateTracker* GraphicThunkImpl::tracker() const {
     const auto& current = current_context_tracker;
-    return current.owner == this && current.tracker ? current.tracker.get() : gl_state_tracker_.get();
+    return current.owner == this && current.context ? &current.context->tracker : gl_state_tracker_.get();
+}
+GraphicThunkImpl::BufferGroup::~BufferGroup() {
+    if (auto mem = memory.lock())
+        for (const auto& [_, region] : bounces)
+            (*mem)->untrack_allocation(region.addr, region.capacity);
+}
+GraphicThunkImpl::BufferGroup& GraphicThunkImpl::buffers() {
+    const auto& current = current_context_tracker;
+    return current.owner == this && current.context ? *current.context->buffers : default_buffers_;
+}
+void GraphicThunkImpl::create_context(uint64_t context, uint64_t share) {
+    std::lock_guard<std::mutex> g(context_trackers_mu_);
+    auto& state = context_trackers_[context];
+    state = std::make_shared<Context>();
+    auto parent = context_trackers_.find(share);
+    if (share && parent != context_trackers_.end()) {
+        state->buffers = parent->second->buffers;
+    } else {
+        state->buffers = std::make_shared<BufferGroup>();
+        state->buffers->memory = buffer_memory_;
+    }
 }
 // After a successful eglMakeCurrent: EGL_NO_CONTEXT (0) releases the thread.
 void GraphicThunkImpl::make_current(uint64_t context) {
     auto& current = current_context_tracker;
     if (!context) { current = {}; return; }
     std::lock_guard<std::mutex> g(context_trackers_mu_);
-    auto& tracker = context_trackers_[context];
-    if (!tracker) tracker = std::make_shared<GLStateTracker>();
-    current = {this, tracker};
+    auto& state = context_trackers_[context];
+    if (!state) {
+        state = std::make_shared<Context>();
+        state->buffers = std::make_shared<BufferGroup>();
+        state->buffers->memory = buffer_memory_;
+    }
+    current = {this, state};
 }
 // eglDestroyContext defers destruction while the context is current; the
 // thread's shared reference keeps its tracker until it switches.
@@ -83,6 +108,7 @@ GraphicThunk::GraphicThunk() {
 }
 GraphicThunk::~GraphicThunk() {
     if (impl_) {
+        if (current_context_tracker.owner == impl_.get()) current_context_tracker = {};
         for (void* p : impl_->rw_kept_) std::free(p);
     }
 #if defined(BIFROST_THUNK_HAVE_SDL2)
@@ -110,6 +136,7 @@ bool GraphicThunk::init(Memory& mem) {
     std::lock_guard<std::mutex> g(impl_->mu);
     if (impl_->initialized) return true;  // raced init: first one won
     impl_->mem = &mem;
+    impl_->buffer_memory_ = std::make_shared<Memory*>(&mem);
     // Allocate a 64 KiB page for trampolines. mmap_alloc returns a
     // fresh, zeroed region. The page is mapped RWX in guest memory
     // (the JIT will execute the trampolines directly).
@@ -160,10 +187,11 @@ void GraphicThunk::register_function_(const std::string& lib,
     uint32_t sym_id = GraphicThunk::graphics_symbol_id(local_id);
     uint64_t addr = impl_->trampoline_base + local_id * GraphicThunk::TRAMPOLINE_SIZE;
     write_trampoline_(*impl_->mem, addr, sym_id);
+    const Sym id = sym_from_name(sym);
     lt->entries.push_back({sym, host_fn, addr, sym_id, pointer_args,
                            n_stack, n_float, flags, spec,
-                           GLStateTracker::tracks_state(sym)});
-    lt->entries.back().sym = sym_from_name(sym);
+                           GLStateTracker::tracks_state(id)});
+    lt->entries.back().sym = id;
     lt->entries.back().pixel_xfer = pixel_transfer_flags(sym);
     impl_->id_to_idx_.push_back({
         static_cast<uint32_t>(std::distance(impl_->libs_.data(), lt)),

@@ -148,7 +148,11 @@ struct GraphicThunkImpl {
     // own tracker, selected by the calling thread's eglMakeCurrent. A
     // destroyed context's tracker lives while a thread keeps it current.
     std::mutex context_trackers_mu_;
-    std::unordered_map<uint64_t, std::shared_ptr<GLStateTracker>> context_trackers_;
+    struct Context;
+    struct BufferGroup;
+    std::unordered_map<uint64_t, std::shared_ptr<Context>> context_trackers_;
+    BufferGroup& buffers();
+    void create_context(uint64_t context, uint64_t share);
     GLStateTracker* tracker() const;
     void make_current(uint64_t context);
     void destroy_context(uint64_t context);
@@ -288,7 +292,7 @@ struct GraphicThunkImpl {
     // glMapBuffer/glMapBufferRange/glUnmapBuffer bounce support. The guest
     // cannot dereference a host mapping, so dispatch() maps the host buffer
     // as asked and hands the guest a guest-window bounce of the same range,
-    // from the buffer's bounce region (gl_buffer_bounces_). The bounce is seeded from the host mapping
+    // from the share group's bounce region. The bounce is seeded from the host mapping
     // (GL_MAP_READ_BIT) and copied into it on flush, unmap and, for
     // persistent mappings, before buffer-consuming calls. Copying through
     // the host mapping works for immutable storage, which rejects
@@ -311,7 +315,6 @@ struct GraphicThunkImpl {
         uint32_t access = 0;   // GL_MAP_* bits from the caller
         uint8_t* host = nullptr;  // the host's own mapping of the same range
     };
-    std::unordered_map<uint32_t, BufferMapping> gl_buffer_mappings_;
     // Bounce regions kept per buffer name across maps. A game maps its
     // streaming buffers dozens of times a frame; allocating and freeing a
     // bounce each time took Memory's exclusive lock and changed the guest's
@@ -323,7 +326,21 @@ struct GraphicThunkImpl {
         uint64_t addr = 0;      // guest address
         uint64_t capacity = 0;  // bytes, page-aligned
     };
-    std::unordered_map<uint32_t, BounceRegion> gl_buffer_bounces_;
+    // EGL shares buffer objects, but not the binding state used to find them.
+    // Thread-local current contexts can outlive the thunk during teardown.
+    struct BufferGroup {
+        std::unordered_map<uint32_t, BufferMapping> mappings;
+        std::unordered_map<uint32_t, BounceRegion> bounces;
+        std::atomic<bool> has_coherent{false};
+        std::weak_ptr<Memory*> memory;
+        ~BufferGroup();
+    };
+    struct Context {
+        GLStateTracker tracker;
+        std::shared_ptr<BufferGroup> buffers;
+    };
+    BufferGroup default_buffers_;
+    std::shared_ptr<Memory*> buffer_memory_;
     // EGL_NATIVE_BUFFER_ANDROID images over gralloc buffers.
     AndroidBufferImages android_buffer_images;
     AndroidNativeFences android_native_fences;

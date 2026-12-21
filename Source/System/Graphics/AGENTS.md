@@ -99,7 +99,9 @@
   calling thread's current EGL context's `GLStateTracker` (switched after a
   successful `eglMakeCurrent`), else the default tracker for SDL/GLFW GL.
   Pointer-vs-buffer-offset decisions, query answers and bind elision must
-  use it, never a shared tracker; `gles_contexts` checks this.
+  use it, never a shared tracker. Buffer mappings and their reusable guest
+  allocations follow the EGL share group selected at `eglCreateContext`.
+  `gles_contexts` checks independent and shared mappings.
 - Android `EGL_NATIVE_BUFFER_ANDROID` images (`AndroidBufferImages`) are
   tagged guest handles over a read-only host mapping of the gralloc memfd.
   Each GL context gets its own host texture and EGL image. Refresh with
@@ -225,7 +227,7 @@
   or the current binding (immutable storage rejects it), and let the host
   validate access bits, flushes and unmaps. Flush offsets are mapping-relative;
   unmap ends persistent mappings too. Each buffer name keeps its bounce region
-  across maps (`gl_buffer_bounces_`, replaced at twice the size when a longer
+  across maps (`BufferGroup::bounces`, replaced at twice the size when a longer
   range is mapped, freed by `glDeleteBuffers`): a map must not call Memory in
   steady state, because games map dozens of times a frame and Memory's lock is
   held for long stretches by other threads. `test_sdl_gl_mapbuffer` also runs

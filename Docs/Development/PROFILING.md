@@ -258,6 +258,10 @@ BIFROST_FRAME_TRACE=1 ./bifrost-emu app.elf
   `eglSwapBuffers` and `eglSwapBuffersWithDamageKHR` (what Android's own screens
   draw with); the pixel samples of the back buffer come with `eglSwapBuffers`
   only, and Vulkan presents print their own `[window-stats] present` line.
+  For Android `eglSwapBuffers`, the `[present] begin` field `pacing_us` measures
+  the sleep until the display deadline. The `[present] end` field `duration_us`
+  starts after that wait and includes any diagnostic back-buffer sampling.
+  Compare consecutive frame timestamps for the total interval between frames.
 
 Ranges are guest pcs, `[lo, hi)`. They are only stable when the code's load
 address is: Android's ART relocates its boot image on every run, even with
