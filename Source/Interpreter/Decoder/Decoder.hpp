@@ -263,6 +263,10 @@ struct DecodedInst {
     uint8_t  sys_op2 = 0;
     bool     sys_L = false;     // 0=MSR (write), 1=MRS (read)
 };
+// DC ZVA, Xt: a 64-byte zero store. It decodes as MSR_SYS next to the cache maintenance it shares CRn 7 with.
+inline bool is_dc_zva(const DecodedInst& d) { return (d.raw & 0xFFFFFFE0) == 0xD50B7420; }
+constexpr uint64_t kZvaBlock = 64;
+constexpr uint64_t kDczidEl0 = 4;  // log2 of the block in words; DZP clear: DC ZVA is allowed
 // ── Decode function ─────────────────────────────────────────────────────
 // Pure function: extracts fields from `inst` into `d`. No execution.
 // Returns true if the instruction was recognized, false if UNKNOWN.

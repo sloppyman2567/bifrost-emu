@@ -22,7 +22,7 @@ bool instr_will_call_interp(const DecodedInst& d) {
         classify_native_simd(d.raw) != NativeSimdKind::None) return false;
     switch (d.cls) {
         case InstClass::MSR: case InstClass::MSR_SYS:
-            return d.sys_crn == 7;  // DC/IC → CALL_INTERP (Integer.cpp)
+            return d.sys_crn == 7 && !is_dc_zva(d);  // DC/IC → CALL_INTERP (Integer.cpp)
         case InstClass::SIMD_DP: {
             // Native SIMD_DP ops are classified by the generated table
             // (arm64emu::simd::classify, from Tools/CodeGen/simd_dp.txt).

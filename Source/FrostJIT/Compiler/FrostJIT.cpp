@@ -957,7 +957,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 1) {
                 imm_val = 0x8444C004; use_imm = true;  // CTR_EL0
             } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 7) {
-                imm_val = (1u << 4); use_imm = true;  // DCZID_EL0 (no DC ZVA)
+                imm_val = kDczidEl0; use_imm = true;  // DCZID_EL0
             } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 0) {
                 imm_val = 0x410FD080; use_imm = true;  // MIDR_EL1 (Cortex-A72)
             } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 5) {
@@ -1025,7 +1025,8 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 return false;
             }
             // Cache maintenance (crn 7) never reaches here: the translator
-            // emits CALL_INTERP so the interpreter hook sees rt in cpu.regs.
+            // emits CALL_INTERP so the interpreter hook sees rt in cpu.regs,
+            // and plain stores for DC ZVA.
             int s = ensure_vreg(inst.src1, RAX);
             int32_t off = -1;
             if (op1 == 3 && crn == 13 && crm == 0 && op2 == 2) {

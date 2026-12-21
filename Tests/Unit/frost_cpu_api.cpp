@@ -230,6 +230,7 @@ static void test_truncated_file() {
         0xa9400c22, svc(),              // ldp x2, x3, [x1]
         0x4c004020, svc(),              // st3 {v0.16b-v2.16b}, [x1]
         0x4d608420, svc(),              // ld2 {v0.d-v1.d}[1], [x1]
+        0xd50b7421, svc(),              // dc zva, x1
     };
     CHECK(cpu.map(0x10000, 4096));
     CHECK(cpu.write(0x10000, code, sizeof(code)));
@@ -277,6 +278,38 @@ static void test_truncated_file() {
         for (size_t i = 0; i < std::size(code); i += 2) CHECK(run(i, budget) == ExitReason::SupervisorCall);
     CHECK(cpu.write(0x20000, bytes.data(), bytes.size()));
     std::fclose(file);
+}
+
+// DC ZVA zeroes the 64-byte block around its address, and DCZID_EL0 says so.
+static void test_zero_block() {
+    CPU cpu;
+    const uint32_t code[] = {
+        0xd53b00e0,         // mrs x0, dczid_el0
+        0xd50b7421,         // dc zva, x1
+        0xd2800021, svc(),  // mov x1, #1
+        0xd50b743f, svc(),  // dc zva, xzr
+    };
+    CHECK(cpu.map(0x10000, 4096) && cpu.map(0x20000, 4096));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    CHECK(cpu.protect(0x10000, 4096, ReadExec));
+    for (uint64_t budget : {0u, 20u}) {  // JIT, interpreter
+        std::vector<uint8_t> bytes(256, 0xff);
+        CHECK(cpu.write(0x20000, bytes.data(), bytes.size()));
+        cpu.set_pc(0x10000);
+        cpu.set_x(1, 0x2007f);
+        CHECK(cpu.run(budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(0) == 4 && cpu.get_x(1) == 1);
+        CHECK(cpu.read(0x20000, bytes.data(), bytes.size()));
+        for (size_t i = 0; i < bytes.size(); ++i) CHECK(bytes[i] == (i / 64 == 1 ? 0 : 0xff));
+        CHECK(cpu.protect(0x20000, 4096, Read));
+        cpu.set_pc(0x10004);
+        cpu.set_x(1, 0x20085);
+        CHECK(cpu.run(budget) == ExitReason::MemoryFault);
+        CHECK(cpu.fault_address() == 0x20080 && cpu.get_pc() == 0x10004);
+        CHECK(cpu.protect(0x20000, 4096, ReadWrite));
+        cpu.set_pc(0x10010);
+        CHECK(cpu.run(budget) == ExitReason::MemoryFault && cpu.fault_address() == 0);
+    }
 }
 
 static void test_guest_abi() {
@@ -531,6 +564,7 @@ int main() {
     test_host_mapping();
     test_partial_last_page();
     test_truncated_file();
+    test_zero_block();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

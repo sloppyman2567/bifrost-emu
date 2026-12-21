@@ -269,7 +269,7 @@ void interp_execute_branch(ExecutionContext& ctx, uint32_t inst, uint64_t& next_
                     // CTR_EL0 — DIC=1, IDC=0, Erg=4, CWG=4, DminLine=12, IminLine=4
                     val = 0x8444C004; handled = true;
                 } else if (crn == 0 && crm == 0 && op2 == 7) {
-                    val = (1u << 4); handled = true;                // DCZID_EL0 (no DC ZVA)
+                    val = kDczidEl0; handled = true;                // DCZID_EL0
                 } else if (crn == 4 && crm == 2 && op2 == 0) {
                     // NZCV
                     uint32_t nzcv = 0;
@@ -312,6 +312,11 @@ void interp_execute_branch(ExecutionContext& ctx, uint32_t inst, uint64_t& next_
             uint8_t crn = d.sys_crn, crm = d.sys_crm, op2 = d.sys_op2;
             uint8_t rt  = d.rt;
             uint64_t v = (rt == 31) ? 0 : cpu.regs[rt];
+            if (is_dc_zva(d)) {
+                static constexpr uint8_t zeros[kZvaBlock] = {};
+                mem.write(v & ~(kZvaBlock - 1), zeros, sizeof(zeros));
+                return;
+            }
             if (op0 == 3 && op1 == 3) {
                 if (crn == 7) {
                     // EL0 cache maintenance (IC IVAU / DC CVAC et al):
@@ -319,10 +324,9 @@ void interp_execute_branch(ExecutionContext& ctx, uint32_t inst, uint64_t& next_
                     // JIT translations so the new bytes execute. DC-only
                     // ops invalidate conservatively too (rare; correctness
                     // over precision — matching exact CRm/op2 is fragile
-                    // across ARM revisions). DC ZVA zeroing is NOT modeled
-                    // (DCZID_EL0 reports it prohibited, so guests must not
-                    // emit it). rt==31 carries no address (IALLU form) →
-                    // full flush; otherwise invalidate one 64-byte line
+                    // across ARM revisions). rt==31 carries no address
+                    // (IALLU form) → full flush; otherwise invalidate one
+                    // 64-byte line
                     // (CTR_EL0 IminLine=4 → 64-byte lines).
                     if (rt == 31) ctx.invalidate_code(0, 0, true);
                     else ctx.invalidate_code(v & ~63ULL, 64, false);

@@ -882,6 +882,18 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 uint16_t r = g_alloc.alloc();
                 emit_mrs(block, r, sys_idx, cur_pc);
                 store_arm_reg(block, d.rt, r);
+            } else if (is_dc_zva(d)) {
+                // The block lies in one page, so the first store takes any fault before memory changes.
+                const uint16_t mask = load_imm(block, ~(kZvaBlock - 1));
+                const uint16_t base = g_alloc.alloc();
+                block.insts.push_back(IRInst::make(IROp::AND, base, load_arm_reg(block, d.rt), mask));
+                const uint16_t zero = load_imm(block, 0);
+                for (uint64_t at = 0; at < kZvaBlock; at += 8) {
+                    MemParams mp;
+                    mp.width = 8;
+                    mp.offset = at;
+                    emit_store_mem(block, base, zero, mp, cur_pc);
+                }
             } else if (d.sys_crn == 7) {
                 // Cache maintenance (DC/IC): the interpreter's hook reads the
                 // address from cpu.regs[rt]. CALL_INTERP is an optimize_ir

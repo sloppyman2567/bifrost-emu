@@ -21,6 +21,8 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   (add/subtract immediate and extended register read SP, flag-setting forms included; shifted register reads XZR).
   A word with a reserved or unadvertised field (ADDG/SUBG, FlagM, FP16, FP8) must fail to decode, not run as its
   neighbour. `Scripts/Testing/sequence_fuzz.py` compares both engines with QEMU, which `make verify` cannot do.
+- `DC ZVA` decodes as `MSR_SYS` like cache maintenance, but it is a 64-byte zero store (`is_dc_zva`): the interpreter writes
+  it, the translator emits plain stores, and neither invalidates code. `DCZID_EL0` allows it, so libc `memset` uses it.
 - AdvSIMD scalar forms that are their vector operation on element 0 belong in
   `kScalarLaneForms` (`FloatScalar.cpp`), not in a second implementation.
   Saturating integer lanes set FPSR.QC.
