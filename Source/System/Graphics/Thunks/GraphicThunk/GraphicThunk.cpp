@@ -295,6 +295,7 @@ void GraphicThunk::set_sdl_thread_runner(SdlThreadRunner runner) {
     if (!impl_) return;
     impl_->sdl_thread_runner_ = std::move(runner);
 }
+void GraphicThunk::set_android_runtime(bool enabled) { impl_->etc_textures.set_automatic(enabled); }
 void GraphicThunk::set_guest_executable_path(const std::string& path) {
     impl_->guest_executable_path = &path;
 }

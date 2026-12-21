@@ -702,7 +702,14 @@ def settings_dialog(window, app, settings):
             self.bionic_time.setCurrentIndex(max(0, self.bionic_time.findData(saved.get("bionic_time"))))
             self.bionic_time.setToolTip("Fast uses an optional Android library. When unavailable, the app uses Stock. "
                                         "Check the session log for the actual choice.")
-            policy.addRow("Time conversion", self.bionic_time); compat.addLayout(policy)
+            policy.addRow("Time conversion", self.bionic_time)
+            self.amd_etc2 = QCheckBox("Decode ETC2 textures on the GPU")
+            self.amd_etc2.setChecked(settings.get("amd_etc2", True))
+            self.amd_etc2.setToolTip("Avoids stutter in OpenGL ES games on AMD graphics cards. It also leaves AMD out of the "
+                                     "graphics card name, because some Unity games avoid ETC2 when they see it. "
+                                     "Turn it off if textures look wrong. Other cards are not affected.")
+            policy.addRow("AMD graphics", self.amd_etc2)
+            compat.addLayout(policy)
             self.emulator.setToolTip("Android property: ro.kernel.qemu")
             note = dim(QLabel("Choose whether this app sees Android's emulator flag. Runtime default uses the bundled image's value."))
             note.setWordWrap(True); compat.addWidget(note)
@@ -789,6 +796,7 @@ def settings_dialog(window, app, settings):
                     choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), choice("JIT Carry", self.carry),
                     choice("Network", self.network), choice("Window", self.window_mode),
                     choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller), choice("Frame rate", self.frame_rate),
+                    toggle("Decode ETC2 textures on the GPU (AMD)", self.amd_etc2),
                     toggle("Share copied text with the desktop", self.clipboard), choice("Notifications", self.notifications),
                     toggle("Show in the desktop's application menu", self.menu)]
             if managed: rows += [toggle("Let this app use your Google account", self.google),
@@ -875,6 +883,7 @@ def settings_dialog(window, app, settings):
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked())
+            self.amd_etc2.setChecked(True)
             self.bionic_time.setCurrentIndex(0)
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
 
@@ -890,6 +899,8 @@ def settings_dialog(window, app, settings):
                      self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked()),
                     self.initial):
                 if value != initial or key in result: result[key] = value
+            if self.amd_etc2.isChecked(): result.pop("amd_etc2", None)
+            else: result["amd_etc2"] = False
             # Keep an explicit Stock override even when it currently matches the default.
             value = self.bionic_time.currentData()
             if value is None: result.pop("bionic_time", None)

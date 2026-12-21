@@ -190,6 +190,7 @@ public:
     void set_sdl_thread_runner(SdlThreadRunner runner);
     // Borrow the current guest-visible executable path for SDL_GetBasePath.
     void set_guest_executable_path(const std::string& path);
+    void set_android_runtime(bool enabled);  // policies that apply to Android apps only (EtcTextures)
     // ── SDL shutdown wakeup ────────────────────────────────────────────
     // SDL_CreateThread spawns REAL host threads that run the
     // guest thread function. When the guest calls exit_group, only the

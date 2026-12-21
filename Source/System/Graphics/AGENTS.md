@@ -188,6 +188,18 @@
   else (no extension, unaligned allocation size, unknown allocation) keeps the bounce below;
   `BIFROST_VK_NO_PLACED=1` forces it. Not handled: a guest munmap/MAP_FIXED over a placed range
   (the driver memory would be reused as plain memory) and a forked child inheriting the mapping.
+- ETC1/ETC2 for OpenGL ES guests on a GPU that cannot sample them (`GraphicThunk/EtcTextures.cpp`): `glTexStorage2D/3D`(`EXT`) and
+  `glCompressedTexImage2D/3D` make RGBA8 or SRGB8_ALPHA8 storage and `glCompressedTex(Sub)Image*` decode into it, by a compute shader in the
+  guest's context (strips of at most 32 MiB of output) or on the CPU (up to 128x128 texels from client memory, transform feedback active, a
+  current program the app already deleted, or no shader). No per-texture record is kept: a sub-image is ours when the level's internal format is
+  the replacement. Every binding, program and unpack value the upload changes is read from the driver and put back, never through
+  the tracker, so the tracker's view holds; a new piece of state must join `UnpackState` or `ComputeState`. A call ES would reject goes to the driver
+  untouched. Policy (`BIFROST_ANDROID_AMD_ETC2`, per-app `amd_etc2`): unset is on for the Android runtime when `GL_RENDERER` starts with AMD/ATI
+  and is not a GPU with ETC2 (Stoney, Vega 10, Raven), 1 forces it on any GPU with GLES 3.1, 0 is off. It also drops the vendor prefix from
+  the guest's `GL_RENDERER` on every AMD GPU, because Unity disables ETC2 on a name containing `AMD` or `ATI`. Never rename the GPU to another
+  vendor's. Not covered: R11/RG11 EAC, compressed 3D targets, `glCopyImageSubData` between an ETC2 texture and an uncompressed one, level queries
+  (they answer RGBA8) and Vulkan. Memory is what the driver used: Mesa stores RGBA8 too. `gles_etc2` covers it.
+- `GL_CURRENT_PROGRAM` is answered by the tracker, which says 0 once the app deletes the current program, while the driver keeps it (known bug).
 - ASTC LDR for Vulkan guests on a host without it (`DisplayThunk/VulkanAstc.cpp`, codecs in
   [TextureCodec](TextureCodec/AGENTS.md)): when the host reports no `textureCompressionASTC_LDR` but has
   `textureCompressionBC` and sampleable BC7, the guest is told ASTC works. Hooks are chosen per symbol at registration
@@ -265,4 +277,4 @@
 
 ## Child DOX Index
 
-- [TextureCodec](TextureCodec/AGENTS.md): ASTC LDR decoder, BC7 encoder and the ASTC-to-BC7 strip transcoder.
+- [TextureCodec](TextureCodec/AGENTS.md): ASTC LDR decoder, BC7 encoder, the ASTC-to-BC7 strip transcoder and the ETC1/ETC2 decoder.

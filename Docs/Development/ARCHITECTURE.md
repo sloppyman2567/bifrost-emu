@@ -51,7 +51,7 @@ supervisor calls, breakpoints, faults and halts. See the [JIT guide](../../Exter
 | Guest filesystem and devices | `Source/System/VFS/`: `VFS.cpp`, `HostPaths.cpp`, `Nodes/`, `Pseudo/` |
 | Android runtime integration | `Source/System/Android/`: `Binder/`, `Media/` (realm codec services, Goldfish media transport, host decoders), `Properties/`, `Services/`, `Surface/`, `Window/` (SDL3 window backend, `WheelGestures`, `PadCursor`); guest-side code lives in `Guest/Android/` |
 | Guest-side code | `Guest/Android/` Bionic adapters, launchers and managed framework; `Guest/VDSO/` vDSO source |
-| Graphics and display | `Source/System/Graphics/`: `Display/`, `Input/`, `Thunks/`, `TextureCodec/` (ASTC to BC7) |
+| Graphics and display | `Source/System/Graphics/`: `Display/`, `Input/`, `Thunks/`, `TextureCodec/` (ASTC to BC7, ETC2 to RGBA8) |
 | Host audio and API forwarding | `Source/System/Audio/Audio.cpp` (the mixer, with `StereoDownmix.hpp`, `StreamResampler.hpp` and `StreamDeclick.hpp`), `AudioThunk/` |
 | Embedding interfaces | `Include/Bifrost/` C++ API, `Source/System/API/` C API and native bridge |
 | Standalone CPU library | `External/frostjit/Source/FrostCPU/`, `External/frostjit/Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): each `frost::CPU` has private registers and events, and siblings share guest memory and FrostJIT. `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test, and `make test-frost-run` runs the JIT fixtures on `frost-run` (`External/frostjit/Tests/FrostRun/`), a static-program runner on the public API |
@@ -124,7 +124,7 @@ Large host adapters are divided by the APIs or protocols they implement:
   without ASTC, transcoded by compute shaders or on the CPU; hooks chosen per symbol at registration) and `VulkanExtensionRoutes.cpp`
   (core commands newer than the guest's instance, called through the device's enabled
   extension).
-- `Graphics/TextureCodec/`: the ASTC LDR decoder, the BC7 encoder and the strip transcoder
+- `Graphics/TextureCodec/`: the ETC1/ETC2 decoder (CPU, and as an OpenGL ES compute shader that `GraphicThunk/EtcTextures.cpp` runs), the ASTC LDR decoder, the BC7 encoder and the strip transcoder
   with its cache (see its `AGENTS.md`), and their GPU versions in `Shaders/` (compiled into
   `Include/Generated/TextureCodecSpirv.hpp`); no Vulkan or guest types.
 - `Graphics/Display/DisplayProxy/`: SDL window/handle ownership in

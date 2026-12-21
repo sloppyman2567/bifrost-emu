@@ -19,6 +19,12 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Graphics
 
+- Fixed stutter in Android games that load ETC2 textures through OpenGL ES on AMD cards, such as Umamusume.
+  Bifrost now decodes these textures on the graphics card. A 2048x2048 one used to block the game for
+  about 54 ms and now takes under 1 ms of the game's time.
+- Some Unity games avoid ETC2 when the graphics card's name contains AMD, so Bifrost leaves AMD out of the name.
+- Both are on by default for Android apps. To turn them off, use **Decode ETC2 textures on the GPU** in the
+  app's settings.
 - Common OpenGL binding calls do less CPU work. Android apps can map buffers
   independently in separate EGL contexts, even when the buffer numbers match.
 - Fixed range mapping through `glMapBufferRangeEXT` and restored the GL error

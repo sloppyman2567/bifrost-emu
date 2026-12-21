@@ -281,6 +281,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     if (impl_->mem) {
         if (auto handled = impl_->android_buffer_images.dispatch(cpu, entry, *impl_->mem)) return *handled;
         if (auto handled = impl_->android_native_fences.dispatch(cpu, entry, *impl_->mem)) return *handled;
+        if (auto handled = impl_->etc_textures.dispatch(cpu, entry, *impl_->mem)) return *handled;
     }
 
     // ── Android surface interception (eglGetDisplay) ─────────────────
@@ -1752,6 +1753,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                   static_cast<unsigned int>(args[0]))
             : nullptr;
         ret = reinterpret_cast<uint64_t>(s);
+        if (s && args[0] == GL::RENDERER && entry.spec->lib == thunk::LibFamily::GLES)
+            ret = reinterpret_cast<uint64_t>(impl_->etc_textures.renderer(
+                reinterpret_cast<const char*>(s),
+                reinterpret_cast<const char*>(reinterpret_cast<GetStringFn>(entry.host_fn)(GL::VERSION))));
         if (s && args[0] == GL::EXTENSIONS) {
             if (const char* guest_list = gl_extensions::filtered_string())
                 ret = reinterpret_cast<uint64_t>(guest_list);
@@ -1843,7 +1848,9 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     else if (static_cast<uint32_t>(ret) && entry.sym == Sym::eglDestroyContext) {
         impl_->destroy_context(args[1]);
         impl_->android_buffer_images.forget_context(args[1]);
+        impl_->etc_textures.forget_context(args[1]);
     }
+    else if (static_cast<uint32_t>(ret) && entry.sym == Sym::eglTerminate) impl_->etc_textures.forget_all_contexts();
 
     // The extension count must match the filtered glGetStringi list. args[1]
     // is the host-side result buffer; the writeback below copies it out.

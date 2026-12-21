@@ -424,6 +424,7 @@ python3 Scripts/Testing/sequence_fuzz.py --seed 1 --batches 5  # random A64 sequ
 make test-audio-declick                     # a stream leaving or rejoining the mix never steps the output (no sound device needed)
 make test-audio-frame-counters              # the mixer: fixed 48 kHz stereo output, channel and rate conversion, frame counts, delay and drain (dummy SDL driver)
 bash Scripts/Testing/run_tests.sh --filter linux_audio # SDL callback buffers, lock and pause; also queue, ALSA, Pulse and OSS
+bash Scripts/Testing/run_tests.sh --filter gles_etc2    # ETC1/ETC2 textures decoded by Bifrost against the driver's own decoder, headless: every colour format, mips, edge blocks, sub-images, arrays, cube faces and unpack buffers, and the app's GL state after each upload; needs GLES 3.1
 bash Scripts/Testing/run_tests.sh --filter vulkan_astc  # ASTC textures through the Vulkan thunk, headless: queries, device creation, uploads of four footprints with mips, edge blocks and padded rows, sampled back; transcoded on the GPU (BIFROST_VK_ASTC_GPU=0 runs the CPU path) (needs a Vulkan driver; exit 77 without ASTC and BC7)
 make test-astc-bc7-transcode                # ASTC LDR decoder (hand-built blocks, unquantization tables, fuzz), BC7 encoder (every mode packed and decoded by an independent decoder) and the strip transcoder; not compared with ARM's decoder or a GPU
 ./Scripts/Testing/test_asgard_install.py    # install-asgard.py install, update, removal, provisioning checks and microG download (fake checkout, offline)

@@ -554,6 +554,7 @@ void Emulator::wire_thunk_sdl_thread_runner_() {
     // Android's guest executable is the runtime bootstrap, not the app's base directory;
     // leave SDL_GetBasePath unavailable rather than expose the bootstrap directory.
     if (!android_runtime_) thunk->set_guest_executable_path(vfs_.elf_path());
+    thunk->set_android_runtime(android_runtime_);
     thunk->set_sdl_thread_runner(
         [this](CPU& cpu, uint32_t op, uint64_t a0, uint64_t a1,
                uint64_t a2) -> uint64_t {

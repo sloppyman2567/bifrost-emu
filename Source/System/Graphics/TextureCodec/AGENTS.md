@@ -1,14 +1,16 @@
 # Texture codec
 
-Codecs that let a guest use texture formats the host GPU lacks. Today: ASTC LDR (2D) to BC7, on the CPU and as GPU compute
-shaders. No Vulkan or guest-memory types here; the Vulkan thunk calls these and runs the shaders.
+Codecs that let a guest use texture formats the host GPU lacks. Today: ASTC LDR (2D) to BC7 for
+Vulkan, and ETC1/ETC2 colour formats to RGBA8 for OpenGL ES, each on the CPU and as GPU compute shaders. No Vulkan, GL or guest-memory
+types here; the thunks call these and run the shaders.
 
 ## Ownership
 
 - `AstcDecode.*`: one ASTC LDR block to RGBA8, from the Khronos Data Format Specification's ASTC chapter.
 - `Bc7Encode.*`: RGBA8 4x4 block to BC7; `Bc7Tables.hpp` holds the partition and anchor tables.
 - `AstcToBc7.*`: a whole image region, decoded and encoded in strips across threads.
-- `Shaders/`: the GPU versions, `astc_decode.comp` (one texel per invocation, to RGBA8) and `bc7_mode6.comp` (one block per
+- `EtcDecode.*`: an ETC1/ETC2/ETC2+EAC image to RGBA8, and the same decoder as OpenGL ES 3.1 source (`etc_compute_source`).
+- `Shaders/`: the GPU versions of the ASTC path, `astc_decode.comp` (one texel per invocation, to RGBA8) and `bc7_mode6.comp` (one block per
   invocation). `Tools/CodeGen/spirvgen.py` compiles them into `Include/Generated/TextureCodecSpirv.hpp` with each source's
   SHA-256; `make spirvgen` regenerates (needs `glslc` and `spirv-val`), `make spirvgen-check` (in `generated-check`)
   compares the hashes and needs neither.
@@ -22,6 +24,8 @@ shaders. No Vulkan or guest-memory types here; the Vulkan thunk calls these and 
   for two-subset partition 35 disagrees with its anchor table (pixel 2 against 8); the anchor table is right: a real
   GPU (RADV) decoded blocks of every mode and all 64 partitions, partition 35 included, exactly as an independent
   decoder does.
+- `etc_compute_source` and the C++ decoder in `EtcDecode.cpp` must give the same texels: change them together. The shader's tables are
+  written from the C++ ones. R11/RG11 EAC is not decoded here.
 - The encoder produces modes 0, 1, 2, 3, 6 and 7 from one mode table and one fitter. An opaque block never gains
   transparency (mode 6 forces its p-bits). A flat colour is within one level per channel, not exact: a p-bit is shared
   by all channels of an endpoint. `Bc7Options::accept_error` trades speed for quality; the defaults were chosen from a
@@ -53,7 +57,9 @@ shaders. No Vulkan or guest-memory types here; the Vulkan thunk calls these and 
   mode packed and decoded by an independent decoder, and the strip transcoder over all 14 footprints. It is not
   compared with ARM's reference decoder or a GPU's ASTC path; multi-partition and dual-plane blocks are checked only
   for self-consistency. It does not run the shaders.
-- The shaders run in `vulkan_astc` (guest, through the thunk). Their bit-exactness against the CPU codec was checked
+- `gles_etc2` compares both ETC2 decoders with the host driver's, on random blocks of every format (large uploads take the shader,
+  small ones the CPU).
+- The ASTC shaders run in `vulkan_astc` (guest, through the thunk). Their bit-exactness against the CPU codec was checked
   with a harness outside the repository; no repository test compares them on random blocks.
 
 ## Child DOX Index

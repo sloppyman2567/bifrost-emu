@@ -71,12 +71,13 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "controller": tuple(name for name, _ in CONTROLLERS),
            "notifications": tuple(name for name, _ in NOTIFICATIONS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "amd_etc2", "clipboard", "notifications",
         "menu_entry", "google_account", "bionic_time")
-# Settings that are on or off. clipboard is on by default: text copied in the app or on the desktop is shared while the
+# Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
+# renderer name on an AMD GPU without ETC2 (off sets BIFROST_ANDROID_AMD_ETC2=0). clipboard is on by default: text copied in the app or on the desktop is shared while the
 # app's window has focus (off sets BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
 # sign-in (android_google); unset, only an app that already holds the account does.
-SWITCHES = ("window_stats", "menu_entry", "clipboard", "google_account")
+SWITCHES = ("amd_etc2", "window_stats", "menu_entry", "clipboard", "google_account")
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
 PROPERTY_PREFIX = "property."
 
@@ -204,6 +205,8 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_CONTROLLER"] = settings["controller"]
     if settings.get("frame_rate", "display") != "display":
         env["BIFROST_ANDROID_REFRESH"] = settings["frame_rate"]
+    if settings.get("amd_etc2") is False:
+        env["BIFROST_ANDROID_AMD_ETC2"] = "0"
     if settings.get("clipboard") is False:
         env["BIFROST_ANDROID_CLIPBOARD"] = "0"
     if settings.get("notifications", "ask") != "ask":
@@ -214,13 +217,13 @@ def launch_changes(settings):
 # One app's window: never passed on to a window of another app that its session starts (a Google sign-in).
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
                       "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH", "BIFROST_ANDROID_CLIPBOARD",
-                      "BIFROST_ANDROID_NOTIFICATIONS")
+                      "BIFROST_ANDROID_AMD_ETC2", "BIFROST_ANDROID_NOTIFICATIONS")
 
 
 def auxiliary_environment(environment):
     """Only the main app owns its window file and stats. Never modify the supervisor's copy."""
     return {key: value for key, value in environment.items()
-            if key not in ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_WINDOW_STATS")
+            if key not in ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_WINDOW_STATS", "BIFROST_ANDROID_AMD_ETC2")
             and not key.startswith("BIFROST_WINDOW_STATS_")}
 
 

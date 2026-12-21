@@ -4170,3 +4170,12 @@ contract is in the graphics `AGENTS.md`). Zenless Zone Zero's Unity logged "'AST
 not supported on this platform. Decompressing texture." until then and no longer does.
 `BIFROST_VK_NO_ASTC=1`, `BIFROST_VK_ASTC_GPU=0`, `BIFROST_ASTC_THREADS`, `BIFROST_ASTC_CACHE_MB`
 and `BIFROST_ASTC_STATS=1` control it (see [host integration](../HOST_INTEGRATION.md)).
+
+ETC2 textures of OpenGL ES apps are decoded by Bifrost on an AMD GPU that cannot sample them
+(`GraphicThunk/EtcTextures.cpp`). Mesa accepts ETC2 there but decodes each upload on the calling
+thread. Unity 2022.3's OpenGL ES player goes further: it searches the renderer name for `AMD` or
+`ATI`, marks ETC2 as unsupported and decodes the textures itself, in translated code. In Umamusume
+that was 79% of the graphics thread's samples in its slowest frames. So the app sees the renderer
+name without its vendor prefix, the texture is stored as RGBA8 and a compute shader decodes each
+upload. `BIFROST_ANDROID_AMD_ETC2=0` (the app setting `amd_etc2` off) turns both off. Vulkan apps
+are not covered: RADV reports no ETC2 unless Mesa's `vk_require_etc2` option is set.

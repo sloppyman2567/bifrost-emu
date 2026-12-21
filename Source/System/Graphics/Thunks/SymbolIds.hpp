@@ -16,6 +16,8 @@ namespace arm64emu {
 // Keep tracked state setters together (glEnable through glDepthRangef).
 #define BIFROST_GRAPHIC_SYMS(X) \
  X(eglCreateImageKHR) X(eglCreateImage) X(eglDestroyImageKHR) X(eglDestroyImage) X(glTexSubImage2D) \
+ X(glCompressedTexImage2D) X(glCompressedTexImage3D) X(glCompressedTexSubImage2D) X(glCompressedTexSubImage3D) \
+ X(glTexStorage2D) X(glTexStorage3D) X(glTexStorage2DEXT) X(glTexStorage3DEXT) \
  X(glDeleteTextures) X(glTexImage2D) X(glEGLImageTargetTexture2DOES) X(glEGLImageTargetRenderbufferStorageOES) \
  X(eglDupNativeFenceFDANDROID) X(eglCreateSyncKHR) X(eglCreateSync) X(SDL_UpdateWindowSurface) \
  X(SDL_UpdateWindowSurfaceRects) X(SDL_DestroyWindow) X(SDL_SetWindowSize) X(SDL_Quit) X(eglGetDisplay) \

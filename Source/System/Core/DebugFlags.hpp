@@ -74,6 +74,9 @@ struct DebugFlags {
     bool window_stats_window = false;
     bool window_stats_overlay = false;
     bool render_log = true;
+    // BIFROST_ANDROID_AMD_ETC2=0/1: ETC2 textures decoded by Bifrost and no AMD/ATI prefix in the GLES renderer name
+    // (GraphicThunk/EtcTextures.hpp). 1 decodes on any GPU. Unset (-1): Android apps on an AMD GPU without ETC2.
+    int amd_etc2 = -1;
     bool frame_trace = false;  // BIFROST_FRAME_TRACE — per-present frame counter
     // BIFROST_PROF=tracy[:TARGET] — a Tracy timeline instead of the sampler (needs a `make USE_TRACY=1` build). Without a
     // target this process is profiled; with one, the process whose name or command line matches (External/frostjit/Source/System/Core/TracyProfile.hpp).
@@ -179,6 +182,7 @@ struct DebugFlags {
         f.render_log = toggle("BIFROST_RENDER_LOG", true);
         f.vk_astc_gpu = toggle("BIFROST_VK_ASTC_GPU", true);
         if (const char* value = std::getenv("BIFROST_LAZY_TAG"); value && *value) f.lazy_tag = std::strcmp(value, "0") != 0;
+        if (const char* value = std::getenv("BIFROST_ANDROID_AMD_ETC2"); value && *value) f.amd_etc2 = std::strcmp(value, "0") != 0;
         f.frame_trace = all || C::env("BIFROST_FRAME_TRACE");
         // Any other BIFROST_PROF value turns on the core's sampler (CoreDebugFlags::cpu_profile).
         if (const char* prof = std::getenv("BIFROST_PROF")) {

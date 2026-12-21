@@ -15,6 +15,7 @@
 #include "System/Graphics/Display/SDLSurfaceBridge.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/AndroidBufferImages.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/AndroidNativeFences.hpp"
+#include "System/Graphics/Thunks/GraphicThunk/EtcTextures.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/SDLIconvBridge.hpp"
 #include "System/Graphics/Thunks/ThunkCommon.hpp"         // shared SymbolEntry + trampoline encodings
 #include "System/Core/DebugFlags.hpp"            // dbg() — cached trace gates (BIFROST_THUNK_TRACE)
@@ -344,6 +345,8 @@ struct GraphicThunkImpl {
     // EGL_NATIVE_BUFFER_ANDROID images over gralloc buffers.
     AndroidBufferImages android_buffer_images;
     AndroidNativeFences android_native_fences;
+    // ETC2 textures as RGBA8 on a host GPU that cannot sample them.
+    EtcTextures etc_textures;
     // Find or create the LibTable for `lib`. Returns pointer into libs_.
     LibTable* find_or_create_lib_(const std::string& lib) {
         for (auto& l : libs_) {

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# ETC1/ETC2 textures decoded by Bifrost (GraphicThunk/EtcTextures) against the host driver's own decoder: the fixture
+# prints a hash of the sampled texels for each format and upload path, and the runs must agree.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+emu=${BIFROST_EMU:-$repo/bifrost-emu}
+if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
+fixture=$repo/Tests/Apps/test_gles_etc2.elf
+if [[ ! -f "$fixture" ]]; then echo "Missing $(basename "$fixture"); build with make setup-tests" >&2; exit 1; fi
+logs=$(mktemp -d /tmp/bifrost-gles-etc2-test.XXXXXX)
+trap 'rm -rf -- "$logs"' EXIT
+
+# run NAME VALUE STORED(rgba8|driver)
+run() {
+    local name=$1 value=$2 stored=$3 rc=0
+    env -u BIFROST_ROOT BIFROST_ANDROID_AMD_ETC2="$value" timeout -s KILL 50 "$emu" ${BIFROST_EMU_ARGS:-} "$fixture" \
+        > "$logs/$name.out" 2> "$logs/$name.err" || rc=$?
+    if ((rc == 77)); then cat "$logs/$name.out"; exit 77; fi
+    if ((rc != 0)) || ! grep -qx 'ALL PASS' "$logs/$name.out"; then
+        echo "FAIL: $name (exit $rc)"; tail -n 20 "$logs/$name.out" "$logs/$name.err"; exit 1
+    fi
+    if (($(grep -c "^stored .* $stored\$" "$logs/$name.err") != 7)); then
+        echo "FAIL: $name: textures were not stored as expected ($stored)"; grep '^stored' "$logs/$name.err"; exit 1
+    fi
+    if [[ "$stored" == rgba8 ]] && grep -Eq '^renderer (AMD|ATI) ' "$logs/$name.err"; then
+        echo "FAIL: $name: the renderer name still has the vendor prefix"; exit 1
+    fi
+    echo "$name: passed ($(grep '^renderer' "$logs/$name.err"))"
+}
+
+run driver 0 driver
+run bifrost 1 rgba8
+if ! diff "$logs/driver.out" "$logs/bifrost.out"; then echo "FAIL: texels differ from the driver's"; exit 1; fi
+echo "gles_etc2: ALL PASS"

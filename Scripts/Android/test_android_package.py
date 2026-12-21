@@ -615,6 +615,14 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertEqual(len(android_compat.validate(bad, ROOT)), 1)
         self.assertEqual(android_settings.app_defaults("com.serenityforge.dokidokiliteratureclub"), {"window_mode": "keep"})
 
+    def test_amd_etc2_only_applies_to_the_selected_app(self):
+        from android_settings import WINDOW_ENVIRONMENT, auxiliary_environment, launch_changes, parse
+        key = "BIFROST_ANDROID_AMD_ETC2"
+        self.assertEqual(launch_changes({"amd_etc2": parse("amd_etc2", "on")}), ([], {}))
+        self.assertEqual(launch_changes({"amd_etc2": parse("amd_etc2", "off")}), ([], {key: "0"}))
+        self.assertIn(key, WINDOW_ENVIRONMENT)
+        self.assertNotIn(key, auxiliary_environment({key: "0"}))
+
     def test_the_frame_rate_setting_reaches_the_host_display_clock(self):
         from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
         self.assertIn("frame_rate", KEYS)
@@ -950,6 +958,16 @@ class LauncherProfileTests(unittest.TestCase):
         from android_launcher import settings_dialog
         self.dialog = settings_dialog(self.window, self.app, settings)
         return self.dialog
+
+    def test_amd_etc2_is_on_by_default_and_resets(self):
+        dialog = self.edit({})
+        self.assertTrue(dialog.amd_etc2.isChecked())
+        dialog.amd_etc2.setChecked(False)
+        self.assertEqual(dialog.result_settings(), {"amd_etc2": False})
+        dialog = self.edit(dialog.result_settings())
+        self.assertFalse(dialog.amd_etc2.isChecked())
+        dialog.reset_profile()
+        self.assertNotIn("amd_etc2", dialog.result_settings())
 
     def test_bionic_choice_preserves_explicit_stock_and_can_restore_the_app_default(self):
         self.app["package"] = "com.kiloo.subwaysurf"
