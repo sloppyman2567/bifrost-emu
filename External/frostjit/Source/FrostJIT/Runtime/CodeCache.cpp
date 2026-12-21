@@ -428,7 +428,7 @@ void FrostJIT::collect_edges(BlockEntry& entry) {
                 for (const SideExitSlot& exit : compiled_side_exits_)
                     if (exit.slot == edge.slot) edge.layout = exit.layout;
         }
-        if (mt_active()) edge.pending_target = &core_->edge_target(edge.target_pc);
+        if (mt_active() && !recording_) edge.pending_target = &core_->edge_target(edge.target_pc);
         edge.next_out = entry.edges;
         entry.edges = &edge;
     }

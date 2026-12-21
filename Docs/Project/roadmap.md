@@ -39,8 +39,8 @@ Use these measurements to decide which changes are worth making.
 
 - **Frame times.** [Frame tracing](../Development/PROFILING.md) is available. Measure time to first frame, then p50/p95/p99 during comparable gameplay.
   Keep menu transitions, playable ads and steady play separate. Average FPS can hide a hitch.
-- **Startup and the disk cache.** Compare cache off, cold and warm using the same build and scene. Some eligible cached blocks
-  promote to Carry sooner. The disk copy remains Lean. Add a cache-off control to the [Melon Sandbox launch test](../Development/PERFORMANCE.md#melon-sandbox-startup)
+- **Startup and the disk cache.** Compare cache off, cold and warm using the same build and scene. Saving now
+  happens on a background thread, and loaded code is compiled again once it is hot; neither has been measured in a game. Add a cache-off control to the [Melon Sandbox launch test](../Development/PERFORMANCE.md#melon-sandbox-startup)
   and investigate the [Android CoreMark replay cost](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid).
   Keep the cache experimental until repeated game runs show where it helps.
 - **Recycling costs.** The JIT recycles old chunks and lets other threads publish code between batches. Rebuilding the tables still makes them wait.

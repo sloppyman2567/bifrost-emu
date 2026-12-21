@@ -31,17 +31,17 @@ namespace arm64emu {
 // other mappings.
 bool FrostJIT::access_unguarded() const {
     return core_->renewable_ && fault_sites_ && guest_memory_ && !data_tbi() && !guest_memory_->uffd_tracking() &&
-           !recording_ && !record_oracle_ && !dbg().jit_verify && !dbg().need_store_pc();
+           !recording_ && !dbg().jit_verify && !dbg().need_store_pc();
 }
 bool FrostJIT::lazy_tags() const {
-    return data_tbi() && guest_memory_->late_tag_strip() && !recording_ && !record_oracle_;
+    return data_tbi() && guest_memory_->late_tag_strip() && !recording_;
 }
 bool FrostJIT::lazy_tag_strip(uint64_t width) const {
     // The tail needs the gate table: a width without an entry compares with an immediate limit instead.
     return lazy_tags() && use_cold_stubs() && width <= Memory::JIT_WINDOW_LIMIT_MAX_WIDTH;
 }
 bool FrostJIT::untag_with_bzhi() const {
-    return data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_ && !record_oracle_;
+    return data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_;
 }
 bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 || inst.op == IROp::SIMD_STRUCT_LANE)
@@ -65,7 +65,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // before writing either register and writes no register before a store, so
     // a fault on either half restarts the whole instruction from unchanged state.
     DecodedInst decoded;
-    if (!decode(decoded, guest_memory_->fetch_inst(fetch_address(inst.arm_pc)))) return false;
+    if (!decode(decoded, fetch_code(inst.arm_pc))) return false;
     // Only a plain scalar S/D store can take a cached XMM here. Keep the
     // original bridge for paired and writeback forms and inline guards.
     if (fp_store_xmm >= 0 && (!defer_guards_ || load || !decoded.is_vec || decoded.writeback ||
@@ -96,7 +96,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     const bool pair = data_tbi() && !decoded.is_vec && use_cold_stubs() && pair_stubs_ready_ &&
         decoded.cls == (load ? InstClass::LDP : InstClass::STP) &&
         (mp.width == 4 || mp.width == 8) && cur_insts_ && skip_fixups_.empty() &&
-        !record_oracle_;
+        !recording_;
     int prior = -1;
     if (pair && !deferred_guards_.empty()) {
         const DeferredGuard& prev = deferred_guards_.back();
@@ -414,7 +414,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     int reuse = -1;
     int32_t delta = 0;
     const bool tagged_q = !list && lane < 0 && !unguarded && data_tbi() && use_cold_stubs() &&
-        cur_insts_ && skip_fixups_.empty() && !record_oracle_;
+        cur_insts_ && skip_fixups_.empty() && !recording_;
     if (tagged_q) {
         if (!deferred_guards_.empty()) {
             const DeferredGuard& prev = deferred_guards_.back();
@@ -445,7 +445,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
                 const auto n = load ? next.ld16_params().count : next.st16_params().count;
                 const auto off = load ? next.ld16_params().offset : next.st16_params().offset;
                 if (n <= 1 && off == offset + 16 &&
-                    decode(decoded, guest_memory_->fetch_inst(fetch_address(inst.arm_pc))) &&
+                    decode(decoded, fetch_code(inst.arm_pc)) &&
                     decoded.is_vec && decoded.cls == (load ? InstClass::LDP : InstClass::STP))
                     span = 32;
             }
@@ -706,8 +706,6 @@ constexpr bool FrostJIT::cold_stub_register(int r) {
 // proceed. The fault exit takes the guest PC in RAX and ends the frame, whichever
 // Lean block jumps to it: both frame layouts return the same way.
 void FrostJIT::emit_cold_stubs() {
-    const bool recording = recording_;
-    recording_ = false;  // not part of the block being recorded
     const size_t start = code_buf_used_;
     static constexpr int widths[] = {1, 2, 4, 8, 16};
     static_assert(std::size(widths) == std::extent_v<decltype(guard_stub_), 1>);
@@ -743,7 +741,6 @@ void FrostJIT::emit_cold_stubs() {
     emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
     frame_exit_stub_ = static_cast<uint32_t>(code_buf_used_);
     emit_frame_return(false);
-    recording_ = recording;
     if (code_buf_overflow_) {
         code_buf_used_ = start;
         code_buf_overflow_ = false;
@@ -791,7 +788,7 @@ void FrostJIT::flush_deferred_guards() {
         // Only the shared guard call, the conditional returns and the terminal
         // jump to fault_exit_stub_ are relative. Never move inline page checks.
         if (has_selfloop_slot_ && data_tbi() && (g.covered || checked != SIZE_MAX) && g.has_site &&
-            use_cold_stubs() && core_->recycles_code_ && !record_oracle_ && !code_buf_overflow_) {
+            use_cold_stubs() && core_->recycles_code_ && !recording_ && !code_buf_overflow_) {
             const size_t bytes = code_buf_used_ - tail;
             const size_t dest = code_lease_end_ - bytes;
             std::memmove(code_buf_ + dest, code_buf_ + tail, bytes);

@@ -13,8 +13,6 @@
 // first translated the Lean way with a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry.
 // Code that runs a few times never pays for Carry's translation.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/PersistentCache.hpp"
-#include "System/Memory/Memory.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
@@ -117,21 +115,8 @@ void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {
     carry_hot_starts_.add(pc);
     if (!carry_hot_.insert(pc).second) return;
     carry_promotions.fetch_add(1, std::memory_order_relaxed);
-    bool learn = false;
-    if (disk_cache_ && disk_cache_tbi_ == data_tbi()) {
-        const auto it = blocks_.find(pc);
-        learn = it != blocks_.end() && it->second.learn_disk_carry;
-    }
-    const bool mt = mt_active();
     log_invalidation_for_compiles(pc, pc + 4);
     retire_for_retranslation_locked(pc);
-    table.unlock();
-    // Code-origin lookup takes Memory's lock; mapping invalidation can take
-    // the table lock while holding it. A remap here can only affect a hint:
-    // the next launch still validates the actual Lean body and dependencies.
-    Memory::CodeOrigin origin;
-    if (learn && guest_memory_->code_origin(pc, origin))
-        disk_cache_->note_carry(origin.file_key, origin.file_offset, mt);
 }
 
 void FrostJIT::retire_for_retranslation_locked(uint64_t pc) {

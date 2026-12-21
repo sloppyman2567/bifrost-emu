@@ -1,4 +1,5 @@
 // Emulator construction/teardown, the main run loop and single-stepping.
+#include "FrostJIT/Runtime/CacheRecorder.hpp"
 #include "FrostJIT/Runtime/PersistentCache.hpp"
 #include "System/Core/Emulator.hpp"
 #include "Interpreter/Core/Interpreter.hpp"
@@ -71,6 +72,8 @@ Emulator::~Emulator() {
     vfs_.stop_binder();
     wake_all_futexes();
     join_threads();
+    // No guest thread is left to queue a block. The members it reads go away before jit_ does.
+    CacheRecorder::detach(*this);
     // Stop + join the periodic reporter (it captures `this`).
     if (stats_reporter_thread_.joinable()) {
         stats_reporter_stop_.store(true, std::memory_order_relaxed);

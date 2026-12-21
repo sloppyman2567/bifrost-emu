@@ -2,6 +2,46 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Disk cache records on its own thread (2026-12-21)
+
+Bifrost `c4424703` plus this change, headless release build on a Ryzen 7 5800X3D.
+With the disk cache on, every miss used to be compiled in recordable form by the
+thread that needed it, often twice, with all compiles serialized. That code lacked
+side exits, register passing, cold stubs and the late tag strip, and only hits that
+ended in a forward conditional branch could earn Carry. Filling the cache cost more
+than a full cache saved.
+
+A miss now compiles as it does without the cache, on all compilers. One thread at
+nice 19 (`CacheRecorder`) compiles the block again for the record. Every hit counts
+its entries. Self-loops are left out, which also removed the four-byte stop-PC
+relocation. The Carry hints are gone. Records are packed (format 7), and each batch
+in a segment ends with an index.
+
+Medians of user-mode cycles in billions, five rounds before and four after. The
+two sets ran at different times, so compare within a row.
+
+| Program | Before: off / filling / full | After: off / filling / full |
+|---|---|---|
+| Java test on ART | 59.4 / 93.8 / 58.7 | 54.7 / 57.2 / 53.4 |
+| CoreMark | 4.98 / 7.66 / 5.90 | 4.84 / 4.84 / 4.82 |
+| Containers | 0.76 / 0.945 / 0.659 | 0.665 / 0.702 / 0.663 |
+
+Wall time for the Java test was 4,341 / 6,594 / 4,078 ms before and 4,016 / 4,117 /
+3,738 ms after. Containers lost most of its gain: 13% fewer cycles with a full cache
+before, none now. Starting and stopping ART alone (five rounds) took 934 ms with the
+cache off, 1,067 ms filling and 659 ms full. "Filling" includes the recorder's own cycles
+only while the program runs; what is still queued at exit is dropped.
+
+Two mistakes on the way. The recorder asks the `ExecutionContext` for native libc
+routines, and stopping it in `~FrostJIT` was too late: `~Emulator` had already
+destroyed that table. One timing run crashed, and 70 more did not. A probe build
+found the recorder still at work there in 40 of 40 runs, and in none after
+`~Emulator` stops it first. Stopping it early then dropped the queue even when a test
+asked for a drain, which `jit_disk_cache` caught as 200 misses.
+
+Checked: 131 unit fixtures with the cache off, filling, reusing and verifying gave
+the same exit codes with no mismatch. Not measured: any game or Android app.
+
 ## Address tags stripped after a failed bounds check (2026-12-21)
 
 Bifrost `f5f9f2f6` plus this change, SDL/GL release build on a Ryzen 7 5800X3D.

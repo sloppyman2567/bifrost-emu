@@ -6,8 +6,8 @@
 // while it works. The core adopts a finished translation under the exclusive table lock, which is also where it checks
 // that no invalidation touched the code meanwhile. Generated code addresses the core, globals and cells, never a compiler.
 //
-// Compiles stay serialized (compile_entry's compile_mutex_ path) with one compiler, without the shared JIT, under
-// differential verification and with the persistent cache, whose recording compiles a block twice.
+// Compiles stay serialized (compile_entry's compile_mutex_ path) with one compiler, without the shared JIT and under
+// differential verification.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/TranslationClock.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
@@ -19,6 +19,7 @@
 #include <iterator>
 #include <mutex>
 #include <shared_mutex>
+#include <sys/mman.h>
 #include <thread>
 
 namespace arm64emu {
@@ -62,8 +63,32 @@ FrostJIT::FrostJIT(FrostJIT& core) {
     std::memcpy(guard_stub_, core.guard_stub_, sizeof guard_stub_);
     fault_exit_stub_ = core.fault_exit_stub_;
     frame_exit_stub_ = core.frame_exit_stub_;
-    disk_cache_checked_ = true;  // no persistent cache here
+    disk_cache_checked_ = true;  // the core opened it, or it is off
+    disk_cache_ = core.disk_cache_;
+    disk_cache_tbi_ = core.disk_cache_tbi_;
     init_compiler_state();
+}
+
+FrostJIT::FrostJIT(const FrostJIT& core, RecorderTag) {
+    is_recorder_ = true;
+    block_stats_ = core.block_stats_;
+    window_base_ = core.window_base_;
+    guest_memory_ = core.guest_memory_;
+    vdso_base_ = core.vdso_base_;
+    vdso_size_ = core.vdso_size_;
+    guest_svc_exits_ = core.guest_svc_exits_;
+    cpu_features_ = core.cpu_features_;
+    no_fma3_ = core.no_fma3_;
+    no_avx2_ = core.no_avx2_;
+    // Room for both compiles of any block. Never executable.
+    code_buf_limit_ = code_lease_end_ = code_capacity_ = 4 * kCodeChunk;
+    void* p = mmap(nullptr, code_buf_limit_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    code_buf_ = p == MAP_FAILED ? nullptr : static_cast<uint8_t*>(p);
+    code_buf_used_ = 64;  // offset 0 stands for "no slot"
+    disk_cache_checked_ = true;
+    disk_cache_tbi_ = core.disk_cache_tbi_;
+    init_compiler_state();
+    init_fault_recovery();
 }
 
 // A chunk of the code buffer for one compiler: the next unused one, or, once the budget is used up, one that recycling
@@ -143,7 +168,7 @@ int FrostJIT::set_up_compilers(ExecutionContext& emu) {
     // The core compiles nothing from here on, and its own region ends at the next chunk.
     std::lock_guard<std::mutex> compiling(compile_mutex_);
     std::unique_lock<std::shared_mutex> table(blocks_mutex_);
-    if (disk_cache_ready(emu)) return 0;
+    disk_cache_ready(emu);  // before the first compiler copies it
     make_writable();
     code_buf_overflow_ = false;
     if (!cold_stubs_ready_ && fault_sites_ && guest_memory_ && window_base_ && !dbg().fault_trace) emit_cold_stubs();

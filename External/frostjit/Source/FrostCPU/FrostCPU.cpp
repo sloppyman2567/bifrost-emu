@@ -2,6 +2,7 @@
 // and OS-independent exit reasons (the ExecutionContext implementation).
 #include "FrostJIT/FrostCPU.hpp"
 #include "Bifrost/Types.hpp"
+#include "FrostJIT/Runtime/CacheRecorder.hpp"
 #include "FrostJIT/Runtime/CodeInvalidation.hpp"
 #include "FrostJIT/Runtime/EmulatorBridge.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
@@ -70,6 +71,7 @@ struct CPU::Impl : arm64emu::ExecutionContext {
     std::string elf_name;
 
     explicit Impl(std::shared_ptr<AddressSpace> shared) : space(std::move(shared)) {}
+    ~Impl() override { arm64emu::CacheRecorder::detach(*this); }
 
     void begin_run() {
         // Host writes and remaps can replace data between LDXR and STXR.

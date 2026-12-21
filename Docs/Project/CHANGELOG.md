@@ -16,6 +16,11 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   when the bounds check fails, instead of before every access. Small Android test programs used
   about 4% to 11% fewer CPU cycles. Games haven't been measured yet.
 - Set `BIFROST_LAZY_TAG=0` to go back to the old order and compare.
+- The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while
+  the program runs normally. A long Java test took 3% longer while filling, down from 52%, and 7% less time
+  once the cache was full. Games haven't been measured yet.
+- Code loaded from the cache now speeds up like any other code once it runs often.
+- The cache may use 1 GB per app, up from 512 MB. Old cache files are rebuilt on the next launch.
 
 ### Graphics
 

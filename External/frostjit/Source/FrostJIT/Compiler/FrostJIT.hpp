@@ -56,6 +56,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -73,6 +74,7 @@ struct CPU;
 class ExecutionContext;
 class Memory;
 class PersistentCache;
+class CodeSnapshot;
 struct ProfReport;
 // Regalloc bloat diagnostics (BIFROST_REGALLOC_STATS=1). Counted at the
 // (codegen-time) spill/reload emit sites; reset per translated block.
@@ -1036,6 +1038,11 @@ private:
     class TranslationClock;    // Runtime/TranslationClock.hpp
     static constexpr size_t kMaxCompilers = 16;
     explicit FrostJIT(FrostJIT& core);        // a compiler of `core`
+    // The persistent cache's recorder (Runtime/CacheRecorder.cpp): a core of its own with a small buffer that nothing
+    // runs, set up like `core`. It publishes nothing.
+    struct RecorderTag {};
+    FrostJIT(const FrostJIT& core, RecorderTag);
+    friend struct CacheRecorderThread;
     void init_compiler_state();
     std::mutex pool_mutex_;                   // the members below; never held while compiling or waiting for a lock
     std::condition_variable pool_free_, pool_done_;
@@ -1440,7 +1447,6 @@ private:
         // legitimately left stale flags in pstate must not be compared.
         bool skips_dead_flag_store = false;
         bool side_bank = false;  // which set of recorded words, flag dependencies and register layouts owns these offsets
-        bool learn_disk_carry = false;  // a cached Lean block with the full, default entry budget
     };
     static_assert(CODE_BUF_SIZE <= UINT32_MAX, "BlockEntry code offsets are 32-bit");
     using BlockMap = std::unordered_map<uint64_t, BlockEntry>;
@@ -1563,29 +1569,39 @@ private:
     // Put back the predecessors saved before a retirement, minus any it retired.
     void restore_back_refs(uint64_t target_pc, std::vector<uint64_t> predecessors);
     // ── Persistent-cache recording (Runtime/CacheRecording.cpp) ─────
-    // A recording compile logs every 64-bit immediate it emits; the sites
+    // Only the recorder's instance does this. A recording compile logs every 64-bit immediate it emits; the sites
     // that embed host addresses name what they point at (note_host_reloc),
     // and constants a 32-bit form could hold take imm64 (wide_guest_pc), so the
     // bytes can be relocated in a later process. Outside typed_shape, a second compile of the
     // block at guest PCs shifted by compile_pc_bias_ proves which fields
-    // depend on the guest address. Normal compiles emit the same bytes as
-    // without the cache.
-    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc, SelfloopPc32 };
+    // depend on the guest address. It publishes nothing. Other compiles emit
+    // the same bytes with the cache as without it.
+    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc };
     struct Imm64Field {
-        uint32_t offset;   // code-buffer offset of the immediate (4 bytes only for SelfloopPc32)
+        uint32_t offset;   // code-buffer offset of the immediate
         uint64_t value;
         HostReloc kind;
         uint32_t edge;     // index among this compile's edges (HostReloc::Edge)
     };
     bool recording_ = false;
-    bool record_oracle_ = false;     // the shifted proof compile: publishes nothing
+    bool is_recorder_ = false;
     uint64_t compile_pc_bias_ = 0;   // guest PCs = fetch address + bias
     uint64_t record_bias_ = 0;       // the recorded block's proof-compile bias
+    CodeSnapshot* code_snapshot_ = nullptr;  // where a recording compile reads guest code
     size_t record_edge_mark_ = 0;    // mt_edges_ size when the compile began
     std::vector<Imm64Field> imm64_fields_;
     void note_host_reloc(HostReloc kind, uint32_t edge = 0);
     bool wide_guest_pc(uint64_t value) const;
+    // Every compile-time read of guest code goes through these two, at the address the words really are at.
     uint64_t fetch_address(uint64_t guest_pc) const { return guest_pc - compile_pc_bias_; }
+    // The caller checked the pages. False: gone meanwhile (recording only).
+    bool read_code(uint64_t at, void* out, size_t bytes) const {
+        if (__builtin_expect(code_snapshot_ != nullptr, 0)) return read_code_snapshot(at, out, bytes);
+        std::memcpy(out, window_base_ + at, bytes);
+        return true;
+    }
+    bool read_code_snapshot(uint64_t at, void* out, size_t bytes) const;
+    uint32_t fetch_code(uint64_t guest_pc) const;  // one instruction word; throws UnmappedMemory
     // What one recording compile produced, relative to its block start.
     struct CompileCapture {
         struct Edge { uint32_t slot_off, cold_off; uint64_t target_pc; bool cold_entry; };
@@ -1600,30 +1616,28 @@ private:
         std::vector<std::pair<uint64_t, std::vector<uint32_t>>> deps;  // dead-NZCV successor streams
         BlockEntry entry;
     };
-    struct BlockProfileCounts { uint64_t v[8]; };
     PersistentCache* disk_cache_ = nullptr;
     bool disk_cache_checked_ = false;
     bool disk_cache_tbi_ = false;  // data_tbi() in the opened cache's fingerprint
     struct { uint64_t file_key = 0, file_offset = 0; } record_origin_;
-    size_t record_flagdep_mark_ = 0, record_call_end_ = 0;
+    size_t record_call_end_ = 0;
     bool record_needs_proof_ = false;  // a PC whose emitter is not eligible for typed recording
     bool record_unrecordable_ = false;
-    CompileCapture* oracle_out_ = nullptr;
+    CompileCapture* record_out_ = nullptr;
     bool disk_cache_ready(ExecutionContext& emu);
     void start_record_compile();
-    bool begin_recording(uint64_t start_pc);
     void capture_compile(CompileCapture& c, uint64_t start_pc, size_t block_start,
                          const BlockEntry& entry, bool inlined_leaf);
-    void discard_oracle_effects(size_t edge_mark, size_t flagdep_mark);
     bool typed_shape(const CompileCapture& a) const;
     int build_record(const CompileCapture& a, const CompileCapture* proof, std::vector<uint8_t>& out);
-    void finish_recording(ExecutionContext& emu, uint64_t start_pc, size_t block_start,
-                          const BlockEntry& entry, bool inlined_leaf);
+    // Compiles the block at start_pc in recordable form. True: `out` is the record to store, and the block's last
+    // instruction is `span` bytes past the first.
+    bool record_block(ExecutionContext& emu, PersistentCache& cache, CodeSnapshot& code, uint64_t start_pc,
+                      uint64_t file_key, uint64_t file_offset, bool mt, std::vector<uint8_t>& out, uint64_t& span);
+    int record_compiles(ExecutionContext& emu, uint64_t start_pc, std::vector<uint8_t>& out, uint64_t& span);
     bool verify_against_store(uint64_t start_pc, const std::vector<uint8_t>& fresh);
     uint64_t (*install_cached(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*);
     void append_fault_site(size_t site, size_t stub);
-    BlockProfileCounts block_profile_snapshot() const;
-    void block_profile_restore(const BlockProfileCounts& counts);
     // ── x86 emitters ────────────────────────────────────────────────
     void emit_byte(uint8_t b);
     void emit_u32(uint32_t v);

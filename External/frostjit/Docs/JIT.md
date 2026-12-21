@@ -52,8 +52,8 @@ that restores the guest values as they stood at that branch, not at the end of t
 
 `BIFROST_CARRY=0` disables Carry. `BIFROST_CARRY_AFTER=0` asks for it at the first
 eligible fresh translation; it doesn't exercise the normal promotion path.
-`BIFROST_JIT_BLOCK_LIMIT` overrides the ordinary length limits. Disk hits have
-[separate promotion rules](#persistent-translation-cache).
+`BIFROST_JIT_BLOCK_LIMIT` overrides the ordinary length limits. Blocks loaded
+from the [disk cache](#persistent-translation-cache) are promoted the same way, after more entries.
 
 ### Loop pins
 
@@ -234,7 +234,7 @@ masked PC bits as a scaled index and compares the full guest address before chai
 
 Guest threads can translate in separate compiler instances and code chunks, then publish
 through the core's shared tables. Threads requesting the same block wait for the in-flight translation.
-Verification and disk-cache mode serialize translation, as does `BIFROST_JIT_COMPILERS=1`.
+Verification serializes translation, as does `BIFROST_JIT_COMPILERS=1`.
 See [Compilers.cpp](../Source/FrostJIT/Runtime/Compilers.cpp).
 
 ## The code cache
@@ -262,16 +262,20 @@ loads and stores keep their existing paths.
 ### Persistent translation cache
 
 The separate disk cache is experimental and off by default (`--jit-disk-cache` opts in).
-It saves eligible file-backed **Lean** translations, not Carry code. Recording proves that
-address fields can be relocated, and replay checks the file identity, guest instructions and
-dependencies before publishing. `--jit-disk-cache=verify` checks single-emission recordings
-against another compile at a shifted address; it is not the interpreter replay switch.
+It saves file-backed **Lean** translations, not Carry code, and no block that loops to itself.
 
-An eligible hit can promote in memory after 5,120 entries by default. With no override,
-a saved hotness hint can shorten some budgets to 256, but neither bypasses validation nor
-stores Carry code. A positive `BIFROST_CARRY_AFTER` overrides the replay threshold;
-`=0` leaves hits Lean. See [CacheRecording.cpp](../Source/FrostJIT/Runtime/CacheRecording.cpp) and Bifrost's cold and warm
-procedure (`Docs/Development/PROFILING.md`).
+A thread that finds no record compiles the block as if there were no cache and leaves its address for the recorder.
+The [recorder](../Source/FrostJIT/Runtime/CacheRecorder.cpp) is one thread at the lowest priority with a small FrostJIT of
+its own whose code never runs. It compiles the block again in a form that can move, proves that every address field can be
+relocated, and appends the record. What is still queued when the program exits is left for the next run.
+
+A later process checks the file identity, guest instructions and dependencies before it publishes a record, on whichever
+thread needs the block. A loaded block is slower than an ordinary one, so it counts its entries and is compiled again with
+Carry after 5,120 of them. A positive `BIFROST_CARRY_AFTER` overrides that; `=0` leaves loaded blocks Lean.
+
+`--jit-disk-cache=verify` checks records against another compile at a shifted address; it is not the interpreter replay
+switch. See [CacheRecording.cpp](../Source/FrostJIT/Runtime/CacheRecording.cpp) and Bifrost's cold and warm procedure
+(`Docs/Development/PROFILING.md`).
 
 ## Planned codegen: retaining guest state across regions
 

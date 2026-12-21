@@ -90,7 +90,7 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
     // precede a repeat. The short tagged form also serves existing callers.
     const size_t distance = code_buf_used_ + 2 - block_body_start_off_;
     if ((compact_epoch || (distance <= 128 && data_tbi())) && selfloop_stop_hoisted_ && !vec_allocator_active_ &&
-        !recording_ && !record_oracle_) {
+        !recording_) {
         if (distance <= 128) {
             const size_t repeat = emit_jcc_rel8_placeholder(4);  // je body
             patch_jcc_rel8(repeat, static_cast<int8_t>(-static_cast<int>(distance)));
@@ -142,20 +142,7 @@ size_t FrostJIT::emit_selfloop_stop_compare(uint64_t target_pc, uint8_t conditio
 // CPU's lease half the epoch range away, so that back edge's poll fails and takes the same exit.
 void FrostJIT::emit_selfloop_stop_entry_check(uint64_t start_pc) {
     // Not equal (the common case) jumps over the poisoning, so an entry costs a compare and a taken jump.
-    size_t differs;
-    if (recording_ || record_oracle_) {
-        // Keep the compact low-32-bit stop comparison. This field has
-        // a single provenance: the current block's own guest address.
-        // Use the same dword encoding at both proof placements.
-        emit_byte(0x81); emit_byte(0xbb); emit_u32(offsetof(CPU, jit_stop_pc));
-        imm64_fields_.push_back({static_cast<uint32_t>(code_buf_used_), start_pc,
-                                 HostReloc::SelfloopPc32, 0});
-        emit_u32(static_cast<uint32_t>(start_pc));
-        record_needs_proof_ = true;
-        differs = emit_jcc_rel32_placeholder(0x5);
-    } else {
-        differs = emit_selfloop_stop_compare(start_pc, 0x5);
-    }
+    const size_t differs = emit_selfloop_stop_compare(start_pc, 0x5);
     // RAX is free here, as at every entry: seen = epoch + 2^30 (a tick cannot make them equal within a loop run).
     emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&g_jit_preempt_epoch));
     note_host_reloc(HostReloc::Image);
@@ -165,7 +152,7 @@ void FrostJIT::emit_selfloop_stop_entry_check(uint64_t start_pc) {
     // The tag mask and guard make the loop body longer. Align its two hot
     // jump targets (entry and back edge) together. The common entry jumps
     // over the gap; the rare sentinel path can safely fall through it.
-    if (data_tbi() && !recording_ && !record_oracle_) {
+    if (data_tbi()) {
         const size_t gap = (-code_buf_used_) & 15;
         for (size_t i = 0; i < gap; ++i) emit_nop();
     }
@@ -372,7 +359,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             const bool invert = bp.target == current_start_pc_ && mt_active() && !data_tbi() &&
                 selfloop_stop_hoisted_ && pinned_host_regs_ && selfloop_pins_in_place() &&
                 !dbg().no_chain && !dbg().no_selfloop && !dbg().jit_verify && !vec_allocator_active_ &&
-                !carry_profile_ && !recording_ && !record_oracle_;
+                !carry_profile_ && !recording_;
             const uint8_t cc = (bp.cond == 0) ? 4 /*JE*/ : 5 /*JNE*/;
             const size_t jcc_patch = emit_jcc_rel32_placeholder(invert ? (cc ^ 1) : cc);
             const auto emit_fall = [&]() {
@@ -557,7 +544,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 selfloop_pins_in_place() &&
                 !dbg().no_chain && !dbg().no_selfloop && !flags_loop_carried_ && !fp_raw &&
                 !vec_allocator_active_ && selfloop_stop_hoisted_ &&
-                !recording_ && !record_oracle_;
+                !recording_;
             size_t jcc_patch = emit_jcc_rel32_placeholder(invert ? (cc ^ 1) : cc);
             if (fp_zf_cond && (bp.cond & 0xF) == 0)
                 patch_jcc_rel32(parity_patch, 6);  // EQ, unordered: past the 6-byte jcc, into the fall-through path

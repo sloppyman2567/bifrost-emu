@@ -16,8 +16,8 @@ ENTER_KEYS = (("enter", "Enter"), ("dpad_center", "D-pad centre"), ("button_a", 
 JIT_DISK_CACHES = (("default", "Default (off)"), ("on", "On (experimental)"), ("off", "Off"),
                    ("verify", "Verify against fresh compiles (slow)"))
 JIT_DISK_CACHE_VALUES = {"on": "1", "off": "0", "verify": "verify"}
-# On-disk budget per app in MB (BIFROST_JIT_DISK_CACHE_MB); default follows [jit] disk_cache_mb, normally 512.
-JIT_DISK_CACHE_SIZES = (("default", "Default (512 MB)"), ("128", "128 MB"), ("256", "256 MB"), ("512", "512 MB"),
+# On-disk budget per app in MB (BIFROST_JIT_DISK_CACHE_MB); default follows [jit] disk_cache_mb, normally 1024.
+JIT_DISK_CACHE_SIZES = (("default", "Default (1 GB)"), ("128", "128 MB"), ("256", "256 MB"), ("512", "512 MB"),
                         ("1024", "1 GB"), ("2048", "2 GB"), ("4096", "4 GB"))
 # Carry (BIFROST_CARRY, on unless it is 0): the JIT keeps guest registers in host registers across forward branches and block edges.
 JIT_CARRIES = (("default", "Default (on)"), ("on", "On"), ("off", "Off"))

@@ -38,7 +38,7 @@ int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<ui
         const uint8_t f = flags[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
         if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return 0;
         uint32_t word;
-        std::memcpy(&word, window_base_ + at, sizeof word);
+        if (!read_code(at, &word, sizeof word)) return 0;
         DecodedInst d;
         if (!decode(d, word) || jit_analysis::instr_will_call_interp(d)) return 0;
         const uint64_t target = pc + static_cast<uint64_t>(d.imm);
@@ -63,7 +63,7 @@ int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<ui
                         const uint64_t next = start_pc + 4ull * i;
                         const uint64_t off = fetch_address(next);
                         if (off / Memory::PAGE_SIZE != at / Memory::PAGE_SIZE || off > window - 4) break;
-                        std::memcpy(&word, window_base_ + off, sizeof word);
+                        if (!read_code(off, &word, sizeof word)) break;
                         if (!decode(d, word) || jit_analysis::instr_will_call_interp(d)) break;
                         if (d.cls == InstClass::Bcond) {
                             if (i == extent || next + static_cast<uint64_t>(d.imm) != start_pc || d.cond >= 14) break;

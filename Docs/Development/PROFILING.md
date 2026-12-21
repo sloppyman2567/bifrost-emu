@@ -14,11 +14,12 @@ Replace `./program` with the same guest executable and arguments on both runs.
 
 ```sh
 cache=$(mktemp -d)
-BIFROST_JIT_DISK_CACHE_DIR="$cache" ./bifrost-emu -v --jit-disk-cache ./program
+BIFROST_JIT_DISK_CACHE_DRAIN=1 BIFROST_JIT_DISK_CACHE_DIR="$cache" ./bifrost-emu -v --jit-disk-cache ./program
 BIFROST_JIT_DISK_CACHE_DIR="$cache" ./bifrost-emu -v --jit-disk-cache ./program
 ```
 
-Let each run exit normally. Check `recorded` on the first run and `hits` on the second
+A background thread saves the code. `BIFROST_JIT_DISK_CACHE_DRAIN=1` makes the first run wait for it before
+exiting, so leave it out when you time that run. Let each run exit normally. Check `recorded` on the first run and `hits` on the second
 in `[JIT] disk cache:`. A hit skips Lean compilation, not validation or later
 [Carry promotion](../../External/frostjit/Docs/JIT.md#persistent-translation-cache). The usual cache is under
 `$XDG_CACHE_HOME/bifrost/jit` or `~/.cache/bifrost/jit`.

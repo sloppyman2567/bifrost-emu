@@ -87,13 +87,10 @@ A new history section can make an older "not measured" or "next section" line wr
   an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without
   queueing on the lock, then adds the pc to `carry_hot_` and retires the block like `carry_trip` (`retire_for_retranslation_locked` keeps
   `back_refs_[pc]`). A hot block compiles with `merge_known`: splitting at known starts there stops at the Lean blocks around it and gave CoreMark +3.5%
-  cycles. Recording and verification never count. For qualifying disk hits, `install_cached` places
-  the ordinary check between the window load and the body: both entries count (5,120 by default on disk hits).
-  Cached blocks that earn Carry without an override journal a hint by file offset and MT tier; compaction keeps the hint
-  on the Lean record. Replay can shorten up to 128 budgets to 256 but cannot skip record validation, select a successor,
-  or persist the Carry body. Do not take Memory's code-origin lock while holding the JIT table lock.
+  cycles. Recording and verification never count. For every disk hit whose first relocation is the window load, `install_cached`
+  places the ordinary check between that load and the body: both entries count (5,120 by default on disk hits). Do not take Memory's code-origin lock while holding the JIT table lock.
   Preserve the straight-line cold prefix or change
-  its admission check; in particular do not splice into a deferred PC-store stub. Hot PCs bypass both disk lookup and recording. `rp_pred_layouts` leaves out a predecessor slot whose block has not been given
+  its admission check; in particular do not splice into a deferred PC-store stub. Hot PCs bypass the disk lookup. `rp_pred_layouts` leaves out a predecessor slot whose block has not been given
   Carry (`carry_hot_starts_` says no; a side-exit stub key maps to its block): counted as a slot that holds nothing, it left a block promoted before
   its predecessors with no register entry. `jit_carry_follow` and `jit_reg_pass` (last run of each) cover it.
 - `fold_ahead_kind_` 4 (a constant stored by the next eager `STORE_REG`) is decided by the pre-scan under the same guards the `STORE_REG` case re-checks
@@ -101,7 +98,7 @@ A new history section can make an older "not measured" or "next section" line wr
   defer stores into RAX/RCX/RDX/R8 for a block that is not a loop to save the eager store: it was tried and added instructions (a spill at each clobber).
   Carry is on by default; only `BIFROST_CARRY=0` turns it off, so a test that needs Lean's blocks must set that, not unset the variable, and a test
   that needs Carry on a block's first translation sets `BIFROST_CARRY_AFTER=0`.
-  Carry formation stays off while the persistent cache records, as its blocks are unrecordable.
+  A recording compile never forms Carry, as such blocks are unrecordable; the guest's own compile of the same block does.
 - Register passing (`BIFROST_CARRY`, `Compiler/RegisterPassing.cpp`; off with `BIFROST_NO_REG_PASS`): a chain edge may enter its target past the loads
   of the guest registers the predecessor already holds. The predecessor's copies are clean arch-vreg mappings (`vreg_home_[a]` clean, equal to
   `cpu.regs[a]`) in `RP_HOSTS` (never RAX, which carries the next pc, or R11, the MT cell jump's scratch); `rp_release` makes one when a temporary
@@ -204,8 +201,7 @@ A new history section can make an older "not measured" or "next section" line wr
   with `emit_native_libc_entry`, emitted at the chain entry before anything is cached. It leaves by the dynamic
   `CALL_INTERP` exit, so it must stay where no register, flag or vector state is live, and `jit_native_libc` must leave `cpu.pc`
   at the routine's own entry when it declines. Keep it out of verify and slow-store compiles; a block
-  compiled with it must not be reusable from the disk cache (the shifted proof compile has to differ, which it does because
-  the registry lookup misses at the shifted pc).
+  compiled with it must not be reusable from the disk cache (`record_block` refuses such a pc).
 - A Lean access may skip its gate compare only when `scan_covered_guards` proves an earlier access of the block used the same
   base value and offset at a width no smaller, with only straight-line scalar ops between and no `BRCOND_SKIP` in the block;
   `guard_checked_` records that the earlier access really emitted its compare. A covered access is still a registered fault site
@@ -225,8 +221,8 @@ A new history section can make an older "not measured" or "next section" line wr
   header page sits under that gap, so nothing may be mapped in it. `jit_wild_pointer` covers wild addresses, `jit_window_bounds` (entry
   `window_bounds`, which `--filter jit` misses) the wrap into the gap; `test_userfaultfd` warms its hot loop before opening the userfaultfd, and fails
   without the renewal.
-- The disk cache's per-block record is `NativeBody` (`CacheRecording.cpp`, its size asserted there and read by
-  `test_jit_disk_cache.sh`); bump the format version in `PersistentCache.cpp` when it or a recorded slot's encoding changes.
+- The disk cache's per-block record is `NativeBody`, packed by `pack_body` and read by `unpack_body` (`CacheRecording.cpp`); bump the
+  format version in `PersistentCache.cpp` (and `test_jit_disk_cache.sh`) when it or a recorded slot's encoding changes.
 - A pair (`LDP`/`STP`/`LDPSW`) uses the native guarded path. Its translation must
   complete every load before writing any architectural register (and write the base
   last), and a store pair must write none: a fault on the second half restarts the
@@ -685,8 +681,7 @@ A new history section can make an older "not measured" or "next section" line wr
   each native call's stack.
 - The persistent cache (`Runtime/CacheRecording.cpp`) reuses Lean bytes in later processes. An emitter
   that embeds a host address emits it as imm64 and calls `note_host_reloc` right after; a guest PC goes
-  through the imm64 form when `wide_guest_pc` says so. The MT self-loop entry check is the sole
-  four-byte guest PC field; keep its independent shifted proof and exact entry-compare encoding.
+  through the imm64 form when `wide_guest_pc` says so. Every relocated field is eight bytes; self-loop blocks are not recorded.
   Replay may substitute only the block's own low PC bits. Compile-time guest reads use
   `fetch_address` (the proof compile shifts PCs). Undeclared host addresses make blocks unrecordable (they are caught,
   not reused), so a missing declaration shows as `host-address` in `[JIT] disk cache unrecordable:`.
@@ -698,6 +693,11 @@ A new history section can make an older "not measured" or "next section" line wr
   Compare the entire candidate with an independent shifted compile in verify mode;
   rerun `jit_disk_cache` at both guest placements and check `typed_mismatches=0`.
   A new per-block side table needs the install path to fill it too (`install_cached`).
+- Only the recorder thread (`Runtime/CacheRecorder.cpp`) compiles with `recording_`, with its own FrostJIT and beside running guest
+  threads. While it does it must take no Memory lock (a forking thread may hold it and waits for the recorder) and must read guest code
+  through `fetch_code`/`read_code`, never in place: another thread may unmap it. It asks the `ExecutionContext` questions, so
+  a context's owner calls `CacheRecorder::detach(*this)` before any of its members goes away (`~Emulator`, `CPU::Impl`);
+  `~FrostJIT` runs after some of them are gone.
 - `cpu.pc` is not maintained across a patched chain edge (`defer_pc_store`: every chain-skip layout). A static exit
   stores it after its slot, so only the paths that leave generated code write it, and inside a chained block it holds an
   older block's PC. Code that needs it current must not assume the block start: an exit or helper call site sets it

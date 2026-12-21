@@ -99,8 +99,8 @@ translate at once, `Runtime/GrowingTables.hpp`, `Runtime/CodeIndex.hpp` and `Run
 hold the containers of the block tables and `Runtime/SpinWait.hpp` the short
 waits, `Runtime/CodeRecycling.cpp` reuses the oldest code chunks when the cache fills,
 `Runtime/Generations.*` holds the epoch that says when no thread can run retired code and replaces
-a cache that cannot recycle, and `Runtime/CacheRecording.cpp` (recording, proof
-compile, install) with `Runtime/PersistentCache.*` (on-disk store) form the
+a cache that cannot recycle, and `Runtime/CacheRecorder.*` (the background thread that records), `Runtime/CacheRecording.cpp`
+(recording, proof compile, install) and `Runtime/PersistentCache.*` (on-disk store) form the
 experimental cross-launch translation cache. `Runtime/SampleProfile.*` is the `BIFROST_PROF` sampler's report:
 per-thread sample rings and a registry of each block's entry, body, exit and cold code. `System/Core/WaitProfile.*` is its
 other half: per-thread time inside guest syscalls by kind. `System/Core/TracyProfile.*` is the optional Tracy timeline

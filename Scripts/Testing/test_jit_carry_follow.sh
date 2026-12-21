@@ -51,8 +51,9 @@ for MODE in jump jump-mt; do
     out=$(run BIFROST_CARRY=0); check "$MODE, Carry off: the fixture passes" 1 "$(grep -c 'jit_carry_follow jump: PASS' <<<"$out" || true)"
 done
 
-# A cached forward branch inside a directly chained loop must still get
-# Carry, without replacing the Lean record or counting proof compiles.
+# A forward branch inside a directly chained loop gets Carry whether its block
+# was compiled here or came from the disk cache.
+export BIFROST_JIT_DISK_CACHE_DRAIN=1  # record everything before exiting
 cache=$(mktemp -d)
 trap 'rm -rf -- "$cache"' EXIT
 MODE=(loop)
@@ -65,25 +66,8 @@ for phase in record reuse verify; do
     if [[ $phase != record ]]; then
         check "disk $phase: proven hits" 1 "$(grep -Ec 'disk cache: hits=[1-9].*verify_mismatches=0' <<<"$out" || true)"
     fi
-    if [[ $phase == reuse ]]; then
-        check "disk reuse: promoted" 1 "$(awk -v n="$(promoted "$out")" 'BEGIN { print (n+0 >= 1) }')"
-        check "disk reuse: hot side followed" 1 "$(flipped "$out")"
-    else
-        check "disk $phase: no promotions" 0 "$(promoted "$out")"
-    fi
-done
-# Use a separate fingerprint without an override. A warm run earns Carry;
-# the next process should see the saved hint, not an executable Carry record.
-for phase in seed learn replay; do
-    out=$(run BIFROST_JIT_DISK_CACHE_DIR="$cache/history" BIFROST_JIT_DISK_CACHE=1 \
-        BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=15 BIFROST_CARRY=1)
-    check "Carry history $phase: correct result" 1 "$(grep -c 'jit_carry_follow loop: PASS' <<<"$out" || true)"
-    hints=$(grep -Ec 'disk Carry history: [1-9][0-9]* shorter entry budgets' <<<"$out" || true)
-    if [[ $phase == replay ]]; then
-        check "Carry history: a later process reads the hint" 1 "$hints"
-    else
-        check "Carry history $phase: no prior hint" 0 "$hints"
-    fi
+    check "disk $phase: promoted" 1 "$(awk -v n="$(promoted "$out")" 'BEGIN { print (n+0 >= 1) }')"
+    check "disk $phase: hot side followed" 1 "$(flipped "$out")"
 done
 # Guard-only blocks can use the same straight-line replay prefix.
 MODE=(load)

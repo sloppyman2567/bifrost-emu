@@ -66,7 +66,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     if (!code_buf_) return nullptr;
     // The first lease of a parallel compiler can also arrive while a full cache drains.
     // Do not poison the entire generation for a temporary miss, or reuse a sealed tail.
-    if (!code_lease_end_ && !record_oracle_ && !take_code_lease()) {
+    if (!code_lease_end_ && !recording_ && !take_code_lease()) {
         if (lease_waiting_) {
             core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
             return nullptr;
@@ -100,17 +100,13 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     static const bool no_blr_call_ = dbg().no_blr_call;
     bl_call_disabled_ = bl_call_disabled_ || no_bl_call_;
     blr_call_disabled_ = no_blr_call_;
-    // Persistent cache (CacheRecording.cpp): reuse a translation an earlier
-    // process recorded, or record this one. The proof compile inherits its
-    // caller's recording state, which every exit restores.
-    struct RecordingScope { bool& flag; bool saved; ~RecordingScope() { flag = saved; } }
-        recording_scope{recording_, recording_};
-    // A spent Lean budget retires the entry. Reinstalling or recording the
-    // same Lean block at that PC would prevent the requested Carry compile.
-    const bool may_count = dbg().carry && dbg().carry_after > 0 && !recording_ && !record_oracle_ && !dbg().jit_verify;
+    // A block that spent its entry budget is compiled for good (Carry/HotSide.cpp), never taken from the disk cache again.
+    const bool may_count = dbg().carry && dbg().carry_after > 0 && !recording_ && !dbg().jit_verify;
     const bool carry_hot = may_count && core_->carry_hot_starts_.may_contain(start_pc) &&
                            with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
-    if (!record_oracle_ && !carry_hot && disk_cache_ready(emu)) {
+    // Persistent cache (CacheRecording.cpp): reuse a translation an earlier process recorded. A block without one is
+    // compiled below as if there were no cache; the recorder makes the record on its own thread.
+    if (!recording_ && !carry_hot && disk_cache_ready(emu)) {
         if (auto cached = install_cached(emu, start_pc)) return cached;
         // Installing a cached body can also seal the compiler's last chunk.
         if (!code_lease_end_) {
@@ -118,7 +114,6 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
             else core_->renewal_wanted_.store(true, std::memory_order_relaxed);
             return nullptr;
         }
-        begin_recording(start_pc);
     }
     // W^X: toggle the code buffer to writable before emitting x86 code.
     // (No-op if W^X is disabled or the buffer is already writable.)
@@ -128,7 +123,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     code_buf_overflow_ = false;
     // A guarded access exists only with fault sites and the window; a fault trace
     // needs each exit's block PC.
-    if (!cold_stubs_ready_ && fault_sites_ && guest_memory_ && window_base_ && !dbg().fault_trace)
+    if (!recording_ && !cold_stubs_ready_ && fault_sites_ && guest_memory_ && window_base_ && !dbg().fault_trace)
         emit_cold_stubs();
     call_interp_branch_patches_.clear();
     branch_target_patches_.clear();
@@ -266,15 +261,14 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     bool has_brcond_skip = false;   // blocks with BRCOND_SKIP skip optimize_ir (op-count stability)
     uint64_t loop_tail_end = 0;
     // A loop whose only inner branches are CBZ/CBNZ exits stays one block: the exits become mid-block exits (SideExit.cpp).
-    // Not while the persistent cache records (or checks a recording): a block with a mid-block exit is not recordable, so the cache would
-    // lose it, and the recording compile and its shifted proof compile must form blocks the same way.
+    // Not in a recording compile: a block with a mid-block exit is not recordable.
     const bool side_exits_allowed = !dbg().no_side_exit && !dbg().no_selfloop && !dbg().jit_verify && !leaf_inline_enabled_ &&
-                                    !(mt_active() && dbg().no_chain) && !recording_ && !record_oracle_;
+                                    !(mt_active() && dbg().no_chain) && !recording_;
     bool side_exit_scanned = false;
     std::vector<uint64_t> side_exit_pcs;
     // Lean first, Carry when hot (Carry/HotSide.cpp): with BIFROST_CARRY_AFTER above 0 a block gets Carry's translation only after it ran
     // that many entries as a Lean block. Recording and verification compiles never use Carry, so they never count either.
-    const bool lean_first = may_count && !recording_;
+    const bool lean_first = may_count;
     const bool carry_now = dbg().carry && (!lean_first || carry_hot);
     // On the timeline: which translation this is (its text names the guest pc; a pc seen again is a translation made again).
     BIFROST_ZONE_RENAME(carry_now ? "translate carry" : "translate lean");
@@ -384,12 +378,13 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
         }
         uint32_t inst;
         try {
-            inst = emu.mem().fetch_inst(fetch_address(cur_pc));
+            inst = fetch_code(cur_pc);
         } catch (...) { core_->block_profile.decode_fail++; break; }
         DecodedInst d;
         if (!decode(d, inst)) { core_->block_profile.decode_fail++; break; }
         // ── Leaf inlining (before the normal BL translation) ───────
-        if (d.cls == InstClass::BL && leaf_inline_enabled_ && !bl_call_disabled_) {
+        // The scan reads the callee in place, which only a guest thread may do (read_code).
+        if (d.cls == InstClass::BL && leaf_inline_enabled_ && !bl_call_disabled_ && !recording_) {
             uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
             jit_analysis::LeafScanResult scan = jit_analysis::leaf_scan(emu, target);
             if (dbg().debug_inline) {
@@ -519,7 +514,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
             uint32_t w[5] = {inst};
             bool valid = true;
             try {
-                for (int j = 1; j < 5; ++j) w[j] = emu.mem().fetch_inst(fetch_address(cur_pc + 4 * j));
+                for (int j = 1; j < 5; ++j) w[j] = fetch_code(cur_pc + 4 * j);
             } catch (...) { valid = false; }
             auto copy = [](uint32_t op) {
                 return (op & 0xffe0fc00u) == 0x4ea01c00u && ((op >> 5) & 31) == ((op >> 16) & 31);
@@ -947,7 +942,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     int copy_pin = -1;
     if (ir_block.insts.size() >= 24 && fault_sites_ && guest_memory_ && window_base_ &&
         !dbg().no_pin && !dbg().no_pin_inplace && !dbg().jit_verify && !dbg().jit_slow_stores &&
-        !dbg().need_store_pc() && !recording_ && !record_oracle_) {
+        !dbg().need_store_pc() && !recording_) {
         unsigned writes[31]{};
         for (size_t i = 0; i < ir_block.insts.size(); ++i) {
             const IRInst& op = ir_block.insts[i];
@@ -975,7 +970,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     }
     bool rp_possible = false;
     {
-        const bool rp_eligible = !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ && !record_oracle_ &&
+        const bool rp_eligible = !dbg().no_reg_pass && chain_skip_enabled() && !loop_block && !recording_ &&
                                  !dbg().jit_verify && !dbg().jit_slow_stores &&
                                  !bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, start_pc) &&
                                  !(!dbg().no_native_libc && fault_sites_ && emu.native_libc_kind(start_pc) != NativeLibcKind::None);
@@ -1047,9 +1042,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     }
     // A guest memcpy/memmove/memset (recorded by the loader, NativeLibc.hpp): large calls leave for the host's routine.
     // Not under differential replay (the replay would re-run the guest routine for one block and diverge), store
-    // tracing, or a shifted proof compile (its pc is not the registered one, so the block is not cached).
+    // tracing, or a recording compile (the recorder leaves such a block out).
     if (!dbg().no_native_libc && !dbg().jit_verify && !dbg().jit_slow_stores && !dbg().need_store_pc() &&
-        fault_sites_ && !record_oracle_) {
+        fault_sites_ && !recording_) {
         const NativeLibcKind libc_kind = emu.native_libc_kind(start_pc);
         if (libc_kind != NativeLibcKind::None) emit_native_libc_entry(start_pc, static_cast<uint32_t>(libc_kind));
     }
@@ -1139,7 +1134,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // A repeat owns its pinned layout. Only the side edges which publish
     // canonical GPRs may advertise that edge's surviving host copies.
     const bool loop_pass_allowed = loop_block && keep_store_dest_ && chain_skip_enabled() &&
-        !dbg().no_reg_pass && !recording_ && !record_oracle_ && !carry_profile_;
+        !dbg().no_reg_pass && !recording_ && !carry_profile_;
     if (loop_pass_allowed) {
         // The conditional class already repeats with pins. It receives no
         // new region formation: only its existing, promoted and short
@@ -1207,7 +1202,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // Q store. Keep both normalization operations and both memory guards;
     // only avoid copying the same base into a scratch vreg that can spill.
     if (loop_block && keep_store_dest_ && data_tbi() && !mt_active() &&
-        !rp_entry_ && !rp_mirrors_ && !recording_ && !record_oracle_ &&
+        !rp_entry_ && !rp_mirrors_ && !recording_ &&
         !dbg().jit_verify && !dbg().jit_slow_stores && !has_brcond_skip &&
         inlined_ranges_.empty() && carry_exits_.empty()) {
         auto& ops = ir_block.insts;
@@ -1587,7 +1582,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // These adjacent vector ops have no GPR inputs, results or side exits.
         if ((inst.op == IROp::SIMD_FP_FMA || inst.op == IROp::SIMD_FP_ARITH) &&
             !dbg().need_store_pc() && !dbg().jit_verify &&
-            !dbg().jit_slow_stores && !recording_ && !record_oracle_ && !nzcv_lazy_.active) {
+            !dbg().jit_slow_stores && !recording_ && !nzcv_lazy_.active) {
             const bool try_loop = inst.op == IROp::SIMD_FP_FMA && !i && loop_block &&
                                   !dbg().no_selfloop && !dbg().no_chain;
             if (unsigned count = compile_fp_group(inst, try_loop)) {
@@ -1909,18 +1904,18 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     note_profile_sections(block_start, epilogue_off, recovery_start);
     if (code_buf_overflow_) {
         rewind_codegen(block_start);
-        // The chunk is full, not the buffer: once more in a fresh one. A block is far smaller than a chunk. Never for a
-        // disk-cache proof compile: its caller rewinds to where it began, which would be in the chunk this lease seals.
-        if ((core_ != this || recycles_code_) && !record_oracle_ && code_lease_end_ - block_start < kCodeChunk && take_code_lease()) {
+        // The chunk is full, not the buffer: once more in a fresh one. A block is far smaller than a chunk. The recorder
+        // has only its own buffer.
+        if ((core_ != this || recycles_code_) && !recording_ && code_lease_end_ - block_start < kCodeChunk && take_code_lease()) {
             discard_staged();
             make_executable();
             return translate_block(emu, start_pc);
         }
-        // A proof compile that does not fit leaves the block unrecorded; the budget is not the reason. Recycling is freeing
+        // A recording that does not fit leaves the block unrecorded; the budget is not the reason. Recycling is freeing
         // chunks: interpret for now and translate again once one is free (no fallback entry, no renewal).
-        if (record_oracle_ || lease_waiting_) {
+        if (recording_ || lease_waiting_) {
             discard_staged();
-            if (!record_oracle_) core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
+            if (!recording_) core_->recycle_waits.fetch_add(1, std::memory_order_relaxed);
             make_executable();
             return nullptr;
         }
@@ -2035,8 +2030,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             patch_jcc_rel32(selfloop_patch_off_, static_cast<int32_t>(selfloop_target_off_ - (selfloop_patch_off_ + 6)));
         }
     }
-    if (record_oracle_) {  // the shifted proof compile publishes nothing
-        if (oracle_out_) capture_compile(*oracle_out_, start_pc, block_start, entry, has_inlined_leaf);
+    if (recording_) {  // publishes nothing
+        capture_compile(*record_out_, start_pc, block_start, entry, has_inlined_leaf);
         prev_max_vreg_ = max_vreg_;
         make_executable();
         return nullptr;
@@ -2056,7 +2051,6 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // Verify dirty_host_regs_ invariant (active in debug or with
     // BIFROST_REGALLOC_CHECK=1 — catches regalloc maintenance bugs).
     verify_dirty_host_regs_();
-    if (recording_) finish_recording(emu, start_pc, block_start, entry, has_inlined_leaf);
     if (staging_) {
         staged_entry_ = std::move(entry);
         staged_ = staged_linked_ = true;
@@ -2096,7 +2090,7 @@ void FrostJIT::publish_translation(uint64_t start_pc, const BlockEntry& entry) {
     register_side_exit_stubs(start_pc);
 }
 void FrostJIT::publish_or_stage(uint64_t pc, const BlockEntry& entry) {
-    if (record_oracle_) return;
+    if (recording_) return;
     if (!staging_) { publish_block(pc, entry); return; }
     staged_entry_ = entry;
     staged_ = true;

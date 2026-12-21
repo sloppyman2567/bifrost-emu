@@ -6,7 +6,8 @@
 // read resident in the process and its fork children). Each process appends
 // what it records (and batched touches of records it used) to its own
 // seg-<pid>-<n>.bin, holding a shared flock on it while it lives. A starting
-// process scans only the segments; once they reach kCompactBytes or an
+// process reads only the segments' index records, or a whole segment when its
+// process died while writing; once they reach kCompactBytes or an
 // eighth of main.bin it merges the ones no process holds (a process locks
 // its segment before writing the header) into a new main.bin
 // in the background (one compactor at a time: an exclusive flock on `lock`).
@@ -18,6 +19,7 @@
 // The cache stays off unless its directories belong to the user, are
 // writable by nobody else and support flock.
 #include "FrostJIT/Runtime/PersistentCache.hpp"
+#include "FrostJIT/Runtime/CacheRecorder.hpp"
 #include <algorithm>
 #include <array>
 #include <nmmintrin.h>
@@ -35,11 +37,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 namespace arm64emu {
 namespace {
 struct CacheFileHeader {
     static constexpr uint32_t kMagic = 0x31434a42;  // "BJC1"
-    static constexpr uint32_t kVersion = 6;  // CRC32C records; main index includes record lengths; ST self-loop slot is a je
+    static constexpr uint32_t kVersion = 7;  // packed records, no self-loops
     uint32_t magic, version;
     uint64_t fingerprint_hi, fingerprint_lo;
     uint32_t generation, reserved;
@@ -48,10 +51,11 @@ struct CacheFileHeader {
 static_assert(sizeof(CacheFileHeader) == 48);
 struct TouchEntry { uint64_t file_key, file_offset; uint8_t mt, pad[7]; };
 static_assert(sizeof(TouchEntry) == 24);
+// The last bytes of an index record, and of a segment whose last write was completed.
+struct IndexTrailer { uint64_t record_offset, previous; uint32_t magic, count; };
+static_assert(sizeof(IndexTrailer) == 24);
+constexpr uint32_t kIndexTrailerMagic = 0x31584a42;  // "BJX1"
 constexpr uint64_t kCompactBytes = 4ull << 20;
-constexpr uint16_t kRememberedCarry = 1;  // checksummed native header's reserved bits
-constexpr uint32_t kCarryHistoryLimit = 4096;
-constexpr uint32_t kCarryReplayLimit = 128;
 
 std::mutex g_open_mu;
 PersistentCache* g_cache = nullptr;
@@ -378,19 +382,16 @@ void PersistentCache::load_index() {
             const auto file = static_cast<uint32_t>(segment_fds_.size());
             segment_fds_.push_back({m.fd, m.size});  // kept open: records are read with pread
             segment_bytes_ += m.size;
-            for_each_record(m.data, sizeof(CacheFileHeader), m.size, false, [&](const CacheRecordHeader* r) {
-                if (r->kind == kRecordNative)
-                    entries.push_back({{index_key(r->file_key, r->file_offset, r->mt != 0), file, r->size,
-                                        static_cast<uint64_t>(reinterpret_cast<const uint8_t*>(r) - m.data)},
-                                       entries.size()});
-                else if (mode_ == Mode::On && r->kind == kRecordCarry &&
-                         carry_hints_.size() < kCarryHistoryLimit && valid(r)) {
-                    const auto* t = reinterpret_cast<const TouchEntry*>(r + 1);
-                    const size_t n = (r->size - sizeof *r) / sizeof *t;
-                    for (size_t i = 0; i < n && carry_hints_.size() < kCarryHistoryLimit; ++i)
-                        carry_hints_.insert(index_key(t[i].file_key, t[i].file_offset, t[i].mt != 0));
-                }
-            });
+            std::vector<IndexEntry> listed;
+            if (!read_segment_index(m.fd, m.size, listed)) {  // a process died while writing
+                listed.clear();
+                for_each_record(m.data, sizeof(CacheFileHeader), m.size, false, [&](const CacheRecordHeader* r) {
+                    if (r->kind == kRecordNative)
+                        listed.push_back({index_key(r->file_key, r->file_offset, r->mt != 0),
+                                          static_cast<uint64_t>(reinterpret_cast<const uint8_t*>(r) - m.data), r->size, 0});
+                });
+            }
+            for (const IndexEntry& e : listed) entries.push_back({{e.key, file, e.size, e.offset}, entries.size()});
         } else {
             ::close(m.fd);
         }
@@ -402,6 +403,32 @@ void PersistentCache::load_index() {
     for (size_t i = 0; i < entries.size(); ++i)
         if (i + 1 == entries.size() || entries[i + 1].first.key != entries[i].first.key)
             segment_index_.push_back(entries[i].first);
+}
+
+// A segment's native records from its chain of index records, last batch first in the file and oldest first in `out`.
+// False: the chain is broken somewhere and the segment has to be read. An entry is a hint: find checks the record.
+bool PersistentCache::read_segment_index(int fd, uint64_t size, std::vector<IndexEntry>& out) {
+    std::vector<std::vector<IndexEntry>> batches;
+    std::vector<uint8_t> record;
+    for (uint64_t end = size; end > sizeof(CacheFileHeader);) {
+        IndexTrailer t;
+        if (end < sizeof(CacheFileHeader) + sizeof(CacheRecordHeader) + sizeof t ||
+            pread(fd, &t, sizeof t, static_cast<off_t>(end - sizeof t)) != static_cast<ssize_t>(sizeof t) ||
+            t.magic != kIndexTrailerMagic || t.record_offset < sizeof(CacheFileHeader) || t.record_offset >= end ||
+            t.previous >= t.record_offset)
+            return false;
+        const uint64_t bytes = sizeof(CacheRecordHeader) + uint64_t(t.count) * sizeof(IndexEntry) + sizeof t;
+        if (bytes != end - t.record_offset) return false;
+        record.resize(bytes);
+        if (pread(fd, record.data(), bytes, static_cast<off_t>(t.record_offset)) != static_cast<ssize_t>(bytes)) return false;
+        const auto* h = reinterpret_cast<const CacheRecordHeader*>(record.data());
+        if (h->magic != CacheRecordHeader::kMagic || h->kind != kRecordIndex || h->size != bytes || !valid(h)) return false;
+        const auto* e = reinterpret_cast<const IndexEntry*>(h + 1);
+        batches.emplace_back(e, e + t.count);
+        end = t.previous;
+    }
+    for (auto batch = batches.rbegin(); batch != batches.rend(); ++batch) out.insert(out.end(), batch->begin(), batch->end());
+    return true;
 }
 
 // Reads the record at `offset` of a cache file of `size` bytes into the calling thread's buffer, or nullptr when no
@@ -477,17 +504,19 @@ void PersistentCache::submit(std::vector<uint8_t> record) {
     }
     recorded.fetch_add(1, std::memory_order_relaxed);
     recorded_bytes.fetch_add(record.size(), std::memory_order_relaxed);
+    pending_index_.push_back({index_key(h->file_key, h->file_offset, h->mt != 0), pending_.size(), h->size, 0});
     pending_.insert(pending_.end(), record.begin(), record.end());
     start_writer_locked();
     if (pending_.size() >= (256u << 10)) wake_.notify_one();
 }
 
 // Only records older than main.bin's generation need a touch: everything the
-// last compaction kept as recently used already carries it. A record is used
+// last compaction kept as recently used already carries it, and a segment's
+// records (generation 0) are new to the next one. A record is used
 // once per process unless its code is invalidated, so duplicates are rare
 // and harmless; no per-process set of used records is kept.
 void PersistentCache::note_use(const CacheRecordHeader* used) {
-    if (main_generation_ && used->generation >= main_generation_) return;
+    if (!used->generation || used->generation >= main_generation_) return;
     std::lock_guard<std::mutex> lock(mu_);
     TouchEntry t{used->file_key, used->file_offset, used->mt, {}};
     const auto* p = reinterpret_cast<const uint8_t*>(&t);
@@ -495,45 +524,45 @@ void PersistentCache::note_use(const CacheRecordHeader* used) {
     start_writer_locked();
 }
 
-void PersistentCache::note_carry(uint64_t file_key, uint64_t file_offset, bool mt) {
-    if (mode_ != Mode::On) return;
-    std::lock_guard<std::mutex> lock(mu_);
-    if (carry_noted_ >= kCarryHistoryLimit) return;
-    ++carry_noted_;
-    const TouchEntry t{file_key, file_offset, uint8_t(mt), {}};
-    const auto* bytes = reinterpret_cast<const uint8_t*>(&t);
-    pending_carry_.insert(pending_carry_.end(), bytes, bytes + sizeof t);
-    start_writer_locked();
-}
-
-bool PersistentCache::prefer_carry(const CacheRecordHeader& used) {
-    if (carry_replays_.load(std::memory_order_relaxed) >= kCarryReplayLimit) return false;
-    if (!(used.reserved & kRememberedCarry) &&
-        !carry_hints_.count(index_key(used.file_key, used.file_offset, used.mt != 0))) return false;
-    // The disk-cache compiler is serialized, including this admission.
-    carry_replays_.fetch_add(1, std::memory_order_relaxed);
-    return true;
-}
-
 // The segment's header counts too, before the segment exists.
 bool PersistentCache::would_exceed_budget_locked(size_t bytes) const {
     const uint64_t header = segment_fd_ < 0 ? sizeof(CacheFileHeader) : 0;
-    return usage_base_ + written_ + in_flight_ + header + pending_.size() + bytes > budget_;
+    const uint64_t index = sizeof(CacheRecordHeader) + (pending_index_.size() + 1) * sizeof(IndexEntry) + sizeof(IndexTrailer);
+    return usage_base_ + written_ + in_flight_ + header + pending_.size() + bytes + index > budget_;
 }
 
-void PersistentCache::append_touches_locked(std::vector<uint8_t>& touches, CacheRecordKind kind) {
-    if (touches.empty()) return;
+void PersistentCache::append_touches_locked() {
+    if (pending_touches_.empty()) return;
     std::vector<uint8_t> record(sizeof(CacheRecordHeader));
-    record.insert(record.end(), touches.begin(), touches.end());
-    touches.clear();
+    record.insert(record.end(), pending_touches_.begin(), pending_touches_.end());
+    pending_touches_.clear();
     auto* h = reinterpret_cast<CacheRecordHeader*>(record.data());
     *h = CacheRecordHeader{};
     h->magic = CacheRecordHeader::kMagic;
-    h->kind = kind;
+    h->kind = kRecordTouch;
     h->size = static_cast<uint32_t>(record.size());
     h->checksum = checksum(record.data(), record.size());
     if (would_exceed_budget_locked(record.size())) return;
     pending_.insert(pending_.end(), record.begin(), record.end());
+}
+
+// Ends the batch in pending_ with the list of its native records; the segment is open.
+void PersistentCache::append_index_locked() {
+    const uint64_t at = segment_size_ + pending_.size();
+    const size_t bytes = sizeof(CacheRecordHeader) + pending_index_.size() * sizeof(IndexEntry) + sizeof(IndexTrailer);
+    for (IndexEntry& e : pending_index_) e.offset += segment_size_;
+    pending_.resize(pending_.size() + bytes);
+    auto* h = reinterpret_cast<CacheRecordHeader*>(pending_.data() + pending_.size() - bytes);
+    *h = CacheRecordHeader{};
+    h->magic = CacheRecordHeader::kMagic;
+    h->kind = kRecordIndex;
+    h->size = static_cast<uint32_t>(bytes);
+    if (!pending_index_.empty()) memcpy(h + 1, pending_index_.data(), pending_index_.size() * sizeof(IndexEntry));
+    const IndexTrailer t{at, last_index_, kIndexTrailerMagic, static_cast<uint32_t>(pending_index_.size())};
+    memcpy(reinterpret_cast<uint8_t*>(h) + bytes - sizeof t, &t, sizeof t);
+    h->checksum = checksum(reinterpret_cast<const uint8_t*>(h), bytes);
+    last_index_ = at + bytes;
+    pending_index_.clear();
 }
 
 void PersistentCache::start_writer_locked() {
@@ -556,6 +585,8 @@ bool PersistentCache::open_segment_locked() {
         CacheFileHeader h{CacheFileHeader::kMagic, CacheFileHeader::kVersion, fp_hi_, fp_lo_, 0, 0, 0, 0};
         if (!write_all(fd, &h, sizeof h)) { ::close(fd); unlink(path.c_str()); return false; }
         segment_fd_ = fd;
+        segment_size_ = sizeof h;
+        last_index_ = 0;
         written_ += sizeof h;
         return true;
     }
@@ -578,19 +609,27 @@ void PersistentCache::flush() {
     std::vector<uint8_t> batch;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        append_touches_locked(pending_carry_, kRecordCarry);
-        append_touches_locked(pending_touches_, kRecordTouch);
+        append_touches_locked();
+        if (pending_.empty()) return;
+        if (!open_segment_locked()) { pending_.clear(); pending_index_.clear(); return; }
+        append_index_locked();
         batch.swap(pending_);
-        if (batch.empty() || !open_segment_locked()) return;
         in_flight_ = batch.size();
     }
     const bool written = write_all(segment_fd_, batch.data(), batch.size());
     std::lock_guard<std::mutex> lock(mu_);
     in_flight_ = 0;
-    if (written) written_ += batch.size();
+    if (written) {
+        written_ += batch.size();
+        segment_size_ += batch.size();
+    } else {  // a partial write: its end is unknown, so what follows goes to a new segment
+        ::close(segment_fd_);
+        segment_fd_ = -1;
+    }
 }
 
 void PersistentCache::flush_all() {
+    CacheRecorder::finish();
     if (g_cache) g_cache->flush();
 }
 
@@ -601,9 +640,8 @@ void PersistentCache::after_fork_child() {
     if (c->segment_fd_ >= 0) ::close(c->segment_fd_);
     c->segment_fd_ = -1;
     c->pending_.clear();
+    c->pending_index_.clear();
     c->pending_touches_.clear();
-    c->pending_carry_.clear();
-    c->carry_noted_ = 0;
     c->usage_base_ += c->written_ + c->in_flight_;  // the parent's segment is on disk, or will be
     c->written_ = c->in_flight_ = 0;
     c->writer_started_ = false;
@@ -646,35 +684,29 @@ void PersistentCache::compact() {
     }
     if (merged_segment || usage > budget_) {
         const uint32_t next = generation + 1;
-        struct Kept { const CacheRecordHeader* record; uint32_t generation; bool carry = false; uint64_t sequence; };
+        struct Kept { const CacheRecordHeader* record; uint32_t generation; uint64_t sequence; };
         uint64_t sequence = 0;
         std::unordered_map<uint64_t, Kept> newest;
-        std::unordered_map<uint64_t, bool> touched;
+        std::unordered_set<uint64_t> touched;
         for (const auto& s : sources) {
             if (!header_matches(s.file.data, s.file.size, fp_hi_, fp_lo_)) continue;
             const auto* h = reinterpret_cast<const CacheFileHeader*>(s.file.data);
             const size_t end = s.main && h->index_offset >= sizeof *h && h->index_offset <= s.file.size
                 ? h->index_offset : s.file.size;
             for_each_record(s.file.data, sizeof(CacheFileHeader), end, true, [&](const CacheRecordHeader* r) {
-                if (r->kind == kRecordTouch || r->kind == kRecordCarry) {
+                if (r->kind == kRecordTouch) {
                     const size_t n = (r->size - sizeof *r) / sizeof(TouchEntry);
                     const auto* t = reinterpret_cast<const TouchEntry*>(r + 1);
-                    for (size_t i = 0; i < n; ++i) {
-                        bool& carry = touched[index_key(t[i].file_key, t[i].file_offset, t[i].mt != 0)];
-                        carry |= r->kind == kRecordCarry;
-                    }
+                    for (size_t i = 0; i < n; ++i) touched.insert(index_key(t[i].file_key, t[i].file_offset, t[i].mt != 0));
                     return;
                 }
                 if (r->kind != kRecordNative) return;
-                newest[index_key(r->file_key, r->file_offset, r->mt != 0)] = Kept{r, s.main ? r->generation : next, false, sequence++};
+                newest[index_key(r->file_key, r->file_offset, r->mt != 0)] = Kept{r, s.main ? r->generation : next, sequence++};
             });
         }
         std::vector<std::pair<uint64_t, Kept>> order(newest.begin(), newest.end());
         for (auto& item : order) {
-            const auto t = touched.find(item.first);
-            if (t == touched.end()) continue;
-            item.second.generation = next;
-            item.second.carry = t->second;
+            if (touched.count(item.first)) item.second.generation = next;
         }
         // Keep equal-age records in recording order for sequential reuse.
         // Only the lookup index needs to be sorted by hash.
@@ -716,7 +748,6 @@ void PersistentCache::compact() {
                 batch.insert(batch.end(), bytes, bytes + r->size);
                 auto* w = reinterpret_cast<CacheRecordHeader*>(batch.data() + begin);
                 w->generation = item.second.generation;
-                if (item.second.carry) w->reserved |= kRememberedCarry;
                 w->checksum = 0;
                 w->checksum = checksum(batch.data() + begin, r->size);
                 if (batch.size() >= kBatchBytes) {
@@ -753,8 +784,6 @@ void PersistentCache::compact() {
 }
 
 void PersistentCache::dump_stats() const {
-    if (const uint32_t n = carry_replays_.load(std::memory_order_relaxed))
-        fprintf(stderr, "[JIT] disk Carry history: %u shorter entry budgets\n", n);
     static const char* const kinds[kFailureKinds] = {"capture", "span", "bias", "shape", "field", "host-address",
                                                      "bytes", "edges", "faults", "deps", "entry", "other"};
     std::string why;

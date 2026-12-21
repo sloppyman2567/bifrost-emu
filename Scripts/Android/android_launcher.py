@@ -580,13 +580,13 @@ def settings_dialog(window, app, settings):
             for name, text in JIT_DISK_CACHE_SIZES: self.disk_cache_mb.addItem(text, name)
             self.disk_cache_mb.setCurrentIndex(max(0, self.disk_cache_mb.findData(settings.get("jit_disk_cache_mb", "default"))))
             self.disk_cache_mb.setToolTip("Most disk space this app's cache may use. "
-                                          "Default follows [jit] disk_cache_mb in bifrost.toml, normally 512 MB")
+                                          "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB")
             form.addRow("JIT disk cache size", self.disk_cache_mb)
             self.carry = QComboBox()
             for name, text in JIT_CARRIES: self.carry.addItem(text, name)
             self.carry.setCurrentIndex(max(0, self.carry.findData(settings.get("jit_carry", "default"))))
             self.carry.setToolTip("The JIT keeps guest registers in host registers across branches and between blocks. "
-                                  "Faster code, but translating takes longer. Code that the JIT disk cache stores does not use it. Default is on")
+                                  "Faster code, but translating takes longer. Code loaded from the JIT disk cache gets it once it runs often. Default is on")
             form.addRow("JIT Carry", self.carry)
             self.network = QComboBox()
             for name, text in zip(NETWORKS, ("Follow this computer", "Offline")): self.network.addItem(text, name)

@@ -17,6 +17,7 @@
 // Verify mode (BIFROST_JIT_VERIFY env var) is implemented inline in
 // run_block (FrostJIT.cpp) because it needs tight coupling with the
 // block dispatch path.
+#include "FrostJIT/Runtime/CacheRecorder.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/SampleProfile.hpp"
@@ -114,6 +115,7 @@ FrostJIT::FrostJIT() {
 }
 FrostJIT::~FrostJIT() {
     if (core_ != this) return;  // a compiler borrows everything below
+    if (!is_recorder_) CacheRecorder::detach(guest_memory_);
     stop_recycler();
     destroy_fault_recovery();
     if (code_buf_ && dbg().cpu_profile) prof_release_code(code_buf_, code_buf_limit_);

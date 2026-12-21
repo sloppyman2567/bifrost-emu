@@ -151,7 +151,7 @@ bool FrostJIT::nzcv_flags_dead_ahead() {
         if (x.op == IROp::LOAD_MEM || x.op == IROp::STORE_MEM) {
             // A cached block may omit a dead pack between pure operations.
             // Keep all memory guards and their shifted proof on the eager path.
-            if (recording_ || record_oracle_) return false;
+            if (recording_) return false;
             // Check through the first fault site: an op that clobbers host flags
             // can also overwrite a setter input before the access.
             if (!tried) { tried = true; have = nzcv_recipe(insts, i, r); }
@@ -312,7 +312,7 @@ bool FrostJIT::exit_flags_dead(uint64_t pc) {
         if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return false;
     }
     uint32_t words[kWords];
-    std::memcpy(words, window_base_ + at, sizeof words);
+    if (!read_code(at, words, sizeof words)) return false;
     const int used = jit_analysis::nzcv_dead_prefix(words);
     if (!used) return false;
     flag_deps_scratch_.push_back({pc, std::vector<uint32_t>(words, words + used)});
@@ -334,7 +334,7 @@ int FrostJIT::selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int lim
         const uint8_t f = flags[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
         if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return 0;
         uint32_t word;
-        std::memcpy(&word, window_base_ + at, sizeof word);
+        if (!read_code(at, &word, sizeof word)) return 0;
         DecodedInst d;
         if (!decode(d, word) || jit_analysis::instr_will_call_interp(d)) return 0;
         switch (d.cls) {
@@ -368,7 +368,7 @@ int FrostJIT::jump_tail_length(uint64_t from, uint64_t start, int limit) {
         const uint8_t f = flags[at / Memory::PAGE_SIZE].load(std::memory_order_acquire);
         if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return n ? n : -1;
         uint32_t word;
-        std::memcpy(&word, window_base_ + at, sizeof word);
+        if (!read_code(at, &word, sizeof word)) return n ? n : -1;
         DecodedInst d;
         if (!decode(d, word)) return n ? n : -1;
         const uint64_t target = pc + static_cast<uint64_t>(d.imm);

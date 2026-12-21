@@ -91,9 +91,9 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
         // either half repeats the first half harmlessly. They take the same
         // recoverable native path as a single LDR/STR Q.
         const bool q_pair_native = (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16) &&
-            decode(d, guest_memory_->fetch_inst(fetch_address(inst.arm_pc))) && d.is_vec &&
+            decode(d, fetch_code(inst.arm_pc)) && d.is_vec &&
             (d.cls == InstClass::LDP || d.cls == InstClass::STP) && ((d.raw >> 30) & 3) == 2;
-        if (!q_pair_native && decode(d, guest_memory_->fetch_inst(fetch_address(inst.arm_pc))) &&
+        if (!q_pair_native && decode(d, fetch_code(inst.arm_pc)) &&
             (d.cls == InstClass::LDP || d.cls == InstClass::STP)) {
             whole_instruction = true;
             uint64_t first_offset = d.mode == 1 ? 0 : static_cast<uint64_t>(d.disp);
