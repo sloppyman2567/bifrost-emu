@@ -40,11 +40,14 @@ struct PublishedCode {
 static bool check_carry_call(bool mt) {
     if (!FrostJIT::chain_skip_enabled() || !dbg().carry || !dbg().carry_after ||
         dbg().no_chain || dbg().no_bl_call || dbg().no_side_exit || dbg().no_selfloop || dbg().jit_verify) return true;
-    constexpr uint64_t base = 0x90000, call = base + 4092, resume = call + 4, callee = base + 8192, stop = base + 16384;
+    constexpr uint64_t base = 0x90000, call = base + 4088, resume = call + 8, callee = base + 8192, stop = base + 16384;
     auto e = std::make_unique<Emulator>();
     if (!e->mem().map_range(base, 12288)) return false;
-    const uint32_t caller[] = {0x94000401, 0x91000801, 0xd61f0260}; // bl callee; add x1,x0,#2; br x19
-    const uint32_t leaf[] = {0xb1000400, 0xd65f03c0}; // adds x0,x0,#1; ret
+    // Each stop needs its own x3, even though the continuing path overwrites it.
+    // add x3,x19,#1; bl callee; add x3,x19,#3; add x1,x0,#2; br x19
+    const uint32_t caller[] = {0x91000663, 0x94000401, 0x91000e63, 0x91000801, 0xd61f0260};
+    // add x3,x19,#2; adds x0,x0,#1; ret
+    const uint32_t leaf[] = {0x91000a63, 0xb1000400, 0xd65f03c0};
     e->mem().write(call, caller, sizeof(caller));
     e->mem().write(callee, leaf, sizeof(leaf));
     if (!e->mem().mprotect_guest(base, 12288, 5)) return false;
@@ -53,27 +56,27 @@ static bool check_carry_call(bool mt) {
     if (mt) j->enter_multithreaded();
     int32_t budget = 0;
     j->carry_promote(&budget, call);
-    auto run = [&](uint64_t boundary, bool nested, uint64_t want, uint64_t x0, uint64_t x1) {
+    auto run = [&](uint64_t boundary, bool nested, uint64_t want, uint64_t x0, uint64_t x1, uint64_t x3) {
         CPU cpu;
         cpu.pc = call; cpu.regs[0] = UINT64_MAX; cpu.regs[19] = stop;
         cpu.jit_stop_pc = boundary; cpu.jit_call_depth = nested;
         const uint64_t next = j->run_block(cpu, *e);
-        return next == want && cpu.regs[0] == x0 && cpu.regs[1] == x1 && cpu.regs[30] == resume &&
+        return next == want && cpu.regs[3] == x3 && cpu.regs[0] == x0 && cpu.regs[1] == x1 && cpu.regs[30] == resume &&
                (want == callee || (cpu.nzcv() & 0xf0000000) == 0x60000000);
     };
     int count = 0;
-    if (!j->lookup_call_target(*e, call, count) || count != 5 || !run(stop, false, stop, 0, 2) ||
-        !run(callee, false, callee, UINT64_MAX, 0) || !run(resume, false, resume, 0, 0) ||
-        !run(0, true, resume, 0, 0)) return false;
+    if (!j->lookup_call_target(*e, call, count) || count != 8 || !run(stop, false, stop, 0, 2, stop + 3) ||
+        !run(callee, false, callee, UINT64_MAX, 0, stop + 1) || !run(resume, false, resume, 0, 0, stop + 2) ||
+        !run(0, true, resume, 0, 0, stop + 2)) return false;
     j->invalidate_range(resume, 4, CodeInvalidation::CacheMaintenance);
-    if (j->lookup_only(call) || !run(stop, false, stop, 0, 2)) return false;
+    if (j->lookup_only(call) || !run(stop, false, stop, 0, 2, stop + 3)) return false;
     // A different return register must go through the real BR path.
     const uint32_t ret19 = 0xd65f0260;
     if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;
-    e->mem().write(callee + 4, &ret19, 4);
+    e->mem().write(callee + 8, &ret19, 4);
     if (!e->mem().mprotect_guest(callee, 4096, 5)) return false;
-    j->invalidate_range(callee + 4, 4, CodeInvalidation::CacheMaintenance);
-    if (j->lookup_only(call) || !run(stop, false, stop, 0, 0)) return false;
+    j->invalidate_range(callee + 8, 4, CodeInvalidation::CacheMaintenance);
+    if (j->lookup_only(call) || !run(stop, false, stop, 0, 0, stop + 2)) return false;
     // A plain RET must also honor a replacement LR.
     const uint32_t redirect[] = {0xaa1303fe, 0xd65f03c0}; // mov x30,x19; ret
     if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;

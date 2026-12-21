@@ -12,13 +12,18 @@ bool FrostJIT::compile_simd_arithmetic_(const IRInst& inst) {
         case IROp::SIMD_NATIVE_EXTRA: {
             const uint32_t opcode = inst.native_simd_opcode();
             if (emit_native_simd_inline(inst)) return true;
-            auto fn = native_simd_helper(classify_native_simd(opcode));
+            const auto kind = classify_native_simd(opcode);
+            auto fn = native_simd_helper(kind);
             if (!fn) { emit_call_interp(inst.arm_pc, false); return true; }
-            clobber_flags();
-            // These helpers use the CPU vector file. Blocks containing
-            // helper-called words are never cache-pinned; flush GPRs for
-            // INS-general inputs.
-            flush_all_vregs();
+            // The vector cache has already published helper inputs. Keep
+            // callee-saved GPRs only for helpers with no guest GPR inputs.
+            if (vector_only_simd(kind)) {
+                clobber_flags(false, /*preserve_gprs=*/true);
+                flush_dirty_host_regs(ALLOC_CALLER_SAVED_MASK);
+            } else {
+                clobber_flags();
+                flush_all_vregs();  // e.g. INS reads a guest GPR
+            }
             emit_mov_reg(RDI, CPU_REG);
             emit_mov_imm32_zext(RSI, opcode);
             emit_push(WIN_REG);

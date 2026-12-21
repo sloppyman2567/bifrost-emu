@@ -25,10 +25,9 @@ with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
 FrostJIT now keeps more values in host registers across loop iterations and branches, skips redundant flag saves
 and reuses address registers in some NEON loops without skipping memory checks. See [what got faster](../Development/PERFORMANCE.md).
 
-**Defer more guest register writes.** Start with Unity's worker loop in Subway Surfers. Track where each
-guest value lives across calls that FrostJIT follows within a block. Write it back only when needed.
-Faults, interrupts, side exits and helpers must still see the exact guest state at that instruction.
-Check whether fewer writes outweigh any extra spills under register pressure.
+**Check deferred register writes in games.** Carry can skip intermediate writes across a direct call
+and its proven return. Compare the same Subway Surfers scene with and without this change. Check
+frame times, compile time and spills before letting more values stay live across calls.
 
 Before [extending register passing](../../External/frostjit/Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)
 to nested calls, find a game where saving and reloading those registers causes a repeatable slowdown.

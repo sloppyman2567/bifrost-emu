@@ -196,8 +196,7 @@ bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effec
         // These specialized bodies only access the stated vector operands
         // and FP control/status; they neither access guest memory nor change
         // control flow. Other helpers retain the unknown-effects boundary.
-        if (kind != NativeSimdKind::Select && kind != NativeSimdKind::RoundFp &&
-            kind != NativeSimdKind::VariableShift) return false;
+        if (!vector_only_simd(kind)) return false;
         read((word >> 5) & 31);
         if (kind != NativeSimdKind::RoundFp) read((word >> 16) & 31);
         if (kind == NativeSimdKind::Select) read(word & 31);
@@ -205,7 +204,13 @@ bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effec
         effects.memory_operands = true;
         // Inline variable shifts borrow XMM0-5. A C++ helper has the full
         // SysV XMM clobber set, irrespective of the compiler used to build it.
-        effects.xmm_clobbers = native_simd_inlinable(word) ? 0x003f : 0xffff;
+        if (native_simd_inlinable(word)) {
+            effects.xmm_clobbers = 0x003f;
+        } else {
+            effects.xmm_clobbers = 0xffff;
+            effects.gpr_clobbers = ALLOC_CALLER_SAVED_MASK;
+            effects.clobbers_flags = true;
+        }
         return true;
     }
     if (inst.op == IROp::SIMD_STRUCT_LANE) {

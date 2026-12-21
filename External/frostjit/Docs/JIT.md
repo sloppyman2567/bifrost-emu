@@ -75,6 +75,9 @@ The [pre-scan](../Source/FrostJIT/Compiler/LeanPrescan.cpp) records where
 vector immediates, structure transfers,
 float-to-integer conversions, round-away FRINT, ADCS/SBCS,
 high multiplies and division can overwrite fixed host registers.
+For known vector-only helpers it also records the caller-saved registers.
+Live integer results can then use a free callee-saved register across
+the call. Helpers that read guest GPRs still get a full writeback.
 For a temporary that lives across one of those operations, the allocator
 can choose a free register that survives. Three-operand instructions can
 also write there directly instead of reusing a dying input.
@@ -110,7 +113,11 @@ An exit, helper or fault that can observe state must receive the right values at
 guest instruction boundary. Preserve that contract before folding a write or moving it
 past a branch or memory operation. In eligible Carry blocks a register write that
 a later write replaces can stay in a temporary, even across a conditional select.
-A fault or side exit in between still publishes the earlier value.
+This also works across a direct call or return that Carry follows inside
+the block. The stop check at either edge, a side exit or a faulting load
+(including LDAR) publishes the value at that instruction. Carry limits
+longer extensions when the last recovery point needs many registers.
+A real call out to a helper ends the region.
 
 ### Registered native memory faults
 

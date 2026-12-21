@@ -25,6 +25,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
+- FrostJIT can keep integer values in registers through some vector helper
+  calls. It also skips intermediate writes across short guest calls when
+  it can recover the right values at each exit.
 - Unsigned 64-bit conversions and conditional selects can keep more values in
   registers. Unsigned comparisons can test saved flags directly.
 - Scalar floating-point operations can keep more integer values in registers

@@ -48,25 +48,42 @@ bool FrostJIT::carry_preserves_lr(const IRInst& op) {
 }
 
 // Only look through straight-line integer code and branches with a
-// captured exit. Calls, direct architectural writes and unmodelled ops
+// captured exit. Actual host calls, direct architectural writes and unmodelled ops
 // end the region. A forwarded use of a temporary is fine, but a read
 // from the register file needs the eager write.
 void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
     constexpr int max_extra_ops = 4;
     int previous[31] = {};  // one plus the index of a candidate store
-    int observer = -1;
+    // A call can separate the original write from its replacement by
+    // the entire callee prologue. Limit long recovery-only extensions to
+    // a quarter of the pool per block, leaving room for ordinary operands.
+    int long_budget = NUM_ALLOC_REGS / 4;
+    int observer = -1, last_edge = -1;
     for (int i = 0; i < static_cast<int>(ops.size()); ++i) {
         const IRInst& op = ops[i];
         const bool side = (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO ||
                            op.op == IROp::BRCOND_BIT) && op.aux == 1;
+        // A followed BL or RET has no host call. Its stop/depth test
+        // exits through the same captured layout as a conditional exit.
+        const bool edge = op.op == IROp::BRCOND_FALLTHRU &&
+                          op.fallthru_params().edge != FollowedEdge::None;
+        // LDAR uses the scalar fault snapshot. Exclusive loads still end
+        // the region. A fence orders guest memory but reads no guest GPR.
+        const bool acquire = op.op == IROp::LDXR_FAST && !op.llsc_exclusive() && op.dest > 32;
+        if (op.op == IROp::MEMORY_BARRIER) continue;
         // CSEL reads both operands and NZCV. Only admit temporary results
         // here, independently of the LR and entry-layout proofs above.
         const bool select = op.op == IROp::CSEL && op.dest > 32;
-        if ((!side && !select && !rp_straight_line(op.op)) || writes_arch_gpr_directly(op)) {
+        if ((!side && !edge && !acquire && !select && !rp_straight_line(op.op)) || writes_arch_gpr_directly(op)) {
             std::fill_n(previous, 31, 0);
             continue;
         }
-        if (side || op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM) observer = i;
+        if (side || edge || acquire || op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM)
+            observer = i;
+        if (edge) {
+            last_edge = i;
+            continue;
+        }
         // Forwarding may turn a load into a use of an architectural
         // vreg. Zero is also the default for an unused operand.
         if (op.src1 < 31 && op.op != IROp::NOP && op.op != IROp::IMM && op.op != IROp::BRCOND)
@@ -89,13 +106,26 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
         if (store < 0 || observer <= store) continue;
         const uint16_t source = ops[store].src1;
         int& last = vreg_last_use_op_[source];
-        // Don't carry a dead value far enough to displace a working set.
-        if (observer - last > max_extra_ops) continue;
+        const bool extend_far = observer - last > max_extra_ops;
+        if (extend_far) {
+            if (last_edge <= store || !long_budget) continue;
+            // Estimate pressure just before the last observer. Include
+            // earlier extensions and leave three GPRs for the effective
+            // address and page checks. Constants can be rematerialized.
+            int room = NUM_ALLOC_REGS - 3;
+            for (int j = 0; j < observer && room; ++j) {
+                const auto& def = ops[j];
+                if (def.op != IROp::IMM && def.dest > 32 && def.dest < 4096 &&
+                    vreg_last_use_op_[def.dest] >= observer) --room;
+            }
+            if (!room) continue;
+        }
         // A redefinition would make the exit read a newer value.
         bool replaced = false;
         for (int j = store + 1; j <= observer; ++j)
             if (ops[j].dest == source) { replaced = true; break; }
         if (replaced) continue;
+        if (extend_far) --long_budget;
         if (last < observer) {
             last = observer;
             note_vreg_use(source, static_cast<uint16_t>(observer));

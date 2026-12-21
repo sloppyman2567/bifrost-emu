@@ -135,6 +135,9 @@ A new history section can make an older "not measured" or "next section" line wr
   must clear the old guest mapping without binding a clean copy. Its source is live through the last observer,
   including a use added solely for recovery. Side exits and deferred faults use the captured op index and allocator
   layout, before NZCV recovery or any clobber. A scalar access declined by `compile_guarded_mem` commits inline.
+  A followed BL/RET is a recovery point for the stop and depth checks. A terminal branch or host
+  call still ends the region. Only nonexclusive LDAR uses the scalar guard contract. Its inline
+  fallback publishes pending writes first. A memory barrier reads no GPR and stays in place.
   Keep immediate stores eager because rematerialized values may have no stack contents. The dirty value never
   crosses a published chain slot. `jit_reg_pass` checks the branch, overwrite and fault.
 - Exit fix-ups (`rp_fixup_exit`, plan in `Compiler/RegisterPassingPlan.hpp`): a slot to a static successor already translated with a register
@@ -188,6 +191,10 @@ A new history section can make an older "not measured" or "next section" line wr
   already lowers. The generator pins Vd, Vn and Vm to V2, V0 and V1: it never runs an
   odd halfword element index, a high Vm or an aliased register, which
   `sequence_fuzz.py` does when its pool is given those words.
+- `vector_only_simd` covers audited native bodies that access only vectors and FP state. Before extending
+  it, check the helper for guest GPR reads, memory accesses and exits. The pre-scan and emitter must agree
+  on the caller-saved mask. Keep the window save and restore and the full XMM call boundary. INS reads
+  a guest GPR and must still flush. Test `jit_fp_frint_current` and `jit_native_simd_gen` with AVX2 off too.
 - A body that uses YMM (`emit_vex3` with `l256`) stays in YMM0-2, runs `vzeroupper` before any legacy-encoded SSE (the rest of the
   code buffer is legacy SSE) and needs `has_avx2()`. A body that borrows XMM3 or higher
   must be refused by `native_simd_cache_compatible`: the byte and halfword `SatRoundShift` is the one YMM user, and its `.16b` form

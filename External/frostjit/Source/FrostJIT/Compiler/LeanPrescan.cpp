@@ -82,9 +82,10 @@ void FrostJIT::scan_result_constraints(const std::vector<IRInst>& insts) {
     for (size_t i = 0; i + 1 < n; i++) {
         const IRInst& op = insts[i];
         switch (op.op) {
+            case IROp::SIMD_NATIVE_EXTRA:
             case IROp::SIMD_MOVI: case IROp::SIMD_ORRIMM: case IROp::SIMD_STRUCT_MEM: {
                 InstructionEffects effects;
-                if (fixed_effects(op, effects, /*emitting=*/false) && effects.gpr_clobbers)
+                if (instruction_effects(op, effects) && effects.gpr_clobbers)
                     gpr_clobbers_.push_back({static_cast<uint16_t>(i), effects.gpr_clobbers});
                 continue;
             }

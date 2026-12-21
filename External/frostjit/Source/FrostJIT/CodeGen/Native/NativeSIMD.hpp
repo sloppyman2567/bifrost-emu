@@ -5,6 +5,12 @@
 #include "Generated/NativeSimdTable.hpp"
 namespace arm64emu {
 class CPU;
+// Audited run<K> bodies read vectors and FP state only. They cannot
+// observe guest GPRs, access guest memory or exit to the dispatcher.
+inline bool vector_only_simd(NativeSimdKind kind) {
+    return kind == NativeSimdKind::Select || kind == NativeSimdKind::RoundFp ||
+           kind == NativeSimdKind::VariableShift;
+}
 // Runtime helpers are specialized by kind and execute only that operation:
 // they never decode or step the interpreter.
 using NativeSimdFn = void (*)(CPU*, uint32_t);

@@ -21,6 +21,12 @@ extern uint64_t replace_after_select(const uint64_t *p, uint64_t seed);
 __asm__(".text\n.align 4\n.global replace_after_select\n.type replace_after_select,%function\n"
         "replace_after_select:\n cmp x1,#4\n add x3,x1,#17\n csel x4,x3,x1,hi\n"
         " ldr x3,[x0]\n add x0,x3,x4\n ret\n.size replace_after_select,.-replace_after_select\n");
+// The acquire load overwrites its address only after a successful access.
+extern uint64_t acquire_after_call(const uint64_t *);
+__asm__(".text\n.align 4\n.global acquire_after_call\n"
+        "acquire_after_call: mov x9,x30\n add x3,x0,#8\n bl 1f\n"
+        " mov x0,x3\n ret x9\n"
+        "1: dmb ish\n ldar x3,[x3]\n ret\n");
 // x0 = a, x1 = b, x2 = n.
 extern uint64_t chain(uint64_t a, uint64_t b, uint64_t n);
 // x0 = n, x1 = seed.
@@ -238,6 +244,15 @@ static void fault_case(void) {
     } else {
         CHECK(fault_pc == (uintptr_t)load_pc && fault_lr == (uintptr_t)call_resume &&
               fault_addr == (uintptr_t)(base + per_page), "wrong callee PC, LR or address");
+    }
+    for (unsigned i = 0; i < 4096; ++i)
+        CHECK(acquire_after_call(base) == base[1], "wrong value after acquire");
+    if (!sigsetjmp(resume, 1)) {
+        acquire_after_call(base + per_page - 1);
+        CHECK(0, "acquire_after_call did not fault");
+    } else {
+        CHECK(fault_addr == (uintptr_t)(region + page) && fault_x3 == fault_addr,
+              "wrong address in x3 at acquire fault: %llx", (unsigned long long)fault_x3);
     }
     uint32_t src[20], dst[20];
     for (unsigned i = 0; i < 20; ++i) src[i] = 0xf1230000u + i;

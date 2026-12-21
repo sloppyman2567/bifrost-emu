@@ -2,6 +2,47 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Vector helpers and deferred writes across calls (2026-12-20)
+
+Bifrost `ba45ee4a`, SDL/GL release build on a Ryzen 7 5800X3D. The local
+Subway Surfers Unity library with SHA-256 prefix `26d3bf70` has the
+worker loop at `0x57bc38` and the BL to `0x57d3e4`. Other installed
+versions differ. A standalone replay rebuilt the empty-queue path with
+64 slots and 20,000 passes. It checked the final loop counter against
+QEMU. It did not run the game or the path that dequeues work.
+
+The first conditional exit needs X8 and X9. The followed BL stop needs
+those and X0, and the callee's stack stores and acquire loads can fault.
+The second LDAR also needs its old X8 address on failure. Normal promotion
+removed four hot guest writes without an extra spill. Keeping the old
+four-op lifetime limit removed just the address write. The final 33-instruction
+translation including recovery grew from 1,496 to 1,505 bytes.
+A separate fault probe kept ten arithmetic results live across LDAR.
+Unrestricted extension added three spills and one reload. Checking pressure
+at the last observer restored the baseline two spills and two reloads,
+and the signal frame held all four expected values.
+
+The vector probe ran three million iterations with integer arithmetic
+and a comparison live across FRINTA. The helper change alone removed
+one spill and reload. The helper still saves the window and invalidates
+caller-saved registers. The Capstone body checker does not cover C++ calls.
+
+Sixteen alternating runs per build on CPU 3. Medians in millions of
+user-mode events for the whole process. Cycle ranges overlap.
+
+| Probe | Instructions before → after | Cycles before | Cycles after |
+|---|---:|---:|---:|
+| Worker replay | 350.81 → 341.96 | 150.69 (145.91–158.39) | 145.23 (141.90–160.20) |
+| Vector helper | 833.02 → 788.03 | 298.55 (290.97–310.56) | 296.23 (292.95–320.07) |
+
+Helper timing changed direction between runs. Ten alternating cold
+structure-transfer runs had median compile times of 8.015 and 8.080 ms.
+Both full CoreMark runs validated at 0xcc42. Zstd round trips passed.
+The register-passing, FP rounding, variable shift and generated native
+SIMD fixtures matched QEMU under the interpreter and nine JIT settings.
+The publication test checked stops at the callee and continuation, nested
+return, changed targets and invalidation in both publication modes.
+
 ## Unsigned conversion and stored flags (2026-12-20)
 
 A five-million-iteration loop kept three sums live across CMP, UCVTF D24,

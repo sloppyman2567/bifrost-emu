@@ -139,7 +139,27 @@ static void specials(void) {
             }
 }
 
+// Keep integer results and flags live across a vector rounding helper.
+static void live_integers(void) {
+    uint64_t result, bits;
+    __asm__ volatile(
+        "mov x1,#1\n mov x2,#3\n mov x6,#64\n fmov v0.4s,#1.5\n"
+        "1: add x3,x1,x2\n sub x4,x2,x1\n eor x5,x1,x2\n cmp x3,x4\n"
+        "frinta v1.4s,v0.4s\n csel x1,x3,x5,hi\n add x2,x4,x5\n"
+        "subs x6,x6,#1\n b.ne 1b\n eor %0,x1,x2\n fmov %1,d1"
+        : "=r"(result), "=r"(bits) : : "x1","x2","x3","x4","x5","x6","v0","v1","cc");
+    uint64_t a = 1, b = 3;
+    for (int i = 0; i < 64; ++i) {
+        uint64_t sum = a + b, diff = b - a, mix = a ^ b;
+        a = sum > diff ? sum : mix;
+        b = diff + mix;
+    }
+    ++checks;
+    if (result != (a ^ b) || bits != UINT64_C(0x4000000040000000)) ++failures;
+}
+
 int main(void) {
+    live_integers();
     numbers();
     specials();
     printf("jit_fp_frint_current: %d/%d passed%s\n", checks - failures, checks, failures ? "" : " (ALL PASS)");
