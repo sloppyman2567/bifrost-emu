@@ -241,14 +241,16 @@ bool CPU::write(uint64_t addr, const void* data, size_t len) {
     if (!lock) return false;
     if (!len) return true;
     if (!data) return false;
+    bool stored = true;
     try {
         impl_->space->memory.write(addr, data, len);
-    } catch (const arm64emu::UnmappedMemory&) {
-        return false;
+    } catch (const arm64emu::UnmappedMemory& e) {
+        if (!e.uffd) return false;
+        stored = false;  // a mapped file got shorter: the bytes before the lost page may have changed
     }
     ++impl_->space->reservation_generation;
     impl_->space->invalidate(impl_->space->memory.data_address(addr), len);
-    return true;
+    return stored;
 }
 
 bool CPU::read(uint64_t addr, void* out, size_t len) const {

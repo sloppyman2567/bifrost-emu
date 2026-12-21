@@ -125,6 +125,15 @@ static void native_fault_handler(int signo, siginfo_t* info, void* context) {
         errno = saved_errno;
         return;
     }
+    // Memory's own access to a page past the end of a mapped file (Memory::check_file_pages).
+    if (signo == SIGBUS && info && info->si_code == BUS_ADRERR && context) {
+        auto& rip = static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP];
+        if (const uintptr_t resume = Memory::host_access_recovery(static_cast<uintptr_t>(rip))) {
+            rip = static_cast<greg_t>(resume);
+            errno = saved_errno;
+            return;
+        }
+    }
     // Respect an embedder's prior handler for faults outside registered guest
     // accesses. Default faults still terminate with the original host signal.
     const auto& previous = signo == SIGBUS ? previous_bus : previous_segv;
@@ -265,8 +274,7 @@ extern "C" uint64_t jit_fault_step(ExecutionContext* emu, CPU* cpu, uint64_t blo
                 cpu->tid, signo, static_cast<unsigned long long>(cpu->pc),
                 static_cast<unsigned long long>(pending_address.load(std::memory_order_relaxed)));
     if (signo == SIGBUS) {
-        // File-backed EOF faults cannot be replayed through Memory::read:
-        // the host memcpy would fault again outside registered native code.
+        // A lost page (past a mapped file's end, or missing in a userfaultfd range) is the guest's SIGBUS as it stands.
         const int code = pending_code.load(std::memory_order_relaxed);
         if (dbg().fault_trace) fault_trace_block_pc() = block_pc;
         emu->raise_signal(*cpu, BIFROST_SIGBUS,

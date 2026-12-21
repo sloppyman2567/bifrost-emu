@@ -169,7 +169,11 @@ public:
                              uint64_t desired_lo, uint64_t desired_hi,
                              uint64_t* observed = nullptr);
     // Validate a whole thunk output range before a host call has side effects.
-    void check_access(uint64_t addr, size_t size, uint8_t access) const;
+    // True when a page of the range is backed by a file (see check_file_pages).
+    bool check_access(uint64_t addr, size_t size, uint8_t access) const;
+    // The SIGBUS handler's hook for check_file_pages and copy_file_pages: an access that hit a page past the end of a
+    // mapped file resumes at the returned address and reports it. 0 when `rip` is neither's access.
+    static uintptr_t host_access_recovery(uintptr_t rip);
     void read(uint64_t addr, void* dst, size_t n) const;
     // BIFROST_WATCH support: interpreter snapshots its pc here so the
     // watch check in write() can attribute host+guest stores.
@@ -509,6 +513,11 @@ private:
                             uint8_t prot, bool ordinary_hint);
     bool mapping_prot_at_locked(uint64_t addr, uint8_t& prot) const;
     bool range_accessible(uint64_t addr, size_t size, uint8_t access) const;
+    // For ranges with file pages, after check_access: throw the guest's SIGBUS when the file got shorter than its
+    // mapping. The check comes just before an instruction's access; the copy is one recoverable access, so it also
+    // survives a file that shrinks meanwhile, and may have copied a part.
+    void check_file_pages(uint64_t addr, size_t size, bool write) const;
+    void copy_file_pages(uint64_t addr, void* dst, const void* src, size_t n, bool write) const;
     void split_vma_locked(uint64_t at);
     void erase_vma_locked(uint64_t lo, uint64_t hi);
     // First page-aligned address >= from where `size` bytes are unmapped

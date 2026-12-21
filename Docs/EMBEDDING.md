@@ -111,12 +111,16 @@ Guest threads can still access shared data concurrently using guest synchronizat
   The range may end in the file's last, partly filled page, but not after it.
   Bytes past the end of the file read as zeros there, and writes to them do not
   reach the file. A host mapping of the same bytes with `MAP_SHARED` sees the
-  guest's writes directly. You can close the original fd after success. Never
-  truncate the backing while mapped.
+  guest's writes directly. You can close the original fd after success.
+- Keep the file at least as long as its mapping. If it does get shorter, guest accesses
+  to the lost pages stop with `MemoryFault`, and `read` and `write` return false. A failed
+  `write` may have stored the bytes before the lost page. This needs FrostJIT's own signal
+  handlers: with `BIFROST_JIT_SOFTWARE_GUARD=1` the host gets the `SIGBUS` instead.
 - `host_read_ptr(addr, len)` and `host_write_ptr(addr, len)` borrow pointers
   into either kind of memory. They return null for empty, inaccessible or
   partly unmapped ranges. Synchronize access and discard pointers when the
-  range is protected or unmapped, or the last sibling is destroyed.
+  range is protected or unmapped, or the last sibling is destroyed. Using one on a page
+  the file has lost raises `SIGBUS` in the host.
 - After editing code through a pointer or the backing file, call
   `cpu.invalidate(addr, len)` before resuming. This covers executable aliases
   in that address space. Repeat for other independent address spaces using the

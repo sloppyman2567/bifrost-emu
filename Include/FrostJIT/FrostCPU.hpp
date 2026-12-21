@@ -67,7 +67,7 @@ public:
     // return false if execution is in progress.
     bool map(uint64_t addr, uint64_t size, uint8_t prot = ReadWrite);
     // MAP_SHARED alias of a regular file or memfd. Offset must be page aligned.
-    // The fd can be closed on success. Do not shrink the backing while mapped.
+    // The fd can be closed on success. Pages lost to a shrinking file fault in the guest and fail read/write.
     bool map_shared(uint64_t addr, uint64_t size, int fd, uint64_t offset = 0, uint8_t prot = ReadWrite);
     // Borrow a checked range until protection, unmapping or last CPU destruction.
     // Synchronize access and invalidate executable bytes after external writes.

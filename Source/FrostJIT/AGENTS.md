@@ -302,6 +302,10 @@ A new history section can make an older "not measured" or "next section" line wr
   `access_unguarded` allows it. A 16-byte access keeps its page checks in its own tail: the shared cold stubs exist
   for widths up to 8 (`flush_deferred_guards` checks `g.width`). Pairs, register lists and lane forms of several
   registers keep `emit_memory_guard`. `jit_neon_struct` faults each of these at a page edge, with software guards too.
+- An access whose `emit_memory_guard` has no recovery stub (pairs, structures, several lanes) reads the first and last byte of
+  its span in the guard, as registered fault sites that lead to the guard's own cold path. A page lost to a shrinking file
+  faults there, with the state from before the instruction; the access itself has no site and would kill the process.
+  `test_truncated_file` in `Tests/Unit/frost_cpu_api.cpp` covers it.
 - `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert
   reads Vd). Their cache-off paths read and write `cpu.v`, and a cached operand without an XMM would fall to
   `emit_call_interp`, which the allocator does not expect: the admission scan guarantees the XMMs.

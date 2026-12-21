@@ -12,9 +12,11 @@
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
+#include <iterator>
 #include <sys/mman.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace frost;
 
@@ -206,6 +208,74 @@ static void test_partial_last_page() {
     CHECK(ftruncate(fd, 0) == 0);
     CPU other;
     CHECK(!other.map_shared(0, 4096, fd));
+    std::fclose(file);
+}
+
+// A file that gets shorter than its mapping faults in the guest and fails in read/write; the host process lives on.
+static void test_truncated_file() {
+    std::FILE* file = std::tmpfile();
+    CHECK(file != nullptr);
+    if (!file) return;
+    const int fd = fileno(file);
+    CHECK(ftruncate(fd, 3 * 4096) == 0);
+    CPU cpu;
+    CHECK(cpu.map_shared(0x20000, 3 * 4096, fd));
+    const uint32_t code[] = {
+        0xf9400020, svc(),              // ldr x0, [x1]
+        0xf9000020, svc(),              // str x0, [x1]
+        0x4c400020, svc(),              // ld4 {v0.16b-v3.16b}, [x1]
+        0xc85f7c20, svc(),              // ldxr x0, [x1]
+        0x4866fc24, svc(),              // caspal x6, x7, x4, x5, [x1]
+        0xad400420, svc(),              // ldp q0, q1, [x1]
+        0xa9400c22, svc(),              // ldp x2, x3, [x1]
+        0x4c004020, svc(),              // st3 {v0.16b-v2.16b}, [x1]
+        0x4d608420, svc(),              // ld2 {v0.d-v1.d}[1], [x1]
+    };
+    CHECK(cpu.map(0x10000, 4096));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    CHECK(cpu.protect(0x10000, 4096, ReadExec));
+    std::vector<uint8_t> bytes(3 * 4096, 0x5a);
+    CHECK(cpu.write(0x20000, bytes.data(), bytes.size()));
+    CHECK(ftruncate(fd, 4096) == 0);
+    CHECK(cpu.read(0x20000, bytes.data(), 4096));
+    for (size_t len : {size_t{1}, size_t{16}, size_t{4096}}) {
+        CHECK(!cpu.read(0x21000, bytes.data(), len));
+        CHECK(!cpu.write(0x21000, bytes.data(), len));
+    }
+    CHECK(!cpu.read(0x20ff8, bytes.data(), 16));  // crosses into the lost page
+    CHECK(!cpu.write(0x20000, bytes.data(), bytes.size()));
+    auto run = [&](size_t index, uint64_t budget) {
+        cpu.set_pc(0x10000 + index * 4);
+        cpu.set_x(1, 0x21000);
+        return cpu.run(budget);
+    };
+    for (uint64_t budget : {0u, 20u})  // JIT, interpreter
+        for (size_t i = 0; i < std::size(code); i += 2) {
+            CHECK(run(i, budget) == ExitReason::MemoryFault);
+            CHECK(cpu.fault_address() == 0x21000 && cpu.get_pc() == 0x10000 + i * 4);
+        }
+    // A structure that starts in the file and ends past it.
+    for (uint64_t budget : {0u, 20u}) {
+        cpu.set_pc(0x10010);  // the ld4
+        cpu.set_x(1, 0x20fe0);
+        CHECK(cpu.run(budget) == ExitReason::MemoryFault);
+        CHECK(cpu.fault_address() >= 0x21000 && cpu.fault_address() < 0x21020);
+    }
+    // Code on a lost page.
+    CHECK(cpu.protect(0x21000, 4096, ReadExec));
+    for (uint64_t budget : {0u, 20u}) {
+        cpu.set_pc(0x21000);
+        CHECK(cpu.run(budget) == ExitReason::MemoryFault);
+    }
+    CHECK(cpu.protect(0x21000, 4096, ReadWrite));
+    // Fresh memory in the place of the file no longer depends on it.
+    CHECK(cpu.unmap(0x22000, 4096) && cpu.map(0x22000, 4096));
+    CHECK(cpu.write(0x22000, bytes.data(), 4096) && cpu.read(0x22000, bytes.data(), 4096));
+    // The mapping works again when the file grows back.
+    CHECK(ftruncate(fd, 3 * 4096) == 0);
+    for (uint64_t budget : {0u, 20u})
+        for (size_t i = 0; i < std::size(code); i += 2) CHECK(run(i, budget) == ExitReason::SupervisorCall);
+    CHECK(cpu.write(0x20000, bytes.data(), bytes.size()));
     std::fclose(file);
 }
 
@@ -460,6 +530,7 @@ int main() {
     test_shared_vcpus();
     test_host_mapping();
     test_partial_last_page();
+    test_truncated_file();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

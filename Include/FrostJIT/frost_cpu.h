@@ -58,7 +58,8 @@ void frost_cpu_free(frost_cpu* cpu);
 
 /* Use vacant 4 KiB pages. Stop sibling vCPUs before host memory changes.
  * The last shared page may be partly past the end of the file, later pages may not.
- * Keep the file size stable after mapping.
+ * If the file gets shorter, the lost pages fault in the guest and frost_cpu_read/write fail;
+ * a borrowed pointer to them raises SIGBUS in the host.
  * Borrowed pointers expire on protect, unmap or destruction of the last vCPU.
  * Invalidate code after direct writes. */
 int frost_cpu_map_shared(frost_cpu* cpu, uint64_t addr, uint64_t size, int fd, uint64_t offset, uint8_t prot);
