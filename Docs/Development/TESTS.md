@@ -266,6 +266,11 @@ pairs in a row, 50 reads with no change that must return the same text, and 40 f
 must read maps and exit). It passes natively on Linux. With the invalidation calls removed from `Memory`'s mapping index it fails.
 The maps list is cached between changes of the guest's mappings (`Memory/AGENTS.md`), so this is the guard against a stale list.
 
+### Address tags stripped late
+
+`Scripts/Testing/test_jit_lazy_tag.sh` (`run_tests.sh` entry `jit_lazy_tag`) runs the tagged-address fixtures with tags stripped
+after a failed bounds check, as Android apps run, and checks that this path was compiled.
+
 ### Host-native memcpy, memmove and memset (2026-11-16)
 
 `External/frostjit/Tests/Unit/jit_native_libc.c` (`make verify` runs it too, with the native path off) checks results against byte loops at

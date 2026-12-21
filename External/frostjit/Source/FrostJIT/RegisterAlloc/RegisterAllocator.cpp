@@ -275,10 +275,10 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
         arch_pin_[candidates[k]] = PIN_REGS[k];
         pinned_host_regs_ |= 1u << PIN_REGS[k];
     }
-    // A loop that untags with BZHI keeps its bit count in the next callee-saved pin register, so each untag is one
+    // A loop that untags with BZHI on its hot path keeps the bit count in the next callee-saved pin register, so each untag is one
     // instruction. Only while every temporary still fits the smaller pool, and only beside an arch pin: later passes
     // read a nonzero pinned_host_regs_ as a pinned loop.
-    if (best > 0 && best < NUM_SAVED_PIN_REGS && untag_with_bzhi() &&
+    if (best > 0 && best < NUM_SAVED_PIN_REGS && untag_with_bzhi() && !lazy_tags() &&
         std::any_of(instructions.begin(), instructions.end(), [](const IRInst& inst) {
             return inst.op == IROp::LOAD_MEM || inst.op == IROp::STORE_MEM;
         })) {

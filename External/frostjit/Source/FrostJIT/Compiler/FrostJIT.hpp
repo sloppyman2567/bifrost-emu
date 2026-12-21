@@ -811,6 +811,7 @@ public:
         renewable_ = on;
         if (on) start_code_recycling();
     }
+    uint64_t lazy_tag_access_count() const { return lazy_tag_accesses.load(std::memory_order_relaxed); }
     uint64_t unguarded_access_count() const { return unguarded_accesses.load(std::memory_order_relaxed); }
     bool renewable() const { return renewable_; }
     bool retired() const { return retired_.load(std::memory_order_acquire); }
@@ -1003,6 +1004,7 @@ private:
         bool gated;  // sw_jump is the gate: the tail first checks the real bound
         std::vector<size_t> cold;  // jcc placeholders targeting the fault exit
         GuardState state;
+        bool lazy_tag = false;  // `effective` may hold a tag at the gate: the tail strips it there and tests the gate again
         bool covered = false;  // no gate compare of its own: the tail is the fault exit alone
         size_t pair_end = 0;   // pair or adjacent Q access: normalized scratch is live only here
         // Scalar access: the code offset after it, 0 if it wrote `effective`. While nothing is emitted past it,
@@ -1654,7 +1656,8 @@ private:
     int emit_window_bound_cmp(int idx, uint64_t width, int scratch, bool gate);
     // Guest data TBI (Memory::data_address; Android, or a Linux guest that
     // enabled prctl(PR_SET_TAGGED_ADDR_CTRL)): clear bits 63:56 of the final
-    // data address in `reg` before its bound check and access. `reg` must be a
+    // data address in `reg` before its bound check and access, or in the cold
+    // tail of a failed one (lazy_tags). `reg` must be a
     // scratch copy; the guest register keeps its tag. Emits nothing without
     // TBI, and clobbers host flags otherwise. With `window_valid` (WIN_REG holds
     // the window base here) it is one `and reg, [WIN_REG + JIT_UNTAG_MASK_OFF]`;
@@ -1667,6 +1670,12 @@ private:
     // Memory::WINDOW_GUARD_GAP below 2^64 wraps into the PROT_NONE gap below the base and always faults.
     // Emulator::require_jit_guards replaces the JIT when the guest opens a userfaultfd.
     bool access_unguarded() const;  // CodeGen/Integer/Memory.cpp
+    // Data TBI applies to every access, but a tagged address is always past the window bound. With Memory::late_tag_strip the
+    // hot path compares the address as it is and the cold tail strips the tag (flush_deferred_guards). A tagged address takes
+    // that detour each time, so the host asks for this only where few are.
+    bool lazy_tags() const;
+    bool lazy_tag_strip(uint64_t width) const;  // for one gated access or pair of `width` bytes in this block
+    std::atomic<uint64_t> lazy_tag_accesses{0};  // accesses compiled that way (-v), on the core
     std::atomic<uint64_t> unguarded_accesses{0};  // accesses compiled without the gate compare (-v), on the core
     void emit_untag_data_address(int reg, bool window_valid = false);
     bool untag_with_bzhi() const;  // compile_guarded_mem clears the tag with BZHI (CodeGen/Integer/Memory.cpp)

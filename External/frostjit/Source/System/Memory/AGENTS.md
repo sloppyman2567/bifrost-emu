@@ -66,6 +66,7 @@ State shared between them goes in `MemoryInternal.hpp`.
   The page flag `PAGE_PRIVATE_FUTEX` (0x40) caches only the absence of shared file backing, never a host pointer.
   A new shared alias must clear it under exclusive `mu_` before the host mapping changes, as `map_file` does.
   Anonymous MAP_SHARED mappings are not covered: they are private memory today, so a fork child does not share them.
+- `set_late_tag_strip` only orders the JIT's tag strip and bound compare (`FrostJIT::lazy_tags`); it never changes a result.
 - `data_address` strips a tag only under data TBI (accesses); `untagged_address`
   always does, for the memory-management syscalls (see the syscall guide).
 - MADV_REMOVE punches writable shared file mappings; reject unsupported,

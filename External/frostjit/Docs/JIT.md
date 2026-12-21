@@ -121,9 +121,12 @@ A real call out to a helper ends the region.
 
 ### Registered native memory faults
 
-Native memory accesses use the guest window. Tagged accesses normalize a copy of the address
-and retain the required bounds and page checks. A loop keeps the bit count for that in a spare
-register, and an access to the same address right after a checked one reuses its normalized copy. Eligible untagged Linux accesses can use the
+Native memory accesses use the guest window. Where data tags are ignored, accesses normalize a copy
+of the address and retain the required bounds and page checks. A tagged address always fails the bounds
+check, so a host that expects few of them can set `Memory::set_late_tag_strip`: the hot path then checks
+the address as it is, and the cold path strips the tag, checks again and returns to the access. Bifrost
+sets it for Android apps. Without it the tag goes first, and a loop keeps the bit count for that in a spare
+register. Either way an access to the same address right after a checked one reuses its normalized copy. Eligible untagged Linux accesses can use the
 shared JIT's unchecked fast path; it isn't the tagged Android path or a sandbox boundary.
 Software checks cover pages tracked through userfaultfd, where host protection alone can't
 express the guest state. A guarded scalar S/D store can write its cached XMM lane

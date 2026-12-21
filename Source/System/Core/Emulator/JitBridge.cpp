@@ -142,6 +142,9 @@ void Emulator::require_jit_guards() {
 }
 void Emulator::set_data_top_byte_ignore(bool enabled) {
     if (mem_.data_top_byte_ignore() == enabled) return;
+    // Android apps are refused the tagged-address ABI, so their heap pointers have no tag; Scudo's own chunk headers do.
+    // A Linux program that enables the ABI (static Bionic) tags its whole heap, and there a late strip costs far more.
+    mem_.set_late_tag_strip(enabled && (sys_dbg().lazy_tag < 0 ? android_runtime_ : sys_dbg().lazy_tag != 0));
     mem_.set_data_top_byte_ignore(enabled);
     // data_tbi() is read while translating: it decides whether a data access untags its effective address and whether
     // a Linux access can stay unguarded. Code translated under the old value cannot be kept. A Linux program only

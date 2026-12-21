@@ -2,6 +2,56 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Address tags stripped after a failed bounds check (2026-12-21)
+
+Bifrost `f5f9f2f6` plus this change, SDL/GL release build on a Ryzen 7 5800X3D.
+Under the Android runtime every access stripped the address's top byte and then
+compared it with the window bound. A matched pair of glibc CoreMark builds, one
+enabling the tagged-address ABI, put strip and compare together at 13.9% of
+cycles and 26.3% of instructions (five alternating pairs, ranges apart).
+
+A tagged address is past every bound, so the compare already catches it. With
+`Memory::set_late_tag_strip` the access compares the raw address. The cold tail
+strips the tag in the access's own scratch, tests the gate again and jumps back,
+or goes on to the page checks. The compare stays: it is also the gate that
+software page checks close.
+
+The first version did this for every guest with data TBI. Static Bionic CoreMark
+enables the ABI, so its heap pointers are tagged and each access took the tail:
++26.7% cycles, +8.9% instructions. The host now picks the policy. Bifrost picks
+it for the Android runtime, which refuses the ABI to apps.
+
+Alternating pairs of one binary, `BIFROST_LAZY_TAG=0` against the default, under
+`--android-runtime`. Medians in billions of user-mode cycles. The change is the
+median of the pairs.
+
+| Program | Pairs | Early strip | Late strip | Cycles | Instructions |
+|---|---:|---:|---:|---:|---:|
+| Java, 4 threads, allocation and GC | 4 | 59.59 (59.34–60.08) | 53.02 (52.71–54.81) | -10.9% | -11.3% |
+| CoreMark `-O3`, 30,000 iterations | 6 | 7.64 (7.53–7.71) | 6.92 (6.69–7.27) | -9.4% | -6.4% |
+| Object updates through pointers | 6 | 1.30 (1.26–1.37) | 1.20 (1.19–1.25) | -7.9% | -5.6% |
+| malloc and free | 6 | 2.44 (2.40–2.50) | 2.33 (2.24–2.43) | -4.7% | -5.5% |
+| C++ maps and strings | 6 | 0.72 (0.71–0.73) | 0.69 (0.67–0.72) | -4.3% | -5.6% |
+
+One pair of the maps and strings runs was slower (+0.4%). The static Bionic
+CoreMark keeps the early strip. Against the build before the change it retired
+the same instructions; three pairs gave +3.8%, +2.0% and -0.1% cycles.
+
+Checked with `make verify`, 139 filtered tests with the JIT and 112 with the
+interpreter, the Bionic bootstrap test and `jit_lazy_tag`. A throwaway probe sent
+tagged and untagged addresses through the same scalar, pair, writeback, vector
+and atomic instructions and into faults. Its output matched the interpreter in six
+JIT settings. A Java GC run gave the same results as a desktop JVM. That ART uses
+the concurrent copying collector, so closed gates were covered by
+`jit_guard_stubs` alone.
+
+Umamusume ran with it for several minutes, and its ART logged concurrent mark
+compact (userfaultfd) collections; that was not a comparison of the two orders.
+
+Not measured: the gain in a game, an app that tags its own pointers and code size. The probe does not finish within 75 seconds
+under `BIFROST_JIT_VERIFY` with either order. Disk-cache recordings keep the
+early strip until a block is translated again.
+
 ## Vector helpers and deferred writes across calls (2026-12-20)
 
 Bifrost `ba45ee4a`, SDL/GL release build on a Ryzen 7 5800X3D. The local

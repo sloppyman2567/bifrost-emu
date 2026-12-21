@@ -213,7 +213,7 @@ A new history section can make an older "not measured" or "next section" line wr
   Add an op to the scan's list only if it cannot branch, call, fault or write the base. `jit_guard_stubs` has the pair cases.
   Under data TBI a covered access also takes its cover's untagged address (`effective` + `DeferredGuard::disp`) instead of
   untagging again, but only when the cover is the last deferred guard and nothing was emitted since it ended (`DeferredGuard::end`,
-  0 when the access wrote `effective`): its cold paths keep `effective`, so code emitted in between (a flag pack, a reload) must
+  0 when the access wrote `effective`): its cold paths keep `effective` or strip its tag in place, so code emitted in between (a flag pack, a reload) must
   end the reuse. `jit_guard_stubs` (tagged pairs, `reverse_list`) covers it; a wrong reused address crashes the fixture.
 - Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): every plain scalar access is compiled as covered for a guest without data TBI in
   the shared JIT, while `Memory::uffd_tracking()` is off, outside recording, verification and store tracing. It relies on two things: guest pages
@@ -359,17 +359,26 @@ A new history section can make an older "not measured" or "next section" line wr
 - Guest data TBI (`Memory::data_address`) is on for the Android profile, and for a Linux guest from its first `PR_SET_TAGGED_ADDR_CTRL` enable until
   `execve`; `Emulator::set_data_top_byte_ignore` renews the JIT then (or invalidates it all when a retired instance still waits).
   Every native data access untags its final address
-  (base + offset) with `emit_untag_data_address` in a scratch copy before the bound and page checks;
-  the guest register keeps its tag. Where `WIN_REG` holds the window base (the Lean scalar and 16-byte
+  (base + offset) with `emit_untag_data_address` in a scratch copy before the page checks and, except under a late strip, before
+  the bound compare; the guest register keeps its tag.
+  Where `WIN_REG` holds the window base (the Lean scalar and 16-byte
   guards, whose bound compare reads the header page through it) the untag is one `and reg, [WIN_REG +
   Memory::JIT_UNTAG_MASK_OFF]`; call it with `window_valid = true` only there. Elsewhere, where the limit
   is an immediate and `WIN_REG` may not be loaded, it stays `shl reg, 8; shr reg, 8`. With BMI2, `compile_guarded_mem` untags with `bzhi`
-  (`untag_with_bzhi`); in a pinned loop `select_arch_pins` may reserve the next callee-saved pin register for its count (`tag_count_reg_`,
+  (`untag_with_bzhi`); in a pinned loop without a late strip `select_arch_pins` may reserve the next callee-saved pin register for its count (`tag_count_reg_`,
   56) when an arch pin exists and every temporary still fits. The block loads it right before `block_body_start_off_`; nothing stores,
   passes or writes it after that. A wrong count only sends accesses through the bound check to the interpreter, so tests see it as
   slowness, not a wrong result: check the loop's dump (`BIFROST_CODE_DUMP`). A new access path that skips the untag is correct but interprets every
   tagged (Scudo heap) access. `data_tbi()` is part of the disk-cache fingerprint, and an instance whose setting changes after it opened a cache stops
   using it (`disk_cache_ready`). `prctl` (`Tests/Apps/test_prctl.c`) covers a Linux guest turning it on.
+- Late strip (`lazy_tags`, `lazy_tag_strip`): with `Memory::late_tag_strip` a gated scalar, pair, lane or Q access compares the raw address,
+  which a tag puts past every bound. Its tail (`DeferredGuard::lazy_tag` in `flush_deferred_guards`) strips `effective` in place, tests the gate
+  again and returns to the access, or goes on to the page checks. `effective` must be the access's own scratch, never a mapped guest register,
+  and the tail's jump and call offsets move with a relocated self-loop tail. Covered accesses that cannot reuse the scratch, LD1/ST1 lists,
+  atomics, inline guards and recordings strip first. The host sets the policy before it turns data TBI on, because existing code keeps its order:
+  Bifrost's `Emulator::set_data_top_byte_ignore` picks it for the Android runtime, whose apps have no heap tags, and not for a Linux guest
+  that enables the tagged-address ABI, where every heap access would take the tail (CoreMark +27% cycles). The default is off.
+  `jit_lazy_tag` runs `jit_guard_stubs` and `prctl` through it and checks the `-v` count.
 - A scalar FP load or store is `LOAD_MEM` + `FMOV_G2F` or `FMOV_F2G` + `STORE_MEM`,
   never `SIMD_LDST`: that op is not cache-compatible and would veto the XMM cache
   for the whole block. Vd is written only after the load, so a fault leaves it intact.

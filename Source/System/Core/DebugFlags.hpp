@@ -42,6 +42,9 @@ struct DebugFlags {
     bool exec_trace = false;  // BIFROST_EXEC_TRACE  — thread exec tracing
     // ── JIT instances (System/Core/Emulator/JitBridge.cpp) ───────────────────
     bool no_shared_jit = false;  // BIFROST_NO_SHARED_JIT: one JIT per thread instead of one shared instance
+    // BIFROST_LAZY_TAG=0/1: strip address tags before every bound compare, or only after one fails. Unset (-1): late under the
+    // Android runtime, early for a Linux program that enables the tagged-address ABI (Emulator::set_data_top_byte_ignore).
+    int lazy_tag = -1;
     bool block_prof = false;  // BIFROST_BLOCK_PROF: print the block-end reason counters at exit
     bool process_trace = false; // BIFROST_PROCESS_TRACE — shared-VM process clones and group exits
     bool ptrace_trace = false; // BIFROST_PTRACE_TRACE — guest tracing requests and results
@@ -175,6 +178,7 @@ struct DebugFlags {
         f.window_stats_overlay = toggle("BIFROST_WINDOW_STATS_OVERLAY", stats && stats_mode != 1);
         f.render_log = toggle("BIFROST_RENDER_LOG", true);
         f.vk_astc_gpu = toggle("BIFROST_VK_ASTC_GPU", true);
+        if (const char* value = std::getenv("BIFROST_LAZY_TAG"); value && *value) f.lazy_tag = std::strcmp(value, "0") != 0;
         f.frame_trace = all || C::env("BIFROST_FRAME_TRACE");
         // Any other BIFROST_PROF value turns on the core's sampler (CoreDebugFlags::cpu_profile).
         if (const char* prof = std::getenv("BIFROST_PROF")) {

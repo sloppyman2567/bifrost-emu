@@ -111,6 +111,11 @@ public:
     void set_data_top_byte_ignore(bool enabled) {
         data_top_byte_ignore_.store(enabled, std::memory_order_relaxed);
     }
+    // The host expects few tagged addresses under top-byte-ignore: the JIT strips a tag after its bound compare fails
+    // instead of before every compare (FrostJIT::lazy_tags). Results are the same either way. Code already translated
+    // keeps the order it was built with.
+    void set_late_tag_strip(bool enabled) { late_tag_strip_.store(enabled, std::memory_order_relaxed); }
+    bool late_tag_strip() const { return late_tag_strip_.load(std::memory_order_relaxed); }
     bool data_top_byte_ignore() const {
         return data_top_byte_ignore_.load(std::memory_order_relaxed);
     }
@@ -492,6 +497,7 @@ private:
     std::function<void(uint64_t, uint64_t, int, uint64_t)> exec_map_hook_;
     void record_write(uint64_t addr, const void* src, size_t n);
     std::atomic<bool> data_top_byte_ignore_{false};
+    std::atomic<bool> late_tag_strip_{false};
     bool low_hints_reserved_ = false;
     static constexpr uint8_t PAGE_MAPPED = GUEST_PAGE_MAPPED;
     uint8_t* direct_window_ = nullptr;

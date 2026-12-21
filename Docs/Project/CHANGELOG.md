@@ -10,6 +10,13 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [Unreleased]
 
+### FrostJIT
+
+- Android apps spend less CPU time on memory checks. FrostJIT now strips a pointer's tag only
+  when the bounds check fails, instead of before every access. Small Android test programs used
+  about 4% to 11% fewer CPU cycles. Games haven't been measured yet.
+- Set `BIFROST_LAZY_TAG=0` to go back to the old order and compare.
+
 ### Graphics
 
 - Common OpenGL binding calls do less CPU work. Android apps can map buffers

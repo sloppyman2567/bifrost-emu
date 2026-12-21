@@ -3618,8 +3618,11 @@ are refused as on a kernel without MTE. `munmap`, `mremap` (the old address),
 does. A private futex stays keyed by the address as passed, tag included, also
 as Linux does.
 
-FrostJIT untags the final data address in a scratch register before its guards
-(`emit_untag_data_address`), so tagged heap accesses stay native; before that,
+FrostJIT untags the final data address in a scratch register
+(`emit_untag_data_address`), so tagged accesses stay native. Apps get no heap tags,
+so under the Android runtime most accesses check the address first and strip a tag
+only when that check fails. `BIFROST_LAZY_TAG=0` strips first everywhere, to compare
+the two in a game. Before FrostJIT untagged addresses at all,
 every one failed the window bound and was interpreted (about a quarter of
 Zenless Zone Zero's guest instructions during startup). The exclusive monitor
 keeps the tagged address, as the interpreter does. `android_loader_host` runs

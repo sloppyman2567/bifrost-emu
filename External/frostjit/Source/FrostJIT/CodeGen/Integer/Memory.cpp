@@ -33,6 +33,13 @@ bool FrostJIT::access_unguarded() const {
     return core_->renewable_ && fault_sites_ && guest_memory_ && !data_tbi() && !guest_memory_->uffd_tracking() &&
            !recording_ && !record_oracle_ && !dbg().jit_verify && !dbg().need_store_pc();
 }
+bool FrostJIT::lazy_tags() const {
+    return data_tbi() && guest_memory_->late_tag_strip() && !recording_ && !record_oracle_;
+}
+bool FrostJIT::lazy_tag_strip(uint64_t width) const {
+    // The tail needs the gate table: a width without an entry compares with an immediate limit instead.
+    return lazy_tags() && use_cold_stubs() && width <= Memory::JIT_WINDOW_LIMIT_MAX_WIDTH;
+}
 bool FrostJIT::untag_with_bzhi() const {
     return data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_ && !record_oracle_;
 }
@@ -147,11 +154,15 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     if (value >= 0) regs.hold(value);
     // A tagged address (guest data TBI) is untagged in a copy: the access
     // and its checks use `effective`, the guest register keeps its tag.
+    // With lazy_tag the copy goes to the gate as it is and only the cold
+    // tail strips it; either way `effective` has no tag past the gate.
     // For a zero displacement the destination can also supply the count.
     // For a displaced stack access, LEA must run first: borrow the gate's
     // existing scratch for the count, never the tagged guest register.
     // A loop with tag_count_reg_ reads the count from there instead.
-    const bool bzhi = untag_with_bzhi();
+    const bool lazy_tag = !covered && lazy_tag_strip(mp.width * 2);  // a pair tests both halves at once
+    if (lazy_tag) core_->lazy_tag_accesses.fetch_add(1, std::memory_order_relaxed);
+    const bool bzhi = !lazy_tag && untag_with_bzhi();
     const bool stack_bzhi = bzhi && mp.offset && decoded.rn == 31 && !covered;
     const auto clear_tag = [&](int dst, int src, int count) {
         // BZHI reads both operands before writing. VEX.W1.0F38 F5 /r,
@@ -207,7 +218,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         regs.hold(effective);
     } else if (consume) {
         kill_vreg(inst.src1);
-        emit_untag_data_address(effective, true);
+        if (!lazy_tag) emit_untag_data_address(effective, true);
     } else if (prior < 0 && !fold_offset && (mp.offset || data_tbi())) {
         effective = regs.scratch();
         // WIN_REG holds the window base here: the bound compare below reads its header page too.
@@ -217,10 +228,10 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
             emit_byte(rex(true, effective >= 8, false, address >= 8));
             emit_byte(0x8D);
             emit_modrm_disp(effective, address, static_cast<int32_t>(mp.offset));
-            if (!stack_bzhi) emit_untag_data_address(effective, true);
+            if (!stack_bzhi && !lazy_tag) emit_untag_data_address(effective, true);
         } else {
             emit_mov_reg(effective, address);
-            emit_untag_data_address(effective, true);
+            if (!lazy_tag) emit_untag_data_address(effective, true);
         }
     }
     // A covered access needs no scratch register for the compare.
@@ -281,6 +292,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
                             0, checked, 0, false, gated,
                             std::move(cold), capture_guard_state()};
         guard.covered = covered;
+        guard.lazy_tag = lazy_tag;
         guard.access = code_buf_used_;
         // Placeholder recovery offset: flush_deferred_guards patches the
         // registered site with the real stub offset before publication.
@@ -440,6 +452,8 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         }
     }
     const bool covered = unguarded || prior >= 0;
+    const bool lazy_tag = !covered && !list && lazy_tag_strip(span);
+    if (lazy_tag) core_->lazy_tag_accesses.fetch_add(1, std::memory_order_relaxed);
     memory_fault_stub_ = 0;
     clobber_flags(false, /*preserve_gprs=*/true);
     const int address = prior >= 0 ? prior : reuse >= 0 ? reuse : ensure_vreg(inst.src1);
@@ -461,7 +475,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         } else {
             emit_mov_reg(effective, address);
         }
-        emit_untag_data_address(effective, true);  // WIN_REG holds the window base: the bound compare reads it too
+        if (!lazy_tag) emit_untag_data_address(effective, true);  // WIN_REG holds the window base: the bound compare reads it too
     }
     // An unguarded access has no compare and no page checks, so it needs neither scratch register.
     // Each is reserved before the next allocation, which would otherwise hand out the same register.
@@ -529,6 +543,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     DeferredGuard guard{inst, effective, temp, page, static_cast<uint8_t>(span), required, mask,
                         0, checked, 0, false, gated, std::move(cold), capture_guard_state()};
     guard.covered = covered;
+    guard.lazy_tag = lazy_tag;
     guard.access = code_buf_used_;
     memory_fault_stub_ = 1;  // placeholder; flush_deferred_guards patches the site
     const uint64_t sites_before = fault_sites_added_;
@@ -742,10 +757,17 @@ void FrostJIT::flush_deferred_guards() {
     for (DeferredGuard& g : deferred_guards_) {
         // A covered access has no gate jump and no page checks to reach: only its fault exit follows.
         size_t tail = code_buf_used_;
-        size_t checked = SIZE_MAX;
+        size_t checked = SIZE_MAX, stripped = SIZE_MAX;
         uint32_t target = 0;
         const bool integer_pair = g.width == 16 && g.pair_end &&
             (g.inst.op == IROp::LOAD_MEM || g.inst.op == IROp::STORE_MEM);
+        if (g.lazy_tag) {
+            // A tag, a closed gate or a bad address. `effective` is the access's own scratch, so what reuses it after
+            // the access (a pair's second half, a covered access) finds no tag in it on this path either.
+            emit_untag_data_address(g.effective, true);
+            stripped = emit_jcc_rel32_placeholder(emit_window_bound_cmp(g.effective, g.width, g.temp, true) ^ 1);
+        }
+        size_t call = code_buf_used_;
         if (g.covered) {
             // nothing: the tail starts at the fault exit
         } else if (g.gated && (g.width <= 8 || integer_pair) && use_cold_stubs() && cold_stub_register(g.effective)) {
@@ -766,7 +788,7 @@ void FrostJIT::flush_deferred_guards() {
         swap_guard_state(g.state);
         // Keep the hot self-loop and its normal exits together. Pack recovery
         // backwards in the same leased chunk, so it retires with its block.
-        // Only the shared guard call, its conditional return and the terminal
+        // Only the shared guard call, the conditional returns and the terminal
         // jump to fault_exit_stub_ are relative. Never move inline page checks.
         if (has_selfloop_slot_ && data_tbi() && (g.covered || checked != SIZE_MAX) && g.has_site &&
             use_cold_stubs() && core_->recycles_code_ && !record_oracle_ && !code_buf_overflow_) {
@@ -777,14 +799,17 @@ void FrostJIT::flush_deferred_guards() {
             code_buf_used_ = tail;
             stub += dest - tail;
             if (checked != SIZE_MAX) checked += dest - tail;
+            if (stripped != SIZE_MAX) stripped += dest - tail;
+            call += dest - tail;
             tail = dest;
             code_lease_end_ = dest;
         }
         if (!g.covered) patch_jcc_rel32(g.sw_jump, static_cast<int32_t>(tail - (g.sw_jump + 6)));
         if (checked != SIZE_MAX) {
-            patch_call_rel32(tail, code_buf_ + target);
+            patch_call_rel32(call, code_buf_ + target);
             patch_jcc_rel32(checked, static_cast<int32_t>(g.access - (checked + 6)));
         }
+        if (stripped != SIZE_MAX) patch_jcc_rel32(stripped, static_cast<int32_t>(g.access - (stripped + 6)));
         for (size_t p : g.cold)
             patch_jcc_rel32(p, static_cast<int32_t>(stub - (p + 6)));
         if (g.has_site) {
