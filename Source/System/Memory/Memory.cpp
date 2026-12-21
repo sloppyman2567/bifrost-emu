@@ -849,11 +849,12 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
     if (addr >= window_size_ || length > window_size_ - addr || offset > INT64_MAX - length)
         return EINVAL;
     if (fresh) {
-        // Direct host pointers must not reach pages beyond EOF (SIGBUS).
+        // Direct host pointers must not reach pages beyond EOF (SIGBUS). The
+        // page that holds the last byte is safe: its tail reads as zeros.
         struct stat st{};
         if (::fstat(fd, &st)) return errno;
         if ((prot & ~7) || !S_ISREG(st.st_mode) || st.st_size < 0 ||
-            offset + length > static_cast<uint64_t>(st.st_size)) return EINVAL;
+            offset + length > ((static_cast<uint64_t>(st.st_size) + PAGE_MASK) & ~PAGE_MASK)) return EINVAL;
     } else if (!is_valid_guest_range(addr, length)) return EINVAL;
     const int mode = ::fcntl(fd, F_GETFL);
     if (mode < 0) return errno;

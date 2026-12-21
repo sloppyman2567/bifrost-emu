@@ -185,6 +185,30 @@ static void test_host_mapping() {
 #endif
 }
 
+static void test_partial_last_page() {
+    std::FILE* file = std::tmpfile();
+    CHECK(file != nullptr);
+    if (!file) return;
+    const int fd = fileno(file);
+    CHECK(ftruncate(fd, 4096 + 100) == 0);
+    CPU cpu;
+    CHECK(!cpu.map_shared(0, 8193, fd));  // a whole page beyond EOF
+    CHECK(!cpu.map_shared(0, 4096, fd, 8192));
+    CHECK(cpu.map_shared(0, 8192, fd));
+    const uint8_t mark = 0x5a;
+    uint8_t seen = 0;
+    CHECK(cpu.write(4096 + 99, &mark, 1));
+    CHECK(pread(fd, &seen, 1, 4096 + 99) == 1 && seen == mark);
+    CHECK(cpu.read(4096 + 100, &seen, 1) && seen == 0);
+    CHECK(cpu.write(8191, &mark, 1));
+    CHECK(lseek(fd, 0, SEEK_END) == 4096 + 100);
+    // An empty file has no page to map.
+    CHECK(ftruncate(fd, 0) == 0);
+    CPU other;
+    CHECK(!other.map_shared(0, 4096, fd));
+    std::fclose(file);
+}
+
 static void test_guest_abi() {
     CPU cpu;
     // An SVC at zero cannot use Bifrost's pending-syscall slot (zero = empty).
@@ -435,6 +459,7 @@ int main() {
     test_state();
     test_shared_vcpus();
     test_host_mapping();
+    test_partial_last_page();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

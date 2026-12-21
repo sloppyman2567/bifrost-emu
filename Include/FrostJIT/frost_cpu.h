@@ -57,7 +57,8 @@ frost_cpu* frost_cpu_create_vcpu(frost_cpu* sibling);
 void frost_cpu_free(frost_cpu* cpu);
 
 /* Use vacant 4 KiB pages. Stop sibling vCPUs before host memory changes.
- * The shared fd must cover all rounded pages. Keep its size stable after mapping.
+ * The last shared page may be partly past the end of the file, later pages may not.
+ * Keep the file size stable after mapping.
  * Borrowed pointers expire on protect, unmap or destruction of the last vCPU.
  * Invalidate code after direct writes. */
 int frost_cpu_map_shared(frost_cpu* cpu, uint64_t addr, uint64_t size, int fd, uint64_t offset, uint8_t prot);

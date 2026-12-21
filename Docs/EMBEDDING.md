@@ -108,9 +108,11 @@ Guest threads can still access shared data concurrently using guest synchronizat
   whole pages. Use `protect` to change permissions or `unmap` before reusing a range.
 - `cpu.map_shared(addr, size, fd, offset, frost::ReadWrite)` maps a regular
   file or Linux memfd with shared writes. The offset must be 4 KiB aligned.
-  Size the file to cover the rounded range before mapping. A host mapping of
-  the same bytes with `MAP_SHARED` sees the guest's writes directly. You can
-  close the original fd after success. Never truncate the backing while mapped.
+  The range may end in the file's last, partly filled page, but not after it.
+  Bytes past the end of the file read as zeros there, and writes to them do not
+  reach the file. A host mapping of the same bytes with `MAP_SHARED` sees the
+  guest's writes directly. You can close the original fd after success. Never
+  truncate the backing while mapped.
 - `host_read_ptr(addr, len)` and `host_write_ptr(addr, len)` borrow pointers
   into either kind of memory. They return null for empty, inaccessible or
   partly unmapped ranges. Synchronize access and discard pointers when the
