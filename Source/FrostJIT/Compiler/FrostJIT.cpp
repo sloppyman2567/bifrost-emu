@@ -907,26 +907,11 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
         }
         // ── MRS — read system register ───────────────────────────────
         case IROp::MRS: {
-            // inst.imm encodes the system register (op1/crn/crm/op2/op0).
-            // We handle TPIDR_EL0, TPIDRRO_EL0, FPCR, FPSR, NZCV natively.
-            // ID registers (CTR_EL0, DCZID_EL0, MIDR_EL1, MVFR*) return
-            // fixed values matching the interpreter. Unknown registers
-            // return 0.
+            // Only is_native_sysreg registers get here; constants were folded by the translator.
             clobber_flags();  // xor d,d and emit_load don't preserve flags
-            uint64_t sys = inst.mrs_idx();
-            uint8_t op1 = (sys >> 16) & 0x7;
-            uint8_t crn = (sys >> 12) & 0xF;
-            uint8_t crm = (sys >> 8) & 0xF;
-            uint8_t op2 = (sys >> 4) & 0x7;
+            const SystemOp sys = inst.mrs_reg();
             int d = alloc_reg_for(inst.dest, RAX);
-            int32_t off = -1;
-            uint64_t imm_val = 0;
-            bool use_imm = false;
-            if (op1 == 3 && crn == 13 && crm == 0 && op2 == 2) {
-                off = 808;  // TPIDR_EL0
-            } else if (op1 == 3 && crn == 13 && crm == 0 && op2 == 3) {
-                off = 816;  // TPIDRRO_EL0
-            } else if (op1 == 3 && crn == 4 && crm == 2 && op2 == 0) {
+            if (sys == SystemOp::NZCV) {
                 // NZCV — the clobber_flags() above already stored the host flags to
                 // pstate (after flushing dirty RAX/RCX/RDX vregs) and cleared
                 // flags_in_host_, so nothing is pending here. A second
@@ -950,62 +935,20 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 emit_u32(0xF0000000u);
                 set_vreg_reg(inst.dest, d2);
                 return false;
-            } else if (op1 == 3 && crn == 4 && crm == 4 && op2 == 0) {
-                off = FPCR_OFF;  // FPCR
-            } else if (op1 == 3 && crn == 4 && crm == 4 && op2 == 1) {
-                off = FPSR_OFF;  // FPSR
-            } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 1) {
-                imm_val = 0x8444C004; use_imm = true;  // CTR_EL0
-            } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 7) {
-                imm_val = kDczidEl0; use_imm = true;  // DCZID_EL0
-            } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 0) {
-                imm_val = 0x410FD080; use_imm = true;  // MIDR_EL1 (Cortex-A72)
-            } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 5) {
-                imm_val = 0x10110222; use_imm = true;  // MVFR0_EL1
-            } else if (op1 == 3 && crn == 0 && crm == 0 && op2 == 6) {
-                imm_val = 0x12122211; use_imm = true;  // MVFR1_EL1
-            } else if (op1 == 3 && crn == 0 && crm == 2 && op2 == 0) {
-                imm_val = 0x00000022; use_imm = true;  // ID_AA64PFR0_EL1
-            } else if (op1 == 3 && crn == 0 && crm == 2 && op2 == 2) {
-                imm_val = 0x00000000; use_imm = true;  // ID_AA64MMFR0_EL1
-            } else if (op1 == 3 && crn == 0 && crm == 2 && op2 == 4) {
-                imm_val = 0x00000000; use_imm = true;  // ID_AA64ISAR0_EL1
             }
-            if (off >= 0) {
-                // FPCR/FPSR/PSTATE are uint32_t fields — use emit_load32
-                // to avoid leaking the adjacent CPU member (e.g. `running`,
-                // `exit_code`) into the high 32 bits of the destination.
-                // The leak previously caused `mrs x0, nzcv` to return
-                // 0x1_a8000000 instead of 0xa0000000 (the high 0x1 was
-                // the `running=true` byte just past pstate).
-                if (op1 == 3 && crn == 4 &&
-                    ((crm == 4 && (op2 == 0 || op2 == 1)) ||  // FPCR/FPSR
-                     (crm == 2 && op2 == 0)))                  // NZCV
-                    emit_load32(d, CPU_REG, off);
-                else
-                    emit_load(d, CPU_REG, off);
-            } else if (use_imm) {
-                if (imm_val <= 0xFFFFFFFFULL) {
-                    emit_mov_imm32_zext(d, static_cast<uint32_t>(imm_val));
-                } else {
-                    emit_mov_imm64(d, imm_val);
-                }
-            } else {
-                // Unknown system register — return 0.
-                emit_byte(rex(true, false, false, d >= 8));
-                emit_byte(0x31); emit_byte(modrm(3, d & 7, d & 7));  // xor d, d
-            }
+            // FPCR and FPSR are uint32_t fields: a 64-bit load would leak the
+            // next CPU member into the high half of the destination.
+            if (sys == SystemOp::FPCR || sys == SystemOp::FPSR)
+                emit_load32(d, CPU_REG, sys == SystemOp::FPCR ? FPCR_OFF : FPSR_OFF);
+            else
+                emit_load(d, CPU_REG, sys == SystemOp::TPIDR ? 808 : 816);  // TPIDR_EL0, TPIDRRO_EL0
             set_vreg_reg(inst.dest, d);
             return false;
         }
         // ── MSR — write system register ──────────────────────────────
         case IROp::MSR: {
-            uint64_t sys = inst.msr_idx();
-            uint8_t op1 = (sys >> 16) & 0x7;
-            uint8_t crn = (sys >> 12) & 0xF;
-            uint8_t crm = (sys >> 8) & 0xF;
-            uint8_t op2 = (sys >> 4) & 0x7;
-            if (op1 == 3 && crn == 4 && crm == 2 && op2 == 0) {
+            const SystemOp sys = inst.msr_reg();
+            if (sys == SystemOp::NZCV) {
                 // NZCV comes from src1. An interpreter fallback reads
                 // cpu.regs[rt] instead, which is stale once optimize_ir
                 // drops rt's STORE_REG because a later instruction in the
@@ -1024,29 +967,13 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 emit_store32(CPU_REG, NZCV_OFF, RAX);
                 return false;
             }
-            // Cache maintenance (crn 7) never reaches here: the translator
-            // emits CALL_INTERP so the interpreter hook sees rt in cpu.regs,
-            // and plain stores for DC ZVA.
             int s = ensure_vreg(inst.src1, RAX);
-            int32_t off = -1;
-            if (op1 == 3 && crn == 13 && crm == 0 && op2 == 2) {
-                off = 808;  // TPIDR_EL0
-            } else if (op1 == 3 && crn == 4 && crm == 4 && op2 == 0) {
-                off = FPCR_OFF;
-            } else if (op1 == 3 && crn == 4 && crm == 4 && op2 == 1) {
-                off = FPSR_OFF;
-            }
-            if (off >= 0) {
-                // FPCR/FPSR are 32-bit CPU fields. A 64-bit FPSR store
-                // overwrites the adjacent TPIDR_EL0 and breaks guest TLS.
-                if (off == FPCR_OFF || off == FPSR_OFF)
-                    emit_store32(CPU_REG, off, s);
-                else
-                    emit_store(CPU_REG, off, s);
-            } else {
-                // Unknown system register — treat as NOP (discard the
-                // write). Much faster than CALL_INTERP.
-            }
+            // FPCR/FPSR are 32-bit CPU fields. A 64-bit FPSR store
+            // overwrites the adjacent TPIDR_EL0 and breaks guest TLS.
+            if (sys == SystemOp::FPCR || sys == SystemOp::FPSR)
+                emit_store32(CPU_REG, sys == SystemOp::FPCR ? FPCR_OFF : FPSR_OFF, s);
+            else
+                emit_store(CPU_REG, 808, s);  // TPIDR_EL0
             return false;
         }
         // ── SMULH / UMULH — 128-bit high-half multiply ──────────────

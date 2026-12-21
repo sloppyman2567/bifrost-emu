@@ -81,6 +81,82 @@ uint64_t extend_reg(uint64_t val, uint8_t option, uint8_t shift, bool /*sf*/) {
     }
     return val << shift;
 }
+// ── System instructions (0xD5xxxxxx) ────────────────────────────────────
+// op0:op1:CRn:CRm:op2, instruction bits 20:5.
+static constexpr uint16_t sysreg(unsigned op0, unsigned op1, unsigned crn, unsigned crm, unsigned op2) {
+    return static_cast<uint16_t>(op0 << 14 | op1 << 11 | crn << 7 | crm << 3 | op2);
+}
+static bool decode_system(DecodedInst& d, uint32_t inst) {
+    d.rt = inst & 0x1F;
+    if (d.rt == 31) {
+        const uint32_t space = inst & 0xFFFFF01F, op2 = (inst >> 5) & 7, crm = (inst >> 8) & 0xF;
+        // CLREX #imm4: the assembler's plain `clrex` is CRm=15.
+        if (space == 0xD503301F && op2 == 2) { d.cls = InstClass::CLREX_INST; return true; }
+        // The hint space holds NOP, WFE, BTI and the PAC hints. Hints without an effect here are NOPs, as Arm
+        // specifies for unimplemented ones. Barriers: DSB, DMB, ISB, SB.
+        if (space == 0xD503201F || (space == 0xD503301F && (op2 == 4 || op2 == 5 || op2 == 6 || (op2 == 7 && !crm)))) {
+            d.cls = InstClass::HINT;
+            return true;
+        }
+        SystemOp op = SystemOp::None;
+        switch (inst) {
+            case 0xD500401F: op = SystemOp::CFINV; break;
+            case 0xD500403F: op = SystemOp::XAFLAG; break;
+            case 0xD500405F: op = SystemOp::AXFLAG; break;
+            default: break;
+        }
+        if (space == 0xD503401F && crm <= 1 && (op2 == 1 || op2 == 2)) {  // MSR SSBS/DIT, #imm
+            op = op2 == 1 ? SystemOp::SSBS : SystemOp::DIT;
+            d.imm_u = uint64_t(crm) << (op2 == 1 ? kSsbsBit : kDitBit);
+        }
+        if (op != SystemOp::None) {
+            d.cls = InstClass::MSR_SYS;
+            d.sys = op;
+            return true;
+        }
+    }
+    const bool read = (inst >> 21) & 1;
+    d.cls = read ? InstClass::MRS_SYS : InstClass::MSR_SYS;
+    d.is_register = true;
+    const uint16_t reg = (inst >> 5) & 0xFFFF;
+    auto allow = [&](bool allowed, SystemOp op) { d.sys = op; return allowed; };
+    auto constant = [&](uint64_t value) { d.imm_u = value; return allow(read, SystemOp::CONSTANT); };
+    switch (reg) {
+        case sysreg(3, 3, 13, 0, 2): return allow(true, SystemOp::TPIDR);
+        case sysreg(3, 3, 13, 0, 3): return allow(read, SystemOp::TPIDRRO);
+        case sysreg(3, 3, 4, 2, 0): return allow(true, SystemOp::NZCV);
+        case sysreg(3, 3, 4, 4, 0): return allow(true, SystemOp::FPCR);
+        case sysreg(3, 3, 4, 4, 1): return allow(true, SystemOp::FPSR);
+        case sysreg(3, 3, 4, 2, 5): return allow(true, SystemOp::DIT);
+        case sysreg(3, 3, 4, 2, 6): return allow(true, SystemOp::SSBS);
+        case sysreg(3, 3, 14, 0, 2):                                     // CNTVCT_EL0
+        case sysreg(3, 3, 14, 0, 6): return allow(read, SystemOp::COUNTER);  // CNTVCTSS_EL0
+        case sysreg(3, 3, 14, 0, 0): return constant(kCounterHz);        // CNTFRQ_EL0
+        // CTR_EL0: DIC=1, IDC=0, Erg=4, CWG=4, DminLine=12, IminLine=4
+        case sysreg(3, 3, 0, 0, 1): return constant(0x8444C004);
+        // DCZID_EL0: log2 of the DC ZVA block in words; DZP clear, so it is allowed
+        case sysreg(3, 3, 0, 0, 7): return constant(4);
+        case sysreg(3, 3, 9, 14, 0): return constant(0);                 // PMUSERENR_EL0: no counters for EL0
+        // Linux traps these and returns the features programs may use. Keep them in step with frost::kLinuxHwcap.
+        case sysreg(3, 0, 0, 0, 0): return constant(0x410FD080);         // MIDR_EL1 (Cortex-A72)
+        case sysreg(3, 0, 0, 0, 5): return constant(0x80000000);         // MPIDR_EL1
+        case sysreg(3, 0, 0, 4, 0): return constant(0x11);               // ID_AA64PFR0_EL1: AArch64, FP, AdvSIMD
+        case sysreg(3, 0, 0, 6, 0): return constant(0x210000);           // ID_AA64ISAR0_EL1: LSE, CRC32
+        case sysreg(1, 3, 7, 4, 1): return allow(!read, SystemOp::ZERO_BLOCK);   // DC ZVA
+        case sysreg(1, 3, 7, 5, 1):                                      // IC IVAU
+        case sysreg(1, 3, 7, 10, 1):                                     // DC CVAC
+        case sysreg(1, 3, 7, 11, 1):                                     // DC CVAU
+        case sysreg(1, 3, 7, 12, 1):                                     // DC CVAP
+        case sysreg(1, 3, 7, 13, 1):                                     // DC CVADP
+        case sysreg(1, 3, 7, 14, 1): return allow(!read, SystemOp::CACHE_LINE);  // DC CIVAC
+        default: break;
+    }
+    // The rest of the identification space reads as zero, "not implemented", also as on Linux.
+    const unsigned crm = (reg >> 3) & 0xF;
+    if ((reg & ~0x7F) == sysreg(3, 0, 0, 0, 0) && (reg == sysreg(3, 0, 0, 0, 6) || (crm >= 2 && crm <= 7)))
+        return constant(0);
+    return false;
+}
 // ── Decode logical immediate bitmask ────────────────────────────────────
 // Returns false for UNALLOCATED encodings (width > esize, or combined==0 with N==0). Real hardware raises an
 // UNALLOCATED instruction exception for these; returning a bitmask of 0 would turn invalid instructions into silent
@@ -126,11 +202,10 @@ static bool decode_bitmask_imm(bool N, uint8_t immr, uint8_t imms, bool sf,
 }
 // ── Main decode function ────────────────────────────────────────────────
 bool decode(DecodedInst& d, uint32_t inst) {
+    // Interpreter cache entries are reused; no field may leak from the
+    // instruction that held this slot before.
+    d = DecodedInst{};
     d.raw = inst;
-    d.cls = InstClass::UNKNOWN;
-    // Interpreter cache entries are reused; addressing mode must not leak
-    // from a literal load into a later ordinary load/store in this slot.
-    d.pc_relative = false;
     // Pre-extract truly common fields.
     d.rd    = inst & 0x1F;
     d.rn    = (inst >> 5) & 0x1F;
@@ -229,17 +304,19 @@ bool decode(DecodedInst& d, uint32_t inst) {
             return true;
         }
             switch (d.excl_low6) {
-            // excl_low6 0x1F: LDXR/STXR (acquire=0) or LDAXR/STLXR
+            // excl_low6 0x1F: LDXR/STXR (acquire=0) or LDLAR/STLLR
             // (acquire=1); 0x3F: LDAR/STLR (acquire=1) or LDAXR/STLXR
             // (acquire=0).
             case 0x1F:
+                // o2=1 (bit 23): LDLAR/STLLR (FEAT_LOR). LDAR/STLR order at least as much.
+                if (d.acquire) {
+                    d.excl_low6 = 0x3F;
+                    d.cls = d.is_load ? InstClass::LDAR : InstClass::STLR;
+                    return true;
+                }
                 // STXR/LDXR family (with Rs at bits[20:16]).
                 // d.is_load distinguishes LDXR (1) from STXR (0).
-                // d.acquire (bit 23) distinguishes LDAXR/STLXR (1) from
-                // LDXR/STXR (0). The interpreter reconstructs the correct
-                // behavior from these bits.
-                d.cls = d.is_load ? (d.acquire ? InstClass::LDAXR : InstClass::LDXR)
-                                  : (d.acquire ? InstClass::STLXR : InstClass::STXR);
+                d.cls = d.is_load ? InstClass::LDXR : InstClass::STXR;
                 return true;
             case 0x3F:
                 // STLXR/LDAXR/STLR/LDAR family.
@@ -627,37 +704,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
                 return true;
             }
             case 0b110: {  // System register access / hints
-                // CLREX #imm4: the assembler's plain `clrex` is CRm=15.
-                if ((inst & 0xFFFFF0FF) == 0xD503305F) {
-                    d.cls = InstClass::CLREX_INST;
-                    return true;
-                }
-                if ((inst & 0xFFFFF000) == 0xD5033000) {
-                    d.cls = InstClass::HINT;
-                    return true;
-                }
-                // and BTI instructions are in the 0xD5032000-0xD5032FFF range.
-                // Without this check, they fall through to the MSR_SYS case
-                // (which matches 0xD5000000) and become CALL_INTERP in the JIT.
-                // This creates excessive CALL_INTERP blocks that break verify
-                // mode and cause false-positive divergences. PAC and BTI are
-                // NOPs in user-mode emulation (no PAC hardware support).
-                if ((inst & 0xFFFFF000) == 0xD5032000) {
-                    d.cls = InstClass::HINT;
-                    return true;
-                }
-                if ((inst & 0xFF000000) == 0xD5000000) {
-                    d.sys_L    = (inst >> 21) & 1;
-                    d.sys_op0  = (inst >> 19) & 0x3;
-                    d.sys_op1  = (inst >> 16) & 0x7;
-                    d.sys_crn  = (inst >> 12) & 0xF;
-                    d.sys_crm  = (inst >> 8) & 0xF;
-                    d.sys_op2  = (inst >> 5) & 0x7;
-                    d.rt       = inst & 0x1F;
-                    d.cls = d.sys_L ? InstClass::MRS_SYS : InstClass::MSR_SYS;
-                    return true;
-                }
-                return false;
+                return decode_system(d, inst);
             }
             default:
                 return false;
@@ -955,6 +1002,8 @@ bool decode(DecodedInst& d, uint32_t inst) {
                     d.dp_opcode = (inst >> 10) & 0x3F;
                     d.rn        = (inst >> 5) & 0x1F;
                     d.rd        = inst & 0x1F;
+                    // opcode2 (bits 20:16) selects another set: 1 is pointer authentication.
+                    if (bit29 || ((inst >> 16) & 0x1F)) return false;
                     switch (d.dp_opcode) {
                         case 0:  d.cls = InstClass::RBIT;  return true;
                         case 1:  d.cls = InstClass::REV16; return true;

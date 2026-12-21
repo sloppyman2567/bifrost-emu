@@ -143,13 +143,13 @@ inline void emit_brcond_skip(IRBlock& b, uint8_t cond, uint64_t arm_pc) {
 inline void emit_bl_call(IRBlock& b, uint64_t target, uint64_t arm_pc) {
     b.insts.push_back(IRInst::make_bl_call(target, arm_pc));
 }
-inline void emit_mrs(IRBlock& b, uint16_t dest, uint64_t sys_idx,
+inline void emit_mrs(IRBlock& b, uint16_t dest, SystemOp reg,
                      uint64_t arm_pc) {
-    b.insts.push_back(IRInst::make_mrs(dest, sys_idx, arm_pc));
+    b.insts.push_back(IRInst::make_mrs(dest, reg, arm_pc));
 }
-inline void emit_msr(IRBlock& b, uint16_t src, uint64_t sys_idx,
+inline void emit_msr(IRBlock& b, uint16_t src, SystemOp reg,
                      uint64_t arm_pc) {
-    b.insts.push_back(IRInst::make_msr(src, sys_idx, arm_pc));
+    b.insts.push_back(IRInst::make_msr(src, reg, arm_pc));
 }
 // Typed emit for SIMD_INS (element insert). Packs SimdInsParams via the
 // IRInst factory so emit and codegen cannot disagree on the layout.

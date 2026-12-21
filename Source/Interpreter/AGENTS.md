@@ -19,9 +19,16 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   together with `frost::kLinuxHwcap` (`Include/FrostJIT/FrostCPU.hpp`), and check them with the coverage sweep.
 - Register 31 as SP or XZR is decided once, in the decoder's `reads_sp`/`writes_sp`; both engines take it from there
   (add/subtract immediate and extended register read SP, flag-setting forms included; shifted register reads XZR).
-  A word with a reserved or unadvertised field (ADDG/SUBG, FlagM, FP16, FP8) must fail to decode, not run as its
+  A word with a reserved or unadvertised field (ADDG/SUBG, RMIF/SETF, PAC, FP16, FP8) must fail to decode, not run as its
   neighbour. `Scripts/Testing/sequence_fuzz.py` compares both engines with QEMU, which `make verify` cannot do.
-- `DC ZVA` decodes as `MSR_SYS` like cache maintenance, but it is a 64-byte zero store (`is_dc_zva`): the interpreter writes
+- `decode_system` lists every system instruction EL0 may use, and in which direction, as a `SystemOp`. Anything else is
+  undefined: never add a catch-all that reads zero or drops a write. The translator folds constants, runs
+  `is_native_sysreg` registers in place and sends the rest to the interpreter. EL1 identification registers read as Linux
+  shows them (macOS traps them); keep their features in step with `kLinuxHwcap`.
+- `CNTVCT_EL0` is the host's `CLOCK_MONOTONIC` in nanoseconds and `CNTFRQ_EL0` is `kCounterHz`. Change them together.
+- `decode()` clears every field first, because interpreter cache slots are reused. When it returns false, the class is
+  `UNKNOWN` for the interpreter, whatever the fields say.
+- `DC ZVA` decodes as `MSR_SYS` like cache maintenance, but it is a 64-byte zero store (`ZERO_BLOCK`): the interpreter writes
   it, the translator emits plain stores, and neither invalidates code. `DCZID_EL0` allows it, so libc `memset` uses it.
 - AdvSIMD scalar forms that are their vector operation on element 0 belong in
   `kScalarLaneForms` (`FloatScalar.cpp`), not in a second implementation.

@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 namespace arm64emu {
 // interp_execute_branch — handle branch and system instruction classes.
 //
@@ -251,118 +252,67 @@ void interp_execute_branch(ExecutionContext& ctx, uint32_t inst, uint64_t& next_
             // The remaining hints have no modeled scheduling/cache effect.
             return;
         case InstClass::MRS_SYS: {
-            // MRS Xt, <sysreg> — read a system register.
-            // We model the small subset that glibc/musl probe during
-            // startup: TPIDR_EL0, TPIDRRO_EL0, CTR_EL0, DCZID_EL0,
-            // NZCV, FPCR, FPSR, plus a few ID registers.
-            uint8_t op0 = d.sys_op0, op1 = d.sys_op1;
-            uint8_t crn = d.sys_crn, crm = d.sys_crm, op2 = d.sys_op2;
-            uint8_t rt  = d.rt;
             uint64_t val = 0;
-            bool handled = false;
-            if (op0 == 3 && op1 == 3) {
-                if (crn == 13 && crm == 0 && op2 == 2) {
-                    val = cpu.tpidr_el0; handled = true;            // TPIDR_EL0
-                } else if (crn == 13 && crm == 0 && op2 == 3) {
-                    val = cpu.tpidrro_el0; handled = true;          // TPIDRRO_EL0
-                } else if (crn == 0 && crm == 0 && op2 == 1) {
-                    // CTR_EL0 — DIC=1, IDC=0, Erg=4, CWG=4, DminLine=12, IminLine=4
-                    val = 0x8444C004; handled = true;
-                } else if (crn == 0 && crm == 0 && op2 == 7) {
-                    val = kDczidEl0; handled = true;                // DCZID_EL0
-                } else if (crn == 4 && crm == 2 && op2 == 0) {
-                    // NZCV
-                    uint32_t nzcv = 0;
-                    if (cpu.flag_n()) nzcv |= (1u << 31);
-                    if (cpu.flag_z()) nzcv |= (1u << 30);
-                    if (cpu.flag_c()) nzcv |= (1u << 29);
-                    if (cpu.flag_v()) nzcv |= (1u << 28);
-                    val = nzcv; handled = true;
-                } else if (crn == 4 && crm == 4 && op2 == 0) {
-                    val = cpu.fpcr; handled = true;                 // FPCR
-                } else if (crn == 4 && crm == 4 && op2 == 1) {
-                    val = cpu.fpsr; handled = true;                 // FPSR
-                } else if (crn == 0 && crm == 0 && op2 == 0) {
-                    val = 0x410FD080; handled = true;               // MIDR_EL1 (Cortex-A72)
-                } else if (crn == 0 && crm == 0 && op2 == 5) {
-                    val = 0x10110222; handled = true;               // MVFR0_EL1
-                } else if (crn == 0 && crm == 0 && op2 == 6) {
-                    val = 0x12122211; handled = true;               // MVFR1_EL1
-                } else if (crn == 0 && crm == 0 && op2 == 7) {
-                    val = 0x00000043; handled = true;               // MVFR2_EL1
-                } else if (crn == 0 && crm == 2 && op2 == 0) {
-                    val = 0x00000022; handled = true;               // ID_AA64PFR0_EL1
-                } else if (crn == 0 && crm == 2 && op2 == 2) {
-                    val = 0x00000000; handled = true;               // ID_AA64MMFR0_EL1
-                } else if (crn == 0 && crm == 2 && op2 == 4) {
-                    val = 0x00000000; handled = true;               // ID_AA64ISAR0_EL1
+            switch (d.sys) {
+                case SystemOp::TPIDR:    val = cpu.tpidr_el0; break;
+                case SystemOp::TPIDRRO:  val = cpu.tpidrro_el0; break;
+                case SystemOp::NZCV:     val = cpu.nzcv(); break;
+                case SystemOp::FPCR:     val = cpu.fpcr; break;
+                case SystemOp::FPSR:     val = cpu.fpsr; break;
+                case SystemOp::DIT:      val = uint64_t(cpu.dit) << kDitBit; break;
+                case SystemOp::SSBS:     val = uint64_t(cpu.ssbs) << kSsbsBit; break;
+                case SystemOp::CONSTANT: val = d.imm_u; break;
+                case SystemOp::COUNTER: {
+                    timespec now{};
+                    ::clock_gettime(CLOCK_MONOTONIC, &now);
+                    val = static_cast<uint64_t>(now.tv_sec) * kCounterHz + static_cast<uint64_t>(now.tv_nsec);
+                    break;
                 }
+                default: throw DecodeError(cpu.pc, d.raw);
             }
-            if (handled) {
-                if (rt != 31) cpu.regs[rt] = val;
-                return;
-            }
-            // Unknown sysreg: return 0 (treat as NOP).
-            if (rt != 31) cpu.regs[rt] = 0;
+            if (d.rt != 31) cpu.regs[d.rt] = val;
             return;
         }
         case InstClass::MSR_SYS: {
-            // MSR <sysreg>, Xt — write a system register.
-            uint8_t op0 = d.sys_op0, op1 = d.sys_op1;
-            uint8_t crn = d.sys_crn, crm = d.sys_crm, op2 = d.sys_op2;
-            uint8_t rt  = d.rt;
-            uint64_t v = (rt == 31) ? 0 : cpu.regs[rt];
-            if (is_dc_zva(d)) {
-                static constexpr uint8_t zeros[kZvaBlock] = {};
-                mem.write(v & ~(kZvaBlock - 1), zeros, sizeof(zeros));
-                return;
-            }
-            if (op0 == 3 && op1 == 3) {
-                if (crn == 7) {
-                    // EL0 cache maintenance (IC IVAU / DC CVAC et al):
-                    // the guest modified code and is publishing it. Drop
-                    // JIT translations so the new bytes execute. DC-only
-                    // ops invalidate conservatively too (rare; correctness
-                    // over precision — matching exact CRm/op2 is fragile
-                    // across ARM revisions). rt==31 carries no address
-                    // (IALLU form) → full flush; otherwise invalidate one
-                    // 64-byte line
-                    // (CTR_EL0 IminLine=4 → 64-byte lines).
-                    if (rt == 31) ctx.invalidate_code(0, 0, true);
-                    else ctx.invalidate_code(v & ~63ULL, 64, false);
+            const uint64_t v = !d.is_register ? d.imm_u : (d.rt == 31) ? 0 : cpu.regs[d.rt];
+            switch (d.sys) {
+                case SystemOp::TPIDR: cpu.tpidr_el0 = v; return;
+                case SystemOp::NZCV:  cpu.set_nzcv(static_cast<uint32_t>(v)); return;
+                case SystemOp::FPCR:  cpu.fpcr = static_cast<uint32_t>(v); return;
+                case SystemOp::FPSR:  cpu.fpsr = static_cast<uint32_t>(v); return;
+                case SystemOp::DIT:   cpu.dit = (v >> kDitBit) & 1; return;
+                case SystemOp::SSBS:  cpu.ssbs = (v >> kSsbsBit) & 1; return;
+                case SystemOp::ZERO_BLOCK: {
+                    static constexpr uint8_t zeros[kZvaBlock] = {};
+                    mem.write(v & ~(kZvaBlock - 1), zeros, sizeof(zeros));
                     return;
                 }
-                if (crn == 4 && crm == 2 && op2 == 0) {
-                    // NZCV
-                    cpu.set_flag_n(v & (1u << 31));
-                    cpu.set_flag_z(v & (1u << 30));
-                    cpu.set_flag_c(v & (1u << 29));
-                    cpu.set_flag_v(v & (1u << 28));
+                case SystemOp::CACHE_LINE:
+                    // The guest modified code and is publishing it. Drop JIT
+                    // translations so the new bytes execute. The DC forms
+                    // invalidate conservatively too (rare). One 64-byte line
+                    // (CTR_EL0 IminLine=4).
+                    ctx.invalidate_code(v & ~63ULL, 64, false);
+                    return;
+                case SystemOp::CFINV: cpu.set_flag_c(!cpu.flag_c()); return;
+                case SystemOp::AXFLAG: {
+                    const bool z = cpu.flag_z(), c = cpu.flag_c(), o = cpu.flag_v();
+                    cpu.set_flag_n(false);
+                    cpu.set_flag_z(z || o);
+                    cpu.set_flag_c(c && !o);
+                    cpu.set_flag_v(false);
                     return;
                 }
-                if (crn == 13 && crm == 0 && op2 == 2) {
-                    cpu.tpidr_el0 = v; return;                      // TPIDR_EL0
+                case SystemOp::XAFLAG: {
+                    const bool z = cpu.flag_z(), c = cpu.flag_c();
+                    cpu.set_flag_n(!c && !z);
+                    cpu.set_flag_z(z && c);
+                    cpu.set_flag_c(c || z);
+                    cpu.set_flag_v(!c && z);
+                    return;
                 }
-                if (crn == 13 && crm == 0 && op2 == 3) {
-                    cpu.tpidrro_el0 = v; return;                    // TPIDRRO_EL0
-                }
-                if (crn == 4 && crm == 4 && op2 == 0) {
-                    cpu.fpcr = static_cast<uint32_t>(v); return;                 // FPCR
-                }
-                if (crn == 4 && crm == 4 && op2 == 1) {
-                    cpu.fpsr = static_cast<uint32_t>(v); return;                 // FPSR
-                }
-                // Other EL0-accessible sysregs we don't model: NOP.
-                return;
+                default: throw DecodeError(cpu.pc, d.raw);
             }
-            // EL1 cache maintenance (IC IALLU / DC CISW et al, op0==1):
-            // same invalidation as the EL0 forms above. rt==31 → full.
-            if (crn == 7) {
-                if (rt == 31) ctx.invalidate_code(0, 0, true);
-                else ctx.invalidate_code(v & ~63ULL, 64, false);
-            }
-            // EL1+ sysregs: NOP in user mode.
-            return;
         }
         default:
             // Not a branch/system class — should never be called here.

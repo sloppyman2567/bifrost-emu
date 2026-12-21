@@ -21,8 +21,10 @@ bool instr_will_call_interp(const DecodedInst& d) {
     if ((d.cls == InstClass::SIMD_DP || d.cls == InstClass::FP_SCALAR) &&
         classify_native_simd(d.raw) != NativeSimdKind::None) return false;
     switch (d.cls) {
-        case InstClass::MSR: case InstClass::MSR_SYS:
-            return d.sys_crn == 7 && !is_dc_zva(d);  // DC/IC → CALL_INTERP (Integer.cpp)
+        case InstClass::MRS_SYS:
+            return d.sys != SystemOp::CONSTANT && !is_native_sysreg(d.sys);
+        case InstClass::MSR_SYS:
+            return d.sys != SystemOp::ZERO_BLOCK && !is_native_sysreg(d.sys);  // Integer.cpp
         case InstClass::SIMD_DP: {
             // Native SIMD_DP ops are classified by the generated table
             // (arm64emu::simd::classify, from Tools/CodeGen/simd_dp.txt).
@@ -291,8 +293,8 @@ LeafScanResult leaf_scan(ExecutionContext& emu, uint64_t target) {
             case InstClass::HVC_IMM: case InstClass::SMC_IMM:
             case InstClass::BRK: case InstClass::BRK_IMM:
             case InstClass::HLT: case InstClass::HLT_IMM:
-            case InstClass::MSR: case InstClass::MSR_SYS:
-            case InstClass::MRS: case InstClass::MRS_SYS:
+            case InstClass::MSR_SYS:
+            case InstClass::MRS_SYS:
             case InstClass::CLREX: case InstClass::CLREX_INST:
             case InstClass::BARRIER: case InstClass::HINT: case InstClass::SYS_NOP:
             case InstClass::LDR_IMM: case InstClass::STR_IMM:

@@ -649,10 +649,10 @@ struct IRInst {
     static IRInst make(IROp op, uint16_t dest = 0, uint16_t src1 = 0,
                        uint16_t src2 = 0, uint16_t aux = 0,
                        uint64_t arm_pc = 0);
-    static IRInst make_mrs(uint16_t dest, uint64_t sys_idx, uint64_t arm_pc);
-    uint64_t mrs_idx() const;
-    static IRInst make_msr(uint16_t src, uint64_t sys_idx, uint64_t arm_pc);
-    uint64_t msr_idx() const;
+    static IRInst make_mrs(uint16_t dest, SystemOp reg, uint64_t arm_pc);
+    SystemOp mrs_reg() const;
+    static IRInst make_msr(uint16_t src, SystemOp reg, uint64_t arm_pc);
+    SystemOp msr_reg() const;
     uint64_t branch_target() const;
     void set_skip_count(uint64_t n);
     static IRInst make_fp_binop(uint16_t dest, uint16_t src1, uint16_t src2,

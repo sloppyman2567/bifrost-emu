@@ -857,32 +857,31 @@ inline IRInst IRInst::make(IROp op, uint16_t dest, uint16_t src1,
     inst.arm_pc = arm_pc;
     return inst;
 }
-// System register access: imm=sysreg index (up to 21 bits: op1:crn:crm:
-// op2:op0 — NOT a byte; the factory takes the full value).
-inline IRInst IRInst::make_mrs(uint16_t dest, uint64_t sys_idx,
+// System register access: imm = SystemOp, one of the is_native_sysreg values.
+inline IRInst IRInst::make_mrs(uint16_t dest, SystemOp reg,
                                uint64_t arm_pc) {
     IRInst inst{};
     inst.op = IROp::MRS;
     inst.dest = dest;
-    inst.imm = sys_idx;
+    inst.imm = static_cast<uint64_t>(reg);
     inst.arm_pc = arm_pc;
     return inst;
 }
-inline uint64_t IRInst::mrs_idx() const {
-    return imm;
+inline SystemOp IRInst::mrs_reg() const {
+    return static_cast<SystemOp>(imm);
 }
-inline IRInst IRInst::make_msr(uint16_t src, uint64_t sys_idx,
+inline IRInst IRInst::make_msr(uint16_t src, SystemOp reg,
                                uint64_t arm_pc) {
     IRInst inst{};
     inst.op = IROp::MSR;
     inst.dest = 0;
     inst.src1 = src;
-    inst.imm = sys_idx;
+    inst.imm = static_cast<uint64_t>(reg);
     inst.arm_pc = arm_pc;
     return inst;
 }
-inline uint64_t IRInst::msr_idx() const {
-    return imm;
+inline SystemOp IRInst::msr_reg() const {
+    return static_cast<SystemOp>(imm);
 }
 // Block-ending branch target for dispatch logic (self-loop detection).
 // Covers every op that carries a target pc in imm; returns 0 otherwise.

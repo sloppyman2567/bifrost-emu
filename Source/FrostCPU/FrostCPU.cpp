@@ -281,6 +281,7 @@ void CPU::reset() {
     std::memset(c.v, 0, sizeof(c.v));
     c.fpcr = 0;
     c.fpsr = 0;
+    c.dit = c.ssbs = false;
     c.tpidr_el0 = 0;
     c.tpidrro_el0 = 0;
     c.excl_clear();

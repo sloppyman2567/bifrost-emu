@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <functional>
 #include <iterator>
@@ -312,6 +313,65 @@ static void test_zero_block() {
     }
 }
 
+static void test_system_instructions() {
+    CPU cpu;
+    CHECK(cpu.map(0x10000, 4096) && cpu.map(0x20000, 4096));
+    auto run = [&](const std::vector<uint32_t>& code, uint64_t budget) {
+        CHECK(cpu.protect(0x10000, 4096, ReadWrite));
+        CHECK(cpu.write(0x10000, code.data(), code.size() * 4));
+        CHECK(cpu.protect(0x10000, 4096, ReadExec));
+        cpu.set_pc(0x10000);
+        return cpu.run(budget);
+    };
+    auto monotonic = [] {
+        timespec t{};
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
+    };
+    for (uint64_t budget : {0u, 20u}) {  // JIT, interpreter
+        // mrs x0, cntvct_el0; mrs x1, cntvctss_el0; mrs x2, cntfrq_el0
+        const uint64_t before = monotonic();
+        CHECK(run({0xd53be040, 0xd53be0c1, 0xd53be002, svc()}, budget) == ExitReason::SupervisorCall);
+        CHECK(before <= cpu.get_x(0) && cpu.get_x(0) <= cpu.get_x(1) && cpu.get_x(1) <= monotonic());
+        CHECK(cpu.get_x(2) == 1000000000);
+        for (uint32_t flags = 0; flags < 16; ++flags) {
+            const bool z = flags & 4, c = flags & 2, v = flags & 1;
+            cpu.set_x(1, uint64_t(flags) << 28);
+            // msr nzcv, x1; cfinv | axflag | xaflag; mrs xN, nzcv
+            CHECK(run({0xd51b4201, 0xd500401f, 0xd53b4202, 0xd51b4201, 0xd500405f, 0xd53b4203,
+                       0xd51b4201, 0xd500403f, 0xd53b4204, svc()}, budget) == ExitReason::SupervisorCall);
+            CHECK(cpu.get_x(2) >> 28 == (flags ^ 2));
+            CHECK(cpu.get_x(3) >> 28 == ((z || v) * 4u + (c && !v) * 2u));
+            CHECK(cpu.get_x(4) >> 28 == ((!c && !z) * 8u + (z && c) * 4u + (c || z) * 2u + (!c && z) * 1u));
+        }
+        // cmp x1, x1; cfinv; cset x5, cs; cmp x1, x1; cset x6, cs
+        CHECK(run({0xeb01003f, 0xd500401f, 0x9a9f37e5, 0xeb01003f, 0x9a9f37e6, svc()}, budget) ==
+              ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(5) == 0 && cpu.get_x(6) == 1);
+        // msr dit, #1; mrs x1, dit; msr dit, xzr; mrs x2, dit
+        CHECK(run({0xd503415f, 0xd53b42a1, 0xd51b42bf, 0xd53b42a2, svc()}, budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(1) == 1 << 24 && cpu.get_x(2) == 0);
+        // stllr x1, [x2]; ldlar x3, [x2]
+        cpu.set_x(1, 0x1122334455667788);
+        cpu.set_x(2, 0x20000);
+        CHECK(run({0xc89f7c41, 0xc8df7c43, svc()}, budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(3) == 0x1122334455667788);
+        const uint32_t undefined[] = {
+            0xd53be020,  // mrs x0, cntpct_el0
+            0xd51bd060,  // msr tpidrro_el0, x0
+            0xd51be040,  // msr cntvct_el0, x0
+            0xd518c000,  // msr vbar_el1, x0
+            0xd508871f,  // tlbi vmalle1
+            0xd50b7460,  // dc gva, x0
+            0xdac10020,  // pacia x0, x1
+        };
+        for (uint32_t inst : undefined) {
+            CHECK(run({inst, svc()}, budget) == ExitReason::IllegalInstruction);
+            CHECK(cpu.get_pc() == 0x10000);
+        }
+    }
+}
+
 static void test_guest_abi() {
     CPU cpu;
     // An SVC at zero cannot use Bifrost's pending-syscall slot (zero = empty).
@@ -565,6 +625,7 @@ int main() {
     test_partial_last_page();
     test_truncated_file();
     test_zero_block();
+    test_system_instructions();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

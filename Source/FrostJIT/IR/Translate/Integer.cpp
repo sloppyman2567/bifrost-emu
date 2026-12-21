@@ -867,22 +867,17 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             block.insts.push_back(IRInst::make(IROp::SVC, 0, 0, 0, 0, cur_pc));
             return true;  // ends block (syscall may modify PC)
         // ── MSR / MRS (system reg access) ───────────────────────────
-        case InstClass::MSR: case InstClass::MSR_SYS:
-        case InstClass::MRS: case InstClass::MRS_SYS: {
-            // Encode the system register into imm for the JIT to decode.
-            // The JIT handles TPIDR_EL0, TPIDRRO_EL0, NZCV, FPCR, FPSR
-            // natively; unknown registers fall back to the interpreter.
-            uint64_t sys_idx = (static_cast<uint64_t>(d.sys_op1) << 16) |
-                               (static_cast<uint64_t>(d.sys_crn) << 12) |
-                               (static_cast<uint64_t>(d.sys_crm) << 8) |
-                               (static_cast<uint64_t>(d.sys_op2) << 4) |
-                               d.sys_op0;
-            bool is_read = (d.cls == InstClass::MRS || d.cls == InstClass::MRS_SYS);
-            if (is_read) {
+        case InstClass::MSR_SYS: case InstClass::MRS_SYS: {
+            const bool read = d.cls == InstClass::MRS_SYS;
+            if (read && d.sys == SystemOp::CONSTANT) {
+                store_arm_reg(block, d.rt, load_imm(block, d.imm_u));
+            } else if (read && is_native_sysreg(d.sys)) {
                 uint16_t r = g_alloc.alloc();
-                emit_mrs(block, r, sys_idx, cur_pc);
+                emit_mrs(block, r, d.sys, cur_pc);
                 store_arm_reg(block, d.rt, r);
-            } else if (is_dc_zva(d)) {
+            } else if (is_native_sysreg(d.sys)) {
+                emit_msr(block, load_arm_reg(block, d.rt), d.sys, cur_pc);
+            } else if (d.sys == SystemOp::ZERO_BLOCK) {
                 // The block lies in one page, so the first store takes any fault before memory changes.
                 const uint16_t mask = load_imm(block, ~(kZvaBlock - 1));
                 const uint16_t base = g_alloc.alloc();
@@ -894,15 +889,11 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                     mp.offset = at;
                     emit_store_mem(block, base, zero, mp, cur_pc);
                 }
-            } else if (d.sys_crn == 7) {
-                // Cache maintenance (DC/IC): the interpreter's hook reads the
-                // address from cpu.regs[rt]. CALL_INTERP is an optimize_ir
-                // barrier, so rt's STORE_REG stays even when a later
-                // instruction overwrites rt; an MSR op would let it go.
-                block.insts.push_back(IRInst::make(IROp::CALL_INTERP, 0, 0, 0, 0, cur_pc));
             } else {
-                uint16_t v = load_arm_reg(block, d.rt);
-                emit_msr(block, v, sys_idx, cur_pc);
+                // The interpreter reads cpu.regs[rt]. CALL_INTERP is an
+                // optimize_ir barrier, so rt's STORE_REG stays even when a
+                // later instruction overwrites rt; an MSR op would let it go.
+                block.insts.push_back(IRInst::make(IROp::CALL_INTERP, 0, 0, 0, 0, cur_pc));
             }
             return false;
         }

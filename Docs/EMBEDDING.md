@@ -55,6 +55,10 @@ To run Linux programs on it, report `frost::kLinuxHwcap` as `AT_HWCAP`. It lists
 optional instructions the CPU runs. `Tests/FrostRun/` is a small example: it runs static
 Linux programs on this API alone, with threads, futexes and anonymous memory.
 
+The guest's counter, `cntvct_el0`, is the host's `CLOCK_MONOTONIC` in nanoseconds, and
+`cntfrq_el0` reads 1000000000. If your host also gives programs a clock or a timebase,
+make it agree with these.
+
 ### Sharing memory between vCPUs
 
 A new `frost::CPU` starts with a private address space. Call `create_vcpu()` on it
