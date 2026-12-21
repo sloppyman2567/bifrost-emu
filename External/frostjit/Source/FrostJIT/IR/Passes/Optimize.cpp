@@ -296,7 +296,8 @@ void optimize_ir(IRBlock& block) {
     uint64_t stores = 0;
     bool repeated_store = false, has_zext = false;
     for (const auto& inst : block.insts) {
-        block_has_atomics |= inst.op == IROp::ATOMIC;
+        // A fused exclusive loop names all its registers as vregs; no register is read behind the pass.
+        block_has_atomics |= inst.op == IROp::ATOMIC && inst.atomic_params().atom_op != kAtomExclusiveOr;
         has_zext |= inst.op == IROp::ZEXT;
         if (inst.op == IROp::STORE_REG) {
             const uint64_t bit = uint64_t{1} << (inst.dest & 63);

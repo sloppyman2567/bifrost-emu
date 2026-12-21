@@ -152,6 +152,10 @@ instruction; full `DMB` and `DSB` use a locked x86 operation. Both remain barrie
 Guarded LDAR checks alignment directly in the low address byte before
 the memory check. Misaligned loads still go to the interpreter.
 
+A loop that sets bits with LDXR, ORR, STXR and CBNZ is compiled as one operation. It reads the
+word first and takes no lock when the bits are already set. It always checks that the page is
+writable, because the guest's store would fault there. Loops with STLXR keep the full sequence.
+
 ### Integer arithmetic
 
 When BMI2 is available, a nonzero immediate rotate that writes a different host

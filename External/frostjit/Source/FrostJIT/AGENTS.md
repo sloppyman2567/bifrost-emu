@@ -240,6 +240,11 @@ A new history section can make an older "not measured" or "next section" line wr
   write without the lock (that loses ABA protection under real parallelism; only
   `jit_llsc_native`'s four-CPU LIFO shows it). The access is a registered fault site
   whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX.
+- `translate_exclusive_or` turns an LDXR/ORR/STXR/CBNZ loop into one `ATOMIC` (`kAtomExclusiveOr`) that skips the write when the
+  bits are set. Keep four things: STLXR stays out (a skipped release orders nothing), its guard never takes the software-checks bypass
+  (a read-only page must fault even when nothing changes), a write holds and bumps the bucket, and both paths clear the
+  reservation. A fault steps the LDXR alone, so the STXR faults at its own pc. `jit_llsc_native` covers it. ADD, BIC and the
+  other loops still run as pairs.
 - NZCV out of memory (`nzcv_lazy_`, `Compiler/Flags.cpp`): `clobber_flags` skips the pack when the block's next ADDS/SUBS/TST comes first and only
   `nzcv_lazy_safe_op` ops sit between (dead, or recomputed by the fault exits of the guarded accesses there from the setter's guest registers or
   constants, which nothing may write before the last of them). It runs only while an op of `cur_insts_` compiles (`nzcv_scan_ok_`), never in the
@@ -456,7 +461,7 @@ A new history section can make an older "not measured" or "next section" line wr
   cache entry, copy and constant held for that register's own vreg. Without it `umov x5; mov x8, x5; mov x5, #0x3f`
   gave x8 the new x5 (zstd -12 crashed). `jit_fwd_direct_write` covers it.
 - An IR op that reads or writes `cpu.regs[]` by index instead of through vregs must be a barrier in `optimize_ir`'s forwarding pass and its
-  dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls), or force the block-wide forwarding veto, which only an LSE `ATOMIC` does.
+  dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls), or force the block-wide forwarding veto, which only an LSE `ATOMIC` does (`kAtomExclusiveOr` names its registers as vregs and does not).
   `LDXR/STXR/STLR_FAST` use vregs and need neither; `jit_llsc_native` covers registers across them in one block.
 - A pre-call pinned-vector writeback must include values written anywhere in a
   loop block, including writes after the call that carry into the next iteration

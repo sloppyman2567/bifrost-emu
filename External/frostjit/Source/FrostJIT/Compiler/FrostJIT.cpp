@@ -345,6 +345,11 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             //   src2, not immr.)
             const AtomicParams ap = inst.atomic_params();
             uint8_t atom_op = ap.atom_op;
+            if (atom_op == kAtomExclusiveOr) {
+                // Without a recoverable site, leave the block and step the LDXR; the loop goes on from there.
+                if (!compile_llsc_native(inst)) emit_memory_fault_exit(inst, false);
+                return false;
+            }
             bool is_load = ap.is_load;
             int w = ap.width;
             bool is_64 = (w == 8);

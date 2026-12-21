@@ -127,7 +127,7 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
     emit_cmp_reg(RAX, RCX);
     cold.push_back(emit_jcc_rel32_placeholder(7)); // JA (also catches wrap/negative addresses)
     size_t bypass_pages = 0;
-    if (recoverable) {
+    if (recoverable && !(inst.op == IROp::ATOMIC && inst.atomic_params().atom_op == kAtomExclusiveOr)) {
         // The bound remains mandatory: base+an arbitrary 64-bit guest address
         // could wrap into unrelated host storage without taking a host fault.
         // Cached code observes fallback activation without recompilation.

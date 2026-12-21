@@ -1333,7 +1333,7 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                 break;
             }
             case IROp::ATOMIC: {
-                // width=1/2/4/8, cond=atom op 0..8/0xC..0xF, flags=is_load
+                // width=1/2/4/8, cond=atom op 0..9/0xC..0xF, flags=is_load
                 // bit, imm=ARM reg index 0..31.
                 if (inst.width != 1 && inst.width != 2 &&
                     inst.width != 4 && inst.width != 8) {
@@ -1344,10 +1344,10 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                     ok = false;
                 }
                 const uint8_t aop = inst.cond;
-                if ((aop > 8 && (aop < 0xC || aop > 0xF))) {
+                if ((aop > kAtomExclusiveOr && (aop < 0xC || aop > 0xF))) {
                     std::fprintf(out,
                         "[ir-validate] block pc=0x%lx inst %zu: ATOMIC "
-                        "atom_op=0x%x unknown (want 0..8/0xC..0xF, arm_pc=0x%lx)\n",
+                        "atom_op=0x%x unknown (want 0..9/0xC..0xF, arm_pc=0x%lx)\n",
                         block.start_pc, i, aop, inst.arm_pc);
                     ok = false;
                 }

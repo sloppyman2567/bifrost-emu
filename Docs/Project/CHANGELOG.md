@@ -19,6 +19,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about
   35% less CPU time. Umamusume ran fine with it, but its speed hasn't been measured. On systems that block `userfaultfd`,
   the checks stay on.
+- Setting a bit that is already set, with ARM's older atomic instructions, no longer takes a lock. It is about twice as
+  fast in a small test. Umamusume does this constantly, but its speed with the change hasn't been measured.
 - Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
   with `userfaultfd`.
 - The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while

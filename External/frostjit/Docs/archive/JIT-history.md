@@ -2,6 +2,28 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Setting bits with an exclusive loop (2026-12-21)
+
+Bifrost `32e45bb0` plus this change, Ryzen 7 5800X3D, Linux 7.3. In a live Umamusume session (screen not recorded) one
+block held 4.9% of the main thread's translated-code time: `ldxr; orr; stxr; cbnz` on a bitmap, probably a garbage
+collector's card table. The pair ran about 80 x86 instructions with two locked ones. In 1,564 samples taken just after
+the store the bits were already set every time.
+
+The loop is now one operation that returns after the read when nothing would change, in about 34 instructions, half of
+them the page check. A timing loop, call and return included, one CPU, three runs:
+
+| | before | after |
+|---|---|---|
+| bits already set | 7.3 to 7.6 ns | 3.9 ns |
+| a new bit | 7.3 to 7.6 ns | 5.5 ns |
+
+The Java test hardly uses the pattern and did not change: instructions +0.5%, cycles +0.1% over 4 pairs.
+
+`jit_llsc_native` checks results, registers, the reservation, four CPUs on one word, and the fault on a read-only page.
+Letting the guard take its bypass again fails that last check. QEMU passes the new checks (its ABA stack failure is older).
+Not measured: Umamusume with the change, other games. The next loops in the same profile were LDAXR/SUBS/STXR
+(0.5%) and LDXR/ADD/STXR (0.3%); they still run as pairs.
+
 ## Android accesses without the bounds check (2026-12-21)
 
 Bifrost `c54f9bb8` plus this change, headless release build on a Ryzen 7 5800X3D, Linux 7.3.
@@ -38,8 +60,9 @@ disk cache on. With userfaultfd blocked by seccomp every access keeps its gate, 
 build and `c54f9bb8` lose a write a few times in ten thousand moves. The stress test makes
 fewer moves than before (2,338 and 2,088 in 4 s against 2,727 and 2,797): unchecked accesses
 find each missing page through a host fault. One Umamusume session ran over 18 minutes without
-a crash; no frame times were taken. Not tested: any other kernel (6.x is what most
-distributions ship), Intel hosts, other games.
+a crash; no frame times were taken. In a VM on Linux
+6.18.60 the userfaultfd, page move and fault tests pass and three Java runs with CMC give the
+right result. Not tested: kernels older than that, Intel hosts, other games.
 
 ## Disk cache records on its own thread (2026-12-21)
 

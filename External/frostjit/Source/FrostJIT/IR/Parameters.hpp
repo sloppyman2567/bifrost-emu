@@ -174,11 +174,13 @@ struct MemParams {
     uint8_t width = 8;    // access size in bytes: 1, 2, 4, 8 (width)
     uint64_t offset = 0;  // byte offset added to base (imm)
 };
+// AtomicParams::atom_op of a fused LDXR/ORR/STXR/CBNZ loop (translate_exclusive_or). No LSE instruction has it.
+inline constexpr uint8_t kAtomExclusiveOr = 0x9;
 // LSE atomics: width=1/2/4/8 bytes, cond=atom op, flags=is_load,
 // imm=ARM reg index (rt, or rs for CAS).
 struct AtomicParams {
     uint8_t width = 8;    // access size in bytes: 1, 2, 4, 8 (width)
-    uint8_t atom_op = 0;  // 0=LDADD..8=SWP, 0xC-0xF=CAS (cond)
+    uint8_t atom_op = 0;  // 0=LDADD..8=SWP, 9=kAtomExclusiveOr, 0xC-0xF=CAS (cond)
     bool is_load = true;  // return old value (flags_op)
     uint8_t reg_idx = 0;  // ARM reg: rt (rs for CAS) (imm)
 };

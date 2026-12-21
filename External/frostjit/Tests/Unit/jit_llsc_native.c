@@ -12,6 +12,9 @@
 //    across these operations, so a stale forward shows here.
 // 4. Faults: a store-exclusive to a read-only page, a load-exclusive from a PROT_NONE page and a store-release
 //    to a read-only page each raise SIGSEGV once; the handler opens the page and the loop completes.
+// 5. The LDXR/ORR/STXR/CBNZ loop, which the JIT compiles as one operation: results and registers with the bits set and
+//    clear, both widths and operand orders, no reservation left behind, no lost update between four CPUs, and the
+//    fault of its STXR on a read-only page, also when the bits are already set and nothing would change.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <signal.h>
@@ -19,6 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 static int fails;
@@ -267,6 +271,84 @@ static void faults(void) {
     CHECK(segv_count == 1 && s2 == 1 && *(uint64_t*)(page + 80) == 5, "F4 stxr after a signal", s2, *(uint64_t*)(page + 80));
 }
 
+// ── setting bits with an exclusive loop ──────────────────────────────────
+#define OR_LOOP(name, r, ll, orr) static inline __attribute__((always_inline)) uint32_t name(volatile void* p, uint64_t mask, uint64_t* old, uint64_t* set) { \
+    uint64_t o = 0x5555, d = 0x6666, s = 0x7777; \
+    __asm__ volatile("1: " ll " %" r "[o], [%[p]]\n" orr "\n stxr %w[s], %" r "[d], [%[p]]\n cbnz %w[s], 1b" \
+                     : [o]"+&r"(o), [d]"+&r"(d), [s]"+&r"(s) : [p]"r"(p), [m]"r"(mask) : "memory"); \
+    *old = o; *set = d; return (uint32_t)s; }
+OR_LOOP(or_x, "x", "ldxr", "orr %x[d], %x[o], %x[m]")
+OR_LOOP(or_x_swapped, "x", "ldaxr", "orr %x[d], %x[m], %x[o]")
+OR_LOOP(or_w, "w", "ldxr", "orr %w[d], %w[o], %w[m]")
+OR_LOOP(or_w_swapped, "w", "ldaxr", "orr %w[d], %w[m], %w[o]")
+static inline __attribute__((always_inline)) uint64_t or_same_reg(volatile void* p, uint64_t mask) {  // the loaded register takes the result, as compilers write it
+    uint64_t v; uint32_t s;
+    __asm__ volatile("1: ldxr %0, [%2]\n orr %0, %0, %3\n stxr %w1, %0, [%2]\n cbnz %w1, 1b" : "=&r"(v), "=&r"(s) : "r"(p), "r"(mask) : "memory");
+    return v + s;
+}
+static void bit_set_values(void) {
+    static volatile uint64_t cell[2], other;
+    static const uint64_t values[] = {0, 1, 0x80000000ull, 0xffffffffull, 0x8000000000000000ull, 0x123456789abcdef0ull, ~0ull};
+    enum { N = sizeof values / sizeof *values };
+    for (int i = 0; i < N; ++i) for (int j = 0; j < N; ++j) for (int again = 0; again < 2; ++again) {
+        const uint64_t was = again ? values[i] | values[j] : values[i], m = values[j], want = was | m;
+        uint64_t o, d;
+        cell[0] = was; CHECK(or_x(cell, m, &o, &d) == 0 && o == was && d == want && cell[0] == want, "or x", o, d);
+        cell[0] = was; CHECK(or_x_swapped(cell, m, &o, &d) == 0 && o == was && d == want && cell[0] == want, "or x swapped", o, d);
+        cell[0] = was; CHECK(or_same_reg(cell, m) == want && cell[0] == want, "or same register", cell[0], want);
+        const uint64_t mixed = (was & ~0xffffffffull) | (uint32_t)want;   // the word next to it stays
+        cell[0] = was; CHECK(or_w(cell, m, &o, &d) == 0 && o == (uint32_t)was && d == (uint32_t)want && cell[0] == mixed, "or w", o, d);
+        cell[0] = was; CHECK(or_w_swapped(cell, m, &o, &d) == 0 && o == (uint32_t)was && d == (uint32_t)want && cell[0] == mixed, "or w swapped", o, d);
+        // The loop's own STXR used up any reservation, whether or not a bit changed.
+        other = 9; cell[0] = was;
+        const uint64_t r = ldxrx(&other);
+        or_same_reg(cell, m);
+        const uint32_t s = stxrx(&other, r + 1);
+        CHECK(s == 1 && other == 9, "reservation after or", s, other);
+    }
+}
+// Each CPU sets and clears only its own bits of one word, so it must always find them as it left them.
+static volatile uint64_t shared_bits;
+static void* bit_worker(void* arg) {
+    const uint64_t mine = 0x0001000100010001ull << (int)(intptr_t)arg;
+    uint64_t lost = 0;
+    for (int i = 0; i < 100000; ++i) {
+        uint64_t v; uint32_t s;
+        lost += (or_same_reg(&shared_bits, mine) & mine) != mine;
+        lost += (shared_bits & mine) != mine;
+        lost += (or_same_reg(&shared_bits, mine) & mine) != mine;   // already set
+        do { __asm__ volatile("ldxr %0, [%2]\n bic %0, %0, %3\n stlxr %w1, %0, [%2]" : "=&r"(v), "=&r"(s) : "r"(&shared_bits), "r"(mine) : "memory"); } while (s);
+        lost += (shared_bits & mine) != 0;
+    }
+    return (void*)lost;
+}
+static void bit_set_contention(void) {
+    pthread_t t[THREADS];
+    for (int i = 0; i < THREADS; ++i) pthread_create(&t[i], 0, bit_worker, (void*)(intptr_t)i);
+    for (int i = 0; i < THREADS; ++i) { void* lost; pthread_join(t[i], &lost); CHECK(lost == 0, "bits lost", i, lost); }
+    CHECK(shared_bits == 0, "bits left", shared_bits, 0);
+}
+static volatile uint32_t segv_insn;
+static void on_segv_insn(int sig, siginfo_t* si, void* uc) {
+    segv_insn = *(uint32_t*)((ucontext_t*)uc)->uc_mcontext.pc;
+    on_segv(sig, si, uc);
+}
+static void bit_set_faults(void) {
+    struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv_insn; sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, 0);
+    for (int i = 0; i < 12; ++i) {
+        volatile uint64_t* word = (volatile uint64_t*)(page + 512 + 64 * i);
+        const int prot = i % 3 == 0 ? PROT_NONE : PROT_READ, set = i & 1;
+        *word = set ? 0xff : 0xf0;
+        mprotect(page, 4096, prot);
+        segv_count = 0;
+        const uint64_t v = or_same_reg(word, 0x0f);
+        // bit 22 of an exclusive is its load bit
+        CHECK(segv_count == 1 && segv_addr == (uint64_t)word && ((segv_insn >> 22) & 1) == (prot == PROT_NONE), "or loop fault", segv_count, segv_insn);
+        CHECK(v == 0xff && *word == 0xff, "or loop after the fault", v, *word);
+    }
+}
+
 static void registers_across_exclusives(void) {
     for (uint64_t round = 0; round < 8; round++) {
         uint64_t cell = 0x1111 + round, seed = 5 + 7 * round, out_a, out_b, out_c, spill;
@@ -312,6 +394,9 @@ int main(void) {
     registers_across_exclusives();
     contention();
     faults();
+    bit_set_values();
+    bit_set_contention();
+    bit_set_faults();
     printf("jit_llsc_native: %s\n", fails ? "FAILED" : "ALL PASS");
     return fails != 0;
 }

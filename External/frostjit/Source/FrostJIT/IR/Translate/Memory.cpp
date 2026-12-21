@@ -417,4 +417,42 @@ bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             return false;
     }
 }
+// The loop that sets bits in a word (a garbage collector's card table, fetch_or without LSE):
+//   ldxr/ldaxr t, [n];  orr d, t, m;  stxr s, d, [n];  cbnz s, <the load>
+// Only a plain STXR: the fused op writes nothing when the bits are already set, and a store-release that never happened
+// orders nothing. The registers must be distinct, so that a retry computes the same as the first pass.
+bool translate_exclusive_or(IRBlock& block, const uint32_t (&w)[4], uint64_t pc) {
+    const bool x = (w[0] >> 30) & 1;
+    if ((w[0] & 0xBFFF7C00u) != 0x885F7C00u ||                                   // LDXR/LDAXR Wt/Xt
+        (w[1] & 0x7FE0FC00u) != 0x2A000000u || ((w[1] >> 31) & 1) != x ||         // ORR (register, no shift), same width
+        (w[2] & 0xBFE0FC00u) != 0x88007C00u || ((w[2] >> 30) & 1) != x ||         // STXR, same width
+        (w[3] & 0xFFFFFFE0u) != 0x35FFFFA0u) return false;                        // CBNZ Ws, .-12
+    const unsigned t = w[0] & 31, n = (w[0] >> 5) & 31;
+    const unsigned d = w[1] & 31, a = (w[1] >> 5) & 31, b = (w[1] >> 16) & 31;
+    const unsigned s = (w[2] >> 16) & 31;
+    if ((a == t) == (b == t)) return false;
+    const unsigned m = a == t ? b : a;
+    if ((w[2] & 31) != d || ((w[2] >> 5) & 31) != n || (w[3] & 31) != s) return false;
+    if (t == 31 || d == 31 || s == 31 || n == t || n == d || n == s || m == t || m == d || m == s || s == t || s == d) return false;
+    const uint16_t base = load_arm_reg(block, n, true);
+    const uint16_t mask = load_arm_reg(block, m);
+    const uint16_t old = g_alloc.alloc();
+    AtomicParams ap;
+    ap.width = x ? 8 : 4;
+    ap.atom_op = kAtomExclusiveOr;
+    ap.is_load = true;
+    ap.reg_idx = static_cast<uint8_t>(t);
+    emit_atomic(block, old, base, mask, ap, pc);
+    uint16_t value = g_alloc.alloc();
+    block.insts.push_back(IRInst::make(IROp::OR, value, old, mask));
+    if (!x) {
+        const uint16_t wide = value;
+        value = g_alloc.alloc();
+        emit_zext(block, value, wide, 32);
+    }
+    if (t != d) store_arm_reg(block, t, old);
+    store_arm_reg(block, d, value);
+    store_arm_reg(block, s, load_imm(block, 0));
+    return true;
+}
 } // namespace arm64emu
