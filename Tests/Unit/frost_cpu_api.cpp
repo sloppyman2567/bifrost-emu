@@ -349,6 +349,25 @@ static void test_system_instructions() {
         CHECK(run({0xeb01003f, 0xd500401f, 0x9a9f37e5, 0xeb01003f, 0x9a9f37e6, svc()}, budget) ==
               ExitReason::SupervisorCall);
         CHECK(cpu.get_x(5) == 0 && cpu.get_x(6) == 1);
+        // Loops whose first instruction reads the flags of the previous pass (N and V before the first one):
+        // 0: mrs x2, nzcv; add x3, x3, x2, lsr #28; subs x0, x0, #1; b.ne 0b
+        const uint64_t loop_budget = budget * 100;
+        cpu.set_x(0, 50);
+        cpu.set_x(3, 0);
+        cpu.set_nzcv(0x90000000);
+        CHECK(run({0xd53b4202, 0x8b427063, 0xf1000400, 0x54ffffa1, svc()}, loop_budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(3) == 9 + 49 * 2);
+        // 0: axflag | xaflag | cfinv; adc x3, x3, xzr; subs x0, x0, #1; b.ne 0b
+        const uint32_t flag_ops[] = {0xd500405f, 0xd500403f, 0xd500401f};
+        const uint64_t carries[] = {49, 49, 1};
+        for (int i = 0; i < 3; ++i) {
+            cpu.set_x(0, 50);
+            cpu.set_x(3, 0);
+            cpu.set_nzcv(0x90000000);
+            CHECK(run({flag_ops[i], 0x9a1f0063, 0xf1000400, 0x54ffffa1, svc()}, loop_budget) ==
+                  ExitReason::SupervisorCall);
+            CHECK(cpu.get_x(3) == carries[i]);
+        }
         // msr dit, #1; mrs x1, dit; msr dit, xzr; mrs x2, dit
         CHECK(run({0xd503415f, 0xd53b42a1, 0xd51b42bf, 0xd53b42a2, svc()}, budget) == ExitReason::SupervisorCall);
         CHECK(cpu.get_x(1) == 1 << 24 && cpu.get_x(2) == 0);

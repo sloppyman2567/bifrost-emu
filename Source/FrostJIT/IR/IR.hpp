@@ -389,7 +389,7 @@ enum class IROp : uint8_t {
     FNMSUB,        // v[dest].lo = -v[src2].lo * v[src1].lo - v[acc].lo; width=ftype
     // System register access (TPIDR_EL0, NZCV, FPCR, FPSR)
     MRS,           // dest = system_reg[imm]  (imm = reg index)
-    MSR,           // system_reg[imm] = src1
+    MSR,           // system_reg[imm] = src1, or CFINV/AXFLAG/XAFLAG on NZCV (src1 unused)
     // Native LSE atomics (via x86 lock-prefixed instructions)
     // ATOMIC: atomic operation on mem[src1].
     //   src1 = base address vreg

@@ -4,14 +4,15 @@ Dated optimization checkpoints, measurements and fixes moved out of [the JIT gui
 
 ## Jolly release: instructions that ran and gave wrong results (2026-12-21)
 
-These bugs were bad. The guest got no error, only a wrong value or a missing effect, and the JIT and the
-interpreter agreed on it. The library version is unchanged.
+These bugs were bad. The guest got no error, only a wrong value or a missing effect, and except where noted
+the JIT and the interpreter agreed on it. The library version is unchanged.
 
 | What the guest did | What it got before | Now |
 |---|---|---|
 | Set a rounding mode or flush-to-zero in FPCR | add, subtract, multiply, divide, fused multiply-add and integer-to-float still rounded to nearest and kept subnormals | rounds and flushes as FPCR says |
 | Read `cntvct_el0` or `cntfrq_el0` | 0 | `CLOCK_MONOTONIC` in nanoseconds, and 1 GHz |
 | Ran `cfinv`, `axflag` or `xaflag` | flags unchanged | flags change |
+| Read NZCV with `mrs` at the top of a small loop, before the loop set it (JIT only) | the flags from before the loop | the flags of the previous pass |
 | Ran `dc zva` | memory unchanged | 64 bytes cleared |
 | Used a system register or operation the core does not have | reads gave 0, writes vanished | illegal instruction |
 | Ran `pacia`, `pacib`, `pacda`, `pacdb`, `autia` or `autib` | ran as `rbit`, `rev16`, `rev32`, `rev`, `clz` or `cls` | illegal instruction |
@@ -27,8 +28,13 @@ cases against QEMU and left them.
 Rounding: MXCSR now holds the guest's RMode and FZ while guest code runs, and the host's default outside it
 (`System/Core/HostFloat.hpp`). Every value both sides computed matched QEMU in both engines: 1,620,000 random FP and
 SIMD encodings in nine FPCR settings (about a tenth are valid instructions) and 1,512,000 cases over 504 FP
-instructions in ten. Before, a directed mode gave about 450 wrong results in 50,000 random encodings. Three loops in the default mode (scalar min/max, a BL callee, vector add and min) ran within
-run-to-run noise of the old build on a Ryzen 7 5800X3D.
+instructions in ten. Before, a directed mode gave about 450 wrong results in 50,000 random encodings. Three
+loops in the default mode (scalar min/max, a BL callee, vector add and min) ran within run-to-run noise of the old
+build on a Ryzen 7 5800X3D.
+
+Flags: `cfinv`, `axflag` and `xaflag` first went through an interpreter step (about 24 ns for `cfinv`), then became inline
+code on the stored flags (`emit_flag_op`; 0.7, 1.6 and 1.8 ns per pass of a small loop). All 16 flag inputs match QEMU. The stale loop flags
+turned up in that work: the scan that lets a loop skip storing its flags did not count `mrs` from NZCV as a reader.
 
 Still open:
 

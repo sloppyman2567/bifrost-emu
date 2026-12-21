@@ -272,10 +272,11 @@ constexpr uint64_t kZvaBlock = 64;  // DC ZVA
 constexpr unsigned kDitBit = 24, kSsbsBit = 12;  // in the registers of the same name
 // CNTVCT_EL0 counts the nanoseconds of the host's CLOCK_MONOTONIC. Armv8.6 fixes the rate at 1 GHz too.
 constexpr uint64_t kCounterHz = 1000000000;
-// The registers generated code reads and writes in place (IROp::MRS and IROp::MSR). An FPCR write also has to change the
+// The registers and flag operations generated code handles in place (IROp::MRS and IROp::MSR). An FPCR write also has to change the
 // host's rounding mode, which the return from an interpreter step does (HostFloat.hpp).
 constexpr bool is_native_mrs(SystemOp op) { return op >= SystemOp::TPIDR && op <= SystemOp::FPSR; }
-constexpr bool is_native_msr(SystemOp op) { return is_native_mrs(op) && op != SystemOp::FPCR; }
+constexpr bool is_flag_op(SystemOp op) { return op >= SystemOp::CFINV && op <= SystemOp::XAFLAG; }
+constexpr bool is_native_msr(SystemOp op) { return (is_native_mrs(op) && op != SystemOp::FPCR) || is_flag_op(op); }
 // ── Decode function ─────────────────────────────────────────────────────
 // Pure function: extracts fields from `inst` into `d`. No execution.
 // Returns true if the instruction was recognized, false if UNKNOWN.

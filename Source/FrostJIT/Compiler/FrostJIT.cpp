@@ -967,6 +967,11 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 emit_store32(CPU_REG, NZCV_OFF, RAX);
                 return false;
             }
+            if (is_flag_op(sys)) {
+                clobber_flags();  // pending host flags land in nzcv_host first
+                emit_flag_op(sys);
+                return false;
+            }
             int s = ensure_vreg(inst.src1, RAX);
             // FPSR is a 32-bit CPU field. A 64-bit store overwrites the
             // adjacent TPIDR_EL0 and breaks guest TLS.

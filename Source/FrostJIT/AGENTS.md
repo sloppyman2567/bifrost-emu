@@ -419,6 +419,7 @@ A new history section can make an older "not measured" or "next section" line wr
   vector emitters call for forms they cannot lower (64-bit SSHR/SSRA/SRSRA). `jit_neon` covers it.
 - A back edge may skip the NZCV store only when nothing in the loop can observe the previous iteration's flags before the first setter; a mid-block
   `cbz`/`tbz` exit can (`flags_loop_carried_`). A new kind of mid-block exit belongs in that scan. `jit_side_exit` covers it.
+  So does every new NZCV reader: `MRS` from NZCV and `is_flag_op` (`frost_cpu_api` covers both) and interpreter steps are there.
   The single-thread pinned countdown is an exception: its load guards preserve entry NZCV on the first trip and reconstruct the preceding
   subtraction's flags on repeat trips. Keep the entry counter snapshot outside the internal back edge. Don't admit flag readers or faultable
   instructions between the moved subtraction and its branch. `jit_countdown` covers both arithmetic paths and their exit flags.

@@ -23,8 +23,9 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   neighbour. `Scripts/Testing/sequence_fuzz.py` compares both engines with QEMU, which `make verify` cannot do.
 - `decode_system` lists every system instruction EL0 may use, and in which direction, as a `SystemOp`. Anything else is
   undefined: never add a catch-all that reads zero or drops a write. The translator folds constants, runs
-  `is_native_mrs` and `is_native_msr` registers in place and sends the rest to the interpreter. EL1 identification registers read as Linux
-  shows them (macOS traps them); keep their features in step with `kLinuxHwcap`.
+  what `is_native_mrs` and `is_native_msr` accept in place (registers, and CFINV/AXFLAG/XAFLAG as `is_flag_op`) and
+  sends the rest to the interpreter. EL1 identification registers read as Linux shows them (macOS traps them);
+  keep their features in step with `kLinuxHwcap`.
 - `CNTVCT_EL0` is the host's `CLOCK_MONOTONIC` in nanoseconds and `CNTFRQ_EL0` is `kCounterHz`. Change them together.
 - `decode()` clears every field first, because interpreter cache slots are reused. When it returns false, the class is
   `UNKNOWN` for the interpreter, whatever the fields say.

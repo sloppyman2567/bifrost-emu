@@ -1514,6 +1514,16 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 case IROp::STXR_FAST: case IROp::STLR_FAST:
                     consumer = true;
                     break;
+                // An interpreter step or a memory helper: the instruction can read NZCV or fault.
+                case IROp::CALL_INTERP: case IROp::SIMD_NATIVE_STRUCT:
+                    consumer = true;
+                    break;
+                case IROp::MRS:
+                    consumer = inst.mrs_reg() == SystemOp::NZCV;
+                    break;
+                case IROp::MSR:
+                    consumer = is_flag_op(inst.msr_reg());
+                    break;
                 case IROp::FP_CMP:
                     consumer = inst.fp_cmp_params().conditional;
                     break;
