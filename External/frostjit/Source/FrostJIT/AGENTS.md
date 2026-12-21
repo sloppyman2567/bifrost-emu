@@ -190,8 +190,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `sequence_fuzz.py` does when its pool is given those words.
 - `vector_only_simd` covers audited native bodies that access only vectors and FP state. Before extending
   it, check the helper for guest GPR reads, memory accesses and exits. The pre-scan and emitter must agree
-  on the caller-saved mask. Keep the window save and restore and the full XMM call boundary. INS reads
-  a guest GPR and must still flush. Test `jit_fp_frint_current` and `jit_native_simd_gen` with AVX2 off too.
+  on the caller-saved mask. Keep the window save and restore and the full XMM call boundary. The INS
+  helper (hosts without SSE4.1) reads a guest GPR and must still flush. Test `jit_fp_frint_current` and `jit_native_simd_gen` with AVX2 off too.
 - A body that uses YMM (`emit_vex3` with `l256`) stays in YMM0-2, runs `vzeroupper` before any legacy-encoded SSE (the rest of the
   code buffer is legacy SSE) and needs `has_avx2()`. A body that borrows XMM3 or higher
   must be refused by `native_simd_cache_compatible`: the byte and halfword `SatRoundShift` is the one YMM user, and its `.16b` form
@@ -284,6 +284,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - A native inline integer body takes its VEX path only when every operand is held by the vector cache (`held` in
   `emit_native_simd_inline`, never under the low-half FP cache): XMM0-1 are its only scratch and Vd is written after every
   source is read. The generated fixture pins V0-V2, so a change there also needs a differential over aliased and high registers.
+- FRECPS, FRSQRTS and the estimates stay in the `Reciprocal` helper: it follows FPCR and sets the FPSR exception bits exactly, and
+  `jit_simd_recip` compares both with QEMU. A plain `vfnmadd` gives the right numbers and fails it. `sequence_fuzz.py` ignores those
+  bits by default, so it does not show this.
 - Vector FMLA/FMLS by element are `SIMD_FP_FMA` with a lane (`fp_decode::vector_fp_fma_by_element`,
   checked before the native SIMD table). Single-register LD1R is `LOAD_MEM` + `SIMD_DUP`.
 - `fixed_effects` in `CodeGen/FloatSIMD/SIMD/Dispatch.cpp` describes straight-line bodies with fixed scratch.

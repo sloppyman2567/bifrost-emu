@@ -94,6 +94,54 @@ static void aliases(void) {
     ALIAS3("rev64.8h", "rev64 v2.8h, v1.8h", "rev64 v0.8h, v1.8h", "rev64 v1.8h, v1.8h");
     ALIAS3("ushl.4s", "ushl v2.4s, v0.4s, v1.4s", "ushl v0.4s, v0.4s, v1.4s", "ushl v1.4s, v0.4s, v1.4s");
     ALIAS3("sshl.2d", "sshl v2.2d, v0.2d, v1.2d", "sshl v0.2d, v0.2d, v1.2d", "sshl v1.2d, v0.2d, v1.2d");
+#define PAIR_FP(op, t) ALIAS3(op "." t, op " v2." t ", v0." t ", v1." t, op " v0." t ", v0." t ", v1." t, op " v1." t ", v0." t ", v1." t)
+    PAIR_FP("faddp", "4s"); PAIR_FP("faddp", "2s"); PAIR_FP("faddp", "2d");
+#undef PAIR_FP
+}
+
+/* INS Vd.T[lane], Rn for every lane, from a register with junk above the element and from the zero register. */
+static void check_ins(const char* name, V got, unsigned bytes, unsigned lane, uint64_t value) {
+    V want = {0x1122334455667788ull, 0x99aabbccddeeff00ull};
+    memcpy((char*)&want + bytes * lane, &value, bytes);
+    ++checks;
+    if (memcmp(&got, &want, sizeof got)) {
+        printf("FAIL ins %s[%u] %016llx:%016llx\n", name, lane, (unsigned long long)got.hi, (unsigned long long)got.lo); ++fail;
+    }
+}
+#define INS1(t, r, zr, bytes, lane) do { \
+    const V before = {0x1122334455667788ull, 0x99aabbccddeeff00ull}; V got; \
+    const uint64_t value = 0xfedcba9876543210ull; \
+    __asm__ volatile("ldr q17, [%1]\n ins v17." t "[" #lane "], %" r "2\n str q17, [%0]" \
+                     :: "r"(&got), "r"(&before), "r"(value) : "v17", "memory"); \
+    check_ins(t, got, bytes, lane, value); \
+    __asm__ volatile("ldr q17, [%1]\n ins v17." t "[" #lane "], " zr "\n str q17, [%0]" \
+                     :: "r"(&got), "r"(&before) : "v17", "memory"); \
+    check_ins(t " zero", got, bytes, lane, 0); \
+} while (0)
+#define INS4(t, r, zr, b, l0, l1, l2, l3) INS1(t, r, zr, b, l0); INS1(t, r, zr, b, l1); INS1(t, r, zr, b, l2); INS1(t, r, zr, b, l3)
+static void inserts(void) {
+    INS4("b", "w", "wzr", 1, 0, 1, 2, 3);   INS4("b", "w", "wzr", 1, 4, 5, 6, 7);
+    INS4("b", "w", "wzr", 1, 8, 9, 10, 11); INS4("b", "w", "wzr", 1, 12, 13, 14, 15);
+    INS4("h", "w", "wzr", 2, 0, 1, 2, 3);   INS4("h", "w", "wzr", 2, 4, 5, 6, 7);
+    INS4("s", "w", "wzr", 4, 0, 1, 2, 3);
+    INS1("d", "x", "xzr", 8, 0); INS1("d", "x", "xzr", 8, 1);
+}
+/* The same inserts in a loop, where the vectors and the counter they read stay in host registers. */
+static void insert_loop(unsigned n) {
+    V sum = {0, 0}, want = {0, 0}, a = {0x0101010101010101ull, 0x0202020202020202ull};
+    uint64_t count = n;
+    V* p = &sum;
+    __asm__ volatile("ldr q20, [%2]\n movi v21.2d, #0\n movi v19.2d, #0\n"
+                     "1: ins v20.s[1], %w1\n ins v20.s[3], wzr\n ins v21.d[1], %1\n ins v21.h[2], %w1\n"
+                     "add v19.2d, v19.2d, v20.2d\n add v19.2d, v19.2d, v21.2d\n"
+                     "subs %1, %1, #1\n b.ne 1b\n str q19, [%0]"
+                     : "+&r"(p), "+&r"(count) : "r"(&a) : "v19", "v20", "v21", "cc", "memory");
+    for (uint64_t c = n; c; --c) {
+        want.lo += (a.lo & 0xffffffffull) | c << 32; want.lo += (c & 0xffff) << 32;
+        want.hi += a.hi & 0xffffffffull;             want.hi += c;
+    }
+    ++checks;
+    if (memcmp(&sum, &want, sizeof sum)) { printf("FAIL insert loop %u\n", n); ++fail; }
 }
 
 /* Preload Vd with Vn as well: narrowing "2" preserves its old low half. */
@@ -220,7 +268,9 @@ int main(int argc, char **argv) {
     aliases();
     widening_aliases();
     half_widen();
+    inserts();
     for (unsigned n = 1; n <= 1024; n *= 4) {
+        insert_loop(n);
         cached_loop(0, n);
         cached_loop(1, n);
     }

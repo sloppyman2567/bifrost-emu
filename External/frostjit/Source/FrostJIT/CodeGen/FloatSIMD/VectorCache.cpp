@@ -89,12 +89,15 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             if (!native_simd_cache_compatible(w)) return false;
             const auto kind = classify_native_simd(w);
             write(w & 31);
-            if (kind != NativeSimdKind::ImmediateFp) read((w >> 5) & 31);
+            // INS from a general register keeps the rest of Vd; its Rn is not a vector.
+            if (kind == NativeSimdKind::Insert) read(w & 31);
+            else if (kind != NativeSimdKind::ImmediateFp) read((w >> 5) & 31);
             if (kind == NativeSimdKind::Extract || kind == NativeSimdKind::CompareFp ||
                 kind == NativeSimdKind::Select || kind == NativeSimdKind::MultiplyAdd ||
                 kind == NativeSimdKind::WidenThree || kind == NativeSimdKind::HalvingAdd ||
                 kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc ||
-                kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift)
+                kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift ||
+                kind == NativeSimdKind::PairwiseFp)
                 read((w >> 16) & 31);
             // A halfword element by index names Vm in four bits (bit 20 belongs to the index).
             if (kind == NativeSimdKind::SatMulHigh)

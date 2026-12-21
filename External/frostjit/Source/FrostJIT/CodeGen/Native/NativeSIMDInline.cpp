@@ -35,6 +35,9 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
         case NativeSimdKind::Dup:
         case NativeSimdKind::ReduceAdd:
             return true;
+        case NativeSimdKind::Insert:
+        case NativeSimdKind::PairwiseFp:
+            return has_sse41();                          // pinsr/insertps; SSE4.1 implies haddps
         case NativeSimdKind::CompareZeroInt:
             // CMEQ on 64-bit lanes uses SSE2 dword compares; the ordered tests need pcmpgtq.
             return ((w >> 22) & 3) != 3 || (((w >> 12) & 31) == 9 && !((w >> 29) & 1)) || has_sse42();
@@ -1035,6 +1038,51 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             }
             const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, is_double ? 8 : 4, false);
             store_vec(0, rd, true);
+            finish_simd_fp_guard(special_done);
+            return true;
+        }
+        case NativeSimdKind::Insert: {
+            // INS Vd.T[lane], Rn: imm5 (the Vm field) is the lane number above a one that marks the size.
+            const unsigned log = __builtin_ctz(rm), lane = static_cast<unsigned>(rm) >> (log + 1);
+            const bool in_place = !fp_cache_active_ && xd >= 0;
+            const int x = in_place ? xd : 0;
+            if (!in_place) load_vec(0, rd);
+            auto insert = [&](int map, bool wide, uint8_t op, int src, unsigned imm) {
+                if (in_place) emit_vex3(map, wide, x, 1, x, src, true, op);
+                else {
+                    emit_byte(0x66);
+                    if (wide) emit_byte(0x48);
+                    emit_byte(0x0F);
+                    if (map == 3) emit_byte(0x3A);
+                    emit_byte(op); emit_byte(modrm(3, x, src));
+                }
+                emit_byte(static_cast<uint8_t>(imm));
+            };
+            if (rn == 31 && log >= 2) {
+                // Common in vec3 code (w = 0): insertps copies lane 0 onto itself and clears the lanes in its mask.
+                insert(3, false, 0x21, x, log == 2 ? 1u << lane : 3u << (2 * lane));
+            } else {
+                flush_invalidate_host_regs(1u << RAX);
+                if (rn == 31) emit_mov_imm32_zext(RAX, 0);
+                else load_vreg_to_reg(RAX, static_cast<uint16_t>(rn));  // the current mapping, which can be a loop pin
+                if (log == 1) insert(1, false, 0xC4, RAX, lane);         // pinsrw
+                else insert(3, log == 3, log == 0 ? 0x20 : 0x22, RAX, lane);  // pinsrb/d/q
+            }
+            if (in_place) vec_cache_mark_dirty(rd);
+            else store_vec(0, rd, true);
+            return true;
+        }
+        case NativeSimdKind::PairwiseFp: {
+            // FADDP: the pairs of Vn, then those of Vm, which is what haddps/haddpd compute.
+            const bool is_double = (w >> 22) & 1;
+            clobber_flags();
+            load_vec(0, rn);
+            load_vec(1, rm);
+            if (!q) { sse2_op(0x6C, 0, 1); movdqa(1, 0); }                // .2s: both low halves in one register
+            if (is_double) sse2_op(0x7C, 0, 1);
+            else sse_f2(0x7C, 0, 1);
+            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, is_double ? 8 : 4, q);
+            store_vec(0, rd, q);
             finish_simd_fp_guard(special_done);
             return true;
         }

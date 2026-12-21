@@ -2,6 +2,29 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Lane inserts and FADDP without a helper (2026-12-21)
+
+The same Umamusume session spent 1.0% of the main thread inside the C++ helper for INS from a general register, and more
+around the calls, where every cached vector is stored and loaded again. Nearly all of it was `mov vN.s[3], wzr`, which clears
+the fourth lane of a vec3. The FADDP helper took 0.3%.
+
+INS is now `pinsrb/w/d/q`, or one `insertps` when a 32- or 64-bit lane is cleared. Vector FADDP is `haddps`/`haddpd`, with NaN results
+stepped by the interpreter as in the scalar form. Both need SSE4.1; older CPUs keep the helpers. A loop of FMUL, the
+instruction and FADD, two runs:
+
+| | before | after |
+|---|---|---|
+| `mov v5.s[3], wzr` | 11.1 ns | 0.7 ns |
+| `mov v5.s[2], w0` | 11.3 ns | 1.0 ns |
+| `faddp v5.2s, v5.2s, v3.2s` | 12.0 ns | 1.7 ns |
+
+`jit_native_simd_inline` covers every lane and size, aliases and a loop with cached registers, also under QEMU. Random sequences
+with these words added showed no difference from QEMU (34 batches of 400).
+
+Rejected: FRECPS as `vfnmadd231ps`. It took 1.2 ns instead of 29, but ignores FPCR and the FPSR exception bits, and
+`jit_simd_recip` failed. That helper (FRECPS and FRECPE) took 0.55% of the thread and stays. Not measured: Umamusume with the
+change, other games.
+
 ## Setting bits with an exclusive loop (2026-12-21)
 
 Bifrost `32e45bb0` plus this change, Ryzen 7 5800X3D, Linux 7.3. In a live Umamusume session (screen not recorded) one
