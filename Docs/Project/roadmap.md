@@ -16,7 +16,7 @@ with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
 
 - Android is still experimental. Some media and system services are missing, and Google services come from microG.
 - Most gameplay testing has been on one AMD desktop. CI covers Ubuntu 24.04 without a display; Steam Deck Game Mode still needs verification.
-- Test more games through longer sessions, including a return to gameplay after ads and a restart with saves intact.
+- Test more games through longer sessions, including a restart with saves intact.
 
 ## Next release priorities
 
@@ -77,14 +77,15 @@ Existing named rootfs profiles and Android are unchanged.
   Android library.
 - Test install, play, settings, stop and start again, with longer sessions and several apps at once.
 
-### 5. Ads, WebView and windows
+### 5. Web pages and windows
 
-The [Solar Smash banner trace](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15)
-found that the ad SDK held on to detached WebViews. The maintainer reports the SDK issue is fixed;
-no follow-up run has confirmed it.
+Ads in games work, and so do links that open the browser and come back to the app.
 
-- Use the SDKs' test ads to check banner replacement, rewarded ads and the return to gameplay.
-- Check clicks, scrolling, text input and links that return from the browser to the app.
+When last measured, on December 15, Solar Smash used more and more memory as its banner ads changed. The [banner trace](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15)
+found that the ad SDK holds on to web views it no longer shows.
+
+- Check whether Bifrost can keep that memory from growing.
+- Check scrolling and text input in web pages inside apps.
 - On a live KDE Wayland desktop, change the display scale and check that game layers still line up.
   Check that games pause when minimised, rotate correctly and open maximised without shifting.
 - Check software Canvas redraws after a resize separately from GPU-rendered games.
