@@ -49,6 +49,12 @@ $(JIT_SWITCHES): FORCE
 $(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/CacheRecording.o: $(JIT_SWITCHES)
 $(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/CacheRecording.o: private CXXFLAGS += -I$(OBJDIR)/generated
 
+# The C++ FP helpers run in the guest's rounding mode (Source/System/Core/HostFloat.hpp), so the compiler must not
+# assume round-to-nearest in them.
+FROST_FP_OBJECTS := $(filter $(OBJDIR)/$(FROST_PREFIX)Source/Interpreter/FloatSIMD/% \
+                            $(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/CodeGen/Native/NativeSIMD.o,$(FROST_LIB_OBJECTS))
+$(FROST_FP_OBJECTS): private CXXFLAGS += -frounding-math
+
 # ── Checks ────────────────────────────────────────────────────────────────
 test-frost-cpu: $(FROST_LIB) $(FROST_TEST_OBJECTS)
 	$(CXX) -pthread $(FROST_TEST_OBJECTS) $(FROST_LIB) -ldl -o $(OBJDIR)/frost_cpu_api

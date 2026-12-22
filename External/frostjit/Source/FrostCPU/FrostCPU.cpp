@@ -9,6 +9,7 @@
 #include "FrostJIT/Runtime/Preemption.hpp"
 #include "Interpreter/Core/Interpreter.hpp"
 #include "System/Core/CPU.hpp"
+#include "System/Core/HostFloat.hpp"
 #include "System/Core/NativeLibc.hpp"
 #include "System/Core/SignalAbi.hpp"
 #include "System/Memory/Memory.hpp"
@@ -56,6 +57,19 @@ struct AddressSpace {
         for (auto [alias, length] : memory.executable_aliases(addr, size))
             arm64emu::frost_invalidate_range(*jit, alias, length, CodeInvalidation::CacheMaintenance);
     }
+};
+// The core expects the default MXCSR. The calling program may round or flush its own way, and gets that back.
+class CallerFloatScope {
+public:
+    CallerFloatScope() : saved_(arm64emu::read_mxcsr()) {
+        if (custom()) arm64emu::write_mxcsr(arm64emu::kMxcsrDefault);
+    }
+    ~CallerFloatScope() { if (custom()) arm64emu::write_mxcsr(saved_); }
+    CallerFloatScope(const CallerFloatScope&) = delete;
+    CallerFloatScope& operator=(const CallerFloatScope&) = delete;
+private:
+    bool custom() const { return (saved_ & ~arm64emu::kMxcsrStatus) != arm64emu::kMxcsrDefault; }
+    const unsigned saved_;
 };
 } // namespace
 
@@ -243,14 +257,16 @@ bool CPU::write(uint64_t addr, const void* data, size_t len) {
     if (!lock) return false;
     if (!len) return true;
     if (!data) return false;
+    bool stored = true;
     try {
         impl_->space->memory.write(addr, data, len);
-    } catch (const arm64emu::UnmappedMemory&) {
-        return false;
+    } catch (const arm64emu::UnmappedMemory& e) {
+        if (!e.uffd) return false;
+        stored = false;  // a mapped file got shorter: the bytes before the lost page may have changed
     }
     ++impl_->space->reservation_generation;
     impl_->space->invalidate(impl_->space->memory.data_address(addr), len);
-    return true;
+    return stored;
 }
 
 bool CPU::read(uint64_t addr, void* out, size_t len) const {
@@ -281,6 +297,7 @@ void CPU::reset() {
     std::memset(c.v, 0, sizeof(c.v));
     c.fpcr = 0;
     c.fpsr = 0;
+    c.dit = c.ssbs = false;
     c.tpidr_el0 = 0;
     c.tpidrro_el0 = 0;
     c.excl_clear();
@@ -304,6 +321,7 @@ void CPU::reset() {
 ExitReason CPU::run() {
     Impl& s = *impl_;
     std::shared_lock lock(s.space->execution);
+    const CallerFloatScope caller_float;
     s.begin_run();
     while (s.core.running) {
         if (s.stop_requested) { s.reason = ExitReason::Stopped; break; }
@@ -329,6 +347,7 @@ ExitReason CPU::run(uint64_t budget) {
     if (budget == 0) return run();
     Impl& s = *impl_;
     std::shared_lock lock(s.space->execution);
+    const CallerFloatScope caller_float;
     s.begin_run();
     uint64_t done = 0;
     while (done < budget && s.core.running && s.reason == ExitReason::None) {

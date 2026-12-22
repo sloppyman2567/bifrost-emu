@@ -106,6 +106,7 @@ public:
     // PR_SET_TAGGED_ADDR_CTRL: per thread, inherited by new threads and cleared by execve, as on Linux.
     // Data accesses ignore the top byte through Memory, whatever this says.
     bool tagged_addr_abi = false;
+    bool dit = false, ssbs = false;  // PSTATE bits the guest can set and read back; no effect here
     uint64_t timer_slack_ns = 50000;
     uint64_t timer_slack_default_ns = 50000;
     int tid = 1;

@@ -6,6 +6,7 @@
 // translation unit gets its own copy, as when they lived in Dispatch.cpp.
 #pragma once
 #include "System/Core/CPU.hpp"
+#include "System/Core/HostFloat.hpp"
 #include "Interpreter/Core/Interpreter.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
@@ -50,8 +51,8 @@ static inline void write_fp_s(CPU& cpu, int r, float f) {
 }
 // ── Half-precision (FP16) helpers ──────────────────────────────────────
 // IEEE 754 binary16: 1 sign + 5 exp + 10 mantissa. These follow Arm's
-// FPConvert with FPCR.AHP=0 and round-to-nearest-even (Linux defaults);
-// FPCR.RMode and FPSR exception flags are not modeled. `dn` is FPCR.DN.
+// FPConvert with FPCR.AHP=0 (the Linux default); FPSR exception flags are
+// not modeled. `dn` is FPCR.DN.
 static inline float h2f(uint16_t h, bool dn = false) {
     const uint32_t sign = static_cast<uint32_t>(h >> 15) << 31;
     const uint32_t exp  = (h >> 10) & 0x1F;
@@ -76,7 +77,7 @@ static inline float h2f(uint16_t h, bool dn = false) {
     float f; memcpy(&f, &fbits, 4); return f;
 }
 // One correctly rounded step (a single's conversion to double is exact).
-static inline uint16_t d2h(double d, bool dn = false) {
+static inline uint16_t d2h(double d, uint32_t fpcr) {
     uint64_t bits; memcpy(&bits, &d, 8);
     const uint16_t sign = static_cast<uint16_t>(bits >> 48) & 0x8000;
     const int exp = static_cast<int>(bits >> 52) & 0x7FF;
@@ -84,25 +85,28 @@ static inline uint16_t d2h(double d, bool dn = false) {
     if (exp == 0x7FF) {
         if (frac == 0) return sign | 0x7C00;
         // NaN: quiet bit plus the top payload bits.
-        return dn ? 0x7E00 : static_cast<uint16_t>(sign | 0x7E00 | (frac >> 42));
+        return (fpcr >> 25) & 1 ? 0x7E00 : static_cast<uint16_t>(sign | 0x7E00 | (frac >> 42));
     }
-    // Doubles below 2^-25 (including subnormal doubles) round to zero.
+    const unsigned rmode = (fpcr >> 22) & 3;
+    const bool away = (rmode == 1 && !sign) || (rmode == 2 && sign);  // an inexact result grows in magnitude
+    if (exp == 0 && (frac == 0 || ((fpcr >> 24) & 1))) return sign;  // zero, or a subnormal double under FPCR.FZ
+    // Below 2^-25 (subnormal doubles included): under half of the smallest half.
     const int e = exp - 1023;
-    if (exp == 0 || e < -25) return sign;
+    if (e < -25) return sign | away;
     const uint64_t m = frac | (1ULL << 52);
     int hexp = e + 15;
     const int shift = hexp > 0 ? 42 : 42 + (1 - hexp);  // keep 11 / fewer bits
     if (hexp <= 0) hexp = 0;
     uint64_t q = m >> shift;
     const uint64_t rem = m & ((1ULL << shift) - 1), halfway = 1ULL << (shift - 1);
-    if (rem > halfway || (rem == halfway && (q & 1))) ++q;
+    if (rmode == 0 ? rem > halfway || (rem == halfway && (q & 1)) : away && rem) ++q;
     if (hexp == 0) return static_cast<uint16_t>(sign | q);  // 0x400 = smallest normal
     if (q >> 11) { q >>= 1; ++hexp; }
-    if (hexp >= 0x1F) return sign | 0x7C00;  // overflow rounds to infinity
+    if (hexp >= 0x1F) return sign | (rmode == 0 || away ? 0x7C00 : 0x7BFF);  // overflow: infinity or the largest half
     return static_cast<uint16_t>(sign | hexp << 10 | (q & 0x3FF));
 }
-static inline uint16_t f2h(float f, bool dn = false) {
-    return d2h(static_cast<double>(f), dn);
+static inline uint16_t f2h(float f, uint32_t fpcr) {
+    return d2h(static_cast<double>(f), fpcr);
 }
 // ── FP→int conversion with ARM saturation semantics ──────────────────
 // A C++ static_cast<int64_t>/<uint64_t> of a double in [2^63, 2^64) (or
@@ -138,9 +142,11 @@ static inline uint64_t fp_to_unsigned_sat(double v, bool is_64bit) {
 // rounded AWAY from the exact value (e.g. 0x3FEFFFFFFFFFFFFF casts up
 // to 1.0f; OR'ing makes it larger than the input instead of
 // truncating to 0x3F7FFFFF).
-static inline float fp_to_f32_rto(double dv) {
+static inline float fp_to_f32_rto(double dv, uint32_t fpcr) {
     float fv = static_cast<float>(dv);
     if (!std::isfinite(dv)) return fv;               // NaN / ±inf pass through
+    if ((fpcr & (1u << 24)) && std::fabs(dv) < std::numeric_limits<float>::min())
+        return std::copysign(0.0f, fv);              // FPCR.FZ
     if (std::isinf(fv)) {                            // overflow → FPMaxNormal
         uint32_t u = std::signbit(fv) ? 0xFF7FFFFFu : 0x7F7FFFFFu;
         memcpy(&fv, &u, 4);
@@ -158,7 +164,9 @@ static inline float fp_to_f32_rto(double dv) {
     }
     return fv;
 }
-// ── ARM FP special cases (FPCR.DN=0, FZ=0, as Linux runs guests) ───────
+// ── ARM FP special cases ───────────────────────────────────────────────
+// FPCR.RMode and FZ come from MXCSR, which matches the guest's FPCR while
+// these run (HostFloat.hpp); FPCR.DN is an argument.
 // Plain C++ arithmetic follows x86: with two NaN operands the result takes
 // whichever payload the generated code's operand order selects (and the
 // compiler may commute a + b), and invalid operations return x86's
@@ -204,6 +212,11 @@ template <typename T> static inline T fp_neg(T v) {
 template <typename T> static inline T fp_abs(T v) {
     return fp_from<T>(fp_bits(v) & ~FpTraits<T>::kSign);
 }
+// The operand as FPCR.FZ makes the host see it. Then a subnormal equals zero, but an operation that selects an operand
+// would still return its bits.
+template <typename T> static inline T fp_flushed(T v) {
+    return v == 0 ? fp_from<T>(fp_bits(v) & FpTraits<T>::kSign) : v;
+}
 // FPProcessNaNs: true, with the NaN to return, when an operand is a NaN.
 template <typename T> static inline bool arm_process_nans(T a, T b, T& out) {
     if (fp_is_snan(a)) { out = fp_quiet(a); return true; }
@@ -236,6 +249,12 @@ static inline int arm_frint_vector_mode(uint32_t op) {
         case 0x0EA18800: return 6; default: return -1;
     }
 }
+// Nearest, ties to even, whatever the current rounding mode is. A value with
+// a fraction of one half is exact in the next halving, which finds the even one.
+template <typename T> static inline T round_to_even(T a) {
+    const T r = std::round(a);
+    return std::fabs(r - a) == T(0.5) ? 2 * std::round(a / 2) : r;
+}
 // FPRoundInt for one lane with an instruction-specified rounding mode.
 // NaNs are quieted, or give the default NaN when FPCR.DN is set.
 template <typename T> static inline T arm_frint(int mode, T a, bool dn) {
@@ -245,7 +264,7 @@ template <typename T> static inline T arm_frint(int mode, T a, bool dn) {
         case 2: return std::floor(a);
         case 4: return std::trunc(a);
         case 6: return std::ceil(a);
-        default: return std::rint(a);
+        default: return round_to_even(a);
     }
 }
 // FRINTI and FRINTX round using guest FPCR.RMode. Work on the IEEE bits
@@ -298,6 +317,10 @@ template <typename T> static inline T arm_fp_binop_raw(ArmFpOp op, T a, T b) {
     }
     T nan;
     if (arm_process_nans(a, b, nan)) return op == ArmFpOp::Abd ? fp_abs(nan) : nan;
+    if (op == ArmFpOp::Max || op == ArmFpOp::Min) {
+        a = fp_flushed(a);
+        b = fp_flushed(b);
+    }
     switch (op) {
         case ArmFpOp::Add: return arm_fp_result(a + b);
         case ArmFpOp::Sub: return arm_fp_result(a - b);
@@ -351,14 +374,6 @@ template <typename T> static inline T arm_fp_sqrt(T a, bool dn = false) {
     if (a < 0) return fp_default_nan<T>();
     return std::sqrt(a);
 }
-// MXCSR carries the rounding mode, the exception status flags and the
-// flush-to-zero bits, so the host FP environment costs two instructions to
-// save and take instead of four libm calls.
-static inline unsigned read_mxcsr() { unsigned v; __asm__ volatile("stmxcsr %0" : "=m"(v)); return v; }
-static inline void write_mxcsr(unsigned v) { __asm__ volatile("ldmxcsr %0" : : "m"(v)); }
-constexpr unsigned kMxcsrStatus = 0x3Fu;    // bits 0-5: invalid, denormal, div-zero, overflow, underflow, inexact
-constexpr unsigned kMxcsrRound  = 0x6000u;  // bits 13-14: rounding control
-
 // Reciprocal estimate/refinement instructions and the vector FCVT* forms take
 // their rounding mode from FPCR, not from the ambient host one. Keep the host
 // environment private to this instruction and accumulate its exceptions in the
@@ -386,16 +401,16 @@ struct RecipFpEnv {
         }
         write_mxcsr(saved);
     }
-    // FPCR.RMode {nearest, +inf, -inf, zero} → MXCSR.RC {nearest, down, up, zero}.
     // The status flags start clear, so what the destructor reads is this
     // instruction's own exceptions.
     void take_rounding(unsigned mode) {
-        static const unsigned kRc[4] = {0u, 2u, 1u, 3u};
-        write_mxcsr((saved & ~(kMxcsrStatus | kMxcsrRound)) | (kRc[mode & 3] << 13));
+        write_mxcsr((saved & ~(kMxcsrStatus | kMxcsrRound)) | mxcsr_rounding(mode));
     }
 };
 template <typename T> static inline T recip_input(CPU& cpu, T value) {
-    if ((cpu.fpcr & (1u << 24)) && std::fpclassify(value) == FP_SUBNORMAL) {
+    // From the bits: under FPCR.FZ the host classifies a subnormal as zero.
+    const auto magnitude = fp_bits(value) & ~FpTraits<T>::kSign;
+    if ((cpu.fpcr & (1u << 24)) && magnitude && magnitude < fp_bits(std::numeric_limits<T>::min())) {
         cpu.fpsr |= 1u << 7; // FPCR.FZ: input denormal cumulative exception
         return fp_from<T>(fp_bits(value) & FpTraits<T>::kSign);
     }
@@ -417,16 +432,18 @@ template <typename T> static inline T arm_recip_step(CPU& cpu, T a, T b, bool sq
     if (std::isinf(a) || std::isinf(b)) return a * b;
     // Halve an operand EXACTLY before the fused add, not a rounded result:
     // fma(a,b,3)/2 can overflow even when the final result is representable.
-    // A normal with exponent >= 2, or an even significand, halves exactly.
+    // A normal with exponent >= 2, or an even significand, halves exactly. Under
+    // FPCR.FZ the half has to stay normal too, or the host would flush it.
     constexpr int fraction = sizeof(T) == 4 ? 23 : 52;
     constexpr uint64_t exp_mask = sizeof(T) == 4 ? 255 : 2047;
-    auto halves_exactly = [](T v) {
+    const bool flush = cpu.fpcr & (1u << 24);
+    auto halves_exactly = [flush](T v) {
         auto bits = fp_bits(v);
-        return ((bits >> fraction) & exp_mask) >= 2 || !(bits & 1);
+        return ((bits >> fraction) & exp_mask) >= 2 || (flush ? v == 0 : !(bits & 1));
     };
     if (halves_exactly(a)) return std::fma(std::ldexp(a, -1), b, T(1.5));
     if (halves_exactly(b)) return std::fma(a, std::ldexp(b, -1), T(1.5));
-    // Both operands are tiny odd significands: their nonzero product is
+    // Both operands are tiny: their nonzero product is
     // much smaller than an ulp of 1.5, but still affects directed rounding.
     cpu.fpsr |= 16u;
     const bool negative = ((fp_bits(a) ^ fp_bits(b)) & FpTraits<T>::kSign) != 0;

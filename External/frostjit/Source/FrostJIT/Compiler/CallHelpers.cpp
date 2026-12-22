@@ -164,8 +164,32 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
         cold.push_back(emit_jcc_rel32_placeholder(5));
         patch_jcc_rel32(same_page, static_cast<int32_t>(code_buf_used_ - (same_page + 6)));
     }
+    // Accesses without a recovery stub of their own touch both ends of the span first. A page that went away with the
+    // end of its file then faults here, where the cold path below still has the state before the instruction.
+    std::vector<size_t> probes;
+    if (!recoverable && fault_sites_ && inst.arm_pc) {
+        load_vreg_to_reg(RAX, address);
+        if (offset) {
+            emit_mov_imm64(RDX, offset);
+            emit_add_reg(RAX, RDX);
+        }
+        emit_untag_data_address(RAX);
+        for (unsigned at : {0u, size - 1}) {
+            append_fault_site(code_buf_used_, 0);
+            if (code_buf_overflow_) break;
+            probes.push_back(fault_last_site_);
+            emit_byte(rex(false, false, false, true));  // movzx ecx, byte [window + rax + at]
+            emit_byte(0x0F); emit_byte(0xB6);
+            emit_modrm_sib_win(RCX, RAX, static_cast<int32_t>(at));
+            if (size == 1) break;
+        }
+    }
     size_t hot = emit_jmp_rel32_placeholder();
     const size_t cold_offset = code_buf_used_;
+    for (size_t site : probes) {
+        const uint64_t entry = fault_sites_[site].load(std::memory_order_relaxed);
+        fault_sites_[site].store((entry & ~uint64_t(UINT32_MAX)) | cold_offset, std::memory_order_relaxed);
+    }
     for (size_t p : cold)
         patch_jcc_rel32(p, static_cast<int32_t>(cold_offset - (p + 6)));
     if (!recoverable) { emit_pop(RDX); emit_pop(RCX); emit_pop(RAX); }

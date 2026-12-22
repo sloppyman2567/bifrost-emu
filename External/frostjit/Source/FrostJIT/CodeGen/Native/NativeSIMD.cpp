@@ -242,7 +242,7 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
                 put_fp(out, i, h2f(static_cast<uint16_t>(get(n, (q ? 4 : 0) + i, 2)), dn));
         } else {
             if (q) std::memcpy(out.bytes, d.bytes, 8);
-            for (unsigned i = 0; i < 4; i++) put(out, (q ? 4 : 0) + i, 2, f2h(fp<float>(n, i), dn));
+            for (unsigned i = 0; i < 4; i++) put(out, (q ? 4 : 0) + i, 2, f2h(fp<float>(n, i), cpu->fpcr));
         }
     } else if constexpr(K==NativeSimdKind::HalvingAdd) {
         // SHADD/UHADD, SRHADD/URHADD and SHSUB/UHSUB: the sum or difference of the extended

@@ -502,8 +502,17 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
             (load ? Memory::GUEST_PROT_READ : Memory::GUEST_PROT_WRITE);
         const auto passed = emit_guard_page_checks(effective, temp, page, 16 * count,
                                                    required, required | Memory::GUEST_PAGE_UFFD_MISSING, true);
+        const size_t failed = code_buf_used_;
         emit_memory_fault_exit(inst, false);
         patch_guard_jumps(passed, code_buf_used_);
+        // The transfers have no fault sites. As in emit_memory_guard, touch both ends of the span first, so a page lost
+        // to a shortened file faults while the state is still the one before the instruction.
+        for (const unsigned at : {0u, 16 * count - 1}) {
+            append_fault_site(code_buf_used_, failed);
+            emit_byte(rex(false, temp >= 8, effective >= 8, true));  // movzx temp, byte [WIN_REG + effective + at]
+            emit_byte(0x0F); emit_byte(0xB6);
+            emit_modrm_sib_win(temp, effective, static_cast<int32_t>(at));
+        }
         for (unsigned i = 0; i < count; ++i) {
             const int v = (reg + i) & 31;
             const int xmm = vec_xmm(v);

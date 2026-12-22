@@ -75,7 +75,7 @@ bool interp_exec_simd_three(ExecutionContext& ctx, const SimdDpFields& f, CPU& c
             const uint64_t raw = i < 2 ? cpu.v[rn].lo : cpu.v[rn].hi;
             const uint32_t bits = static_cast<uint32_t>(raw >> (32 * (i & 1)));
             float value; memcpy(&value, &bits, 4);
-            result |= static_cast<uint64_t>(f2h(value, dn)) << (16 * i);
+            result |= static_cast<uint64_t>(f2h(value, cpu.fpcr)) << (16 * i);
         }
         if (Q) cpu.v[rd].hi = result;
         else { cpu.v[rd].lo = result; cpu.v[rd].hi = 0; }
@@ -135,7 +135,7 @@ bool interp_exec_simd_three(ExecutionContext& ctx, const SimdDpFields& f, CPU& c
             uint64_t raw = (i == 0) ? cpu.v[rn].lo : cpu.v[rn].hi;
             double dv;
             memcpy(&dv, &raw, 8);
-            float fv = rto ? arm_fp_dn(fp_to_f32_rto(dv), dn)
+            float fv = rto ? arm_fp_dn(fp_to_f32_rto(dv, cpu.fpcr), dn)
                            : arm_fp_convert<float>(dv, dn);
             memcpy(&out[i], &fv, 4);
         }

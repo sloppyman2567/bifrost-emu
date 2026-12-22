@@ -31,7 +31,7 @@
 namespace arm64emu {
 // Unsigned 64-bit integer to XMM0. Both arms use the same reserved registers.
 // Unsigned x >= 2^63 halves with a sticky low bit, converts, and doubles:
-// y = (x >> 1) | (x & 1) keeps round-to-nearest-even exact in one rounding
+// y = (x >> 1) | (x & 1) keeps every rounding mode exact in one rounding
 // (the GCC/LLVM lowering). cvt(x - 2^63) + 2^63 rounds twice (1-ULP errors).
 void FrostJIT::emit_u64_to_fp_xmm0(bool is_double, int value, int low) {
     const uint8_t prefix = is_double ? 0xF2 : 0xF3;
@@ -76,6 +76,19 @@ void FrostJIT::emit_fp_round_away(bool is_double) {
     emit_byte(is_double ? 0xF2 : 0xF3); emit_byte(0x0F); emit_byte(0x58); emit_byte(0xC8);
     patch_jcc_rel32(keep, static_cast<int32_t>(code_buf_used_ - (keep + 6)));
     emit_byte(0x0F); emit_byte(0x28); emit_byte(0xC1); // XMM0=rounded XMM1
+}
+// x86 MIN/MAX return the bits of a subnormal operand even when MXCSR.DAZ compares it as zero; Arm returns the flushed
+// operand. Under guest FPCR.FZ, multiply every lane by 1.0, which flushes a subnormal and is exact for the rest.
+void FrostJIT::emit_fp_minmax_flush(bool is_double) {
+    emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, FPCR_OFF); // test dword [FPCR], imm32
+    emit_u32(1u << 24);
+    const size_t keep = emit_jcc_rel32_placeholder(4);      // JZ
+    sse2_op(0x76, 2, 2);                                    // pcmpeqd xmm2, xmm2
+    sse2_imm(is_double ? 0x73 : 0x72, 2, 6, is_double ? 54 : 25);  // psllq / pslld
+    sse2_imm(is_double ? 0x73 : 0x72, 2, 2, 2);             // psrlq / psrld: 1.0 in every lane
+    if (is_double) sse2_op(0x59, 0, 2);                     // mulpd xmm0, xmm2
+    else sse_fp(0x59, 0, 2);                                // mulps xmm0, xmm2
+    patch_jcc_rel32(keep, static_cast<int32_t>(code_buf_used_ - (keep + 6)));
 }
 // ── FrostJIT::compile_ir_inst_fp_ ──────────────────────────────────────
 // Handles all FP_* and SIMD_* IR ops. Returns true if the op was

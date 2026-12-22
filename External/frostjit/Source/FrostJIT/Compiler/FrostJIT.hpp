@@ -2373,6 +2373,8 @@ private:
     void emit_fp_round_away(bool is_double); // XMM0 in/out; scratch XMM1/2, RAX/RCX
     // Both GPRs are scratch. The input arrives in value, the result leaves in XMM0.
     void emit_u64_to_fp_xmm0(bool is_double, int value, int low);
+    void emit_flag_op(SystemOp op);  // CFINV/AXFLAG/XAFLAG on cpu.nzcv_host; scratch RAX/RCX and the host flags
+    void emit_fp_minmax_flush(bool is_double); // XMM0 in/out; scratch XMM2; clobbers the host flags
     bool compile_ir_inst_fp_(const IRInst& inst);
     bool fp_handled_ = false;  // reset before each compile_ir_inst_fp_ call
     // ── FP-arithmetic / SIMD sub-dispatchers (split out of

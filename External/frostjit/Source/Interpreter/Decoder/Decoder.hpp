@@ -42,8 +42,6 @@ enum class InstClass : uint16_t {
     SVC,            // supervisor call (syscall)
     BRK,            // breakpoint (fatal in our emulator)
     HLT,            // halt (used as exit in baremetal)
-    MSR,            // move to system register
-    MRS,            // move from system register
     CLREX,          // clear exclusive monitor
     BARRIER,        // DSB/DMB/ISB/NOP/YIELD (hint space)
     // Data processing - immediate
@@ -146,8 +144,8 @@ enum class InstClass : uint16_t {
     SMC_IMM,        // SMC #imm (error in user mode)
     BRK_IMM,        // BRK #imm
     HLT_IMM,        // HLT #imm
-    MSR_SYS,        // MSR <sysreg>, Xt
-    MRS_SYS,        // MRS Xt, <sysreg>
+    MSR_SYS,        // MSR and SYS: register writes, cache lines, PSTATE changes (d.sys)
+    MRS_SYS,        // MRS Xt, <sysreg> (d.sys)
     HINT,           // NOP/WFE/WFI/SEV/YIELD and DMB/DSB/ISB
     // BARRIER already declared above
     CLREX_INST,     // CLREX
@@ -170,6 +168,17 @@ constexpr unsigned data_memory_barrier_types(uint32_t raw) {
     const unsigned types = (raw >> 8) & 3;
     return types == 0 ? 3 : types;
 }
+// What an MRS_SYS or MSR_SYS instruction names. decode() accepts only these, and only in the directions EL0 may use:
+// any other system register or operation is undefined there, never a zero or a no-op.
+enum class SystemOp : uint8_t {
+    None,
+    TPIDR, TPIDRRO, NZCV, FPCR, FPSR, DIT, SSBS,
+    CONSTANT,     // identification register: the value is imm_u
+    COUNTER,      // CNTVCT_EL0
+    CACHE_LINE,   // IC IVAU and the DC clean operations
+    ZERO_BLOCK,   // DC ZVA
+    CFINV, AXFLAG, XAFLAG,
+};
 // ── Decoded instruction ─────────────────────────────────────────────────
 // All fields extracted from a 32-bit ARM64 instruction word. The decoder
 // fills these; the interpreter reads them. The interpreter NEVER does bit
@@ -256,13 +265,18 @@ struct DecodedInst {
     bool     post_indexed = false;      // true if the base register is updated
     bool     is_sub = false;    // SUB vs ADD (various groups)
     // ── System registers (MSR/MRS) ──
-    uint8_t  sys_op0 = 0;
-    uint8_t  sys_op1 = 0;
-    uint8_t  sys_crn = 0;
-    uint8_t  sys_crm = 0;
-    uint8_t  sys_op2 = 0;
-    bool     sys_L = false;     // 0=MSR (write), 1=MRS (read)
+    // MSR DIT/SSBS, #imm keeps its value in imm_u, shifted to the register's bit, and sets is_register to false.
+    SystemOp sys = SystemOp::None;
 };
+constexpr uint64_t kZvaBlock = 64;  // DC ZVA
+constexpr unsigned kDitBit = 24, kSsbsBit = 12;  // in the registers of the same name
+// CNTVCT_EL0 counts the nanoseconds of the host's CLOCK_MONOTONIC. Armv8.6 fixes the rate at 1 GHz too.
+constexpr uint64_t kCounterHz = 1000000000;
+// The registers and flag operations generated code handles in place (IROp::MRS and IROp::MSR). An FPCR write also has to change the
+// host's rounding mode, which the return from an interpreter step does (HostFloat.hpp).
+constexpr bool is_native_mrs(SystemOp op) { return op >= SystemOp::TPIDR && op <= SystemOp::FPSR; }
+constexpr bool is_flag_op(SystemOp op) { return op >= SystemOp::CFINV && op <= SystemOp::XAFLAG; }
+constexpr bool is_native_msr(SystemOp op) { return (is_native_mrs(op) && op != SystemOp::FPCR) || is_flag_op(op); }
 // ── Decode function ─────────────────────────────────────────────────────
 // Pure function: extracts fields from `inst` into `d`. No execution.
 // Returns true if the instruction was recognized, false if UNKNOWN.

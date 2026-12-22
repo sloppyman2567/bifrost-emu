@@ -49,6 +49,34 @@ void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
         if (!preserve_gprs) invalidate_host_regs(scratch);
     }
 }
+// CFINV, AXFLAG and XAFLAG on the image in memory (N15 Z14 V0, and bit 8 = NOT C).
+void FrostJIT::emit_flag_op(SystemOp op) {
+    if (op == SystemOp::CFINV) {
+        emit_byte(0x81); emit_modrm_disp(6, CPU_REG, NZCV_OFF); emit_u32(kHostC);  // xor dword [nzcv], C
+        return;
+    }
+    flush_invalidate_host_regs((1u << RAX) | (1u << RCX));
+    if (op == SystemOp::AXFLAG) {
+        // N = 0, Z = Z | V, C = C & !V, V = 0: V sets both Z and NOT C.
+        emit_load32(RAX, CPU_REG, NZCV_OFF);
+        emit_byte(0x89); emit_byte(0xC1);                                   // mov ecx, eax
+        emit_byte(0x83); emit_byte(0xE1); emit_byte(kHostV);                // and ecx, V
+        emit_byte(0x69); emit_byte(0xC9); emit_u32(kHostZ | kHostC);        // imul ecx, ecx, Z|C
+        emit_byte(0x25); emit_u32(kHostZ | kHostC);                         // and eax, Z|C
+        emit_byte(0x09); emit_byte(0xC8);                                   // or eax, ecx
+    } else {
+        // N = !C & !Z, Z = Z & C, C = C | Z, V = !C & Z: a table of four 16-bit images, indexed by Z:NOT C. The
+        // multiply and shift put NOT C at bit 4 and Z at bit 5; Z's other product (bit 10) is outside SHR's count.
+        constexpr uint64_t images = uint64_t(kHostN | kHostC) << 16 | uint64_t(kHostZ) << 32 | uint64_t(kHostV) << 48;
+        emit_load32(RCX, CPU_REG, NZCV_OFF);
+        emit_byte(0x81); emit_byte(0xE1); emit_u32(kHostZ | kHostC);        // and ecx, Z|C
+        emit_byte(0x69); emit_byte(0xC9); emit_u32(0x84);                   // imul ecx, ecx, 0x84
+        emit_byte(0xC1); emit_byte(0xE9); emit_byte(11);                    // shr ecx, 11
+        emit_mov_imm64(RAX, images);
+        emit_byte(0x48); emit_byte(0xD3); emit_byte(0xE8);                  // shr rax, cl
+    }
+    emit_store32(CPU_REG, NZCV_OFF, RAX);
+}
 // ── NZCV left out of memory ─────────────────────────────────────────────
 // A guarded access needs NZCV in memory only for its fault exit, and the gate compare overwrites RFLAGS, so clobber_flags used to pack
 // the flags before every access while they were live. Between here and the next full flag setter (ADDS, SUBS, TST) of the block, if

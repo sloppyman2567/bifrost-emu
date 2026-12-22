@@ -6,6 +6,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
+#include "System/Core/HostFloat.hpp"
 #include <cstdint>
 #include <cstdio>
 namespace arm64emu {
@@ -15,6 +16,7 @@ namespace arm64emu {
 extern "C" uint64_t jit_call_helper(CPU* cpu, ExecutionContext* emu, uint64_t target_pc) {
     uint64_t return_pc = cpu->regs[30];  // LR set by BL_CALL's STORE_REG
     cpu->pc = target_pc;
+    const HostFloatCall host_float(*cpu);
     // BIFROST_INTERP_BL_CALL=1: run every BL_CALL/BLR_CALL callee through
     // the interpreter (bisection gate — confirms corruption originates in a
     // callee block, which jit_call_helper dispatches WITHOUT the run_block
@@ -106,10 +108,9 @@ extern "C" uint64_t jit_call_helper(CPU* cpu, ExecutionContext* emu, uint64_t ta
                 // Either way the flush also publishes the CPU's generated counts — a game's frame loop parked in this
                 // helper used to be invisible to the stats reporter.
                 if (!jit->block_stats_) FrostJIT::tls_stat_instr_ += ic;
-                if (__builtin_expect((++FrostJIT::tls_stat_exec_ & 0xFFFF) != 0, 1)) {
-                    cpu->pc = fn(cpu, emu);
-                } else {
-                    jit->flush_stat_tls(cpu);
+                if (__builtin_expect((++FrostJIT::tls_stat_exec_ & 0xFFFF) == 0, 0)) jit->flush_stat_tls(cpu);
+                {
+                    const GuestFloatScope float_scope(*cpu);
                     cpu->pc = fn(cpu, emu);
                 }
                 if (dbg_call_trace_) {

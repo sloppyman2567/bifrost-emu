@@ -12,6 +12,7 @@
 #include "FrostJIT/IR/IR.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
+#include "System/Core/HostFloat.hpp"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +35,10 @@ struct ProfRunGuard {
     }
     ~ProfRunGuard() { if (active_) prof_in_run_block = saved_; }
 };
+static inline uint64_t run_generated(uint64_t (*fn)(CPU*, ExecutionContext*), CPU& cpu, ExecutionContext& emu) {
+    const GuestFloatScope float_scope(cpu);
+    return fn(&cpu, &emu);
+}
 void FrostJIT::bind_ibl(CPU& cpu) {
     sync_dispatch_cache();
     if (!tls_ibl_) {
@@ -147,10 +152,10 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
         if (!block_stats_) tls_stat_instr_ += tls_last_block_.instr_count;
         ibl_note(pc, tls_last_block_.chain);
         if (__builtin_expect((++tls_stat_exec_ & 0xFFFF) != 0, 1)) {
-            return tls_last_block_.fn(&cpu, &emu);
+            return run_generated(tls_last_block_.fn, cpu, emu);
         }
         flush_stat_tls(&cpu);
-        return tls_last_block_.fn(&cpu, &emu);
+        return run_generated(tls_last_block_.fn, cpu, emu);
     }
     // inline cache for block-to-block transitions.
     // Catches the common case of sequential block-to-block transitions
@@ -172,10 +177,10 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
             if (!block_stats_) tls_stat_instr_ += cached_count;
             ibl_note(pc, cached_chain);
             if (__builtin_expect((++tls_stat_exec_ & 0xFFFF) != 0, 1)) {
-                return cached_fn(&cpu, &emu);
+                return run_generated(cached_fn, cpu, emu);
             }
             flush_stat_tls(&cpu);
-            return cached_fn(&cpu, &emu);
+            return run_generated(cached_fn, cpu, emu);
         }
     }
     // ── Shared-JIT locking strategy ────────────────────────────────
@@ -611,7 +616,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
                 ~IblGuard() { cpu.jit_ibl_table = saved; }
             } guard{cpu, cpu.jit_ibl_table};
             cpu.jit_ibl_table = nullptr;
-            jit_next = entry.fn(&cpu, &emu);
+            jit_next = run_generated(entry.fn, cpu, emu);
         }
         cpu.pc = jit_next;
         // Save the JIT's umask value, restore pre-JIT for the interpreter.
@@ -905,7 +910,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
     // cpu.exit_code = 128+11 = 139 and cpu.running = false.
     uint64_t next_pc;
     try {
-        next_pc = entry.fn(&cpu, &emu);
+        next_pc = run_generated(entry.fn, cpu, emu);
     } catch (UnmappedMemory& e) {
         // Deliver SIGSEGV to the guest with fault address + si_code.
         // If a handler is installed, raise_signal sets up the handler

@@ -50,6 +50,13 @@ The speedups here come from small tests. Game frame rates haven't been compared 
   instructions per pass instead of 15. Timings didn't change measurably.
 - Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
   with `userfaultfd`.
+- Fixed ARM instructions that ran without an error but gave wrong results:
+  - Floating-point math now follows the rounding mode and flush-to-zero setting the program picks.
+  - Programs that read the CPU's timer directly get the time instead of 0.
+  - `dc zva` clears memory and the flag instructions (`cfinv`, `axflag`, `xaflag`) change the flags. Both did nothing before.
+- Instructions and system registers that FrostJIT doesn't support now stop the program with an illegal instruction error, as on
+  a real CPU, instead of being skipped.
+- If another program shortens a file that the guest has mapped, the guest gets the error. Bifrost used to crash.
 
 ### Graphics
 

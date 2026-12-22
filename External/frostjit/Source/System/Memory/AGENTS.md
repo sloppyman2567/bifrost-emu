@@ -67,6 +67,12 @@ State shared between them goes in `MemoryInternal.hpp`.
   A new shared alias must clear it under exclusive `mu_` before the host mapping changes, as `map_file` does.
   Anonymous MAP_SHARED mappings are not covered: they are private memory today, so a fork child does not share them.
 - `set_late_tag_strip` only orders the JIT's tag strip and bound compare (`FrostJIT::lazy_tags`); it never changes a result.
+- A file can get shorter while mapped, and the host then raises SIGBUS for the lost pages. `PAGE_FILE` (0x08) marks every
+  page in `file_pages_`: `map_file` sets it, `detach_file_locked` clears it and `set_mapping_locked` keeps it. `check_access`
+  returns whether it saw one, and a C++ access to guest memory must then call `check_file_pages` (one instruction, up to 64
+  bytes) or `copy_file_pages` (longer) first. Both recover through `host_access_recovery` in the JIT's SIGBUS handler, so
+  software-guard mode has no protection. Probing every page instead cost the interpreter 45%. A file cut by another
+  process between `check_file_pages` and the access still raises SIGBUS; mremap's private copies are not covered either.
 - `data_address` strips a tag only under data TBI (accesses); `untagged_address`
   always does, for the memory-management syscalls (see the syscall guide).
 - MADV_REMOVE punches writable shared file mappings; reject unsupported,

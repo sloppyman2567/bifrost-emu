@@ -539,7 +539,7 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
         auto round_d = [&](double v) -> double {
             if (is_away) return std::round(v);      // A: ties away from zero
             switch (rmode) {
-                case 0: return std::nearbyint(v);   // N (nearest-even)
+                case 0: return round_to_even(v);    // N (nearest-even)
                 case 1: return std::ceil(v);        // P
                 case 2: return std::floor(v);       // M
                 default: return v;                  // Z (trunc — identity)
@@ -548,7 +548,7 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
         auto round_s = [&](float v) -> double {
             if (is_away) return std::round(v);      // A: ties away from zero
             switch (rmode) {
-                case 0: return std::nearbyint(v);   // N (nearest-even)
+                case 0: return round_to_even(v);    // N (nearest-even)
                 case 1: return std::ceil(v);        // P
                 case 2: return std::floor(v);       // M
                 default: return v;                  // Z (trunc — identity)
@@ -585,19 +585,19 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
         write_fp_d(cpu, rd, arm_fp_convert<double>(read_fp_s(cpu, rn), (cpu.fpcr >> 25) & 1)); return;
     }
     // FCVT H — half-precision conversions through the FPConvert helpers in
-    // FloatCommon.hpp (exact widening, round-to-nearest-even narrowing,
+    // FloatCommon.hpp (exact widening, narrowing as FPCR.RMode says,
     // quieted NaN payloads, FPCR.DN). Common case is musl's printf path,
     // which sometimes uses FCVT Hn, Dn for hex-float formatting.
     if ((op & 0xFFFFFC00) == 0x1E63C000) { // FCVT Hd, Dn (D → H)
         // Half is stored in low 16 bits of v_lo.
         double d = read_fp_d(cpu, rn);
-        uint16_t hbits = d2h(d, (cpu.fpcr >> 25) & 1);
+        uint16_t hbits = d2h(d, cpu.fpcr);
         cpu.v[rd].lo = hbits; cpu.v[rd].hi = 0;
         return;
     }
     if ((op & 0xFFFFFC00) == 0x1E23C000) { // FCVT Hn, Sn (S → H)
         float f = read_fp_s(cpu, rn);
-        uint16_t hbits = f2h(f, (cpu.fpcr >> 25) & 1);
+        uint16_t hbits = f2h(f, cpu.fpcr);
         cpu.v[rd].lo = hbits; cpu.v[rd].hi = 0;
         return;
     }
@@ -899,7 +899,7 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
         uint64_t raw = cpu.v[rn].lo;
         double dv;
         memcpy(&dv, &raw, 8);
-        float fv = fp_to_f32_rto(dv);
+        float fv = arm_fp_dn(fp_to_f32_rto(dv, cpu.fpcr), (cpu.fpcr >> 25) & 1);
         uint32_t bits; memcpy(&bits, &fv, 4);
         cpu.v[rd].lo = bits;  // scalar writes clear the rest of Vd
         cpu.v[rd].hi = 0;

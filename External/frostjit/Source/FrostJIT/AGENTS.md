@@ -352,6 +352,11 @@ A new history section can make an older "not measured" or "next section" line wr
   Broadcast STP and multi-register lane forms keep `emit_memory_guard`. See `jit_neon_struct` for page-edge retries.
   The inline LD2–LD4 and ST2–ST4 emitter uses RAX for the address and RDX for shuffle masks. Update its
   scratch mask in `fixed_effects` if a new lowering uses any other GPR.
+- An access whose guard has no recovery stub (`emit_memory_guard` for pairs, structures and several lanes, and the register
+  lists in `compile_guarded_vector`) reads the first and last byte of its span in the guard, as registered fault sites that
+  lead to the guard's own cold path. A page lost to a shrinking file
+  faults there, with the state from before the instruction; the access itself has no site and would kill the process.
+  `test_truncated_file` in `Tests/Unit/frost_cpu_api.cpp` covers it.
 - `SIMD_SCALAR_DUP` overwrites the whole destination. Read the source first even for an alias
   and clear all bits above the selected element (`jit_scalar_dup`).
 - `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert
@@ -417,6 +422,11 @@ A new history section can make an older "not measured" or "next section" line wr
   result can use the exact scale as the upper-lane source of VEX scalar multiply: MOVD/MOVQ
   already cleared those bits. Keep the lo-only cache's separate architectural high-half write.
   `jit_int_fp_conv` checks both input and output widths and the complete vector contents.
+- Generated code runs with MXCSR matching guest FPCR.RMode and FZ (`HostFloat.hpp`). Enter it only through
+  `GuestFloatScope`. A helper it calls that may run a syscall, an interpreter step or more guest code needs
+  `HostFloatCall`, which also applies a changed FPCR on return; that is why `MSR FPCR` is an interpreter step. MIN/MAX
+  need `emit_fp_minmax_flush`. x86 FTZ tests for a tiny result after rounding and Arm before, so a result that rounds up
+  to the smallest normal is kept under FZ (known gap). FPSR exception flags are not collected from native arithmetic.
 - Scalar `FRINTI`/`FRINTX` use the nearest-even instruction only when guest FPCR.RMode and FZ
   admit it. Guard failure and NaNs share the usual FP cold step; the guard can only skip scratch
   work before the result write. `FRINTX` compares against the original lane and adds IXC to FPSR,
@@ -475,6 +485,7 @@ A new history section can make an older "not measured" or "next section" line wr
   vector emitters call for forms they cannot lower (64-bit SSHR/SSRA/SRSRA). `jit_neon` covers it.
 - A back edge may skip the NZCV store only when nothing in the loop can observe the previous iteration's flags before the first setter; a mid-block
   `cbz`/`tbz` exit can (`flags_loop_carried_`). A new kind of mid-block exit belongs in that scan. `jit_side_exit` covers it.
+  So does every new NZCV reader: `MRS` from NZCV and `is_flag_op` (`frost_cpu_api` covers both) and interpreter steps are there.
   The single-thread pinned countdown is an exception: its load guards preserve entry NZCV on the first trip and reconstruct the preceding
   subtraction's flags on repeat trips. Keep the entry counter snapshot outside the internal back edge. Don't admit flag readers or faultable
   instructions between the moved subtraction and its branch. `jit_countdown` covers both arithmetic paths and their exit flags.

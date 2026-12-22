@@ -6,15 +6,19 @@
 #include "FrostJIT/frost_cpu.h"
 #include <atomic>
 #include <barrier>
+#include <cfenv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <functional>
+#include <iterator>
 #include <sys/mman.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace frost;
 
@@ -183,6 +187,280 @@ static void test_host_mapping() {
         close(sealed);
     }
 #endif
+}
+
+static void test_partial_last_page() {
+    std::FILE* file = std::tmpfile();
+    CHECK(file != nullptr);
+    if (!file) return;
+    const int fd = fileno(file);
+    CHECK(ftruncate(fd, 4096 + 100) == 0);
+    CPU cpu;
+    CHECK(!cpu.map_shared(0, 8193, fd));  // a whole page beyond EOF
+    CHECK(!cpu.map_shared(0, 4096, fd, 8192));
+    CHECK(cpu.map_shared(0, 8192, fd));
+    const uint8_t mark = 0x5a;
+    uint8_t seen = 0;
+    CHECK(cpu.write(4096 + 99, &mark, 1));
+    CHECK(pread(fd, &seen, 1, 4096 + 99) == 1 && seen == mark);
+    CHECK(cpu.read(4096 + 100, &seen, 1) && seen == 0);
+    CHECK(cpu.write(8191, &mark, 1));
+    CHECK(lseek(fd, 0, SEEK_END) == 4096 + 100);
+    // An empty file has no page to map.
+    CHECK(ftruncate(fd, 0) == 0);
+    CPU other;
+    CHECK(!other.map_shared(0, 4096, fd));
+    std::fclose(file);
+}
+
+// A file that gets shorter than its mapping faults in the guest and fails in read/write; the host process lives on.
+static void test_truncated_file() {
+    std::FILE* file = std::tmpfile();
+    CHECK(file != nullptr);
+    if (!file) return;
+    const int fd = fileno(file);
+    CHECK(ftruncate(fd, 3 * 4096) == 0);
+    CPU cpu;
+    CHECK(cpu.map_shared(0x20000, 3 * 4096, fd));
+    const uint32_t code[] = {
+        0xf9400020, svc(),              // ldr x0, [x1]
+        0xf9000020, svc(),              // str x0, [x1]
+        0x4c400020, svc(),              // ld4 {v0.16b-v3.16b}, [x1]
+        0xc85f7c20, svc(),              // ldxr x0, [x1]
+        0x4866fc24, svc(),              // caspal x6, x7, x4, x5, [x1]
+        0xad400420, svc(),              // ldp q0, q1, [x1]
+        0xa9400c22, svc(),              // ldp x2, x3, [x1]
+        0x4c004020, svc(),              // st3 {v0.16b-v2.16b}, [x1]
+        0x4d608420, svc(),              // ld2 {v0.d-v1.d}[1], [x1]
+        0xd50b7421, svc(),              // dc zva, x1
+        0x4c402020, svc(),              // ld1 {v0.16b-v3.16b}, [x1]
+        0x4c00a020, svc(),              // st1 {v0.16b-v1.16b}, [x1]
+    };
+    CHECK(cpu.map(0x10000, 4096));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    CHECK(cpu.protect(0x10000, 4096, ReadExec));
+    std::vector<uint8_t> bytes(3 * 4096, 0x5a);
+    CHECK(cpu.write(0x20000, bytes.data(), bytes.size()));
+    CHECK(ftruncate(fd, 4096) == 0);
+    CHECK(cpu.read(0x20000, bytes.data(), 4096));
+    for (size_t len : {size_t{1}, size_t{16}, size_t{4096}}) {
+        CHECK(!cpu.read(0x21000, bytes.data(), len));
+        CHECK(!cpu.write(0x21000, bytes.data(), len));
+    }
+    CHECK(!cpu.read(0x20ff8, bytes.data(), 16));  // crosses into the lost page
+    CHECK(!cpu.write(0x20000, bytes.data(), bytes.size()));
+    auto run = [&](size_t index, uint64_t budget) {
+        cpu.set_pc(0x10000 + index * 4);
+        cpu.set_x(1, 0x21000);
+        return cpu.run(budget);
+    };
+    for (uint64_t budget : {0u, 20u})  // JIT, interpreter
+        for (size_t i = 0; i < std::size(code); i += 2) {
+            CHECK(run(i, budget) == ExitReason::MemoryFault);
+            CHECK(cpu.fault_address() == 0x21000 && cpu.get_pc() == 0x10000 + i * 4);
+        }
+    // A structure or register list that starts in the file and ends past it.
+    for (uint64_t start : {0x10010u, 0x10050u})  // the ld4, the ld1
+        for (uint64_t budget : {0u, 20u}) {
+            cpu.set_pc(start);
+            cpu.set_x(1, 0x20fe0);
+            CHECK(cpu.run(budget) == ExitReason::MemoryFault);
+            CHECK(cpu.fault_address() >= 0x21000 && cpu.fault_address() < 0x21020);
+        }
+    // Code on a lost page.
+    CHECK(cpu.protect(0x21000, 4096, ReadExec));
+    for (uint64_t budget : {0u, 20u}) {
+        cpu.set_pc(0x21000);
+        CHECK(cpu.run(budget) == ExitReason::MemoryFault);
+    }
+    CHECK(cpu.protect(0x21000, 4096, ReadWrite));
+    // Fresh memory in the place of the file no longer depends on it.
+    CHECK(cpu.unmap(0x22000, 4096) && cpu.map(0x22000, 4096));
+    CHECK(cpu.write(0x22000, bytes.data(), 4096) && cpu.read(0x22000, bytes.data(), 4096));
+    // The mapping works again when the file grows back.
+    CHECK(ftruncate(fd, 3 * 4096) == 0);
+    for (uint64_t budget : {0u, 20u})
+        for (size_t i = 0; i < std::size(code); i += 2) CHECK(run(i, budget) == ExitReason::SupervisorCall);
+    CHECK(cpu.write(0x20000, bytes.data(), bytes.size()));
+    std::fclose(file);
+}
+
+// DC ZVA zeroes the 64-byte block around its address, and DCZID_EL0 says so.
+static void test_zero_block() {
+    CPU cpu;
+    const uint32_t code[] = {
+        0xd53b00e0,         // mrs x0, dczid_el0
+        0xd50b7421,         // dc zva, x1
+        0xd2800021, svc(),  // mov x1, #1
+        0xd50b743f, svc(),  // dc zva, xzr
+    };
+    CHECK(cpu.map(0x10000, 4096) && cpu.map(0x20000, 4096));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    CHECK(cpu.protect(0x10000, 4096, ReadExec));
+    for (uint64_t budget : {0u, 20u}) {  // JIT, interpreter
+        std::vector<uint8_t> bytes(256, 0xff);
+        CHECK(cpu.write(0x20000, bytes.data(), bytes.size()));
+        cpu.set_pc(0x10000);
+        cpu.set_x(1, 0x2007f);
+        CHECK(cpu.run(budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(0) == 4 && cpu.get_x(1) == 1);
+        CHECK(cpu.read(0x20000, bytes.data(), bytes.size()));
+        for (size_t i = 0; i < bytes.size(); ++i) CHECK(bytes[i] == (i / 64 == 1 ? 0 : 0xff));
+        CHECK(cpu.protect(0x20000, 4096, Read));
+        cpu.set_pc(0x10004);
+        cpu.set_x(1, 0x20085);
+        CHECK(cpu.run(budget) == ExitReason::MemoryFault);
+        CHECK(cpu.fault_address() == 0x20080 && cpu.get_pc() == 0x10004);
+        CHECK(cpu.protect(0x20000, 4096, ReadWrite));
+        cpu.set_pc(0x10010);
+        CHECK(cpu.run(budget) == ExitReason::MemoryFault && cpu.fault_address() == 0);
+    }
+}
+
+static void test_system_instructions() {
+    CPU cpu;
+    CHECK(cpu.map(0x10000, 4096) && cpu.map(0x20000, 4096));
+    auto run = [&](const std::vector<uint32_t>& code, uint64_t budget) {
+        CHECK(cpu.protect(0x10000, 4096, ReadWrite));
+        CHECK(cpu.write(0x10000, code.data(), code.size() * 4));
+        CHECK(cpu.protect(0x10000, 4096, ReadExec));
+        cpu.set_pc(0x10000);
+        return cpu.run(budget);
+    };
+    auto monotonic = [] {
+        timespec t{};
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
+    };
+    for (uint64_t budget : {0u, 20u}) {  // JIT, interpreter
+        // mrs x0, cntvct_el0; mrs x1, cntvctss_el0; mrs x2, cntfrq_el0
+        const uint64_t before = monotonic();
+        CHECK(run({0xd53be040, 0xd53be0c1, 0xd53be002, svc()}, budget) == ExitReason::SupervisorCall);
+        CHECK(before <= cpu.get_x(0) && cpu.get_x(0) <= cpu.get_x(1) && cpu.get_x(1) <= monotonic());
+        CHECK(cpu.get_x(2) == 1000000000);
+        for (uint32_t flags = 0; flags < 16; ++flags) {
+            const bool z = flags & 4, c = flags & 2, v = flags & 1;
+            cpu.set_x(1, uint64_t(flags) << 28);
+            // msr nzcv, x1; cfinv | axflag | xaflag; mrs xN, nzcv
+            CHECK(run({0xd51b4201, 0xd500401f, 0xd53b4202, 0xd51b4201, 0xd500405f, 0xd53b4203,
+                       0xd51b4201, 0xd500403f, 0xd53b4204, svc()}, budget) == ExitReason::SupervisorCall);
+            CHECK(cpu.get_x(2) >> 28 == (flags ^ 2));
+            CHECK(cpu.get_x(3) >> 28 == ((z || v) * 4u + (c && !v) * 2u));
+            CHECK(cpu.get_x(4) >> 28 == ((!c && !z) * 8u + (z && c) * 4u + (c || z) * 2u + (!c && z) * 1u));
+        }
+        // cmp x1, x1; cfinv; cset x5, cs; cmp x1, x1; cset x6, cs
+        CHECK(run({0xeb01003f, 0xd500401f, 0x9a9f37e5, 0xeb01003f, 0x9a9f37e6, svc()}, budget) ==
+              ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(5) == 0 && cpu.get_x(6) == 1);
+        // Loops whose first instruction reads the flags of the previous pass (N and V before the first one):
+        // 0: mrs x2, nzcv; add x3, x3, x2, lsr #28; subs x0, x0, #1; b.ne 0b
+        const uint64_t loop_budget = budget * 100;
+        cpu.set_x(0, 50);
+        cpu.set_x(3, 0);
+        cpu.set_nzcv(0x90000000);
+        CHECK(run({0xd53b4202, 0x8b427063, 0xf1000400, 0x54ffffa1, svc()}, loop_budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(3) == 9 + 49 * 2);
+        // 0: axflag | xaflag | cfinv; adc x3, x3, xzr; subs x0, x0, #1; b.ne 0b
+        const uint32_t flag_ops[] = {0xd500405f, 0xd500403f, 0xd500401f};
+        const uint64_t carries[] = {49, 49, 1};
+        for (int i = 0; i < 3; ++i) {
+            cpu.set_x(0, 50);
+            cpu.set_x(3, 0);
+            cpu.set_nzcv(0x90000000);
+            CHECK(run({flag_ops[i], 0x9a1f0063, 0xf1000400, 0x54ffffa1, svc()}, loop_budget) ==
+                  ExitReason::SupervisorCall);
+            CHECK(cpu.get_x(3) == carries[i]);
+        }
+        // msr dit, #1; mrs x1, dit; msr dit, xzr; mrs x2, dit
+        CHECK(run({0xd503415f, 0xd53b42a1, 0xd51b42bf, 0xd53b42a2, svc()}, budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(1) == 1 << 24 && cpu.get_x(2) == 0);
+        // stllr x1, [x2]; ldlar x3, [x2]
+        cpu.set_x(1, 0x1122334455667788);
+        cpu.set_x(2, 0x20000);
+        CHECK(run({0xc89f7c41, 0xc8df7c43, svc()}, budget) == ExitReason::SupervisorCall);
+        CHECK(cpu.get_x(3) == 0x1122334455667788);
+        const uint32_t undefined[] = {
+            0xd53be020,  // mrs x0, cntpct_el0
+            0xd51bd060,  // msr tpidrro_el0, x0
+            0xd51be040,  // msr cntvct_el0, x0
+            0xd518c000,  // msr vbar_el1, x0
+            0xd508871f,  // tlbi vmalle1
+            0xd50b7460,  // dc gva, x0
+            0xdac10020,  // pacia x0, x1
+        };
+        for (uint32_t inst : undefined) {
+            CHECK(run({inst, svc()}, budget) == ExitReason::IllegalInstruction);
+            CHECK(cpu.get_pc() == 0x10000);
+        }
+    }
+}
+
+static void test_rounding_modes() {
+    CPU cpu;
+    const uint32_t code[] = {
+        0xd51b4400,           // msr fpcr, x0
+        0x1e611802,           // fdiv d2, d0, d1
+        0x1e6118c3,           // fdiv d3, d6, d1
+        0x1e603804,           // fsub d4, d0, d0
+        0x9e6000a6,           // fcvtns x6, d5
+        0x1e6440a7,           // frintn d7, d5
+        0x1e63c14b,           // fcvt h11, d10
+        0x1e6e09ac,           // fmul d12, d13, d14
+        0x1e702a0f,           // fadd d15, d16, d16
+        0x1e605a11,           // fmin d17, d16, d0
+        0x4ee0f612,           // fmin v18.2d, v16.2d, v0.2d
+        svc(),
+        0x1e611808,           // fdiv d8, d0, d1
+        bl_rel(12),           // the callee changes the mode for its caller, as fesetround does
+        0x1e611809, svc(),    // fdiv d9, d0, d1
+        0xd51b4401, 0xd65f03c0,  // msr fpcr, x1; ret
+    };
+    CHECK(cpu.map(0x10000, 4096));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    CHECK(cpu.protect(0x10000, 4096, ReadExec));
+    // By FPCR.RMode: nearest, +infinity, -infinity, zero. The values are QEMU's.
+    const uint64_t third[] = {0x3fd5555555555555, 0x3fd5555555555556, 0x3fd5555555555555, 0x3fd5555555555555};
+    const uint64_t minus_third[] = {0xbfd5555555555555, 0xbfd5555555555555, 0xbfd5555555555556, 0xbfd5555555555555};
+    const uint64_t half[] = {0x3c00, 0x3c01, 0x3c00, 0x3c00};
+    const int caller_modes[] = {FE_TONEAREST, FE_UPWARD};
+    for (uint64_t budget : {0u, 40u}) {  // JIT, interpreter
+        for (unsigned setting = 0; setting < 8; ++setting) {
+            const unsigned mode = setting & 3, next = (mode + 1) & 3;
+            const bool flush = setting & 4;
+            CpuState state{};
+            state.pc = 0x10000;
+            state.x[0] = uint64_t(setting) << 22;
+            state.x[1] = uint64_t(next) << 22;
+            state.v[0][0] = 0x3ff0000000000000;   // 1.0
+            state.v[1][0] = 0x4008000000000000;   // 3.0
+            state.v[5][0] = 0x4004000000000000;   // 2.5
+            state.v[6][0] = 0xbff0000000000000;   // -1.0
+            state.v[10][0] = 0x3ff0000100000000;  // 1 + 2^-20
+            state.v[13][0] = 0x0010000000000000;  // the smallest normal
+            state.v[14][0] = 0x3fe0000000000000;  // 0.5
+            state.v[16][0] = 1;                   // the smallest subnormal
+            cpu.set_state(state);
+            // The calling program's own mode has no effect on the guest and is there afterwards.
+            const int caller = caller_modes[setting & 1];
+            std::fesetround(caller);
+            const ExitReason first = cpu.run(budget);
+            const int caller_after = std::fegetround();
+            cpu.get_state(state);
+            const ExitReason second = cpu.run(budget);
+            std::fesetround(FE_TONEAREST);
+            CHECK(first == ExitReason::SupervisorCall && second == ExitReason::SupervisorCall);
+            CHECK(caller_after == caller);
+            CHECK(state.v[2][0] == third[mode] && state.v[3][0] == minus_third[mode]);
+            CHECK(state.v[4][0] == (mode == 2 ? 0x8000000000000000 : 0));
+            CHECK(state.x[6] == 2 && state.v[7][0] == 0x4000000000000000);
+            CHECK(state.v[11][0] == half[mode]);
+            CHECK(state.v[12][0] == (flush ? 0 : 0x0008000000000000));
+            CHECK(state.v[15][0] == (flush ? 0 : 2));
+            CHECK(state.v[17][0] == (flush ? 0 : 1) && state.v[18][0] == (flush ? 0 : 1));
+            cpu.get_state(state);
+            CHECK(state.v[8][0] == third[mode] && state.v[9][0] == third[next]);
+        }
+    }
 }
 
 static void test_guest_abi() {
@@ -435,6 +713,11 @@ int main() {
     test_state();
     test_shared_vcpus();
     test_host_mapping();
+    test_partial_last_page();
+    test_truncated_file();
+    test_zero_block();
+    test_system_instructions();
+    test_rounding_modes();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

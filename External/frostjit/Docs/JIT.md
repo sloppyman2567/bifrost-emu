@@ -202,7 +202,9 @@ Common operations lower inline; other forms use a helper or an interpreter step.
 aliasing, NaNs, signed zero, the operation's FPCR and FPSR behavior, and the state a fallback can see.
 In a loop, a helper or interpreter step first stores every cached vector the loop writes:
 a value written later in the body can still be pending from the previous pass.
-Native scalar arithmetic does not generally model every guest FP mode, exception flag or trap.
+While guest code runs, the host's MXCSR holds the guest's rounding mode and flush-to-zero bit
+([HostFloat.hpp](../Source/System/Core/HostFloat.hpp)); host code gets the default back.
+Native arithmetic does not set the FPSR exception flags or raise FP traps.
 The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and tests.
 Scalar lane moves can extract an element in XMM registers and clear all remaining
 bits. Single-register LD1 and ST1 handle either 64-bit lane inline, preserving the

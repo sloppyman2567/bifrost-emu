@@ -110,7 +110,7 @@ void interp_execute(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU
         // CPUs can rewrite code, and mappings can reuse the same PC;
         // checking the word avoids touching another CPU's private cache.
         // This is the hot path — ~100% hit rate for tight loops.
-        // Using a const reference avoids copying the 88-byte DecodedInst.
+        // Using a const reference avoids copying the DecodedInst.
         // The cache lives on `cpu` so each vCPU gets a lock-free cache.
         //
         // upgraded from direct-mapped to 2-way
@@ -138,7 +138,7 @@ void interp_execute(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU
             // Miss: evict the LRU way.
             bool lru_bit = (lru[set_idx >> 3] >> (set_idx & 7)) & 1;
             CPU::CacheEntry& victim = lru_bit ? ce0 : ce1;
-            decode(victim.d, inst);
+            if (!decode(victim.d, inst)) victim.d.cls = InstClass::UNKNOWN;
             victim.tag = tag;
             dp = &victim.d;
             cpu.decode_cache_misses++;

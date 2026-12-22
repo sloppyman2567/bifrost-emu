@@ -45,9 +45,7 @@ symbol_rejected:  .asciz "late_tls_rejected_marker"
     // The TCB was allocated before dlopen. Its TLS must be initialized on
     // demand and remain independent from the main thread's TLS instance.
     mrs x23, tpidr_el0
-    mrs x24, tpidrro_el0
     msr tpidr_el0, x22
-    msr tpidrro_el0, x22
     blr x20
     ldr w1, [x0]
     movz w2, #0x9bdf
@@ -58,7 +56,6 @@ symbol_rejected:  .asciz "late_tls_rejected_marker"
     movk w3, #0x2468, lsl #16
     str w3, [x0]
     msr tpidr_el0, x23
-    msr tpidrro_el0, x24
 
     blr x20
     ldr w1, [x0]
@@ -110,5 +107,4 @@ _start:
 
 .Lrestore_fail:
     msr tpidr_el0, x23
-    msr tpidrro_el0, x24
     b .Lfail

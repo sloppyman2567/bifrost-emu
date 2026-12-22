@@ -2,6 +2,55 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Jolly release: instructions that ran and gave wrong results (2026-12-21)
+
+These bugs were bad. The guest got no error, only a wrong value or a missing effect, and except where noted
+the JIT and the interpreter agreed on it. The library version is unchanged.
+
+| What the guest did | What it got before | Now |
+|---|---|---|
+| Set a rounding mode or flush-to-zero in FPCR | add, subtract, multiply, divide, fused multiply-add and integer-to-float still rounded to nearest and kept subnormals | rounds and flushes as FPCR says |
+| Read `cntvct_el0` or `cntfrq_el0` | 0 | `CLOCK_MONOTONIC` in nanoseconds, and 1 GHz |
+| Ran `cfinv`, `axflag` or `xaflag` | flags unchanged | flags change |
+| Read NZCV with `mrs` at the top of a small loop, before the loop set it (JIT only) | the flags from before the loop | the flags of the previous pass |
+| Ran `dc zva` | memory unchanged | 64 bytes cleared |
+| Used a system register or operation the core does not have | reads gave 0, writes vanished | illegal instruction |
+| Ran `pacia`, `pacib`, `pacda`, `pacdb`, `autia` or `autib` | ran as `rbit`, `rev16`, `rev32`, `rev`, `clz` or `cls` | illegal instruction |
+| Ran `stllr` | nothing stored | stores |
+| Read a mapped file that another process had shortened | the host process crashed | memory fault |
+| Ran scalar `fcvtxn` on a NaN with FPCR.DN set | the operand's NaN | the default NaN |
+
+Three habits let them live. Most checks compare the JIT with the interpreter, which share the decoder and the host's
+FP mode, so both were wrong together. The decoder took every system instruction it did not know as a harmless one,
+against this repository's own rule. And a known gap was parked: the fuzz run of 2026-12-18 below found 258 rounding
+cases against QEMU and left them.
+
+Rounding: MXCSR now holds the guest's RMode and FZ while guest code runs, and the host's default outside it
+(`System/Core/HostFloat.hpp`). Every value both sides computed matched QEMU in both engines: 1,620,000 random FP and
+SIMD encodings in nine FPCR settings (about a tenth are valid instructions) and 1,512,000 cases over 504 FP
+instructions in ten. Before, a directed mode gave about 450 wrong results in 50,000 random encodings. Three
+loops in the default mode (scalar min/max, a BL callee, vector add and min) ran within run-to-run noise of the old
+build on a Ryzen 7 5800X3D.
+
+Flags: `cfinv`, `axflag` and `xaflag` first went through an interpreter step (about 24 ns for `cfinv`), then became inline
+code on the stored flags (`emit_flag_op`; 0.7, 1.6 and 1.8 ns per pass of a small loop). All 16 flag inputs match QEMU. The stale loop flags
+turned up in that work: the scan that lets a loop skip storing its flags did not count `mrs` from NZCV as a reader.
+
+Still open:
+
+- FPSR's cumulative flags are not set by ordinary arithmetic. A division by zero leaves DZC clear.
+- Under FZ, a result that would round up to the smallest normal number stays. Arm flushes it, because it tests for a
+  tiny result before rounding and x86 tests after.
+- No game has been run with these changes.
+
+Merged into Bifrost the same day. The newer LD1/ST1 register lists (`compile_guarded_vector`) skip `emit_memory_guard`, so a
+shortened file still killed the process there; they now touch both ends of the span as well, and `test_truncated_file` has
+the two cases. `late_tls` wrote `tpidrro_el0`, which is undefined at EL0 (QEMU agrees), and no longer does. On the merged
+build 5,600 random sequences against QEMU (4,000 with a random FPCR) and 9,600 with a random FPCR against an Armv9 phone (Exynos 2400e)
+gave no mismatch; 2.2.0 before the merge fails the same test. The refused system instructions in 72 Unity and game libraries: none.
+In Android's and glibc's own libraries they belong to MTE, SME, GCS, POE and RNG, which AT_HWCAP and AT_HWCAP2 do not offer.
+CoreMark, `bench_dispatch` and `bench_directbl` stayed within run-to-run noise.
+
 ## Compare and test next to their reader (2026-12-21)
 
 Bifrost `e2e1f0f5` plus this change. One Umamusume loop, 4% of the main thread's translated-code time, stored NZCV twice a pass and read

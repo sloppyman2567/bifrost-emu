@@ -32,7 +32,17 @@ namespace arm64emu {
 // A positive hint for shared_futex_word only. Low bits are permissions, 0x10/20
 // are userfaultfd, 0x80 is PAGE_MAPPED. Mapping changes normally discard it.
 static constexpr uint8_t PAGE_PRIVATE_FUTEX = 0x40;
-static_assert(!(PAGE_PRIVATE_FUTEX & (Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PAGE_UFFD_BITS | 7)));
+// The page is in file_pages_, so its contents go when the file gets shorter (check_file_pages).
+static constexpr uint8_t PAGE_FILE = 0x08;
+static_assert(!((PAGE_PRIVATE_FUTEX | PAGE_FILE) & (Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PAGE_UFFD_BITS | 7)));
+static_assert(!(PAGE_PRIVATE_FUTEX & PAGE_FILE));
+// The widest access of one guest instruction (LD4/ST4 of four Q registers). Anything longer is a host's bulk copy.
+static constexpr size_t kMaxInstructionAccess = 64;
+static UnmappedMemory lost_page(uint64_t at, bool write) {
+    UnmappedMemory fault(at, write);
+    fault.uffd = true;
+    return fault;
+}
 static_assert(sizeof(std::atomic<uint8_t>) == sizeof(uint8_t),
               "JIT byte-loads the atomic guest page flags directly");
 
@@ -352,9 +362,9 @@ void Memory::set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
     mappings_changed_locked();
     if (!keep_uffd) disarm_host_userfault_locked(lo, hi);
     auto flags_for = [&](uint8_t old, uint8_t page_prot) {
-        const uint8_t uffd = keep_uffd ? (old & GUEST_PAGE_UFFD_BITS) : 0;
+        const uint8_t kept = old & (PAGE_FILE | (keep_uffd ? GUEST_PAGE_UFFD_BITS : 0));
         page_prot = effective_page_prot(page_prot);
-        return static_cast<uint8_t>(page_prot ? (PAGE_MAPPED | uffd | page_prot) : uffd);
+        return static_cast<uint8_t>(page_prot ? (PAGE_MAPPED | kept | page_prot) : kept);
     };
     if (!combine) {
         if (!keep_uffd) (void)set_direct_prot(lo, hi, prot);
@@ -480,9 +490,9 @@ void Memory::zero_range_locked(uint64_t lo, uint64_t hi, bool noreserve) {
     const uint64_t lazy = std::max(lo, eager_end);
     if (lazy < hi) (void)::madvise(direct_window_ + lazy, hi - lazy, MADV_DONTNEED);
 }
-void Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
+bool Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
     if (!(access & GUEST_PROT_EXEC)) addr = data_address(addr);
-    if (size == 0) return;
+    if (size == 0) return false;
     uint64_t end;
     if (__builtin_add_overflow(addr, static_cast<uint64_t>(size), &end) ||
         end > window_size_) {
@@ -490,6 +500,7 @@ void Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
         throw UnmappedMemory(at, (access & GUEST_PROT_WRITE) != 0);
     }
     const bool write = (access & GUEST_PROT_WRITE) != 0;
+    uint8_t seen = 0;
     for (uint64_t p = addr / PAGE_SIZE; p < (end + PAGE_MASK) / PAGE_SIZE; ++p) {
         const uint64_t at = std::max(addr, p * PAGE_SIZE);
         uint8_t flags = direct_page_flags_[p].load(std::memory_order_acquire);
@@ -510,6 +521,7 @@ void Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
         }
         if (access && (flags & access) != access)
             throw UnmappedMemory(at, write, true);
+        seen |= flags;
         if (__builtin_expect(flags & GUEST_PAGE_UFFD_MISSING, 0)) {
             if (flags & GUEST_PAGE_UFFD_REGISTERED) {
                 // As the kernel's fault takes the mapping lock: a move sets the flags first, and until it ends another
@@ -542,6 +554,7 @@ void Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
             }
         }
     }
+    return (seen & PAGE_FILE) != 0;
 }
 bool Memory::range_accessible(uint64_t addr, size_t size, uint8_t access) const {
     try {
@@ -550,6 +563,61 @@ bool Memory::range_accessible(uint64_t addr, size_t size, uint8_t access) const 
     } catch (const UnmappedMemory&) {
         return false;
     }
+}
+// The guest can lose mapped pages without a mapping call: any process may shorten the file behind them. The host then
+// raises SIGBUS for them, and only generated code has registered fault sites. These two are the C++ side's: the fault
+// handler resumes a failed one at frost_host_access_failed, which returns 0.
+extern "C" {
+__attribute__((visibility("hidden"))) int frost_host_probe(const uint8_t* at);
+__attribute__((visibility("hidden"))) int frost_host_copy(void* dst, const void* src, size_t n);
+__attribute__((visibility("hidden"))) extern const char frost_host_copy_access[];
+__attribute__((visibility("hidden"))) extern const char frost_host_access_failed[];
+}
+__asm__(R"(
+    .pushsection .text
+    .p2align 4
+    .globl frost_host_probe
+    .hidden frost_host_probe
+    .type frost_host_probe, @function
+frost_host_probe:
+    .cfi_startproc
+    movzbl (%rdi), %eax
+    movl $1, %eax
+    ret
+    .cfi_endproc
+    .size frost_host_probe, . - frost_host_probe
+    .p2align 4
+    .globl frost_host_copy, frost_host_copy_access, frost_host_access_failed
+    .hidden frost_host_copy, frost_host_copy_access, frost_host_access_failed
+    .type frost_host_copy, @function
+frost_host_copy:
+    .cfi_startproc
+    movq %rdx, %rcx
+frost_host_copy_access:
+    rep movsb
+    movl $1, %eax
+    ret
+frost_host_access_failed:
+    xorl %eax, %eax
+    ret
+    .cfi_endproc
+    .size frost_host_copy, . - frost_host_copy
+    .popsection
+)");
+uintptr_t Memory::host_access_recovery(uintptr_t rip) {
+    if (rip != reinterpret_cast<uintptr_t>(&frost_host_probe) &&
+        rip != reinterpret_cast<uintptr_t>(frost_host_copy_access)) return 0;
+    return reinterpret_cast<uintptr_t>(frost_host_access_failed);
+}
+void Memory::check_file_pages(uint64_t addr, size_t size, bool write) const {
+    const uint64_t end = addr + size;
+    for (uint64_t at = addr; at < end; at = (at | PAGE_MASK) + 1)
+        if (!frost_host_probe(direct_window_ + at)) throw lost_page(at, write);
+}
+void Memory::copy_file_pages(uint64_t addr, void* dst, const void* src, size_t n, bool write) const {
+    if (frost_host_copy(dst, src, n)) return;
+    check_file_pages(addr, n, write);  // names the page
+    throw lost_page(addr, write);      // the file has grown back since
 }
 // ── File-backed mappings ──────────────────────────────────────────────
 Memory::FileBacking::~FileBacking() {
@@ -684,8 +752,10 @@ void Memory::detach_file_locked(uint64_t lo, uint64_t hi) {
         void* mapped = ::mmap(direct_window_ + addr, end - addr, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
         if (mapped == MAP_FAILED) throw std::bad_alloc();
-        for (auto page = it; page != next; ++page)
+        for (auto page = it; page != next; ++page) {
             drop_file_page_locked(*page->second.backing);
+            direct_page_flags_[page->first].fetch_and(static_cast<uint8_t>(~PAGE_FILE), std::memory_order_release);
+        }
         it = file_pages_.erase(it, next);
     }
 }
@@ -859,11 +929,12 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
     if (addr >= window_size_ || length > window_size_ - addr || offset > INT64_MAX - length)
         return EINVAL;
     if (fresh) {
-        // Direct host pointers must not reach pages beyond EOF (SIGBUS).
+        // Direct host pointers must not reach pages beyond EOF (SIGBUS). The
+        // page that holds the last byte is safe: its tail reads as zeros.
         struct stat st{};
         if (::fstat(fd, &st)) return errno;
         if ((prot & ~7) || !S_ISREG(st.st_mode) || st.st_size < 0 ||
-            offset + length > static_cast<uint64_t>(st.st_size)) return EINVAL;
+            offset + length > ((static_cast<uint64_t>(st.st_size) + PAGE_MASK) & ~PAGE_MASK)) return EINVAL;
     } else if (!is_valid_guest_range(addr, length)) return EINVAL;
     const int mode = ::fcntl(fd, F_GETFL);
     if (mode < 0) return errno;
@@ -913,6 +984,7 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
         if (next != file_pages_.end() && next->first == a / PAGE_SIZE)
             drop_file_page_locked(*next->second.backing);
         next = file_pages_.insert_or_assign(next, a / PAGE_SIZE, FilePage{owner, a - addr});
+        direct_page_flags_[a / PAGE_SIZE].fetch_or(PAGE_FILE, std::memory_order_release);
         ++next;
     }
     if (shared) {
@@ -1026,9 +1098,11 @@ bool Memory::is_mapped(uint64_t addr, uint64_t size) const {
 void Memory::write(uint64_t addr, const void* src, size_t n) {
     addr = data_address(addr);
     if (n == 0) return;
-    check_access(addr, n, GUEST_PROT_WRITE);
+    const bool file = check_access(addr, n, GUEST_PROT_WRITE);
+    if (file && n <= kMaxInstructionAccess) check_file_pages(addr, n, true);
     record_write(addr, src, n);
     uint8_t* dst = direct_window_ + addr;
+    if (file && n > kMaxInstructionAccess) return copy_file_pages(addr, dst, src, n, true);
     // A runtime-sized memcpy stores 2..32 bytes as overlapping head/tail
     // moves, so a register-sized guest store is written twice. The replay
     // can undo another CPU's write in between (a released lock reopened
@@ -1131,7 +1205,7 @@ void Memory::record_write(uint64_t addr, const void* src, size_t n) {
 }
 bool Memory::compare_exchange(uint64_t addr, uint64_t expected, uint64_t desired, unsigned width, uint64_t* observed) {
     addr = data_address(addr);
-    check_access(addr, width, GUEST_PROT_READ | GUEST_PROT_WRITE);
+    if (check_access(addr, width, GUEST_PROT_READ | GUEST_PROT_WRITE)) check_file_pages(addr, width, true);
     bool stored = false;
 #define CAS_WIDTH(T) { T old = static_cast<T>(expected); stored = __atomic_compare_exchange_n( \
         reinterpret_cast<T*>(direct_window_ + addr), &old, static_cast<T>(desired), \
@@ -1151,7 +1225,7 @@ bool Memory::compare_exchange_16(uint64_t addr, uint64_t expected_lo, uint64_t e
                                  uint64_t desired_lo, uint64_t desired_hi,
                                  uint64_t* observed) {
     addr = data_address(addr);
-    check_access(addr, 16, GUEST_PROT_READ | GUEST_PROT_WRITE);
+    if (check_access(addr, 16, GUEST_PROT_READ | GUEST_PROT_WRITE)) check_file_pages(addr, 16, true);
     // CMPXCHG16B is CPUID.01H:ECX[13]; the first x86-64 CPUs lack it.
     static const bool cx16 = [] {
         unsigned a = 0, b = 0, c = 0, d = 0;
@@ -1193,7 +1267,10 @@ void Memory::read(uint64_t addr, void* dst, size_t n) const {
 void Memory::read_access(uint64_t addr, void* dst, size_t n, uint8_t access) const {
     if (!(access & GUEST_PROT_EXEC)) addr = data_address(addr);
     if (n == 0) return;
-    check_access(addr, n, access);
+    if (check_access(addr, n, access)) {
+        if (n > kMaxInstructionAccess) return copy_file_pages(addr, dst, direct_window_ + addr, n, false);
+        check_file_pages(addr, n, false);
+    }
     std::memcpy(dst, direct_window_ + addr, n);
 }
 // ── Atomics ────────────────────────────────────────────────────────────
@@ -1218,12 +1295,12 @@ static bool cas_in_window(uint8_t* host, std::shared_mutex& mu, uint64_t addr,
 }
 bool Memory::atomic_cas_32(uint64_t addr, uint32_t expected, uint32_t desired) {
     addr = data_address(addr);
-    check_access(addr, sizeof(uint32_t), GUEST_PROT_READ | GUEST_PROT_WRITE);
+    if (check_access(addr, sizeof(uint32_t), GUEST_PROT_READ | GUEST_PROT_WRITE)) check_file_pages(addr, sizeof(uint32_t), true);
     return cas_in_window(direct_window_ + addr, mu_, addr, expected, desired);
 }
 bool Memory::atomic_cas_64(uint64_t addr, uint64_t expected, uint64_t desired) {
     addr = data_address(addr);
-    check_access(addr, sizeof(uint64_t), GUEST_PROT_READ | GUEST_PROT_WRITE);
+    if (check_access(addr, sizeof(uint64_t), GUEST_PROT_READ | GUEST_PROT_WRITE)) check_file_pages(addr, sizeof(uint64_t), true);
     return cas_in_window(direct_window_ + addr, mu_, addr, expected, desired);
 }
 size_t Memory::page_count() const {
