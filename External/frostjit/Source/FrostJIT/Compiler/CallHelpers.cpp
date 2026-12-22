@@ -244,7 +244,7 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
     if (recording_) note_host_reloc(HostReloc::GuestPc);
     emit_store(CPU_REG, PC_OFF, RAX);
     emit_load_emu(RDI);
-    emit_mov_reg(RSI, CPU_REG);
+    emit_cpu_address(RSI);
     if (recoverable) {
         // The helper returns cpu.pc and reads block_pc only for fault tracing.
         // NZCV is in memory (committed before the access, or recomputed above), so the host flags are dead: one
@@ -376,7 +376,7 @@ void FrostJIT::emit_fp_interp_step(const IRInst& inst) {
     emit_mov_imm64(RAX, inst.arm_pc);
     emit_store(CPU_REG, PC_OFF, RAX);
     emit_load_emu(RDI);
-    emit_mov_reg(RSI, CPU_REG);
+    emit_cpu_address(RSI);
     emit_call_aligned(&jit_fp_interp_step, 9);
     emit_load(RAX, CPU_REG, PC_OFF);
     emit_mov_imm64(RCX, inst.arm_pc + 4);
@@ -505,7 +505,7 @@ void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
     emit_store(CPU_REG, PC_OFF, RAX);
     // Set args: RDI = emu, RSI = cpu.
     emit_load_emu(RDI);
-    emit_mov_reg(RSI, CPU_REG);
+    emit_cpu_address(RSI);
     emit_call_aligned(&jit_interp_step, /*num_pushed=*/2);
     emit_pop(RAX);       // restore RAX
     emit_pop(WIN_REG);   // restore WIN_REG
@@ -535,8 +535,8 @@ void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
     }
 }
 // ── emit_native_libc_entry — host-native memcpy/memmove/memset ─────────────
-// Emitted at the chain entry of the block that starts a registered guest routine (NativeLibc.hpp), where RBX is the
-// CPU, nothing is cached in a host register and every guest register is in cpu.regs[]. A call below
+// Emitted at the chain entry of the block that starts a registered guest routine (NativeLibc.hpp), where RBX is
+// CPU_REG, nothing is cached in a host register and every guest register is in cpu.regs[]. A call below
 // kNativeLibcMinBytes skips all of it. A larger one stores cpu.pc, calls the helper, and when the helper did the
 // whole routine (it leaves cpu.pc at the return address instead of the routine's own entry) leaves through the dynamic
 // exit that CALL_INTERP uses for a changed pc: it returns to the dispatcher, which runs the caller. When the helper
@@ -551,7 +551,7 @@ void FrostJIT::emit_native_libc_entry(uint64_t start_pc, uint32_t kind) {
     emit_mov_imm_to_rax(start_pc);
     emit_store(CPU_REG, PC_OFF, RAX);                       // cpu.pc = the routine's entry
     emit_load_emu(RDI);
-    emit_mov_reg(RSI, CPU_REG);
+    emit_cpu_address(RSI);
     emit_mov_imm32(RDX, static_cast<int32_t>(kind));
     emit_push(WIN_REG);  // R10 is the window base for the whole chain; the helper may clobber it (caller-saved)
     emit_call_aligned(reinterpret_cast<void*>(&jit_native_libc), /*num_pushed=*/1);
@@ -588,7 +588,7 @@ void FrostJIT::emit_call_vdso_clock(uint64_t arm_pc) {
     emit_store(CPU_REG, PC_OFF, RAX);
     // Set args: RDI = emu, RSI = cpu, RDX = svc_pc.
     emit_load_emu(RDI);
-    emit_mov_reg(RSI, CPU_REG);
+    emit_cpu_address(RSI);
     emit_mov_reg(RDX, RAX);
     emit_call_aligned(&jit_vdso_clock_svc, /*num_pushed=*/2);
     emit_pop(RAX);       // restore RAX
@@ -636,7 +636,7 @@ void FrostJIT::emit_call_native_svc(uint64_t arm_pc) {
     emit_store(CPU_REG, PC_OFF, RAX);
     // Set args: RDI = emu, RSI = cpu, RDX = svc_pc.
     emit_load_emu(RDI);
-    emit_mov_reg(RSI, CPU_REG);
+    emit_cpu_address(RSI);
     emit_mov_reg(RDX, RAX);
     emit_call_aligned(&jit_native_svc, /*num_pushed=*/2);
     emit_pop(RAX);       // restore RAX

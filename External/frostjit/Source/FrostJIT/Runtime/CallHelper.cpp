@@ -149,6 +149,9 @@ extern "C" uint64_t jit_call_helper(CPU* cpu, ExecutionContext* emu, uint64_t ta
         // memory exceptions must be handled before crossing that boundary.
         jit_interp_step(emu, cpu);
     }
+    // The outermost caller's own block goes on now, so its returns may chain again (emit_call_depth_guard).
+    if (cpu->jit_call_depth == 1 && !verify_mode_)
+        if (auto* table = FrostJIT::tls_ibl_.get()) cpu->jit_ibl_table = table;
     return cpu->pc;
 }
 } // namespace arm64emu

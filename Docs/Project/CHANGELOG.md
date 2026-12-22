@@ -12,12 +12,14 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
-The speedups here come from small tests. Game frame rates haven't been compared yet.
+Most of these speedups come from small tests. Umamusume is the only game we've compared.
 
 - Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about
   35% less CPU time. On systems that block `userfaultfd`, the checks stay on.
 - The checks that remain cost less: FrostJIT strips a pointer's tag only when the check fails. Small Android test programs
   used about 4% to 11% fewer CPU cycles. Set `BIFROST_LAZY_TAG=0` to turn off both changes and compare.
+- Translated code is smaller, so more of it fits in the CPU's code cache. On Umamusume's home screen the main thread used
+  about 11% less CPU time per frame. The game still runs at 30 FPS there, and its short hitches haven't changed.
 - The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while
   the program runs normally. A long Java test took 3% longer while filling, down from 52%, and 7% less time
   once the cache was full.

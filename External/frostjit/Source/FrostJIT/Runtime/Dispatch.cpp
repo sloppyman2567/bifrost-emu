@@ -45,7 +45,9 @@ void FrostJIT::bind_ibl(CPU& cpu) {
         tls_ibl_ = std::make_unique<IblTable>();
         reset_ibl(tls_cache_generation_);
     }
-    cpu.jit_ibl_table = tls_ibl_.get();
+    // The probe does not test for jit_stop_pc, so its table must not hold that pc from an earlier run.
+    if (__builtin_expect(cpu.jit_stop_pc != 0, 0)) ibl_erase(cpu.jit_stop_pc);
+    cpu.jit_ibl_table = cpu.jit_call_depth ? &no_targets_ : tls_ibl_.get();
 }
 uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
     if (!cpu.jit_call_depth) {
@@ -615,7 +617,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
                 void* saved;
                 ~IblGuard() { cpu.jit_ibl_table = saved; }
             } guard{cpu, cpu.jit_ibl_table};
-            cpu.jit_ibl_table = nullptr;
+            cpu.jit_ibl_table = &no_targets_;
             jit_next = run_generated(entry.fn, cpu, emu);
         }
         cpu.pc = jit_next;

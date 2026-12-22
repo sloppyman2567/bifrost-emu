@@ -747,7 +747,7 @@ void FrostJIT::emit_cold_stubs() {
     fault_exit_stub_ = static_cast<uint32_t>(code_buf_used_);
     emit_store(CPU_REG, PC_OFF, RAX);
     emit_load_emu(RDI);
-    emit_mov_reg(RSI, CPU_REG);
+    emit_cpu_address(RSI);
     emit_push(RAX);  // aligns the call; the frame return drops it
     emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
     frame_exit_stub_ = static_cast<uint32_t>(code_buf_used_);

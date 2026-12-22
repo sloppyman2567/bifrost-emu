@@ -919,7 +919,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // block are always ≤ its own max_vreg, and prepare_block_frame caps at
     // 4095. Disabled mode keeps the old per-block frame.
     emit_u32(chain_skip_enabled() ? kChainSkipFrameBytes : stack_bytes);
-    emit_byte(0x48); emit_byte(0x89); emit_byte(0xFB); // mov rbx, rdi
+    emit_byte(0x48); emit_byte(0x8D); emit_modrm_disp(CPU_REG, RDI, kCpuBias);  // lea rbx, [rdi+kCpuBias]
     // Stash the ExecutionContext* in CPU::jit_emu. R14 is then FREE
     // for vreg allocation in every block — all emu-consuming codegen sites
     // load emu from there instead of R14. RSI still holds
@@ -1054,7 +1054,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // reads it), so the call saves it like every other call site that continues in generated code.
     // Self-loop iterations re-enter past the prologue and are not logged.
     if (bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, start_pc)) {
-        emit_mov_reg(RDI, CPU_REG);
+        emit_cpu_address(RDI);
         emit_mov_imm64(RSI, start_pc);
         emit_mov_imm64(RDX, ir_block.fwd_enabled ? 1 : 0);
         emit_push(WIN_REG);
@@ -1800,7 +1800,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     // fine — they're caller-saved and the dispatcher doesn't read them
     // after the call. Under chain-skip nothing reads them: every chain
     // target (block, IBL hit) enters past its
-    // prologue's `mov rbx, rdi` and the emulator store, and the MT slot and
+    // prologue's `lea rbx` and the emulator store, and the MT slot and
     // IBL probe address the CPU through RBX. Only the ordinary layout's
     // slots jump to fn, whose prologue reads RDI=cpu / RSI=emu.
     size_t chain_patch_off;
@@ -1834,7 +1834,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         emit_frame_return(false);
     } else {
         // ── Chain-capable epilogue (original layout) ────────────────
-        emit_mov_reg(RDI, CPU_REG);   // mov rdi, rbx
+        emit_cpu_address(RDI);
         emit_load_emu(RSI);
         emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
         emit_pop(R15); emit_pop(R14); emit_pop(R13);

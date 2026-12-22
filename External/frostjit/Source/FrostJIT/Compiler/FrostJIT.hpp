@@ -18,7 +18,7 @@
 // Returns the next guest PC (also left in RAX by every exit).
 //
 // ── Host registers ──────────────────────────────────────────────────────
-//   RBX = CPU* (CPU_REG), set by the prologue; chain entries rely on it.
+//   RBX = CPU* + kCpuBias (CPU_REG), set by the prologue; chain entries rely on it.
 //   R10 = guest window base (WIN_REG), loaded once per chain. It is
 //         caller-saved, so every C call that returns into generated code
 //         pushes and pops it.
@@ -400,11 +400,11 @@ public:
     // dispatcher (every guest return used to cost a full dispatcher round
     // trip). One table per host thread: generated code reads it without
     // locks, so cpu.jit_ibl_table is rebound at every native entry
-    // (run_block, jit_call_helper); differential replay
-    // unbinds it to preserve its execution boundaries. Its generation is this
-    // JIT's dispatch generation, so every invalidation revokes all entries;
-    // the probe also honors jit_stop_pc, nested helper calls and the shared
-    // 256-edge chain budget. See emit_indirect_branch_probe.
+    // (run_block, jit_call_helper); nested calls and differential replay bind
+    // no_targets_ instead. Its generation is this JIT's dispatch generation,
+    // so every invalidation revokes all entries. bind_ibl erases jit_stop_pc
+    // and no dispatcher runs that pc, so the probe needs no test for it.
+    // See emit_indirect_branch_probe.
     //
     // A thread starts with IBL_MIN_ENTRIES and quadruples once it has replaced
     // one target per entry since its last resize. A miss costs a full dispatch,
@@ -426,6 +426,7 @@ public:
         IblEntry* entries = nullptr;
         uint32_t replaced = 0;        // targets replaced since the last resize
         IblTable() { resize(IBL_MIN_ENTRIES); }
+        explicit IblTable(IblEntry* only) : entries(only) {}  // no_targets_
         ~IblTable();
         IblTable(const IblTable&) = delete;
         IblTable& operator=(const IblTable&) = delete;
@@ -435,6 +436,11 @@ public:
     static_assert(IBL_MAX_ENTRIES <= (1u << 30) && offsetof(IblTable, pc_mask) < 128);
     static_assert(offsetof(IblTable, entries) < 128 && offsetof(IblTable, epoch) < 128);
     static thread_local std::unique_ptr<IblTable> tls_ibl_;
+    // One entry that never matches. A CPU is bound to it whenever its probes must all miss: inside a nested
+    // jit_call_helper or a native BL callee, whose return pc has to reach that caller, and during differential replay.
+    // The probe itself then has nothing to test.
+    static IblEntry no_target_;
+    static IblTable no_targets_;
     void reset_ibl(uint64_t generation) {
         std::fill_n(tls_ibl_->entries, tls_ibl_->mask + 1, IblEntry{~0ULL, 0});
         tls_ibl_->replaced = 0;
@@ -735,8 +741,9 @@ public:
     void link_mt_block(uint64_t pc, EdgeTarget& self, const BlockEntry& entry);
     std::atomic<uint64_t> mt_edges_published_{0};
     MtEdge* create_chain_edge(uint64_t target_pc, bool cold_entry, size_t off);
-    // cpu_reg holds the CPU at the slot: RDI after an exit that restored the
-    // caller's callee-saved registers, where RBX is no longer ours.
+    // cpu_reg reaches the CPU at the slot: CPU_REG, or RDI (the plain CPU*)
+    // after an exit that restored the caller's callee-saved registers, where
+    // RBX is no longer ours.
     size_t emit_mt_chain_slot(uint64_t target_pc, bool cold_entry = false, int cpu_reg = RBX);
     // MT preemption poll (loads only); returns the jne-to-cold patch offset.
     size_t emit_preempt_poll(int cpu_reg, int scratch);
@@ -862,23 +869,28 @@ public:
     // cpu.pc moved first (signal delivery, debugger): the instruction then runs
     // wherever the guest resumes it.
     bool run_pending_svc(CPU& cpu, ExecutionContext& emu);
-    static constexpr int REGS_OFF   = 0;
-    static constexpr int SP_OFF     = 256;
-    static constexpr int PC_OFF     = 264;
-    static constexpr int NZCV_OFF = 272;
-    static constexpr int V_OFF      = 288;  // v[0] — 32 × 16-byte VReg {lo, hi}
+    static constexpr int NZCV_OFF   = 28;
+    static constexpr int PC_OFF     = 32;
+    static constexpr int SP_OFF     = 40;
+    static constexpr int REGS_OFF   = 48;
+    static constexpr int V_OFF      = 320;  // v[0] — 32 × 16-byte VReg {lo, hi}
     // Byte offsets of Vn's halves: lo (bits 63:0) and hi (bits 127:64). A whole
     // register is one 16-byte access at vlo_off(n).
     static constexpr int vlo_off(int n) { return V_OFF + 16 * n; }
     static constexpr int vhi_off(int n) { return V_OFF + 16 * n + 8; }
-    static constexpr int FPCR_OFF   = 800;
-    static constexpr int FPSR_OFF   = 804;
+    static constexpr int FPCR_OFF   = 832;
+    static constexpr int FPSR_OFF   = 836;
+    static constexpr int TPIDR_OFF  = 840;
+    static constexpr int TPIDRRO_OFF = 848;
     // x86 reg constants.
     static constexpr int RAX=0, RCX=1, RDX=2, RBX=3, RSP=4;
     static constexpr int RBP=5, RSI=6, RDI=7;
     static constexpr int R8=8, R9=9, R10=10, R11=11;
     static constexpr int R12=12, R13=13, R14=14, R15=15;
     static constexpr int CPU_REG = RBX;
+    // CPU_REG points this far into the CPU, so an 8-bit displacement reaches its first 256 bytes: the fields every block
+    // exit reads, SP, PC, NZCV and x0-x25. emit_modrm_disp subtracts it; every emitter takes plain struct offsets.
+    static constexpr int kCpuBias = 128;
     static constexpr int EMU_REG = R14;
     static constexpr int WIN_REG = R10;
     // Chain-skip (default ON; BIFROST_NO_CHAIN_SKIP=1 opts out): chain edges jump
@@ -886,7 +898,7 @@ public:
     // frame teardown and the successor's push/frame/reg-setup prologue.
     // The chain root allocates ONE unified frame that every block in the
     // chain reuses, so the per-edge savings are ~17 instructions (6
-    // pushes + 6 pops + mov rbp,rsp + sub rsp + mov rbx,rdi + mov r14,rsi
+    // pushes + 6 pops + mov rbp,rsp + sub rsp + lea rbx + mov r14,rsi
     // + mov rsp,rbp). Correctness rests on: cpu.regs[] being current at
     // every guest-instruction boundary (STORE_REG writes it directly), and
     // the frame holding only block-local scratch vregs (def-before-use per block,
@@ -1715,6 +1727,7 @@ private:
     void emit_store16(int base, int32_t off, int src);
     void emit_store8(int base, int32_t off, int src);
     void emit_modrm_disp(int reg, int base, int32_t off);
+    void emit_cpu_address(int dst);
     // ModRM+SIB+disp for [WIN_REG + index*1 + disp] (direct-window fast
     // paths — the guest address register rides the SIB index field).
     void emit_modrm_sib_win(int reg, int index, int32_t off);
@@ -1865,7 +1878,7 @@ private:
     // Scratch x86 regs available for allocation:
     //   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11, RSI, RDI
     //   Callee-saved (preserved by C calls): R12, R13, R14, R15
-    // Persistent: RBX=CPU, R10=window, RBP=frame. R14 is allocatable
+    // Persistent: RBX=CPU+kCpuBias, R10=window, RBP=frame. R14 is allocatable
     // (emu lives in CPU::jit_emu, see emit_load_emu).
     //
     // The pool includes callee-saved registers: vregs cached in them

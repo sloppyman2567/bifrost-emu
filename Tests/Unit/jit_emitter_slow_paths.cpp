@@ -41,12 +41,12 @@ static int failures = 0;
 struct Harness {
     FrostJIT j;
     size_t start = 0;
-    // fn(cpu, window): RBX = cpu, R10 = window as in generated code. Four pushes keep RSP%16 == 8,
+    // fn(cpu, window): RBX = cpu + kCpuBias, R10 = window as in generated code. Four pushes keep RSP%16 == 8,
     // the body-entry state the emitters assume; R12/R13 are saved because the cases use them.
     void begin() {
         start = j.code_buf_used_;
         j.emit_push(RBX); j.emit_push(R10); j.emit_push(R12); j.emit_push(R13);
-        j.emit_mov_reg(RBX, RDI);
+        j.emit_byte(0x48); j.emit_byte(0x8D); j.emit_modrm_disp(RBX, RDI, FrostJIT::kCpuBias);  // lea
         j.emit_mov_reg(R10, RSI);
     }
     void end_and_run(CPU* cpu, void* window) {

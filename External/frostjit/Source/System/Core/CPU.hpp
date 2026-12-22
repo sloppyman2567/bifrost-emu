@@ -64,17 +64,27 @@ constexpr uint32_t arm_from_host_nzcv(uint32_t host) {
     return (host & kHostN ? 1u << 31 : 0) | (host & kHostZ ? 1u << 30 : 0) |
            (host & kHostC ? 0 : 1u << 29) | (host & kHostV ? 1u << 28 : 0);
 }
+void* jit_no_targets();  // FrostJIT::no_targets_ (Runtime/CodeCache.cpp)
+
 class CPU {
 public:
-    // We store 32 entries; regs[31] is always 0 (XZR). This lets us index
-    // safely without special-casing source operands. For destination
-    // operands, callers must still check rd != 31 before storing, OR rely
-    // on the fact that writing 0 to regs[31] is harmless (but it would
-    // corrupt the XZR semantics if we then read it back expecting 0).
-    // We treat writes to regs[31] as no-ops at the call sites.
-    uint64_t regs[32] = {0};
-    uint64_t sp = 0;
-    uint64_t pc = 0;
+    // The first 256 bytes are the ones generated code reaches with an 8-bit displacement (FrostJIT::kCpuBias): what
+    // every block exit reads, then SP and x0-x25. Keep the order; FrostJIT.cpp checks the offsets.
+    // Host-managed return boundary for guest SDL thread functions. Nested
+    // native call dispatch must unwind when a nonlocal jump reaches it.
+    uint64_t jit_stop_pc = 0;
+    // Bound host frames independently of the guest's stack. At the limit,
+    // native callers unwind without resuming their guest continuations;
+    // the outer dispatcher continues at the already committed CPU.pc.
+    static constexpr uint64_t JIT_MAX_CALL_DEPTH = 16;
+    uint64_t jit_call_depth = 0;
+    // Host-only: the FrostJIT::IblTable (indirect-branch targets) generated code
+    // looks in, bound at every native entry (FrostJIT::bind_ibl). Never null: a CPU starts with the table that never matches.
+    void* jit_ibl_table = jit_no_targets();
+    // Host-only: the preemption epoch this CPU last observed at a dispatch
+    // boundary (jit_grant_lease). Polled read-only by backward edges and
+    // self-loops; a bumped global epoch returns the thread to the dispatcher.
+    uint32_t jit_epoch_seen = 0;
     // NZCV in the image x86 `lahf; seto al` leaves in AX, so generated code
     // stores it in three instructions and reloads it with `add al, 0x7f; sahf`:
     // N = bit 15 (SF), Z = bit 14 (ZF), bit 8 = x86 CF = NOT ARM C (the borrow
@@ -83,6 +93,15 @@ public:
     // EAX, so bits 31:16 hold whatever RAX had). C++ uses nzcv()/set_nzcv()
     // or the flag accessors, never the raw value, except to save and restore it.
     uint32_t nzcv_host = kHostC;
+    uint64_t pc = 0;
+    uint64_t sp = 0;
+    // We store 32 entries; regs[31] is always 0 (XZR). This lets us index
+    // safely without special-casing source operands. For destination
+    // operands, callers must still check rd != 31 before storing, OR rely
+    // on the fact that writing 0 to regs[31] is harmless (but it would
+    // corrupt the XZR semantics if we then read it back expecting 0).
+    // We treat writes to regs[31] as no-ops at the call sites.
+    uint64_t regs[32] = {0};
     bool     running = true;
     int      exit_code = 0;
     // SIMD/FP register file. Each Vn is 128 bits (16 bytes). We store as
@@ -396,14 +415,6 @@ public:
         if (!excl_tag_valid) return false;
         return excl_tag_addr == addr && excl_tag_size == size;
     }
-    // Host-managed return boundary for guest SDL thread functions. Nested
-    // native call dispatch must unwind when a nonlocal jump reaches it.
-    uint64_t jit_stop_pc = 0;
-    // Bound host frames independently of the guest's stack. At the limit,
-    // native callers unwind without resuming their guest continuations;
-    // the outer dispatcher continues at the already committed CPU.pc.
-    static constexpr uint64_t JIT_MAX_CALL_DEPTH = 16;
-    uint64_t jit_call_depth = 0;
     // A debugger stop or a preemption request taken in jit_call_helper: native
     // callers unwind to the depth-0 dispatcher (run_block), which clears it.
     bool jit_dispatch_requested = false;
@@ -434,16 +445,9 @@ public:
         for (uint64_t v : jit_stat_blocks) n += v;
         return n;
     }
-    // Host-only: the preemption epoch this CPU last observed at a dispatch
-    // boundary (jit_grant_lease). Polled read-only by backward edges and
-    // self-loops; a bumped global epoch returns the thread to the dispatcher.
-    uint32_t jit_epoch_seen = 0;
     // Host-only: the count of preemption requests (a queued host signal, a
     // stop) this CPU has answered (jit_take_request, Preemption.hpp).
     uint32_t jit_requests_seen = 0;
-    // Host-only: the running host thread's FrostJIT::IblTable (indirect-
-    // branch targets), rebound at every native entry. Null = no fast path.
-    void* jit_ibl_table = nullptr;
     // Host-only: the Emulator this CPU runs under. Every block prologue stores it
     // (chain edges skip the prologue but keep the CPU), and generated code loads it
     // from here rather than from a frame slot: the 32 KiB chain-skip frame put that

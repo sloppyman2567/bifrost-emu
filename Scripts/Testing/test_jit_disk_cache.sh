@@ -119,12 +119,12 @@ run merged
 run other_switch BIFROST_NO_FMA3=1
 run third_switch BIFROST_NO_AVX2=1
 # A fourth build: opening prunes the older fingerprints, oldest first, until the application is at three quarters of its
-# budget, and what the build records must fit in the rest. A budget just above what the three older builds use prunes one
-# of them and leaves room for the new one. (The directories differ in size by about 10%, and which one sorts first changes
+# budget, and what the build records must fit in the rest. A budget a tenth above what the three older builds use prunes
+# one of them and leaves room for the new one. (The directories differ in size by about 10%, and which one sorts first changes
 # with every build, so the budget comes from their total and not from any one of them.)
 old_bytes=$(file_bytes "$work/cache")
-prune_mb=$(( (old_bytes + 1048575) / 1048576 ))
-run pruned BIFROST_NO_SELFLOOP=1 BIFROST_JIT_DISK_CACHE_MB=$prune_mb
+prune_kb=$(( old_bytes * 11 / 10 / 1024 ))
+run pruned BIFROST_NO_SELFLOOP=1 BIFROST_JIT_DISK_CACHE_KB=$prune_kb
 fingerprints_after_prune=$(ls -d "$work"/cache/*/* | wc -l)
 pruned_bytes=$(file_bytes "$work/cache")
 relocated_run() {  # relocated_run LOG ADDRESS [ENV...]: the code page mapped at ADDRESS
@@ -158,7 +158,7 @@ done
 mkdir -m 0775 "$work/shared"
 env -u BIFROST_ROOT BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$work/shared" \
     timeout -s KILL 60 "$emu" --verbose "$fixture" > "$work/shared.log" 2>&1
-python3 - "$work" "$budget_bytes" "$fingerprints_after_prune" "$pruned_bytes" "$prune_mb" <<'PY'
+python3 - "$work" "$budget_bytes" "$fingerprints_after_prune" "$pruned_bytes" "$prune_kb" <<'PY'
 import pathlib,re,struct,sys
 work=pathlib.Path(sys.argv[1])
 def stats(name,passed='jit_dispatch_cache_growth: ALL PASS'):
@@ -213,7 +213,7 @@ assert other['hits']==0 and other['recorded']>1000,other
 print('codegen switch change: separate fingerprint, no reuse')
 pruned=stats('pruned')
 assert pruned['over_budget']==0 and pruned['recorded']>1000,pruned
-assert int(sys.argv[3])<4 and int(sys.argv[4])<=int(sys.argv[5])<<20,sys.argv[3:]
+assert int(sys.argv[3])<4 and int(sys.argv[4])<=int(sys.argv[5])<<10,sys.argv[3:]
 print(f"new build: older fingerprints pruned to {sys.argv[3]} directories, {pruned['recorded']} recorded, none dropped")
 moved=lambda name: stats(name,'jit_disk_cache_relocated: ALL PASS')
 low,high,again=moved('relocated_low'),moved('relocated_high'),moved('relocated_reuse')

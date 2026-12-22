@@ -86,9 +86,8 @@ static_assert(offsetof(CPU, v) % 16 == 0 && sizeof(VReg) == 16 && offsetof(VReg,
               "each VReg is 16 aligned bytes, lo then hi");
 static_assert(offsetof(CPU, fpcr)   == FrostJIT::FPCR_OFF,   "CPU fpcr offset mismatch");
 static_assert(offsetof(CPU, fpsr)   == FrostJIT::FPSR_OFF,   "CPU fpsr offset mismatch");
-// MRS/MSR TPIDR_EL0 / TPIDRRO_EL0 use these offsets as literals.
-static_assert(offsetof(CPU, tpidr_el0)   == 808, "CPU tpidr_el0 offset mismatch");
-static_assert(offsetof(CPU, tpidrro_el0) == 816, "CPU tpidrro_el0 offset mismatch");
+static_assert(offsetof(CPU, tpidr_el0)   == FrostJIT::TPIDR_OFF, "CPU tpidr_el0 offset mismatch");
+static_assert(offsetof(CPU, tpidrro_el0) == FrostJIT::TPIDRRO_OFF, "CPU tpidrro_el0 offset mismatch");
 // The JIT hardcodes element counts and sizes: regs[31] of 8 bytes and
 // v[32] of 16 (vlo_off/vhi_off); a layout change must fail here, not in
 // generated code.
@@ -150,6 +149,7 @@ void FrostJIT::IblTable::resize(uint32_t count) {
 }
 
 FrostJIT::IblTable::~IblTable() {
+    if (!mask) return;  // no_targets_
     inline_cache_bytes_.fetch_sub((mask + 1) * sizeof(IblEntry), std::memory_order_relaxed);
     delete[] entries;
 }
@@ -587,7 +587,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
             emit_load_emu(RDI);
-            emit_mov_reg(RSI, CPU_REG);
+            emit_cpu_address(RSI);
             load_vreg_to_reg(RDX, inst.src1);
             emit_mov_imm32(RCX, inst.llsc_width() | (inst.llsc_exclusive() ? 0 : 0x100));
             emit_push(WIN_REG);
@@ -607,7 +607,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
             emit_load_emu(RDI);
-            emit_mov_reg(RSI, CPU_REG);
+            emit_cpu_address(RSI);
             load_vreg_to_reg(RDX, inst.src1);
             load_vreg_to_reg(RCX, inst.src2);
             emit_mov_imm32(R8, inst.llsc_width());
@@ -628,7 +628,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             emit_mov_imm64(RAX, inst.arm_pc);
             emit_store(CPU_REG, PC_OFF, RAX);
             emit_load_emu(RDI);
-            emit_mov_reg(RSI, CPU_REG);
+            emit_cpu_address(RSI);
             load_vreg_to_reg(RDX, inst.src1);
             load_vreg_to_reg(RCX, inst.src2);
             emit_mov_imm32(R8, inst.llsc_width());
@@ -934,7 +934,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             if (sys == SystemOp::FPCR || sys == SystemOp::FPSR)
                 emit_load32(d, CPU_REG, sys == SystemOp::FPCR ? FPCR_OFF : FPSR_OFF);
             else
-                emit_load(d, CPU_REG, sys == SystemOp::TPIDR ? 808 : 816);  // TPIDR_EL0, TPIDRRO_EL0
+                emit_load(d, CPU_REG, sys == SystemOp::TPIDR ? TPIDR_OFF : TPIDRRO_OFF);  // TPIDR_EL0, TPIDRRO_EL0
             set_vreg_reg(inst.dest, d);
             return false;
         }
@@ -971,7 +971,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             if (sys == SystemOp::FPSR)
                 emit_store32(CPU_REG, FPSR_OFF, s);
             else
-                emit_store(CPU_REG, 808, s);  // TPIDR_EL0
+                emit_store(CPU_REG, TPIDR_OFF, s);  // TPIDR_EL0
             return false;
         }
         // ── SMULH / UMULH — 128-bit high-half multiply ──────────────
@@ -1036,7 +1036,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             emit_store(CPU_REG, PC_OFF, RAX);
             emit_call_depth_guard();
             emit_load(RAX, CPU_REG, PC_OFF);
-            emit_mov_reg(RDI, CPU_REG);
+            emit_cpu_address(RDI);
             emit_load_emu(RSI);
             emit_mov_reg(RDX, RAX);  // RDX = target_pc
             emit_push(WIN_REG);
@@ -1082,7 +1082,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             emit_store(CPU_REG, PC_OFF, RAX);
             emit_call_depth_guard();
             // Set args: RDI = cpu, RSI = emu, RDX = target_pc.
-            emit_mov_reg(RDI, CPU_REG);
+            emit_cpu_address(RDI);
             emit_load_emu(RSI);
             emit_mov_imm64(RDX, bp.target);  // RDX = target_pc (use imm64 for >4GB)
             // Save WIN_REG (R10, caller-saved) before the call.

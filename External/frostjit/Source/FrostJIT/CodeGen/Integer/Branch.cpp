@@ -127,12 +127,11 @@ size_t FrostJIT::emit_selfloop_stop_compare(uint64_t target_pc, uint8_t conditio
     record_needs_proof_ = true;  // embeds only the low 32 bits of the PC
     if (target_pc <= INT32_MAX && !wide_guest_pc(target_pc)) {
         // cmp qword [rbx+jit_stop_pc],imm32
-        emit_byte(0x48); emit_byte(0x81); emit_byte(0xBB);
+        emit_byte(0x48);
     } else {
         // cmp dword [rbx+jit_stop_pc],imm32
-        emit_byte(0x81); emit_byte(0xBB);
     }
-    emit_u32(offsetof(CPU, jit_stop_pc));
+    emit_byte(0x81); emit_modrm_disp(7, CPU_REG, offsetof(CPU, jit_stop_pc));
     emit_u32(static_cast<uint32_t>(target_pc));
     return emit_jcc_rel32_placeholder(condition);
 }
@@ -148,7 +147,7 @@ void FrostJIT::emit_selfloop_stop_entry_check(uint64_t start_pc) {
     note_host_reloc(HostReloc::Image);
     emit_byte(0x8B); emit_byte(0x00);                                  // mov eax,[rax]
     emit_byte(0x05); emit_u32(0x40000000u);                            // add eax,0x40000000
-    emit_byte(0x89); emit_byte(0x83); emit_u32(offsetof(CPU, jit_epoch_seen));  // mov [rbx+seen],eax
+    emit_store32(CPU_REG, offsetof(CPU, jit_epoch_seen), RAX);  // mov [rbx+seen],eax
     // The tag mask and guard make the loop body longer. Align its two hot
     // jump targets (entry and back edge) together. The common entry jumps
     // over the gap; the rare sentinel path can safely fall through it.
@@ -188,6 +187,11 @@ void FrostJIT::emit_call_depth_guard() {
     patch_jcc_rel32(enter, static_cast<int32_t>(code_buf_used_ - (enter + 6)));
     emit_add_reg_imm(RCX, 1);
     emit_store(CPU_REG, offsetof(CPU, jit_call_depth), RCX);
+    // The callee's returns must come back here, not chain through the table. jit_call_helper binds the thread's table
+    // again when it leaves the outermost call; after a native callee the next dispatch does.
+    emit_mov_imm64(RCX, reinterpret_cast<uint64_t>(&no_targets_));
+    note_host_reloc(HostReloc::Image);
+    emit_store(CPU_REG, offsetof(CPU, jit_ibl_table), RCX);
 }
 void FrostJIT::emit_call_depth_leave() {
     emit_load(RCX, CPU_REG, offsetof(CPU, jit_call_depth));
@@ -261,7 +265,7 @@ void FrostJIT::emit_taken_path_epilogue(uint64_t canonical_layout) {
     if (!pc_after_slot) emit_store(CPU_REG, PC_OFF, RAX);
     // RDI/RSI only for the ordinary layout's fn targets (see the block epilogue).
     if (!chain_skip_enabled()) {
-        emit_mov_reg(RDI, CPU_REG);
+        emit_cpu_address(RDI);
         emit_load_emu(RSI);
     }
     // ── Taken-path chain slot ──
@@ -399,7 +403,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 flush_all_vregs_keep();
                 vec_cache_writeback_all(false);
                 emit_store(CPU_REG, PC_OFF, RAX);
-                emit_mov_reg(RDI, CPU_REG);
+                emit_cpu_address(RDI);
                 emit_load_emu(RSI);
                 emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
                 emit_pop(R15); emit_pop(R14); emit_pop(R13);
@@ -458,7 +462,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 flush_all_vregs_keep();
                 vec_cache_writeback_all(false);
                 emit_store(CPU_REG, PC_OFF, RAX);
-                emit_mov_reg(RDI, CPU_REG);
+                emit_cpu_address(RDI);
                 emit_load_emu(RSI);
                 emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
                 emit_pop(R15); emit_pop(R14); emit_pop(R13);
@@ -663,7 +667,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 flush_all_vregs_keep();
                 vec_cache_writeback_all(false);
                 emit_store(CPU_REG, PC_OFF, RAX);
-                emit_mov_reg(RDI, CPU_REG);
+                emit_cpu_address(RDI);
                 emit_load_emu(RSI);
                 emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
                 emit_pop(R15); emit_pop(R14); emit_pop(R13);
@@ -688,8 +692,8 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 DeferredSideExit exit{emit_selfloop_stop_compare(bp.target, 4), bp.target, capture_guard_state()};
                 exit.dispatch_only = true;
                 if (bp.edge == FollowedEdge::Return) {
-                    emit_byte(0x48); emit_byte(0x83); emit_byte(0xBB);
-                    emit_u32(offsetof(CPU, jit_call_depth)); emit_byte(0);
+                    emit_byte(0x48); emit_byte(0x83);
+                    emit_modrm_disp(7, CPU_REG, offsetof(CPU, jit_call_depth)); emit_byte(0);
                     exit.depth_branch = emit_jcc_rel32_placeholder(5);  // jne
                 }
                 deferred_side_exits_.push_back(std::move(exit));
@@ -758,7 +762,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
         case IROp::SIMD_NATIVE_STRUCT: {
             clobber_flags(); flush_all_vregs();
             emit_mov_imm64(RAX, inst.arm_pc); emit_store(CPU_REG, PC_OFF, RAX);
-            emit_load_emu(RDI); emit_mov_reg(RSI, CPU_REG);
+            emit_load_emu(RDI); emit_cpu_address(RSI);
             emit_mov_imm64(RDX, inst.native_structure_params().pack());
             emit_push(WIN_REG);
             emit_call_aligned(&native_structure, 1);

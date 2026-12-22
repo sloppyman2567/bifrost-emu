@@ -24,7 +24,7 @@ bool FrostJIT::compile_simd_arithmetic_(const IRInst& inst) {
                 clobber_flags();
                 flush_all_vregs();  // e.g. INS reads a guest GPR
             }
-            emit_mov_reg(RDI, CPU_REG);
+            emit_cpu_address(RDI);
             emit_mov_imm32_zext(RSI, opcode);
             emit_push(WIN_REG);
             emit_call_aligned(fn, 1);

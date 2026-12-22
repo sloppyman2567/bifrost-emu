@@ -240,6 +240,10 @@ host signal or `frost::CPU::stop()` advances it, so a spinning loop returns to t
 without the ticker that multithreaded code uses.
 An indirect branch looks up its target in the current thread's table. It uses
 masked PC bits as a scaled index and compares the full guest address before chaining.
+Inside a nested call the CPU points at an empty table instead, so the return reaches its caller.
+
+Generated code finds guest state through RBX, which points 128 bytes into the `CPU` struct. The fields
+that blocks use most sit in the first 256 bytes, where x86 needs a 1-byte offset instead of 4.
 
 ### Several compilers at once
 

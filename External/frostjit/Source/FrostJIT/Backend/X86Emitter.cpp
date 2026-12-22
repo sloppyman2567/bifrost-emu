@@ -107,58 +107,30 @@ void FrostJIT::emit_mov_reg(int dst, int src) {
 void FrostJIT::emit_load(int dst, int base, int32_t off) {
     emit_byte(rex(true,dst>=8,false,base>=8));
     emit_byte(0x8B);
-    if (base==4||base==12) {
-        if (off==0) { emit_byte(modrm(0,dst&7,4)); emit_byte(sib(0,4,base&7)); }
-        else if (off>=-128&&off<=127) { emit_byte(modrm(1,dst&7,4)); emit_byte(sib(0,4,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,dst&7,4)); emit_byte(sib(0,4,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if ((base&7)==5) {
-        if (off>=-128&&off<=127) { emit_byte(modrm(1,dst&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,dst&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if (off==0) { emit_byte(modrm(0,dst&7,base&7)); }
-    else if (off>=-128&&off<=127) { emit_byte(modrm(1,dst&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-    else { emit_byte(modrm(2,dst&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
+    emit_modrm_disp(dst, base, off);
 }
 void FrostJIT::emit_store(int base, int32_t off, int src) {
     emit_byte(rex(true,src>=8,false,base>=8));
     emit_byte(0x89);
-    if (base==4||base==12) {
-        if (off==0) { emit_byte(modrm(0,src&7,4)); emit_byte(sib(0,4,base&7)); }
-        else if (off>=-128&&off<=127) { emit_byte(modrm(1,src&7,4)); emit_byte(sib(0,4,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,src&7,4)); emit_byte(sib(0,4,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if ((base&7)==5) {
-        if (off>=-128&&off<=127) { emit_byte(modrm(1,src&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,src&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if (off==0) { emit_byte(modrm(0,src&7,base&7)); }
-    else if (off>=-128&&off<=127) { emit_byte(modrm(1,src&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-    else { emit_byte(modrm(2,src&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
+    emit_modrm_disp(src, base, off);
 }
 void FrostJIT::emit_load32(int dst, int base, int32_t off) {
     emit_rex_if_needed(dst>=8,false,base>=8);
     emit_byte(0x8B);
-    if (base==4||base==12) {
-        if (off>=-128&&off<=127) { emit_byte(modrm(1,dst&7,4)); emit_byte(sib(0,4,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,dst&7,4)); emit_byte(sib(0,4,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if ((base&7)==5) {
-        if (off>=-128&&off<=127) { emit_byte(modrm(1,dst&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,dst&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if (off==0) { emit_byte(modrm(0,dst&7,base&7)); }
-    else if (off>=-128&&off<=127) { emit_byte(modrm(1,dst&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-    else { emit_byte(modrm(2,dst&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
+    emit_modrm_disp(dst, base, off);
 }
 void FrostJIT::emit_store32(int base, int32_t off, int src) {
     emit_rex_if_needed(src>=8,false,base>=8);
     emit_byte(0x89);
-    if (base==4||base==12) {
-        if (off>=-128&&off<=127) { emit_byte(modrm(1,src&7,4)); emit_byte(sib(0,4,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,src&7,4)); emit_byte(sib(0,4,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if ((base&7)==5) {
-        if (off>=-128&&off<=127) { emit_byte(modrm(1,src&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-        else { emit_byte(modrm(2,src&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
-    } else if (off==0) { emit_byte(modrm(0,src&7,base&7)); }
-    else if (off>=-128&&off<=127) { emit_byte(modrm(1,src&7,base&7)); emit_byte(static_cast<uint8_t>(off)); }
-    else { emit_byte(modrm(2,src&7,base&7)); emit_u32(static_cast<uint32_t>(off)); }
+    emit_modrm_disp(src, base, off);
+}
+// lea dst,[CPU_REG-kCpuBias]: the CPU's own address, for a call argument.
+void FrostJIT::emit_cpu_address(int dst) {
+    emit_byte(rex(true, dst >= 8, false, false));
+    emit_byte(0x8D); emit_modrm_disp(dst, CPU_REG, 0);
 }
 void FrostJIT::emit_modrm_disp(int reg, int base, int32_t off) {
+    if (base == CPU_REG) off -= kCpuBias;  // `off` is a CPU struct offset
     if (base==4||base==12) {
         if (off==0) { emit_byte(modrm(0,reg&7,4)); emit_byte(sib(0,4,base&7)); }
         else if (off>=-128&&off<=127) { emit_byte(modrm(1,reg&7,4)); emit_byte(sib(0,4,base&7)); emit_byte(static_cast<uint8_t>(off)); }
@@ -468,7 +440,7 @@ void FrostJIT::emit_call_aligned(void* target, int num_pushed, bool preserve_fla
 }
 void FrostJIT::emit_load_emu(int dst) { emit_load(dst, CPU_REG, offsetof(CPU, jit_emu)); }
 void FrostJIT::emit_store_emu(int src) { emit_store(CPU_REG, offsetof(CPU, jit_emu), src); }
-// ── ARM64 reg access (all in [RBX + REGS_OFF + 8*n]) ──────────────────
+// ── ARM64 reg access (through CPU_REG, by struct offset) ──────────────────
 void FrostJIT::emit_load_arm(int xr, int ar) {
     if (ar >= 0 && ar <= 30) emit_load(xr, CPU_REG, REGS_OFF + 8*ar);
     else if (ar == 31)       emit_load(xr, CPU_REG, SP_OFF);
@@ -816,7 +788,7 @@ extern "C" {
 // Available x86 regs (12 total):
 //   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11, RSI, RDI
 //   Callee-saved (preserved by C calls): R12, R13, R14, R15
-// Reserved: RBX=CPU, R10=window, RBP=frame, RSP=stack. Emu lives in
+// Reserved: RBX=CPU+kCpuBias, R10=window, RBP=frame, RSP=stack. Emu lives in
 // CPU::jit_emu, not R14.
 // constexpr int FrostJIT::ALLOC_REGS[] = {RAX,RCX,RDX,R8,R9,R11,R12,R13,R15,R14,RSI,RDI};
 // (defined in FrostJIT.hpp; vregs cached in R12-R15 survive CALL_INTERP)
@@ -908,7 +880,7 @@ void FrostJIT::emit_load_mem(int dst, int addr_reg, int32_t off, int w,
         // The address first: idx may be RSI or RDI, which the two moves below overwrite.
         if (idx != RDX) emit_mov_reg(RDX, idx); // rdx = addr (+off already in idx)
         emit_load_emu(RDI); // rdi = emu
-        emit_mov_reg(RSI, CPU_REG);          // rsi = cpu (for SIGSEGV delivery)
+        emit_cpu_address(RSI);          // rsi = cpu (for SIGSEGV delivery)
         emit_mov_imm32(RCX, w);              // rcx = width
         emit_call_aligned(&jit_load_mem_slow, /*num_pushed=*/1);
         emit_pop(WIN_REG);                   // restore R10
@@ -997,7 +969,7 @@ void FrostJIT::emit_store_mem(int addr_reg, int32_t off, int src_reg, int w, boo
         // The address first: idx may be RSI or RDI, which the two moves below overwrite.
         if (idx != RDX) emit_mov_reg(RDX, idx); // rdx = addr (sum in idx)
         emit_load_emu(RDI); // rdi = emu
-        emit_mov_reg(RSI, CPU_REG);    // rsi = cpu (for SIGSEGV delivery)
+        emit_cpu_address(RSI);    // rsi = cpu (for SIGSEGV delivery)
         // rcx = val, from the stack copy pushed above (below R10): src_reg may be
         // RDX or RCX, which the moves into RDX and RCX would overwrite or swap.
         emit_load(RCX, RSP, 8);

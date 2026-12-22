@@ -161,16 +161,16 @@ void FrostJIT::make_executable() {
         // If mprotect fails, leave the buffer writable (better than crashing).
     }
 }
-// -v / BIFROST_STATS_PERIOD: add one execution of the block to the CPU's counters. RBX holds the CPU at both
+// -v / BIFROST_STATS_PERIOD: add one execution of the block to the CPU's counters. RBX is CPU_REG at both
 // call sites and no GPR is needed, so only RFLAGS is clobbered: block entry has not loaded guest flags yet, and a self-loop back edge either carries no flags or has committed them.
 void FrostJIT::emit_guest_stat(uint32_t instructions) {
     if (!block_stats_ || instructions == 0) return;
     const size_t slot = (current_start_pc_ >> 2) & (CPU::JIT_STAT_SLOTS - 1);
-    emit_byte(0x48); emit_byte(0x81); emit_byte(0x83);  // add qword [rbx+disp32], imm32
-    emit_u32(static_cast<uint32_t>(offsetof(CPU, jit_stat_instr) + slot * sizeof(uint64_t)));
+    emit_byte(0x48); emit_byte(0x81);  // add qword [rbx+disp], imm32
+    emit_modrm_disp(0, CPU_REG, static_cast<int32_t>(offsetof(CPU, jit_stat_instr) + slot * sizeof(uint64_t)));
     emit_u32(instructions);
-    emit_byte(0x48); emit_byte(0xFF); emit_byte(0x83);  // inc qword [rbx+disp32]
-    emit_u32(static_cast<uint32_t>(offsetof(CPU, jit_stat_blocks) + slot * sizeof(uint64_t)));
+    emit_byte(0x48); emit_byte(0xFF);  // inc qword [rbx+disp]
+    emit_modrm_disp(0, CPU_REG, static_cast<int32_t>(offsetof(CPU, jit_stat_blocks) + slot * sizeof(uint64_t)));
 }
 
 void FrostJIT::flush_stat_tls(CPU* cpu) {

@@ -533,6 +533,11 @@ A new history section can make an older "not measured" or "next section" line wr
 - `emit_mt_chain_slot` reads the CPU through its `cpu_reg`: after an exit pops the callee-saved registers
   (ordinary frames) RBX is the caller's, so those pass RDI. Reading RBX there compares
   whatever the C++ caller left in it, which only crashes when the compiler happens to leave it null.
+- `CPU_REG` (RBX) is the CPU's address plus `kCpuBias` (128), so an 8-bit displacement reaches the first 256 bytes of `CPU`: the fields every
+  block exit reads, `pc`, `sp`, NZCV and x0-x25. Emit every CPU access through `emit_modrm_disp` (or the load and store helpers over it) with a
+  plain struct offset; it subtracts the bias for `CPU_REG` and for no other base. A call argument needs `emit_cpu_address(reg)`, never
+  `emit_mov_reg(reg, CPU_REG)`, and a host test that enters code by hand sets RBX the same way (`jit_emitter_slow_paths`). A field added in
+  front of `regs` pushes a guest register out of that window. The offsets are checked in `Compiler/FrostJIT.cpp`.
 - `cpu.jit_stop_pc` is a callback boundary that may name real guest code (`jit_mt_publication` sets it to a loop's own head and expects one
   iteration), so a published MT self-loop must honor it. It cannot change while the loop runs (only this thread sets it), so the loop
   compares it once per entry (`emit_selfloop_stop_entry_check`, before `block_body_start_off_`); if it names the head, the entry moves
@@ -571,6 +576,11 @@ A new history section can make an older "not measured" or "next section" line wr
   PC. The probe compares the full target and keeps the same scaled address through the
   final jump. Keep `ibl_note`, `ibl_erase` and the generated lookup in agreement.
   `jit_dispatch_cache_growth` covers growth and replacement.
+- The probe tests neither the call depth, a missing table nor `jit_stop_pc`; `cpu.jit_ibl_table` carries all three. It is never null: a CPU starts on
+  `no_targets_`, whose one entry never matches. `bind_ibl` keeps that table while `jit_call_depth` is nonzero, `emit_call_depth_guard` binds it before a
+  nested call, `jit_call_helper` binds the thread's table again when it leaves the outermost one, and differential replay binds it for its one
+  block. `bind_ibl` also erases `jit_stop_pc` from the thread's table, so set that pc before the native entry, not during it. `jit_mt_publication` covers
+  a warmed stop pc and a nested return.
 - Several threads compile at once in MT code ([guide](../../Docs/JIT.md#several-compilers-at-once)). Codegen reads the core's tables only through
   `with_table`, keeps nothing that points into one, and changes none: what a compile creates goes into the compiler's own containers and
   `adopt_staged` moves it (rebase a new kind of offset there, empty a new container in `discard_staged`, and copy a new member that codegen
@@ -699,7 +709,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `FrostJIT::running(emu)`, never `emu.current_jit()`, and a loop that dispatches blocks must follow the current
   instance (`jit_call_helper` retargets). Never block for long inside generated frames: that holds up recycling and pins a generation.
 - Under chain-skip, Lean exits leave RDI/RSI undefined: every chain target must enter past its
-  prologue's `mov rbx, rdi` and emulator store (`chain_entry`), and code on the way (MT chain slot, IBL
+  prologue's `lea rbx` and emulator store (`chain_entry`), and code on the way (MT chain slot, IBL
   probe) addresses the CPU through RBX. A new chain target or edge stub
   that needs RDI/RSI must load them itself.
 - Generated code reads the `ExecutionContext*` from `CPU::jit_emu` (`emit_load_emu`); every block

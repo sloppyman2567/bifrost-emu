@@ -47,6 +47,9 @@ std::atomic<uint64_t> FrostJIT::next_cache_generation_{1};
 thread_local const FrostJIT* FrostJIT::tls_cache_owner_ = nullptr;
 thread_local uint64_t FrostJIT::tls_cache_generation_ = 0;
 thread_local std::unique_ptr<FrostJIT::IblTable> FrostJIT::tls_ibl_;
+FrostJIT::IblEntry FrostJIT::no_target_{~0ULL, 0};
+FrostJIT::IblTable FrostJIT::no_targets_(&no_target_);
+void* jit_no_targets() { return &FrostJIT::no_targets_; }
 uint64_t (*FrostJIT::lookup_or_translate(ExecutionContext& emu, uint64_t pc))(CPU*, ExecutionContext*) {
     {
         std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
@@ -376,8 +379,7 @@ void FrostJIT::emit_preempt_compare(int cpu_reg, int scratch) {
         emit_byte(0x8B); emit_byte(static_cast<uint8_t>(((scratch & 7) << 3) | (scratch & 7)));  // mov s32,[s]
     }
     if (scratch >= 8) emit_byte(0x44);
-    emit_byte(0x3B); emit_byte(static_cast<uint8_t>(0x80 | ((scratch & 7) << 3) | (cpu_reg & 7)));
-    emit_u32(offsetof(CPU, jit_epoch_seen));                                                // cmp s32,[cpu+seen]
+    emit_byte(0x3B); emit_modrm_disp(scratch, cpu_reg, offsetof(CPU, jit_epoch_seen));  // cmp s32,[cpu+seen]
 }
 // An ST slot is patched into a direct jmp with no budget, so a cycle of chained blocks would never return to the
 // dispatcher. As in emit_mt_chain_slot, only a backward edge can close a cycle, so only it polls, in front of the slot.
@@ -447,16 +449,14 @@ size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu
     std::vector<size_t> cold;
     if (backward) {
         // cmp rax,[cpu+jit_stop_pc]; je cold exit
-        emit_byte(0x48); emit_byte(0x3B); emit_byte(modrm(2, RAX, cpu_reg));
-        emit_u32(offsetof(CPU, jit_stop_pc));
+        emit_byte(0x48); emit_byte(0x3B); emit_modrm_disp(RAX, cpu_reg, offsetof(CPU, jit_stop_pc));
         cold.push_back(emit_jcc_rel32_placeholder(0x4));
         if (mt_active()) {
             // Epoch moved since the dispatcher's grant: return for signals and exits.
             cold.push_back(emit_preempt_poll(cpu_reg, R11));
         } else {
             // sub dword [cpu+jit_chain_budget],1; jbe cold exit (also handles zero).
-            emit_byte(0x83); emit_byte(modrm(2, 5, cpu_reg));
-            emit_u32(offsetof(CPU, jit_chain_budget)); emit_byte(1);
+            emit_byte(0x83); emit_modrm_disp(5, cpu_reg, offsetof(CPU, jit_chain_budget)); emit_byte(1);
             cold.push_back(emit_jcc_rel32_placeholder(0x6));
         }
     }
@@ -471,7 +471,7 @@ size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu
 }
 // Indirect-branch fast path for a chain-skip BR/BLR/RET exit. Entered with
 // RAX = guest target (already stored to cpu.pc) and every vreg/flag committed;
-// RBX = cpu as everywhere, and RCX, RDX and R11 are free. Falls through to the
+// RBX = CPU_REG as everywhere, and RCX, RDX and R11 are free. Falls through to the
 // caller's cold exit (dispatcher return) on any miss. Immutable code that
 // reads only data, so it is valid in ST and MT publication alike.
 void FrostJIT::emit_indirect_branch_probe() {
@@ -483,15 +483,8 @@ void FrostJIT::emit_indirect_branch_probe() {
         emit_byte(static_cast<uint8_t>(0x70 | condition)); emit_byte(0);
         cold.push_back(code_buf_used_);
     };
-    // Inside a nested jit_call_helper or a native BL callee the return PC must reach
-    // that caller, so every probe misses there: test it before the table work.
-    emit_byte(0x48); emit_byte(0x83); emit_byte(0xBB);          // cmp qword [rbx+depth],0
-    emit_u32(offsetof(CPU, jit_call_depth)); emit_byte(0);
-    miss(0x5);                                                   // jne
-    // RCX = this thread's table; none bound (foreign entry) → cold.
+    // RCX = the table bound to this CPU: this thread's, or no_targets_ where every probe must miss.
     emit_load(RCX, CPU_REG, offsetof(CPU, jit_ibl_table));
-    emit_test_reg(RCX, RCX);
-    miss(0x4);                                                   // jz
     // Every generation change advances the epoch, and every native entry takes
     // its lease before it syncs the table, so a stale table fails the epoch
     // compare below. Only code without that compare checks the generation.
@@ -515,20 +508,16 @@ void FrostJIT::emit_indirect_branch_probe() {
     emit_byte(0x48); emit_byte(0x3B); emit_byte(0x04);          // cmp rax,[rcx+rdx*4]
     emit_byte(sib(2, RDX, RCX));
     miss(0x5);                                                   // jne
-    // Host-managed return boundary (SDL thread sentinel) → dispatcher.
-    emit_byte(0x48); emit_byte(0x3B); emit_byte(0x83);          // cmp rax,[rbx+stop]
-    emit_u32(offsetof(CPU, jit_stop_pc));
-    miss(0x4);                                                   // je
     // Return to dispatch (signals, exit) regularly: the shared 256-edge budget
     // in ST, the read-only preemption epoch once MT code is published.
     if (mt_active()) {
         emit_byte(0x45); emit_byte(0x8B); emit_byte(0x1B);      // mov r11d,[r11]
-        emit_byte(0x44); emit_byte(0x3B); emit_byte(0x9B);      // cmp r11d,[rbx+seen]
-        emit_u32(offsetof(CPU, jit_epoch_seen));
+        emit_byte(0x44); emit_byte(0x3B);                        // cmp r11d,[rbx+seen]
+        emit_modrm_disp(R11, CPU_REG, offsetof(CPU, jit_epoch_seen));
         miss(0x5);                                               // jne
     } else {
-        emit_byte(0x83); emit_byte(0xAB);                        // sub dword [rbx+budget],1
-        emit_u32(offsetof(CPU, jit_chain_budget)); emit_byte(1);
+        emit_byte(0x83);                                         // sub dword [rbx+budget],1
+        emit_modrm_disp(5, CPU_REG, offsetof(CPU, jit_chain_budget)); emit_byte(1);
         miss(0x6);                                               // jbe
     }
     emit_byte(0xFF); emit_byte(0x64);                            // jmp [rcx+rdx*4+entry]

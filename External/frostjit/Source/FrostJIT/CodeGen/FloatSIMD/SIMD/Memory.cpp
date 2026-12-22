@@ -92,7 +92,7 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
                     }
                     emit_push(WIN_REG);
                     emit_load_emu(RDI);
-                    emit_mov_reg(RSI, CPU_REG);
+                    emit_cpu_address(RSI);
                     emit_mov_reg(RDX, RAX);
                     emit_mov_imm32(RCX, (inst.dest + i) & 31);
                     emit_call_aligned(&jit_load_mem16_slow, /*num_pushed=*/1);
@@ -190,7 +190,7 @@ bool FrostJIT::compile_simd_memory_(const IRInst& inst) {
                     }
                     emit_push(WIN_REG);
                     emit_load_emu(RDI);
-                    emit_mov_reg(RSI, CPU_REG);
+                    emit_cpu_address(RSI);
                     emit_mov_reg(RDX, RAX);
                     emit_mov_imm32(RCX, broadcast ? (inst.src2 & 31) : ((inst.src2 + i) & 31));
                     emit_call_aligned(&jit_store_mem16_slow, /*num_pushed=*/1);

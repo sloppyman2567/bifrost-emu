@@ -2,6 +2,45 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Shorter access to guest state and a smaller return lookup (2026-12-21)
+
+In Umamusume the main thread waited for code 26% to 31% of its cycles, with 34 to 39 L1 instruction cache misses per 1,000
+instructions. Calibrated IBS samples ruled out address translation (the code is on huge pages), and the hottest cache lines
+were dense (about 54 of 64 bytes run in the hottest 64 KB), so the cost is the amount of hot code. About 43% of the hottest
+512 KB loaded or stored guest state, much of it in the 7-byte form, because RBX pointed at x0 and an 8-bit displacement
+reached only x0 to x15.
+
+- RBX now points 128 bytes into `CPU`, and `jit_stop_pc`, `jit_call_depth`, `jit_ibl_table`, `jit_epoch_seen`, `nzcv_host`,
+  `pc` and `sp` sit in front of `regs`. Those fields and x0 to x25 take the 4-byte form; x26 to x30 take the long one.
+- The indirect-branch lookup lost its tests for the call depth, a missing table and `jit_stop_pc`. The table a CPU is bound to
+  carries them now: an empty one during nested calls and replay, and the thread's own without the stop pc.
+
+| Old build to new build, Ryzen 7 5800X3D | CoreMark `-O2` | Java test |
+|---|---:|---:|
+| Cycles | -0.1% | -3.6% |
+| Instructions | -1.7% | -4.2% |
+| L1 instruction cache misses | -5.7% | -12.5% |
+| Op cache misses | -8.6% | -6.1% |
+
+Medians of 7 and 5 alternating runs; single runs differed by up to 7.5% and 4.9% in cycles. The Java test's code went from 63.7 to
+60.1 bytes per guest instruction. `bench_dispatch` ran 12.8% fewer instructions; its cycles varied by 51% and say nothing.
+
+Umamusume's settled home screen, main thread, one minute each, both builds with a filled disk cache:
+
+| Per frame | Old, minutes 1 and 2 | New, minutes 1, 2 and 3 |
+|---|---:|---:|
+| Cycles (million) | 49.8, 48.6 | 43.8, 43.2, 44.1 |
+| Instructions (million) | 75.4, 75.6 | 71.7, 71.4, 71.3 |
+| Cycles waiting for code | 30.9%, 30.2% | 29.9%, 29.7%, 29.8% |
+| Frames over 50 ms | 7, 11 | 8, 11, 9 |
+
+That is 11% to 12% less work a frame at the same 30 FPS, from one session of the old build and one of the new. A session of the new
+build with an empty cache gave 44.9, 42.1 and 40.0. The share of time spent waiting for code hardly moved and slow frames did not
+change, so most hot code still does not fit. Other games and other CPUs were not measured.
+
+The first version dropped the `jit_stop_pc` test without replacing it, on the grounds that the only stop address in use can never hold
+guest code; `jit_mt_publication` caught it. A null table also crashed host tests that enter a block directly.
+
 ## Jolly release: instructions that ran and gave wrong results (2026-12-21)
 
 These bugs were bad. The guest got no error, only a wrong value or a missing effect, and except where noted
