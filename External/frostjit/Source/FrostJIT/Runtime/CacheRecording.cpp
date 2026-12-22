@@ -760,7 +760,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     if (!ok) return miss(disk_cache_->rejected);
     // A recorded block is a stand-in until it is hot: it counts its entries like a Lean block and is then compiled
     // again, with everything a recording has to leave out. The first relocation must end the straight-line cold
-    // prologue (the window load in BlockCompiler); a deferred PC stub at the end of the block is not a common entry
+    // prologue (the window load in BlockPrologue.cpp); a deferred PC stub at the end of the block is not a common entry
     // and must never be split.
     // The code is cheap to install, and a burst of compiles while an app loads costs more than it saves before the first
     // frame: without an explicit threshold it waits longer than a fresh Lean block does.

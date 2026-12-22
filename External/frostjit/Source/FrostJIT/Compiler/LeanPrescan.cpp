@@ -1,9 +1,9 @@
 // LeanPrescan.cpp — Lean's pre-scans: the per-op plan in LeanPrescan.hpp, filled from a block's IR before it compiles.
 //
-// translate_block (BlockCompiler.cpp) runs these after optimize_ir and the use-scan, and its compile loop reads the
-// tables; the emitters that honour a request record what they did in its `_done_` marker. The FP-load,
-// lazy-load and scaled-add scans are still inline in translate_block.
+// plan_block_ops runs these after optimize_ir, once the block's pins are chosen, and compile_block_ops (BlockCompiler.cpp) reads the
+// tables; the emitters that honour a request record what they did in its `_done_` marker.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Compiler/BlockBuild.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include <algorithm>
@@ -383,5 +383,242 @@ void FrostJIT::scan_covered_guards(const std::vector<IRInst>& insts) {
             }
         }
     }
+}
+// Borrow a pinned, unchanged tagged guest base across a Q load / FP /
+// Q store. Keep both normalization operations and both memory guards;
+// only avoid copying the same base into a scratch vreg that can spill.
+void FrostJIT::share_tagged_base(std::vector<IRInst>& ops) {
+    for (size_t i = 0; i + 2 < ops.size(); ++i) {
+        auto& seed = ops[i];
+        auto& load = ops[i + 1];
+        const uint16_t addr = seed.dest, arch = seed.src1;
+        if (seed.op != IROp::LOAD_REG || addr <= 32 ||
+            arch >= 31 || arch_pin_[arch] < 0 || load.op != IROp::SIMD_LD16 ||
+            load.src1 != addr || load.arm_pc != seed.arm_pc ||
+            load.ld16_params().count > 1 || load.ld16_params().offset) continue;
+
+        bool has_fp = false;
+        size_t j = i + 2;
+        const auto in_between = [&](const IRInst& op) {
+            // These ops cannot update the base or enter the interval from
+            // elsewhere. FP's semantic fallback keeps the guest pin layout.
+            switch (op.op) {
+                case IROp::NOP:
+                    return true;
+                case IROp::IMM: case IROp::ADD: case IROp::SUB:
+                    return op.dest > 32;
+                case IROp::SUBS: case IROp::ADDS:
+                    // Here zero is the discarded compare result, not a
+                    // plain arithmetic write to architectural x0.
+                    return op.dest == 0 || op.dest > 32;
+                case IROp::LOAD_REG:
+                    return op.dest > 32;
+                case IROp::STORE_REG:
+                    return op.dest != arch;
+                case IROp::SIMD_LOGICAL:
+                    return true;
+                case IROp::SIMD_FP_ARITH: case IROp::SIMD_FP_FMA:
+                    has_fp = true;
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        // Bound compile work; beyond this short window leave the original
+        // vreg and its allocator decisions alone.
+        while (j < ops.size() && j - i <= 16 && in_between(ops[j])) ++j;
+        if (!has_fp || j >= ops.size() || j - i > 16) continue;
+        auto& store = ops[j];
+        if (store.op != IROp::SIMD_ST16 || store.src1 != addr ||
+            store.st16_params().count > 1 || store.st16_params().offset) continue;
+
+        // Clang can emit this same store with or without a writeback.
+        size_t update = SIZE_MAX;
+        if (j + 3 < ops.size()) {
+            const auto& step = ops[j + 1];
+            const auto& add = ops[j + 2];
+            const auto& write = ops[j + 3];
+            if (step.op == IROp::IMM && step.imm_value() == 16 &&
+                add.op == IROp::ADD && add.src1 == addr && add.src2 == step.dest &&
+                write.op == IROp::STORE_REG &&
+                write.dest == arch && write.src1 == add.dest &&
+                step.arm_pc == store.arm_pc && add.arm_pc == store.arm_pc &&
+                write.arm_pc == store.arm_pc)
+                update = j + 2;
+        }
+
+        // Track actual scratch operands (including nonstandard operand
+        // fields), not just src1/src2, before liveness is built.
+        bool only_known_readers = true;
+        visit_scratch_reads(ops, [&](uint16_t v, size_t k) {
+            if (v == addr && k != i + 1 && k != j && k != update)
+                only_known_readers = false;
+        });
+        for (size_t k = 0; k < ops.size(); ++k)
+            if (k != i && ops[k].dest == addr) only_known_readers = false;
+        if (!only_known_readers) continue;
+        load.src1 = store.src1 = arch;
+        if (update != SIZE_MAX) ops[update].src1 = arch;
+        seed = IRInst::make(IROp::NOP, 0, 0, 0, 0, seed.arm_pc);
+    }
+}
+// Finds the last op that uses each vreg.
+// This lets us free host regs of dead vregs immediately after their
+// last use, instead of keeping them cached until eviction. Without
+// this, the register allocator treats all vregs as live until the end
+// of the block, causing unnecessary spills when register pressure is
+// high (e.g., a few live vregs while dead ones occupy the rest of the
+// host regs).
+//
+// Only scratch vregs (33+) are tracked for killing. ARM reg vregs
+// (0-31) represent architectural state that must be flushed to
+// cpu.regs[] at the epilogue — killing a dirty ARM reg vreg early
+// would lose its value before flush_all_vregs can write it back.
+//
+// Special cases for the use-scan:
+//   - LOAD_REG: src1 is the ARM reg index (0-31), NOT a vreg. Don't
+//     treat it as a use.
+//   - STORE_REG: dest is the ARM reg index, src1 is the vreg being
+//     stored. src1 IS a use.
+//   - dest of any op is a definition (not a use). If dest == src1
+//     (in-place modify), the vreg is still live after this op (as
+//     dest), so we don't kill it (compile_block_ops).
+void FrostJIT::scan_liveness(const std::vector<IRInst>& insts, bool has_brcond_skip) {
+    size_t n = insts.size();
+    std::fill_n(vreg_last_use_op_.begin(), vreg_last_use_high_ + 1, -1);
+    reset_vreg_uses();
+    // Only pins and register mirrors need the full use lists before
+    // emission. The last-use table itself is needed for every block.
+    const bool eager_uses = rp_mirrors_ || pinned_host_regs_ != 0;
+    int highest_used = 31;
+    visit_scratch_reads(insts, [&](uint16_t v, size_t i) {
+        vreg_last_use_op_[v] = static_cast<int>(i);
+        if (eager_uses) note_vreg_use(v, static_cast<uint16_t>(i));
+        if (v > highest_used) highest_used = v;
+    });
+    // A straight-line block can also overwrite a register across a
+    // faultable access. Its fault tail is the only observer in that case.
+    if (rp_mirrors_ && !has_brcond_skip && !dbg().no_opt && fault_sites_)
+        plan_carry_writes(insts);
+    vreg_last_use_high_ = highest_used;
+    // Carry can extend a value to an implicit observer, and releasing
+    // a mirror can rebind a register. Preserve ordered lists in that case.
+    // Otherwise only an explicit input can die at this op.
+    kill_ops_ = n;
+    if (rp_mirrors_) {
+        if (kills_per_op_.size() < n) kills_per_op_.resize(n);
+        for (size_t i = 0; i < n; i++) kills_per_op_[i].clear();
+        for (int v = 32; v <= highest_used; v++) {
+            if (vreg_last_use_op_[v] >= 0) {
+                kills_per_op_[vreg_last_use_op_[v]].push_back(static_cast<uint16_t>(v));
+            }
+        }
+    }
+}
+// A clean copy of a guest register is read at the LOAD_REGs of it: the allocator must see those uses, or it evicts the copy first.
+// A register loaded only to be handed on is wanted until the exit, which keeps a result's hint from taking its host register.
+void FrostJIT::note_mirror_uses(const std::vector<IRInst>& insts) {
+    for (int e = 0; e < rp_entry_n_; e++)
+        if (rp_entry_pass_[e] && !insts.empty())
+            note_vreg_use(static_cast<uint16_t>(rp_entry_guest_[e]), static_cast<uint16_t>(insts.size() - 1));
+    for (size_t i = 0; i < insts.size(); i++) {
+        const IRInst& inst = insts[i];
+        if (inst.op == IROp::LOAD_REG && inst.src1 <= 30)
+            note_vreg_use(inst.src1, static_cast<uint16_t>(i));
+    }
+}
+// Loads into cached XMMs and compares against a register's memory home
+// (see fp_load_ and lazy_load_). They read the last-use table as it
+// stands and change nothing; both need compile_block_ops to materialize what no reader folds.
+void FrostJIT::scan_deferred_loads(const std::vector<IRInst>& insts) {
+    const size_t n = insts.size();
+    fp_load_.assign(n, 0);
+    fp_load_done_ = SIZE_MAX;
+    fp_store_src_ = -1;
+    lazy_load_.assign(n, 0);
+    scaled_add_.assign(n, 0);
+    lazy_load_vreg_ = -1;
+    scaled_vreg_ = -1;
+    scaled_index_reg_ = -1;
+    for (size_t i = 0; i + 1 < n; i++) {
+        const IRInst& op = insts[i];
+        const IRInst& nx = insts[i + 1];
+        if (!(op.dest > 32 && op.dest < 4096)) continue;
+        if (op.op == IROp::SHL && op.dest != op.src1) {
+            // The translator loads the base register between the shift
+            // and the add of `[xN, xM, lsl #s]`: one LOAD_REG may sit there.
+            size_t j = i + 1;
+            if (insts[j].op == IROp::LOAD_REG && insts[j].dest != op.dest &&
+                j + 1 < n) ++j;
+            const IRInst& add = insts[j];
+            if (add.op == IROp::ADD && add.src2 == op.dest && add.src1 != op.dest &&
+                vreg_last_use_op_[op.dest] == static_cast<int>(j))
+                scaled_add_[i] = 1;  // the emitter checks the count and width
+            continue;
+        }
+        if (vreg_last_use_op_[op.dest] != static_cast<int>(i + 1)) continue;
+        if (op.op == IROp::LOAD_MEM && nx.op == IROp::FMOV_G2F && nx.src1 == op.dest &&
+                   (op.load_mem_params().width == 4 || op.load_mem_params().width == 8)) {
+            fp_load_[i] = 1;  // the emitter checks the cache
+        } else if (op.op == IROp::LOAD_REG && op.src1 <= 30 &&
+                   nx.op == IROp::SUBS && nx.src2 == op.dest && nx.src1 != op.dest &&
+                   (nx.dest == 0 || (nx.dest > 32 && nx.dest < 4096 && nx.dest != op.dest &&
+                                     vreg_last_use_op_[nx.dest] <= static_cast<int>(i + 1)))) {
+            lazy_load_[i] = 1;
+        }
+    }
+}
+// Decides whether a self-loop back-edge may skip the taken-path
+// pstate materialization (Branch.cpp BRCOND case). A
+// block is "flag loop-carried" if any flag-CONSUMING op (one that
+// reads guest NZCV, or a mid-block exit whose target may) appears
+// before the first flag-SETTING op. If a
+// consumer runs first, the flags it reads come from the PREVIOUS
+// iteration, so the loop-back edge must still materialize host flags
+// to pstate for the loop top to reload. Consumers are checked BEFORE
+// the setter mark for ops that are both (ADCS/SBCS read C, CCMP reads
+// cond): an ADCS at the block head reads loop-carried C.
+bool FrostJIT::scan_loop_carried_flags(const std::vector<IRInst>& insts) {
+    bool flag_setter_seen = false;
+    for (const IRInst& inst : insts) {
+        // A synchronous fault exposes the incoming NZCV to the
+        // signal handler even when the successful path overwrites
+        // it before any explicit reader. Match emit_memory_guard.
+        // An interpreter step or a memory helper can also read NZCV.
+        bool consumer = has_trait(inst.op, kFaults) || inst.reads_nzcv();
+        if (inst.op == IROp::BRCOND_FALLTHRU)
+            consumer = inst.fallthru_params().edge != FollowedEdge::None;  // a callback stop sees the flags
+        // A mid-block exit leaves with NZCV visible to its target; the branch that ends the block is the loop's own edge.
+        if (inst.op == IROp::BRCOND_ZERO || inst.op == IROp::BRCOND_BIT)
+            consumer = inst.aux == 1 && !flag_setter_seen && !exit_flags_dead(inst.branch_target());
+        if (consumer && !flag_setter_seen) {
+            return true;
+        }
+        flag_setter_seen |= inst.writes_nzcv();
+    }
+    return false;
+}
+// The pre-scans of one block, in the order they depend on each other.
+void FrostJIT::plan_block_ops(BlockBuild& b) {
+    auto& insts = b.ir_block.insts;
+    if (b.loop_block && keep_store_dest_ && data_tbi() && !mt_active() &&
+        !rp_entry_ && !rp_mirrors_ && !recording_ &&
+        !dbg().jit_verify && !dbg().jit_slow_stores && !b.has_brcond_skip &&
+        inlined_ranges_.empty() && carry_exits_.empty())
+        share_tagged_base(insts);
+    scan_liveness(insts, b.has_brcond_skip);
+    scan_result_constraints(insts);
+    // A forward skip can bypass a predicted conflict.
+    if (b.has_brcond_skip) gpr_clobbers_.clear();
+    scan_covered_guards(insts);
+    scan_pin_inplace(insts);
+    scan_pin_dests(insts);
+    scan_pin_reads(insts, b.loop_block && b.copy_pin < 0 && !b.has_brcond_skip);
+    // Every write to a copy pin is an adjacent LOAD_MEM + STORE_REG
+    // folded by scan_pin_dests. Keep all unpinned writes eager.
+    if (b.copy_pin >= 0) keep_store_dest_ = false;
+    if (rp_mirrors_) note_mirror_uses(insts);
+    scan_deferred_loads(insts);
+    flags_loop_carried_ = scan_loop_carried_flags(insts);
 }
 } // namespace arm64emu

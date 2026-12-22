@@ -513,9 +513,8 @@ inline bool is_fp_1source(uint32_t op) {
     // (opcode 0x21 → default → r=a), silently corrupting the UP
     // column of glm_lookat's cross product (u.y became s7 instead of
     // 0*0-(-1)=1) — degenerate view matrices in minecraft_weekend.
-    // The same collision hit interp (Dispatch.cpp), the IR translator
-    // (FloatSIMD.cpp) and the JIT gate (BlockCompiler.cpp)
-    // because all three share this helper.
+    // The same collision hit interp (Dispatch.cpp) and the IR translator
+    // (FloatSIMD.cpp) because both share this helper.
     return (op & 0xFF000000) == 0x1E000000 && ((op >> 21) & 1) == 1
            && ((op >> 10) & 0x1F) == 0x10
            && ((op >> 17) & 0x3) != 0x1;

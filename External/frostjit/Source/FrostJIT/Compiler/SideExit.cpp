@@ -2,7 +2,7 @@
 //
 // A loop whose only branches besides its back edge are CBZ/CBNZ exits (a null-terminated list walk, a search that stops on a
 // match) used to be split at every exit, so each iteration stored and reloaded its guest registers at the block edges. Such a
-// loop is now one block: translate_block keeps going past each exit (the IR op carries aux = 1), the test and its jcc stay in the
+// loop is now one block: formation (BlockFormation.cpp) keeps going past each exit (the IR op carries aux = 1), the test and its jcc stay in the
 // hot path, and the exit itself is emitted after the block from the allocator layout captured at the branch. It commits every
 // mapped guest register (a loop pin may be ahead of cpu.regs[]) and the pinned vectors, then takes a chain slot to the target.
 //
@@ -23,7 +23,7 @@ namespace arm64emu {
 // (CBZ, CBNZ, TBZ, TBNZ, B.cond), or B.cond continues back to the head. Both are
 // listed in `exits`. 0 for anything else, including a loop with no
 // exit (selfloop_extent covers that one). Like selfloop_extent it reads plainly mapped executable pages directly and is only a
-// hint: the words are translated (and recorded) by translate_block itself.
+// hint: the words are translated (and recorded) by formation itself.
 int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<uint64_t>& exits) {
     exits.clear();
     scan_words_.clear();

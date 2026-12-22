@@ -6,9 +6,8 @@
 //
 // Single source of truth for the scaled int<->FP conversions
 // (SCVTF/UCVTF/FCVTZS/FCVTZU with #fbits). The interpreter
-// (Dispatch.cpp), the IR translator (FloatSIMD.cpp) and the JIT
-// block heuristic (BlockCompiler.cpp) all classify with
-// arm64emu::fpfixed::classify(), so the three copies can no longer drift.
+// (Dispatch.cpp) and the IR translator (FloatSIMD.cpp) both classify
+// with arm64emu::fpfixed::classify(), so the two can no longer drift.
 #pragma once
 #include <cstdint>
 #include <cstddef>

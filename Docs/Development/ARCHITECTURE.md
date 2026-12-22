@@ -67,8 +67,9 @@ for example `FrostJIT/Compiler/FrostJIT.hpp` and `Bifrost/Emulator.hpp`.
 
 Read [the JIT guide](../../External/frostjit/Docs/JIT.md) before changing the compiler or JIT-facing decoder.
 `Compiler/BlockAnalysis.cpp` predicts fallback boundaries, scans candidate
-inline leaves and decides whether a successor overwrites NZCV first; `BlockCompiler.cpp` orchestrates Lean translation, emission and
-publication. `BlockFrame.cpp` sizes the scratch frame and selects vector or scalar FP caching before the prologue.
+inline leaves and decides whether a successor overwrites NZCV first; `BlockCompiler.cpp` runs the stages of a translation and
+publishes the result. `BlockFormation.cpp` decides which guest instructions a block holds, `BlockPrologue.cpp` and `BlockEpilogue.cpp`
+emit its entries and exits, and `BlockBuild.hpp` is what the stages share. `BlockFrame.cpp` sizes the scratch frame and selects vector or scalar FP caching before the prologue.
 `LeanPrescan.hpp` holds the per-op plan Lean makes for a block before compiling it (fold requests, pin plan) and
 `LeanPrescan.cpp` the scans that fill it. `VerificationStores.cpp` collects store footprints for differential
 replay (only under `BIFROST_JIT_VERIFY`). IR construction and optimization are in `IR/Builder.*` and

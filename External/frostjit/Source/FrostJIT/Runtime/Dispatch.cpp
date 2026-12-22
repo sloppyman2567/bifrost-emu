@@ -223,7 +223,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
         // counter, but promoting to interp_only needs exclusive lock).
         // Runtime promotion to interp_only is DISABLED by default: the
         // translator already marks CALL_INTERP-heavy blocks interp_only
-        // (based on the post-optimization IR count in translate_block), and
+        // (runs_interpreted in BlockCompiler.cpp), and
         // mixed blocks (a few fallbacks + several native ops) measure
         // FASTER in JIT — demoting them drags native ops down to
         // interpreter speed (interp is ~2x slower; game steady-state
@@ -924,7 +924,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
         // or left unchanged (no handler — cpu.running is now false).
         next_pc = cpu.pc;
     }
-    // The block's epilogue already stored next_pc to cpu.pc (BlockCompiler.cpp),
+    // The block's epilogue already stored next_pc to cpu.pc (BlockEpilogue.cpp),
     // and the exception path set next_pc = cpu.pc above — the value is already
     // in place. Drop the redundant store (saves a store + the store->load
     // dependency for the next dispatch's `pc = cpu.pc` read).

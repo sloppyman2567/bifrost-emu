@@ -27,7 +27,7 @@ the source directory and the files to start with.
 |---|---|
 | Shared decode and reference execution | `Interpreter/Decoder/`, `Interpreter/Core/`, `Interpreter/FloatSIMD/` |
 | Build and optimize IR | `FrostJIT/IR/`: `Ops.def` (every op and what the passes may assume about it), `Translate/`, `IR.hpp`, `Factories.hpp`, `Passes/` |
-| Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp`, `BlockAnalysis.cpp`, `BlockFrame.cpp`, `LeanPrescan.cpp`, `SideExit.cpp` |
+| Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp` |
 | Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
 | Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
 | Dispatch, publish and retire code | `FrostJIT/Runtime/`: `Dispatch.cpp`, `CodeCache.cpp`, `Compilers.cpp`, `CodeRecycling.cpp` |

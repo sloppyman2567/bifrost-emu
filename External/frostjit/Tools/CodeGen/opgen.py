@@ -2,8 +2,8 @@
 """opgen.py — generate the SIMD_DP decode/classify table for bifrost-emu.
 
 Single source of truth for "which SIMD_DP op maps to which codec family".
-The handwritten mask lists formerly lived in three places (Dispatch.cpp,
-FloatSIMD.cpp, BlockCompiler.cpp) and drifted. Now each op is one row
+The handwritten mask lists formerly lived in several places (Dispatch.cpp,
+FloatSIMD.cpp and the JIT's gate) and drifted. Now each op is one row
 in a spec file and this script emits a generated header both sides include,
 so they cannot diverge.
 
@@ -34,9 +34,8 @@ HEADER = r"""// SIMDTable.hpp — GENERATED. DO NOT EDIT.
 // To add/modify a SIMD opcode edit the spec and run: make opgen
 //
 // Single source of truth for SIMD_DP decode. The interpreter
-// (Dispatch.cpp), the IR translator (FloatSIMD.cpp) and the JIT
-// block heuristic (BlockCompiler.cpp) all classify with
-// arm64emu::simd::classify(), so the three copies can no longer drift.
+// (Dispatch.cpp) and the IR translator (FloatSIMD.cpp) both classify
+// with arm64emu::simd::classify(), so the two can no longer drift.
 #pragma once
 #include <cstdint>
 #include <cstddef>

@@ -18,7 +18,9 @@ A new history section can make an older "not measured" or "next section" line wr
 
 - `Compiler/BlockAnalysis.*` owns the interpreter-fallback question, leaf eligibility and the
   dead-NZCV scan (`nzcv_dead_prefix` for a successor snapshot, `nzcv_dead_in` for a loop);
-  `BlockCompiler.cpp` orchestrates Lean compilation. `BlockFrame.cpp` must see the final IR
+  `BlockCompiler.cpp` runs the stages of one compilation in order: `BlockFormation.cpp` (which instructions the block holds),
+  the optimizer, `BlockFrame.cpp`, `BlockPrologue.cpp` (entries, loop pins), `LeanPrescan.cpp`, the op loop, `BlockEpilogue.cpp`. What
+  one stage leaves for a later one goes in `BlockBuild`, what an emitter reads is a member. `BlockFrame.cpp` must see the final IR
   after cache reset and before the prologue. Size the frame even with chain-skip and
   try scalar FP caching only if the vector cache stays inactive. `VerificationStores.cpp`
   records differential replay footprints. The translator alone decides what the interpreter steps:
@@ -65,7 +67,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `inlined_ranges_`, so nothing may assume `start_pc + count * 4` for it, and a loop exit that leaves the block early (the two-call limit) must first move `cur_pc` to the
   first untranslated instruction, because a non-contiguous block takes its next pc from it. The profile structs live until the JIT is released, because retired code still
   addresses them. `jit_carry_follow` covers it; its `loop` and `loop-mt` modes fail with a second flip if either the pass count or the set decision is undone.
-- Carry through an unconditional jump (`translate_block`, `jump_tail_length` in `Compiler/Flags.cpp`, `-v` line `carry jumps followed`): a Carry
+- Carry through an unconditional jump (`BlockFormer::follow_jump`, `jump_tail_length` in `Compiler/Flags.cpp`, `-v` line `carry jumps followed`): a Carry
   block goes on at a `b`'s target when the path there ends (return, call, indirect branch, trap, backward conditional branch) within
   `kCarryJumpTail` (16) instructions and the block's room, holds no forward conditional branch, and branches back to neither the target (a loop
   head) nor the block's start. A copied forward branch would share its `carry_follow_taken_` decision with blocks that reach it another way (on
@@ -77,7 +79,7 @@ A new history section can make an older "not measured" or "next section" line wr
   cycle still crosses a backward chain edge, where `jit_stop_pc` and the preemption poll sit. No follow into a registered native libc routine: its
   native entry exists only at a block start. `jit_carry_follow` covers it: `jump` and `jump-mt` (with `BIFROST_NO_CHAIN_SKIP=1` the flipped branch
   lies below the block's start).
-- A promoted chain-skip path follows at most one BL. `translate_block` keeps the LR write, marks its
+- A promoted chain-skip path follows at most one BL. `BlockFormer::translate_one` keeps the LR write, marks its
   `BRCOND_FALLTHRU` as `FollowedEdge::Call` and follows RET X30 only if `carry_preserves_lr` admitted every
   intervening IR op before optimization. Keep both branches as store barriers. Both targets start new
   `inlined_ranges_` entries. A stop at either edge, or a nested call depth at the return, leaves through
@@ -761,7 +763,7 @@ A new history section can make an older "not measured" or "next section" line wr
   inline store and the stub after the block. Anything emitted between an exit's `mov eax, pc` and its frame return must
   keep RAX: it is the block function's return value. A new chain target that reads `cpu.pc` stores its own PC first.
 - A pinned register's update runs in its pin only for the exact adjacent shape `scan_pin_inplace` accepts (OP, an optional fused
-  ZEXT 32, STORE_REG to the same register, the LOAD_REG's value not read after the OP). The compile loop compiles a patched
+  ZEXT 32, STORE_REG to the same register, the LOAD_REG's value not read after the OP). `compile_block_ops` compiles a patched
   `IRInst` with `dest = src1 = a`, so the emitters' `dest == src1` forms must keep the result in `src1`'s register: the `ADD`
   path's dead-`src2` reuse is skipped for `dest == src1`. Widen the shape (an op between, a later write) only with the fault and
   exit argument: the pin must not change before the end of the guest instruction. Never alias a vreg to a pin's register: the
@@ -797,8 +799,7 @@ A new history section can make an older "not measured" or "next section" line wr
   authorizes skipping a flush. Grouped FP emission goes through `profile_ir` once per successful
   group, even when the allocation or sampling profiler is on.
 - `fp_load_`, `lazy_load_` and `scaled_add_` are Lean pre-scan requests (the per-op tables live in `Compiler/LeanPrescan.hpp`, which `FrostJIT`
-  inherits privately; the named scans are in `LeanPrescan.cpp`, the FP-load, lazy-load and scaled-add scans inline in
-  `translate_block`); `zext32_fused_` and `sext_load_` come from `scan_result_constraints`. Every `LOAD_MEM`
+  inherits privately; the scans are in `LeanPrescan.cpp`, and `plan_block_ops` runs them in the order they need); `zext32_fused_` and `sext_load_` come from `scan_result_constraints`. Every `LOAD_MEM`
   emitter honours `sext_load_requested` and sets `sext_load_done_`: a load into a pin (`scan_pin_dests`) skips its `SEXT`
   (`jit_pin_inplace_software_guard` covers the paths without fault sites). A lazy
   `LOAD_REG` and an unshifted `SHL` result exist for one op only: `ensure_vreg` and the compile loop materialize a lazy

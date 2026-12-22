@@ -2,6 +2,25 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## translate_block in stages (2026-12-22)
+
+`translate_block` was one function of about 1,890 lines whose locals reached from the decode loop to the table entry. It is now a list of stages
+in `Compiler/BlockCompiler.cpp` (1,977 -> 630 lines); `BlockBuild` holds what one stage leaves for a later one. The decode loop went to
+`BlockFormation.cpp`, where its twenty private variables are the members of `BlockFormer` and each way to take an instruction (inlined leaf, followed
+jump, vector select, exclusive OR) is a method. The entries and loop pins went to `BlockPrologue.cpp`, the exits, cold code and table entry to
+`BlockEpilogue.cpp`, and the scans that were still inline to `LeanPrescan.cpp`. The record of a block the interpreter runs was written out twice and is now one function.
+
+The generated code must not change, so two builds, before and after, logged every block they published: its bytes with host addresses masked, its
+entry and slot offsets and its flags. Of 245 guest programs 196 gave the same blocks in one run each (245,578 blocks); the other 49 use threads, timers or signals
+and vary by themselves. Over three runs those had 557 blocks that only one of two sets from the old build held, and 500 between old and new. The
+same with `BIFROST_CARRY_AFTER=0` (197 the same; 468 and 475), `BIFROST_CARRY=0` (199; 413 and 398) and `BIFROST_NO_CHAIN_SKIP=1` (189; 831 and 900).
+
+Compiling costs about 1% more instructions in programs that mostly compile (0.5% to 1.2%; the old build against itself 0.0%), spread over the calls between
+stages; cycles moved 0.1%, less than the old build against itself (0.7%). CoreMark: instructions +0.01%.
+
+Trap met on the way: a mask for `mov reg, imm64` alone reported a difference in every program. `movabs eax, [epoch]` embeds an address too, and the
+globals move when the program file changes size.
+
 ## A constant is loaded by the op that needs it (2026-12-22)
 
 `fold_ahead_kind_` guessed, before a block was compiled, which constants the next op would take as an x86 immediate, so that the `mov` for

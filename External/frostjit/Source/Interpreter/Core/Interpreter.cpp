@@ -8,7 +8,7 @@
 //   1. Add the decode in Source/Interpreter/Decoder/Decoder.cpp (sets InstClass)
 //   2. Add the execute case here (or interp_execute_fp / interp_execute_branch)
 //   3. Add IR translate in Source/FrostJIT/IR/Translate/*.cpp + codegen in
-//      Source/FrostJIT/CodeGen/ + gate in Source/FrostJIT/Compiler/BlockCompiler.cpp
+//      Source/FrostJIT/CodeGen/
 #include "Interpreter/Core/Interpreter.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"

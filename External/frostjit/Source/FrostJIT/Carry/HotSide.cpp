@@ -6,7 +6,7 @@
 // of passes (kCarryProfileBudget: entries, and the back edges of a block that loops to itself, which skip the entry) and a count of
 // how often each exit was taken. When the budget runs out the block leaves for the dispatcher before it runs (nothing is dirty at an
 // entry; a back edge that spends it leaves through its own exit first), carry_trip picks the first exit taken more than half of the
-// time, and the block is retired. The next translation follows that branch's target instead (BlockCompiler.cpp): the exit leaves on the fall-through
+// time, and the block is retired. The next translation follows that branch's target instead (BlockFormation.cpp): the exit leaves on the fall-through
 // side, and the hot code is copied in even where a block already starts, so the register state stays in host registers across it.
 //
 // The same budget and trip serve Lean first, Carry when hot (BIFROST_CARRY_AFTER): a new block that Carry would translate differently is

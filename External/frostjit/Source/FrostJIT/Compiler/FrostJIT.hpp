@@ -75,6 +75,7 @@ class ExecutionContext;
 class Memory;
 class PersistentCache;
 class CodeSnapshot;
+struct BlockBuild;
 struct ProfReport;
 // Regalloc bloat diagnostics (BIFROST_REGALLOC_STATS=1). Counted at the
 // (codegen-time) spill/reload emit sites; reset per translated block.
@@ -1262,7 +1263,7 @@ private:
     std::atomic<uint64_t> carry_jumps_followed{0};  // unconditional jumps a Carry translation went on through (-v)
     static constexpr uint64_t kSideExitKeyBit = 1ull << 63;
     static uint64_t side_exit_key(uint64_t pc, size_t index) { return kSideExitKeyBit | (pc << 8) | index; }
-    // Scan from the block start for a loop whose only inner branches are CBZ/CBNZ exits (see translate_block).
+    // Scan from the block start for a loop whose only inner branches are CBZ/CBNZ exits (BlockFormation.cpp).
     int side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<uint64_t>& exits);
     void flush_deferred_side_exits();
     int compile_cbz_side_exit(const IRInst& inst);
@@ -2168,7 +2169,7 @@ private:
     // Max vreg used in this block.
     int max_vreg_ = 0;
     // Max vreg from the previous block — used to bound the array-clearing
-    // in translate_block() so we don't zero all 4096 entries every time.
+    // in reset_block_state() so we don't zero all 4096 entries every time.
     int prev_max_vreg_ = 0;
     // ── FP register index validation ───────────────────────────────
     // FP ops (FP_BINOP, FP_UNOP, FP_F2I, FP_I2F, FP_CMP, FP_MOVI, FMADD,
@@ -2455,11 +2456,11 @@ private:
     int compile_ir_alu(const IRInst& inst);
     int compile_ir_mem(const IRInst& inst);
     int compile_ir_branch(const IRInst& inst);
-    // Per-block state (reset at translate_block start).
+    // Per-block state (reset_block_state).
     std::vector<size_t> call_interp_branch_patches_;
     std::vector<BranchPatch> branch_target_patches_;
-    // Pending BRCOND_SKIP forward-jump fixups (patched by translate_block's
-    // compile loop when the op AFTER the skip region is reached).
+    // Pending BRCOND_SKIP forward-jump fixups (patched by
+    // compile_block_ops when the op AFTER the skip region is reached).
     std::vector<SkipFixup> skip_fixups_;
     bool rax_holds_next_pc_ = false;
     bool flags_in_host_ = false;
@@ -2479,7 +2480,7 @@ private:
     // A BRCOND exit's NZCV store from raw ucomis flags (the counterpart of materialize_flags_to_pstate).
     void materialize_fp_raw_flags_to_pstate(bool dead);
     // True if the block reads guest NZCV before a flag-setting op runs
-    // (computed by translate_block's pre-scan). A self-loop block with
+    // (scan_loop_carried_flags). A self-loop block with
     // this false can skip the taken-path pstate materialization on its
     // loop-back edge: no op in the body reads loop-carried flags, so the
     // stale pstate is never consumed before the next flag-setter
@@ -2499,8 +2500,8 @@ private:
     // Only the mirror path builds and reads these lists.
     std::vector<std::vector<uint16_t>> kills_per_op_;
     size_t kill_ops_ = 0;
-    // Index of the IR op currently being compiled (set in translate_block's
-    // compile loop). Lets codegen query the last-use table to
+    // Index of the IR op currently being compiled (set in
+    // compile_block_ops). Lets codegen query the last-use table to
     // decide whether a source vreg is dead AFTER this op (no later reader),
     // which permits skipping the flush→reload sandwich for scratch vregs
     // already cached in the target host reg.
@@ -2550,7 +2551,13 @@ private:
         if (uses.empty()) vreg_uses_touched_.push_back(v);
         uses.push_back(op_index);
     }
-    // Lean pre-scans and the helpers around their tables; the tables and what each entry means are in LeanPrescan.hpp.
+    // Lean pre-scans (plan_block_ops runs them) and the helpers around their tables; the tables and what each entry means are in
+    // LeanPrescan.hpp.
+    void share_tagged_base(std::vector<IRInst>& ops);
+    void scan_liveness(const std::vector<IRInst>& insts, bool has_brcond_skip);
+    void note_mirror_uses(const std::vector<IRInst>& insts);
+    void scan_deferred_loads(const std::vector<IRInst>& insts);
+    bool scan_loop_carried_flags(const std::vector<IRInst>& insts);
     // Fills GPR conflicts, zext32_fused_ and sext_load_ after the last-use scan.
     void scan_result_constraints(const std::vector<IRInst>& insts);
     bool sext_load_requested(const IRInst& inst) const {
@@ -2643,7 +2650,7 @@ private:
     // it is not the op's dest. Used by two-operand ops (STORE_MEM) that must
     // decide BOTH operands' fast paths before flushing anything.
     bool vreg_fast_keep_candidate(int v, int reg, int dest_vreg) const;
-    // Block-chaining state (reset at translate_block start).
+    // Block-chaining state (reset_block_state).
     // chain_target_pc_ > 0 means the block's statically-known next PC
     // (suitable for chaining). unchainable_end_ = true means the block
     // ended with an op whose next PC is runtime-dependent (BR/BRCOND/SVC),
@@ -2653,9 +2660,9 @@ private:
     // Block ends in a register branch (BR/BLR/RET) with RAX = target: the
     // chain-skip epilogue emits the IBL probe before its cold exit.
     bool indirect_exit_ = false;
-    // Self-loop chaining state (reset at translate_block start).
+    // Self-loop chaining state (reset_block_state).
     // When a BRCOND's taken target == block start PC, an epoch poll and a
-    // `je rel32` slot are emitted on the taken path (ST). translate_block patches it to jump directly
+    // `je rel32` slot are emitted on the taken path (ST). make_block_entry patches it to jump directly
     // to the block body start (block_body_start_off_), creating a tight loop
     // that skips the epilogue/dispatcher/prologue.
     bool    has_selfloop_slot_ = false;
@@ -2688,7 +2695,7 @@ private:
     // load (0: RAX already holds the next pc). The epilogue loads it after its
     // slot too, unless the slot reads RAX (an MT backward edge).
     uint64_t late_fall_pc_ = 0;
-    // Taken-path chain state (reset at translate_block start).
+    // Taken-path chain state (reset_block_state).
     // Conditional branches (BRCOND/CBZ/CBNZ/TBZ/TBNZ) emit a SECOND 5-byte
     // chain slot at the end of their taken-path epilogue (ret + 4 NOPs).
     // The dispatcher only chains the fall-through edge; the taken edge
@@ -2701,7 +2708,7 @@ private:
     size_t  taken_chain_patch_off_ = 0;  // offset of the 5-byte taken-path slot
     uint64_t taken_chain_target_pc_ = 0; // taken-path target (inst.imm)
     // Inlined BL-leaf callee ranges built per-block, moved into the
-    // BlockEntry at registration. Cleared at translate_block start.
+    // BlockEntry by make_block_entry. Cleared by reset_block_state.
     std::vector<std::pair<uint64_t, int>> inlined_ranges_;
     uint64_t current_start_pc_ = 0;      // start PC of the block being translated
     // ── XMM vector register cache ───────────────────
@@ -2890,8 +2897,29 @@ private:
     // Translation entry point.
     uint64_t (*translate_block(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*);
 private:
-    // BlockFrame.cpp: size the unchained frame and choose vector/FP caches before emission.
-    uint32_t prepare_block_frame(const IRBlock& ir_block);
+    // The stages of translate_block in the order they run (Compiler/BlockCompiler.cpp has the map).
+    void reset_block_state();
+    class BlockFormer;                       // BlockFormation.cpp
+    void form_block(BlockBuild& b);
+    bool runs_interpreted(BlockBuild& b) const;
+    void publish_interpreted(const BlockBuild& b);
+    void classify_block(BlockBuild& b);
+    void optimize_block(BlockBuild& b);
+    uint32_t prepare_block_frame(const IRBlock& ir_block);  // BlockFrame.cpp
+    void plan_carry_profile(BlockBuild& b);
+    void emit_block_prologue(BlockBuild& b);  // BlockPrologue.cpp, with the next four
+    int choose_copy_pin(const std::vector<IRInst>& insts) const;
+    void plan_register_entry(BlockBuild& b);
+    void pin_guest_registers(BlockBuild& b);
+    void emit_loop_entry(BlockBuild& b);
+    void plan_block_ops(BlockBuild& b);      // LeanPrescan.cpp
+    void compile_block_ops(const BlockBuild& b);
+    void emit_block_epilogue(BlockBuild& b);  // BlockEpilogue.cpp, with the next three
+    void emit_block_cold_code(BlockBuild& b);
+    void print_regalloc_stats(const BlockBuild& b) const;
+    BlockEntry make_block_entry(const BlockBuild& b);
+    bool recover_from_overflow(const BlockBuild& b);
+    void print_block_code(const BlockBuild& b) const;
     void record_verification_stores(const IRBlock& ir_block, uint64_t start_pc, BlockEntry& entry);
 };
 } // namespace arm64emu

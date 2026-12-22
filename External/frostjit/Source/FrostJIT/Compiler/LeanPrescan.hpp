@@ -3,7 +3,7 @@
 // The scans (FrostJIT members in Compiler/LeanPrescan.cpp) fill these per-op tables from the block's IR; the emitters
 // read them while the block compiles. A table entry is a request; a `_done_` marker says what an emitter really did,
 // because another path may compile the op. Every table is empty outside Lean and is cleared after each block
-// (translate_block). FrostJIT inherits this struct privately, so the members keep their names everywhere.
+// (clear_plan). FrostJIT inherits this struct privately, so the members keep their names everywhere.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -92,5 +92,28 @@ struct LeanPrescan {
     // At the store, use the old pin (source guest register + 1); subsequent readers
     // use pin_alias_ for the new pin. Empty unless a handoff was proved.
     std::vector<uint8_t> pin_handoff_src_;
+    // Empties every table once the block is compiled.
+    void clear_plan() {
+        gpr_clobbers_.clear();
+        next_clobber_ = 0;
+        zext32_fused_.clear();
+        sext_load_.clear();
+        sext_load_done_ = SIZE_MAX;
+        guard_cover_.clear();
+        guard_checked_.clear();
+        fp_load_.clear();
+        fp_load_done_ = SIZE_MAX;
+        fp_store_src_ = -1;
+        lazy_load_.clear();
+        lazy_load_vreg_ = -1;
+        scaled_add_.clear();
+        scaled_vreg_ = -1;
+        pin_inplace_.clear();
+        pin_skip_.clear();
+        pin_result_.clear();
+        pin_dest_.clear();
+        pin_alias_.clear();
+        pin_handoff_src_.clear();
+    }
 };
 } // namespace arm64emu

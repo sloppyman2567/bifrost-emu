@@ -4,9 +4,8 @@
 // To add/modify a SIMD opcode edit the spec and run: make opgen
 //
 // Single source of truth for SIMD_DP decode. The interpreter
-// (Dispatch.cpp), the IR translator (FloatSIMD.cpp) and the JIT
-// block heuristic (BlockCompiler.cpp) all classify with
-// arm64emu::simd::classify(), so the three copies can no longer drift.
+// (Dispatch.cpp) and the IR translator (FloatSIMD.cpp) both classify
+// with arm64emu::simd::classify(), so the two can no longer drift.
 #pragma once
 #include <cstdint>
 #include <cstddef>

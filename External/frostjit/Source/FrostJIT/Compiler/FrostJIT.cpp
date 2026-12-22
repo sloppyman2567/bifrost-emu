@@ -21,7 +21,8 @@
 //   - Memory.cpp   — memory IR-op codegen
 //   - Branch.cpp— branch/call IR-op codegen
 //   - Flags.cpp         — clobber_flags, materialize_flags_to_pstate
-//   - BlockCompiler.cpp     — translate_block (ARM64 → x86)
+//   - BlockCompiler.cpp     — translate_block (ARM64 → x86); its stages in BlockFormation.cpp, BlockPrologue.cpp,
+//                             LeanPrescan.cpp and BlockEpilogue.cpp
 //   - Dispatch.cpp      — run_block (block cache lookup + dispatch)
 //   - X86Emitter.cpp       — x86 instruction emitters
 //   - RegisterAllocator.cpp      — register allocator

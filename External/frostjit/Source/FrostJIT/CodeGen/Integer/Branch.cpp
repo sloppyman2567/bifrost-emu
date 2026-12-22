@@ -66,7 +66,7 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
     if (!mt_active()) {
         // Nothing else returns an ST self-loop to the dispatcher, so it polls the epoch like MT code: a stop request,
         // a queued host signal or, once the process is multithreaded, the ticker advances it (Preemption.hpp). The
-        // slot is the poll's `je rel32`: translate_block points it at the body, and a moved epoch falls into the
+        // slot is the poll's `je rel32`: make_block_entry points it at the body, and a moved epoch falls into the
         // caller's exit. Unpatched (rel32 0, or zeroed by differential replay) it falls into that exit either way.
         emit_preempt_compare(CPU_REG, RAX);
         // The loop-layout reconcile belongs only to the patched edge: the
@@ -588,7 +588,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 (!mt_active() || !dbg().no_chain) && selfloop_pins_in_place();
             // On a self-loop back-edge, skip the pstate materialization
             // entirely when the block never reads loop-carried flags
-            // (flags_loop_carried_, precomputed in translate_block): the
+            // (flags_loop_carried_, from scan_loop_carried_flags): the
             // next iteration's first flag-setting op re-establishes host
             // flags before any consumer, so the pstate store is dead work
             // every iteration (~60 bytes of pushfq/bit-extract/store). MT
@@ -617,7 +617,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // ── Self-loop chaining ──
             // If the taken target is the block's own start PC, emit the epoch
             // poll and its `je rel32` placeholder. After the block is fully compiled,
-            // translate_block patches this slot to jump directly to the block
+            // make_block_entry patches this slot to jump directly to the block
             // body start, creating a tight loop that skips the epilogue,
             // dispatcher, and prologue. This is the single biggest win for
             // tight loops (e.g. bench_mips: 7.4s → 1.4s).
@@ -751,7 +751,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             if (need_cmc_for_hi_ls) emit_byte(0xF5);  // cmc — invert CF
             size_t jcc_patch = emit_jcc_rel32_placeholder(cc);
             if (need_cmc_for_hi_ls) emit_byte(0xF5);  // cmc — restore CF
-            // Record the fixup: translate_block's compile loop patches the
+            // Record the fixup: compile_block_ops patches the
             // rel32 when it reaches the op AFTER the region (index = this
             // op + 1 + region size). Flags stay in host; the region's own
             // ops clobber them as the guest requires on the not-taken path.

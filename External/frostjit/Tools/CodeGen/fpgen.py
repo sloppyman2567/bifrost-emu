@@ -2,8 +2,8 @@
 """fpgen.py — generate the FP fixed-point conversion classify table.
 
 Single source of truth for the SCVTF/UCVTF/FCVTZS/FCVTZU #fbits forms.
-The mask lists formerly lived in three places (Dispatch.cpp,
-FloatSIMD.cpp, BlockCompiler.cpp) and drifted. Now each op is one
+The mask lists formerly lived in several places (Dispatch.cpp,
+FloatSIMD.cpp and the JIT's gate) and drifted. Now each op is one
 row in a spec file and this script emits a generated header both sides
 include, so they cannot diverge.
 
@@ -35,9 +35,8 @@ HEADER = r"""// FixedPointTable.hpp — GENERATED. DO NOT EDIT.
 //
 // Single source of truth for the scaled int<->FP conversions
 // (SCVTF/UCVTF/FCVTZS/FCVTZU with #fbits). The interpreter
-// (Dispatch.cpp), the IR translator (FloatSIMD.cpp) and the JIT
-// block heuristic (BlockCompiler.cpp) all classify with
-// arm64emu::fpfixed::classify(), so the three copies can no longer drift.
+// (Dispatch.cpp) and the IR translator (FloatSIMD.cpp) both classify
+// with arm64emu::fpfixed::classify(), so the two can no longer drift.
 #pragma once
 #include <cstdint>
 #include <cstddef>
