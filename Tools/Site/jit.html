@@ -24,7 +24,7 @@
   <h2 id="fast-title">What makes it fast</h2>
   <div class="features">
     <div><h3>Translated once, run many times</h3><p>Code is compiled in blocks of up to 32 instructions (a loop body up
-    to 64) the first time it runs, and kept in a code cache. Several threads can compile at once unless a mode such as disk caching requires a single compiler.</p></div>
+    to 64) the first time it runs, and kept in a code cache. Several threads can compile at once.</p></div>
     <div><h3>Blocks jump to each other</h3><p>A translated block jumps straight into the next one. Returns and other
     computed jumps go through a per-thread lookup table, not back through the emulator.</p></div>
     <div><h3>Values stay in registers</h3><p>Loop counters and hot values stay in the PC's registers across loop
@@ -37,7 +37,8 @@
     child keeps the parent's translations, so it starts out running native code.</p></div>
   </div>
   <p class="small" style="margin-top: 24px">Experimental and off by default: a disk cache that reuses translations from a
-  previous launch. Hot blocks can be recompiled with Carry in memory. The cache can remember which blocks were hot, but it doesn’t store the Carry code.</p>
+  previous launch. A background thread saves the code while the program runs. Code loaded from the cache is compiled again, with more
+  optimization, once it runs often.</p>
 </section>
 
 <section id="performance" aria-labelledby="performance-title">
@@ -48,7 +49,7 @@
   <p>In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#melon-sandbox-startup">offline Melon Sandbox tests</a>,
   the first frame took about 17 seconds with an empty disk cache and 13 with a populated one.
   The cache has a cost too. In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">Android CoreMark</a>,
-  replay ran about 5% slower than leaving it off.</p>
+  replay ran about 5% slower than leaving it off. Both tests are from before 2.2.0 changed how the cache is saved.</p>
   <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">December 15 comparison</a>,
   FrostJIT scored about 3% above Waydroid's ARM translator on Android CoreMark. It was faster on three smaller loops,
   and Waydroid was still well ahead on two floating-point ones. The two use different loaders, so this isn't a pure JIT comparison.</p>

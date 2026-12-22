@@ -3,6 +3,26 @@
     <h1>Changelog</h1>
     <p>What’s new in Bifrost.</p>
   </header>
+  <article id="v2-2-0" aria-labelledby="version-2-2-0-title">
+    <header class="release-version">
+      <h2 id="version-2-2-0-title">Bifrost 2.2.0</h2>
+      <time datetime="2026-12-21">Dec 21, 2026</time>
+    </header>
+    <p>Android apps need less CPU time, and games that load ETC2 textures on AMD cards, such as Umamusume, stutter less. The speedups below come from small tests. Game frame rates haven’t been compared yet.</p>
+    <h3 id="v2-2-0-frostjit">FrostJIT</h3>
+    <ul>
+      <li>Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about 35% less CPU time. On systems that block <code>userfaultfd</code>, the checks stay on.</li>
+      <li>The experimental disk cache no longer slows down the run that fills it. A long Java test took 3% longer while filling, down from 52%, and 7% less time once the cache was full. The cache is still off by default.</li>
+      <li>Some work that Unity games do constantly costs less: setting bits that are already set, changing one lane of a vector, and adding neighbouring lanes.</li>
+      <li>More values stay in registers around vector code, conversions and short calls.</li>
+    </ul>
+    <h3 id="v2-2-0-graphics">Graphics</h3>
+    <ul>
+      <li>Bifrost decodes ETC2 textures on the graphics card for OpenGL ES games on AMD. A 2048x2048 texture used to block the game for about 54 ms and now takes under 1 ms of its time. You can turn this off with <strong>Decode ETC2 textures on the GPU</strong> in the app’s settings.</li>
+      <li>Common OpenGL calls do less CPU work, and apps can map buffers separately in each EGL context.</li>
+    </ul>
+    <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>. <a href="${url}games/">Check your game’s compatibility</a>.</p>
+  </article>
   <article id="v2-1-0" aria-labelledby="version-2-1-0-title">
     <header class="release-version">
       <h2 id="version-2-1-0-title">Bifrost 2.1.0</h2>

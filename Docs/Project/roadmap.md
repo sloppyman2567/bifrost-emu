@@ -1,6 +1,6 @@
 # Roadmap
 
-Source version: **2.1.0**.
+Source version: **2.2.0**.
 
 This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
@@ -134,8 +134,8 @@ no follow-up run has confirmed it.
   Those checkpoints do not override [working gameplay reports](../Players/COMPATIBILITY.md) under the default linker.
 - Doom 3's frame pacing and save games.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
-- Linux programs no longer check memory accesses, so a game that follows a wild pointer can corrupt the emulator's memory instead of crashing cleanly. When a
-  Linux game crashes strangely, rule that out first.
+- Linux programs, and Android apps since 2.2.0, no longer check most memory accesses, so a game that follows a wild pointer can corrupt the emulator's
+  memory instead of crashing cleanly. When a game crashes strangely, rule that out first.
 - A Linux program only has the top byte of an address ignored after it turns tagged addresses on, where arm64 Linux always ignores it. One that uses tags
   without asking crashes here, and its signal handler sees the tag.
 - A program with a single thread that waits on a futex without a timeout returns at once instead of blocking, so such a

@@ -8,30 +8,48 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [Unreleased]
+## [2.2.0] — lighter memory checks, ETC2 textures on the GPU and a faster disk cache (2026-12-21)
 
 ### FrostJIT
 
-- Android apps spend less CPU time on memory checks. FrostJIT now strips a pointer's tag only
-  when the bounds check fails, instead of before every access. Small Android test programs used
-  about 4% to 11% fewer CPU cycles. Games haven't been measured yet.
-- Set `BIFROST_LAZY_TAG=0` to go back to the old order and compare. That also keeps the checks described next.
+The speedups here come from small tests. Game frame rates haven't been compared yet.
+
 - Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about
-  35% less CPU time. Umamusume ran fine with it, but its speed hasn't been measured. On systems that block `userfaultfd`,
-  the checks stay on.
-- Setting a bit that is already set, with ARM's older atomic instructions, no longer takes a lock. It is about twice as
-  fast in a small test. Umamusume does this constantly, but its speed with the change hasn't been measured.
-- Two kinds of vector instructions that Unity uses for 3D math, setting one lane and adding neighbouring lanes, run directly
-  instead of through a slower helper. They're 7 to 15 times faster in a small test. Games haven't been measured yet.
-- Code that compares something, does a little math and then branches needs less bookkeeping. Copies of one Umamusume loop ran
-  1% to 17% faster. A Java test and CoreMark didn't change, and the game hasn't been measured.
-- Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
-  with `userfaultfd`.
+  35% less CPU time. On systems that block `userfaultfd`, the checks stay on.
+- The checks that remain cost less: FrostJIT strips a pointer's tag only when the check fails. Small Android test programs
+  used about 4% to 11% fewer CPU cycles. Set `BIFROST_LAZY_TAG=0` to turn off both changes and compare.
 - The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while
   the program runs normally. A long Java test took 3% longer while filling, down from 52%, and 7% less time
-  once the cache was full. Games haven't been measured yet.
-- Code loaded from the cache now speeds up like any other code once it runs often.
-- The cache may use 1 GB per app, up from 512 MB. Old cache files are rebuilt on the next launch.
+  once the cache was full.
+- Code loaded from the cache now speeds up like any other code once it runs often. The cache may use 1 GB per app,
+  up from 512 MB. Old cache files are rebuilt on the next launch.
+- Setting a bit that is already set, with ARM's older atomic instructions, no longer takes a lock. It is about twice as
+  fast. Umamusume does this constantly.
+- Setting one lane of a vector and adding neighbouring lanes, which Unity uses for 3D math, run directly instead of
+  through a slower helper. They're 7 to 15 times faster.
+- Code that compares something, does a little math and then branches needs less bookkeeping. Copies of one Umamusume loop ran
+  1% to 17% faster.
+- Vector code can move individual elements between registers and load or store either
+  64-bit lane without leaving the compiled block. Conditional selects and temporary
+  register updates also need fewer trips to memory.
+- FrostJIT can keep integer values in registers through some vector helper
+  calls. It also skips intermediate writes across short guest calls when
+  it can recover the right values at each exit.
+- Unsigned 64-bit conversions and conditional selects can keep more values in
+  registers. Unsigned comparisons can test saved flags directly.
+- Scalar floating-point operations can keep more integer values in registers
+  while they use temporary registers.
+- FrostJIT can put a result in a spare register when a later instruction
+  will need its usual register. This saves copies and stack accesses in some loops.
+- Conditional selects that produce zero or one, variable shifts and scalar
+  integer-to-float conversions can keep more values in registers.
+- FrostJIT can keep a temporary in a spare register across vector immediates.
+  It also skips a stack write after the final test of some loop counters.
+- Loops over tagged Android pointers keep the tag-stripping count in a spare register, and a load
+  and store to the same address strip the tag once. CoreMark's list-reversal loop runs 12 x86
+  instructions per pass instead of 15. Timings didn't change measurably.
+- Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
+  with `userfaultfd`.
 
 ### Graphics
 
@@ -48,6 +66,11 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Frame traces show how long Bifrost waited for the Android display deadline
   separately from the buffer swap.
 
+### Library
+
+- The CPU core now lives in `External/frostjit/`, with its own docs, tests and build. Run `make check` there to
+  build and test it without the rest of Bifrost.
+
 ## [2.1.0] — faster loops, a standalone CPU library and Android program fixes (2026-12-18)
 
 ### Library
@@ -55,8 +78,6 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Embed FrostJIT in a C or C++ program with `make lib-frost`. You can load ARM64 code at
   address zero, set guest thread pointers and handle SVC, BRK and HLT immediates yourself.
   See [Embedding](../Development/EMBEDDING.md#standalone-cpu-library-libfrostjit).
-- The CPU core now lives in `External/frostjit/`, with its own docs, tests and build. Run `make check` there to
-  build and test it without the rest of Bifrost.
 - Run multiple vCPUs on separate threads with shared memory and independent registers.
   Map a file or memfd directly into guest memory, or access guest RAM through checked host pointers.
   New mappings now reject overlaps. Unmap the old pages first to replace them.
@@ -65,19 +86,6 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### FrostJIT
 
-- FrostJIT can keep integer values in registers through some vector helper
-  calls. It also skips intermediate writes across short guest calls when
-  it can recover the right values at each exit.
-- Unsigned 64-bit conversions and conditional selects can keep more values in
-  registers. Unsigned comparisons can test saved flags directly.
-- Scalar floating-point operations can keep more integer values in registers
-  while they use temporary registers.
-- FrostJIT can put a result in a spare register when a later instruction
-  will need its usual register. This saves copies and stack accesses in some loops.
-- Conditional selects that produce zero or one, variable shifts and scalar
-  integer-to-float conversions can keep more values in registers.
-- FrostJIT can keep a temporary in a spare register across vector immediates.
-  It also skips a stack write after the final test of some loop counters.
 - FrostJIT can pass register values straight into a loop, saving reloads on the way in.
 - Fixed stale code when a guest writes through one shared mapping and executes through another.
 - Fixed wrong results in loops that use a 64-bit `SSHR`, `SSRA` or `SRSRA` and update another
@@ -110,12 +118,6 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Single-threaded programs now get signals such as `alarm` timers and Ctrl-C while the JIT runs one
   of their loops; before, a program that spun waiting for its handler hung. Each loop repeat now
   checks for them, which costs about 4% on CoreMark.
-- Vector code can move individual elements between registers and load or store either
-  64-bit lane without leaving the compiled block. Conditional selects and temporary
-  register updates also need fewer trips to memory.
-- Loops over tagged Android pointers keep the tag-stripping count in a spare register, and a load
-  and store to the same address strip the tag once. CoreMark's list-reversal loop runs 12 x86
-  instructions per pass instead of 15. Timings didn't change measurably.
 
 ### Android
 
