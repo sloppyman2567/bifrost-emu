@@ -41,20 +41,19 @@ To install and play directly, run `bifrost-emu "$HOME/Downloads/My Game.apk"` wi
 
 ### Build from source
 
-You'll also need Git, Make and Python 3.12+.
-
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu
-make bootstrap
-export PATH="$HOME/.local/bin:$PATH"
-asgard launcher
+sh install.sh
 ```
 
-Already built and provisioned the checkout? Run `make install-local` (option **3** in `sh install.sh`) to copy it to `~/.local` without an AppImage, a rebuild, or a download.
+The menu asks what you want:
 
-**Only running ARM64 Linux programs?** Use `sh install.sh` instead of `make bootstrap` and choose **1**.
-Use the same PATH line. For a static binary, run `bifrost-emu ./program-arm64`. For a dynamically linked
-program, use `bifrost-emu --setup-rootfs` (about 4 MB) if you need the Linux libraries, then run `bifrost-emu ./program-arm64`.
+- **1** installs Bifrost alone, for ARM64 Linux programs.
+- **2** adds Asgard, for Android games.
+- **3** installs what you've already built, without building it again.
+
+It installs missing packages, builds everything under `~/.local` and prints the commands to start it.
+For Linux programs, say yes when it offers the Linux rootfs (about 4 MB), then run `bifrost-emu ./program-arm64`.
 
 ## Does my game run?
 

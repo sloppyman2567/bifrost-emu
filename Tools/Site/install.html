@@ -81,25 +81,18 @@ bifrost-emu "/path/to/game.apk"</code></pre>
 
 <section id="bootstrap" aria-labelledby="bootstrap-title">
   <h2 id="bootstrap-title">Build from source</h2>
-  <p>You need Git, Make and Python 3.12 or newer. This installs any missing packages (with apt, dnf, zypper or pacman, and it only
-  asks for <code>sudo</code> if some are missing), builds Bifrost, then downloads Android and installs it all under
-  <code>~/.local</code>:</p>
+  <p>No AppImage for you, or want the newest code? You need Git and Python 3.12 or newer. One script does the rest:</p>
 <pre><code>git clone $repo &amp;&amp; cd bifrost-emu
-make bootstrap
-export PATH="$$HOME/.local/bin:$$PATH"</code></pre>
-  <p>The last line only applies to this terminal. Add it to your shell’s startup file to keep it. If a download stops, run
-  <code>make bootstrap</code> again in the same folder.</p>
-  <div class="guide">
-  <details><summary>No Make or Python yet</summary>
-    <p>Run <code>bash Scripts/Setup/install-deps.sh</code> in the clone first.</p></details>
-  <details><summary>Choose what to install</summary>
-    <p>Run <code>sh install.sh</code> in the clone. It offers the emulator alone or with Asgard, and an optional set of Linux
-    libraries. If your distribution has no SDL3 package, it builds SDL3 from source.</p></details>
-  <details><summary>Install a build you already have</summary>
-    <p>Run <code>make install-local</code> (the same as option <strong>3</strong> in <code>sh install.sh</code>). It copies your
-    build to <code>~/.local</code> without building or downloading anything. If it warns that the build is out of date, run
-    <code>make</code> and try again. If an Android part is out of date, it asks before building it.</p></details>
-  </div>
+sh install.sh</code></pre>
+  <p>It asks what you want:</p>
+  <ul>
+    <li><strong>1</strong> installs Bifrost alone, for ARM64 Linux programs.</li>
+    <li><strong>2</strong> adds Asgard, for Android games.</li>
+    <li><strong>3</strong> installs what you’ve already built, without building it again.</li>
+  </ul>
+  <p>It installs missing packages (with apt, dnf, zypper or pacman, and it only asks for <code>sudo</code> if some are missing),
+  builds everything under <code>~/.local</code> and prints the commands to start it. If a download stops, run it again and it
+  carries on.</p>
 </section>
 
 <section id="linux" aria-labelledby="linux-title">
@@ -142,8 +135,8 @@ sh install.sh</code></pre>
   <p>Choose <strong>Updates…</strong> in Asgard to look for a new version. If you used the installer, Asgard can download the
   new one, check it and open it for you. For other installs it shows the steps. To remove Bifrost, open the installer
   and choose <strong>Uninstall</strong>. Your games and saves stay on your PC.</p>
-  <p>For a local source install, run <code>git pull</code> in the checkout, then <code>make bootstrap</code>.
-  For Linux only, choose option 1 in <code>sh install.sh</code>. Option 3 copies an existing build and won’t compile updates.</p>
+  <p>For a source install, run <code>git pull</code> in the folder, then <code>sh install.sh</code> with the same choice as before.
+  Choice 3 only copies the build you already have, so it won’t include the update.</p>
   <p>For a system-wide source install, run <code>git pull</code> and <code>make</code> as yourself,
   then <code>sudo make install</code>. If you use Asgard, also run <code>sudo make install-asgard</code>.</p>
   <p>To see which copy runs, use <code>type -a bifrost-emu asgard</code>.

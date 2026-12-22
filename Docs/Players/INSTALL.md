@@ -29,7 +29,7 @@ The terminal options are `--cli` and `--uninstall`. Linux libraries are separate
 
 ### Build from source
 
-For Android games, use an x86_64 Linux desktop with working graphics drivers, Git, Make and Python 3.12+.
+For Android games, use an x86_64 Linux desktop with working graphics drivers. You need Git and Python 3.12 or newer.
 Expect a 1.3 GB Android download. Allow several GB of free space for setup, plus room for your games.
 On Bazzite, [start in a container](#an-immutable-fedora-such-as-bazzite).
 
@@ -43,23 +43,31 @@ Run these commands as yourself. If you already have the source, open its folder 
 
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu
-make bootstrap
-export PATH="$HOME/.local/bin:$PATH"
-asgard launcher
+sh install.sh
 ```
+
+Choose **2** for Android games, or **1** for ARM64 Linux programs only. It installs missing packages (and asks for `sudo` if
+there are any), builds Bifrost, downloads Android and installs it all under `~/.local`. If a download stops, run it again
+and it carries on. At the end it prints the commands to start Bifrost and Asgard.
 
 **Drop your game into the library**, select it and choose **Play**. Or run
 `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
 See [APK files, updates and settings](ANDROID_APK.md). On SteamOS, Asgard can prepare a file you can
 [add to Steam yourself](ANDROID_APK.md#steam-shortcuts).
 
-The build asks for `sudo` if packages are missing, then installs Bifrost and Asgard under `~/.local`.
-The PATH line works in this terminal. Add it to your shell's startup file to keep it.
+To run `bifrost-emu` and `asgard` by name, put `~/.local/bin` on your PATH. This works in the current terminal; add it to
+your shell's startup file to keep it:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+`make bootstrap` does the same as choice **2** without asking anything, except that it leaves out the Linux rootfs.
 [Other install methods](#other-ways-to-install) include Debian packages and a system-wide install.
 
 ### Install a build you already have
 
-Run `make install-local` (equivalent to `sh install.sh --reuse-build` or option **3**) to
+Run `sh install.sh` and choose **3** (the same as `sh install.sh --reuse-build` or `make install-local`) to
 install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads, unless an
 Android part is missing or out of date: then it lists them and asks whether to build them.
 Use `sh install.sh --reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
@@ -75,8 +83,7 @@ with `type -a bifrost-emu asgard`.
 
 ### Only running Linux programs?
 
-From the source folder, run `sh install.sh` **instead of** `make bootstrap`. Press Enter for Bifrost alone
-(choice **1**). The menu then offers the Linux rootfs, whether you chose **1** or **2**.
+From the source folder, run `sh install.sh` and press Enter for Bifrost alone (choice **1**). The menu then offers the Linux rootfs, whether you chose **1** or **2**.
 Run `bifrost-emu ./program-arm64`. Static programs need no rootfs. Dynamic Linux programs use
 their own ARM64 linker and libraries: if you don't have those installed yet, run:
 
@@ -179,9 +186,8 @@ and leave them closed until the installer finishes. Asgard won't replace a sourc
 For a source install, check for local changes first. In your own source folder, run `git pull`, then use
 the method you installed with:
 
-- **Default:** `make bootstrap`.
-- **Interactive installer:** `sh install.sh`. Choose **1** for Linux only or **2** for Android.
-  Option **3** and `make install-local` copy an existing build, so they won't rebuild a pulled emulator.
+- **From source:** `sh install.sh`. Choose **1** for Linux only or **2** for Android.
+  Choice **3** copies the build you already have, so it won't include what you just pulled. `make bootstrap` still works too.
 - **System-wide:** `make`, then `sudo make install`. If you use Asgard, run `sudo make install-asgard` too.
 - **Debian packages:** rebuild and install the new packages [as below](#debian-and-ubuntu-packages), including `asgard-setup` for Android.
 - **AppImage:** skip Git. Run the newer installer.

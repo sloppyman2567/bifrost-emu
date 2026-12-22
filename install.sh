@@ -173,7 +173,7 @@ if [ -z "$MODE" ] && [ "$REUSE_BUILD" = 0 ]; then
     say "Everything goes under $PREFIX."
     say "  1) bifrost-emu              run ARM64 Linux programs (default)"
     say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.3 GB of downloads)"
-    say "  3) reuse existing build   install Bifrost + Asgard from what is already built"
+    say "  3) reuse existing build     install Bifrost + Asgard from what is already built"
     while :; do
         printf 'Choice [1/2/3, Enter = 1]: '
         read -r answer || die "no answer; run again with --emulator or --asgard"
