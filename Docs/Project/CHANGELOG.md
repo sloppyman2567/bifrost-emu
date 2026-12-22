@@ -81,8 +81,9 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   helper process draws, and Firefox draws every page that way.
 - Fixed a crash when an app received several network packets in one call and the system had to cut off some of their details.
   Firefox hit this on sites that use HTTP/3. That call also no longer clears the unused end of the app's buffers.
-- Files that Android apps download now appear in `~/Downloads/Bifrost/<app>/` on your PC, as saved pictures already do in
-  `~/Pictures/Bifrost/<app>/`. Bifrost never replaces a file you already have.
+- Everything Android apps save for you is now in one folder, `~/Bifrost`. Downloads work now and go to
+  `~/Bifrost/Downloads/<app>/`. Pictures go to `~/Bifrost/Pictures/<app>/`; ones you already have stay in
+  `~/Pictures/Bifrost`. Files don't take up space twice, and Bifrost never replaces a file you already have.
 - Selecting text on a page, or choosing a download from the long-press menu, no longer closes Firefox.
 - When a picture drawn by a helper process or by the CPU changes size, it's drawn again at the new size. An app could close
   when you made its window bigger.

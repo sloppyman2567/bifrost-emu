@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""What an app saves through MediaStore is copied to ~/Pictures/Bifrost/<app> or ~/Downloads/Bifrost/<app>, and nothing else is.
+"""What an app saves through MediaStore appears in ~/Bifrost/Pictures/<app> or ~/Bifrost/Downloads/<app>, and nothing else does.
 
-`FrameworkMediaStore` asks the supervisor (`publish_media`) to copy a finished file out of the app's shared storage.
-The app is untrusted, so the copy must read only a regular file below DCIM, Pictures or Download of its /storage/emulated/0,
- never through a symlink at any step (the app can replace a folder of the path with a link to a host file), and
-must never replace a file already in the host folder. These tests drive `publish_media` and the desktop-folder lookup
-on temporary directories; the guest side is `ManagedServiceBatch`'s MANAGED_MEDIA_STORE_OK.
+`FrameworkMediaStore` asks the supervisor (`publish_media`) to hard-link a finished file out of the app's shared
+storage, or to copy it where a link is impossible. The app is untrusted, so only a regular file below DCIM, Pictures or
+Download of its /storage/emulated/0 is published, never through a symlink at any step (the app can replace a folder of the
+path with a link to a host file), and never over a file already in the host folder. These tests drive `publish_media` on
+temporary directories; the guest side is `ManagedServiceBatch`'s MANAGED_MEDIA_STORE_OK.
 """
+import errno
 import json
 import os
 import socket
@@ -29,8 +30,8 @@ class PublishMediaTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         base = Path(self.temporary.name)
-        self.root, self.destination = base / "root", base / "Pictures/Bifrost/Umamusume"
-        self.downloads = base / "Downloads/Bifrost/Umamusume"
+        self.root, self.destination = base / "root", base / "Bifrost/Pictures/Umamusume"
+        self.downloads = base / "Bifrost/Downloads/Umamusume"
         self.destinations = {"DCIM": self.destination, "Pictures": self.destination, "Download": self.downloads}
         self.pictures = self.root / "storage/emulated/0/Pictures"
         self.pictures.mkdir(parents=True)
@@ -41,11 +42,32 @@ class PublishMediaTests(unittest.TestCase):
     def publish(self, path):
         return android_processes.publish_media(self.root, path, self.destinations)
 
-    def test_a_saved_picture_is_copied_with_its_bytes(self):
-        (self.pictures / "photo.png").write_bytes(PNG)
+    def test_a_saved_picture_is_the_same_file_and_outlives_the_app(self):
+        saved = self.pictures / "photo.png"
+        saved.write_bytes(PNG)
         self.assertEqual(self.publish("/storage/emulated/0/Pictures/photo.png"), {"name": "photo.png"})
-        self.assertEqual((self.destination / "photo.png").read_bytes(), PNG)
+        self.assertTrue(saved.samefile(self.destination / "photo.png"), "the picture takes its space twice")
         self.assertEqual(sorted(p.name for p in self.destination.iterdir()), ["photo.png"], "a temporary file was left")
+        saved.unlink()
+        self.assertEqual((self.destination / "photo.png").read_bytes(), PNG)
+
+    def test_a_folder_on_another_disk_gets_a_copy(self):
+        saved, link = self.pictures / "photo.png", os.link
+        saved.write_bytes(PNG)
+        self.destination.mkdir(parents=True)
+        (self.destination / "photo.png").write_bytes(b"mine")
+
+        def other_disk(source, *arguments, **options):
+            if str(source).startswith("/proc/"):
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return link(source, *arguments, **options)
+
+        with mock.patch.object(android_processes.os, "link", other_disk):
+            self.assertEqual(self.publish("/storage/emulated/0/Pictures/photo.png"), {"name": "photo (1).png"})
+        copy = self.destination / "photo (1).png"
+        self.assertEqual((copy.read_bytes(), copy.stat().st_mode & 0o777), (PNG, 0o644))
+        self.assertFalse(saved.samefile(copy))
+        self.assertEqual(sorted(p.name for p in self.destination.iterdir()), ["photo (1).png", "photo.png"])
 
     def test_a_second_picture_of_the_same_name_never_replaces_the_first(self):
         self.destination.mkdir(parents=True)
@@ -145,44 +167,24 @@ class PublishMediaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.publish("/storage/emulated/0/Pictures/pipe.png")
         (self.pictures / "big.png").write_bytes(b"x" * 64)
-        with mock.patch.dict(android_processes.MEDIA_DIRECTORIES, Pictures=("PICTURES", "Pictures", 32)), \
+        with mock.patch.dict(android_processes.MEDIA_DIRECTORIES, Pictures=("Pictures", 32)), \
                 self.assertRaises(ValueError):
             self.publish("/storage/emulated/0/Pictures/big.png")
 
 
-class DesktopDirectoryTests(unittest.TestCase):
-    def directory(self, text=None):
-        with tempfile.TemporaryDirectory() as home:
-            config = Path(home) / "config"
-            config.mkdir()
-            if text is not None:
-                (config / "user-dirs.dirs").write_text(text)
-            result = android_processes.desktop_directory("PICTURES", "Pictures", {"HOME": home, "XDG_CONFIG_HOME": str(config)})
-            return str(result).replace(home, "~")
-
-    def test_the_desktop_setting_is_followed(self):
-        self.assertEqual(self.directory('# comment\nXDG_PICTURES_DIR="$HOME/Bilder"\n'), "~/Bilder")
-        self.assertEqual(self.directory('XDG_PICTURES_DIR="/mnt/photos"\n'), "/mnt/photos")
-
-    def test_no_setting_or_a_disabled_one_means_pictures(self):
-        self.assertEqual(self.directory(), "~/Pictures")
-        self.assertEqual(self.directory('XDG_PICTURES_DIR="$HOME"\n'), "~/Pictures")
-        self.assertEqual(self.directory('XDG_PICTURES_DIR="relative"\n'), "~/Pictures")
-
-    def test_each_shared_folder_has_its_desktop_folder(self):
-        with tempfile.TemporaryDirectory() as home:
-            (Path(home) / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Hentede filer"\n')
-            folders = android_processes.media_destinations("Firefox", "org.mozilla.firefox",
-                                                           {"HOME": home, "XDG_CONFIG_HOME": home})
-            self.assertEqual({name: str(path.relative_to(home)) for name, path in folders.items()},
-                             {"DCIM": "Pictures/Bifrost/Firefox", "Pictures": "Pictures/Bifrost/Firefox",
-                              "Download": "Hentede filer/Bifrost/Firefox"})
+class MediaDestinationTests(unittest.TestCase):
+    def test_every_app_has_its_folders_in_one_shared_folder(self):
+        folders = android_processes.media_destinations("Firefox", "org.mozilla.firefox", "/home/user")
+        self.assertEqual({name: str(path) for name, path in folders.items()},
+                         {"DCIM": "/home/user/Bifrost/Pictures/Firefox", "Pictures": "/home/user/Bifrost/Pictures/Firefox",
+                          "Download": "/home/user/Bifrost/Downloads/Firefox"})
 
     def test_the_folder_is_the_app_label_as_one_safe_name(self):
-        self.assertEqual(android_processes.media_folder("Umamusume", "com.cygames.umamusume"), "Umamusume")
-        self.assertEqual(android_processes.media_folder("A/B\\C\nD", "p"), "A B C D")
-        self.assertEqual(android_processes.media_folder("..", "com.example"), "com.example")
-        self.assertEqual(android_processes.media_folder(None, "com.example"), "com.example")
+        for label, package, name in (("Umamusume", "com.cygames.umamusume", "Umamusume"), ("A/B\\C\nD", "p", "A B C D"),
+                                     ("..", "com.example", "com.example"), (None, "com.example", "com.example")):
+            with self.subTest(label=label):
+                self.assertEqual(android_processes.media_destinations(label, package, "/home/user")["Pictures"],
+                                 Path("/home/user/Bifrost/Pictures") / name)
 
 
 if __name__ == "__main__":

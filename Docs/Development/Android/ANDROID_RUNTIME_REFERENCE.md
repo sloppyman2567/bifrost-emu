@@ -1037,13 +1037,16 @@ provider info for media" before. A browser saves a download through the download
   descriptive columns), `delete` and `getType` answer for the items this process inserted.
 - An item is finished when its `IS_PENDING` is cleared, or, inserted without it, when a writable descriptor closes (a
   wrapping `ParcelFileDescriptor`, so this happens before the app's own `close` returns). A finished, non-empty item is
-  sent to the supervisor (`publish_media`), which copies it to `~/Pictures/Bifrost/<app label>/` or
-  `~/Downloads/Bifrost/<app label>/` (the desktop's `XDG_PICTURES_DIR` and `XDG_DOWNLOAD_DIR`, else those) on a worker thread,
-  so the supervisor keeps serving other requests, and logs `APP_MEDIA_PUBLISHED <name>`; a failed copy logs
-  `APP_MEDIA_PUBLISH_FAILED` and leaves the app's item as it is. The guest keeps its own file.
-- The copy treats the app as untrusted: only regular files below `DCIM/`, `Pictures/` or `Download/` of its shared storage,
-  opened one folder at a time without following a symlink, at most 256 MiB (16 GiB for a download), not executable, written under a temporary name and linked to the
-  first free `name.ext`, `name (1).ext`, ..., so it never replaces a file already there.
+  sent to the supervisor (`publish_media`), which hard-links it into `~/Bifrost/Pictures/<app label>/` or
+  `~/Bifrost/Downloads/<app label>/` and logs `APP_MEDIA_PUBLISHED <name>`. The file takes no second space, and deleting it
+  on one side (or removing the app) leaves the other; until then both are one file, so a later write by the app shows in
+  both. Where the filesystem refuses the link (another disk, a Btrfs subvolume), the supervisor copies the file, sharing
+  its blocks when it can. This runs on a worker thread, so the supervisor keeps serving other requests. A failure logs
+  `APP_MEDIA_PUBLISH_FAILED` and leaves the app's item as it is.
+- The app is untrusted: only regular files below `DCIM/`, `Pictures/` or `Download/` of its shared storage are published,
+  opened one folder at a time without following a symlink, at most 256 MiB (16 GiB for a download), with mode 0644, under the
+  first free `name.ext`, `name (1).ext`, ..., so no host file is ever replaced. A symlink would not do: the app could point
+  it at any host file.
 - Everything else (video, audio and files collections, collection queries and selections, extras, unknown
   columns, renames, `call`, batch operations) is answered exactly as `ContentResolver` answers when no provider exists
   (`query` and `getType` return null, an open throws "No content provider", `insert`/`update`/`delete` "Unknown URL"),
@@ -1052,8 +1055,9 @@ provider info for media" before. A browser saves a download through the download
 
 Rows live as long as the process: a later launch does not see earlier items (their files remain), pending items do not
 expire, and other apps' items are not visible. `ManagedServiceBatch` (`MANAGED_MEDIA_STORE_OK`, both engines) drives
-the whole path through `ContentResolver`, and `test_android_framework.py` checks the published copies;
-`Scripts/Android/test_media_publish.py` covers the host copy's refusals. Not yet run in Umamusume or in Firefox.
+the whole path through `ContentResolver`, and `test_android_framework.py` checks the published files;
+`Scripts/Android/test_media_publish.py` covers the host side, its copy fallback and its refusals. A user's Firefox saved a
+picture this way on 2026-12-21, before the hard links. Not yet run in Umamusume.
 
 ### MediaPlayer and SoundPool (2026-11-04)
 

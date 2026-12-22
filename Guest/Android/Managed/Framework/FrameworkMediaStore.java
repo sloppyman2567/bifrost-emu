@@ -4,8 +4,8 @@
 // under Download/, in the app's shared storage (/storage/emulated/0), named as FileUtils.splitFileName and
 // buildUniqueFile name it, and returns the item's Uri; the app writes it through openAssetFile/openFile; an item is
 // published when its IS_PENDING is cleared, or, inserted without IS_PENDING, when a writable descriptor of it closes.
-// Publishing asks the supervisor (`publish_media`) to copy the finished file into the host's Pictures or Downloads folder
-// (~/Pictures/Bifrost/<app>/, ~/Downloads/Bifrost/<app>/); the guest keeps its copy. Rows live as long as the process:
+// Publishing asks the supervisor (`publish_media`) to hard-link the finished file into the host's shared folder
+// (~/Bifrost/Pictures/<app>/, ~/Bifrost/Downloads/<app>/), or to copy it there. Rows live as long as the process:
 // query, update, delete and getType answer for items it inserted.
 //
 // Everything else (other collections, collection queries, selections, extras, unknown columns, renames, call, batch
@@ -332,7 +332,7 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
                     .put("path", item.file.getPath()), PUBLISH_TIMEOUT_MS);
             System.out.println("APP_MEDIA_PUBLISHED " + response.optString("name"));
         } catch (Exception error) {
-            // The item stays in the app's storage; only the host copy failed.
+            // The item stays in the app's storage; only its place on the host is missing.
             System.out.println("APP_MEDIA_PUBLISH_FAILED " + item.displayName + ": " + error.getMessage());
         }
     }

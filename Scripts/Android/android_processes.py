@@ -31,10 +31,10 @@ NOTIFICATION_PACKAGE = re.compile(r'[A-Za-z0-9_.]{1,255}\Z')
 TRACE_OPTION = '-Dbifrost.apk.trace.dir='
 # Shared storage inside an app's root, and the folders MediaStore keeps images in (FrameworkMediaStore).
 MEDIA_STORAGE = ('storage', 'emulated', '0')
-# The shared-storage folders whose finished files are copied to the host, with the desktop folder each goes to and the
-# largest file: a limit, because an app can make a file far larger than its disk use.
-MEDIA_DIRECTORIES = {'DCIM': ('PICTURES', 'Pictures', 256 << 20), 'Pictures': ('PICTURES', 'Pictures', 256 << 20),
-                     'Download': ('DOWNLOAD', 'Downloads', 16 << 30)}
+# The shared-storage folders whose finished files go to the host, with the folder of ~/Bifrost for each and the largest
+# file: a limit, because an app can make a file far larger than its disk use.
+MEDIA_DIRECTORIES = {'DCIM': ('Pictures', 256 << 20), 'Pictures': ('Pictures', 256 << 20), 'Download': ('Downloads', 16 << 30)}
+FICLONE = 0x40049409  # linux/fs.h, _IOW(0x94, 9, int)
 
 
 def exit_description(code):
@@ -112,40 +112,12 @@ def open_url(url, last, opener=None, popen=subprocess.Popen, clock=time.monotoni
     return dict(opened=True)
 
 
-def desktop_directory(name, fallback, environ=None, home=None):
-    """A desktop folder ("PICTURES", "DOWNLOAD"): XDG_<name>_DIR in $XDG_CONFIG_HOME/user-dirs.dirs, read as xdg-user-dir
-    reads it ("$HOME/..." or an absolute path; a folder set to $HOME itself is disabled), else ~/<fallback>."""
-    environ = os.environ if environ is None else environ
-    home = Path(home or environ.get('HOME') or Path.home())
-    config = Path(environ.get('XDG_CONFIG_HOME') or home / '.config') / 'user-dirs.dirs'
-    try:
-        lines = config.read_text(errors='replace').splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        match = re.fullmatch(rf'\s*XDG_{name}_DIR\s*=\s*"(.*)"\s*', line)
-        if not match:
-            continue
-        value = match.group(1)
-        path = home / value[len('$HOME/'):] if value.startswith('$HOME/') else Path(value) if value.startswith('/') else None
-        if path is not None and path != home:
-            return path
-    return home / fallback
-
-
-def media_folder(label, package):
-    """The app's folder under Pictures/Bifrost and Downloads/Bifrost: its label as one safe path component, else its
-    package."""
+def media_destinations(label, package, home=None):
+    """Where publish_media puts an app's finished files, by their shared-storage folder: ~/Bifrost/Pictures/<app> and
+    ~/Bifrost/Downloads/<app>. <app> is its label as one safe path component, else its package."""
     name = re.sub(r'[\x00-\x1f/\\]+', ' ', label or '').strip().lstrip('.').strip()[:100]
-    return name or package
-
-
-def media_destinations(label, package, environ=None, home=None):
-    """Where publish_media copies an app's finished files, by their shared-storage folder: ~/Pictures/Bifrost/<app> and
-    ~/Downloads/Bifrost/<app>."""
-    folder = media_folder(label, package)
-    return {directory: desktop_directory(name, fallback, environ, home) / 'Bifrost' / folder
-            for directory, (name, fallback, _) in MEDIA_DIRECTORIES.items()}
+    return {directory: Path(home or Path.home()) / 'Bifrost' / folder / (name or package)
+            for directory, (folder, _) in MEDIA_DIRECTORIES.items()}
 
 
 def _open_guest_file(root, parts, limit):
@@ -167,13 +139,42 @@ def _open_guest_file(root, parts, limit):
     return os.fdopen(descriptor, 'rb')
 
 
+def _link_free_name(source, directory, name):
+    """Hard-link `source` into the open `directory` as "name.ext", "name (1).ext", ...: the first name that is free."""
+    base, dot, extension = name.rpartition('.') if '.' in name else (name, '', '')
+    for index in range(1000):
+        candidate = name if index == 0 else f'{base} ({index}){dot}{extension}'
+        try:
+            os.link(source, candidate, dst_dir_fd=directory, follow_symlinks=True)
+        except FileExistsError:
+            continue
+        return candidate
+    raise RuntimeError('No free name for the published media file')
+
+
+def _copy_file(source, target, limit):
+    """Fill `target` with `source`, sharing its blocks where the filesystem can (Btrfs, XFS)."""
+    try:
+        fcntl.ioctl(target.fileno(), FICLONE, source.fileno())
+        return
+    except OSError:
+        pass
+    copied = 0
+    while chunk := source.read(1 << 20):
+        copied += len(chunk)
+        if copied > limit:
+            raise ValueError(f'The file grew past {limit >> 20} MiB')
+        target.write(chunk)
+
+
 def publish_media(root, guest_path, destinations):
-    """Copy a finished MediaStore picture or download out of an app's shared storage into the host folder `destinations`
+    """Put a finished MediaStore picture or download of an app's shared storage into the host folder `destinations`
     (media_destinations) names for its directory.
 
-    The app is untrusted: only regular files below DCIM, Pictures and Download of /storage/emulated/0 are read,
-    never through a symlink, and the copy never replaces a host file: it is written under a temporary name and linked
-    as "name.ext", "name (1).ext", ... (the first free one). Returns the response for the guest."""
+    It is a hard link, so the file takes no second space and outlives the app; where the filesystem refuses one (another
+    disk), a copy. The app is untrusted: only regular files below DCIM, Pictures and Download of /storage/emulated/0 are
+    published, never through a symlink, and never over a host file. Until one side deletes it, a linked file is the app's
+    file too: the app can still write to it. Returns the response for the guest."""
     if not isinstance(guest_path, str) or len(guest_path) > 4096 or '\x00' in guest_path:
         raise ValueError('Invalid media path')
     parts = guest_path.split('/')
@@ -183,30 +184,27 @@ def publish_media(root, guest_path, destinations):
     name = parts[-1]
     if name.startswith('.') or len(name.encode()) > 200:
         raise ValueError('Invalid media file name')
-    destination, limit = Path(destinations[parts[4]]), MEDIA_DIRECTORIES[parts[4]][2]
+    destination, limit = Path(destinations[parts[4]]), MEDIA_DIRECTORIES[parts[4]][1]
     destination.mkdir(parents=True, exist_ok=True)
     with _open_guest_file(root, [*MEDIA_STORAGE, *parts[4:]], limit) as source:
-        handle, temporary = tempfile.mkstemp(prefix='.bifrost-media-', dir=destination)
+        directory = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            with os.fdopen(handle, 'wb') as target:
-                copied = 0
-                while chunk := source.read(1 << 20):
-                    copied += len(chunk)
-                    if copied > limit:
-                        raise ValueError(f'The file grew past {limit >> 20} MiB')
-                    target.write(chunk)
-            os.chmod(temporary, 0o644)
-            base, dot, extension = name.rpartition('.') if '.' in name else (name, '', '')
-            for index in range(1000):
-                candidate = name if index == 0 else f'{base} ({index}){dot}{extension}'
-                try:
-                    os.link(temporary, destination / candidate)
-                except FileExistsError:
-                    continue
-                return dict(name=candidate)
-            raise RuntimeError('No free name for the published media file')
+            try:
+                os.fchmod(source.fileno(), 0o644)
+                # The open file itself, not its path, which the app could have swapped since it was checked.
+                return dict(name=_link_free_name(f'/proc/self/fd/{source.fileno()}', directory, name))
+            except OSError:
+                pass
+            handle, temporary = tempfile.mkstemp(prefix='.bifrost-media-', dir=destination)
+            try:
+                with os.fdopen(handle, 'wb') as target:
+                    _copy_file(source, target, limit)
+                os.chmod(temporary, 0o644)
+                return dict(name=_link_free_name(temporary, directory, name))
+            finally:
+                os.unlink(temporary)
         finally:
-            os.unlink(temporary)
+            os.close(directory)
 
 
 def receive_message(connection):
@@ -265,8 +263,9 @@ class ProcessHost:
         self.settings = None if settings is None else Path(settings)
         # Where finished MediaStore pictures and downloads go on the host (media_destinations); None refuses publish_media.
         self.media_destinations = media_destinations
-        # Copies them off the request loop, which starts processes and must answer within seconds. Python waits for the
-        # workers when the session ends, so a finished download still arrives if the app is closed right after it.
+        # Publishes them off the request loop, which starts processes and must answer within seconds: a copy to another
+        # disk can take minutes. Python waits for the workers when the session ends, so a finished download still arrives
+        # if the app is closed right after it.
         self.publisher = ThreadPoolExecutor(2, 'AsgardPublish')
         # Runs Activities of other apps' packages that the guest asks for (android_google.ActivityRelay).
         self.activities = activities
