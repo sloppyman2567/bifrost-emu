@@ -17,11 +17,11 @@
 namespace arm64emu {
 
 // ── Cache enablement pre-scan ──────────────────────────────────────────
-// Ops that either have a cached fast path for pinned XMM operands
-// (including unary and indexed FP) or are GPR-only
-// ops that neither read cpu.v_lo/v_hi nor clobber XMM3-15. Everything
-// else is a synchronization boundary unless instruction_effects describes it.
-// (If a whitelisted GPR op does fall through to emit_call_interp, the
+// An op either has a cached fast path for pinned XMM operands (including
+// unary and indexed FP; instruction_effects describes it) or keeps_xmm: it
+// neither reads cpu.v_lo/v_hi nor clobbers XMM3-15. Everything else is a
+// synchronization boundary.
+// (If a keeps_xmm op does fall through to emit_call_interp, the
 // guard inside emit_call_interp writes back + reloads the pinned XMM
 // regs around the host call, so the cache stays correct.)
 // BIFROST_PROF: which operations end the vector cache inside a block that
@@ -39,42 +39,9 @@ void FrostJIT::vec_note_boundary(IROp op) {
                 k, static_cast<unsigned long long>(n));
 }
 
-static bool vec_cache_compatible_op(IROp op) {
-    switch (op) {
-        case IROp::SIMD_FP_FMA:
-        case IROp::SIMD_FP_ARITH:
-        case IROp::SIMD_FP_UNARY:
-        case IROp::SIMD_LOGICAL:
-        case IROp::SIMD_DUP:
-        case IROp::SIMD_MOVI:     // constant broadcast — cached fast path
-        case IROp::SIMD_ORRIMM:   // dest read-modify-write — cached fast path
-        case IROp::SIMD_ST16:     // 16-byte guest store — cached fast path
-        case IROp::SIMD_LD16:     // 16-byte guest load — cached fast path
-        case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::MEMORY_BARRIER:
-        case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
-        case IROp::LOAD_REG: case IROp::STORE_REG:
-        case IROp::LOAD_MEM: case IROp::STORE_MEM:
-        case IROp::ADD: case IROp::SUB: case IROp::MUL:
-        case IROp::AND: case IROp::OR: case IROp::XOR:
-        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
-        case IROp::CLZ: case IROp::CLS: case IROp::RBIT:
-        case IROp::REV16: case IROp::REV32: case IROp::REV64:
-        case IROp::ADDS: case IROp::SUBS: case IROp::ADCS: case IROp::SBCS:
-        case IROp::TST: case IROp::TST_ZERO:
-        case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
-        case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
-        case IROp::CCMP:
-        case IROp::BFM: case IROp::UBFM: case IROp::SBFM: case IROp::EXTR:
-        case IROp::BR: case IROp::BRCOND: case IROp::BRCOND_FALLTHRU:
-        case IROp::BRCOND_SKIP:
-        case IROp::UDIV: case IROp::SDIV:
-        case IROp::SMULH: case IROp::UMULH:
-        case IROp::MRS: case IROp::MSR:
-            return true;
-        default:
-            return false;
-    }
+// These also read their accumulator, a vector register in the parameters.
+static bool is_fused(IROp op) {
+    return op == IROp::FMADD || op == IROp::FMSUB || op == IROp::FNMADD || op == IROp::FNMSUB;
 }
 
 // Vector operands/effects used both by admission and Lean's allocator.
@@ -178,12 +145,8 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             for (unsigned i = 0; i < (p.count ? p.count : 1); ++i) write(inst.dest + i);
             return true;
         }
-        case IROp::LOAD_REG:
-            return !inst.is_fp_load();
-        case IROp::STORE_REG:
-            return !inst.is_fp_store();
         default:
-            return vec_cache_compatible_op(inst.op);
+            return keeps_xmm(inst.op);
     }
 }
 
@@ -226,37 +189,16 @@ bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effec
         }
         return true;
     }
-    switch (inst.op) {
-        case IROp::FP_BINOP: case IROp::FP_CSEL:
-            read(inst.src2); [[fallthrough]];
-        case IROp::FP_UNOP: case IROp::FP_MOV:
-        case IROp::FRINT: case IROp::FCVT_S2D: case IROp::FCVT_D2S:
-            read(inst.src1); write(inst.dest); break;
-        case IROp::FMADD: case IROp::FMSUB: case IROp::FNMADD: case IROp::FNMSUB:
-            read(inst.src1); read(inst.src2); read(inst.fp_fused_params().acc);
-            write(inst.dest); break;
-        case IROp::FP_MOVI:
-            write(inst.dest); break;
-        case IROp::FP_F2I: case IROp::FMOV_F2G:
-            read(inst.src1); break;
-        case IROp::FP_CMP:
-            read(inst.src1);
-            if (!inst.fp_cmp_params().with_zero) read(inst.src2);
-            break;
-        case IROp::FP_F2I_FIXED:
-            read(inst.src1);
-            if (inst.fp_f2i_fixed_params().fp_reg) write(inst.dest);
-            break;
-        case IROp::FP_I2F: case IROp::FP_I2F_FIXED: {
-            FpFixedParams fp;
-            effects = conversion_effects(inst, fp);
-            return true;
-        }
-        case IROp::FMOV_G2F:
-            write(inst.dest); break;
-        default:
-            return false;
+    if (!has_trait(inst.op, kScalarFp)) return false;
+    if (inst.op == IROp::FP_I2F || inst.op == IROp::FP_I2F_FIXED) {
+        FpFixedParams fp;
+        effects = conversion_effects(inst, fp);
+        return true;
     }
+    if (inst.src1_operand() == Operand::Vec) read(inst.src1);
+    if (inst.src2_operand() == Operand::Vec) read(inst.src2);
+    if (is_fused(inst.op)) read(inst.fp_fused_params().acc);
+    if (inst.dest_operand() == Operand::Vec) write(inst.dest);
     // Keep the original destination resident for scalar cold steps.
     // An in-place FMA restores that pin before the step publishes it.
     if (inst.op != IROp::FP_MOV && inst.op != IROp::FP_MOVI && inst.op != IROp::FMOV_G2F)
@@ -289,8 +231,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
         }
         const uint32_t writes = effects.writes;
         if (writes) {
-            const bool fused = inst.op == IROp::FMADD || inst.op == IROp::FMSUB ||
-                               inst.op == IROp::FNMADD || inst.op == IROp::FNMSUB;
+            const bool fused = is_fused(inst.op);
             if (fused) {
                 const auto fp = inst.fp_fused_params();
                 effects.forward_acc = fp.acc == inst.dest &&
@@ -562,68 +503,12 @@ void FrostJIT::vec_writeback_dynamic() {
 }
 
 // ── Scalar-FP cache (lo-only) ─────────────────────────────────────────
-// Ops allowed in an fp-cache block: every op either has a cache-aware
-// scalar-FP fast path (pinned XMM operand handling), reads/writes only
-// GPRs (the vec-cache GPR whitelist), or is a call with a writeback+reload
-// guard (BL_CALL/BLR_CALL — the callee may clobber ANY XMM and ANY
+// An fp-cache block holds only scalar-FP ops with a cache-aware fast path (pinned
+// XMM operand handling), ops that leave XMM registers alone, and calls with a
+// writeback+reload guard (BL_CALL/BLR_CALL — the callee may clobber ANY XMM and ANY
 // cpu.v_lo entry, so the guard in FrostJIT.cpp flushes + reloads around it).
 // SIMD ops, SVC, CALL_INTERP, atomics, and the FMOV hi-half ops (which
 // read/write v_hi, never pinned in the lo-only cache) all disqualify.
-static bool fp_cache_compatible_op(IROp op) {
-    switch (op) {
-        // Scalar FP ops with cache-aware fast paths:
-        case IROp::FP_BINOP:
-        case IROp::FP_CSEL:
-        case IROp::FP_UNOP:
-        case IROp::FP_MOV:
-        case IROp::FP_CMP:
-        case IROp::FP_MOVI:
-        case IROp::FP_F2I:
-        case IROp::FP_I2F:
-        case IROp::FP_F2I_FIXED:
-        case IROp::FP_I2F_FIXED:
-        case IROp::FCVT_S2D:
-        case IROp::FCVT_D2S:
-        case IROp::FRINT:
-        case IROp::FMADD: case IROp::FMSUB:
-        case IROp::FNMADD: case IROp::FNMSUB:
-        case IROp::FMOV_G2F: case IROp::FMOV_F2G:
-        // GPR-only (sf=0) and FP (sf=1) register moves:
-        case IROp::LOAD_REG: case IROp::STORE_REG:
-        // Calls with the writeback+reload guard:
-        case IROp::BL_CALL: case IROp::BLR_CALL:
-        // GPR-only ops (mirrors vec_cache_compatible_op's integer whitelist):
-        case IROp::NOP: case IROp::CLEAR_EXCLUSIVE: case IROp::MEMORY_BARRIER:
-        case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
-        case IROp::LOAD_MEM: case IROp::STORE_MEM:
-        case IROp::ADD: case IROp::SUB: case IROp::MUL:
-        case IROp::AND: case IROp::OR: case IROp::XOR:
-        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
-        case IROp::CLZ: case IROp::CLS: case IROp::RBIT:
-        case IROp::REV16: case IROp::REV32: case IROp::REV64:
-        case IROp::ADDS: case IROp::SUBS: case IROp::ADCS: case IROp::SBCS:
-        case IROp::TST: case IROp::TST_ZERO:
-        case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
-        case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
-        case IROp::CCMP:
-        case IROp::BFM: case IROp::UBFM: case IROp::SBFM: case IROp::EXTR:
-        case IROp::BR: case IROp::BRCOND: case IROp::BRCOND_FALLTHRU:
-        case IROp::BRCOND_SKIP:
-        case IROp::UDIV: case IROp::SDIV:
-        case IROp::SMULH: case IROp::UMULH:
-        case IROp::MRS: case IROp::MSR:
-            return true;
-        default:
-            return false;
-    }
-}
-
-// Record an FP register (raw ARM reg index 0-31) as used by the block.
-static inline void fp_touch(uint8_t r, int (&use)[32]) {
-    if (r < 32) use[r]++;
-}
-
 bool FrostJIT::fp_cache_may_enable(const IRBlock& block) {
     static const bool no_fp_cache_ = dbg().no_fp_cache;
     if (no_fp_cache_) return false;
@@ -631,74 +516,18 @@ bool FrostJIT::fp_cache_may_enable(const IRBlock& block) {
     int fp_use[32] = {};
     bool fp_written[32] = {};
     for (const IRInst& inst : block.insts) {
-        if (!fp_cache_compatible_op(inst.op)) return false;
-        switch (inst.op) {
-            case IROp::FP_BINOP:
-            case IROp::FP_CSEL:
-                fp_touch(inst.dest, fp_use); fp_touch(inst.src1, fp_use); fp_touch(inst.src2, fp_use);
-                fp_written[inst.dest] = true;
-                break;
-            case IROp::FP_UNOP:
-            case IROp::FP_MOV:
-                fp_touch(inst.dest, fp_use); fp_touch(inst.src1, fp_use);
-                fp_written[inst.dest] = true;
-                break;
-            case IROp::FP_CMP:
-                fp_touch(inst.src1, fp_use);
-                if (!inst.fp_cmp_params().with_zero) fp_touch(inst.src2, fp_use);  // register form only
-                break;
-            case IROp::FP_MOVI:
-                fp_touch(inst.dest, fp_use);
-                fp_written[inst.dest] = true;
-                break;
-            case IROp::FP_F2I:
-                fp_touch(inst.src1, fp_use);
-                break;
-            case IROp::FP_I2F:
-                fp_touch(inst.dest, fp_use);
-                fp_written[inst.dest] = true;
-                break;
-            case IROp::FP_F2I_FIXED:
-                fp_touch(inst.src1, fp_use);
-                if (inst.fp_f2i_fixed_params().fp_reg) {
-                    fp_touch(inst.dest, fp_use);  // fp_dest subop
-                    fp_written[inst.dest] = true;
-                }
-                break;
-            case IROp::FP_I2F_FIXED:
-                fp_touch(inst.dest, fp_use);
-                if (inst.fp_i2f_fixed_params().fp_reg) fp_touch(inst.src1, fp_use);  // fp_src subop
-                break;
-            case IROp::FCVT_S2D:
-            case IROp::FCVT_D2S:
-            case IROp::FRINT:
-                fp_touch(inst.dest, fp_use); fp_touch(inst.src1, fp_use);
-                fp_written[inst.dest] = true;
-                break;
-            case IROp::FMADD:
-            case IROp::FMSUB:
-            case IROp::FNMADD:
-            case IROp::FNMSUB:
-                fp_touch(inst.dest, fp_use); fp_touch(inst.src1, fp_use);
-                fp_touch(inst.src2, fp_use); fp_touch(inst.fp_fused_params().acc, fp_use);  // Va (acc)
-                fp_written[inst.dest] = true;
-                break;
-            case IROp::FMOV_G2F:
-                fp_touch(inst.dest, fp_use);
-                fp_written[inst.dest] = true;
-                break;
-            case IROp::FMOV_F2G:
-                fp_touch(inst.src1, fp_use);
-                break;
-            case IROp::LOAD_REG:
-                if (inst.is_fp_load()) fp_touch(inst.src1, fp_use);
-                break;
-            case IROp::STORE_REG:
-                if (inst.is_fp_store()) fp_touch(inst.dest, fp_use);
-                break;
-            default:
-                break;  // GPR-only / call — no FP regs
+        if (!has_trait(inst.op, kScalarFp)) {
+            if (keeps_xmm(inst.op) || inst.op == IROp::BL_CALL || inst.op == IROp::BLR_CALL) continue;
+            return false;
         }
+        const auto touch = [&](Operand kind, unsigned reg) {
+            if (kind == Operand::Vec && reg < 32) fp_use[reg]++;
+        };
+        touch(inst.dest_operand(), inst.dest);
+        touch(inst.src1_operand(), inst.src1);
+        touch(inst.src2_operand(), inst.src2);
+        if (is_fused(inst.op)) touch(Operand::Vec, inst.fp_fused_params().acc);
+        if (inst.dest_operand() == Operand::Vec && inst.dest < 32) fp_written[inst.dest] = true;
     }
     // Partial pinning: pin the up-to-13 most-used FP regs into XMM3-15.
     // The least-used regs stay memory-authoritative (fp_load_operand /

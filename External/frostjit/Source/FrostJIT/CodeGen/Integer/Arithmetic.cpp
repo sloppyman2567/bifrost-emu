@@ -19,8 +19,7 @@
 // Cases handled:
 //   IMM, MOV, ADD, SUB, AND, OR, XOR, MUL, SHL, SHR, SAR, ROR,
 //   NOT, NEG, SEXT, ZEXT, CLZ, REV64, CSEL,
-//   SBFM, UBFM, BFM, EXTR, RBIT, CLS, REV16, REV32,
-//   CCMP, UDIV, SDIV
+//   SBFM, UBFM, CCMP, UDIV, SDIV, CRC32, GUEST_PC_IMM
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
@@ -762,13 +761,8 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
         }
         case IROp::CSEL: {
             const CselParams cp = inst.csel_params();
-            // Native CSEL/CSINC/CSINV/CSNEG via CMOVcc (2026-08-21).
-            //
-            // Semantics:
-            //   CSEL  Rd = cond ? Rn : Rm
-            //   CSINC Rd = cond ? Rn : (Rm + 1)
-            //   CSINV Rd = cond ? Rn : ~Rm
-            //   CSNEG Rd = cond ? Rn : -Rm
+            // Rd = cond ? Rn : Rm via CMOVcc. CSINC, CSINV and CSNEG arrive as
+            // this after an ADD, NOT or NEG of Rm.
             //
             // Strategy (register-resident, no full flush):
             // The reload only clobbers RAX. Keep RCX/RDX and their live
@@ -858,17 +852,6 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             // Else-value into d.
             if (z2) emit_mov_imm32_zext(d, 0);
             else if (d != s2) emit_mov_reg(d, s2);
-            if (inst.op == IROp::CSINC) {
-                // lea 1(d), d — flags-free increment.
-                emit_byte(rex(true, d >= 8, false, d >= 8));
-                emit_byte(0x8D);
-                emit_modrm_disp(d, d, 1);
-            } else if (inst.op == IROp::CSINV || inst.op == IROp::CSNEG) {
-                emit_pushfq();
-                if (inst.op == IROp::CSINV) emit_not_reg(d);
-                else emit_neg_reg(d);
-                emit_popfq();
-            }
             if (mask) {
                 emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, NZCV_OFF);
                 emit_u32(mask);
@@ -899,10 +882,6 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
         //     R = ROR(Rn, immr)
         //     if imms < immr:  Rd = zero_extend(R[imms:0], imms+1 bits)
         //     else:            Rd = R[imms:0] zero-extended (i.e. extract)
-        //   BFM Rd, Rn, #immr, #imms:
-        //     inserts Rn's bits into Rd (preserve outside bits)
-        //   EXTR Rd, Rn, Rm, #imms:
-        //     Rd = (Rn:Rm) >> imms
         case IROp::SBFM: case IROp::UBFM: {
             const BfParams bp = inst.bf_params();
             int width = bp.sf ? 64 : 32;
@@ -1042,31 +1021,6 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             }
             return 0;
         }
-        // Defensive fallback: BFM is normally decomposed to SHL+SHR+
-        // OR+AND+OR in Integer.cpp. Falls back to interpreter.
-        case IROp::BFM: {
-            emit_call_interp(inst.arm_pc, false);
-            return 0;
-        }
-        // Defensive fallback: EXTR is normally decomposed to SHL+SHR+OR
-        // in Integer.cpp. Falls back to interpreter.
-        case IROp::EXTR: {
-            emit_call_interp(inst.arm_pc, false);
-            return 0;
-        }
-        // Defensive fallback: RBIT/REV16/REV32 are decomposed to SWAR
-        // shift/mask patterns in Integer.cpp, and CLS to SAR+XOR+
-        // CLZ+SUB. Falls back to interpreter if re-emitted.
-        case IROp::RBIT: case IROp::CLS: case IROp::REV16: case IROp::REV32:
-            emit_call_interp(inst.arm_pc, false);
-            kill_vreg(inst.dest);
-            {
-                int d = alloc_reg();
-                int rd = static_cast<int>(inst.swar_rd());
-                emit_load_arm(d, rd);
-                set_vreg_reg(inst.dest, d);
-            }
-            return 0;
         case IROp::CCMP: {
             // CCMP/CCMN: if cond then NZCV = flags of rn - rm [CCMP] or rn + rm
             // [CCMN], else NZCV = the instruction's immediate. Both paths leave

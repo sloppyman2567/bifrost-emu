@@ -81,7 +81,7 @@ private:
     T max_value_{};
 };
 constexpr size_t kVregKeys = 65536;       // every uint16_t vreg or ARM register number
-constexpr size_t kStoreKeys = 2 * 65536;  // (register << 1) | file, for the dead-store pass
+constexpr size_t kGuestGprs = 32;         // a guest register number (31 = SP)
 // ── Constant table ─────────────────────────────────────────────────────
 // Maps vreg → known constant value. Populated by IMM, updated by const
 // folding, invalidated by any non-constant op or by CALL_INTERP/SVC.
@@ -123,7 +123,7 @@ struct OptimizerTables {
     CopyMap copies;
     EpochTable<uint16_t, kVregKeys, true> arm_reg_cache;  // ARM register → vreg holding its value
     EpochTable<uint8_t, kVregKeys> live;            // dead-code pass: vregs read by a kept op
-    EpochTable<size_t, kStoreKeys> last_store_to;   // dead-store pass: key → index of the pending STORE_REG
+    EpochTable<size_t, kGuestGprs> last_store_to;   // dead-store pass: ARM register → index of the pending STORE_REG
     std::vector<uint8_t> fits;                      // zero-extension pass: bits a vreg's value fits in (0: unknown)
     std::vector<uint8_t> used;                      // dead-code pass: ops to keep
 };
@@ -131,75 +131,6 @@ struct OptimizerTables {
 static uint64_t mask_for_width(uint8_t bits) {
     if (bits >= 64) return ~0ULL;
     return (1ULL << bits) - 1;
-}
-// ── Is this op side-effect-free (safe to DCE if dest unused)? ─────────
-// Note: flag-setting ops (ADDS/SUBS/TST/ADCS/SBCS/CCMP) are NOT pure
-// because they set cpu.pstate which later BRCOND/CSEL ops may read.
-// We could track flag liveness to make them pure when flags are unused,
-// but for correctness we keep them always.
-static bool is_pure(IROp op) {
-    switch (op) {
-        case IROp::NOP:
-        case IROp::IMM: case IROp::GUEST_PC_IMM:
-        case IROp::MOV:
-        case IROp::ADD: case IROp::SUB: case IROp::MUL:
-        case IROp::AND: case IROp::OR:  case IROp::XOR:
-        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-        case IROp::NOT: case IROp::NEG:
-        case IROp::SEXT: case IROp::ZEXT:
-        case IROp::CLZ: case IROp::CLS:
-        case IROp::RBIT: case IROp::REV16: case IROp::REV32: case IROp::REV64:
-        case IROp::CRC32:
-            return true;
-        // These have side effects (flags, memory, syscall, branch, or
-        // write to architectural regs that CALL_INTERP/SVC might read) —
-        // never DCE.
-        case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
-        case IROp::BFM: case IROp::UBFM: case IROp::SBFM: case IROp::EXTR:
-        case IROp::ADDS: case IROp::SUBS:
-        case IROp::ADCS: case IROp::SBCS:
-        case IROp::TST: case IROp::CCMP:
-        case IROp::LOAD_REG:
-        case IROp::STORE_REG:
-        case IROp::LOAD_MEM:
-        case IROp::STORE_MEM:
-        case IROp::BR: case IROp::BRCOND: case IROp::BRCOND_FALLTHRU:
-        case IROp::SIMD_NATIVE_STRUCT: case IROp::SIMD_NATIVE_EXTRA: case IROp::CALL_INTERP: case IROp::SVC:
-        case IROp::BL_CALL:  // callee may read/write any ARM reg
-        case IROp::BLR_CALL: // callee may read/write any ARM reg
-        case IROp::FMOV_G2F: case IROp::FMOV_F2G:
-        case IROp::FMOV_G2FHI: case IROp::FMOV_FHI2G:  // write to v_lo/v_hi or read from them
-        case IROp::FP_BINOP: case IROp::FP_UNOP: case IROp::FP_MOV:  // write to v_lo/v_hi
-        case IROp::SIMD_LOGICAL: case IROp::SIMD_DUP: // write to v_lo/v_hi
-        case IROp::SIMD_MOVI: case IROp::SIMD_ORRIMM: // write to v_lo/v_hi
-        case IROp::SIMD_LDST:                          // write to v_lo/v_hi
-        case IROp::SIMD_SHL: case IROp::SIMD_USHR: case IROp::SIMD_SSHR:
-        case IROp::FP_F2I: case IROp::FP_I2F:          // read/write v_lo/regs
-        case IROp::FP_F2I_FIXED: case IROp::FP_I2F_FIXED:  // fixed-point variants
-        case IROp::FP_CMP: case IROp::FP_MOVI:          // write pstate/v_lo
-        case IROp::ATOMIC:                               // read/write memory
-        case IROp::LDXR_FAST: case IROp::STXR_FAST:     // read/write + monitor
-        case IROp::STLR_FAST:                            // write + monitor
-        case IROp::AES_CRYPTO:                           // read/write v_lo/v_hi
-        case IROp::SIMD_2REG: case IROp::SIMD_CVTF:      // write v_lo/v_hi
-        case IROp::SIMD_ADDP: case IROp::SIMD_XTN:       // write v_lo/v_hi
-        case IROp::SIMD_TBL: case IROp::SIMD_INS:        // write v_lo/v_hi
-        case IROp::SIMD_PERMUTE:                         // write v_lo/v_hi
-        case IROp::SIMD_STRUCT_MEM:                      // read/write v_lo/v_hi and memory
-        case IROp::SIMD_STRUCT_LANE:                     // read/write one lane and memory
-        case IROp::SIMD_PAIRMIN:                         // write v_lo/v_hi
-        // TST_ZERO / BRCOND_ZERO / BRCOND_BIT also have side effects
-        // (they read flags or branch) — never DCE.
-        case IROp::TST_ZERO:
-        case IROp::BRCOND_ZERO:
-        case IROp::BRCOND_BIT:
-            return false;
-        // Newer ops (UDIV/SDIV/SMULH/UMULH,
-        // FCVT_S2D/FCVT_D2S/FRINT/FP_CMP/FP_UNOP/FMADD/FMSUB, MRS/MSR)
-        // are not pure (side effects on pstate or system regs) — never DCE.
-        default:
-            return false;
-    }
 }
 // ── Fold a binary op with two constant operands ──────────────────────
 static bool fold_binop(IROp op, uint64_t a, uint64_t b, uint64_t width, uint64_t& out) {
@@ -265,10 +196,7 @@ static bool fold_unop(IROp op, uint64_t a, uint64_t width, uint64_t& out) {
             }
             out = bits; return true;
         }
-        // NOTE: RBIT/REV16/REV32 have no constant folds here — the
-        // translator never emits those IROps (they are SWAR-decomposed
-        // in BitReverseLowering.cpp before optimization ever sees them); only
-        // REV64 is emitted directly. It is also the 32-bit `rev w`, told apart by width.
+        // Also the 32-bit `rev w`, told apart by width.
         case IROp::REV64:
             out = width == 32 ? __builtin_bswap32(static_cast<uint32_t>(a)) : __builtin_bswap64(a); return true;
         default: return false;
@@ -324,73 +252,30 @@ void optimize_ir(IRBlock& block) {
     };
     // ── Helper: dead-store elimination for STORE_REG ───────────────
     // If a STORE_REG to arch reg R is followed by another STORE_REG to
-    // the same R (no intervening LOAD_REG of R, CALL_INTERP/SVC, ATOMIC,
-    // or LL/SC op), the first is dead. NOP it out.
-    //
-    // CAS reads expected from Rs=imm, so a preceding STORE_REG to
-    // that ARM register must be preserved.
-    // LL/SC ops (LDXR_FAST/STXR_FAST/STLR_FAST) read/write ARM regs and
-    // memory — clear all pending store info to be safe.
+    // the same R, and nothing between them can read R (the table says
+    // which ops might), the first is dead. NOP it out.
     //
     // Used by both Pass 0 (pre-FWD) and Pass 1.5 (post-substitution).
     auto& last_store_to = tables.last_store_to;
     auto dse_pass = [&block, &last_store_to]() {
-        // to the same register index are treated as different destinations.
-        // GPR reg 0 writes cpu.regs[0]; FP reg 0 writes cpu.v[0].lo.
-        auto store_key = [](const IRInst& inst) -> uint32_t {
-            return (static_cast<uint32_t>(inst.dest) << 1) | inst.sf;
-        };
         last_store_to.clear();
         for (size_t i = 0; i < block.insts.size(); i++) {
             IRInst& inst = block.insts[i];
             if (inst.op == IROp::STORE_REG) {
-                uint32_t key = store_key(inst);
-                if (const size_t* pending = last_store_to.find(key)) {
+                if (const size_t* pending = last_store_to.find(inst.dest)) {
                     block.insts[*pending].op = IROp::NOP;
                 }
-                last_store_to.set(key, i);
-            } else if (inst.op == IROp::LOAD_REG) {
-                // loads don't cross-invalidate each other's stores.
-                uint32_t key = (static_cast<uint32_t>(inst.src1) << 1) | inst.sf;
-                last_store_to.erase(key);
-            } else if (inst.op == IROp::SIMD_NATIVE_STRUCT || inst.op == IROp::SIMD_NATIVE_EXTRA || inst.op == IROp::CALL_INTERP || inst.op == IROp::SVC ||
-                       inst.op == IROp::BL_CALL || inst.op == IROp::BLR_CALL) {
-                last_store_to.clear();
-            } else if (inst.op == IROp::BR ||
-                       inst.op == IROp::BRCOND ||
-                       inst.op == IROp::BRCOND_FALLTHRU ||
-                       inst.op == IROp::BRCOND_ZERO ||
-                       inst.op == IROp::BRCOND_BIT) {
-                // callee for BL) may read ANY ARM register. Without this,
-                // DSE would incorrectly eliminate the BL's STORE_REG x30
-                // (return address) because no instruction in THIS block
-                // reads x30 after the store. But the callee's `ret` reads
-                // x30 in a DIFFERENT block. This caused curl's SIGSEGV at
-                // pc=0x0: __syscall_cancel_arch's `ret` jumped to x30=0
-                // because the BL that set x30 had its store DCE'd.
-                last_store_to.clear();
-            } else if (inst.op == IROp::LOAD_MEM || inst.op == IROp::STORE_MEM ||
-                       inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 ||
-                       inst.op == IROp::SIMD_STRUCT_MEM ||
-                       inst.op == IROp::SIMD_STRUCT_LANE ||
-                       inst.op == IROp::ATOMIC || inst.op == IROp::LDXR_FAST ||
-                       inst.op == IROp::STXR_FAST ||
-                       inst.op == IROp::STLR_FAST) {
-                // A memory guard may step this instruction or deliver a
-                // signal. Its architectural inputs and interrupted state
+                last_store_to.set(inst.dest, i);
+            } else if (has_trait(inst.op, kFaults | kAnyGpr) || op_info(inst.op).kind == OpKind::Branch) {
+                // Something outside the block can see every guest register here: a
+                // callee, the interpreter, the next block, or a signal handler when
+                // the access faults. Its architectural inputs and interrupted state
                 // must be visible even if a later store overwrites them.
+                // A branch counts although nothing in THIS block reads the store: a
+                // BL's STORE_REG x30 is read by the callee's `ret`.
                 last_store_to.clear();
-            }
-            // FP_I2F/FP_I2F_FIXED read GPRs (src1 = GPR reg index).
-            // These must invalidate pending GPR STORE_REGs.
-            if (inst.op == IROp::FMOV_G2F || inst.op == IROp::FMOV_G2FHI ||
-                inst.op == IROp::FP_I2F || inst.op == IROp::FP_I2F_FIXED) {
-                // Reads GPR src1. Invalidate GPR store.
-                last_store_to.erase(static_cast<uint32_t>(inst.src1) << 1);
-            }
-            if (inst.op == IROp::FMOV_F2G || inst.op == IROp::FMOV_FHI2G) {
-                // Reads FP reg src1, writes GPR dest. Invalidate FP store.
-                last_store_to.erase((static_cast<uint32_t>(inst.src1) << 1) | 1);
+            } else if (inst.src1_operand() == Operand::Gpr) {
+                last_store_to.erase(inst.src1);
             }
         }
     };
@@ -454,21 +339,25 @@ void optimize_ir(IRBlock& block) {
     uint32_t own_vregs = 0;
     for (size_t i = 0; i < block.insts.size(); i++) {
         IRInst& inst = block.insts[i];
+        const bool writes_value = inst.writes_value();
         // If this instruction reassigns a vreg, invalidate any copies
         // that use it as a source. If v35 was copied to v40 and now v35
         // is reassigned, the copy is stale.
-        if (inst.dest && inst.op != IROp::STORE_REG) {
-            copies.clear_source(inst.dest);
-        }
+        if (writes_value) copies.clear_source(inst.dest);
         // Substitute copy sources.
-        if (inst.src1 && copies.has(inst.src1))
-            inst.src1 = copies.find(inst.src1);
-        if (inst.src2 && copies.has(inst.src2))
-            inst.src2 = copies.find(inst.src2);
-        if (inst.aux && copies.has(inst.aux))
-            inst.aux = copies.find(inst.aux);
-        const uint16_t named = inst.op == IROp::STORE_REG ? inst.src1 : inst.dest;
+        if (inst.src1_operand() == Operand::Value) inst.src1 = copies.find(inst.src1);
+        if (inst.src2_operand() == Operand::Value) inst.src2 = copies.find(inst.src2);
+        const uint16_t named = inst.op == IROp::STORE_REG ? inst.src1 : writes_value ? inst.dest : 32;
         if (named < 32) own_vregs |= 1u << named;
+        // The result is a new value nothing is known about.
+        const auto define = [&] {
+            invalidate_vreg_in_cache(inst.dest);
+            consts.clear(inst.dest);
+            copies.clear(inst.dest);
+            // A guest register's own vreg, written with no STORE_REG after it:
+            // a later LOAD_REG must read this and not what the cache held.
+            if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
+        };
         switch (inst.op) {
             case IROp::NOP:
                 break;
@@ -555,29 +444,6 @@ void optimize_ir(IRBlock& block) {
                     consts.set(inst.dest, consts.get(inst.src1)); // unlikely useful
                 break;
             }
-            case IROp::LOAD_MEM: {
-                invalidate_vreg_in_cache(inst.dest);
-                consts.clear(inst.dest);
-                copies.clear(inst.dest);
-                break;
-            }
-            case IROp::STORE_MEM:
-            case IROp::ATOMIC:
-                // Side-effecting (writes memory) — skip constant folding
-                // even if dest is unused.
-                // CAS reads an implicit Rs, and the old value reaches the
-                // guest register via STORE_REG. Clear the entire arm_reg_cache to be
-                // safe — ATOMICs are rare enough (not in tight compute
-                // loops) that this doesn't hurt performance. Without this,
-                // the FWD cache can forward stale values for ARM regs that
-                // were cached before the atomic's memory side effect.
-                if (inst.op == IROp::ATOMIC) {
-                    invalidate_vreg_in_cache(inst.dest);
-                    arm_reg_cache.clear();
-                    consts.clear_all();
-                    copies.clear_all();
-                }
-                break;
             case IROp::ADD: case IROp::SUB: case IROp::MUL:
             case IROp::AND: case IROp::OR:  case IROp::XOR:
             case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR: {
@@ -697,8 +563,7 @@ void optimize_ir(IRBlock& block) {
             }
             case IROp::NOT: case IROp::NEG:
             case IROp::SEXT: case IROp::ZEXT:
-            case IROp::CLZ: case IROp::CLS:
-            case IROp::RBIT: case IROp::REV16: case IROp::REV32: case IROp::REV64: {
+            case IROp::CLZ: case IROp::REV64: {
                 if (consts.has(inst.src1)) {
                     uint64_t r;
                     if (fold_unop(inst.op, consts.get(inst.src1), inst.width, r)) {
@@ -715,23 +580,12 @@ void optimize_ir(IRBlock& block) {
                 if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
                 break;
             }
-            case IROp::ADDS: case IROp::SUBS: case IROp::TST:
-            case IROp::ADCS: case IROp::SBCS:
-                // Flag-setting ops also write to dest (if != 0).
-                invalidate_vreg_in_cache(inst.dest);
-                if (inst.dest != 0 && inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
-                consts.clear(inst.dest);
-                copies.clear(inst.dest);
-                break;
-            case IROp::CSEL: case IROp::CSINC:
-            case IROp::CSINV: case IROp::CSNEG:
-            case IROp::BFM: case IROp::UBFM: case IROp::SBFM: case IROp::EXTR: {
+            case IROp::UBFM: case IROp::SBFM: {
                 // constant-fold UBFM/SBFM when src1 is
                 // a known constant. These are very common (SXTB/SXTH/SXTW/
                 // UXTB/UXTH/UXTW/LSL/LSR/ASR immediate) and folding them
                 // eliminates redundant shifts in tight loops.
-                if ((inst.op == IROp::UBFM || inst.op == IROp::SBFM) &&
-                    consts.has(inst.src1)) {
+                if (consts.has(inst.src1)) {
                     uint64_t a = consts.get(inst.src1);
                     int width = inst.sf ? 64 : 32;
                     int immr = inst.immr % width;
@@ -782,119 +636,26 @@ void optimize_ir(IRBlock& block) {
                     if (width == 32) result &= 0xFFFFFFFFULL;
                     inst.op = IROp::IMM;
                     inst.imm = result;
-                    consts.set(inst.dest, result);
                     block.fold_subst++;
                 }
-                // CSEL/CSINC/CSINV/CSNEG are native in the JIT (no
-                // CALL_INTERP), so they only need dest invalidation — this
-                // allows the optimizer to keep caching other registers
-                // across these ops, improving code quality.
-                // BFM is decomposed into SHL+SHR+AND+OR in Integer.cpp
-                // (never reaches here as IROp::BFM). All ops in this case
-                // are native — only need dest invalidation.
-                invalidate_vreg_in_cache(inst.dest);
-                if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
-                if (inst.op != IROp::IMM) {  // don't clear if we just folded
-                    consts.clear(inst.dest);
-                    copies.clear(inst.dest);
-                }
-                break;
-            }
-            case IROp::CCMP:
-                // CCMP/CCMN only write flags. dest=0 is a placeholder,
-                // not a definition of X0: replacing its forwarded value
-                // with v0 makes a later CSEL read stale architectural state
-                // when DSE removes the intervening STORE_REG.
-                break;
-            case IROp::SIMD_NATIVE_STRUCT: case IROp::SIMD_NATIVE_EXTRA:
-            case IROp::CALL_INTERP:
-            case IROp::SVC:
-            case IROp::BL_CALL:  // callee may modify any reg
-            case IROp::BLR_CALL: // callee may modify any reg
-                // The interpreter may modify any cpu.regs[] or memory.
-                // Invalidate everything.
-                consts.clear_all();
-                copies.clear_all();
-                arm_reg_cache.clear();
-                break;
-            case IROp::BR: case IROp::BRCOND:
-            case IROp::BRCOND_FALLTHRU:
-                // Branches don't produce a value. They may invalidate
-                // the arm_reg_cache (since the next block starts fresh),
-                // but we keep it conservative within the block.
-                break;
-            case IROp::FP_F2I: {
-                // FP_F2I writes directly to ARM reg vreg `dest` (0..31),
-                // bypassing STORE_REG. The JIT's store_reg_to_vreg(dest, RAX)
-                // caches the conversion result in vreg `dest`. Update the
-                // arm_reg_cache so a subsequent LOAD_REG of `dest` reuses
-                // the vreg instead of substituting a stale cached vreg.
-                // Without this, the FWD cache would substitute the LOAD_REG
-                // with a MOV pointing at the pre-conversion vreg, losing
-                // the FP_F2I result.
-                invalidate_vreg_in_cache(inst.dest);
-                if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
-                consts.clear(inst.dest);
-                copies.clear(inst.dest);
-                break;
-            }
-            case IROp::FP_F2I_FIXED: {
-                // The GPR form is FP_F2I with a scale: it writes ARM reg vreg
-                // dest directly (see above for why arm_reg_cache is updated).
-                // The FP-register form writes v[dest] like FP_I2F_FIXED below;
-                // claiming X[dest] there made a later LOAD_REG read vreg dest,
-                // and DSE then dropped the store that held the real value.
-                invalidate_vreg_in_cache(inst.dest);
-                if (inst.dest <= 31 && !inst.fp_f2i_fixed_params().fp_reg)
-                    arm_reg_cache.set(inst.dest, inst.dest);
-                consts.clear(inst.dest);
-                copies.clear(inst.dest);
-                break;
-            }
-            case IROp::SIMD_UMOV: {
-                // SIMD_UMOV writes an ARM reg vreg `dest` (0..30) directly
-                // via set_vreg_reg (SIMD.cpp), bypassing
-                // STORE_REG — mirroring FP_F2I. The arm_reg_cache MUST be
-                // updated or a subsequent LOAD_REG of `dest` substitutes a
-                // stale cached vreg holding the pre-UMOV value. This broke
-                // `jit_neon`'s umov tests.
-                invalidate_vreg_in_cache(inst.dest);
-                if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
-                consts.clear(inst.dest);
-                copies.clear(inst.dest);
-                break;
-            }
-            case IROp::SIMD_SMOV: {
-                // Same direct-write shape as SIMD_UMOV (set_vreg_reg to an
-                // arch-reg dest, bypassing STORE_REG) — same cache update
-                // or a later LOAD_REG of `dest` reads the pre-SMOV value.
-                // This broke `test_simd_sat`'s smov case under FWD=1.
-                invalidate_vreg_in_cache(inst.dest);
-                if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
-                consts.clear(inst.dest);
-                copies.clear(inst.dest);
-                break;
-            }
-            case IROp::FP_I2F_FIXED: {
-                // Same as FP_I2F: writes to v[dest].lo (FP reg file),
-                // not to an ARM reg vreg. Just invalidate dest's cache
-                // entry so we don't propagate a stale constant through it.
-                invalidate_vreg_in_cache(inst.dest);
-                consts.clear(inst.dest);
-                copies.clear(inst.dest);
+                define();
+                if (inst.op == IROp::IMM) consts.set(inst.dest, inst.imm);
                 break;
             }
             default:
-                // Unknown op: conservatively invalidate the dest vreg's
-                // cache entry so we don't propagate stale constants or
-                // copies through it. Without this, a new IROp added to
-                // IR.hpp but not handled above would silently inherit
-                // the cache state of whatever vreg previously held dest,
-                // producing wrong code.
-                if (inst.dest) {
-                    invalidate_vreg_in_cache(inst.dest);
-                    consts.clear(inst.dest);
-                    copies.clear(inst.dest);
+                // Everything the pass knows nothing special about goes by its
+                // row in Ops.def. An op that may touch registers it doesn't name
+                // (the interpreter, a callee, a syscall, CAS with its implicit Rs)
+                // ends all that is known. Any other changes only the value it
+                // writes: CCMP, a branch or an op that writes a vector register
+                // carries a 0 or a V number in dest, which is no definition of
+                // that X register.
+                if (has_trait(inst.op, kAnyGpr)) {
+                    consts.clear_all();
+                    copies.clear_all();
+                    arm_reg_cache.clear();
+                } else if (writes_value) {
+                    define();
                 }
                 break;
         }
@@ -936,48 +697,18 @@ void optimize_ir(IRBlock& block) {
         IRInst& inst = block.insts[i - 1];
         // Folding only changes the opcode and immediate. Clear stale inputs
         // before liveness sees them, without another walk over the block.
-        if (inst.op == IROp::IMM) inst.src1 = inst.src2 = inst.aux = 0;
-        bool keep = false;
-        if (!is_pure(inst.op)) {
-            keep = true;
-        }
-        // If dest is live, keep it.
-        if (inst.dest != 0 && live.has(inst.dest)) {
-            keep = true;
-        }
-        if (keep) {
+        if (inst.op == IROp::IMM) inst.src1 = inst.src2 = 0;
+        // Keep an op with an effect besides its result, or whose result is read.
+        if (!has_trait(inst.op, kPure) || (inst.writes_value() && live.has(inst.dest))) {
             used[i - 1] = true;
             ++kept;
-            // Mark sources as live.
-            // For LOAD_REG, src1 is the ARM64 reg index (0-31). The value
-            // is "read" from that architectural reg, so any earlier op that
-            // writes to vreg src1 (e.g., SBFM dest=2) must be kept.
-            // We add src1 to live (don't erase it).
-            if (inst.op == IROp::LOAD_REG) {
-                if (inst.src1 <= 31) live.set(inst.src1, 1);
-            } else if (inst.op == IROp::STORE_REG) {
-                // dest is the ARM64 reg index, src1 is the vreg being stored.
-                live.set(inst.src1, 1);
-            } else if (inst.op == IROp::FP_I2F || inst.op == IROp::FP_I2F_FIXED) {
-                // index 0-31) and writes an FP reg (dest). The GPR store
-                // must be kept, so mark src1 as live (same as LOAD_REG).
-                if (inst.src1 <= 31) live.set(inst.src1, 1);
-            } else if (inst.op == IROp::FP_F2I || inst.op == IROp::FP_F2I_FIXED) {
-                // FP_F2I (fcvtzs/fcvtzu) reads an FP reg (src1 = FP reg index)
-                // and writes a GPR (dest). FP stores use inst.sf=1, so they
-                // have a different DSE key. No vreg to mark live here.
-            } else if (inst.op == IROp::FCVT_S2D || inst.op == IROp::FCVT_D2S ||
-                       inst.op == IROp::FP_UNOP || inst.op == IROp::FP_MOV ||
-                       inst.op == IROp::FRINT) {
-                // These read and write FP regs (src1/dest are FP reg indices).
-                // No GPR vregs to mark live.
-            } else {
-                // Normal op: src1 and src2 are vregs.
-                if (inst.src1) live.set(inst.src1, 1);
-                if (inst.src2) live.set(inst.src2, 1);
-                // aux: no op keeps a vreg there today; if one does, keep its definition live.
-                if (inst.aux) live.set(inst.aux, 1);
-            }
+            // Mark its sources as live. Reading guest register n also reads
+            // what an earlier op wrote to vreg n, that register's own.
+            const auto reads = [&](Operand kind, uint16_t v) {
+                if (kind == Operand::Value || kind == Operand::Gpr) live.set(v, 1);
+            };
+            reads(inst.src1_operand(), inst.src1);
+            reads(inst.src2_operand(), inst.src2);
         } else {
             used[i - 1] = false;
         }
@@ -1010,19 +741,13 @@ void sink_flag_setters(IRBlock& block) {
         size_t end = i + 1;
         for (; end < ops.size(); ++end) {
             const IRInst& op = ops[end];
-            bool plain = true;
-            switch (op.op) {
-                case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::ADD: break;
-                case IROp::LOAD_REG: plain = !op.is_fp_load(); break;
-                case IROp::STORE_REG: plain = !op.is_fp_store(); break;
-                case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR: case IROp::NEG: case IROp::NOT:
-                case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-                case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:
-                    clobbers = true;
-                    break;
-                default: plain = false; break;
+            // Plain integer ops only: no access, so a fault still sees the setter's flags.
+            if (!has_trait(op.op, kInline) || has_trait(op.op, kFaults) || op_info(op.op).nzcv != NzcvUse::Keeps) break;
+            switch (op.op) {  // x86 code that leaves RFLAGS alone
+                case IROp::NOP: case IROp::IMM: case IROp::GUEST_PC_IMM: case IROp::MOV: case IROp::ADD:
+                case IROp::LOAD_REG: case IROp::STORE_REG: break;
+                default: clobbers = true; break;
             }
-            if (!plain) break;
             const bool same_instruction = op.arm_pc == setter.arm_pc;  // ANDS: its AND folds with the test
             const bool reads_result = setter.dest && op.op != IROp::LOAD_REG && (op.src1 == setter.dest || op.src2 == setter.dest);
             const bool reads_constant = first != i && op.op != IROp::LOAD_REG && (op.src1 == setter.src2 || op.src2 == setter.src2);
@@ -1034,8 +759,7 @@ void sink_flag_setters(IRBlock& block) {
         size_t reader = end;
         while (reader < ops.size() &&
                (ops[reader].op == IROp::NOP || ops[reader].op == IROp::LOAD_MEM || ops[reader].op == IROp::STORE_MEM ||
-                (ops[reader].op == IROp::LOAD_REG && !ops[reader].is_fp_load()) ||
-                (ops[reader].op == IROp::STORE_REG && !ops[reader].is_fp_store()))) ++reader;
+                ops[reader].op == IROp::LOAD_REG || ops[reader].op == IROp::STORE_REG)) ++reader;
         if (reader == ops.size() || (ops[reader].op != IROp::BRCOND && ops[reader].op != IROp::CSEL)) continue;
         std::rotate(ops.begin() + first, ops.begin() + i + 1, ops.begin() + end);
         i = end - 1;
@@ -1053,143 +777,7 @@ void dump_ir(const IRBlock& block, FILE* out) {
                 "w=%u cond=%s op=%u imm=0x%llx arm_pc=0x%llx"
                 " immr=%u imms=%u sf=%u\n",
                 i,
-                [](IROp op) -> const char* {
-                    switch (op) {
-                    case IROp::NOP: return "NOP";
-                    case IROp::MEMORY_BARRIER: return "MEMORY_BARRIER";
-                    case IROp::CLEAR_EXCLUSIVE: return "CLEAR_EXCLUSIVE";
-                    case IROp::IMM: return "IMM";
-                    case IROp::GUEST_PC_IMM: return "GUEST_PC_IMM";
-                    case IROp::MOV: return "MOV";
-                    case IROp::LOAD_REG: return "LOAD_REG";
-                    case IROp::STORE_REG: return "STORE_REG";
-                    case IROp::LOAD_MEM: return "LOAD_MEM";
-                    case IROp::STORE_MEM: return "STORE_MEM";
-                    case IROp::ADD: return "ADD";
-                    case IROp::SUB: return "SUB";
-                    case IROp::MUL: return "MUL";
-                    case IROp::AND: return "AND";
-                    case IROp::OR: return "OR";
-                    case IROp::XOR: return "XOR";
-                    case IROp::SHL: return "SHL";
-                    case IROp::SHR: return "SHR";
-                    case IROp::SAR: return "SAR";
-                    case IROp::ROR: return "ROR";
-                    case IROp::NOT: return "NOT";
-                    case IROp::NEG: return "NEG";
-                    case IROp::SEXT: return "SEXT";
-                    case IROp::ZEXT: return "ZEXT";
-                    case IROp::ADDS: return "ADDS";
-                    case IROp::SUBS: return "SUBS";
-                    case IROp::ADCS: return "ADCS";
-                    case IROp::SBCS: return "SBCS";
-                    case IROp::TST: return "TST";
-                    case IROp::TST_ZERO: return "TST_ZERO";
-                    case IROp::BRCOND_ZERO: return "BRCOND_ZERO";
-                    case IROp::BRCOND_BIT: return "BRCOND_BIT";
-                    case IROp::CSEL: return "CSEL";
-                    case IROp::CSINC: return "CSINC";
-                    case IROp::CSINV: return "CSINV";
-                    case IROp::CSNEG: return "CSNEG";
-                    case IROp::CCMP: return "CCMP";
-                    case IROp::BFM: return "BFM";
-                    case IROp::UBFM: return "UBFM";
-                    case IROp::SBFM: return "SBFM";
-                    case IROp::EXTR: return "EXTR";
-                    case IROp::CLZ: return "CLZ";
-                    case IROp::CLS: return "CLS";
-                    case IROp::RBIT: return "RBIT";
-                    case IROp::REV16: return "REV16";
-                    case IROp::REV32: return "REV32";
-                    case IROp::REV64: return "REV64";
-                    case IROp::BR: return "BR";
-                    case IROp::BRCOND: return "BRCOND";
-                    case IROp::BRCOND_FALLTHRU: return "BRCOND_FT";
-                    case IROp::CALL_INTERP: return "CALL_INTERP";
-                    case IROp::SVC: return "SVC";
-                    case IROp::FMOV_G2F: return "FMOV_G2F";
-                    case IROp::FMOV_F2G: return "FMOV_F2G";
-                    case IROp::FMOV_G2FHI: return "FMOV_G2FHI";
-                    case IROp::FMOV_FHI2G: return "FMOV_FHI2G";
-                    case IROp::FP_BINOP: return "FP_BINOP";
-                    case IROp::FP_UNOP: return "FP_UNOP";
-                    case IROp::FP_MOV: return "FP_MOV";
-                    case IROp::SIMD_LOGICAL: return "SIMD_LOGICAL";
-                    case IROp::SIMD_SCALAR_DUP: return "SIMD_SCALAR_DUP";
-                    case IROp::SIMD_DUP: return "SIMD_DUP";
-                    case IROp::SIMD_MOVI: return "SIMD_MOVI";
-                    case IROp::SIMD_ORRIMM: return "SIMD_ORRIMM";
-                    case IROp::SIMD_LDST: return "SIMD_LDST";
-                    case IROp::SIMD_ARITH: return "SIMD_ARITH";
-                    case IROp::SIMD_CMP:   return "SIMD_CMP";
-                    case IROp::SIMD_SHL:   return "SIMD_SHL";
-                    case IROp::SIMD_USHR:  return "SIMD_USHR";
-                    case IROp::SIMD_SSHR:  return "SIMD_SSHR";
-                    case IROp::SIMD_USRA:  return "SIMD_USRA";
-                    case IROp::SIMD_SSRA:  return "SIMD_SSRA";
-                    case IROp::SIMD_URSRA: return "SIMD_URSRA";
-                    case IROp::SIMD_SRSRA: return "SIMD_SRSRA";
-                    case IROp::SIMD_SLI:   return "SIMD_SLI";
-                    case IROp::SIMD_SRI:   return "SIMD_SRI";
-                    case IROp::FP_F2I: return "FP_F2I";
-                    case IROp::FP_I2F: return "FP_I2F";
-                    case IROp::FP_F2I_FIXED: return "FP_F2I_FIXED";
-                    case IROp::FP_I2F_FIXED: return "FP_I2F_FIXED";
-                    case IROp::FP_CMP: return "FP_CMP";
-                    case IROp::FP_MOVI: return "FP_MOVI";
-                    case IROp::UDIV: return "UDIV";
-                    case IROp::CRC32: return "CRC32";
-                    case IROp::SDIV: return "SDIV";
-                    case IROp::SMULH: return "SMULH";
-                    case IROp::UMULH: return "UMULH";
-                    case IROp::FCVT_S2D: return "FCVT_S2D";
-                    case IROp::FCVT_D2S: return "FCVT_D2S";
-                    case IROp::FRINT: return "FRINT";
-                    case IROp::FMADD: return "FMADD";
-                    case IROp::FMSUB: return "FMSUB";
-                    case IROp::FNMADD: return "FNMADD";
-                    case IROp::FNMSUB: return "FNMSUB";
-                    case IROp::MRS: return "MRS";
-                    case IROp::MSR: return "MSR";
-                    case IROp::ATOMIC: return "ATOMIC";
-                    case IROp::LDXR_FAST: return "LDXR_FAST";
-                    case IROp::STXR_FAST: return "STXR_FAST";
-                    case IROp::STLR_FAST: return "STLR_FAST";
-                    case IROp::AES_CRYPTO: return "AES_CRYPTO";
-                    case IROp::SIMD_2REG:  return "SIMD_2REG";
-                    case IROp::SIMD_CVTF:  return "SIMD_CVTF";
-                    case IROp::SIMD_ADDP:  return "SIMD_ADDP";
-                    case IROp::SIMD_XTN:   return "SIMD_XTN";
-                    case IROp::SIMD_TBL:   return "SIMD_TBL";
-                    case IROp::SIMD_INS:   return "SIMD_INS";
-                    case IROp::SIMD_PERMUTE: return "SIMD_PERMUTE";
-                    case IROp::SIMD_PAIRMIN: return "SIMD_PAIRMIN";
-                    case IROp::FP_CSEL: return "FP_CSEL";
-                    case IROp::BRCOND_SKIP: return "BRCOND_SKIP";
-                    case IROp::BL_CALL: return "BL_CALL";
-                    case IROp::BLR_CALL: return "BLR_CALL";
-                    case IROp::SIMD_UMOV: return "SIMD_UMOV";
-                    case IROp::SIMD_SMOV: return "SIMD_SMOV";
-                    case IROp::SIMD_NATIVE_EXTRA: return "SIMD_NATIVE_EXTRA";
-                    case IROp::SIMD_NATIVE_STRUCT: return "SIMD_NATIVE_STRUCT";
-                    case IROp::SIMD_STRUCT_MEM: return "SIMD_STRUCT_MEM";
-                    case IROp::SIMD_STRUCT_LANE: return "SIMD_STRUCT_LANE";
-                    case IROp::SIMD_SATADDSUB: return "SIMD_SATADDSUB";
-                    case IROp::SIMD_LD16: return "SIMD_LD16";
-                    case IROp::SIMD_ST16: return "SIMD_ST16";
-                    case IROp::SIMD_FP_ARITH: return "SIMD_FP_ARITH";
-                    case IROp::SIMD_FP_UNARY: return "SIMD_FP_UNARY";
-                    case IROp::SIMD_FP_FMA: return "SIMD_FP_FMA";
-                    case IROp::SIMD_ABDL: return "SIMD_ABDL";
-                    case IROp::SIMD_ABD: return "SIMD_ABD";
-                    case IROp::SIMD_ADDW: return "SIMD_ADDW";
-                    case IROp::SIMD_ADDHN: return "SIMD_ADDHN";
-                    case IROp::SIMD_SHRN_SAT: return "SIMD_SHRN_SAT";
-                    case IROp::SIMD_MUL_ELEM: return "SIMD_MUL_ELEM";
-                    default: return "?";
-                    }
-                    return "?";
-                }(inst.op),
+                op_info(inst.op).name,
                 inst.dest, inst.src1, inst.src2, inst.width,
                 cond_name(inst.cond), inst.flags_op,
                 static_cast<unsigned long long>(inst.imm),

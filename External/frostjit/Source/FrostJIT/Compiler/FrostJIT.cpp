@@ -8,7 +8,7 @@
 //   - compile-time layout checks (CPU struct offsets)
 //   - thread-local watchdog/hotness state
 //   - compile_ir_inst() — the residual integer IR-op switch (NOP, ATOMIC,
-//     LDXR/STXR/STLR_FAST, ADDS/SUBS, TST, CSINC/CSINV/CSNEG, BR,
+//     LDXR/STXR/STLR_FAST, ADDS/SUBS, TST, BR,
 //     ADCS/SBCS, MRS, MSR, SMULH/UMULH). FP/SIMD ops are delegated to
 //     compile_ir_inst_fp_() (Dispatch.cpp); ALU/memory/branch ops
 //     are delegated to compile_ir_{alu,mem,branch}().
@@ -795,31 +795,6 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             flags_in_host_ = true;
             flags_match_pstate_ = false;
             flags_from_sub_ = false;
-            return false;
-        }
-        case IROp::TST_ZERO: {
-            // Should not be reached — CBZ/CBNZ now use BRCOND_ZERO.
-            // Fallback: treat as TST(val, val).
-            int s1 = ensure_vreg(inst.src1, RAX);
-            emit_test_reg(s1, s1);
-            flags_in_host_ = true;
-            flags_match_pstate_ = false;
-            flags_from_sub_ = false;
-            return false;
-        }
-        // Defensive fallback: CSINC/CSINV/CSNEG are normally decomposed
-        // to ADD+NOT+NEG + CSEL in Integer.cpp, so the JIT only sees
-        // IROp::CSEL. If a future change re-emits these, fall back to the
-        // interpreter (correct but slow) instead of crashing.
-        case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG: {
-            emit_call_interp(inst.arm_pc, false);
-            kill_vreg(inst.dest);
-            {
-                int d = alloc_reg();
-                int rd = static_cast<int>(inst.csin_rd());
-                emit_load_arm(d, rd);
-                set_vreg_reg(inst.dest, d);
-            }
             return false;
         }
         case IROp::BR: {

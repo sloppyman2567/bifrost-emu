@@ -25,9 +25,8 @@ void FrostJIT::schedule_countdown(std::vector<IRInst>& ops) {
         const IRInst& op = ops[i];
         switch (op.op) {
             case IROp::IMM: case IROp::SEXT: case IROp::ZEXT: case IROp::SHL:
-            case IROp::ADD: case IROp::UBFM: break;
-            case IROp::LOAD_REG: if (op.is_fp_load()) return; break;
-            case IROp::STORE_REG: if (op.is_fp_store()) return; break;
+            case IROp::ADD: case IROp::UBFM:
+            case IROp::LOAD_REG: case IROp::STORE_REG: break;
             case IROp::LOAD_MEM:
                 if (sub != end) return;
                 loads = true;
@@ -56,7 +55,7 @@ void FrostJIT::schedule_countdown(std::vector<IRInst>& ops) {
         const auto& op = ops[i];
         if ((op.op == IROp::STORE_REG && op.dest == reg) ||
             (op.op == IROp::LOAD_REG && op.src1 == reg)) return;
-        for (int v : {op.dest, op.src1, op.src2, op.aux})
+        for (int v : {op.dest, op.src1, op.src2})
             if (v == load.dest || v == one.dest || v == dec.dest || v == reg) return;
     }
     std::rotate(ops.begin() + sub - 2, ops.begin() + sub + 2, ops.begin() + end);
@@ -165,12 +164,12 @@ void FrostJIT::scan_pin_inplace(const std::vector<IRInst>& insts) {
         if (vreg_last_use_op_[t] != static_cast<int>(i)) continue;
         size_t j = i;
         while (j-- > 0 && insts[j].dest != t) {}
-        if (j >= i || insts[j].op != IROp::LOAD_REG || insts[j].is_fp_load() || insts[j].src1 > 30) continue;
+        if (j >= i || insts[j].op != IROp::LOAD_REG || insts[j].src1 > 30) continue;
         const int a = insts[j].src1;
         if (arch_pin_[a] < 0) continue;
         bool rewritten = false;
         for (size_t k = j + 1; k < i; k++)
-            if (insts[k].op == IROp::STORE_REG && !insts[k].is_fp_store() && insts[k].dest == a) rewritten = true;
+            if (insts[k].op == IROp::STORE_REG && insts[k].dest == a) rewritten = true;
         if (rewritten) continue;
         // The chain: [ZEXT 32 fused into the op], then STORE_REG a <- result.
         size_t k = i + 1;
@@ -181,7 +180,7 @@ void FrostJIT::scan_pin_inplace(const std::vector<IRInst>& insts) {
             if (!(result > 32 && result < 4096) || ++k >= n) continue;
         }
         const IRInst& st = insts[k];
-        if (st.op != IROp::STORE_REG || st.is_fp_store() || st.dest != a || st.src1 != result) continue;
+        if (st.op != IROp::STORE_REG || st.dest != a || st.src1 != result) continue;
         // A copy of the new value is needed only for readers after the STORE_REG.
         const bool later_reader = vreg_last_use_op_[result] > static_cast<int>(k);
         // The LOAD_REG needs no copy when this op is its only reader.
@@ -228,7 +227,7 @@ void FrostJIT::scan_pin_dests(const std::vector<IRInst>& insts) {
             if (++k >= n) continue;
         }
         const IRInst& st = insts[k];
-        if (st.op != IROp::STORE_REG || st.is_fp_store() || st.dest > 30 || st.src1 != result) continue;
+        if (st.op != IROp::STORE_REG || st.dest > 30 || st.src1 != result) continue;
         if (!(result > 32 && result < 4096) || arch_pin_[st.dest] < 0) continue;
         pin_dest_[i] = static_cast<uint8_t>(st.dest + 1);
         if (vreg_last_use_op_[result] > static_cast<int>(k)) pin_result_[i] = result;
@@ -259,7 +258,7 @@ void FrostJIT::finish_pin_dest(int a) {
 // it. Every emitter below reuses an operand's register only for a dead scratch vreg (> 32) or when dest == src1, and none moves
 // an operand to a fixed register. The baseline excludes variable shift counts; scan_pin_reads admits BMI2 counts separately.
 bool FrostJIT::pin_readable(const IRInst& inst, uint16_t v) {
-    if (inst.aux == v || inst.dest == v) return false;
+    if (inst.dest == v) return false;
     switch (inst.op) {
         case IROp::ADD: case IROp::SUB: case IROp::AND: case IROp::OR: case IROp::XOR: case IROp::MUL:
         case IROp::ADDS: case IROp::SUBS: case IROp::TST:
@@ -269,10 +268,8 @@ bool FrostJIT::pin_readable(const IRInst& inst, uint16_t v) {
         case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
         case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
         case IROp::UBFM: case IROp::SBFM:
-        case IROp::LOAD_MEM: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
+        case IROp::LOAD_MEM: case IROp::STORE_REG: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
             return inst.src2 != v;
-        case IROp::STORE_REG:
-            return !inst.is_fp_store() && inst.src2 != v;
         default:
             return false;
     }
@@ -300,12 +297,12 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts, bool allow_hando
             // that copy after the multiply in a promoted direct loop.
             const bool high_product = insts.back().op == IROp::BRCOND_FALLTHRU &&
                 (insts[u].op == IROp::UMULH || insts[u].op == IROp::SMULH) &&
-                insts[u].aux != v && insts[u].dest != v;
+                insts[u].dest != v;
             // BMI2 shifts name their count in the instruction and exclude it from
             // result allocation. The CL-based shift and rotate paths still need a copy.
             const IRInst& op = insts[u];
             const bool shift_count = bmi2_shift && op.src2 == v && op.src1 != v &&
-                op.aux != v && op.dest != v && op.dest != a && pin_inplace_[u] != a + 1 &&
+                op.dest != v && op.dest != a && pin_inplace_[u] != a + 1 &&
                 pin_dest_[u] != a + 1 &&
                 (op.op == IROp::SHL || op.op == IROp::SHR || op.op == IROp::SAR);
             if (!updates && !high_product && !shift_count && !pin_readable(op, v)) return false;
@@ -313,12 +310,12 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts, bool allow_hando
         }
         for (size_t k = from + 1; k < last + include_last; k++)
             if (pin_inplace_[k] == a + 1 || pin_dest_[k] == a + 1 ||
-                (insts[k].op == IROp::STORE_REG && !insts[k].is_fp_store() && insts[k].dest == a)) return false;
+                (insts[k].op == IROp::STORE_REG && insts[k].dest == a)) return false;
         return true;
     };
     for (size_t i = 0; i < n; i++) {
         const IRInst& inst = insts[i];
-        if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 <= 30 && arch_pin_[inst.src1] >= 0 && !pin_skip_[i]) {
+        if (inst.op == IROp::LOAD_REG && inst.src1 <= 30 && arch_pin_[inst.src1] >= 0 && !pin_skip_[i]) {
             const uint16_t v = inst.dest;
             if (!(v > 32 && v < 4096)) continue;
             if (can_alias(v, inst.src1, i)) {
@@ -333,7 +330,7 @@ void FrostJIT::scan_pin_reads(const std::vector<IRInst>& insts, bool allow_hando
             if (!allow_handoff || i + 1 >= n || pin_skip_[i + 1] ||
                 vreg_last_use_op_[v] <= static_cast<int>(i + 1)) continue;
             const IRInst& st = insts[i + 1];
-            if (st.op != IROp::STORE_REG || st.is_fp_store() || st.src1 != v || st.dest > 30 ||
+            if (st.op != IROp::STORE_REG || st.src1 != v || st.dest > 30 ||
                 st.dest == inst.src1 || st.arm_pc != inst.arm_pc || arch_pin_[st.dest] < 0 ||
                 !can_alias(v, st.dest, i + 1, /*include_last=*/true)) continue;
             if (pin_handoff_src_.empty()) pin_handoff_src_.assign(n, 0);
@@ -364,18 +361,6 @@ void FrostJIT::scan_covered_guards(const std::vector<IRInst>& insts) {
     guard_checked_.assign(n, 0);
     for (const IRInst& op : insts)
         if (op.op == IROp::BRCOND_SKIP) return;
-    const auto straight_line = [](IROp op) {
-        switch (op) {
-            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
-            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR:
-            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::NOT: case IROp::NEG:
-            case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:
-            case IROp::ADDS: case IROp::SUBS: case IROp::TST:
-                return true;
-            default:
-                return false;
-        }
-    };
     for (size_t i = 1; i < n; i++) {
         const IRInst& cur = insts[i];
         const bool cur_load = cur.op == IROp::LOAD_MEM;
@@ -387,7 +372,7 @@ void FrostJIT::scan_covered_guards(const std::vector<IRInst>& insts) {
             const IRInst& prev = insts[j];
             const bool prev_mem = prev.op == IROp::LOAD_MEM || prev.op == IROp::STORE_MEM;
             if (prev.aux == 1 && (prev.op == IROp::BRCOND_ZERO || prev.op == IROp::BRCOND_BIT || prev.op == IROp::BRCOND)) continue;
-            if (!prev_mem && !straight_line(prev.op)) break;
+            if (!has_trait(prev.op, kInline)) break;
             // A load into the base moves the address under every later access; so does any other write to it.
             if (prev.dest == base && prev.op != IROp::STORE_MEM) break;
             if (!prev_mem) continue;

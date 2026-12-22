@@ -15,13 +15,13 @@ static bool fma_countdown(const IRInst* tail, uint64_t pc, uint64_t head) {
     const auto& sub = tail[2];
     const auto& store = tail[3];
     const auto& branch = tail[4];
-    return load.op == IROp::LOAD_REG && !load.is_fp_load() && load.src1 < 31 &&
+    return load.op == IROp::LOAD_REG && load.src1 < 31 &&
            load.arm_pc == pc && load.dest > 32 &&
            one.op == IROp::IMM && one.imm_value() == 1 && one.arm_pc == pc &&
            one.dest > 32 && one.dest != load.dest &&
            sub.op == IROp::SUBS && sub.addsub_params().is_sub && sub.addsub_params().bits == 64 &&
            sub.arm_pc == pc && sub.src1 == load.dest && sub.src2 == one.dest && sub.dest > 32 &&
-           store.op == IROp::STORE_REG && !store.is_fp_store() && store.arm_pc == pc &&
+           store.op == IROp::STORE_REG && store.arm_pc == pc &&
            store.dest == load.src1 && store.src1 == sub.dest &&
            branch.op == IROp::BRCOND && branch.arm_pc == pc + 4 &&
            branch.brcond_params().cond == 1 && branch.branch_target() == head;
@@ -481,9 +481,8 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
         // esize (1/2/4/8); flags_op = Q (threaded by the translator so the
         // Q=0 64-bit forms zero v_hi, matching the interpreter). XMM
         // scratch: XMM0 = a, XMM1 = b, XMM2 = sign-flip mask / all-ones.
-        // SIMD_CMP is NOT vec-cache-compatible (see vec_cache_compatible_op
-        // in VectorCache.cpp), so blocks containing it never get
-        // XMM3-15 pinned — XMM2 scratch is always safe here.
+        // A cached op (vec_inst_operands in VectorCache.cpp): the allocator
+        // hands out XMM3-15 only, so XMM2 scratch is always safe here.
         //
         // x86 lowering per opc (dest = a op b, per lane):
         //   CMEQ (0): PCMPEQ(a,b)                   66 0F 74/75/76 (8/16/32),

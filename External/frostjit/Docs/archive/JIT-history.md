@@ -2,6 +2,42 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## One table for what each IR op does (2026-12-22)
+
+A field of an IR instruction holds a value, a guest register's number or a vector register's number, depending on the op, and
+which ops write a register, fault, read NZCV or are plain integer code was listed again in most passes: there were 29 switches with a dozen or more
+ops, in 15 files. `IR/Ops.def` now has one row per op with those facts. It also makes the enum and the names, so an op can't be added
+without its row. The optimizer, the pin, register-passing, NZCV, frame and vector-cache planners and the profiler ask it. Switches that say
+what one emitter can do stayed.
+
+Ten ops that nothing built are gone (`CLS`, `RBIT`, `REV16`, `REV32`, `TST_ZERO`, `CSINC`, `CSINV`, `CSNEG`, `BFM`, `EXTR`), and so is the
+FP form of `LOAD_REG`/`STORE_REG`, which about 60 places checked for. `aux` is no longer scanned as a vreg; it never held one.
+
+Three things came out of it:
+
+- The optimizer read V1 as X1, and the 1 that marks a mid-block exit in `aux` too. So it kept what was left of a dead store to x1 when a later op
+  read v1 or left the block, and `scvtf s0, s0` kept a dead store of x0 alive. The code was right, only longer.
+- The scalar FP cache's own list left out that `FP_I2F_FIXED` writes its register. With `BIFROST_NO_VEC_CACHE=1`, a scaled `scvtf`
+  late in a loop was lost at the next pass if an instruction before its reader took the interpreter: 2487.5 instead of 1256.1875 (QEMU).
+  The default configuration doesn't use that cache. `jit_scvtf_fp` has the loop, and `make test-frost-effects` runs it that way.
+- `scan_covered_guards` stopped at a `ROR`, for no reason. It looks past one now, so where every access keeps its check, a load and a store
+  of one address with a rotate between them check it once (the CRC loop in bzip2).
+
+A loop that writes NZCV with `msr` before anything reads it no longer stores its last flags at the back edge (`jit_msr_nzcv`), and
+`sink_flag_setters` also moves a compare past a `GUEST_PC_IMM`, which only a block recorded for the disk cache has.
+
+Generated code was compared block by block with the revision before, over 268 runs of the JIT fixtures, small programs, zstd, BusyBox
+and CoreMark, with fixed guest addresses and host pointers masked:
+
+- A control build with the first two old behaviours put back gave the same bytes in 243 runs (210,375 blocks). The rest: 22 runs that
+  also differ between two runs of the old build (threads, timers), one that differs only in a host pointer the mask missed, the `scvtf`
+  store and the `msr` loop. `BIFROST_CARRY_AFTER=0`, `BIFROST_NO_VEC_CACHE=1`, `BIFROST_ENABLE_LEAF_INLINE=1`, `BIFROST_NO_CHAIN_SKIP=1` and
+  `BIFROST_JIT_VERIFY=1` gave the same picture; the last one also shows the `ROR` change, in bzip2 and SHA-3.
+- In the build itself 286 blocks got shorter, by 3,983 bytes in all, and 1,822 with `BIFROST_CARRY_AFTER=0` (17,838 bytes), where one
+  block of `test_prctl` grew by a byte. Whole short runs take 0.1% to 0.2% fewer instructions, translation included.
+
+Games, Android and the full suite were not run.
+
 ## The decoder refuses what Arm leaves unallocated (2026-12-22)
 
 An audit of the IR layer found no wrong result in its passes, but the decoder in front of them ran many invalid words as the

@@ -419,8 +419,7 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         //
         // Decomposed into primitive IR ops the JIT already compiles
         // natively (SHL, SHR, OR), mirroring the BFM decomposition
-        // strategy. This eliminates the IROp::EXTR native codegen path
-        // (~45 lines of x86 in FrostJIT.cpp) and lets the constant
+        // strategy. There is no EXTR op to emit, and it lets the constant
         // folder / peephole optimize the result.
         //
         //   imms == 0       → Rd = Rm                       (1 MOV)

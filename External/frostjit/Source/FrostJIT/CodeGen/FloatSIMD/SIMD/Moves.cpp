@@ -109,7 +109,7 @@ bool FrostJIT::compile_simd_moves_(const IRInst& inst) {
         // regs[dest] = element[imm] of vector src1. width = esize
         // (1/2/4/8), imm = lane index, flags_op = Q (0=W d, 1=X d — the
         // codegen reads the full element regardless, mirroring the interp).
-        // NOT in vec_cache_compatible_op, so src1 is never pinned: reading
+        // The vector cache treats it as a boundary, so src1 is never pinned: reading
         // cpu.v_lo/v_hi directly is always current (no stale-XMM hazard).
         // The zero-extending loads (emit_load32/16/8 are movzx) match the
         // interp's zero-extended element read for esize < 8; esize == 8

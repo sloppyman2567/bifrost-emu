@@ -138,17 +138,13 @@ bool FrostJIT::loop_allows_extra_pins(const std::vector<IRInst>& instructions) c
                 if (&inst != &instructions.back() || inst.fallthru_params().edge != FollowedEdge::None ||
                     inst.branch_target() != current_start_pc_) return false;
                 break;
-            case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV: case IROp::LOAD_REG: case IROp::STORE_REG:
-            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::SMULH: case IROp::UMULH:
-            case IROp::UDIV: case IROp::SDIV: case IROp::AND: case IROp::OR: case IROp::XOR:
-            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR: case IROp::NOT: case IROp::NEG:
-            case IROp::SEXT: case IROp::ZEXT: case IROp::CLZ: case IROp::BFM: case IROp::UBFM: case IROp::SBFM:
-            case IROp::EXTR: case IROp::ADDS: case IROp::SUBS: case IROp::TST: case IROp::TST_ZERO:
-            case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG: case IROp::CCMP:
+            case IROp::SMULH: case IROp::UMULH: case IROp::UDIV: case IROp::SDIV: case IROp::CLZ:
+            case IROp::CSEL: case IROp::CCMP:
             case IROp::BRCOND: case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
                 break;
             default:
-                return false;
+                if (!has_trait(inst.op, kInline)) return false;
+                break;
         }
     }
     return true;
@@ -161,7 +157,7 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
     first_read.fill(INT_MAX); first_write.fill(INT_MAX); last_use.fill(-1);
     for (size_t i = 0; i < instructions.size(); ++i) {
         const auto& inst = instructions[i];
-        if (inst.op == IROp::STORE_REG && !inst.is_fp_store()) {
+        if (inst.op == IROp::STORE_REG) {
             if (inst.dest < 31) {
                 first_write[inst.dest] = std::min(first_write[inst.dest], int(i));
                 ++benefit[inst.dest];
@@ -171,11 +167,14 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
                 first_read[inst.src1] = std::min(first_read[inst.src1], int(i));
                 ++benefit[inst.src1];
             }
-        } else if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 < 31) {
+        } else if (inst.op == IROp::LOAD_REG && inst.src1 < 31) {
             first_read[inst.src1] = std::min(first_read[inst.src1], int(i));
             ++benefit[inst.src1];
-        } else if (writes_arch_gpr_directly(inst) && inst.dest < 32) direct[inst.dest] = true;
-        for (unsigned v : {inst.src1, inst.src2, inst.aux})
+        } else if (inst.writes_gpr_directly()) {
+            // Not through STORE_REG, so a pin of this register would keep the old value.
+            direct[inst.dest] = true;
+        }
+        for (unsigned v : {inst.src1, inst.src2})
             if (v > 32 && v < 4096) last_use[v] = i;
     }
     std::vector<int> candidates;
@@ -218,7 +217,7 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
         int live_count = 0, peak = 0;
         for (size_t i = 0; i < instructions.size(); ++i) {
             const auto& inst = instructions[i];
-            const bool from_pin = inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 < 31 &&
+            const bool from_pin = inst.op == IROp::LOAD_REG && inst.src1 < 31 &&
                                   chosen[inst.src1] && !dbg().no_pin_inplace;
             const bool load = inst.op == IROp::LOAD_MEM, store = inst.op == IROp::STORE_MEM;
             const bool defines = inst.dest > 32 && inst.dest < 4096 && last_use[inst.dest] >= int(i) &&
@@ -227,7 +226,7 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
                 const uint64_t offset = load ? inst.load_mem_params().offset : inst.store_mem_params().offset;
                 peak = std::max(peak, live_count + 2 + (offset || data_tbi() ? 1 : 0));
             }
-            for (unsigned v : {inst.src1, inst.src2, inst.aux})
+            for (unsigned v : {inst.src1, inst.src2})
                 if (v > 32 && v < 4096 && last_use[v] == int(i) && live[v]) {
                     live[v] = false; --live_count;
                 }
@@ -235,13 +234,13 @@ void FrostJIT::select_arch_pins(const std::vector<IRInst>& instructions) {
             // subsequent reads. Stop charging the temporary after the store if
             // the pin lasts through its final use. This affects the estimate
             // only. The emitter still checks each reader before using the pin.
-            if (discount_pin_results && inst.op == IROp::STORE_REG && !inst.is_fp_store() &&
+            if (discount_pin_results && inst.op == IROp::STORE_REG &&
                 inst.dest < 31 && chosen[inst.dest] &&
                 inst.src1 < live.size() && live[inst.src1] && i && instructions[i - 1].dest == inst.src1) {
                 bool survives = true;
                 for (int j = int(i) + 1; j < last_use[inst.src1]; ++j) {
                     const auto& next = instructions[j];
-                    if (next.op == IROp::STORE_REG && !next.is_fp_store() && next.dest == inst.dest) {
+                    if (next.op == IROp::STORE_REG && next.dest == inst.dest) {
                         survives = false;
                         break;
                     }

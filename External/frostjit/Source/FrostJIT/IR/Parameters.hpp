@@ -5,7 +5,7 @@
 #pragma once
 #include <cstdint>
 namespace arm64emu {
-// Typed parameter structs, one per migrated op. Field names match the
+// Typed parameter structs, one per op with parameters. Field names match the
 // IROp comments so the contract reads the same on both sides.
 struct SimdTblParams {
     uint8_t nregs = 1;  // 1 = TBL1/TBX1, 2 = TBL2/TBX2 (packed into imm)
@@ -98,7 +98,7 @@ struct SimdDupParams {
 // Saturating narrowing shift (SQSHRN family): imm=subop | (shift<<8),
 // width=SOURCE esize, flags_op=Q.
 struct SimdShrnSatParams {
-    uint8_t subop = 0;  // 0=SQSHRN,1=UQSHRN,2=SQRSHRN,3=URQSHRN,4=SQSHRUN,
+    uint8_t subop = 0;  // 0=SQSHRN,1=UQSHRN,2=SQRSHRN,3=UQRSHRN,4=SQSHRUN,
                         // 5=SQRSHRUN (imm bits 7:0)
     uint8_t shift = 1;  // 1..esize*8 (imm bits 15:8)
     uint8_t esize = 2;  // SOURCE element size in bytes (width)

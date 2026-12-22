@@ -36,11 +36,9 @@ inline bool hot_carry_loop(const std::vector<IRInst>& ops, uint64_t start_pc) {
         const auto& op = ops[i];
         switch (op.op) {
             case IROp::LOAD_REG:
-                if (op.is_fp_load()) return false;
                 read(op.src1);
                 break;
             case IROp::STORE_REG:
-                if (op.is_fp_store()) return false;
                 read(op.src1);
                 if (op.dest < 31) written |= uint32_t{1} << op.dest;
                 break;
@@ -49,16 +47,11 @@ inline bool hot_carry_loop(const std::vector<IRInst>& ops, uint64_t start_pc) {
                     (op.branch_target() >= start_pc && op.branch_target() <= tail.arm_pc) ||
                     (op.op == IROp::BRCOND && op.brcond_params().cond >= 14)) return false;
                 break;
-            case IROp::NOP: case IROp::IMM: case IROp::MOV:
-            case IROp::LOAD_MEM: case IROp::STORE_MEM:
-            case IROp::ADD: case IROp::SUB: case IROp::MUL: case IROp::SMULH: case IROp::UMULH:
-            case IROp::AND: case IROp::OR: case IROp::XOR: case IROp::NOT: case IROp::NEG:
-            case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-            case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:
-            case IROp::ADDS: case IROp::SUBS: case IROp::TST: case IROp::TST_ZERO:
-            case IROp::CSEL:
+            case IROp::SMULH: case IROp::UMULH: case IROp::CSEL:
                 break;
-            default: return false;  // including calls, FP, SIMD and other control flow
+            default:
+                if (!has_trait(op.op, kInline)) return false;  // calls, FP, SIMD and other control flow
+                break;
         }
     }
     return exits && (live_in & written);

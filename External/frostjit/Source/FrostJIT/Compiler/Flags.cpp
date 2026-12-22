@@ -85,19 +85,7 @@ void FrostJIT::emit_flag_op(SystemOp op) {
 // holds only the ops nzcv_lazy_safe_op allows, so no exit, call or interpreter step runs while the flags are out of memory; anything
 // else that gets compiled meanwhile stores them first (resolve_nzcv_lazy).
 bool FrostJIT::nzcv_lazy_safe_op(const IRInst& inst) {
-    switch (inst.op) {
-        case IROp::NOP: case IROp::GUEST_PC_IMM: case IROp::IMM: case IROp::MOV:
-        case IROp::LOAD_REG: case IROp::STORE_REG:
-        case IROp::LOAD_MEM: case IROp::STORE_MEM:
-        case IROp::ADD: case IROp::SUB: case IROp::MUL:
-        case IROp::AND: case IROp::OR: case IROp::XOR:
-        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
-        case IROp::UBFM: case IROp::SBFM:
-            return true;
-        default:
-            return false;
-    }
+    return has_trait(inst.op, kInline) && op_info(inst.op).nzcv == NzcvUse::Keeps;
 }
 
 // The flags in RFLAGS at op `at` come from the nearest ADDS/SUBS/TST before it (flags_in_host_ and not loaded from memory): how to
@@ -119,7 +107,7 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
     if (setter.op == IROp::TST) { r.kind = 2; r.w64 = setter.tst_params().sf; }
     else { r.kind = setter.op == IROp::SUBS ? 0 : 1; r.w64 = setter.addsub_params().bits == 64; }
     auto writes = [](const IRInst& x, int g) {
-        return (x.op == IROp::STORE_REG && !x.is_fp_store() && x.dest == g) || (writes_arch_gpr_directly(x) && x.dest == g);
+        return (x.op == IROp::STORE_REG && x.dest == g) || (x.writes_gpr_directly() && x.dest == g);
     };
     // Which guest register (or constant) holds operand v at the setter: the nearest LOAD_REG or STORE_REG that ties v to a register,
     // with no write to that register between it and the setter.
@@ -130,8 +118,8 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
             const IRInst& x = insts[k];
             int g = -1;
             if (x.op == IROp::IMM && x.dest == v) { reg = -1; imm = static_cast<int64_t>(x.imm_value()); return true; }
-            if (x.op == IROp::LOAD_REG && !x.is_fp_load() && x.dest == v) g = x.src1;
-            else if (x.op == IROp::STORE_REG && !x.is_fp_store() && x.src1 == v) g = x.dest;
+            if (x.op == IROp::LOAD_REG && x.dest == v) g = x.src1;
+            else if (x.op == IROp::STORE_REG && x.src1 == v) g = x.dest;
             else if (x.dest == v) return false;  // computed: no register holds it
             if (g < 0) continue;
             if (g > 30) return false;
@@ -148,7 +136,7 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
     // writeback of this setter; any later write still invalidates it.
     size_t begin = s + 1;
     if (r.a >= 0 && r.b < 0 && r.kind != 2 && r.b_imm > 0 && r.b_imm <= INT32_MAX && data_tbi() &&
-        begin < at && insts[begin].op == IROp::STORE_REG && !insts[begin].is_fp_store() &&
+        begin < at && insts[begin].op == IROp::STORE_REG &&
         insts[begin].dest == r.a && insts[begin].src1 == setter.dest && setter.dest > 32) {
         r.a_imm = r.kind == 0 ? r.b_imm : -r.b_imm;
         ++begin;
@@ -187,8 +175,8 @@ bool FrostJIT::nzcv_flags_dead_ahead() {
             last_site = i;
         }
         // An access faults before its result is written: a write by this op counts from the next one.
-        if (have && ((x.op == IROp::STORE_REG && !x.is_fp_store() && (x.dest == r.a || x.dest == r.b)) ||
-                     (writes_arch_gpr_directly(x) && (x.dest == r.a || x.dest == r.b))))
+        if (have && ((x.op == IROp::STORE_REG && (x.dest == r.a || x.dest == r.b)) ||
+                     (x.writes_gpr_directly() && (x.dest == r.a || x.dest == r.b))))
             wrote = true;
     }
     return false;  // the block ends first: its exit stores the flags

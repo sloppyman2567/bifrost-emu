@@ -1,11 +1,16 @@
-// Validate.cpp — per-op IR parameter contract checker.
+// Validate.cpp — checks an IR block: its fields against Ops.def, its
+// parameters against each op's contract.
+//
+// dest, src1 and src2 name a value, a guest register or a vector register
+// depending on the op (Ops.def), and the passes trust that table. A field
+// that cannot be what its row says fails here.
 //
 // The raw IR parameter fields (width/cond/flags_op/imm/immr/imms/sf) carry
 // a different contract per op, and past miscompiles came from emit and
 // codegen disagreeing about the packing (e.g. SIMD_TBL read as TBX1 with
-// Q=0). validate_ir_block() range-checks every *migrated* op (one with a
-// typed factory/reader in IR.hpp) so such drift fails loud instead of
-// miscompiling silently. Unmigrated ops are skipped.
+// Q=0). validate_ir_block() range-checks every op with a typed
+// factory/reader in IR.hpp so such drift fails loud instead of
+// miscompiling silently.
 //
 // Wire-in: BlockCompiler.cpp runs this after optimize_ir() when
 // BIFROST_IR_VALIDATE=1 (see DebugFlags.hpp).
@@ -14,10 +19,26 @@
 
 namespace arm64emu {
 
+static bool field_holds(Operand kind, uint16_t field) {
+    switch (kind) {
+        case Operand::Value: return field < 4096;  // the allocator's table
+        case Operand::Gpr: case Operand::Vec: return field < 32;
+        default: return field == 0;  // None, Packed
+    }
+}
+
 bool validate_ir_block(const IRBlock& block, FILE* out) {
     bool ok = true;
     for (size_t i = 0; i < block.insts.size(); i++) {
         const IRInst& inst = block.insts[i];
+        if (inst.op != IROp::NOP &&  // the optimizer's tombstone keeps its old fields
+            !(field_holds(inst.dest_operand(), inst.dest) && field_holds(inst.src1_operand(), inst.src1) &&
+              field_holds(inst.src2_operand(), inst.src2))) {
+            std::fprintf(out, "[ir-validate] block 0x%lx op %zu %s: dest=%u src1=%u src2=%u don't fit its row in Ops.def "
+                         "(arm_pc=0x%lx)\n",
+                         block.start_pc, i, op_info(inst.op).name, inst.dest, inst.src1, inst.src2, inst.arm_pc);
+            ok = false;
+        }
         switch (inst.op) {
             case IROp::CRC32:
                 if ((inst.width != 1 && inst.width != 2 && inst.width != 4 && inst.width != 8)
@@ -1460,8 +1481,8 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                 break;
             }
             default:
-                // Unmigrated op — no contract to check yet. Add a case here
-                // when the op gains a typed factory/reader.
+                // No parameters to check. Add a case here when an op gains
+                // a typed factory/reader.
                 break;
         }
     }

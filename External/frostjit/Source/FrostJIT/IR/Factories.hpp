@@ -779,33 +779,25 @@ inline IRInst IRInst::make_bl_call(uint64_t target, uint64_t arm_pc) {
 inline BlParams IRInst::bl_params() const {
     return BlParams{imm};
 }
-// GPR/FP register file access (LOAD_REG/STORE_REG): sf selects the file
-// (0=cpu.regs GPR, 1=cpu.v_lo FP). Single-bit param, bool directly.
-inline IRInst IRInst::make_load_reg(uint16_t dest, uint16_t src, bool is_fp,
+// Guest register access: LOAD_REG reads register `src` into vreg `dest`,
+// STORE_REG writes vreg `src` to register `dest`. No parameters.
+inline IRInst IRInst::make_load_reg(uint16_t dest, uint16_t src,
                                     uint64_t arm_pc) {
     IRInst inst{};
     inst.op = IROp::LOAD_REG;
     inst.dest = dest;
     inst.src1 = src;
-    inst.sf = is_fp ? 1 : 0;
     inst.arm_pc = arm_pc;
     return inst;
 }
-inline bool IRInst::is_fp_load() const {
-    return (sf & 1) != 0;
-}
-inline IRInst IRInst::make_store_reg(uint16_t dest, uint16_t src, bool is_fp,
+inline IRInst IRInst::make_store_reg(uint16_t dest, uint16_t src,
                                      uint64_t arm_pc) {
     IRInst inst{};
     inst.op = IROp::STORE_REG;
     inst.dest = dest;
     inst.src1 = src;
-    inst.sf = is_fp ? 1 : 0;
     inst.arm_pc = arm_pc;
     return inst;
-}
-inline bool IRInst::is_fp_store() const {
-    return (sf & 1) != 0;
 }
 // Immediate constant: imm=value (the only payload).
 inline IRInst IRInst::make_imm(uint16_t dest, uint64_t value,
@@ -820,10 +812,6 @@ inline IRInst IRInst::make_imm(uint16_t dest, uint64_t value,
 inline uint64_t IRInst::imm_value() const {
     return imm;
 }
-// Narrow readers for DEFENSIVE-DEAD codegen cases (no producer emits
-// these ops today; the cases exist as fallback). They need typed access
-// for the privatized build; if a producer is ever added, promote the op
-// to a full param struct + factory + validator case.
 inline IRInst IRInst::make_llsc(IROp op, uint16_t dest, uint16_t address,
                                  uint16_t value, uint8_t bytes, bool exclusive,
                                  uint64_t arm_pc) {
@@ -833,14 +821,6 @@ inline IRInst IRInst::make_llsc(IROp op, uint16_t dest, uint16_t address,
 }
 inline uint8_t IRInst::llsc_width() const {
     return width;  // LDXR_FAST/STXR_FAST/STLR_FAST access size
-}
-inline uint8_t IRInst::csin_rd() const {
-    return static_cast<uint8_t>(imm);  // CSINC/CSINV/CSNEG rd slot
-}
-// SWAR-decomposed fallbacks (RBIT/REV16/CLS — never emitted; the
-// translator decomposes them inline): imm=rd slot for the ARM reload.
-inline uint8_t IRInst::swar_rd() const {
-    return static_cast<uint8_t>(imm);
 }
 // Generic constructor for PARAMETER-LESS ops (pure dataflow: ADD/SUB/
 // AND/OR/NOT/MOV/CALL_INTERP/SVC/BR/...). Sets no param fields — any op
@@ -1266,5 +1246,41 @@ inline IRInst IRInst::make_addhn(uint16_t dest, uint16_t src1, uint16_t src2,
 inline SimdSubopParams IRInst::addhn_params() const {
     return SimdSubopParams{static_cast<uint8_t>(imm), width,
                            (flags_op & 1) != 0};
+}
+// ── What the fields hold (Ops.def, settled from the parameters) ─────────
+inline Operand IRInst::dest_operand() const {
+    const Operand kind = op_info(op).dest;
+    if (kind == Operand::MaybeValue) return dest ? Operand::Value : Operand::None;
+    if (kind == Operand::Varies) return fp_f2i_fixed_params().fp_reg ? Operand::Vec : Operand::Value;  // FP_F2I_FIXED
+    return kind;
+}
+inline Operand IRInst::src1_operand() const {
+    const Operand kind = op_info(op).src1;
+    if (kind == Operand::Varies) return fp_i2f_fixed_params().fp_reg ? Operand::Vec : Operand::Gpr;  // FP_I2F_FIXED
+    return kind;
+}
+inline Operand IRInst::src2_operand() const {
+    const Operand kind = op_info(op).src2;
+    if (kind == Operand::Varies) return fp_cmp_params().with_zero ? Operand::None : Operand::Vec;  // FP_CMP
+    return kind;
+}
+inline bool IRInst::reads_nzcv() const {
+    switch (op_info(op).nzcv) {
+        case NzcvUse::Reads: case NzcvUse::ReadsWrites: return true;
+        case NzcvUse::Varies: break;
+        default: return false;
+    }
+    if (op == IROp::FP_CMP) return fp_cmp_params().conditional;
+    if (op == IROp::MRS) return mrs_reg() == SystemOp::NZCV;
+    return is_flag_op(msr_reg());  // MSR
+}
+inline bool IRInst::writes_nzcv() const {
+    switch (op_info(op).nzcv) {
+        case NzcvUse::Writes: case NzcvUse::ReadsWrites: return true;
+        case NzcvUse::Varies: break;
+        default: return false;
+    }
+    if (op == IROp::MSR) return msr_reg() == SystemOp::NZCV || is_flag_op(msr_reg());
+    return op == IROp::FP_CMP;
 }
 } // namespace arm64emu

@@ -26,7 +26,7 @@ the source directory and the files to start with.
 | Step | Source, relative to `Source/` |
 |---|---|
 | Shared decode and reference execution | `Interpreter/Decoder/`, `Interpreter/Core/`, `Interpreter/FloatSIMD/` |
-| Build and optimize IR | `FrostJIT/IR/`: `Translate/`, `IR.hpp`, `Factories.hpp`, `Passes/` |
+| Build and optimize IR | `FrostJIT/IR/`: `Ops.def` (every op and what the passes may assume about it), `Translate/`, `IR.hpp`, `Factories.hpp`, `Passes/` |
 | Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp`, `BlockAnalysis.cpp`, `BlockFrame.cpp`, `LeanPrescan.cpp`, `SideExit.cpp` |
 | Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
 | Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
@@ -384,7 +384,7 @@ bash Scripts/Testing/run_tests.sh --strict --filter 'jit|simd|fp'
 bash Scripts/Testing/run_tests.sh --no-jit --strict --filter 'jit|simd|fp'
 ```
 
-`BIFROST_IR_VALIDATE=1` checks typed IR operands. `BIFROST_JIT_VERIFY=1` compares eligible
+`BIFROST_IR_VALIDATE=1` checks each IR op against its row in `Ops.def` and its parameters. `BIFROST_JIT_VERIFY=1` compares eligible
 single-threaded blocks against the interpreter on their first dispatch by default; it
 disables some optimizations and stops replay when a second thread starts. Run threaded
 and active-optimization fixtures normally, and confirm the changed path is hit. For

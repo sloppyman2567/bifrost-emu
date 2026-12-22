@@ -18,33 +18,13 @@
 
 namespace arm64emu {
 
-// The ops the entry-set scan may look through: none of them calls out, writes a guest register behind the allocator, or ends the
-// block. The scan stops at anything else, so a register read only after a call or a mid-block exit is not preloaded.
-static bool rp_straight_line(IROp op) {
-    switch (op) {
-        case IROp::NOP: case IROp::IMM: case IROp::MOV:
-        case IROp::LOAD_REG: case IROp::STORE_REG:
-        case IROp::LOAD_MEM: case IROp::STORE_MEM:
-        case IROp::ADD: case IROp::SUB: case IROp::MUL:
-        case IROp::AND: case IROp::OR: case IROp::XOR:
-        case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-        case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
-        case IROp::ADDS: case IROp::SUBS: case IROp::TST:
-        case IROp::UBFM: case IROp::SBFM:
-            return true;
-        default:
-            return false;
-    }
-}
-
 // Prove a return's target from the actual, pre-optimization IR along
 // the continuing path. A side exit cannot rejoin. Unknown ops, helpers
 // and either form of architectural LR write give up the proof.
 bool FrostJIT::carry_preserves_lr(const IRInst& op) {
     if (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO || op.op == IROp::BRCOND_BIT)
         return op.aux == 1;
-    if (!rp_straight_line(op.op)) return false;
-    return op.dest != 30 || (op.op == IROp::STORE_REG && op.is_fp_store());
+    return has_trait(op.op, kInline) && op.dest != 30;
 }
 
 // Only look through straight-line integer code and branches with a
@@ -74,7 +54,7 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
         // CSEL reads both operands and NZCV. Only admit temporary results
         // here, independently of the LR and entry-layout proofs above.
         const bool select = op.op == IROp::CSEL && op.dest > 32;
-        if ((!side && !edge && !acquire && !select && !rp_straight_line(op.op)) || writes_arch_gpr_directly(op)) {
+        if ((!side && !edge && !acquire && !select && !has_trait(op.op, kInline)) || op.writes_gpr_directly()) {
             std::fill_n(previous, 31, 0);
             continue;
         }
@@ -84,22 +64,13 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
             last_edge = i;
             continue;
         }
-        // Forwarding may turn a load into a use of an architectural
-        // vreg. Zero is also the default for an unused operand.
-        if (op.src1 < 31 && op.op != IROp::NOP && op.op != IROp::IMM && op.op != IROp::BRCOND)
-            previous[op.src1] = 0;
-        if (op.src2 < 31) {
-            switch (op.op) {
-                case IROp::STORE_MEM: case IROp::ADD: case IROp::SUB: case IROp::MUL:
-                case IROp::AND: case IROp::OR: case IROp::XOR:
-                case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-                case IROp::CSEL: case IROp::ADDS: case IROp::SUBS: case IROp::TST:
-                    previous[op.src2] = 0;
-                    break;
-                default: break;
-            }
-        }
-        if (op.op != IROp::STORE_REG || op.is_fp_store()) continue;
+        // Forwarding may turn a load into a use of an architectural vreg.
+        const auto read = [&](Operand kind, uint16_t reg) {
+            if (reg < 31 && (kind == Operand::Value || kind == Operand::Gpr)) previous[reg] = 0;
+        };
+        read(op.src1_operand(), op.src1);
+        read(op.src2_operand(), op.src2);
+        if (op.op != IROp::STORE_REG) continue;
         if (op.dest >= 31) continue;
         const int store = previous[op.dest] - 1;
         previous[op.dest] = op.src1 > 32 && op.src1 < 4096 ? i + 1 : 0;
@@ -259,9 +230,10 @@ void FrostJIT::rp_select_entry(const IRBlock& block, uint64_t start_pc) {
     int reads = 0;
     for (size_t i = 0; i < block.insts.size() && reads < RP_MAX_ENTRIES; i++) {
         const IRInst& inst = block.insts[i];
-        if (!rp_straight_line(inst.op)) break;
+        // Stop at anything but inline integer code: a register read only after a call or a mid-block exit is not preloaded.
+        if (!has_trait(inst.op, kInline)) break;
         if (inst.op == IROp::LOAD_REG) {
-            if (inst.is_fp_load() || inst.src1 > 30 || seen[inst.src1]) continue;
+            if (inst.src1 > 30 || seen[inst.src1]) continue;
             seen[inst.src1] = true;
             if (have_preds && pred_host[inst.src1] < 0) continue;
             int host = pred_host[inst.src1] >= 0 ? pred_host[inst.src1] : rp_want_host_[inst.src1];
@@ -274,9 +246,9 @@ void FrostJIT::rp_select_entry(const IRBlock& block, uint64_t start_pc) {
             ++reads;
             rp_entry_layout_ = rp_layout_add(rp_entry_layout_, inst.src1, host);
         } else if (inst.op == IROp::STORE_REG) {
-            if (!inst.is_fp_store() && inst.dest < 32) seen[inst.dest] = true;
+            if (inst.dest < 32) seen[inst.dest] = true;
             if (inst.src1 < 32) seen[inst.src1] = true;
-        } else if (writes_arch_gpr_directly(inst)) {
+        } else if (inst.writes_gpr_directly()) {
             seen[inst.dest] = true;
         }
     }
@@ -286,13 +258,15 @@ void FrostJIT::rp_select_entry(const IRBlock& block, uint64_t start_pc) {
     for (const IRInst& inst : block.insts) {
         if (!pass_through) break;
         switch (inst.op) {
-            case IROp::SVC: case IROp::BR: case IROp::BL_CALL: case IROp::BLR_CALL: case IROp::CALL_INTERP: calls = true; break;
-            case IROp::LOAD_REG: if (!inst.is_fp_load() && inst.src1 < 32) touched |= 1u << inst.src1; break;
+            case IROp::LOAD_REG: if (inst.src1 < 32) touched |= 1u << inst.src1; break;
             case IROp::STORE_REG:
-                if (!inst.is_fp_store() && inst.dest < 32) touched |= 1u << inst.dest;
+                if (inst.dest < 32) touched |= 1u << inst.dest;
                 if (inst.src1 < 32) touched |= 1u << inst.src1;
                 break;
-            default: if (writes_arch_gpr_directly(inst)) touched |= 1u << inst.dest; break;
+            default:
+                calls |= op_info(inst.op).kind == OpKind::Call || inst.op == IROp::BR;
+                if (inst.writes_gpr_directly()) touched |= 1u << inst.dest;
+                break;
         }
     }
     int passed = 0;
@@ -399,7 +373,7 @@ void FrostJIT::rp_prepare_hints(const IRBlock& block, uint64_t start_pc) {
         }
     }
     for (const IRInst& inst : block.insts) {
-        if (inst.op != IROp::STORE_REG || inst.is_fp_store() || inst.dest > 30 || inst.src1 <= 32 || inst.src1 >= 4096) continue;
+        if (inst.op != IROp::STORE_REG || inst.dest > 30 || inst.src1 <= 32 || inst.src1 >= 4096) continue;
         if (!rp_pref_[inst.src1]) rp_pref_set_.push_back(inst.src1);
         rp_pref_[inst.src1] = static_cast<uint8_t>(rp_want_host_[inst.dest] + 1);
     }

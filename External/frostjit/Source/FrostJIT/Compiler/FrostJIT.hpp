@@ -2165,30 +2165,6 @@ private:
     };
     int8_t   tag_count_reg_ = -1;
     bool     keep_store_dest_ = false;
-    // IR ops that write an arch GPR `dest` (<= 30) directly via
-    // store_reg_to_vreg / set_vreg_reg instead of STORE_REG. Pin selection
-    // must skip those registers: the pin would keep the stale value, and
-    // LOAD_MEM/ATOMIC results would land in a scratch register the next
-    // iteration clobbers. Explicit list, NOT a dest<=30 catch-all: branch
-    // ops carry a dummy dest=0 and FP ops use dest for FP register numbers.
-    // Used by the self-loop pin selector (Lean once lacked
-    // SIMD_SMOV and lost loop-carried SMOV results).
-    static bool writes_arch_gpr_directly(const IRInst& inst) {
-        switch (inst.op) {
-            case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
-            case IROp::UBFM: case IROp::SBFM:
-            case IROp::FP_F2I:
-            case IROp::FMOV_F2G: case IROp::FMOV_FHI2G:
-            case IROp::SIMD_UMOV: case IROp::SIMD_SMOV:
-            case IROp::LOAD_MEM: case IROp::ATOMIC:
-                return inst.dest <= 30;
-            case IROp::FP_F2I_FIXED:
-                // The FP-register form (fcvtzs s30, s5 [, #fbits]) writes V30, not X30.
-                return inst.dest <= 30 && !inst.fp_f2i_fixed_params().fp_reg;
-            default:
-                return false;
-        }
-    }
     // Max vreg used in this block.
     int max_vreg_ = 0;
     // Max vreg from the previous block — used to bound the array-clearing
@@ -2470,9 +2446,8 @@ private:
     // Defined in:
     //   Arithmetic.cpp    — ADD/SUB/MUL/AND/OR/XOR/SHL/SHR/SAR/ROR/
     //                            NOT/NEG/SEXT/ZEXT/CLZ/REV64/CSEL/SBFM/
-    //                            UBFM/BFM/EXTR/RBIT/CLS/REV16/REV32/CCMP/
-    //                            UDIV/SDIV/
-    //                            MOV/IMM
+    //                            UBFM/CCMP/UDIV/SDIV/CRC32/
+    //                            MOV/IMM/GUEST_PC_IMM
     //   Memory.cpp    — LOAD_MEM/STORE_MEM/LOAD_REG/STORE_REG
     //   Branch.cpp — BRCOND_ZERO/BRCOND_BIT/BRCOND/
     //                            BRCOND_FALLTHRU/CALL_INTERP/SVC
@@ -2534,19 +2509,17 @@ private:
     const std::vector<IRInst>* cur_insts_ = nullptr;
     std::vector<IRInst> ir_insts_scratch_;
     // vreg_last_use_op_[v] = index of the IR op that LAST reads scratch
-    // vreg `v` as a source (src1/src2/aux), or -1 if `v` is never read as
+    // vreg `v` as a source (src1/src2), or -1 if `v` is never read as
     // a source in this block. Carry can extend it to a side-exit observer.
     // The compile loop also uses it for the dead-scratch-dest
     // drop: a dest whose last use is at-or-before its own defining op is
     // dead immediately, so its host mapping can be dropped without a spill.
     // Exact because IR scratch vregs are block-local with unique-per-
-    // definition numbers (VregAlloc monotonic) and the scan covers aux
-    // in addition to src1/src2.
+    // definition numbers (VregAlloc monotonic).
     std::vector<int> vreg_last_use_op_ = std::vector<int>(4096, -1);
     int vreg_last_use_high_ = -1;  // the highest entry a block wrote
     // Read scratch operands from the original IR, before emitter rewrites.
-    // LOAD_REG names an architectural register; aux uses the same bounds
-    // as the liveness scan even for values that are not vregs.
+    // LOAD_REG names an architectural register, not a scratch value.
     template<class Visit>
     static void visit_scratch_reads(const std::vector<IRInst>& insts, Visit visit) {
         for (size_t i = 0; i < insts.size(); ++i) {
@@ -2555,7 +2528,6 @@ private:
                 if (inst.src1 > 31 && inst.src1 < 4096) visit(inst.src1, i);
                 if (inst.src2 > 31 && inst.src2 < 4096) visit(inst.src2, i);
             }
-            if (inst.aux > 31 && inst.aux < 4096) visit(inst.aux, i);
         }
     }
     // Pins and mirrors need their use lists during planning. Other blocks

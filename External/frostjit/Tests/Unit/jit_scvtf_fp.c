@@ -223,6 +223,19 @@ int main(void) {
               lanes[1] == 0, "U64 rounding, flags and live input");
     }
 
+    // A value converted late in a loop and read early in the next pass, past an
+    // instruction that can take the interpreter (FMAX of a NaN). With only the
+    // scalar FP cache on (BIFROST_NO_VEC_CACHE=1), D0 must be saved around it.
+    double sum;
+    uint64_t left = 200;
+    __asm__ volatile (
+        "fmov d0, xzr\n fmov d2, xzr\n mov x9, #0x7ff8000000000000\n fmov d3, x9\n"
+        "1: fmax d4, d3, d3\n fadd d2, d2, d0\n scvtf d0, %[left], #4\n"
+        "subs %[left], %[left], #1\n b.ne 1b\n str d2, %[sum]"
+        : [sum] "=m"(sum), [left] "+r"(left) :
+        : "x9", "v0", "v2", "v3", "v4", "cc", "memory");
+    CHECK(sum == 1256.1875, "a scaled SCVTF result survives into the next pass");
+
     // Final summary.
     n = snprintf(msg, sizeof(msg), "passes=%d failures=%d\n", passes, failures);
     write(2, msg, n);

@@ -20,9 +20,9 @@ namespace arm64emu {
 void FrostJIT::note_carry_block(uint64_t pc, const IRBlock& block) {
     uint32_t reads = 0, writes = 0;
     for (const IRInst& inst : block.insts) {
-        if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 <= 31) {
+        if (inst.op == IROp::LOAD_REG && inst.src1 <= 31) {
             if (!((writes >> inst.src1) & 1)) reads |= 1u << inst.src1;
-        } else if (inst.op == IROp::STORE_REG && !inst.is_fp_store() && inst.dest <= 31) {
+        } else if (inst.op == IROp::STORE_REG && inst.dest <= 31) {
             writes |= 1u << inst.dest;
         }
     }

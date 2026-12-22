@@ -1,0 +1,290 @@
+// Ops.def — every IR operation, one row each: what its fields hold, what it does to NZCV and what the passes may assume about it.
+//
+// OpInfo.hpp turns the rows into the IROp enum, the operation names and the OpInfo table, so an op cannot exist without a row.
+// The passes and planners ask the table instead of keeping their own lists of ops. The columns:
+//
+//   IR_OP(name, dest, src1, src2, nzcv, kind, traits)
+//
+//   dest, src1, src2   what kind of number the field holds (enum Operand): Value, MaybeValue, Gpr, Vec, Packed, Varies or None.
+//   nzcv               Keeps, Reads, Writes, ReadsWrites, or Varies (IRInst::reads_nzcv and writes_nzcv decide from the parameters)
+//   kind               what the op is for (enum OpKind); the profiler reports by it
+//   traits             the k* bits of OpInfo.hpp, or 0
+//
+// A row does not say everything: a vector op that accumulates or inserts also reads its destination, and FMADD's accumulator is in
+// `imm`. The comments say so, and FrostJIT::instruction_effects works it out for the vector allocator.
+//
+// Every op also needs its emitter (CodeGen/), and one with parameters a typed factory and reader (Factories.hpp) and a check in
+// Validate.cpp.
+
+// No operation; the optimizer's tombstone.
+IR_OP(NOP,                None,       None,   None,  Keeps,       Other,  kPure | kInline)
+// Order guest memory accesses; preserves registers and NZCV.
+IR_OP(MEMORY_BARRIER,     None,       None,   None,  Keeps,       Memory, kKeepsXmm)
+// CLREX: drop this CPU's exclusive reservation; preserves registers and NZCV.
+IR_OP(CLEAR_EXCLUSIVE,    None,       None,   None,  Keeps,       Memory, kKeepsXmm)
+
+// ── Constants, moves and guest registers ────────────────────────────────
+// dest = imm
+IR_OP(IMM,                Value,      None,   None,  Keeps,       Alu,    kPure | kInline)
+// dest = imm, a relocatable guest address; never a foldable scalar constant.
+IR_OP(GUEST_PC_IMM,       Value,      None,   None,  Keeps,       Alu,    kPure | kInline)
+// dest = src1
+IR_OP(MOV,                Value,      Value,  None,  Keeps,       Alu,    kPure | kInline)
+// dest = guest register src1
+IR_OP(LOAD_REG,           Value,      Gpr,    None,  Keeps,       State,  kInline)
+// guest register dest = src1
+IR_OP(STORE_REG,          Gpr,        Value,  None,  Keeps,       State,  kInline)
+
+// ── Guest memory ────────────────────────────────────────────────────────
+// dest = mem[src1 + imm], zero-extended; width = bytes
+IR_OP(LOAD_MEM,           Value,      Value,  None,  Keeps,       Memory, kInline | kFaults)
+// mem[src1 + imm] = src2; width = bytes
+IR_OP(STORE_MEM,          None,       Value,  Value, Keeps,       Memory, kInline | kFaults)
+
+// ── Integer arithmetic ──────────────────────────────────────────────────
+// dest = src1 op src2 (MUL: the low 64 bits)
+IR_OP(ADD,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(SUB,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(MUL,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(AND,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(OR,                 Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(XOR,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+// dest = src1 shifted by src2 & 63 (& 31 when width = 32); SHR is unsigned, SAR signed
+IR_OP(SHL,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(SHR,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(SAR,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+IR_OP(ROR,                Value,      Value,  Value, Keeps,       Alu,    kPure | kInline)
+// dest = ~src1, dest = -src1
+IR_OP(NOT,                Value,      Value,  None,  Keeps,       Alu,    kPure | kInline)
+IR_OP(NEG,                Value,      Value,  None,  Keeps,       Alu,    kPure | kInline)
+// dest = src1 extended from its low `width` bits
+IR_OP(SEXT,               Value,      Value,  None,  Keeps,       Alu,    kPure | kInline)
+IR_OP(ZEXT,               Value,      Value,  None,  Keeps,       Alu,    kPure | kInline)
+// dest = count_leading_zeros(src1). CLS, RBIT, REV16 and REV32 have no op: the translator builds them from the ones above.
+IR_OP(CLZ,                Value,      Value,  None,  Keeps,       Alu,    kPure | kKeepsXmm)
+// dest = byte_reverse_64(src1); width = 32 is the W form
+IR_OP(REV64,              Value,      Value,  None,  Keeps,       Alu,    kPure | kKeepsXmm)
+// dest = CRC32/CRC32C(src1.W, low bytes of src2), zero-extended. The IEEE form calls a helper.
+IR_OP(CRC32,              Value,      Value,  Value, Keeps,       Alu,    kPure)
+// dest = src1 / src2, 64-bit or 32-bit by width
+IR_OP(UDIV,               Value,      Value,  Value, Keeps,       Alu,    kKeepsXmm)
+IR_OP(SDIV,               Value,      Value,  Value, Keeps,       Alu,    kKeepsXmm)
+// dest = bits 127:64 of the 128-bit product
+IR_OP(SMULH,              Value,      Value,  Value, Keeps,       Alu,    kKeepsXmm)
+IR_OP(UMULH,              Value,      Value,  Value, Keeps,       Alu,    kKeepsXmm)
+// Bitfield move: dest = (src1 ror immr) & mask from imms, zero- or sign-extended (UBFM, SBFM).
+// BFM and EXTR have no op: the translator builds them from shifts and masks.
+IR_OP(UBFM,               Value,      Value,  None,  Keeps,       Alu,    kInline)
+IR_OP(SBFM,               Value,      Value,  None,  Keeps,       Alu,    kInline)
+
+// ── NZCV ────────────────────────────────────────────────────────────────
+// dest = src1 +/- src2 and its flags; dest 0 = only the flags. flags_op: 0 = add, 1 = sub.
+IR_OP(ADDS,               MaybeValue, Value,  Value, Writes,      Flags,  kInline)
+IR_OP(SUBS,               MaybeValue, Value,  Value, Writes,      Flags,  kInline)
+// dest = src1 + src2 + C, dest = src1 - src2 - 1 + C, and the flags
+IR_OP(ADCS,               Value,      Value,  Value, ReadsWrites, Flags,  kKeepsXmm)
+IR_OP(SBCS,               Value,      Value,  Value, ReadsWrites, Flags,  kKeepsXmm)
+// The flags of src1 & src2
+IR_OP(TST,                None,       Value,  Value, Writes,      Flags,  kInline)
+// if cond: the flags of src1 - src2 (or src1 + src2); else NZCV = an immediate
+IR_OP(CCMP,               None,       Value,  Value, ReadsWrites, Flags,  kKeepsXmm)
+// dest = cond ? src1 : src2. CSINC, CSINV and CSNEG are this after an ADD, NOT or NEG.
+IR_OP(CSEL,               Value,      Value,  Value, Reads,       Alu,    kKeepsXmm)
+
+// ── Branches ────────────────────────────────────────────────────────────
+// aux = 1 on BRCOND, BRCOND_ZERO and BRCOND_BIT: a mid-block exit, the block goes on past it.
+// pc = src1
+IR_OP(BR,                 None,       Value,  None,  Keeps,       Branch, kKeepsXmm)
+// if cond: pc = imm (arm_pc for the fall-through)
+IR_OP(BRCOND,             None,       None,   None,  Reads,       Branch, kKeepsXmm)
+// if (src1 == 0) == (cond == EQ): pc = imm
+IR_OP(BRCOND_ZERO,        None,       Value,  None,  Keeps,       Branch, kKeepsXmm)
+// if ((src1 >> bit) & 1) == (cond == NE): pc = imm
+IR_OP(BRCOND_BIT,         None,       Value,  None,  Keeps,       Branch, kKeepsXmm)
+// Direct B/BL. aux 1/2 (FollowedEdge): a followed BL or proven RET, a stop check instead of a block end.
+IR_OP(BRCOND_FALLTHRU,    None,       None,   None,  Keeps,       Branch, kKeepsXmm)
+// Mid-block conditional skip (leaf inlining): if cond, jump over the next `imm` IR ops. Does not end the block, both paths stay
+// inline. Used to flatten a leaf's forward branch; arm_pc = the branch's ARM PC.
+IR_OP(BRCOND_SKIP,        None,       None,   None,  Reads,       Branch, kKeepsXmm)
+
+// ── Calls ───────────────────────────────────────────────────────────────
+// BL within the block: call the target block, continue after its return. imm = target PC, arm_pc = the BL's PC (LR = arm_pc + 4).
+// Does not end the block. Caller-saved guest registers (x0-x18, x30) are invalidated after the call; callee-saved ones survive if
+// cached in callee-saved host registers.
+IR_OP(BL_CALL,            None,       None,   None,  Keeps,       Call,   kAnyGpr)
+// BLR within the block: the same, to the target in src1.
+IR_OP(BLR_CALL,           None,       Value,  None,  Keeps,       Call,   kAnyGpr)
+// Interpret the ARM instruction at arm_pc.
+IR_OP(CALL_INTERP,        None,       None,   None,  Keeps,       Call,   kAnyGpr | kFaults)
+// Call the syscall handler; pc may change.
+IR_OP(SVC,                None,       None,   None,  Keeps,       Call,   kAnyGpr)
+
+// ── System registers ────────────────────────────────────────────────────
+// dest = system register imm; system register imm = src1. NZCV is one of them, and MSR also covers CFINV, AXFLAG and XAFLAG
+// (src1 unused).
+IR_OP(MRS,                Value,      None,   None,  Varies,      Other,  kKeepsXmm)
+IR_OP(MSR,                None,       Value,  None,  Varies,      Other,  kKeepsXmm)
+
+// ── Atomics ─────────────────────────────────────────────────────────────
+// LSE atomic on mem[src1], through x86 lock-prefixed instructions.
+//   src1 = base address; src2 = operand (rs; the desired value rt for CAS); dest = the old value (0 if store-only)
+//   width = 1/2/4/8; flags_op = is_load (1 = return the old value, 0 = store-only)
+//   cond = atom_op (0=LDADD, 1=LDCLR, 2=LDEOR, 3=LDSET, 4=SMAX, 5=SMIN, 6=UMAX, 7=UMIN, 8=SWP, 9=kAtomExclusiveOr, 0xC-0xF=CAS)
+//   imm = guest register for the slow path's result (rt; rs for CAS, which also reads its expected value from it)
+IR_OP(ATOMIC,             Value,      Value,  Value, Keeps,       Memory, kAnyGpr | kFaults)
+// Exclusives and store-release on mem[src1]; width = 1/2/4/8. LDXR: dest = the value, and marks the reservation (a load-acquire
+// without `exclusive`). STXR: stores src2, dest = status (0 = ok, 1 = fail). STLR: stores src2; its dest is allocated, never written.
+IR_OP(LDXR_FAST,          Value,      Value,  None,  Keeps,       Memory, kFaults)
+IR_OP(STXR_FAST,          Value,      Value,  Value, Keeps,       Memory, kFaults)
+IR_OP(STLR_FAST,          Value,      Value,  Value, Keeps,       Memory, kFaults)
+
+// ── Moves between general and vector registers ──────────────────────────
+// v[dest].lo = src1, v[dest].hi = 0
+IR_OP(FMOV_G2F,           Vec,        Value,  None,  Keeps,       Vector, kScalarFp)
+// dest = v[src1].lo
+IR_OP(FMOV_F2G,           Value,      Vec,    None,  Keeps,       Vector, kScalarFp)
+// v[dest].hi = src1 (the low half stays), dest = v[src1].hi
+IR_OP(FMOV_G2FHI,         Vec,        Value,  None,  Keeps,       Vector, 0)
+IR_OP(FMOV_FHI2G,         Value,      Vec,    None,  Keeps,       Vector, 0)
+
+// ── Scalar floating point: the low lane; the rest of v[dest] is cleared ─
+// v[dest] = op(v[src1], v[src2]). imm = opcode (0=mul, 1=div, 2=add, 3=sub, 4=max, 5=min, 6=nmul), width = ftype (0=S, 1=D)
+IR_OP(FP_BINOP,           Vec,        Vec,    Vec,   Keeps,       Vector, kScalarFp)
+// v[dest] = op(v[src1]). imm = opcode (0=mov, 1=abs, 2=neg, 3=sqrt), width = ftype
+IR_OP(FP_UNOP,            Vec,        Vec,    None,  Keeps,       Vector, kScalarFp)
+// v[dest] = v[src1]; width = ftype (0 = the single, upper bits cleared; 1 = the double)
+IR_OP(FP_MOV,             Vec,        Vec,    None,  Keeps,       Vector, kScalarFp)
+// v[dest] = imm, the decoded FP immediate; width = ftype
+IR_OP(FP_MOVI,            Vec,        None,   None,  Keeps,       Vector, kScalarFp)
+// v[dest] = cond ? v[src1] : v[src2]; width = ftype
+IR_OP(FP_CSEL,            Vec,        Vec,    Vec,   Reads,       Vector, kScalarFp)
+// NZCV = compare(v[src1], v[src2]), or with 0.0 (src2 unused). FCCMP: only if its condition holds, else an immediate. width = ftype
+IR_OP(FP_CMP,             None,       Vec,    Varies, Varies,     Vector, kScalarFp)
+// Fused multiply-add, rounded once; width = 32 or 64, imm = the accumulator's register (also read). One FMA3 instruction, or an
+// interpreter step on a host without FMA3.
+//   FMADD  =  acc + src1 * src2 (vfmadd231)     FMSUB  =  acc - src1 * src2 (vfnmadd231)
+//   FNMADD = -acc - src1 * src2 (vfnmsub231)    FNMSUB = -acc + src1 * src2 (vfmsub231)
+IR_OP(FMADD,              Vec,        Vec,    Vec,   Keeps,       Vector, kScalarFp)
+IR_OP(FMSUB,              Vec,        Vec,    Vec,   Keeps,       Vector, kScalarFp)
+IR_OP(FNMADD,             Vec,        Vec,    Vec,   Keeps,       Vector, kScalarFp)
+IR_OP(FNMSUB,             Vec,        Vec,    Vec,   Keeps,       Vector, kScalarFp)
+// Single to double and back (cvtss2sd, cvtsd2ss)
+IR_OP(FCVT_S2D,           Vec,        Vec,    None,  Keeps,       Vector, kScalarFp)
+IR_OP(FCVT_D2S,           Vec,        Vec,    None,  Keeps,       Vector, kScalarFp)
+// v[dest] = round(v[src1]); imm = mode (0=N nearest, 1=P +inf, 2=M -inf, 3=Z zero, 4=I current, 5=X exact, 6=A away)
+IR_OP(FRINT,              Vec,        Vec,    None,  Keeps,       Vector, kScalarFp)
+// dest = (int)v[src1]. imm bit 0 = unsigned, width = ftype, flags_op = sf (the translator emits a ZEXT after it when sf = 0)
+IR_OP(FP_F2I,             Value,      Vec,    None,  Keeps,       Vector, kScalarFp)
+// v[dest] = (float)guest register src1. imm = unsigned, width = ftype, flags_op = sf (0 = 32-bit source)
+IR_OP(FP_I2F,             Vec,        Gpr,    None,  Keeps,       Vector, kScalarFp)
+// The same with a scale of 2^immr (immr = fraction bits, 0 = none). imms = fp_reg: the integer side is a vector register too,
+// `fcvtzs s0, s1 [, #fbits]`, so dest (F2I) or src1 (I2F) names a vector register instead.
+IR_OP(FP_F2I_FIXED,       Varies,     Vec,    None,  Keeps,       Vector, kScalarFp)
+IR_OP(FP_I2F_FIXED,       Vec,        Varies, None,  Keeps,       Vector, kScalarFp)
+
+// ── Vector memory ───────────────────────────────────────────────────────
+// Both halves of a vector register to or from two values; no memory access (the 64-bit LD1/ST1 forms pair it with
+// LOAD_MEM/STORE_MEM). width = 1: v[dest] = src1, src2; width = 0: src1, src2 = v[dest] (it DEFINES both).
+IR_OP(SIMD_LDST,          Vec,        Value,  Value, Keeps,       Memory, 0)
+// v[dest] = 16 bytes at mem[src1 + imm]; flags_op = register count (1..4, v[dest + i]). One bounds check and one load each.
+IR_OP(SIMD_LD16,          Vec,        Value,  None,  Keeps,       Memory, kFaults)
+// 16 bytes at mem[src1 + imm] = v[src2]; flags_op = register count (1..4, v[src2 + i]); cond = 1: every half stores the same v[src2]
+// (`stp q0, q0`).
+IR_OP(SIMD_ST16,          None,       Value,  Vec,   Keeps,       Memory, kFaults)
+// LD2-LD4/ST2-ST4 multiple structures, native, does not end the block: src1 = base address, imm = NativeStructureParams (first
+// register, count, element size, q, load). Post-index writeback is separate IR.
+IR_OP(SIMD_STRUCT_MEM,    Packed,     Value,  None,  Keeps,       Memory, kFaults)
+// Single-lane LD1/ST1 and LD2-LD4/ST2-ST4 single structure, native, does not end the block: src1 = base address, imm =
+// NativeStructureParams (first register, count, element size, lane, q, load). Register i takes or gives the element at base + i*size;
+// every other lane keeps its value (QEMU keeps the upper half of a 64-bit arrangement). Post-index writeback is separate IR.
+IR_OP(SIMD_STRUCT_LANE,   Packed,     Value,  None,  Keeps,       Memory, kFaults)
+// Structured vector memory helper, imm = NativeStructureParams; ends the block. It takes the guest registers by number.
+IR_OP(SIMD_NATIVE_STRUCT, Packed,     None,   None,  Keeps,       Vector, kAnyGpr | kFaults)
+
+// ── Vector operations ───────────────────────────────────────────────────
+// Unless a row says otherwise: width = element size in bytes, flags_op = Q (0 = the 64-bit form, v[dest].hi = 0; 1 = 128-bit),
+// imm = the operation when the op stands for several. The interpreter is the reference for each (Interpreter/FloatSIMD).
+//
+// Compiled SIMD helper or inline body for the raw instruction in imm (classify_native_simd). Some forms read a general register.
+IR_OP(SIMD_NATIVE_EXTRA,  Packed,     None,   None,  Keeps,       Vector, kAnyGpr)
+// v[dest] = src1 OP src2. imm = 0=and, 1=orr, 2=xor, 3=bic, 4=orn, 5=eon
+IR_OP(SIMD_LOGICAL,       Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Lane-wise integer src1 OP src2. imm = 0=add, 1=sub, 2=mul, 3=umin, 4=umax, 5=smin, 6=smax; 8-byte lanes only for add and sub
+IR_OP(SIMD_ARITH,         Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Lane-wise compare ? all-ones : 0. imm = 0=CMEQ, 1=CMGT, 2=CMGE, 3=CMHI, 4=CMHS
+IR_OP(SIMD_CMP,           Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Saturating add and subtract. imm = 0=SQADD, 1=UQADD, 2=SQSUB, 3=UQSUB; 1- and 2-byte lanes only (the wider ones have no native
+// form before AVX-512 and stay on the interpreter)
+IR_OP(SIMD_SATADDSUB,     Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// v[dest] = imm in every 64-bit lane (MOVI/MVNI, pre-expanded)
+IR_OP(SIMD_MOVI,          Vec,        None,   None,  Keeps,       Vector, 0)
+// v[dest] = v[dest] ORR/BIC imm in every 64-bit lane (reads its destination); cond = 0=ORR, 1=BIC
+IR_OP(SIMD_ORRIMM,        Vec,        None,   None,  Keeps,       Vector, 0)
+// v[dest] = src1 in every lane (DUP from a general register)
+IR_OP(SIMD_DUP,           Vec,        Value,  None,  Keeps,       Vector, 0)
+// v[dest] = one lane of v[src1], the rest cleared (SimdScalarDupParams)
+IR_OP(SIMD_SCALAR_DUP,    Vec,        Vec,    None,  Keeps,       Vector, 0)
+// dest = element imm of v[src1], zero- or sign-extended; flags_op = 0: W form, 1: X form. They write a guest register's own value
+// (dest 0-30), not a scratch one. SMOV has no 8-byte form.
+IR_OP(SIMD_UMOV,          Value,      Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_SMOV,          Value,      Vec,    None,  Keeps,       Vector, 0)
+// INS (element): one element of v[src1] into v[dest], the rest of v[dest] kept. src2 = dest, imm = the destination's byte offset,
+// aux = the source element's index
+IR_OP(SIMD_INS,           Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Shifts by imm. The accumulating and inserting ones (USRA to SRI) also read v[dest].
+//   SHL = src1 << imm    USHR = src1 >> imm    SSHR = src1 >>> imm (arithmetic)
+//   USRA/SSRA add the shifted value to dest, URSRA/SRSRA the rounded one (half up)
+//   SLI = (src1 << imm) | the low imm bits of dest    SRI = (src1 >> imm) | the high imm bits of dest
+IR_OP(SIMD_SHL,           Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_USHR,          Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_SSHR,          Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_USRA,          Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_SSRA,          Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_URSRA,         Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_SRSRA,         Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_SLI,           Vec,        Vec,    None,  Keeps,       Vector, 0)
+IR_OP(SIMD_SRI,           Vec,        Vec,    None,  Keeps,       Vector, 0)
+// Lane-wise floating point, 4- or 8-byte lanes. imm = 0=fadd, 1=fsub, 2=fmul, 3=fdiv, 4=fmax, 5=fmin, 6=fmaxnm, 7=fminnm, 0xB=fmulx,
+// 0xD=fabd
+IR_OP(SIMD_FP_ARITH,      Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Packed FABS, FNEG, FSQRT (SimdSubopParams)
+IR_OP(SIMD_FP_UNARY,      Vec,        Vec,    None,  Keeps,       Vector, 0)
+// Fused v[dest] = v[dest] +/- src1 * src2 per lane (reads its destination). imm = 0=fmla, 1=fmls
+IR_OP(SIMD_FP_FMA,        Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// One-source integer operations. imm = 0=CNT, 1=NOT, 2=RBIT, 3=ABS, 4=NEG (CNT, NOT and RBIT without 8-byte lanes)
+IR_OP(SIMD_2REG,          Vec,        Vec,    None,  Keeps,       Vector, 0)
+// Lane-wise int <-> float, 4-byte lanes only. imm = 0=SCVTF, 1=UCVTF, 2=FCVTZS, 3=FCVTZU
+IR_OP(SIMD_CVTF,          Vec,        Vec,    None,  Keeps,       Vector, 0)
+// ADDP: v[src1]'s pair sums, then v[src2]'s; 8-byte lanes only with Q = 1
+IR_OP(SIMD_ADDP,          Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Narrow each element of the full source to half its width. width = the SOURCE element size (2, 4, 8), imm = 0=XTN, 1=SQXTUN,
+// 2=SQXTN, 3=UQXTN, flags_op = 0: low half written, high cleared; 1: high half written, low kept (the *2 forms, which read v[dest])
+IR_OP(SIMD_XTN,           Vec,        Vec,    None,  Keeps,       Vector, 0)
+// TBL/TBX: v[dest][i] = table[index[i]]; out of range gives 0 (TBL) or keeps the old lane (TBX, which reads v[dest]).
+// src1 = the first table register, src2 = the index, imm = table registers (1 or 2), flags_op = (is_tbx << 1) | Q
+IR_OP(SIMD_TBL,           Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// ZIP1/ZIP2/UZP1/UZP2/TRN1/TRN2. imm = bits 15:10 of the encoding: 0x06=UZP1, 0x0A=TRN1, 0x0E=ZIP1, 0x16=UZP2, 0x1A=TRN2, 0x1E=ZIP2
+IR_OP(SIMD_PERMUTE,       Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Pairwise max and min: v[src1]'s pairs, then v[src2]'s; with Q = 0 both fit the low 8 bytes. imm = 0=SMAXP, 1=SMINP, 2=UMAXP, 3=UMINP
+IR_OP(SIMD_PAIRMIN,       Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Widening absolute difference. width = the SOURCE element size (1/2/4), imm = 0=SABDL, 1=UABDL, 2=SABAL, 3=UABAL (the last two read
+// v[dest]), flags_op = Q picks the source half; dest is always 128-bit
+IR_OP(SIMD_ABDL,          Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Same-width absolute difference. imm = 0=SABD, 1=UABD
+IR_OP(SIMD_ABD,           Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Widening add and subtract with a narrow second source. width = the SOURCE element size (2/4), imm = 0=SADDW, 1=UADDW, 2=SSUBW,
+// 3=USUBW, flags_op = Q picks the source half
+IR_OP(SIMD_ADDW,          Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Add or subtract and keep the high halves. width = the INPUT element size (2/4/8), imm = 0=ADDHN, 1=RADDHN, 2=SUBHN, 3=RSUBHN,
+// flags_op = Q: 1 writes the high half and keeps the low one (reads v[dest])
+IR_OP(SIMD_ADDHN,         Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Saturating narrowing shift (SQSHRN, UQSHRN, SQRSHRN, UQRSHRN, SQSHRUN, SQRSHRUN). width = the SOURCE element size,
+// imm = operation | (shift << 8), flags_op = Q picks the destination half
+IR_OP(SIMD_SHRN_SAT,      Vec,        Vec,    None,  Keeps,       Vector, 0)
+// Vector x indexed element: MUL, MLA, MLS, SMULL, UMULL, SMLAL, UMLAL, SMLSL, UMLSL, SQDMULH, SQRDMULH, SQDMULL (the accumulating ones
+// read v[dest]). width = the SOURCE element size (1/2/4), imm = operation | (lane << 8)
+IR_OP(SIMD_MUL_ELEM,      Vec,        Vec,    Vec,   Keeps,       Vector, 0)
+// Crypto extensions on the full register: src1 = state, src2 = key (AES) or second operand (PMULL).
+//   imm = 0=AESE, 1=AESD, 2=AESMC, 3=AESIMC, 4=PMULL, 5=PMULL2 (64-bit -> 128-bit), 6/7=PMULL/PMULL2 (eight bytes -> eight halfwords)
+// AES-NI and PCLMULQDQ where the host has them, else the interpreter's tables through CALL_INTERP.
+IR_OP(AES_CRYPTO,         Vec,        Vec,    Vec,   Keeps,       Vector, 0)

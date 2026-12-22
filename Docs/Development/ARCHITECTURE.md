@@ -72,8 +72,9 @@ publication. `BlockFrame.cpp` sizes the scratch frame and selects vector or scal
 `LeanPrescan.hpp` holds the per-op plan Lean makes for a block before compiling it (fold requests, pin plan) and
 `LeanPrescan.cpp` the scans that fill it. `VerificationStores.cpp` collects store footprints for differential
 replay (only under `BIFROST_JIT_VERIFY`). IR construction and optimization are in `IR/Builder.*` and
-`IR/Passes/`; translation is in `IR/Translate/`. `IR/IR.hpp`
-declares `IROp` and `IRInst` and includes the typed parameter structs
+`IR/Passes/`; translation is in `IR/Translate/`. `IR/Ops.def` lists every IR operation, one row each, with what its fields
+hold and what the passes may assume about it; `IR/OpInfo.hpp` makes the `IROp` enum and a lookup table from it. `IR/IR.hpp`
+declares `IRInst` and includes the typed parameter structs
 (`IR/Parameters.hpp`) and their inline factories/readers (`IR/Factories.hpp`).
 
 FrostJIT calls its host only through `Runtime/ExecutionContext.hpp` (guest memory, one

@@ -126,8 +126,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         (!load || !sext_load_requested(inst))) {
         for (size_t i = cur_op_index_ + 1; i < cur_insts_->size() && i <= cur_op_index_ + 5; ++i) {
             const auto& next = (*cur_insts_)[i];
-            if (next.op == IROp::NOP || (next.op == IROp::LOAD_REG && !next.is_fp_load()) ||
-                (next.op == IROp::STORE_REG && !next.is_fp_store()) ||
+            if (next.op == IROp::NOP || next.op == IROp::LOAD_REG || next.op == IROp::STORE_REG ||
                 (next.op == inst.op && next.arm_pc == inst.arm_pc)) continue;
             keep_host_nzcv = next.op == IROp::CSEL || next.op == IROp::BRCOND;
             break;
@@ -858,8 +857,6 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             // cause of `fcvtzs w1, d0; add w19, w19, w1` losing the
             // conversion result: FP_F2I cached vreg 1, then LOAD_REG v34, x1
             // reloaded the stale cpu.regs[1] instead of the cached vreg 1.
-            //
-            // instead of cpu.regs[]. This is used for FP LDR/STR.
             {
                 kill_vreg(inst.dest);
                 // Read only by the CMP that follows, and the register's value
@@ -871,7 +868,7 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                     return 0;
                 }
                 int d;
-                if (rp_mirrors_ && inst.src1 <= 30 && !inst.is_fp_load() && vreg_home_[inst.src1] >= 0 &&
+                if (rp_mirrors_ && inst.src1 <= 30 && vreg_home_[inst.src1] >= 0 &&
                     !vreg_dirty_[inst.src1]) {
                     // A clean copy of the register is in a host register (loaded by the entry, or left by an earlier temporary):
                     // the temporary takes the host register over, and the copy goes (memory still holds the value).
@@ -882,30 +879,20 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                     rp_bind(inst.src1, inst.dest);
                     return 0;
                 }
-                if (inst.src1 <= 31 && !inst.is_fp_load() && vreg_home_[inst.src1] >= 0) {
+                if (inst.src1 <= 31 && vreg_home_[inst.src1] >= 0) {
                     int s = vreg_home_[inst.src1];
                     d = alloc_reg_excluding(s, -1, inst.dest);
                     emit_mov_reg(d, s);
-                } else if (inst.is_fp_load()) {
-                    // FP register: load from cpu.v[src1].lo (or, when the fp
-                    // cache pins src1, the pinned XMM — reg-reg move).
-                    d = alloc_reg(-1, inst.dest);
-                    int xs = vec_xmm(inst.src1);
-                    if (xs >= 0) {
-                        emit_vmovq_xmm_to_gpr(d, xs);
-                    } else {
-                        emit_load(d, CPU_REG, vlo_off(inst.src1));
-                    }
                 } else {
                     d = alloc_reg(rp_mirrors_ && inst.src1 <= 30 ? rp_want_host_[inst.src1] : -1, inst.dest);
                     emit_load_arm(d, inst.src1);
                 }
                 set_vreg_reg(inst.dest, d);
-                if (!inst.is_fp_load()) rp_bind(inst.src1, inst.dest);
+                rp_bind(inst.src1, inst.dest);
             }
             return 0;
         case IROp::STORE_REG:
-            // arm64_reg[dest] = src1. Write to cpu.regs[dest] (or v_lo if is_fp).
+            // arm64_reg[dest] = src1. Write to cpu.regs[dest].
             //
             // Phase 2 (self-loop pins): KEEP dest cached after the
             // store and DEFER the cpu.regs[] write. The value stays in a
@@ -933,13 +920,11 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
             //   * Otherwise (src1 still live): old behavior — eager store to
             //     cpu.regs[dest], kill the dest mapping.
             // src1 itself is never touched (stays cached in its reg).
-            //
-            // instead of cpu.regs[]. This is used for FP LDR/STR.
             {
                 // Keep a written value only where flag preparation and the back edge leave it
                 // intact. Reserve R8 for read-only pins in the narrower loops selected by
                 // select_arch_pins. Never steal another guest register's pin.
-                if (!inst.is_fp_store() && inst.dest <= 30 && keep_store_dest_) {
+                if (inst.dest <= 30 && keep_store_dest_) {
                     int pin = arch_pin_[inst.dest];
                     if (pin >= 0) {
                         int s = ensure_vreg(inst.src1);
@@ -1009,24 +994,12 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                     return 0;
                 }
                 int s = ensure_vreg(inst.src1);
-                if (inst.is_fp_store() && inst.dest <= 30) {
-                    // FP register: store to cpu.v[dest].lo (or, when the fp
-                    // cache pins dest, the pinned XMM — reg-reg move + dirty).
-                    int xd = vec_xmm(inst.dest);
-                    if (xd >= 0) {
-                        emit_vmovq_gpr_to_xmm(xd, s);
-                        vec_cache_mark_dirty(inst.dest);
-                    } else {
-                        emit_store(CPU_REG, vlo_off(inst.dest), s);
-                    }
-                } else {
-                    emit_store_arm(inst.dest, s);
-                }
-                // Kill any stale dest mapping (dest's value is now in cpu.regs/v_lo).
+                emit_store_arm(inst.dest, s);
+                // Kill any stale dest mapping (dest's value is now in cpu.regs).
                 if (inst.dest <= 31) {
                     kill_vreg(inst.dest);
                 }
-                if (!inst.is_fp_store()) rp_bind(inst.dest, inst.src1);
+                rp_bind(inst.dest, inst.src1);
             }
             return 0;
         case IROp::LOAD_MEM: {

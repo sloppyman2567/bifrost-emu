@@ -34,6 +34,14 @@ static uint64_t msr_clobber_cset(uint64_t v) {
     return n << 31 | z << 30 | c << 29 | ov << 28;
 }
 
+// The msr is the first flag setter of a loop: every pass must see its own flags, not the closing subs's.
+static uint64_t msr_loop(uint64_t passes) {
+    uint64_t hits = 0, flags = 0x40000000;
+    __asm__ volatile("1: msr nzcv, %1\n cinc %0, %0, eq\n eor %1, %1, #0x40000000\n subs %2, %2, #1\n b.ne 1b\n"
+                     : "+r"(hits), "+r"(flags), "+r"(passes) : : "cc");
+    return hits;
+}
+
 int main(void) {
     // Repeat so the blocks run as JIT code, not only on first entry.
     for (int iter = 0; iter < 2000; iter++) {
@@ -46,6 +54,7 @@ int main(void) {
             check(got == want, "cmp/msr/add/cset", v, got);
         }
     }
+    check(msr_loop(300) == 150, "msr first in a loop", 300, msr_loop(300));
     if (failures) {
         printf("%d/%d checks failed\n", failures, checks);
         return 1;

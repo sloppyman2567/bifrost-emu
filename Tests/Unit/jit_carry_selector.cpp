@@ -26,8 +26,8 @@ int main() {
             ++failures;
         }
     };
-    auto load = [](unsigned r) { return IRInst::make_load_reg(33, r, false, start); };
-    auto store = [](unsigned r) { return IRInst::make_store_reg(r, 33, false, start + 4); };
+    auto load = [](unsigned r) { return IRInst::make_load_reg(33, r, start); };
+    auto store = [](unsigned r) { return IRInst::make_store_reg(r, 33, start + 4); };
     auto exit = [](uint64_t target) {
         auto op = IRInst::make_brcond({1, target}, start + 8);
         op.aux = 1;
@@ -43,7 +43,7 @@ int main() {
         }
     }
     const auto l = load(1), s = store(1);
-    check("explicit register copy", {IRInst::make_store_reg(2, 1, false), s, out, tail}, true);
+    check("explicit register copy", {IRInst::make_store_reg(2, 1), s, out, tail}, true);
     check("no exit", {l, s, tail}, false);
     check("wrong header", {l, s, out, IRInst::make_brcond_fallthru(start + 4, start + 12)}, false);
     check("conditional tail", {l, s, out, IRInst::make_brcond({1, start}, start + 12)}, false);
@@ -56,8 +56,7 @@ int main() {
     check("six exits", {l, s, out, out, out, out, out, out, tail}, true);
     check("seven exits", {l, s, out, out, out, out, out, out, out, tail}, false);
     check("not a side exit", {l, s, IRInst::make_brcond({1, start + 16}, start + 8), tail}, false);
-    check("fp load", {l, s, IRInst::make_load_reg(34, 1, true), out, tail}, false);
-    check("fp store", {l, s, IRInst::make_store_reg(1, 34, true), out, tail}, false);
+    check("fp move", {l, s, IRInst::make_fp_mov(1, 2, {1}, start + 8), out, tail}, false);
     check("call", {l, s, IRInst::make_bl_call(start + 16, start + 8), out, tail}, false);
     check("interior branch", {l, s, tail, out, tail}, false);
     std::printf("Carry selector: %u/%u passed\n", checks - failures, checks);

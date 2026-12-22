@@ -859,7 +859,7 @@ if (demote_interp) {
         optimize_ir(ir_block);
         sink_flag_setters(ir_block);
     }
-    // Per-op IR parameter contract check (only migrated ops; see IR.hpp).
+    // Each op against its row in Ops.def and its parameter contract.
     // Validates what codegen is about to consume, after the optimizer.
     if (dbg().ir_validate) validate_ir_block(ir_block);
     if (profile_sections_active_ && dbg().pc_hist) note_carry_block(start_pc, ir_block);
@@ -969,8 +969,8 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             const IRInst& op = ir_block.insts[i];
             if (op.op == IROp::BR && i + 1 == ir_block.insts.size()) break;
             if (op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM ||
-                (op.op == IROp::LOAD_REG && !op.is_fp_load())) continue;
-            if (op.op != IROp::STORE_REG || op.is_fp_store() || op.dest >= 31 ||
+                op.op == IROp::LOAD_REG) continue;
+            if (op.op != IROp::STORE_REG || op.dest >= 31 ||
                 i == 0 || ir_block.insts[i - 1].op != IROp::LOAD_MEM ||
                 op.src1 <= 32 || op.src1 >= 4096 || op.src1 != ir_block.insts[i - 1].dest) {
                 copy_pin = -1;
@@ -1011,24 +1011,10 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     if (defer_pc_store()) {
         bool may_call_out = false;
         for (const IRInst& inst : ir_block.insts) {
-            switch (inst.op) {
-                case IROp::NOP: case IROp::IMM: case IROp::GUEST_PC_IMM: case IROp::MOV:
-                case IROp::LOAD_REG: case IROp::STORE_REG:
-                case IROp::LOAD_MEM: case IROp::STORE_MEM:
-                case IROp::ADD: case IROp::SUB: case IROp::MUL:
-                case IROp::AND: case IROp::OR: case IROp::XOR:
-                case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-                case IROp::NOT: case IROp::NEG: case IROp::SEXT: case IROp::ZEXT:
-                case IROp::ADDS: case IROp::SUBS: case IROp::TST:
-                case IROp::CSEL: case IROp::UBFM: case IROp::SBFM:
-                case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
-                case IROp::BR: case IROp::BRCOND: case IROp::BRCOND_FALLTHRU:
-                    break;
-                default:
-                    may_call_out = true;
-                    break;
-            }
-            if (may_call_out) break;
+            const bool branch = op_info(inst.op).kind == OpKind::Branch && inst.op != IROp::BRCOND_SKIP;
+            if (has_trait(inst.op, kInline) || inst.op == IROp::CSEL || branch) continue;
+            may_call_out = true;
+            break;
         }
         // A register-entry block stores the pc after its entry loads, so both entries run it once.
         rp_pc_store_ = may_call_out && rp_entry_;
@@ -1134,9 +1120,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             // verifier compares against.
             bool has_call = false;
             for (const IRInst& inst : ir_block.insts) {
-                if (inst.op == IROp::SVC || inst.op == IROp::BR ||
-                    inst.op == IROp::BL_CALL || inst.op == IROp::BLR_CALL ||
-                    inst.op == IROp::CALL_INTERP) {
+                if (op_info(inst.op).kind == OpKind::Call || inst.op == IROp::BR) {
                     has_call = true;
                     break;
                 }
@@ -1231,7 +1215,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             auto& seed = ops[i];
             auto& load = ops[i + 1];
             const uint16_t addr = seed.dest, arch = seed.src1;
-            if (seed.op != IROp::LOAD_REG || seed.is_fp_load() || addr <= 32 ||
+            if (seed.op != IROp::LOAD_REG || addr <= 32 ||
                 arch >= 31 || arch_pin_[arch] < 0 || load.op != IROp::SIMD_LD16 ||
                 load.src1 != addr || load.arm_pc != seed.arm_pc ||
                 load.ld16_params().count > 1 || load.ld16_params().offset) continue;
@@ -1251,9 +1235,9 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                         // plain arithmetic write to architectural x0.
                         return op.dest == 0 || op.dest > 32;
                     case IROp::LOAD_REG:
-                        return !op.is_fp_load() && op.dest > 32;
+                        return op.dest > 32;
                     case IROp::STORE_REG:
-                        return !op.is_fp_store() && op.dest != arch;
+                        return op.dest != arch;
                     case IROp::SIMD_LOGICAL:
                         return true;
                     case IROp::SIMD_FP_ARITH: case IROp::SIMD_FP_FMA:
@@ -1279,7 +1263,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 const auto& write = ops[j + 3];
                 if (step.op == IROp::IMM && step.imm_value() == 16 &&
                     add.op == IROp::ADD && add.src1 == addr && add.src2 == step.dest &&
-                    write.op == IROp::STORE_REG && !write.is_fp_store() &&
+                    write.op == IROp::STORE_REG &&
                     write.dest == arch && write.src1 == add.dest &&
                     step.arm_pc == store.arm_pc && add.arm_pc == store.arm_pc &&
                     write.arm_pc == store.arm_pc)
@@ -1432,7 +1416,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     }
     // A constant that only the next op reads, and that op is an eager STORE_REG of a guest register (every block but a loop that defers its
     // stores): the store takes the immediate (`mov qword [reg slot], imm32`) and the constant is never put in a register. The guards mirror
-    // the STORE_REG case (Memory.cpp): not a deferred store, not an FP store, and the constant fits a sign-extended imm32.
+    // the STORE_REG case (Memory.cpp): not a deferred store, and the constant fits a sign-extended imm32.
     if (!keep_store_dest_) {
         const size_t count = ir_block.insts.size();
         for (size_t i = 0; i + 1 < count && i < fold_ahead_kind_.size(); i++) {
@@ -1441,7 +1425,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             if (!(im.dest > 32 && im.dest < 4096) || wide_guest_pc(im.imm_value())) continue;
             if (vreg_last_use_op_[im.dest] != static_cast<int>(i + 1)) continue;
             const IRInst& nx = ir_block.insts[i + 1];
-            if (nx.op != IROp::STORE_REG || nx.is_fp_store() || nx.dest > 31 || nx.src1 != im.dest) continue;
+            if (nx.op != IROp::STORE_REG || nx.dest > 31 || nx.src1 != im.dest) continue;
             const int64_t c = static_cast<int64_t>(im.imm_value());
             if (static_cast<int64_t>(static_cast<int32_t>(c)) != c) continue;
             fold_ahead_kind_[i] = 4;
@@ -1465,7 +1449,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 note_vreg_use(static_cast<uint16_t>(rp_entry_guest_[e]), static_cast<uint16_t>(ir_block.insts.size() - 1));
         for (size_t i = 0; i < ir_block.insts.size(); i++) {
             const IRInst& inst = ir_block.insts[i];
-            if (inst.op == IROp::LOAD_REG && !inst.is_fp_load() && inst.src1 <= 30)
+            if (inst.op == IROp::LOAD_REG && inst.src1 <= 30)
                 note_vreg_use(inst.src1, static_cast<uint16_t>(i));
         }
     }
@@ -1502,7 +1486,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
             if (op.op == IROp::LOAD_MEM && nx.op == IROp::FMOV_G2F && nx.src1 == op.dest &&
                        (op.load_mem_params().width == 4 || op.load_mem_params().width == 8)) {
                 fp_load_[i] = 1;  // the emitter checks the cache
-            } else if (op.op == IROp::LOAD_REG && !op.is_fp_load() && op.src1 <= 30 &&
+            } else if (op.op == IROp::LOAD_REG && op.src1 <= 30 &&
                        nx.op == IROp::SUBS && nx.src2 == op.dest && nx.src1 != op.dest &&
                        (nx.dest == 0 || (nx.dest > 32 && nx.dest < 4096 && nx.dest != op.dest &&
                                          vreg_last_use_op_[nx.dest] <= static_cast<int>(i + 1)))) {
@@ -1525,60 +1509,21 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     {
         bool flag_setter_seen = false;
         for (const IRInst& inst : ir_block.insts) {
-            bool consumer = false;
-            switch (inst.op) {
-                // A synchronous fault exposes the incoming NZCV to the
-                // signal handler even when the successful path overwrites
-                // it before any explicit reader. Match emit_memory_guard.
-                case IROp::LOAD_MEM: case IROp::STORE_MEM:
-                case IROp::SIMD_LD16: case IROp::SIMD_ST16:
-                case IROp::SIMD_STRUCT_MEM: case IROp::SIMD_STRUCT_LANE:
-                case IROp::ATOMIC: case IROp::LDXR_FAST:
-                case IROp::STXR_FAST: case IROp::STLR_FAST:
-                    consumer = true;
-                    break;
-                // An interpreter step or a memory helper: the instruction can read NZCV or fault.
-                case IROp::CALL_INTERP: case IROp::SIMD_NATIVE_STRUCT:
-                    consumer = true;
-                    break;
-                case IROp::MRS:
-                    consumer = inst.mrs_reg() == SystemOp::NZCV;
-                    break;
-                case IROp::MSR:
-                    consumer = is_flag_op(inst.msr_reg());
-                    break;
-                case IROp::FP_CMP:
-                    consumer = inst.fp_cmp_params().conditional;
-                    break;
-                case IROp::CSEL: case IROp::CSINC: case IROp::CSINV: case IROp::CSNEG:
-                case IROp::ADCS: case IROp::SBCS: case IROp::CCMP:
-                case IROp::FP_CSEL: case IROp::BRCOND: case IROp::BRCOND_SKIP:
-                    consumer = true;
-                    break;
-                case IROp::BRCOND_FALLTHRU:
-                    consumer = inst.fallthru_params().edge != FollowedEdge::None;  // a callback stop sees the flags
-                    break;
-                case IROp::BRCOND_ZERO: case IROp::BRCOND_BIT:
-                    // A mid-block exit leaves with NZCV visible to its target; the branch that ends the block is the loop's own edge.
-                    consumer = inst.aux == 1 && !flag_setter_seen && !exit_flags_dead(inst.branch_target());
-                    break;
-                default:
-                    break;
-            }
+            // A synchronous fault exposes the incoming NZCV to the
+            // signal handler even when the successful path overwrites
+            // it before any explicit reader. Match emit_memory_guard.
+            // An interpreter step or a memory helper can also read NZCV.
+            bool consumer = has_trait(inst.op, kFaults) || inst.reads_nzcv();
+            if (inst.op == IROp::BRCOND_FALLTHRU)
+                consumer = inst.fallthru_params().edge != FollowedEdge::None;  // a callback stop sees the flags
+            // A mid-block exit leaves with NZCV visible to its target; the branch that ends the block is the loop's own edge.
+            if (inst.op == IROp::BRCOND_ZERO || inst.op == IROp::BRCOND_BIT)
+                consumer = inst.aux == 1 && !flag_setter_seen && !exit_flags_dead(inst.branch_target());
             if (consumer && !flag_setter_seen) {
                 flags_loop_carried_ = true;
                 break;
             }
-            switch (inst.op) {
-                case IROp::ADDS: case IROp::SUBS:
-                case IROp::ADCS: case IROp::SBCS:
-                case IROp::TST: case IROp::TST_ZERO:
-                case IROp::CCMP: case IROp::FP_CMP:
-                    flag_setter_seen = true;
-                    break;
-                default:
-                    break;
-            }
+            flag_setter_seen |= inst.writes_nzcv();
         }
     }
     // ── Compile IR ───────────────────────────────────────────────
@@ -1693,9 +1638,6 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 release(inst.src1);
                 if (inst.src2 != inst.src1) release(inst.src2);
             }
-            if (inst.aux > 31 && (inst.op == IROp::LOAD_REG ||
-                    (inst.aux != inst.src1 && inst.aux != inst.src2)))
-                release(inst.aux);
         }
         // Dead-scratch-dest drop: if THIS op's dest is a scratch vreg
         // (33+) whose last use is at-or-before this op — never read as a
@@ -1704,7 +1646,7 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         // spill) so it neither occupies a host reg for the rest of the
         // block nor gets written back by the epilogue's flush. Exact
         // because vreg numbers are block-local unique-per-definition
-        // (VregAlloc monotonic) and the use-scan covers src1/src2/aux.
+        // (VregAlloc monotonic) and the use-scan covers src1 and src2.
         if (inst.dest > 32 && inst.dest < 4096 &&
             vreg_last_use_op_[inst.dest] <= static_cast<int>(i)) {
             kill_vreg(inst.dest);

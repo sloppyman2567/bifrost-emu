@@ -345,14 +345,14 @@ inline uint16_t load_arm_reg(IRBlock& b, uint8_t ar, bool is_sp = false) {
         return load_imm(b, 0);
     }
     uint16_t v = g_alloc.alloc();
-    b.insts.push_back(IRInst::make_load_reg(v, ar, false));
+    b.insts.push_back(IRInst::make_load_reg(v, ar));
     return v;
 }
 // Write a vreg to an ARM64 reg.
 // `is_sp` controls reg-31 mapping (same as load_arm_reg).
 inline void store_arm_reg(IRBlock& b, uint8_t ar, uint16_t v, bool is_sp = false) {
     if (ar == 31 && !is_sp) return;  // XZR — discard
-    b.insts.push_back(IRInst::make_store_reg(ar, v, false));
+    b.insts.push_back(IRInst::make_store_reg(ar, v));
 }
 // Zero-extend a value to 32 bits (sf=0) or pass-through (sf=1).
 // Always emitted: optimize_ir's Pass 0b drops it when the value fits.

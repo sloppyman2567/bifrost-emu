@@ -1000,8 +1000,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                     if (next == IROp::IMM || next == IROp::MOV || next == IROp::LOAD_REG ||
                         next == IROp::ADD || next == IROp::NOP) continue;
                     branch_follows = next == IROp::BRCOND || next == IROp::BRCOND_FALLTHRU ||
-                        next == IROp::CSEL || next == IROp::CSINC || next == IROp::CSINV ||
-                        next == IROp::CSNEG;  // these read host flags directly
+                        next == IROp::CSEL;  // these read host flags directly
                     break;
                 }
             }

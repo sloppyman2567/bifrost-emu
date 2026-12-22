@@ -146,6 +146,14 @@ A new history section can make an older "not measured" or "next section" line wr
   the steps; a temporary `cmp host, [cpu.regs]; je; ud2` per claimed copy after the fix-ups (not kept) is how that bug was found.
 - `IR/` owns typed instructions, translation, optimization and validation.
   Factories/readers are the parameter contract.
+- `IR/Ops.def` has one row per op and makes the `IROp` enum, the names and the `OpInfo` table (`IR/OpInfo.hpp`): what `dest`,
+  `src1` and `src2` hold (a value, a guest register number, a vector register number), what the op does to NZCV, its kind and its traits. The
+  passes and planners ask it. Do not add another switch that lists which ops write a register, fault, read NZCV or are plain integer
+  code; a local list is only for what one emitter can do. X5, V5 and vreg 5 are all the number 5, so ask `dest_operand()`,
+  `src1_operand()` or `src2_operand()` before using a field as a vreg. A trait is a promise its readers rely on: before giving
+  an op `kInline`, read them (`nzcv_lazy_safe_op`, `carry_preserves_lr`, `rp_select_entry`, `scan_covered_guards`,
+  `loop_allows_extra_pins`, `hot_carry_loop`, `sink_flag_setters`, the deferred pc store). Rows that contradict themselves do not compile, and
+  `BIFROST_IR_VALIDATE=1` reports a field that can't hold what its row says.
 - `CodeGen/` owns operation emission; `Backend/` owns host instruction encoding;
   `RegisterAlloc/` owns scalar mappings and spills; `Runtime/` owns dispatch,
   caching, fault recovery and profiling. Sparse host-side tables (fault sites,
@@ -250,7 +258,7 @@ A new history section can make an older "not measured" or "next section" line wr
   constants, which nothing may write before the last of them). It runs only while an op of `cur_insts_` compiles (`nzcv_scan_ok_`), never in the
   epilogue. The recipe travels in `GuardState`, so a deferred tail sees the one of its access; `emit_memory_fault_exit` commits the registers and then
   recomputes. Anything else compiled while a recipe is pending (and the unguarded LOAD_MEM/STORE_MEM fallback, whose helper can raise a guest fault)
-  calls `resolve_nzcv_lazy` first. Add an op to `nzcv_lazy_safe_op` only if it cannot exit, call out, read NZCV or fault except through
+  calls `resolve_nzcv_lazy` first. It takes the `kInline` ops that keep NZCV: none of them may exit, call out, read NZCV or fault except through
   `emit_memory_fault_exit`. `jit_nzcv_fault` covers every setter form; removing the recompute fails it.
 - `sink_flag_setters` (IR/Passes/Optimize.cpp, after `optimize_ir`, never with BRCOND_SKIP) moves a compare or test down to the access, branch or
   select that ends a run of plain integer ops, which would overwrite RFLAGS. It never crosses an access, so a fault still sees the setter's
@@ -468,16 +476,17 @@ A new history section can make an older "not measured" or "next section" line wr
 
 ## State and publication contracts
 
-- Every op that writes an architectural GPR directly must update the optimizer's
-  forwarding cache and `writes_arch_gpr_directly()` pin-selection predicate.
+- An op that writes an architectural GPR directly has a `Value` destination in `Ops.def` and a guest register's number in `dest`: the
+  forwarding cache and pin selection follow from that (`IRInst::writes_gpr_directly`).
   Flags-only ops such as CCMP/CCMN do not write placeholder GPR destinations, and an op's FP-register form
   (`FP_F2I_FIXED` with `fp_reg`: `fcvtzs s0, s1 [, #fbits]`) writes Vn, so it claims Xn in neither: a later
   `x0` read skipped the store before it and DSE dropped that store. `jit_int_fp_conv` covers it.
 - After a direct write, vregs 0-31 name values in the forwarding tables, so `STORE_REG` to a register also drops every
   cache entry, copy and constant held for that register's own vreg. Without it `umov x5; mov x8, x5; mov x5, #0x3f`
   gave x8 the new x5 (zstd -12 crashed). `jit_fwd_direct_write` covers it.
-- An IR op that reads or writes `cpu.regs[]` by index instead of through vregs must be a barrier in `optimize_ir`'s forwarding pass and its
-  dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls), or force the block-wide forwarding veto, which only an LSE `ATOMIC` does (`kAtomExclusiveOr` names its registers as vregs and does not).
+- An IR op that reads or writes `cpu.regs[]` by an index its fields don't name must have `kAnyGpr` in `Ops.def`, which makes it a barrier in
+  `optimize_ir`'s forwarding pass and its dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls, `ATOMIC`). One that names it in `src1`
+  has `Gpr` there. An LSE `ATOMIC` also forces the block-wide forwarding veto (`kAtomExclusiveOr` names its registers as vregs and does not).
   `LDXR/STXR/STLR_FAST` use vregs and need neither; `jit_llsc_native` covers registers across them in one block.
 - A pre-call pinned-vector writeback must include values written anywhere in a
   loop block, including writes after the call that carry into the next iteration
