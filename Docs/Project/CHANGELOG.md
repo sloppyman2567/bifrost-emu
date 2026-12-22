@@ -8,74 +8,15 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.2.0] — lighter memory checks, ETC2 textures on the GPU and a faster disk cache (2026-12-21)
+## [2.2.0] — Firefox, files shared with your desktop and less stutter on AMD cards (2026-12-21)
 
-### FrostJIT
+### Highlights
 
-Most of these speedups come from small tests. Umamusume is the only game we've compared.
-
-- Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about
-  35% less CPU time. On systems that block `userfaultfd`, the checks stay on.
-- The checks that remain cost less: FrostJIT strips a pointer's tag only when the check fails. Small Android test programs
-  used about 4% to 11% fewer CPU cycles. Set `BIFROST_LAZY_TAG=0` to turn off both changes and compare.
-- Translated code is smaller, so more of it fits in the CPU's code cache. On Umamusume's home screen the main thread used
-  about 11% less CPU time per frame. The game still runs at 30 FPS there, and its short hitches haven't changed.
-- The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while
-  the program runs normally. A long Java test took 3% longer while filling, down from 52%, and 7% less time
-  once the cache was full.
-- Code loaded from the cache now speeds up like any other code once it runs often. The cache may use 1 GB per app,
-  up from 512 MB. Old cache files are rebuilt on the next launch.
-- Setting a bit that is already set, with ARM's older atomic instructions, no longer takes a lock. It is about twice as
-  fast. Umamusume does this constantly.
-- Setting one lane of a vector and adding neighbouring lanes, which Unity uses for 3D math, run directly instead of
-  through a slower helper. They're 7 to 15 times faster.
-- Code that compares something, does a little math and then branches needs less bookkeeping. Copies of one Umamusume loop ran
-  1% to 17% faster.
-- Vector code can move individual elements between registers and load or store either
-  64-bit lane without leaving the compiled block. Conditional selects and temporary
-  register updates also need fewer trips to memory.
-- FrostJIT can keep integer values in registers through some vector helper
-  calls. It also skips intermediate writes across short guest calls when
-  it can recover the right values at each exit.
-- Unsigned 64-bit conversions and conditional selects can keep more values in
-  registers. Unsigned comparisons can test saved flags directly.
-- Scalar floating-point operations can keep more integer values in registers
-  while they use temporary registers.
-- FrostJIT can put a result in a spare register when a later instruction
-  will need its usual register. This saves copies and stack accesses in some loops.
-- Conditional selects that produce zero or one, variable shifts and scalar
-  integer-to-float conversions can keep more values in registers.
-- FrostJIT can keep a temporary in a spare register across vector immediates.
-  It also skips a stack write after the final test of some loop counters.
-- Loops over tagged Android pointers keep the tag-stripping count in a spare register, and a load
-  and store to the same address strip the tag once. CoreMark's list-reversal loop runs 12 x86
-  instructions per pass instead of 15. Timings didn't change measurably.
-- Fixed a loop that could write to or read from the wrong address. It took a rare mix: a pointer that moves inside the loop, a
-  vector instruction that needs a helper, and a 16-byte load or store after it. It could affect Android apps and Linux programs.
-- Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
-  with `userfaultfd`.
-- Fixed ARM instructions that ran without an error but gave wrong results:
-  - Floating-point math now follows the rounding mode and flush-to-zero setting the program picks.
-  - Programs that read the CPU's timer directly get the time instead of 0.
-  - `dc zva` clears memory and the flag instructions (`cfinv`, `axflag`, `xaflag`) change the flags. Both did nothing before.
-- Instructions and system registers that FrostJIT doesn't support now stop the program with an illegal instruction error, as on
-  a real CPU, instead of being skipped.
-- If another program shortens a file that the guest has mapped, the guest gets the error. Bifrost used to crash.
-
-### Graphics
-
-- Fixed stutter in Android games that load ETC2 textures through OpenGL ES on AMD cards, such as Umamusume.
-  Bifrost now decodes these textures on the graphics card. A 2048x2048 one used to block the game for
-  about 54 ms and now takes under 1 ms of the game's time.
-- Some Unity games avoid ETC2 when the graphics card's name contains AMD, so Bifrost leaves AMD out of the name.
-- Both are on by default for Android apps. To turn them off, use **Decode ETC2 textures on the GPU** in the
-  app's settings.
-- Common OpenGL binding calls do less CPU work. Android apps can map buffers
-  independently in separate EGL contexts, even when the buffer numbers match.
-- Fixed range mapping through `glMapBufferRangeEXT` and restored the GL error
-  for unbinding an invalid texture target.
-- Frame traces show how long Bifrost waited for the Android display deadline
-  separately from the buffer swap.
+- Firefox opens web pages. Downloads, uploads and copying pictures work too.
+- Everything your Android apps save is in one folder on your PC, `~/Bifrost`.
+- Android games that load ETC2 textures on AMD cards, such as Umamusume, stutter less.
+- Asgard opens in a normal window on a desktop, and tells you more often why an app crashed.
+- We compared Bifrost with real Linux and fixed over 100 wrong answers. Programs stop when you ask them to, and file locks work.
 
 ### Android apps
 
@@ -98,33 +39,6 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - The last picture before an app goes quiet is no longer dropped when the desktop is busy.
 - Apps can read their files again when they open them with permission bits they don't need. Linux ignores those bits, but
   Bifrost refused to open the file. TrickCal does this. It gets further now, but still crashes.
-- Removing `folder/.` no longer deletes the folder. Linux refuses it, and so does Bifrost now.
-- Six less common file calls (`preadv2`, `pwritev2`, `copy_file_range`, `sync_file_range`, `readahead` and `fadvise64`) work
-  on the program's own file. They used the wrong file number, so they failed, and could have hit a file Bifrost itself had open.
-- A program and the child processes it starts now really share the memory they ask to share. Each used to get its own copy.
-- `close_range`, which programs use to close leftover files before they start another program, now works. It closed nothing
-  when asked for "everything from here up", and closed files at once that should only close later.
-- Files in `/proc` look like they do on Linux: read-only, on the `proc` file system and with a size of 0. Bifrost said anyone
-  could change them.
-
-### Linux programs
-
-We compared Bifrost with Linux itself: 326 small questions, and part of the Linux Test Project, the kernel's own test
-collection. Most of these fixes help Android apps too.
-
-- A program that is waiting now stops when you ask it to. A normal `kill` or closing its terminal could do nothing, and only
-  a forced kill worked. Signals that arrive just before a program goes to sleep are no longer lost.
-- File locks work between programs. Databases such as SQLite use them so that two programs can't write at once. A lock could
-  vanish when a program stopped using shared memory on the file, stay after the file was closed, or not be supported at all.
-- Shells can manage jobs: process groups are real, `kill` reaches a whole group, and Ctrl+C goes to the job in front.
-- A program sees its real process number instead of 1, so it matches what its child processes see.
-- Bifrost no longer says "done" for things it didn't do. It now does them (locking memory, wiping memory in a child process,
-  priorities) or refuses as Linux does (setting the clock, changing the computer's name, sealing memory).
-- Asking which parts of memory are loaded, with a size that was too big, no longer writes over the program's own memory.
-- Changing a file's permissions with the newest call for it (`fchmodat2`) no longer reaches outside the app's own folder.
-- Using a file or network connection after closing it is always an error. It could reach one that Bifrost itself had open.
-- A program in its own root folder can create sockets there, which D-Bus and similar services need.
-- A program that looks up its own memory use in `/proc` sees its own numbers. It saw Bifrost's memory, and a size of 65 TB.
 
 ### Installing and using Asgard
 
@@ -154,6 +68,86 @@ collection. Most of these fixes help Android apps too.
 - The website and install guide start with the ready-made installer, and `sh install.sh` for building from source. The website's front page
   plays a Subway Surfers clip.
 - The **Bifrost updates** window now fits its whole message. It used to cut off the top and bottom lines.
+
+### Graphics
+
+- Fixed stutter in Android games that load ETC2 textures through OpenGL ES on AMD cards, such as Umamusume.
+  Bifrost now decodes these textures on the graphics card. A 2048x2048 one used to block the game for
+  about 54 ms and now takes under 1 ms of the game's time.
+- Some Unity games avoid ETC2 when the graphics card's name contains AMD, so Bifrost leaves AMD out of the name.
+- Both are on by default for Android apps. To turn them off, use **Decode ETC2 textures on the GPU** in the
+  app's settings.
+- Common OpenGL binding calls do less CPU work. Android apps can map buffers
+  independently in separate EGL contexts, even when the buffer numbers match.
+- Fixed range mapping through `glMapBufferRangeEXT` and restored the GL error
+  for unbinding an invalid texture target.
+- Frame traces show how long Bifrost waited for the Android display deadline
+  separately from the buffer swap.
+
+### Linux programs
+
+We compared Bifrost with Linux itself: 326 small questions, and part of the Linux Test Project, the kernel's own test
+collection. Most of these fixes help Android apps too.
+
+- A program that is waiting now stops when you ask it to. A normal `kill` or closing its terminal could do nothing, and only
+  a forced kill worked. Signals that arrive just before a program goes to sleep are no longer lost.
+- File locks work between programs. Databases such as SQLite use them so that two programs can't write at once. A lock could
+  vanish when a program stopped using shared memory on the file, stay after the file was closed, or not be supported at all.
+- Shells can manage jobs: process groups are real, `kill` reaches a whole group, and Ctrl+C goes to the job in front.
+- A program sees its real process number instead of 1, so it matches what its child processes see.
+- Bifrost no longer says "done" for things it didn't do. It now does them (locking memory, wiping memory in a child process,
+  priorities) or refuses as Linux does (setting the clock, changing the computer's name, sealing memory).
+- Asking which parts of memory are loaded, with a size that was too big, no longer writes over the program's own memory.
+- Changing a file's permissions with the newest call for it (`fchmodat2`) no longer reaches outside the app's own folder.
+- Using a file or network connection after closing it is always an error. It could reach one that Bifrost itself had open.
+- A program in its own root folder can create sockets there, which D-Bus and similar services need.
+- A program that looks up its own memory use in `/proc` sees its own numbers. It saw Bifrost's memory, and a size of 65 TB.
+- Removing `folder/.` no longer deletes the folder. Linux refuses it, and so does Bifrost now.
+- Six less common file calls (`preadv2`, `pwritev2`, `copy_file_range`, `sync_file_range`, `readahead` and `fadvise64`) work
+  on the program's own file. They used the wrong file number, so they failed, and could have hit a file Bifrost itself had open.
+- A program and the child processes it starts now really share the memory they ask to share. Each used to get its own copy.
+- `close_range`, which programs use to close leftover files before they start another program, now works. It closed nothing
+  when asked for "everything from here up", and closed files at once that should only close later.
+- Files in `/proc` look like they do on Linux: read-only, on the `proc` file system and with a size of 0. Bifrost said anyone
+  could change them.
+
+### FrostJIT
+
+Most of these speedups come from small tests. Umamusume is the only game we've compared.
+
+- Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about
+  35% less CPU time. On systems that block `userfaultfd`, the checks stay on.
+- The checks that remain cost less: FrostJIT strips a pointer's tag only when the check fails. Small Android test programs
+  used about 4% to 11% fewer CPU cycles. Set `BIFROST_LAZY_TAG=0` to turn off both changes and compare.
+- Translated code is smaller, so more of it fits in the CPU's code cache. On Umamusume's home screen the main thread used
+  about 11% less CPU time per frame. The game still runs at 30 FPS there, and its short hitches haven't changed.
+- The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while
+  the program runs normally. A long Java test took 3% longer while filling, down from 52%, and 7% less time
+  once the cache was full.
+- Code loaded from the cache now speeds up like any other code once it runs often. The cache may use 1 GB per app,
+  up from 512 MB. Old cache files are rebuilt on the next launch.
+- Setting a bit that is already set, with ARM's older atomic instructions, no longer takes a lock. It is about twice as
+  fast. Umamusume does this constantly.
+- Setting one lane of a vector and adding neighbouring lanes, which Unity uses for 3D math, run directly instead of
+  through a slower helper. They're 7 to 15 times faster.
+- Code that compares something, does a little math and then branches needs less bookkeeping. Copies of one Umamusume loop ran
+  1% to 17% faster.
+- More values stay in registers around vector code, conversions, conditional selects, shifts, loop counters and short calls,
+  so translated code copies less and goes to memory less.
+- Loops over tagged Android pointers keep the tag-stripping count in a spare register, and a load
+  and store to the same address strip the tag once. CoreMark's list-reversal loop runs 12 x86
+  instructions per pass instead of 15. Timings didn't change measurably.
+- Fixed a loop that could write to or read from the wrong address. It took a rare mix: a pointer that moves inside the loop, a
+  vector instruction that needs a helper, and a 16-byte load or store after it. It could affect Android apps and Linux programs.
+- Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
+  with `userfaultfd`.
+- Fixed ARM instructions that ran without an error but gave wrong results:
+  - Floating-point math now follows the rounding mode and flush-to-zero setting the program picks.
+  - Programs that read the CPU's timer directly get the time instead of 0.
+  - `dc zva` clears memory and the flag instructions (`cfinv`, `axflag`, `xaflag`) change the flags. Both did nothing before.
+- Instructions and system registers that FrostJIT doesn't support now stop the program with an illegal instruction error, as on
+  a real CPU, instead of being skipped.
+- If another program shortens a file that the guest has mapped, the guest gets the error. Bifrost used to crash.
 
 ### Library
 
