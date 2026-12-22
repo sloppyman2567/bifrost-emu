@@ -8,7 +8,7 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.2.0] — Firefox, files shared with your desktop and less stutter on AMD cards (2026-12-21)
+## [2.2.0] — Firefox, files shared with your desktop and less stutter on AMD cards (2026-12-22)
 
 ### Highlights
 
