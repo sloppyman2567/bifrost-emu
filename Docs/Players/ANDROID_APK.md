@@ -107,6 +107,10 @@ Asgard stores the sign-in unencrypted. Keep your Android data folder private.
 - **Asgard not found?** [Check your installation and PATH](INSTALL.md#if-something-goes-wrong).
 - **Stuck on Starting?** Right-click the game or press **Y** and choose **Last session**. Preparing the game can take time,
   especially after an update. **Open full log** shows what happened.
+- **It crashed?** The red line under the game says why, and clicking it shows more. **Copy report** copies the details
+  so you can paste them into a GitHub issue. Bifrost takes out your user name, mail address and web addresses, but look
+  it over before you post it.
+- **Looking for a file you saved?** Right-click the app, or open the **Library menu**, and choose **Open saved files**.
 - **No window?** Start from a Linux desktop, not a text console. Android windows need SDL3.
 - **Can't find a game?** Choose **Library menu → Desktop layout** and search by title or package name.
   To switch back, click **Library menu → Gamepad layout** or open the menu with **Alt+L**.

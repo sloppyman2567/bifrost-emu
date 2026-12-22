@@ -1434,6 +1434,7 @@ class LauncherLibraryTests(unittest.TestCase):
         crash = [{"key": "signal"}]; ads = [{"key": "ads"}, {"key": "play"}]
         self.assertEqual(explain({"state": "failed", "exit_code": 139}, crash)[0], "Crashed in native code")
         self.assertEqual(explain({"state": "failed", "exit_code": 1}, [{"key": "java"}])[0], "Crashed in Java code")
+        self.assertEqual(explain({"state": "failed", "exit_code": 139})[0], "Crashed in native code")    # SIGSEGV, no log line
         self.assertEqual(explain({"state": "interrupted"})[0], "Ended unexpectedly")
         # An app that exits with status 0 is quiet unless it quit on a failed Google Play licence check (Flying Gorilla).
         licence = [{"key": "license"}]
@@ -2414,6 +2415,45 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual((running["Stop"], running["Last session"], running["Clear data…"], running["Uninstall…"]),
                          (True, True, False, False))
         self.assertFalse(items(dict(self.app(1), error="damaged"))["Play"])
+
+    def test_saved_files_open_from_the_apps_menu_and_the_library_menu(self):
+        import android_gamepad
+        home = self.root / "home"; opened = []
+        self.window.open_path = lambda path: opened.append(str(Path(path).relative_to(home)))
+        app = self.app(1); entries = lambda: [a for a in self.window.build_menu(app).actions() if "saved" in a.text() or "downloads" in a.text()]
+        library = lambda: {row.name.text(): row for row in self.window.sheet.rows}
+        with patch.object(Path, "home", return_value=home):
+            self.assertEqual(entries(), [])                                      # nothing saved yet: no entry that opens nothing
+            self.window.launcher_menu(); self.settle()
+            self.assertFalse(library()["Open saved files"].isEnabled()); self.window.sheet.close_sheet(); self.settle()
+            (home / "Bifrost/Downloads" / app["label"]).mkdir(parents=True)
+            self.assertEqual([a.text() for a in entries()], ["Open saved files"]); entries()[0].trigger()
+            (home / "Bifrost/Pictures" / app["label"]).mkdir(parents=True)
+            self.assertEqual([a.text() for a in entries()], ["Open downloads", "Open saved pictures"]); entries()[1].trigger()
+            self.window.launcher_menu(); self.settle()
+            self.assertTrue(library()["Open saved files"].isEnabled()); self.window.sheet.close_sheet(); self.settle()
+            with patch.object(android_gamepad, "in_game_mode", return_value=True):  # no file manager to see there
+                self.assertNotIn("Open saved pictures", [entry[0] for entry in self.window.menu_entries(app)])
+        self.assertEqual(opened, [f"Bifrost/Downloads/{app['label']}", f"Bifrost/Pictures/{app['label']}"])
+
+    def test_a_crash_says_what_was_missing_and_copies_a_report(self):
+        from test_android_crash import PICKER, ended
+        log = self.root / "session/stdout.log"; log.parent.mkdir(); log.write_text("\n".join(ended(*PICKER)))
+        app = self.app(1, state="failed", exit_code=1, session_id="crash", log=str(log), started_at=time.time() - 90, ended_at=time.time())
+        with patch.object(self.launcher, "session_log", return_value=str(log)):
+            self.assertEqual(self.launcher.session_ending(app["session"])[0], "Hit a missing feature")
+            self.window.apps = [app]; self.window.render(True); self.window.open_drawer(app["package"]); self.settle()
+            self.assertIn("tried to pick a photo", self.window.drawer_body.text())
+            self.assertTrue(self.window.copy_report.isVisible())
+            self.window.copy_report.click()
+            report = self.qt.clipboard().text()
+            self.assertIn("The app tried to pick a photo, and Bifrost can't do that yet.", report)
+            self.assertIn("ActivityNotFoundException", report)
+            self.assertIn("Report copied", self.window.notice_text.text())
+            log.unlink(); self.window.copy_report.click()
+            self.assertIn("log is gone", self.window.notice_text.text())
+            log.write_text(""); app["session"].update(state="exited", exit_code=0); self.window.update_drawer(force=True)
+            self.assertFalse(self.window.copy_report.isVisible())                   # nothing went wrong
 
     def test_polling_slows_when_idle_and_stops_while_minimized(self):
         from android_launcher import poll_wait

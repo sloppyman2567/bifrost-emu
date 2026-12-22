@@ -7,6 +7,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import stat
 import struct
@@ -15,12 +16,14 @@ import sys
 import tempfile
 import time
 
+import android_crash
 import android_gamepad
 import android_paths
 from android_package import PACKAGE, ROOT
 from android_settings import (BACK_KEYS, ENTER_KEYS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               load as load_settings, save as save_settings)
+from android_processes import media_destinations, shared_folder
 from android_sessions import session_log
 
 ACTIVE = ("preparing", "starting", "running", "stopping")
@@ -393,21 +396,32 @@ def log_findings(lines):
     return [found[key] for key, _, _ in SIGNATURES if key in found]
 
 
-def read_findings(path, limit=16 * 1024 * 1024):
+def read_log(path, limit=16 * 1024 * 1024):
+    """The lines of a session's log, or of its end when it is very long."""
     with Path(path).open("rb") as stream:
         size = stream.seek(0, 2)
         stream.seek(max(0, size - limit))
         if size > limit: stream.readline()
-        return log_findings(stream.read().decode(errors="replace").splitlines())
+        return stream.read().decode(errors="replace").splitlines()
 
 
+def read_findings(path):
+    lines = read_log(path)
+    findings, crash = log_findings(lines), android_crash.finding(lines)
+    return [crash] + [item for item in findings if item["key"] != "java"] if crash else findings
+
+
+NATIVE_ADVICE = ("The app's native code, or Bifrost running it, hit a fault. Try again; if it keeps happening, copy the report and "
+                 "send it in.")
+FAULTS = {128 + number for number in (signal.SIGILL, signal.SIGABRT, signal.SIGBUS, signal.SIGFPE, signal.SIGSEGV)}
 # Which findings can explain a run ending, in order, with what the card says and what to try. Ad and Play services
 # errors are not here: games usually keep running through them.
 CAUSES = (
     ("window", "Couldn't open a window", None),     # its advice depends on the log line: window_advice
-    ("crash", "Crashed in native code", "The app's native code hit a fault. Try again; if it keeps happening, the log shows where."),
-    ("signal", "Crashed in native code", "The app's native code hit a fault. Try again; if it keeps happening, the log shows where."),
-    ("java", "Crashed in Java code", "The app hit an unhandled error. Try again; if it keeps happening, the log shows where."),
+    ("crash", "Crashed in native code", NATIVE_ADVICE),
+    ("signal", "Crashed in native code", NATIVE_ADVICE),
+    ("missing", "Hit a missing feature", None),     # android_crash.finding says which
+    ("java", "Crashed in Java code", "The app hit an error it didn't handle. Try again; if it keeps happening, copy the report and send it in."),
     ("anr", "Stopped responding", "The app stopped responding and was ended. Try again; slow first launches can do this."),
     ("license", "Play licence check failed",
      "This app asks the Google Play Store to confirm it was installed from Play. Bifrost has no Play Store, so the check "
@@ -445,12 +459,31 @@ def explain_ending(session, findings=(), self_killed=False):
         return "Ended unexpectedly", "Asgard lost track of this session, for example after a restart or if it was killed. Try again."
     for key, line, advice in CAUSES:
         if key not in found: continue
-        if advice is None: advice = window_advice(next((item.get("example") for item in findings if item.get("key") == key), None))
+        item = next(item for item in findings if item.get("key") == key)
+        if item.get("what"): advice = f"{item['what']} {item['next']}"
+        elif advice is None: advice = window_advice(item.get("example"))
         return line, advice
     if session.get("error"): return "Couldn't start", "The app did not get as far as opening. Try again; the log shows why."
     if self_killed: return None
     if code == 137: return "Ended from outside", "Something outside the app ended it, such as low memory or another program. Try again."
-    return "Last run failed", "The log shows no known cause. Try again, or open the log for details."
+    if code in FAULTS: return "Crashed in native code", NATIVE_ADVICE
+    return "Last run failed", "The log shows no known cause. Try again; if it keeps happening, copy the report and send it in."
+
+
+def crash_report(app, version):
+    """The last run's report for the person to send (android_crash.report)."""
+    session = app["session"]; described = describe_session(session)
+    return android_crash.report({**app, "version": app.get("version_name")}, described["outcome"], described["duration"],
+                                session.get("exit_code"), read_log(session_log(session)), version)
+
+
+def saved_folders(app):
+    """(menu entry, folder) for each folder of ~/Bifrost that holds files this app saved."""
+    found = {}
+    for label in (app.get("label"), None):
+        for kind, path in media_destinations(label, app["package"]).items():
+            if path.is_dir(): found.setdefault("Open downloads" if kind == "Download" else "Open saved pictures", path)
+    return [("Open saved files", *found.values())] if len(found) == 1 else sorted(found.items())
 
 
 def quit_reason(log_path):
@@ -2183,6 +2216,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 *([("Set up Asgard…", self.setup_asgard, True, "")] if setup else []),
                 ("Install APK…", self.install, True, ""), ("Google account…", self.google_account, True, ""),
                 ("Check for updates…", self.check_updates, True, ""),
+                *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
+                  [("Open saved files", lambda: self.open_path(shared_folder()), shared_folder().is_dir(), "")]),
                 *([("Steam shortcut…", self.prepare_steam, True, "")] if self.steamos else []),
                 ("Sort by " + ("recently played" if self.sort_mode == "name" else "name"), lambda: self.pad_action("sort"), True, ""),
                 ("Desktop layout" if self.big else "Gamepad layout", lambda: self.choose_layout(not self.big), True, ""),
@@ -2267,7 +2302,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.open_folder = QPushButton("Open session folder"); self.open_folder.setObjectName("ghost")
             self.open_folder.clicked.connect(lambda: self.open_path(str(Path(log).parent)
                 if (log := session_log(self.drawer_app()["session"])) else None))
-            layout.addWidget(self.open_log); layout.addWidget(self.open_folder)
+            self.copy_report = QPushButton("Copy report"); self.copy_report.setObjectName("ghost")
+            self.copy_report.setToolTip("Copies what went wrong, without your user name, mail address or web addresses")
+            self.copy_report.clicked.connect(self.copy_crash_report)
+            layout.addWidget(self.copy_report); layout.addWidget(self.open_log); layout.addWidget(self.open_folder)
             self.drawer.hide()
             return self.drawer
 
@@ -2564,6 +2602,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             menu.addAction("App settings…").triggered.connect(lambda: self.configure(app))
             session = menu.addAction("Last session"); session.triggered.connect(lambda: self.open_drawer(app["package"]))
             session.setEnabled(bool(app["session"].get("session_id") or app.get("error")))
+            for text, folder in saved_folders(app):
+                menu.addAction(text).triggered.connect(lambda _, folder=folder: self.open_path(folder))
             if self.steamos:
                 from android_desktop import launchable
                 if launchable(app):
@@ -2584,6 +2624,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                     ("App settings…", lambda: self.configure(app), True, ""),
                     ("Last session", lambda: self.open_drawer(app["package"]),
                      bool(app["session"].get("session_id") or app.get("error")), ""),
+                    *([] if android_gamepad.in_game_mode() else
+                      [(text, lambda folder=folder: self.open_path(folder), True, "") for text, folder in saved_folders(app)]),
                     *([("Steam shortcut…", lambda: self.prepare_steam(app), True, "")]
                       if self.steamos and launchable(app) else []),
                     ("Clear data…", lambda: self.remove_app(app, "clear-data"), not running, ""),
@@ -2804,10 +2846,21 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 parts.append(f"<p><small>Session {html.escape(session['session_id'])} · PID {session.get('pid') or '—'}"
                              f" · exit {session.get('exit_code') if session.get('exit_code') is not None else '—'}</small></p>")
             self.drawer_body.setText("".join(parts))
+            self.copy_report.setVisible(bool(info) and session.get("state") in FAILED)
             self.open_log.setEnabled(bool(info)); self.open_folder.setVisible(self.developer_mode() and bool(log))
 
+        def copy_crash_report(self):
+            try: version = subprocess.run([str(self.emu), "--version"], capture_output=True, text=True, timeout=5).stdout.strip()
+            except (OSError, subprocess.SubprocessError): version = ""
+            app = self.drawer_app()
+            try: text = crash_report(app, version.splitlines()[0] if version else "unknown version") if session_log(app["session"]) else None
+            except OSError: text = None
+            if text is None: self.show_notice("Couldn't copy a report: this session's log is gone.", error=True); return
+            application.clipboard().setText(text)
+            self.show_notice("Report copied. Look it over, then paste it into a new issue on Bifrost's GitHub page.", timeout=8000)
+
         def open_path(self, path):
-            if path: QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            if path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
         def choose(self):
             path = QFileDialog.getExistingDirectory(self, "Choose app library folder", str(self.state))

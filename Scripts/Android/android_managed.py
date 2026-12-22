@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools/Android"))
 import file_digests
 import android_bionic_time
+import android_crash
 import android_framework
 import android_google
 import android_microg
@@ -1626,6 +1627,9 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 if trace_directory is not None: shutil.rmtree(trace_directory)
         if status:
             print(f"Managed app exited with status {status}; see {log_path}", file=sys.stderr)
+            from android_launcher import read_log
+            if crash := android_crash.finding(read_log(log_path)):
+                print(f"Managed app: {crash['what']}", file=sys.stderr)
         else:
             from android_launcher import quit_reason  # an exit with status 0 is silent unless the log says why it quit
             if reason := quit_reason(log_path):

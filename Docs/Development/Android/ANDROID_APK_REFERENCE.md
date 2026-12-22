@@ -599,10 +599,20 @@ resource, then that resource's bitmap fallback. The library runs `asgard.py refr
 `ICON_VERSION`, without a reinstall; it also rewrites the menu entries, which may name the replaced bitmap.
 
 A red line means a run really went wrong, and clicking it opens the drawer. `explain_ending` decides from the session and its
-log: a known crash signature names the crash, a session lost by the supervisor is "Ended unexpectedly", and an outside
+log: a known crash signature names the crash, as does an exit status of 128 plus a fault's signal (139 is SIGSEGV), a
+session lost by the supervisor is "Ended unexpectedly", and an outside
 SIGKILL is "Ended from outside". A session's time limit and an app killing its own process with no crash in the log (Android
 apps often quit this way) are not failures, so the card just says when it was played. With no known cause it says "Last run
 failed". Ad and Play services errors never count as the cause.
+
+`android_crash.py` reads an uncaught Java error from the log: the trace that `ManagedLauncher.main` printed directly before
+the exit, or Android's own `FATAL EXCEPTION` lines. A trace an app printed earlier and went on after doesn't count. The error at
+the bottom of the trace decides. "Hit a missing feature" is a service call Bifrost refuses (`UnsupportedOperationException:
+<service>.<method>` thrown by a `Framework*` class), an Intent no Activity answers, or a call on a system service that is null;
+`SERVICES` and `ACTIONS` hold the plain words for them. Anything else is "Crashed in Java code". The terminal prints the same
+sentence. After a failed run the drawer has **Copy report**: app, version, system, what happened and the trace, or the fault lines
+of a native crash. It never copies other log lines, since a log also holds the text of the app's windows, and
+`android_crash.private` takes out the home folder, user name, mail and web addresses, and long tokens.
 An app that exits with status 0 is quiet too, except when its log shows Google Play's licence check failing
 (`LicenseClient: Error while checking license`, from the pairip app protection some games ship with, which asks
 the Play Store app to confirm the install and quits when it cannot). The card then says "Play licence check failed" (the drawer explains

@@ -112,11 +112,16 @@ def open_url(url, last, opener=None, popen=subprocess.Popen, clock=time.monotoni
     return dict(opened=True)
 
 
+def shared_folder(home=None):
+    """Everything apps save for the person: ~/Bifrost."""
+    return Path(home or Path.home()) / 'Bifrost'
+
+
 def media_destinations(label, package, home=None):
     """Where publish_media puts an app's finished files, by their shared-storage folder: ~/Bifrost/Pictures/<app> and
     ~/Bifrost/Downloads/<app>. <app> is its label as one safe path component, else its package."""
     name = re.sub(r'[\x00-\x1f/\\]+', ' ', label or '').strip().lstrip('.').strip()[:100]
-    return {directory: Path(home or Path.home()) / 'Bifrost' / folder / (name or package)
+    return {directory: shared_folder(home) / folder / (name or package)
             for directory, (folder, _) in MEDIA_DIRECTORIES.items()}
 
 
