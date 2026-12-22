@@ -23,6 +23,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   fast in a small test. Umamusume does this constantly, but its speed with the change hasn't been measured.
 - Two kinds of vector instructions that Unity uses for 3D math, setting one lane and adding neighbouring lanes, run directly
   instead of through a slower helper. They're 7 to 15 times faster in a small test. Games haven't been measured yet.
+- Code that compares something, does a little math and then branches needs less bookkeeping. Copies of one Umamusume loop ran
+  1% to 17% faster. A Java test and CoreMark didn't change, and the game hasn't been measured.
 - Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
   with `userfaultfd`.
 - The experimental JIT disk cache no longer slows down the run that fills it. A background thread saves the code while

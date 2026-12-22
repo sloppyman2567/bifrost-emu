@@ -763,6 +763,9 @@ void ir_reset_vreg_alloc();
 //   - Peephole (load+op fusion, mask elimination when sf=1)
 //   - Local register caching (LOAD_REG → reuse cached vreg if value is live)
 void optimize_ir(IRBlock& block);
+// Move a compare or test past the plain integer ops after it, to just before the access, branch or select that ends them. Those ops
+// overwrite RFLAGS, so NZCV would be stored before them and read back. Only for a block without BRCOND_SKIP joins.
+void sink_flag_setters(IRBlock& block);
 // Validate an IR block's per-op parameter contracts (see the typed
 // factories above). Only migrated ops are checked; unmigrated ops are
 // skipped. Violations are reported to `out` (returns false if any found)

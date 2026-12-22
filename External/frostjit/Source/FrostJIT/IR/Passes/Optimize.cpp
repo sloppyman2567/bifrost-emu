@@ -16,6 +16,9 @@
 //                           uses 64-bit ops that DON'T zero-extend, so
 //                           removing it would be incorrect (see Pass 3).
 //
+// sink_flag_setters() runs after it and moves a compare or test next to the
+// op that reads its flags.
+//
 // These passes together eliminate most of the redundant work that the
 // naive translator produces when each ARM64 instruction reloads its
 // operands from cpu.regs[]. On a tight loop like fib(N), the optimized
@@ -24,6 +27,7 @@
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -1004,6 +1008,53 @@ void optimize_ir(IRBlock& block) {
     // TODO: re-enable this peephole once the codegen uses 32-bit ops
     // for sf=0 ARM64 instructions.
 }
+// ── Compare and test next to their reader ──────────────────────────────
+void sink_flag_setters(IRBlock& block) {
+    auto& ops = block.insts;
+    const auto temp = [](uint16_t v) { return v >= 32; };  // XZR or a value no guest register write can change
+    for (size_t i = 0; i + 2 < ops.size(); ++i) {
+        const IRInst& setter = ops[i];
+        const bool compare = setter.op == IROp::SUBS || setter.op == IROp::ADDS;
+        if ((!compare && setter.op != IROp::TST) || !temp(setter.src1) || !temp(setter.src2) ||
+            (setter.dest != 0 && setter.dest <= 32)) continue;
+        // The constant operand moves along, so it still folds into the setter.
+        const size_t first = i && ops[i - 1].op == IROp::IMM && ops[i - 1].dest == setter.src2 && setter.src2 > 32 ? i - 1 : i;
+        bool clobbers = false;
+        size_t end = i + 1;
+        for (; end < ops.size(); ++end) {
+            const IRInst& op = ops[end];
+            bool plain = true;
+            switch (op.op) {
+                case IROp::NOP: case IROp::IMM: case IROp::MOV: case IROp::ADD: break;
+                case IROp::LOAD_REG: plain = !op.is_fp_load(); break;
+                case IROp::STORE_REG: plain = !op.is_fp_store(); break;
+                case IROp::SUB: case IROp::MUL: case IROp::AND: case IROp::OR: case IROp::XOR: case IROp::NEG: case IROp::NOT:
+                case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
+                case IROp::SEXT: case IROp::ZEXT: case IROp::UBFM: case IROp::SBFM:
+                    clobbers = true;
+                    break;
+                default: plain = false; break;
+            }
+            if (!plain) break;
+            const bool same_instruction = op.arm_pc == setter.arm_pc;  // ANDS: its AND folds with the test
+            const bool reads_result = setter.dest && op.op != IROp::LOAD_REG && (op.src1 == setter.dest || op.src2 == setter.dest);
+            const bool reads_constant = first != i && op.op != IROp::LOAD_REG && (op.src1 == setter.src2 || op.src2 == setter.src2);
+            const bool redefines = op.op != IROp::STORE_REG && op.dest > 32 && (op.dest == setter.src1 || op.dest == setter.src2);
+            if (same_instruction || reads_result || reads_constant || redefines) { clobbers = false; break; }
+        }
+        if (!clobbers) continue;
+        // Worth it only when the next op that is not an access or a register move reads the flags.
+        size_t reader = end;
+        while (reader < ops.size() &&
+               (ops[reader].op == IROp::NOP || ops[reader].op == IROp::LOAD_MEM || ops[reader].op == IROp::STORE_MEM ||
+                (ops[reader].op == IROp::LOAD_REG && !ops[reader].is_fp_load()) ||
+                (ops[reader].op == IROp::STORE_REG && !ops[reader].is_fp_store()))) ++reader;
+        if (reader == ops.size() || (ops[reader].op != IROp::BRCOND && ops[reader].op != IROp::CSEL)) continue;
+        std::rotate(ops.begin() + first, ops.begin() + i + 1, ops.begin() + end);
+        i = end - 1;
+    }
+}
+
 // ── Dump IR (debug) ────────────────────────────────────────────────────
 void dump_ir(const IRBlock& block, FILE* out) {
     fprintf(out, "── IR block @ 0x%llx (count=%d, ends_branch=%d) ──\n",

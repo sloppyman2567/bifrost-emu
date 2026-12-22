@@ -240,6 +240,16 @@ static void round_of_probes(void) {
     PROBE("subs x19, x19, #1", "mov x11, x19\n\tb.eq 1f", "ldr w10, [%[addr]]", SUB, 1, 8, 1, 7);
     PROBE("adds x19, x19, #1", "ldr x10, [%[ok]]", "ldr x11, [%[addr]]", ADD, 1, ~0ull, 1, 0);
     PROBE("subs x19, x19, #3", "mov x19, #29", "ldr x10, [%[addr]]", SUB, 1, 3, 3, 29);
+    // The JIT moves the setter past the plain ops (sink_flag_setters), whose results the frame must show with the setter's flags.
+#define SUNK(SETTER, BETWEEN, COND, kind, w64, a, b, after) \
+    PROBE("b 2f\n\t2: " SETTER, BETWEEN, "str x19, [%[addr]]\n\tb." COND " 5f\n\tnop\n\t5:", kind, w64, a, b, after)
+    SUNK("tst x19, x20", "bic x19, x19, x20", "eq", AND, 1, 0xf1, 1, 0xf0);
+    SUNK("tst x19, x20", "bic x19, x19, x20", "eq", AND, 1, big, big, 0);
+    SUNK("tst w19, #0xff00", "lsr x19, x19, #4", "ne", AND, 0, 0x1200, 0xff00, 0x120);
+    SUNK("cmp x19, x20", "and x19, x19, #0xff\n\teor x20, x20, x19", "lo", SUB, 1, 0x101, 0x102, 1);
+    SUNK("cmp x19, #0x123", "and x19, x19, #0xff\n\tmov x20, #0x123", "hi", SUB, 1, big, 0x123, 0);
+    SUNK("cmn w19, w20", "eor w19, w19, w20", "vs", ADD, 0, 0x7fffffff, 1, 0x7ffffffe);
+#undef SUNK
     // Control: x19 is rewritten before the access, so the flags must be stored first.
     PROBE("cmp x19, x20", "mov x19, #77", "ldr x10, [%[addr]]", SUB, 1, 4, 8, 77);
     // The signal frame sees the W result, not the old high half, even if

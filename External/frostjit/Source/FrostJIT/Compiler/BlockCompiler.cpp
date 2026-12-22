@@ -855,7 +855,10 @@ if (demote_interp) {
     // compile-loop fixup target is an IR op index). The inlined bodies are
     // already tight native FP/GPR code; skipping the pass costs little.
     static bool no_opt_ = dbg().no_opt;
-    if (!no_opt_ && !has_brcond_skip) optimize_ir(ir_block);
+    if (!no_opt_ && !has_brcond_skip) {
+        optimize_ir(ir_block);
+        sink_flag_setters(ir_block);
+    }
     // Per-op IR parameter contract check (only migrated ops; see IR.hpp).
     // Validates what codegen is about to consume, after the optimizer.
     if (dbg().ir_validate) validate_ir_block(ir_block);

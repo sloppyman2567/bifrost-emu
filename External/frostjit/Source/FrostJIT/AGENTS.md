@@ -252,6 +252,9 @@ A new history section can make an older "not measured" or "next section" line wr
   recomputes. Anything else compiled while a recipe is pending (and the unguarded LOAD_MEM/STORE_MEM fallback, whose helper can raise a guest fault)
   calls `resolve_nzcv_lazy` first. Add an op to `nzcv_lazy_safe_op` only if it cannot exit, call out, read NZCV or fault except through
   `emit_memory_fault_exit`. `jit_nzcv_fault` covers every setter form; removing the recompute fails it.
+- `sink_flag_setters` (IR/Passes/Optimize.cpp, after `optimize_ir`, never with BRCOND_SKIP) moves a compare or test down to the access, branch or
+  select that ends a run of plain integer ops, which would overwrite RFLAGS. It never crosses an access, so a fault still sees the setter's
+  NZCV (`jit_nzcv_fault`). Do not go further and leave NZCV only in RFLAGS across an unguarded access: see the JIT history, 2026-12-21.
 - CSEL only needs RAX to reload NZCV. With direct carry, HI/LS must restore CF after SETcc or CMOVcc.
   Only keep flags across a flag-neutral unguarded access after publishing them for the fault handler.
   Test both paths with `jit_csel` and `jit_nzcv_fault`.

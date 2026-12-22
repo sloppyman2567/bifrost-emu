@@ -2,6 +2,30 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Compare and test next to their reader (2026-12-21)
+
+Bifrost `e2e1f0f5` plus this change. One Umamusume loop, 4% of the main thread's translated-code time, stored NZCV twice a pass and read
+it back once: `ldr; tst x10, x22; and x10, x10, x24; str; b.eq; ...; subs; ldr; b.ne`. The AND overwrites RFLAGS, so the TST was packed
+before it and the branch tested memory. The TST now runs just before the store. The pack stays, for a fault in the store or in a later
+load; the reload is gone. The second pack also stays: the loop begins with loads, whose fault must show the flags.
+
+Copies of the loop, headless build, one CPU, median of several code placements or 3 runs:
+
+| next index | before | after |
+|---|---|---|
+| read from memory, as in the game | 2.14 ns | 1.88 ns |
+| known without a load | 1.97 ns | 1.64 ns |
+
+With other array sizes the gain was 1% to 5%. The Java test (15 pairs; one run took 51 billion cycles instead of 40 and didn't repeat) and
+CoreMark (3 runs) showed no clear change.
+
+Rejected: leaving NZCV in RFLAGS across an unguarded access and packing it in the fault exit. It took the loop from 36 to 27 x86 instructions
+a pass, and to 1.40 ns with a known index, but to 2.79 ns with one read from memory at every code placement. With arrays that never share
+their low 12 address bits it only broke even. A false dependency of the load on the store before it would explain that; it wasn't proven.
+
+`jit_nzcv_fault` has six new cases, also run under QEMU, and 3,200 random sequences of a setter, integer ops and CSEL matched QEMU. Not
+measured: Umamusume with the change.
+
 ## Lane inserts and FADDP without a helper (2026-12-21)
 
 The same Umamusume session spent 1.0% of the main thread inside the C++ helper for INS from a general register, and more
