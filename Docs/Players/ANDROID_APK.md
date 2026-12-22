@@ -79,7 +79,7 @@ This creates an Asgard launch file. It doesn't change a Steam account or start S
    If you've already added that file, keep using the existing shortcut.
 
 See [Valve's instructions for adding a shortcut](https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC).
-This doesn't install the APK through Steam or fix the [Game Mode black screen](SUPPORT.md#current-support-matrix).
+This doesn't install the APK through Steam, and [Game Mode still needs testing](SUPPORT.md#current-support-matrix).
 Try Asgard directly in Desktop mode if a game doesn't draw when launched through Steam.
 Asgard only prepares targets in data directories without symlinks or shared writable parents.
 Remove old shortcuts in Steam. If you move Asgard, prepare a new shortcut.
