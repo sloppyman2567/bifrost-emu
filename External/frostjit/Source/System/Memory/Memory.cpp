@@ -455,6 +455,7 @@ void Memory::clear_mapping_locked(uint64_t lo, uint64_t hi) {
         if (it->second.prot || track)
             for (uint64_t p = a / PAGE_SIZE; p < b / PAGE_SIZE; ++p)
                 set_page_flags_locked(p, 0);
+        reset_host_page_state(a, b);
         (void)set_direct_prot(a, b, PROT_NONE);
         // Above the low region, munmap returns the memory to the host. Low
         // pages stay resident and are zeroed on reuse (see memory.h).
@@ -472,6 +473,7 @@ void Memory::zero_range_locked(uint64_t lo, uint64_t hi, bool noreserve) {
     hi = std::min(hi, window_size_);
     if (lo >= hi) return;
     disarm_host_userfault_locked(lo, hi);  // the memset below must not fault
+    reset_host_page_state(lo, hi);
     // Low-region pages are zeroed eagerly: guests that fully rewrite large
     // buffers every frame would otherwise take a fault per page (a measured
     // 20x slower reuse). Above it, and for virtual reservations that can
@@ -621,7 +623,8 @@ void Memory::copy_file_pages(uint64_t addr, void* dst, const void* src, size_t n
 }
 // ── File-backed mappings ──────────────────────────────────────────────
 Memory::FileBacking::~FileBacking() {
-    if (fd >= 0) ::close(fd);
+    if (fd < 0) return;
+    if (close_hook && *close_hook) (*close_hook)(fd); else ::close(fd);
 }
 // FNV-1a over a path; 0 (not yet computed) and 1 (kNoStableFile) are reserved.
 static uint64_t path_hash(const std::string& path) {
@@ -944,6 +947,7 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
     auto owner = std::make_shared<FileBacking>();
     owner->fd = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (owner->fd < 0) return errno;
+    owner->close_hook = &file_close_hook_;
     if (shared) {
         struct stat st{};
         if (::fstat(owner->fd, &st)) return errno;

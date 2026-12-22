@@ -105,6 +105,24 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - Files in `/proc` look like they do on Linux: read-only, on the `proc` file system and with a size of 0. Bifrost said anyone
   could change them.
 
+### Linux programs
+
+We compared Bifrost with Linux itself: 326 small questions, and part of the Linux Test Project, the kernel's own test
+collection. Most of these fixes help Android apps too.
+
+- A program that is waiting now stops when you ask it to. A normal `kill` or closing its terminal could do nothing, and only
+  a forced kill worked. Signals that arrive just before a program goes to sleep are no longer lost.
+- File locks work between programs. Databases such as SQLite use them so that two programs can't write at once. A lock could
+  vanish when a program stopped using shared memory on the file, stay after the file was closed, or not be supported at all.
+- Shells can manage jobs: process groups are real, `kill` reaches a whole group, and Ctrl+C goes to the job in front.
+- A program sees its real process number instead of 1, so it matches what its child processes see.
+- Bifrost no longer says "done" for things it didn't do. It now does them (locking memory, wiping memory in a child process,
+  priorities) or refuses as Linux does (setting the clock, changing the computer's name, sealing memory).
+- Asking which parts of memory are loaded, with a size that was too big, no longer writes over the program's own memory.
+- Changing a file's permissions with the newest call for it (`fchmodat2`) no longer reaches outside the app's own folder.
+- Using a file or network connection after closing it is always an error. It could reach one that Bifrost itself had open.
+- A program in its own root folder can create sockets there, which D-Bus and similar services need.
+
 ### Installing and using Asgard
 
 - When an app crashes, the library says why, such as "The app tried to pick a photo, and Bifrost can't do that yet." It

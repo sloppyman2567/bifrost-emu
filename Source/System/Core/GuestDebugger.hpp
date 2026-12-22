@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 namespace arm64emu {
 class CPU;
 class Emulator;
@@ -16,9 +17,11 @@ public:
     ~GuestDebugger();
     GuestDebugger(const GuestDebugger&) = delete;
     GuestDebugger& operator=(const GuestDebugger&) = delete;
-    bool register_task(CPU& cpu);
+    // `creator` passes on what a new thread inherits; null for a process's first task.
+    bool register_task(CPU& cpu, CPU* creator = nullptr);
     void before_fork();
-    void fork_return(bool child);
+    // In both processes, with fork()'s result. The parent registers its child before anyone can look for it.
+    void fork_return(int child_pid, const CPU& forking);
     void after_fork(CPU& cpu);
     void shutdown();
     bool poll(CPU& cpu);
@@ -28,6 +31,18 @@ public:
     void exec(CPU& cpu);
     void set_dumpable(int value);
     bool has_tracees(int selector) const;
+    // Guest processes of this fork family by pid: those in process group `pgid`, or all of them for -1.
+    std::vector<int> group_members(int pgid) const;
+    bool is_guest_process(int pid) const;
+    bool has_executed(int pid) const;  // execve since its fork
+    // The host thread behind guest thread `tid` of this process, or behind the main thread of guest process `tid`; 0 if none.
+    int host_thread(int tid) const;
+    // Host threads of every guest process in group `pgid`, or of all of them for -1.
+    std::vector<int> host_threads(int pgid) const;
+    // The CPU mask sched_setaffinity left on a guest thread (0: never set). It is remembered, not enforced: the guest's
+    // CPUs aren't the host's.
+    uint64_t affinity(const CPU& caller, int tid) const;
+    bool set_affinity(const CPU& caller, int tid, uint64_t mask);
     bool wait_polling() const;
     bool take_wait(int selector, bool stopped, bool exited, bool consume,
                    int& tid, int& status);

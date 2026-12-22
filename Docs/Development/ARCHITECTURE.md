@@ -40,6 +40,7 @@ supervisor calls, breakpoints, faults and halts. See the [JIT guide](../../Exter
 |---|---|
 | CLI and configuration | `Source/Main.cpp`, `Source/System/Core/Config.cpp` |
 | Emulator startup and lifetime | `Source/System/Core/Emulator/`: `Lifecycle.cpp`, `ElfLoading.cpp`, `GuestStartup.cpp`, `Android.cpp`, `ThunkWiring.cpp`, `GuestTimers.cpp` (POSIX timers) |
+| Guest signals and waiting | `Source/System/Core/Signals.cpp`, `BlockingSyscall.*` (host calls that wait, without losing a signal that arrives just before) |
 | Decode and reference execution | `External/frostjit/Source/Interpreter/Decoder/`, `Core/` (`Interpreter.hpp` entry points), `FloatSIMD/` |
 | Host-native `memcpy`/`memmove`/`memset` | `Source/System/Core/NativeLibc.cpp` (registry and host routines; the header `NativeLibc.hpp` is the core's), `Source/System/Loader/DynamicLinker/Symbols.cpp` (symbols), `External/frostjit/Source/FrostJIT/Compiler/CallHelpers.cpp` (`emit_native_libc_entry`); see the [JIT guide](../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-and-memset) |
 | LL/SC exclusive monitor | `External/frostjit/Source/System/Core/ExclusiveMonitor.hpp` (shared by the interpreter, the JIT helpers and `External/frostjit/Source/FrostJIT/CodeGen/Integer/Atomics.cpp`) |

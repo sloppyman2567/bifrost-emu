@@ -32,12 +32,14 @@
 //   (async-signal-safe), and drained between instructions in the run loop
 //   and at syscall boundaries. This unbreaks guest programs that poll a
 //   signal-pending flag (e.g., toybox sh's `sig_process_pending()`).
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "FrostJIT/Runtime/HostHooks.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "FrostJIT/Runtime/Preemption.hpp"
+#include <sys/syscall.h>
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -393,7 +395,7 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
         return;
     }
     if (si_code == SI_USER_EMU || si_code == SI_KERNEL_EMU) {
-        const int32_t pid = 1;  // main thread tid (single-process model)
+        const int32_t pid = static_cast<int32_t>(::getpid());
         const int32_t uid = 0;
         memcpy(buf + 16, &pid, 4);
         memcpy(buf + 20, &uid, 4);
@@ -959,11 +961,10 @@ bool Emulator::take_signalfd_signal(CPU& cpu, uint64_t mask, CPU::PendingSig& ou
 }
 
 // ── Host-to-guest signal forwarding ───────────────────────────────────
-void Emulator::kick_signal_handler(int signo) {
-    // Async-signal-safe no-op. The ONLY effect we need is that delivery
-    // interrupts the host syscall this guest vCPU is blocked in, so it
-    // returns EINTR and the run loop can observe cpu.running==false.
-    (void)signo;
+void Emulator::kick_signal_handler(int, siginfo_t*, void* context) {
+    // The only effect: the host syscall this guest vCPU is blocked in, or is
+    // about to enter, returns EINTR and the run loop can observe cpu.running==false.
+    (void)interrupt_blocking_syscall(context);
 }
 void Emulator::host_signal_handler(int signo) {
     // Called from the host kernel in a signal context. We can't call
@@ -976,7 +977,7 @@ void Emulator::host_signal_handler(int signo) {
         g_active_emu_->queue_host_signal(CPU::PendingSig{signo, SI_USER_EMU, 0});
     }
 }
-void Emulator::host_linux_signal_handler(int signo, siginfo_t* info, void*) {
+void Emulator::host_linux_signal_handler(int signo, siginfo_t* info, void* context) {
     if (!g_active_emu_) return;
     const int saved_errno = errno;
     CPU::PendingSig signal{signo, SI_USER_EMU, 0};
@@ -1004,6 +1005,14 @@ void Emulator::host_linux_signal_handler(int signo, siginfo_t* info, void*) {
     if (signo == BIFROST_SIGCHLD)
         g_active_emu_->linux_child_exit_pending_.store(true, std::memory_order_release);
     g_active_emu_->queue_host_signal(signal);
+    // Linux may pick any thread that doesn't block the signal. If it isn't one of the guest's, wake the main one: it may be
+    // waiting in the kernel. A forked child's only guest thread is the process's first.
+    if (!interrupt_blocking_syscall(context)) {
+        if (g_active_emu_->main_host_thread_set_.load(std::memory_order_acquire))
+            ::pthread_kill(g_active_emu_->main_host_thread_, KICK_SIGNAL);
+        else
+            ::syscall(SYS_tgkill, ::getpid(), ::getpid(), KICK_SIGNAL);
+    }
     errno = saved_errno;
 }
 void Emulator::queue_host_signal(const CPU::PendingSig& signal) {
@@ -1160,15 +1169,15 @@ void Emulator::install_host_signal_handlers() {
         detailed.sa_flags = SA_SIGINFO;
         ::sigaction(sig, &detailed, nullptr);
     }
-    // Internal kick: a no-op handler whose only job is to make a host
+    // Internal kick: a handler whose only job is to make a host
     // syscall blocked on this thread return EINTR, so kill_other_threads /
     // join_threads / ~Emulator can't hang on a vCPU parked in read(),
     // nanosleep(), poll(), wait4(), etc. SA_RESTART is NOT set (we WANT the
     // EINTR). Never queued/forwarded — the guest cannot observe it.
     struct sigaction ka;
     memset(&ka, 0, sizeof(ka));
-    ka.sa_handler = &Emulator::kick_signal_handler;
-    ka.sa_flags = 0;
+    ka.sa_sigaction = &Emulator::kick_signal_handler;
+    ka.sa_flags = SA_SIGINFO;
     sigfillset(&ka.sa_mask);
     ::sigaction(KICK_SIGNAL, &ka, nullptr);
     // Synchronous faults do not enter the forwarding queue. FrostJIT installs
@@ -1222,6 +1231,7 @@ void Emulator::install_host_signal_handlers() {
     }
 }
 bool Emulator::drain_host_signals(CPU& cpu) {
+    begin_signal_check();
     // Lock-free MPMC dequeue. Each pop() atomically claims a distinct slot
     // whose producer has already published the signal — so multiple vCPUs
     // draining concurrently never process the same slot (the old
@@ -1350,7 +1360,8 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
 bool Emulator::handle_eintr(CPU& cpu) {
     if (!cpu.running) return true;
     debugger_poll(cpu);
-    return drain_host_signals(cpu) || drain_pending_signals(cpu);
+    // A signal whose default action ends the program runs no handler, but it stops the CPU.
+    return drain_host_signals(cpu) || drain_pending_signals(cpu) || !cpu.running;
 }
 
 bool Emulator::handle_restartable_eintr(CPU& cpu, uint64_t original_arg0) {
@@ -1363,6 +1374,11 @@ bool Emulator::handle_restartable_eintr(CPU& cpu, uint64_t original_arg0) {
     } restore{interrupted_syscall};
     interrupted_syscall = &interrupted;
     return handle_eintr(cpu);
+}
+void Emulator::restart_unless_signalled(CPU& cpu, uint64_t original_arg0) {
+    if (handle_eintr(cpu)) return;
+    cpu.regs[0] = original_arg0;
+    cpu.pc -= 4;
 }
 // ── drain_pending_signals ─────────────────────────────────────────────
 // Drains per-CPU pending signals queued by cross-thread tgkill/tkill/kill

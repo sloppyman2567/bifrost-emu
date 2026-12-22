@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#include <algorithm>
 #include <climits>
 namespace arm64emu {
 namespace {
@@ -24,6 +25,7 @@ bool Emulator::get_rlimit(int resource, Rlimit64& out) {
             const Rlimit64 limit = host_limit(r);
             rlimit_cur_[r].store(limit.cur, std::memory_order_relaxed);
             rlimit_max_[r].store(limit.max, std::memory_order_relaxed);
+            if (r == RLIMIT_NOFILE) fds_.set_fd_limit(static_cast<int>(std::min<uint64_t>(limit.cur, INT_MAX)));
         }
         rlimits_seeded_.store(true, std::memory_order_release);
     }
@@ -41,7 +43,7 @@ int Emulator::set_rlimit(int resource, const Rlimit64& value) {
     rlimit_cur_[resource].store(value.cur, std::memory_order_relaxed);
     rlimit_max_[resource].store(value.max, std::memory_order_relaxed);
     if (resource == RLIMIT_NOFILE)
-        fds_.set_fd_limit(value.cur > static_cast<uint64_t>(INT_MAX) ? INT_MAX : static_cast<int>(value.cur));
+        fds_.set_fd_limit(static_cast<int>(std::min<uint64_t>(value.cur, INT_MAX)));
     return 0;
 }
 }  // namespace arm64emu

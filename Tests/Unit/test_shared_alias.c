@@ -137,7 +137,7 @@ int main(void) {
     if (fcntl(fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) == 0) {
         void *sealed = alias(fd, 0x33000000, PROT_READ, page, 0);
         CHECK(mprotect(sealed, page, PROT_READ | PROT_WRITE) == -1 && errno == EACCES);
-        CHECK(syscall(SYS_pkey_mprotect, sealed, page, PROT_READ | PROT_WRITE, -1) == -1 && errno == EACCES);
+        CHECK(syscall(SYS_pkey_mprotect, sealed, page, PROT_READ | PROT_WRITE, -1) == -1 && (errno == EACCES || errno == ENOSYS));  // arm64 without keys
         CHECK(munmap(sealed, page) == 0);
     } else CHECK(errno == EINVAL); // older host without this seal
     CHECK(close(fd) == 0);

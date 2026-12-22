@@ -14,6 +14,7 @@
 #include "System/Audio/AudioThunk.hpp"  // AudioThunk
 #include "System/Graphics/Thunks/DisplayThunk.hpp"// DisplayThunk
 #include "System/VFS/Nodes/HostNode.hpp"  // wl fd publisher wraps duped host fds
+#include <sys/resource.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include "FrostJIT/Runtime/EmulatorBridge.hpp"
@@ -49,8 +50,12 @@ Emulator::Emulator(uint64_t guest_window_max) : mem_(true, guest_window_max),
     mem_.set_exec_map_hook([this](uint64_t addr, uint64_t size, int fd, uint64_t offset) {
         native_libc_.on_exec_mapping(mem_, addr, size, fd, offset);
     });
+    mem_.set_file_close_hook([this](int fd) { fds_.close_mapped_file(fd); });
+    Rlimit64 limit;
+    (void)get_rlimit(RLIMIT_NOFILE, limit);  // the first use also tells fds_
 }
 Emulator::~Emulator() {
+    mem_.set_file_close_hook({});  // fds_ goes before mem_
     timers_.stop();  // its thread queues signals on the CPUs torn down below
     debugger_->shutdown();
     // Clear the active-emu pointer so host signal handlers don't

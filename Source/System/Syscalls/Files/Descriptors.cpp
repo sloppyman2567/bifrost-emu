@@ -5,6 +5,7 @@
 //
 // Dispatched from syscall_fs() (FileSystem.cpp). Guest descriptors are
 // resolved through the FdTable; VFS nodes handle synthetic files.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "System/Memory/Memory.hpp"
@@ -40,6 +41,15 @@ static bool fcntl_owner_exists(Emulator& emu, int32_t who) {
     const int p = who < 0 ? -who : who;
     if (p == ids.pid || p == static_cast<int>(::getpid()) || (who < 0 && p == ids.pgid)) return true;
     return ::kill(who, 0) == 0 || errno == EPERM;
+}
+// Linux's checks of a readv/writev vector (import_iovec): 0 or an errno.
+static int iovec_error(Memory& mem, uint64_t iov, uint64_t count) {
+    if (count > 1024) return EINVAL;  // UIO_MAXIOV
+    try {
+        for (uint64_t i = 0; i < count; ++i)
+            if (static_cast<int64_t>(mem.load<uint64_t>(iov + i * 16 + 8)) < 0) return EINVAL;
+    } catch (...) { return EFAULT; }
+    return 0;
 }
 int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
@@ -179,6 +189,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINVAL));
                 return 0;
             }
+            if (a2 & 0xffffffffu & ~uint64_t(O_CLOEXEC)) { ret_err(EINVAL); return 0; }
             int r = fds_.dup2(static_cast<int>(a0), static_cast<int>(a1));
             if (r >= 0 && (a2 & O_CLOEXEC)) fds_.set_cloexec(r, true);
             ret_host(r);
@@ -216,7 +227,8 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             // IOV_MAX (1024) so a corrupted count cannot exhaust memory.
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            if (node->host_fd() >= 0) {
+            if (const int error = iovec_error(mem_, a1, a2)) { ret_err(error); return 0; }
+            if (node->host_fd() >= 0 && a2 > 0) {
                 uint64_t iov0 = a1;
                 uint64_t base0 = mem_.load<uint64_t>(iov0);
                 uint64_t len0  = mem_.load<uint64_t>(iov0 + 8);
@@ -338,6 +350,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             // Resolved via FdTable. iovcnt is capped at IOV_MAX (1024).
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
+            if (const int error = iovec_error(mem_, a1, a2)) { ret_err(error); return 0; }
             if (emu.has_linux_signalfds()) {
                 if (auto* signal = dynamic_cast<yggdrasil::SignalFdNode*>(node.get())) {
                     signal->readv_guest(emu, cpu, a1, a2);
@@ -529,10 +542,11 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 case F_DUPFD: {  // 0 — duplicate fd, new fd >= arg
                     // F_DUPFD returns the lowest free fd >= the minimum in a2 (programs such as Python's os.dup(fd, min_fd=3)
                     // rely on it).
-                    int min_fd = static_cast<int>(a2);
-                    if (min_fd < 0) min_fd = 0;
-                    int r = fds_.dup(static_cast<int>(a0), min_fd);
-                    if (r < 0) { ret_err(EBADF); return 0; }
+                    // At or above the limit on open files is EINVAL; a full table is EMFILE.
+                    const uint64_t min_fd = a2;
+                    if (min_fd >= static_cast<uint64_t>(fds_.fd_limit())) { ret_err(EINVAL); return 0; }
+                    int r = fds_.dup(static_cast<int>(a0), static_cast<int>(min_fd));
+                    if (r < 0) { ret_host(r); return 0; }
                     ret_host(r);
                     return 0;
                 }
@@ -540,10 +554,11 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                     // default case, returning 0 (success). This made the
                     // guest think it got fd=0 (stdin), corrupting stdin
                     // for Python's os.dup, Java fd management, etc.
-                    int min_fd = static_cast<int>(a2);
-                    if (min_fd < 0) min_fd = 0;
-                    int r = fds_.dup(static_cast<int>(a0), min_fd);
-                    if (r < 0) { ret_err(EBADF); return 0; }
+                    // At or above the limit on open files is EINVAL; a full table is EMFILE.
+                    const uint64_t min_fd = a2;
+                    if (min_fd >= static_cast<uint64_t>(fds_.fd_limit())) { ret_err(EINVAL); return 0; }
+                    int r = fds_.dup(static_cast<int>(a0), static_cast<int>(min_fd));
+                    if (r < 0) { ret_host(r); return 0; }
                     fds_.set_cloexec(r, true);
                     ret_host(r);
                     return 0;
@@ -582,9 +597,13 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
                 case F_GETLK:    // 5
                 case F_SETLK:    // 6
-                case F_SETLKW: { // 7
-                    // POSIX file locks — forward to host for real fds.
+                case F_SETLKW:   // 7
+                case F_OFD_GETLK:    // 36: locks of an open file description. dup()ed guest descriptors and a forked child
+                case F_OFD_SETLK:    // 37  share the host's, as they do on Linux.
+                case F_OFD_SETLKW: { // 38
+                    // File locks — forward to host for real fds.
                     if (hfd >= 0) {
+                        if (cmd == F_SETLK || cmd == F_SETLKW) fds_.record_locks_used();
                         // asm-generic's 64-bit flock ABI (AArch64): shorts
                         // at 0/2, signed off_t at 8/16, pid_t at 24.
                         struct GuestFlock {
@@ -603,9 +622,13 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                         lock.l_start = guest.start;
                         lock.l_len = guest.len;
                         lock.l_pid = guest.pid;
-                        int r = ::fcntl(hfd, cmd, &lock);
+                        int r;
+                        while ((r = static_cast<int>(blocking_syscall(SYS_fcntl, hfd, cmd, &lock))) < 0 && errno == EINTR) {
+                            if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // a guest handler runs
+                            if (!cpu.running) return 0;
+                        }
                         if (r < 0) { ret_errno(); return 0; }
-                        if (cmd == F_GETLK) {
+                        if (cmd == F_GETLK || cmd == F_OFD_GETLK) {
                             guest.type = lock.l_type;
                             guest.whence = lock.l_whence;
                             guest.start = lock.l_start;
@@ -625,12 +648,37 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                     if (who == INT32_MIN) { ret_err(EINVAL); return 0; }
                     if (who != 0 && !fcntl_owner_exists(emu, who)) { ret_err(ESRCH); return 0; }
                     node->async_owner = who;
+                    node->async_owner_is_thread = false;
                     ret_host(0);
                     return 0;
                 }
                 case F_GETOWN: {  // 9 — the owner while it exists (a group as a negative number), else 0
                     const int32_t who = node->async_owner;
                     ret_host(static_cast<int64_t>(who != 0 && fcntl_owner_exists(emu, who) ? who : 0));
+                    return 0;
+                }
+                case F_SETOWN_EX: {  // 15 — struct f_owner_ex { int type; pid_t pid; }: a thread, a process or a group
+                    int32_t owner[2];
+                    try { mem_.read(a2, owner, sizeof(owner)); }
+                    catch (...) { ret_err(EFAULT); return 0; }
+                    if (owner[0] != F_OWNER_TID && owner[0] != F_OWNER_PID && owner[0] != F_OWNER_PGRP) { ret_err(EINVAL); return 0; }
+                    if (owner[1] < 0) { ret_err(EINVAL); return 0; }
+                    const int32_t who = owner[0] == F_OWNER_PGRP ? -owner[1] : owner[1];
+                    if (who != 0 && !(owner[0] == F_OWNER_TID && emu.find_cpu_by_tid(who)) && !fcntl_owner_exists(emu, who)) {
+                        ret_err(ESRCH); return 0;
+                    }
+                    node->async_owner = who;
+                    node->async_owner_is_thread = owner[0] == F_OWNER_TID;
+                    ret_host(0);
+                    return 0;
+                }
+                case F_GETOWN_EX: {  // 16
+                    const int32_t who = node->async_owner;
+                    const int32_t owner[2] = {who < 0 ? F_OWNER_PGRP : node->async_owner_is_thread ? F_OWNER_TID : F_OWNER_PID,
+                                              who < 0 ? -who : who};
+                    try { mem_.write(a2, owner, sizeof(owner)); }
+                    catch (...) { ret_err(EFAULT); return 0; }
+                    ret_host(0);
                     return 0;
                 }
                 case F_SETSIG: {  // 10 — Linux valid_signal(): 0 (plain SIGIO) through 64
@@ -701,17 +749,12 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 47: { // fallocate(fd, mode, offset, len) — aarch64 47
-            // FALLOC_FL_KEEP_SIZE (0x01) passes through to the host. Resolved via FdTable so virtual fds work.
-            // Only punch-hole / collapse-range / zero-range / insert-range / collate-range modes are rejected.
+            // The host's file system knows which modes it has; guest file mappings are host mappings, so a punched hole shows.
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
-            int mode = static_cast<int>(a1);
-            // FALLOC_FL_KEEP_SIZE = 0x01 (allowed). All other bits
-            // (PUNCH_HOLE=0x02, COLLAPSE_RANGE=0x08, ZERO_RANGE=0x10,
-            // INSERT_RANGE=0x20, COLLATE_RANGE=0x40) require kernel
-            // support that may not be present and may interact badly
-            // with our memory model. Reject them.
-            if (mode & ~0x01) { ret_err(ENOSYS); return 0; }
+            if (!node) { ret_err(EBADF); return 0; }
+            const int hfd = node->host_fd();
+            if (hfd < 0) { ret_err(ENODEV); return 0; }
+            const int mode = static_cast<int>(a1);
             int r = ::fallocate(hfd, mode, (off_t)a2, (off_t)a3);
             if (r < 0) { ret_errno(); return 0; }
             ret_host(r);
@@ -749,8 +792,8 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         case 32: { // flock(fd, operation) — AArch64 32
             // flock is syscall 32 on AArch64. Forwarded to host flock on the underlying host fd (resolved via FdTable).
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
-            int r = ::flock(hfd, static_cast<int>(a1));
+            int hfd = node ? node->host_fd() : -1;
+            int r = static_cast<int>(blocking_syscall(SYS_flock, hfd, static_cast<int>(a1)));
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;
         }
@@ -760,7 +803,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         case 82: { // fsync(fd) — AArch64 82
             // Resolved via FdTable.
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             int r = ::fsync(hfd);
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;
@@ -768,7 +811,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         case 83: { // fdatasync(fd) — AArch64 83
             // Resolved via FdTable.
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             int r = ::fdatasync(hfd);
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;

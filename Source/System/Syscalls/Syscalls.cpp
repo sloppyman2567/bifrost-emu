@@ -36,6 +36,7 @@
 #include "System/Graphics/Thunks/GraphicThunk.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Syscalls/SyscallNames.hpp"
+#include <climits>
 #include <algorithm>
 #include <cerrno>
 #include <iterator>
@@ -102,6 +103,41 @@ constexpr TracedSyscall TRACED_SYSCALLS[] = {
     {435, -1},  // clone3
 };
 
+// Every call that takes a path, checked in one place: EFAULT for a pointer that can't be read, ENAMETOOLONG for a path with
+// no end, else 0. Page 0 is never a program's, though Linux programs have one mapped here (vm.mmap_min_addr).
+int path_arguments_error(Memory& mem, uint64_t num, const uint64_t* x) {
+    int first = -1, second = -1;
+    switch (num) {
+        case 5: case 6: case 8: case 9: case 11: case 12: case 14: case 15:  // the path-based xattr calls
+        case 43: case 45: case 49: case 51: case 221: first = 0; break;      // statfs, truncate, chdir, chroot, execve
+        case 36: first = 0; second = 2; break;                               // symlinkat
+        case 27: case 33: case 34: case 35: case 48: case 53: case 54:       // inotify_add_watch, mknodat ... fchownat
+        case 56: case 78: case 437: case 439: case 452: first = 1; break;    // openat, readlinkat, openat2, faccessat2, fchmodat2
+        case 37: case 38: case 276: first = 1; second = 3; break;            // linkat, renameat, renameat2
+        case 79: if (x[1] || !(x[3] & 0x1000)) first = 1; break;             // newfstatat, statx: later kernels take a null path
+        case 291: if (x[1] || !(x[2] & 0x1000)) first = 1; break;            // with AT_EMPTY_PATH
+        case 88: if (x[1]) first = 1; break;                                 // utimensat: null is the descriptor itself
+        default: return 0;
+    }
+    for (const int argument : {first, second}) {
+        if (argument < 0) continue;
+        const uint64_t start = x[argument];
+        if (Memory::untagged_address(start) < Memory::PAGE_SIZE) return EFAULT;
+        char text[256];
+        uint64_t length = 0;
+        for (bool ended = false; !ended;) {
+            if (length >= PATH_MAX) return ENAMETOOLONG;
+            const uint64_t at = start + length;
+            const size_t n = std::min<uint64_t>(sizeof(text), Memory::PAGE_SIZE - (at & Memory::PAGE_MASK));
+            try { mem.read(at, text, n); }
+            catch (...) { return EFAULT; }
+            ended = memchr(text, 0, n) != nullptr;
+            length += ended ? strnlen(text, n) : n;
+        }
+        if (length >= PATH_MAX) return ENAMETOOLONG;
+    }
+    return 0;
+}
 // Print the trace line for syscall `num` as it enters.
 void trace_syscall_entry(Memory& mem, const CPU& cpu, uint64_t num, bool trace_all) {
     const auto* end = std::end(TRACED_SYSCALLS);
@@ -298,6 +334,7 @@ void Emulator::syscall(CPU& cpu) try {
     // BIFROST_SYSCALL_TRACE: a line as each call enters, and the result of the calls syscall_fs handles.
     const bool trace_syscalls = sys_dbg().syscall_trace;
     if (trace_syscalls) trace_syscall_entry(mem(), cpu, num, sys_dbg().syscall_trace_all);
+    if (const int error = path_arguments_error(mem(), num, cpu.regs)) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-error)); return; }
     // Try each subsystem handler in order. The first one that handles
     // the call returns 0 (with the result already in cpu.regs[0]).
     if (trace_syscalls) {
@@ -351,16 +388,23 @@ void Emulator::syscall(CPU& cpu) try {
         default:
             break;
     }
-    if (syscall_fs(*this, cpu, num)               != SYSCALL_NOT_HANDLED) return;
+    // Reads, writes, socket calls and locks end with a plain -EINTR when a signal cuts them short. An ioctl's interruption
+    // is its driver's business (Binder's queues), and calls with a timeout loop on their own.
+    const uint64_t original_arg0 = cpu.regs[0];
+    const auto finish_interrupted = [&] {
+        if (cpu.regs[0] == static_cast<uint64_t>(static_cast<int64_t>(-EINTR)) && cpu.pc == return_pc && cpu.running)
+            restart_unless_signalled(cpu, original_arg0);
+    };
+    if (syscall_fs(*this, cpu, num)               != SYSCALL_NOT_HANDLED) { finish_interrupted(); return; }
     if (syscall_mem(*this, cpu, num)              != SYSCALL_NOT_HANDLED) return;
     if (syscall_threads(*this, cpu, num)          != SYSCALL_NOT_HANDLED) return;
     if (syscall_time(*this, cpu, num)             != SYSCALL_NOT_HANDLED) return;
     if (syscall_ioctls(*this, cpu, num)           != SYSCALL_NOT_HANDLED) return;
     if (syscall_signals(*this, cpu, num)          != SYSCALL_NOT_HANDLED) return;
-    if (syscall_event_io(*this, cpu, num)         != SYSCALL_NOT_HANDLED) return;
-    if (syscall_sockets(*this, cpu, num)          != SYSCALL_NOT_HANDLED) return;
+    if (syscall_event_io(*this, cpu, num)         != SYSCALL_NOT_HANDLED) { finish_interrupted(); return; }
+    if (syscall_sockets(*this, cpu, num)          != SYSCALL_NOT_HANDLED) { finish_interrupted(); return; }
     if (syscall_process(*this, cpu, num)          != SYSCALL_NOT_HANDLED) return;
-    if (syscall_compatibility(*this, cpu, num)    != SYSCALL_NOT_HANDLED) return;
+    if (syscall_compatibility(*this, cpu, num)    != SYSCALL_NOT_HANDLED) { finish_interrupted(); return; }
     if (syscall_host_thunks(*this, cpu, num)      != SYSCALL_NOT_HANDLED) return;
     if (syscall_android_launcher(*this, cpu, num) != SYSCALL_NOT_HANDLED) return;
     if (syscall_linker_services(*this, cpu, num)  != SYSCALL_NOT_HANDLED) return;

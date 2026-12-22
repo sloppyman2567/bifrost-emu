@@ -15,6 +15,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 namespace arm64emu::yggdrasil {
 // ── Yggdrasil::read_path ──────────────────────────────────────────────
@@ -131,7 +132,37 @@ int FdTable::close(int fd) {
         table_.erase(it);
         cloexec_.erase(fd);
     }
+    drop_record_locks(closing.get());
     return 0;
+}
+void FdTable::close_mapped_file(int host_fd) {
+    if (record_locks_used_.load(std::memory_order_relaxed)) {
+        // An open file description lock conflicts with every record lock, the process's own too: none in the way, none held.
+        struct flock any{};
+        any.l_type = F_WRLCK;
+        any.l_whence = SEEK_SET;
+        if (::fcntl(host_fd, F_OFD_GETLK, &any) == 0 && any.l_type != F_UNLCK) {
+            std::lock_guard<std::mutex> g(mu_);
+            held_mapped_files_.push_back(host_fd);
+            return;
+        }
+    }
+    ::close(host_fd);
+}
+void FdTable::drop_record_locks(Node* closed) {
+    if (!closed || !record_locks_used_.load(std::memory_order_relaxed) || closed->host_fd() < 0) return;
+    struct flock all{};
+    all.l_type = F_UNLCK;
+    all.l_whence = SEEK_SET;
+    (void)::fcntl(closed->host_fd(), F_SETLK, &all);
+    struct stat file{}, held{};
+    if (::fstat(closed->host_fd(), &file) < 0) return;
+    std::lock_guard<std::mutex> g(mu_);
+    std::erase_if(held_mapped_files_, [&](int fd) {
+        if (::fstat(fd, &held) == 0 && (held.st_dev != file.st_dev || held.st_ino != file.st_ino)) return false;
+        ::close(fd);
+        return true;
+    });
 }
 int FdTable::dup(int fd, int min_fd) {
     // Lock once for both lookup and allocate to avoid a TOCTOU race
@@ -156,12 +187,14 @@ int FdTable::dup2(int fd, int new_fd) {
         auto it = table_.find(fd);
         if (it == table_.end()) return -EBADF;
         if (fd == new_fd) return new_fd;
+        if (new_fd >= fd_limit_.load(std::memory_order_relaxed)) return -EBADF;
         auto source = it->second;
         auto& slot = table_[new_fd];
         closing = std::move(slot);
         slot = std::move(source);
         cloexec_.erase(new_fd);
     }
+    drop_record_locks(closing.get());
     return new_fd;
 }
 void FdTable::close_range(int first, int last) {
@@ -184,6 +217,7 @@ void FdTable::close_range(int first, int last) {
         cloexec_.erase(fd);
     }
     g.unlock();
+    for (const auto& node : closing) drop_record_locks(node.get());
 }
 void FdTable::cloexec_range(int first, int last) {
     std::lock_guard<std::mutex> g(mu_);
@@ -212,6 +246,7 @@ void FdTable::close_on_exec() {
         }
         cloexec_.clear();
     }
+    for (const auto& node : closing) drop_record_locks(node.get());
 }
 bool FdTable::is_open(int fd) const {
     std::lock_guard<std::mutex> g(mu_);

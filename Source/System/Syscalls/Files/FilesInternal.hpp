@@ -39,12 +39,8 @@ struct ScopedHostFd {
     ScopedHostFd& operator=(const ScopedHostFd&) = delete;
 };
 // ── Socket-style descriptor helpers (EventIO.cpp, Sockets.cpp) ─────────
-// Returns the host fd backing a guest fd, or -1 if the fd is invalid or
-// not backed by a host fd. For fds that were never registered in the
-// FdTable (e.g. stdin/stdout/stderr which are HostNode-wrapped but owned
-// by StdioNode), fall back to using the guest fd as the host fd. This
-// preserves backward compatibility for any code path that somehow
-// obtained a raw host fd.
+// Returns the host fd backing a guest fd, or -1 if the fd is not open or
+// not backed by a host fd.
 inline int resolve_sock_fd(Emulator& emu, uint64_t guest_fd) {
     int gfd = static_cast<int>(static_cast<int64_t>(guest_fd));
     if (gfd < 0) return -1;
@@ -53,7 +49,7 @@ inline int resolve_sock_fd(Emulator& emu, uint64_t guest_fd) {
         int hfd = node->host_fd();
         return hfd;  // may be -1 for virtual nodes
     }
-    return gfd;
+    return -1;  // never the emulator's own descriptor of that number
 }
 // Register a freshly-created host fd in the FdTable and return the guest
 // fd. Uses O_RDWR as the default flags (sockets don't have a meaningful

@@ -7,10 +7,12 @@
 //
 // NOTE: this file is not a friend of Emulator. It accesses
 // private state via the public accessors emu.mem(), emu.fds(), etc.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Syscalls/Syscalls.hpp"
+#include <sys/syscall.h>
 #include <errno.h>
 #include <cstring>
 #include <sys/resource.h>
@@ -23,7 +25,7 @@ static pid_t guest_wait4(Emulator& emu, CPU& cpu, pid_t pid, int* status,
                          int options, struct rusage* usage) {
     auto wait = [&](int flags) {
         for (;;) {
-            pid_t result = ::wait4(pid, status, flags, usage);
+            pid_t result = static_cast<pid_t>(blocking_syscall(SYS_wait4, pid, status, flags, usage));
             if (result <= 0 || !(WIFEXITED(*status) || WIFSIGNALED(*status)) ||
                 emu.finish_linux_child_wait(result, true)) return result;
             // Do not carry a silently discarded exit into any subsequent no-event/error result.
@@ -65,7 +67,7 @@ static int guest_waitid(Emulator& emu, CPU& cpu, idtype_t type, id_t id,
             } observer{(flags & WNOWAIT) ? &emu : nullptr,
                        type == P_PID ? static_cast<pid_t>(id) : 0};
             if (observer.emu) observer.emu->begin_linux_child_observation(observer.pid);
-            int result = ::waitid(type, id, info, flags);
+            int result = static_cast<int>(blocking_syscall(SYS_waitid, type, id, info, flags, nullptr));
             if (result < 0 || !info->si_pid ||
                 (info->si_code != CLD_EXITED && info->si_code != CLD_KILLED && info->si_code != CLD_DUMPED) ||
                 emu.finish_linux_child_wait(info->si_pid, !(flags & WNOWAIT))) return result;
@@ -134,7 +136,7 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
                 r = guest_wait4(emu, cpu, (pid_t)a0, &status, static_cast<int>(a2), nullptr);
                 if (r >= 0 || errno != EINTR) break;
                 if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
-                break;  // no signal delivered, return -EINTR
+                // An ignored signal doesn't end the wait.
             }
             if (r < 0 && errno == ECHILD && emu.linux_child_wait_preserves_output(static_cast<pid_t>(a0))) {
                 ret_err(ECHILD); return 0;
@@ -163,7 +165,7 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
                 r = guest_wait4(emu, cpu, pid, &status, options, a3 ? &ru : nullptr);
                 if (r >= 0 || errno != EINTR) break;
                 if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
-                break;  // no signal delivered, return -EINTR
+                // An ignored signal doesn't end the wait.
             }
             // An automatically reaped child has no guest result. Keep the
             // caller's outputs unchanged, as native Linux does.
@@ -209,7 +211,7 @@ int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {
                 r = guest_waitid(emu, cpu, static_cast<idtype_t>(a0), static_cast<id_t>(a1), &si, static_cast<int>(a3));
                 if (r >= 0 || errno != EINTR) break;
                 if (emu.handle_restartable_eintr(cpu, a0)) return 0;  // handler will run
-                break;  // no signal delivered, return -EINTR
+                // An ignored signal doesn't end the wait.
             }
             // ALWAYS write siginfo to guest, even on error.
             if (a2) {

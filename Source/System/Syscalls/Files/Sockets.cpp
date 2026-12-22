@@ -6,6 +6,7 @@
 // Every socket host fd is wrapped in a HostNode and registered in the
 // FdTable; guest fds are resolved to host fds through it, so guest and
 // host descriptor numbers stay independent.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -14,6 +15,7 @@
 #include "System/Syscalls/Files/FilesInternal.hpp"
 #include "System/Syscalls/Files/SocketPolicy.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
+#include <sys/syscall.h>
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -105,9 +107,22 @@ static inline void marshal_sockaddr_out(Memory& mem, uint64_t guest_addr,
                                         socklen_t actual_len) {
     if (!guest_addr || !guest_len_ptr) return;
     socklen_t guest_len = static_cast<socklen_t>(mem.load<uint32_t>(guest_len_ptr));
-    if (guest_len > actual_len) guest_len = actual_len;
-    mem.write(guest_addr, ss, guest_len);
-    mem.store<uint32_t>(guest_len_ptr, guest_len);
+    mem.write(guest_addr, ss, std::min(guest_len, actual_len));
+    mem.store<uint32_t>(guest_len_ptr, actual_len);  // the full length: a caller with a short buffer learns of it
+}
+// The host address of a pathname socket inside BIFROST_ROOT, through its confined parent directory `pd`; its length, or 0
+// if the name doesn't fit.
+static socklen_t rooted_socket_address(const Yggdrasil::ParentDir& pd, struct sockaddr_un* rooted) {
+    rooted->sun_family = AF_UNIX;
+    const int n = snprintf(rooted->sun_path, sizeof(rooted->sun_path), "/proc/self/fd/%d/%s", pd.fd, pd.base.c_str());
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(rooted->sun_path)) return 0;
+    return static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + n + 1);
+}
+static std::string socket_path(const struct sockaddr_storage& ss, socklen_t len) {
+    const auto* un = reinterpret_cast<const struct sockaddr_un*>(&ss);
+    constexpr socklen_t at = offsetof(struct sockaddr_un, sun_path);
+    if (ss.ss_family != AF_UNIX || len <= at || un->sun_path[0] == '\0') return {};
+    return std::string(un->sun_path, strnlen(un->sun_path, len - at));
 }
 int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
@@ -154,7 +169,20 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             struct sockaddr_storage ss;
             socklen_t len = marshal_sockaddr_in(mem_, a1, a2, &ss);
             if (len == 0) { ret_err(EINVAL); return 0; }
-            int r = ::bind(hfd, reinterpret_cast<struct sockaddr*>(&ss), len);
+            const std::string path = socket_path(ss, len);
+            int r;
+            // A pathname socket is a file: with BIFROST_ROOT it belongs in the root, like any other the guest creates.
+            if (!path.empty() && path[0] == '/' && Yggdrasil::sandbox_inside_root() && Yggdrasil::path_confined(AT_FDCWD, path)) {
+                auto pd = Yggdrasil::open_parent(AT_FDCWD, path);
+                if (!pd.valid()) { ret_errno(); return 0; }
+                struct sockaddr_un rooted = {};
+                const socklen_t rooted_len = rooted_socket_address(pd, &rooted);
+                if (rooted_len == 0) { ret_err(ENAMETOOLONG); return 0; }
+                r = ::bind(hfd, reinterpret_cast<struct sockaddr*>(&rooted), rooted_len);
+                if (r == 0) { if (auto node = fds_.get(static_cast<int>(a0))) node->socket_path = path; }
+            } else {
+                r = ::bind(hfd, reinterpret_cast<struct sockaddr*>(&ss), len);
+            }
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0);
             return 0;
@@ -175,8 +203,8 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             if (hfd < 0) { ret_err(EBADF); return 0; }
             struct sockaddr_storage ss;
             socklen_t sslen = sizeof(ss);
-            int new_hfd = ::accept(hfd, reinterpret_cast<struct sockaddr*>(&ss),
-                                   &sslen);
+            int new_hfd = static_cast<int>(blocking_syscall(SYS_accept, hfd, reinterpret_cast<struct sockaddr*>(&ss),
+                                   &sslen));
             if (new_hfd < 0) { ret_errno(); return 0; }
             // Write peer address back to guest memory if requested.
             if (a1 && a2) {
@@ -218,19 +246,15 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (pd.valid() &&
                     ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
                     S_ISSOCK(st.st_mode)) {
-                    rooted.sun_family = AF_UNIX;
-                    const int n = snprintf(rooted.sun_path, sizeof(rooted.sun_path),
-                                           "/proc/self/fd/%d/%s", pd.fd, pd.base.c_str());
-                    if (n > 0 && static_cast<size_t>(n) < sizeof(rooted.sun_path)) {
-                        int r = ::connect(hfd, reinterpret_cast<struct sockaddr*>(&rooted),
-                                          static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + n + 1));
+                    if (const socklen_t rooted_len = rooted_socket_address(pd, &rooted)) {
+                        int r = static_cast<int>(blocking_syscall(SYS_connect, hfd, reinterpret_cast<struct sockaddr*>(&rooted), rooted_len));
                         if (r < 0) { ret_errno(); return 0; }
                         ret_host(0);
                         return 0;
                     }
                 }
             }
-            int r = ::connect(hfd, reinterpret_cast<struct sockaddr*>(&ss), len);
+            int r = static_cast<int>(blocking_syscall(SYS_connect, hfd, reinterpret_cast<struct sockaddr*>(&ss), len));
             if (sys_dbg().xtrace) {
                 fprintf(stderr, "[XCONN] gfd=%llu hfd=%d res=%d ", (unsigned long long)a0, hfd, r);
                 if (r == 0) {
@@ -255,14 +279,14 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         case 242: { // accept4(sockfd, addr, addrlen, flags) — AArch64 242
             // Resolve guest fd to host fd via FdTable.
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             // Marshal sockaddr from host to guest memory.
             struct sockaddr_storage ss;
             socklen_t sslen = sizeof(ss);
-            int new_hfd = ::accept4(hfd,
+            int new_hfd = static_cast<int>(blocking_syscall(SYS_accept4, hfd,
                                reinterpret_cast<struct sockaddr*>(&ss), &sslen,
-                               static_cast<int>(a3));
+                               static_cast<int>(a3)));
             if (new_hfd < 0) { ret_errno(); return 0; }
             if (a1 && a2) {
                 // Read guest addrlen, clamp to our result.
@@ -294,45 +318,42 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         //   210=shutdown 211=sendmsg 212=recvmsg
         case 204: { // getsockname(sockfd, addr, addrlen)
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             struct sockaddr_storage ss;
             socklen_t sslen = sizeof(ss);
             int r = ::getsockname(hfd,
                                   reinterpret_cast<struct sockaddr*>(&ss), &sslen);
             if (r < 0) { ret_errno(); return 0; }
-            if (a1 && a2) {
-                socklen_t guest_len = static_cast<socklen_t>(mem_.load<uint32_t>(a2));
-                if (guest_len > sslen) guest_len = sslen;
-                mem_.write(a1, &ss, guest_len);
-                mem_.store<uint32_t>(a2, guest_len);
+            if (!node->socket_path.empty()) {  // bound inside BIFROST_ROOT: the name the guest gave it
+                auto* un = reinterpret_cast<struct sockaddr_un*>(&ss);
+                const size_t n = std::min(node->socket_path.size(), sizeof(un->sun_path) - 1);
+                memcpy(un->sun_path, node->socket_path.data(), n);
+                un->sun_path[n] = '\0';
+                sslen = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + n + 1);
             }
+            marshal_sockaddr_out(mem_, a1, a2, &ss, sslen);
             ret_host(0);
             return 0;
         }
         // ── getpeername (syscall 205) ────────────────────────────────
         case 205: { // getpeername(sockfd, addr, addrlen)
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             struct sockaddr_storage ss;
             socklen_t sslen = sizeof(ss);
             int r = ::getpeername(hfd,
                                   reinterpret_cast<struct sockaddr*>(&ss), &sslen);
             if (r < 0) { ret_errno(); return 0; }
-            if (a1 && a2) {
-                socklen_t guest_len = static_cast<socklen_t>(mem_.load<uint32_t>(a2));
-                if (guest_len > sslen) guest_len = sslen;
-                mem_.write(a1, &ss, guest_len);
-                mem_.store<uint32_t>(a2, guest_len);
-            }
+            marshal_sockaddr_out(mem_, a1, a2, &ss, sslen);
             ret_host(0);
             return 0;
         }
         // ── sendto (syscall 206) ─────────────────────────────────────
         case 206: { // sendto(sockfd, buf, len, flags, dest_addr, addrlen)
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             // Cap buffer size to prevent bad_alloc on absurd lengths.
             size_t len = a2;
@@ -349,7 +370,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (socket_egress_blocked(&dest_ss, addrlen)) { ret_err(ENETUNREACH); return 0; }
                 dest_ptr = reinterpret_cast<struct sockaddr*>(&dest_ss);
             }
-            ssize_t r = ::sendto(hfd, buf.data(), len,
+            ssize_t r = blocking_syscall(SYS_sendto, hfd, buf.data(), len,
                                  static_cast<int>(a3), dest_ptr,
                                  static_cast<socklen_t>(a5));
             if (r < 0) { ret_errno(); return 0; }
@@ -359,14 +380,14 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         // ── recvfrom (syscall 207) ───────────────────────────────────
         case 207: { // recvfrom(sockfd, buf, len, flags, src_addr, addrlen)
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             size_t len = a2;
             if (len > 64 * 1024 * 1024) len = 64 * 1024 * 1024;
             std::vector<uint8_t> buf(len);
             struct sockaddr_storage src_ss;
             socklen_t srclen = sizeof(src_ss);
-            ssize_t r = ::recvfrom(hfd, buf.data(), len,
+            ssize_t r = blocking_syscall(SYS_recvfrom, hfd, buf.data(), len,
                                    static_cast<int>(a3),
                                    reinterpret_cast<struct sockaddr*>(&src_ss),
                                    &srclen);
@@ -394,7 +415,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         // ── setsockopt (syscall 208) ─────────────────────────────────
         case 208: { // setsockopt(sockfd, level, optname, optval, optlen)
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             if (a3 == 0 || a4 == 0) { ret_err(EFAULT); return 0; }
             size_t optlen = a4;
@@ -411,7 +432,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         // ── getsockopt (syscall 209) ─────────────────────────────────
         case 209: { // getsockopt(sockfd, level, optname, optval, optlen*)
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             if (a4 == 0) { ret_err(EFAULT); return 0; }
             socklen_t host_optlen = static_cast<socklen_t>(mem_.load<uint32_t>(a4));
@@ -428,7 +449,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         // ── shutdown (syscall 210) ───────────────────────────────────
         case 210: { // shutdown(sockfd, how)
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             int r = ::shutdown(hfd, static_cast<int>(a1));
             if (r < 0) { ret_errno(); return 0; }
@@ -439,7 +460,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         case 211: { // sendmsg(sockfd, msg, flags)
             // Resolve guest fd to host fd via FdTable.
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             // Marshal msghdr + iovec from guest memory.
             // Guest msghdr layout (AArch64):
@@ -514,7 +535,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                     memcpy(CMSG_DATA(c) + off, &host, sizeof(host));
                 }
             }
-            ssize_t r = ::sendmsg(hfd, &host_msg, static_cast<int>(a2));
+            ssize_t r = blocking_syscall(SYS_sendmsg, hfd, &host_msg, static_cast<int>(a2));
             if (r < 0) { ret_errno(); return 0; }
             if (static_cast<int>(a0) == 3 && r > 0) {
                 const std::string& sp = sys_dbg().xseqlog;
@@ -535,7 +556,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
         case 212: { // recvmsg(sockfd, msg, flags)
             // Resolve guest fd to host fd via FdTable.
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             if (!a1) { ret_err(EFAULT); return 0; }
             uint64_t msg_name = mem_.load<uint64_t>(a1);
@@ -597,7 +618,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                     }
                 }
             }
-            ssize_t r = ::recvmsg(hfd, &host_msg, static_cast<int>(a2));
+            ssize_t r = blocking_syscall(SYS_recvmsg, hfd, &host_msg, static_cast<int>(a2));
             if (r < 0) { ret_errno(); return 0; }
             ReceivedSocketRights received_rights(fds_, host_msg, (a2 & MSG_CMSG_CLOEXEC) != 0);
             received_rights.adopt();

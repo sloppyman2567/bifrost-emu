@@ -521,6 +521,10 @@ UNIT_TESTS=(
     "test_fd_translation|Tests/Unit/test_fd_translation.elf||10|ALL PASS"
     "test_close_range|Tests/Unit/test_close_range.elf||10|ALL PASS"
     "test_shared_anonymous|Tests/Unit/test_shared_anonymous.elf||20|ALL PASS"
+    "test_process_groups|Tests/Unit/test_process_groups.elf||20|ALL PASS"
+    "test_file_locks|Tests/Unit/test_file_locks.elf||20|ALL PASS"
+    # Calls that must do what they say or refuse: madvise, mlock, sched_*, privileged calls, bad arguments.
+    "test_honest_answers|Tests/Unit/test_honest_answers.elf||20|ALL PASS"
     # POSIX record locks marshal guest flock input and GETLK output.
     "test_fcntl_lock|Tests/Unit/test_fcntl_lock.elf||10|ALL PASS"
     # fcntl owner, signal and lease commands; owner and signal are shared through dup().

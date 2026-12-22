@@ -10,32 +10,33 @@
 //   - membarrier (283) — cross-memory-barrier syscall.
 //   - copy_file_range (285).
 //   - preadv2 (286) / pwritev2 (287).
-//   - pkey_alloc (289) / pkey_free (290).
+//   - pkey_mprotect (288) / pkey_alloc (289) / pkey_free (290): -ENOSYS, as on arm64.
 //   - pidfd_send_signal (424) / pidfd_open (434) / pidfd_getfd (438).
 //   - io_uring (425-427) — stubs.
 //   - New mount API (428-433) — stubs.
 //   - process_madvise (440) / process_mrelease (448) / futex_waitv (449).
 //   - set_mempolicy_home_node (450).
-//   - cachestat (451) / fchmodat2 (452) / map_shadow_stack (453).
+//   - cachestat (451) / map_shadow_stack (453).
 //   - futex_wake (454) / futex_wait (455) / futex_requeue (456).
 //   - statmount (457) / listmount (458).
 //   - lsm_get_self_attr (459) / lsm_set_self_attr (460) / lsm_list_modules (461).
-//   - mseal (462) — VMA sealing (kernel 6.10+).
+//   - mseal (462) — -ENOSYS (kernel 6.10+).
 //   - setxattrat (463) / getxattrat (464) / listxattrat (465) /
 //     removexattrat (466) — kernel 6.13+ *at-style xattrs.
 //   - open_tree_attr (467) — kernel 6.15+.
 //   - file_getattr (468) / file_setattr (469) — kernel 6.17+.
 //   - listns (470) / rseq_slice_yield (471) — kernel 6.19+.
 //
-// Most of these are stubs (returning -ENOSYS or 0) — the goal is for the
-// guest to at least SEE a sensible return code rather than the universal
-// "all unknown syscalls return -ENOSYS". Real semantics for the hot paths
-// (xattr, copy_file_range, pidfd_*) are implemented.
+// Most of these are stubs. What isn't there answers -ENOSYS, so callers use
+// their fallback; 0 is only for requests with nothing to do (NUMA policy on
+// a single node). Real semantics for the hot paths (xattr, copy_file_range)
+// are implemented.
 //
 // Dispatched from Emulator::syscall() (Syscalls.cpp) after the signal,
 // event-I/O, socket and process families. Families own disjoint numbers;
 // this handler returns SYSCALL_NOT_HANDLED if it
 // doesn't recognize `num`.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -268,26 +269,22 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 238: { ret_host(0); return 0; }  // migrate_pages: 0 unmoved
         case 239: { ret_host(0); return 0; }  // move_pages: 0 = all moved
-        // I/O priority (30/31): scheduling hint only, nothing to do.
-        case 30: { ret_host(0); return 0; }   // ioprio_set
-        case 31: { ret_host(0); return 0; }   // ioprio_get: IOPRIO_CLASS_NONE
-        // Time adjustments (170/171/266): we must not touch the host clock
-        // (it would affect the whole machine), so accept and report success.
-        // The guest's clock still advances through clock_gettime/vDSO.
-        case 170: { ret_host(0); return 0; }  // settimeofday
-        case 171:     // adjtimex(struct timex*) -> TIME_OK
+        // Setting the clock (170, 171, 266), swap (225), hanging up terminals (58) and the host's names (161, 162) all need
+        // privileges the guest doesn't have.
+        case 58: case 161: case 162: case 170: case 225: { ret_err(EPERM); return 0; }
+        case 171:     // adjtimex(struct timex*): reading the clock's state is allowed
         case 266: {   // clock_adjtime(clkid, struct timex*)
-            uint64_t xa = (num == 266) ? a1 : a0;
-            if (xa) {
-                size_t n = sizeof(struct timex);
-                try {
-                    for (size_t i = 0; i < n; i++) mem_.store<uint8_t>(xa + i, 0);
-                } catch (...) { ret_err(EFAULT); return 0; }
-            }
-            ret_host(0); return 0;
+            const uint64_t at = num == 266 ? a1 : a0;
+            struct timex state{};  // the same layout on both sides
+            try { mem_.read(at, &state, sizeof(state)); }
+            catch (...) { ret_err(EFAULT); return 0; }
+            if (state.modes != 0) { ret_err(EPERM); return 0; }
+            const int r = num == 266 ? ::clock_adjtime(static_cast<clockid_t>(a0), &state) : ::adjtimex(&state);
+            if (r < 0) { ret_errno(); return 0; }
+            try { mem_.write(at, &state, sizeof(state)); }
+            catch (...) { ret_err(EFAULT); return 0; }
+            ret_host(r); return 0;
         }
-        // vhangup (58)/swapoff (225): no controlling tty / no swap devices.
-        case 58: case 225: { ret_host(0); return 0; }
         // userfaultfd(flags): SIGBUS-mode subset, see yggdrasil/uffd_node.hpp.
         case 282: {
             constexpr uint64_t USER_MODE_ONLY = 1;
@@ -442,39 +439,6 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         // clock_settime — we're not authorized to change the host clock;
         // return -EPERM (matches what an unprivileged process gets).
         case 112: { ret_host(static_cast<int64_t>(-EPERM)); return 0; }
-        // ── sched_setparam/setscheduler/getscheduler/getparam (118-121) ─
-        // The guest is a single-process sandbox; we accept setparam and
-        // return success. getscheduler returns SCHED_OTHER (0).
-        // getparam returns priority 0.
-        case 118: { // sched_setparam(pid, param)
-            ret_host(0); return 0;
-        }
-        case 119: { // sched_setscheduler(pid, policy, param)
-            ret_host(0); return 0;
-        }
-        case 120: { // sched_getscheduler(pid)
-            ret_host(0);  // SCHED_OTHER
-            return 0;
-        }
-        case 121: { // sched_getparam(pid, param)
-            if (a1) {
-                // struct sched_param { int sched_priority; }
-                try { mem_.store<uint32_t>(a1, 0); }
-                catch (...) { ret_err(EFAULT); return 0; }
-            }
-            ret_host(0); return 0;
-        }
-        case 127: { // sched_rr_get_interval(pid, interval) — AArch64 127
-            // Return a 10 ms round-robin time slice for SCHED_OTHER.
-            if (a1) {
-                try {
-                    mem_.store<uint32_t>(a1, 0);       // tv_sec = 0
-                    mem_.store<uint32_t>(a1 + 4, 0);   // tv_nsec = 10000000 (10 ms)
-                    mem_.store<uint32_t>(a1 + 8, 10000000);
-                } catch (...) { ret_err(EFAULT); return 0; }
-            }
-            ret_host(0); return 0;
-        }
         // ── Identity / process-group syscalls ────────────────────────
         // Fixed Android app credentials: unprivileged callers may retain their IDs, but cannot switch identity. An
         // unspecialized Zygote (uid 0) may drop to one app or isolated identity, group first (VFS.hpp). Linux keeps
@@ -528,7 +492,18 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(emu.vfs().process_gid()); return 0;
         }
         case 154: { // setpgid(pid, pgid)
-            // Single-process sandbox: silently accept. Real pgid is 1.
+            const int pid = static_cast<int>(a0), pgid = static_cast<int>(a1);
+            if (pgid < 0) { ret_err(EINVAL); return 0; }
+            // An Android app stays in the group its supervisor ends it by; the Zygote's own call only repeats that group.
+            // The PID-1 model (an embedder that set no identity) has one group.
+            const int self = emu.vfs().process_ids().pid;
+            if (emu.android_runtime() || self == 1) { ret_host(0); return 0; }
+            const int target = pid == 0 ? self : pid;
+            if (target != self && !emu.is_linux_guest_child(target) && !emu.debugger().is_guest_process(target)) { ret_err(ESRCH); return 0; }
+            if (target != self && emu.debugger().has_executed(target)) { ret_err(EACCES); return 0; }  // too late for a parent
+            // Only a new group or one with a guest process in it: never a group of the host's.
+            if (pgid != 0 && pgid != target && emu.debugger().group_members(pgid).empty()) { ret_err(EPERM); return 0; }
+            if (::setpgid(target, pgid) < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;
         }
         case 156: { // getsid(pid): matches /proc/self/stat (process_ids)
@@ -542,14 +517,12 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 157: { // setsid()
-            // The PID-1 model already leads session 1. A host-identity
-            // process does not leave the session its supervisor manages;
-            // EPERM is the kernel's answer for a process-group leader.
+            // The PID-1 model already leads session 1.
             if (emu.vfs().process_ids().pid == 1) { ret_host(1); return 0; }
-            // A host-fork child of a plain run is a real process with real ids (forkpty and every
-            // daemon call setsid): make the real session, which getsid and /proc then report.
+            // A plain run and its forked children are real processes (forkpty and every daemon call setsid): make the real
+            // session, which getsid and /proc then report. A group leader gets EPERM, as from Linux.
             // The Android runtime keeps EPERM: its supervisor owns the session its helpers share.
-            if (emu.host_fork_child() && !emu.android_runtime()) {
+            if (!emu.android_runtime()) {
                 const pid_t session = ::setsid();
                 if (session < 0) { ret_errno(); return 0; }
                 ret_host(static_cast<uint64_t>(session));
@@ -580,25 +553,6 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         case 194: case 195: case 196: case 197:  // shmget/shmctl/shmat/shmdt
             ret_host(static_cast<int64_t>(-ENOSYS));
             return 0;
-        // ── mlock family (228-231, 284) ───────────────────────────────
-        // We're a user-mode emulator; locking guest pages doesn't really
-        // apply. Silently succeed so callers (cryptographic libraries,
-        // realtime audio, etc.) proceed without error.
-        case 228: { // mlock(addr, len)
-            ret_host(0); return 0;
-        }
-        case 229: { // munlock(addr, len)
-            ret_host(0); return 0;
-        }
-        case 230: { // mlockall(flags)
-            ret_host(0); return 0;
-        }
-        case 231: { // munlockall()
-            ret_host(0); return 0;
-        }
-        case 284: { // mlock2(addr, len, flags)
-            ret_host(0); return 0;
-        }
         // ── perf_event_open (241) ─────────────────────────────────────
         // Already a stub; keep here as a safety net.
         case 241: { ret_host(static_cast<int64_t>(-ENOSYS)); return 0; }
@@ -617,7 +571,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             if (vlen > 64) vlen = 64;
             // Resolve guest fd to host fd via FdTable.
             auto node = emu.fds().get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             // Allocate host mmsghdr array.
             std::vector<struct mmsghdr> mmsg(vlen);
@@ -668,7 +622,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                 ts.tv_nsec = static_cast<long>(mem_.load<uint64_t>(a4 + 8));
                 tsp = &ts;
             }
-            int r = ::recvmmsg(hfd, mmsg.data(), vlen, static_cast<int>(a3), tsp);
+            int r = static_cast<int>(blocking_syscall(SYS_recvmmsg, hfd, mmsg.data(), vlen, static_cast<int>(a3), tsp));
             if (r < 0) { ret_errno(); return 0; }
             // Write back received data and metadata to guest mmsghdr array.
             for (int i = 0; i < r; i++) {
@@ -714,7 +668,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             if (vlen < 0) { ret_err(EINVAL); return 0; }
             if (vlen > 64) vlen = 64;
             auto node = emu.fds().get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             // Offline policy: like Linux, the messages before the first refused one are still sent.
             for (int i = 0; i < vlen; i++) {
@@ -773,7 +727,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                 mmsg[i].msg_hdr.msg_controllen = msg_controllen;
                 mmsg[i].msg_len = 0;
             }
-            int r = ::sendmmsg(hfd, mmsg.data(), vlen, static_cast<int>(a3));
+            int r = static_cast<int>(blocking_syscall(SYS_sendmmsg, hfd, mmsg.data(), vlen, static_cast<int>(a3)));
             if (r < 0) { ret_errno(); return 0; }
             // Write back msg_len for each sent message.
             for (int i = 0; i < r; i++) {
@@ -790,26 +744,6 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         case 268: { // setns(fd, nstype)
             ret_host(static_cast<int64_t>(-EINVAL));
             return 0;
-        }
-        // ── sched_setattr / sched_getattr (274, 275) ──────────────────
-        // New Linux scheduling API. Stub: setattr succeeds; getattr
-        // returns a zeroed sched_attr (size 0, SCHED_OTHER).
-        case 274: { // sched_setattr(pid, attr, flags)
-            ret_host(0); return 0;
-        }
-        case 275: { // sched_getattr(pid, attr, size, flags)
-            if (a1 && a2 >= 4) {
-                try {
-                    // struct sched_attr { u32 size; u32 policy; u64 flags;
-                    //                    u32 nice; u32 priority; u64 runtime;
-                    //                    u64 deadline; u64 period; }
-                    for (uint64_t i = 0; i < a2 && i < 56; i += 8) {
-                        mem_.store<uint64_t>(a1 + i, 0);
-                    }
-                    mem_.store<uint32_t>(a1, static_cast<uint32_t>(a2));
-                } catch (...) { ret_err(EFAULT); return 0; }
-            }
-            ret_host(0); return 0;
         }
         // ── epoll_pwait2 (441) ────────────────────────────────────────
         // Like epoll_pwait but with a timespec timeout. We forward to
@@ -833,7 +767,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             auto epoll_node = emu.fds().get(static_cast<int>(a0));
             int epoll_fd = epoll_node ? epoll_node->host_fd() : -1;
-            int n = ::epoll_wait(epoll_fd, evs, maxev, timeout_ms);
+            int n = static_cast<int>(blocking_syscall(SYS_epoll_pwait, epoll_fd, evs, maxev, timeout_ms, nullptr, 8));
             if (n < 0) { ret_errno(); return 0; }
             if (n > 0) {
                 for (int i = 0; i < n; i++) {
@@ -1037,13 +971,8 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(static_cast<uint64_t>(r));
             return 0;
         }
-        case 289: { // pkey_alloc(flags, access_rights)
-            // Return a fake pkey (always 0). Real MPK returns 1..15.
-            ret_host(0); return 0;
-        }
-        case 290: { // pkey_free(pkey)
-            ret_host(0); return 0;
-        }
+        // Linux 6.5 has no protection keys on arm64 (no CONFIG_ARCH_HAS_PKEYS), and a key nothing enforces would be a hole.
+        case 288: case 289: case 290: { ret_err(ENOSYS); return 0; }  // pkey_mprotect, pkey_alloc, pkey_free
         // ── pidfd_open (434) ──────────────────────────────────────────
         // Returns a file descriptor referring to a process. We can't
         // safely open a host pidfd for a guest process (the guest PID
@@ -1080,16 +1009,8 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         case 428: case 429: case 430: case 431: case 432: case 433:
             ret_host(static_cast<int64_t>(-ENOSYS));
             return 0;
-        // ── process_madvise (440) ─────────────────────────────────────
-        // Like madvise but on another process's memory. We're single-
-        // process; return success for the same-pid case.
-        case 440: { // process_madvise(pidfd, iovec, iovlen, advice, flags)
-            ret_host(static_cast<int64_t>(a2));  // pretend we advised all bytes
-            return 0;
-        }
-        // ── process_mrelease (448) ────────────────────────────────────
-        // Releases the memory of a dying process. Stub: success.
-        case 448: { ret_host(0); return 0; }
+        // process_madvise (440) and process_mrelease (448) name their process by a pidfd, and there are none (see 434).
+        case 440: case 448: { ret_err(EBADF); return 0; }
         // ── futex_waitv (449) ─────────────────────────────────────────
         // Vectorized futex wait (multi-word). We don't implement this
         // yet — return -ENOSYS so guests fall back to FUTEX_WAIT.
@@ -1097,27 +1018,17 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         // ── set_mempolicy_home_node (450) ─────────────────────────────
         case 450: { ret_host(0); return 0; }  // stub: success
         // ── cachestat (451) ───────────────────────────────────────────
-        // Returns page cache statistics for a file. We return success
-        // with zeros (no cache info).
-        case 451: {
-            // struct cachestat { u64 nr_cache; u64 nr_dirty; u64 nr_writeback;
-            //                    u64 nr_evicted; u64 nr_recently_evicted; }
-            if (a1) {
-                for (int i = 0; i < 5; i++) {
-                    mem_.store<uint64_t>(a1 + i * 8, 0);
-                }
-            }
-            ret_host(0); return 0;
-        }
-        // ── fchmodat2 (452) ───────────────────────────────────────────
-        // Like fchmodat but with a flags arg. We forward to fchmodat
-        // (ignoring flags) for compat.
-        case 452: { // fchmodat2(dfd, path, mode, flags)
-            std::string path = read_path(mem_, a1);
-            if (path.empty()) { ret_host(static_cast<int64_t>(-EFAULT)); return 0; }
-            int r = ::fchmodat(static_cast<int>(a0), path.c_str(),
-                               static_cast<mode_t>(a2), 0);
-            if (r < 0) { ret_errno(); return 0; }
+        // Page cache statistics of a file, from the host. A host before 6.5 answers ENOSYS.
+        case 451: { // cachestat(fd, range, cstat, flags)
+            auto node = emu.fds().get(static_cast<int>(a0));
+            if (!node) { ret_host(static_cast<int64_t>(-EBADF)); return 0; }
+            uint64_t range[2], stats[5] = {};  // struct cachestat_range { off, len }; struct cachestat
+            try { mem_.read(a1, range, sizeof(range)); }
+            catch (...) { ret_err(EFAULT); return 0; }
+            if (node->host_fd() < 0) { ret_host(static_cast<int64_t>(-EOPNOTSUPP)); return 0; }
+            if (::syscall(451, node->host_fd(), range, stats, static_cast<unsigned>(a3)) < 0) { ret_errno(); return 0; }
+            try { mem_.write(a2, stats, sizeof(stats)); }
+            catch (...) { ret_err(EFAULT); return 0; }
             ret_host(0); return 0;
         }
         // ── map_shadow_stack (453) ────────────────────────────────────
@@ -1139,9 +1050,9 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(static_cast<int64_t>(-ENOSYS));
             return 0;
         }
-        // ── mseal (462) ───────────────────────────────────────────────
-        // Seals a VMA's protections (kernel 6.10+). Stub: success.
-        case 462: { ret_host(0); return 0; }
+        // ── mseal (462) — kernel 6.10+ ────────────────────────────────
+        // Not in the kernel uname names, and a seal nothing enforces must not be reported as one.
+        case 462: { ret_host(static_cast<int64_t>(-ENOSYS)); return 0; }
         // ── *at-style xattr (463-466) — kernel 6.13+ ──────────────────
         // setxattrat / getxattrat / listxattrat / removexattrat.
         // Stub: -ENOSYS (callers fall back to classic xattr).
@@ -1207,11 +1118,6 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(0);  // PER_LINUX
             return 0;
         }
-        // ── sethostname (161) ─────────────────────────────────────────
-        // Sets the host name. Stub: success (don't actually change host).
-        case 161: { ret_host(0); return 0; }
-        // ── getdomainname (168 via old syscall) / setdomainname (162) ─
-        case 162: { ret_host(0); return 0; }
         // ── getcpu (168) — handled in Scheduling.cpp (runs earlier in
         //    the dispatch chain). Removed duplicate here.
         // ── signalfd (282 via old) / signalfd4 (74) ───────────────────

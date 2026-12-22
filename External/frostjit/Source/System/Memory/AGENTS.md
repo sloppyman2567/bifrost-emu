@@ -2,7 +2,7 @@
 
 `Memory.cpp` owns the reservation, mapping index, access checks, file backing
 and guest reads/writes; `Allocation.cpp` placement, mremap growth, unmapping
-and free ranges; `Discard.cpp` madvise, userfaultfd and MREMAP_DONTUNMAP;
+and free ranges; `Discard.cpp` madvise, mlock, userfaultfd and MREMAP_DONTUNMAP;
 `HostUserfault.cpp` the host userfaultfd that backs guest registrations.
 State shared between them goes in `MemoryInternal.hpp`.
 
@@ -31,6 +31,10 @@ State shared between them goes in `MemoryInternal.hpp`.
   (`jit_window_bounds`); offsets must fit a 32-bit displacement.
 - `map_file` calls the exec-map hook (`set_exec_map_hook`) after it releases `mu_`, once per file mapped with
   `PROT_EXEC`; the hook may take Memory locks and read guest memory, and must not retain `fd`.
+- `set_file_close_hook` replaces `::close` for the descriptor kept for a mapped file; it runs under `mu_`. Closing one drops the
+  process's record locks on that file, which only the host program can judge.
+- `lock_pages` and `advise_fork` act on the window's host pages, which outlive a guest mapping: every path that
+  unmaps or reuses pages must call `reset_host_page_state`, or a later mapping there is wiped in forked children.
 - `write()` stores each 2/4/8-byte element (and 16-byte halves) with a single
   host access. Never route instruction-sized guest stores through a
   runtime-sized `memcpy`: its overlapping moves replay the store and can undo

@@ -302,6 +302,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 134: { // rt_sigaction(signo, new_act, old_act, sigsetsize)
             int signo = static_cast<int>(a0);
+            if (a3 != 8) { ret_err(EINVAL); return 0; }  // sizeof(sigset_t) in the kernel
             int r = emu.install_guest_sigaction(signo, a1, a2);
             ret_host(static_cast<uint64_t>(static_cast<int64_t>(r)));
             return 0;

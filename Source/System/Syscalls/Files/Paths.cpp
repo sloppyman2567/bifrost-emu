@@ -435,16 +435,21 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
                 // (O_NOFOLLOW) and is read through its O_PATH fd.
                 char buf[4096];
                 ssize_t n;
+                bool opened = false;
                 if (yggdrasil::Yggdrasil::path_confined(hfd, path_str)) {
                     ScopedHostFd link(yggdrasil::Yggdrasil::open_confined_path(hfd, path_str, false));
+                    opened = link.fd >= 0;
                     n = link.fd < 0 ? -1 : ::readlinkat(link.fd, "", buf, sizeof(buf));
                 } else if (ScopedHostFd overlaid(yggdrasil::Yggdrasil::open_overlay_path(path_str, false));
                            overlaid.fd != yggdrasil::Yggdrasil::NO_OVERLAY) {  // a library path
+                    opened = overlaid.fd >= 0;
                     n = overlaid.fd < 0 ? -1 : ::readlinkat(overlaid.fd, "", buf, sizeof(buf));
                 } else {
                     std::string host_path = yggdrasil::Yggdrasil::remap_path(path_str);
                     n = ::readlinkat(hfd, host_path.c_str(), buf, sizeof(buf));
                 }
+                // An O_PATH descriptor of anything but a symlink reads as ENOENT; by its name that is EINVAL.
+                if (n < 0 && errno == ENOENT && opened && !path_str.empty()) errno = EINVAL;
                 if (n < 0) { ret_errno(); return 0; }
                 if (static_cast<size_t>(n) > a3) n = static_cast<ssize_t>(a3);
                 try {

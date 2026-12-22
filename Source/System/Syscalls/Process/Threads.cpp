@@ -4,6 +4,7 @@
 // Extracted verbatim from the original Syscalls.cpp. References to
 // private Emulator members (signals_, mem_, get_futex, spawn_thread,
 // find_cpu_by_tid, etc.) work via the friend declaration.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -12,6 +13,7 @@
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/VFS/VFS.hpp"
 #include "System/Loader/DynamicLinker.hpp"
+#include <optional>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -403,7 +405,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         private_flag = FUTEX_PRIVATE_FLAG;
                     }
                     if (host_word) {
-                        struct timespec timeout_ts;
+                        struct timespec timeout_ts{};
                         const struct timespec* timeout_host = nullptr;
                         if (timeout_ptr) {
                             timeout_ts.tv_sec = static_cast<time_t>(mem_.load<uint64_t>(timeout_ptr));
@@ -413,22 +415,30 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         const int host_op = private_flag | (absolute
                             ? (FUTEX_WAIT_BITSET | (clock_realtime ? FUTEX_CLOCK_REALTIME : 0))
                             : FUTEX_WAIT);
-                        if (cpu.has_unblocked_pending_signals()) {
-                            ret_err(EINTR);
-                            emu.handle_eintr(cpu);
-                            return 0;
-                        }
-                        if (private_flag) emu.private_host_waiters_.fetch_add(1);
-                        const long r = ::syscall(SYS_futex, host_word, host_op, val, timeout_host,
-                                                 nullptr, val3 ? val3 : ~0u);
-                        const int error = r < 0 ? errno : 0;
-                        if (private_flag) emu.private_host_waiters_.fetch_sub(1);
-                        if (error == EINTR) {
+                        const auto start = std::chrono::steady_clock::now();
+                        const struct timespec whole = timeout_ts;
+                        int error;
+                        for (;;) {
+                            if (cpu.has_unblocked_pending_signals()) {
+                                ret_err(EINTR);
+                                if (emu.handle_eintr(cpu)) return 0;
+                            }
+                            if (private_flag) emu.private_host_waiters_.fetch_add(1);
+                            const long r = blocking_syscall(SYS_futex, host_word, host_op, val, timeout_host,
+                                                            nullptr, val3 ? val3 : ~0u);
+                            error = r < 0 ? errno : 0;
+                            if (private_flag) emu.private_host_waiters_.fetch_sub(1);
+                            if (error != EINTR) break;
                             // A forwarded host signal is still in the host queue, a kicked one on this CPU.
                             ret_err(EINTR);
-                            if (!emu.handle_eintr(cpu))
-                                ret_host(0);  // nothing for the guest: a spurious wake the caller rechecks
-                            return 0;
+                            if (emu.handle_eintr(cpu)) return 0;
+                            // Nothing for the guest: wait for the rest of the time. A 0 would tell it that it was woken.
+                            if (timeout_host && !absolute) {
+                                const auto left = std::chrono::seconds(whole.tv_sec) + std::chrono::nanoseconds(whole.tv_nsec) -
+                                                  (std::chrono::steady_clock::now() - start);
+                                const auto ns = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(left).count());
+                                timeout_ts = {static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
+                            }
                         }
                         if (error) ret_err(error); else ret_host(0);
                         return 0;
@@ -473,6 +483,37 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         }
                     };
                     if (interrupted()) { ret_wait(EINTR); return 0; }
+                    // No signal can wake a condition variable. The kernel gives a signal for the process to its first thread
+                    // if it can, so that one looks up now and then: main() in pthread_join must still end on SIGTERM.
+                    // Returns 0 when woken, ETIMEDOUT, EAGAIN if the word changed meanwhile, or -1 with a handler set up.
+                    const bool first_thread = cpu.tid == emu.vfs().self_pid();
+                    using Clock = std::chrono::steady_clock;
+                    auto wait_until = [&](std::optional<Clock::time_point> deadline) {
+                        for (;;) {
+                            if (first_thread && signal_since_check()) {
+                                lk.unlock();
+                                ret_err(EINTR);
+                                const bool delivered = emu.handle_eintr(cpu);
+                                lk.lock();
+                                if (delivered) return -1;
+                                if (mem_.load<uint32_t>(uaddr) != val) return EAGAIN;
+                                if (interrupted()) return 0;
+                            }
+                            auto until = deadline;
+                            if (first_thread) {
+                                const auto look = Clock::now() + std::chrono::milliseconds(100);
+                                if (!until || look < *until) until = look;
+                            }
+                            if (!until) { slot->cv.wait(lk); return 0; }
+                            if (slot->cv.wait_until(lk, *until) == std::cv_status::no_timeout) return 0;
+                            if (deadline && Clock::now() >= *deadline) return ETIMEDOUT;
+                        }
+                    };
+                    auto finish_wait = [&](int result) {
+                        slot->waiters--;
+                        if (result >= 0) ret_wait(result);
+                        return 0;
+                    };
                     slot->waiters++;
                     if (sys_dbg().futex_bt) {
                         fprintf(stderr, "[BT t%d] WAIT op=%u addr=%#llx val=%u cur=%u to=%#llx pc=%s lr=%s\n",
@@ -541,7 +582,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // kernel, but we treat it as a normal WAIT for
                     // robustness (the guest shouldn't pass 0).
                     if (timeout_ptr == 0) {
-                        slot->cv.wait(lk);
+                        return finish_wait(wait_until(std::nullopt));
                     } else {
                         // timeout is struct timespec { sec, nsec }
                         uint64_t sec  = mem_.load<uint64_t>(timeout_ptr);
@@ -566,14 +607,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                 }
                                 auto rel = std::chrono::duration_cast<
                                     std::chrono::nanoseconds>(abs_sys - now_sys);
-                                auto st = slot->cv.wait_for(lk, rel);
-                                slot->waiters--;
-                                if (st == std::cv_status::timeout) {
-                                    ret_wait(ETIMEDOUT);
-                                } else {
-                                    ret_wait(0);
-                                }
-                                return 0;
+                                return finish_wait(wait_until(Clock::now() + rel));
                             } else {
                                 // CLOCK_MONOTONIC absolute deadline.
                                 // Do NOT build a steady_clock time_point from
@@ -592,10 +626,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                     return 0;
                                 }
                                 if ((uint64_t)s_sec >= 9223372036ULL) {
-                                    slot->cv.wait(lk);
-                                    slot->waiters--;
-                                    ret_wait(0);
-                                    return 0;
+                                    return finish_wait(wait_until(std::nullopt));
                                 }
                                 int64_t now_ns = (int64_t)now_ts.tv_sec * 1000000000LL + now_ts.tv_nsec;
                                 int64_t end_ns = (int64_t)sec * 1000000000LL + (int64_t)nsec;
@@ -605,30 +636,16 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                     ret_wait(ETIMEDOUT);
                                     return 0;
                                 }
-                                auto st = slot->cv.wait_for(lk, std::chrono::nanoseconds(rel_ns));
-                                slot->waiters--;
-                                if (st == std::cv_status::timeout) {
-                                    ret_wait(ETIMEDOUT);
-                                } else {
-                                    ret_wait(0);
-                                }
-                                return 0;
+                                return finish_wait(wait_until(Clock::now() + std::chrono::nanoseconds(rel_ns)));
                             }
                         } else {
                             // FUTEX_WAIT: timeout is relative.
+                            if (sec >= 9223372036ULL / 2) return finish_wait(wait_until(std::nullopt));  // centuries: no overflow below
                             auto duration = std::chrono::seconds(sec) +
                                             std::chrono::nanoseconds(nsec);
-                            auto st = slot->cv.wait_for(lk, duration);
-                            slot->waiters--;
-                            if (st == std::cv_status::timeout) {
-                                ret_wait(ETIMEDOUT);
-                            } else {
-                                ret_wait(0);
-                            }
-                            return 0;
+                            return finish_wait(wait_until(Clock::now() + std::chrono::duration_cast<Clock::duration>(duration)));
                         }
                     }
-                    slot->waiters--;
                     // NOTE: we do NOT reclaim the FutexSlot here even if
                     // waiters==0. The slot is owned by the shard's
                     // unordered_map, and erasing it while another thread
@@ -639,8 +656,6 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // free-list and is deferred. The memory cost is
                     // ~88 bytes per distinct futex word ever waited on —
                     // acceptable for typical game workloads.
-                    ret_wait(0);
-                    return 0;
                 }
                 case 1:  // FUTEX_WAKE
                 case 10: // FUTEX_WAKE_BITSET
@@ -903,9 +918,11 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             int tgid = static_cast<int>(a0);
             int tid  = static_cast<int>(a1);
             int sig  = static_cast<int>(a2);
-            (void)tgid;  // we don't track thread groups separately
+            // Threads are found by tid alone: `tgid` is only checked for being one.
+            if (tgid <= 0 || tid <= 0) { ret_err(EINVAL); return 0; }
             if (sig == 0) {
-                // Signal 0: just check permission (always succeeds).
+                // Signal 0 asks whether the thread is there.
+                if (tid != cpu.tid && !emu.find_cpu_by_tid(tid) && ::kill(tid, 0) < 0 && errno == ESRCH) { ret_err(ESRCH); return 0; }
                 ret_host(0);
                 return 0;
             }
@@ -913,7 +930,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 ret_err(EINVAL);
                 return 0;
             }
-            if (tid == cpu.tid || tid == 0) {
+            if (tid == cpu.tid) {
                 // Self-delivery. A handler frame is built on this CPU right away, saving x0 as
                 // the syscall's return value and loading x0 = signo: write the return value
                 // first and leave x0 alone afterwards (writing it after left x0 = 0 for the
@@ -1011,14 +1028,25 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 129: { // kill(pid, sig)
-            // kill() sends a signal to a process. For pid > 0, it goes
-            // to the main thread (TID 1) of that process. For pid == 0,
-            // it goes to the caller's process group (we treat as self).
-            // For pid < 0, it goes to a process group (we treat as self
-            // for simplicity — guest processes don't have separate pids
-            // from our perspective).
+            // pid > 0 is a process, 0 the caller's process group, -1 every other guest process and below that the group -pid.
             int pid = static_cast<int>(a0);
             int sig = static_cast<int>(a1);
+            if (pid <= 0 && !emu.android_runtime() && emu.vfs().process_ids().pid != 1) {
+                if (sig < 0 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
+                // The host's group can also hold the shell or script that started the emulator, so only guest processes are
+                // signalled, one by one, and the caller last.
+                const int me = emu.vfs().process_ids().pid;
+                const auto members = emu.debugger().group_members(pid == 0 ? emu.vfs().process_ids().pgid : pid == -1 ? -1 : -pid);
+                bool any = false, self_too = false;
+                for (const int member : members) {
+                    if (member == me) { self_too = pid != -1; continue; }
+                    any |= ::kill(member, sig) == 0;
+                }
+                if (!any && !self_too) { ret_err(ESRCH); return 0; }
+                ret_host(0);
+                if (self_too && sig != 0) emu.send_process_signal(cpu, sig);  // leaves x0 to the handler frame, see tgkill
+                return 0;
+            }
             if (sig == 0) {
                 // Signal 0 only asks whether `pid` can be signalled: ourselves always, anything else as
                 // the host answers (ESRCH for a process that is gone, EPERM for one that is not ours).
@@ -1031,7 +1059,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             if (sig < 1 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
             // Self: our PID (1 in the PID-1 model, else the host PID), and
-            // pid == 0 / pid < 0 (process groups are not modelled). PID 1
+            // pid <= 0 where groups are not modelled (Android apps, PID-1 model). PID 1
             // of a host-identity process is init: an unprivileged signal
             // to it is EPERM, and it must never reach the host's init.
             const int self = emu.vfs().process_ids().pid;

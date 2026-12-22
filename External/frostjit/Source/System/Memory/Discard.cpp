@@ -1,6 +1,6 @@
 // Discard.cpp — page-content discard and fault handling: MADV_DONTNEED
 // (anonymous zero and file refault), MADV_REMOVE (hole punching for shared
-// file mappings), userfaultfd registration/fill in SIGBUS mode, and
+// file mappings), page locks and wipe-on-fork, userfaultfd registration/fill in SIGBUS mode, and
 // MREMAP_DONTUNMAP moves (host page-table moves, with a copy fallback).
 // Ranges emptied while registered are armed on the host (HostUserfault.cpp).
 //
@@ -16,13 +16,15 @@
 #include <fcntl.h>
 #include <shared_mutex>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #ifndef MREMAP_DONTUNMAP
 #define MREMAP_DONTUNMAP 4  // linux/mman.h, Linux 5.7; glibc defines it from 2.32
 #endif
 namespace arm64emu {
-void Memory::madvise_dontneed(uint64_t addr, uint64_t len) {
-    if (len == 0) return;
+int Memory::madvise_dontneed(uint64_t addr, uint64_t len) {
+    if (len == 0) return 0;
+    int error = 0;
     // Linux applies MADV_DONTNEED to whole pages: addr is page-aligned and
     // len is rounded upward.
     uint64_t start = addr & ~PAGE_MASK;
@@ -44,7 +46,10 @@ void Memory::madvise_dontneed(uint64_t addr, uint64_t len) {
         if (registered && it->second.prot) claim_registered_locked(a, b);
         // Anonymous pages read back as zero, file pages refault
         // from the file: exactly the host semantics of the same call.
-        (void)::madvise(direct_window_ + a, b - a, MADV_DONTNEED);
+        if (::madvise(direct_window_ + a, b - a, MADV_DONTNEED) != 0 && errno == EINVAL) {
+            error = EINVAL;  // locked pages
+            continue;
+        }
         if (!track || !it->second.prot) continue;
         // Discarded private pages become userfaultfd-missing. This runs under the exclusive lock over ranges of
         // hundreds of MiB (ART's GC), so file pages are skipped by walking file_pages_ alongside the pages (one
@@ -58,6 +63,53 @@ void Memory::madvise_dontneed(uint64_t addr, uint64_t len) {
             if (!(flags & GUEST_PAGE_UFFD_MISSING)) set_page_flags_locked(p, flags | GUEST_PAGE_UFFD_MISSING);
         }
     }
+    return error;
+}
+uint64_t Memory::mapped_length(uint64_t addr, uint64_t size) const {
+    uint64_t end;
+    if (__builtin_add_overflow(addr, size, &end)) end = UINT64_MAX;
+    std::shared_lock<std::shared_mutex> g(mu_);
+    auto it = vmas_.upper_bound(addr);
+    if (it != vmas_.begin()) --it;
+    if (it != vmas_.end() && it->second.end <= addr) ++it;
+    uint64_t at = addr;
+    for (; at < end && it != vmas_.end() && it->first <= at; ++it) at = it->second.end;
+    return std::min(at, end) - addr;
+}
+template <typename Fn> int Memory::for_mapped_parts(uint64_t addr, uint64_t size, Fn&& apply) {
+    uint64_t end;
+    if (__builtin_add_overflow(addr, size, &end)) return EINVAL;
+    std::shared_lock<std::shared_mutex> g(mu_);
+    host_page_state_.store(true, std::memory_order_relaxed);
+    auto it = vmas_.upper_bound(addr);
+    if (it != vmas_.begin()) --it;
+    bool hole = false;
+    uint64_t at = addr;
+    for (; it != vmas_.end() && it->first < end; ++it) {
+        if (it->second.end <= addr) continue;
+        const uint64_t a = std::max(addr, it->first), b = std::min(end, it->second.end);
+        hole |= a > at;
+        at = b;
+        if (apply(direct_window_ + a, b - a) != 0) return errno;
+    }
+    return hole || at < end ? ENOMEM : 0;
+}
+int Memory::lock_pages(uint64_t addr, uint64_t size, PageLock mode) {
+    return for_mapped_parts(addr, size, [mode](uint8_t* host, uint64_t length) {
+        if (mode == PageLock::Unlock) return ::munlock(host, length);
+        if (mode == PageLock::Lock) return ::mlock(host, length);
+        return static_cast<int>(::syscall(SYS_mlock2, host, length, 1 /* MLOCK_ONFAULT */));
+    });
+}
+int Memory::advise_fork(uint64_t addr, uint64_t size, bool wipe) {
+    return for_mapped_parts(addr, size, [wipe](uint8_t* host, uint64_t length) {
+        return ::madvise(host, length, wipe ? MADV_WIPEONFORK : MADV_KEEPONFORK);
+    });
+}
+void Memory::reset_host_page_state(uint64_t lo, uint64_t hi) {
+    if (!host_page_state_.load(std::memory_order_relaxed)) return;
+    (void)::munlock(direct_window_ + lo, hi - lo);
+    (void)::madvise(direct_window_ + lo, hi - lo, MADV_KEEPONFORK);
 }
 int Memory::madvise_remove(uint64_t addr, uint64_t len) {
     if (!len) return 0;

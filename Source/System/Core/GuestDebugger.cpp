@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <climits>
 #include <fcntl.h>
 #include <chrono>
 #include <cstdio>
@@ -33,6 +34,8 @@ struct Task {
     int tracer_slot = -1;
     unsigned state = 0, stepping = 0;
     int stop_signal = 0, resume_signal = 0, wait_status = 0;
+    uint64_t affinity = 0;
+    bool executed = false;
     int requested_signal = SIGSTOP;
     bool seized = false, interrupt = false;
     bool pending = false, bypass_signal = false;
@@ -52,6 +55,7 @@ struct Shared {
     std::atomic<unsigned> count{0};
     std::atomic<uint32_t> epoch{0};
     std::atomic<bool> forked{false};
+    std::atomic<bool> affinity_used{false};
     Task tasks[kTasks];
 };
 struct Lock {
@@ -154,6 +158,27 @@ struct GuestDebugger::Impl {
         auto& t = shared->tasks[cpu.debug_slot];
         return t.tid == cpu.tid && t.host_pid == ::getpid() ? &t : nullptr;
     }
+    // An empty entry, with the lock held; -1 if there is no room.
+    int fresh_slot() {
+        unsigned index = shared->count;
+        for (unsigned i = 0; i < shared->count; ++i) {
+            auto& candidate = shared->tasks[i];
+            if (candidate.state != kExited || candidate.tracer) continue;
+            bool referenced = false;
+            for (unsigned j = 0; j < shared->count; ++j)
+                if (shared->tasks[j].tracer_slot == static_cast<int>(i)) { referenced = true; break; }
+            if (!referenced) { index = i; break; }
+        }
+        if (index == kTasks) return -1;
+        if (index == shared->count) ++shared->count;
+        auto& t = shared->tasks[index];
+        // A finished CPU can still hold its fast-poll pointer until destruction.
+        // Keep that atomic alive while reinitializing the mutex-protected payload.
+        Task fresh;
+        t.control.work.store(0, std::memory_order_release);
+        memcpy(&t.pid, &fresh.pid, sizeof(Task) - offsetof(Task, pid));
+        return static_cast<int>(index);
+    }
     Task* find(int tid) {
         Task* found = nullptr; Task* dead = nullptr;
         for (unsigned i = 0; i < shared->count; ++i) {
@@ -172,7 +197,7 @@ struct GuestDebugger::Impl {
         if (selector > 0) return t.tid == selector;
         if (selector == -1) return true;
         int group = selector == 0 ? emu.vfs().process_ids().pgid : -selector;
-        return t.pgid == group;
+        return emu.vfs().process_ids().pid == 1 ? t.pgid == group : ::getpgid(t.host_pid) == group;  // it can change
     }
     void start_service() {
         if (service) return;
@@ -345,27 +370,26 @@ void GuestDebugger::shutdown() {
     if (d.service && d.service->joinable()) d.service->join();
     d.service.reset();
 }
-bool GuestDebugger::register_task(CPU& cpu) {
+bool GuestDebugger::register_task(CPU& cpu, CPU* creator) {
     auto& d = *impl_;
     Lock lock(d.shared);
     if (auto* own = d.own(cpu)) { own->host_tid = static_cast<int>(::syscall(SYS_gettid)); return true; }
-    unsigned index = d.shared->count;
-    for (unsigned i = 0; i < d.shared->count; ++i) {
-        auto& candidate = d.shared->tasks[i];
-        if (candidate.state != kExited || candidate.tracer) continue;
-        bool referenced = false;
-        for (unsigned j = 0; j < d.shared->count; ++j)
-            if (d.shared->tasks[j].tracer_slot == static_cast<int>(i)) { referenced = true; break; }
-        if (!referenced) { index = i; break; }
+    const auto claim = [&](unsigned index) {
+        cpu.debug_slot = index;
+        d.local_cpus[index] = &cpu;
+        cpu.debug_control = &d.shared->tasks[index].control;
+        return true;
+    };
+    if (!creator && cpu.tid == ::getpid()) {
+        // A forked child: its parent made the entry (fork_return), and a tracer may have used it since.
+        for (unsigned i = 0; i < d.shared->count; ++i) {
+            const auto& t = d.shared->tasks[i];
+            if (t.host_pid == cpu.tid && t.tid == cpu.tid && t.state != kExited && !d.local_cpus[i]) return claim(i);
+        }
     }
-    if (index == kTasks) return false;
-    if (index == d.shared->count) ++d.shared->count;
+    const int index = d.fresh_slot();
+    if (index < 0) return false;
     auto& t = d.shared->tasks[index];
-    // A finished CPU can still hold its fast-poll pointer until destruction.
-    // Keep that atomic alive while reinitializing the mutex-protected payload.
-    Task fresh;
-    t.control.work.store(0, std::memory_order_release);
-    memcpy(&t.pid, &fresh.pid, sizeof(Task) - offsetof(Task, pid));
     const auto ids = d.emu.vfs().process_ids();
     t.pid = ids.pid; t.tid = cpu.tid; t.host_pid = ::getpid();
     t.host_tid = cpu.tid == ids.pid ? static_cast<int>(::syscall(SYS_gettid)) : 0; t.parent = ::getppid(); t.pgid = ids.pgid;
@@ -373,11 +397,9 @@ bool GuestDebugger::register_task(CPU& cpu) {
     t.dumpable = d.emu.guest_dumpable.load();
     const std::string name = d.emu.task_comm(cpu.tid);
     snprintf(t.name, sizeof(t.name), "%s", name.c_str());
+    if (const Task* from = creator ? d.own(*creator) : nullptr) t.affinity = from->affinity;
     t.state = kRunning;
-    cpu.debug_slot = index;
-    d.local_cpus[index] = &cpu;
-    cpu.debug_control = &t.control;
-    return true;
+    return claim(index);
 }
 void GuestDebugger::before_fork() {
     // Nothing here may throw: the caller is the guest's fork, and an escape reaches
@@ -408,9 +430,26 @@ void GuestDebugger::before_fork() {
         }
     }
 }
-void GuestDebugger::fork_return(bool child) {
+void GuestDebugger::fork_return(int child_pid, const CPU& forking) {
     if (!impl_->fork_lock) return;
-    if (child) (void)impl_->fork_lock.release(); // only the parent owns/unlocks it
+    if (child_pid > 0) {
+        auto& d = *impl_;
+        for (unsigned i = 0; i < d.shared->count; ++i)  // a killed process that had this pid before
+            if (d.shared->tasks[i].host_pid == child_pid) d.shared->tasks[i].state = kExited;
+        if (const int index = d.fresh_slot(); index >= 0) {
+            auto& t = d.shared->tasks[index];
+            t.pid = t.tid = t.host_pid = t.host_tid = child_pid;
+            t.parent = ::getpid(); t.pgid = d.emu.vfs().process_ids().pgid;
+            t.uid = d.emu.vfs().process_uid(); t.gid = d.emu.vfs().process_gid();
+            t.dumpable = d.emu.guest_dumpable.load();
+            if (forking.debug_slot >= 0) {
+                t.affinity = d.shared->tasks[forking.debug_slot].affinity;
+                memcpy(t.name, d.shared->tasks[forking.debug_slot].name, sizeof(t.name));
+            }
+            t.state = kRunning;
+        }
+    }
+    if (child_pid == 0) impl_->fork_lock->held = false;  // the parent holds and unlocks it; the child's own forks take it anew
     else impl_->fork_lock->release();            // unlock, keep the slot for the next fork
 }
 void GuestDebugger::after_fork(CPU& cpu) {
@@ -593,6 +632,7 @@ void GuestDebugger::exec(CPU& cpu) {
     auto& d = *impl_;
     Lock lock(d.shared);
     auto* t = d.own(cpu);
+    if (t) t->executed = true;
     if (t && t->tracer) {
         t->requested_signal = SIGTRAP; t->state = kStopRequested;
         t->control.work.store(kStopWork, std::memory_order_release);
@@ -609,6 +649,92 @@ bool GuestDebugger::has_tracees(int selector) const {
     for (unsigned i = 0; i < d.shared->count; ++i) {
         auto& t = d.shared->tasks[i];
         if (t.tracer == ::getpid() && d.selected(t, selector)) return true;
+    }
+    return false;
+}
+std::vector<int> GuestDebugger::group_members(int pgid) const {
+    std::vector<int> pids;
+    {
+        auto& d = *impl_; Lock lock(d.shared);
+        for (unsigned i = 0; i < d.shared->count; ++i) {
+            const auto& t = d.shared->tasks[i];
+            if (t.host_pid > 0 && t.state != kExited && std::find(pids.begin(), pids.end(), t.host_pid) == pids.end())
+                pids.push_back(t.host_pid);
+        }
+    }
+    // A process that was killed leaves its entry, and the host may have given its pid to another program.
+    auto executable = [](int pid) {
+        char link[64], path[PATH_MAX];
+        snprintf(link, sizeof(link), "/proc/%d/exe", pid);
+        const ssize_t n = ::readlink(link, path, sizeof(path));
+        return std::string(path, n > 0 ? static_cast<size_t>(n) : 0);
+    };
+    const std::string own = executable(::getpid());
+    pids.erase(std::remove_if(pids.begin(), pids.end(), [&](int pid) {
+        if (pid != ::getpid() && executable(pid) != own) return true;
+        return pgid != -1 && ::getpgid(pid) != pgid;
+    }), pids.end());
+    return pids;
+}
+int GuestDebugger::host_thread(int tid) const {
+    // The creator can ask about a thread that has yet to start and register itself.
+    for (int attempt = 0; attempt < 10000; ++attempt) {
+        bool starting = false;
+        {
+            auto& d = *impl_; Lock lock(d.shared);
+            for (unsigned i = 0; i < d.shared->count; ++i) {
+                const auto& t = d.shared->tasks[i];
+                if (t.tid != tid || t.state == kExited || (t.host_pid != ::getpid() && t.pid != tid)) continue;
+                if (t.host_tid) return t.host_tid;
+                starting = true;
+            }
+        }
+        if (!starting) return 0;
+        ::usleep(100);
+    }
+    return 0;
+}
+std::vector<int> GuestDebugger::host_threads(int pgid) const {
+    const auto pids = group_members(pgid);
+    std::vector<int> threads;
+    auto& d = *impl_; Lock lock(d.shared);
+    for (unsigned i = 0; i < d.shared->count; ++i) {
+        const auto& t = d.shared->tasks[i];
+        if (t.state != kExited && t.host_tid && std::find(pids.begin(), pids.end(), t.host_pid) != pids.end())
+            threads.push_back(t.host_tid);
+    }
+    return threads;
+}
+uint64_t GuestDebugger::affinity(const CPU& caller, int tid) const {
+    auto& d = *impl_;
+    if (!d.shared->affinity_used.load(std::memory_order_relaxed)) return 0;
+    Lock lock(d.shared);
+    for (unsigned i = 0; i < d.shared->count; ++i) {
+        const auto& t = d.shared->tasks[i];
+        if (t.state != kExited && t.tid == (tid ? tid : caller.tid) && (t.host_pid == ::getpid() || t.pid == t.tid)) return t.affinity;
+    }
+    return 0;
+}
+bool GuestDebugger::set_affinity(const CPU& caller, int tid, uint64_t mask) {
+    auto& d = *impl_; Lock lock(d.shared);
+    for (unsigned i = 0; i < d.shared->count; ++i) {
+        auto& t = d.shared->tasks[i];
+        if (t.state == kExited || t.tid != (tid ? tid : caller.tid) || (t.host_pid != ::getpid() && t.pid != t.tid)) continue;
+        t.affinity = mask;
+        d.shared->affinity_used.store(true);
+        return true;
+    }
+    return false;
+}
+bool GuestDebugger::is_guest_process(int pid) const {
+    const auto all = group_members(-1);
+    return std::find(all.begin(), all.end(), pid) != all.end();
+}
+bool GuestDebugger::has_executed(int pid) const {
+    auto& d = *impl_; Lock lock(d.shared);
+    for (unsigned i = 0; i < d.shared->count; ++i) {
+        const auto& t = d.shared->tasks[i];
+        if (t.host_pid == pid && t.pid == t.tid && t.state != kExited) return t.executed;
     }
     return false;
 }
@@ -638,6 +764,7 @@ void GuestDebugger::reaped(int tid) {
         if (t.tid == tid && t.tracer == ::getpid()) {
             t.pending = false; t.tracer = t.tracer_tid = t.tracer_pid = 0; t.tracer_slot = -1;
         }
+        if (t.host_pid == tid && !t.tracer) t.state = kExited;  // killed: it couldn't say so itself
     }
 }
 void GuestDebugger::wait_change() { pause(impl_->shared, impl_->shared->epoch.load(std::memory_order_acquire)); }

@@ -1,0 +1,24 @@
+// BlockingSyscall.hpp — host system calls made for the guest that may wait.
+//
+// A host signal is queued by its handler and delivered to the guest at the next check of the queue. One handled after a
+// guest system call has checked, but before the kernel starts to wait, would only be noticed when the wait ends: a
+// program in pause() slept through its SIGTERM. blocking_syscall() closes that gap the way musl's __syscall_cp and
+// QEMU's safe_syscall do: such a signal makes the call fail with EINTR, as if it had arrived during the wait.
+#pragma once
+namespace arm64emu {
+// Returns -1 with errno set on failure, like the libc functions.
+long blocking_syscall_raw(long number, long a, long b, long c, long d, long e, long f);
+template <typename T> long syscall_argument(T value) { return (long)value; }  // pointers and integers alike
+template <typename... Args> long blocking_syscall(long number, Args... args) {
+    static_assert(sizeof...(Args) <= 6);
+    const long x[6] = {syscall_argument(args)...};
+    return blocking_syscall_raw(number, x[0], x[1], x[2], x[3], x[4], x[5]);
+}
+// For the host signal handlers (async-signal-safe), with the handler's ucontext. False on a thread that never looks at the
+// signal queues (a helper of the emulator or of a host library): one that does has to be interrupted instead.
+bool interrupt_blocking_syscall(void* ucontext);
+// The caller is about to look at the signal queues: only later signals interrupt this thread's next blocking call.
+void begin_signal_check();
+// A handler has run on this thread since then. For a wait that no signal can end (a condition variable's).
+bool signal_since_check();
+}  // namespace arm64emu

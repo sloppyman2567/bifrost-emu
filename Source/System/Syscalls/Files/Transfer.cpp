@@ -3,11 +3,13 @@
 // resolving guest descriptors via the FdTable.
 //
 // Dispatched from syscall_fs() (FileSystem.cpp).
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Syscalls/Files/FilesInternal.hpp"
+#include <sys/syscall.h>
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/sendfile.h>
@@ -29,7 +31,7 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
         case 75: { // vmsplice(fd, iov, nr_segs, flags)
             // Resolve guest fd to host fd via FdTable.
             auto node = fds_.get(static_cast<int>(a0));
-            int hfd = node ? node->host_fd() : static_cast<int>(a0);
+            int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
             // Marshal iovec array from guest memory.
             // Guest iovec: { void* iov_base; size_t iov_len; } — 16 bytes each.
@@ -47,7 +49,7 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
                 iovs[i].iov_base = iov_bufs[i].data();
                 iovs[i].iov_len = len;
             }
-            ssize_t r = ::vmsplice(hfd, iovs.data(), nr_segs,
+            ssize_t r = blocking_syscall(SYS_vmsplice, hfd, iovs.data(), nr_segs,
                                    static_cast<int>(a3));
             if (r < 0) { ret_errno(); return 0; }
             ret_host(static_cast<uint64_t>(r));
@@ -56,10 +58,10 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
         case 76: { // splice(fd_in, off_in, fd_out, off_out, len, flags)
             // Resolve guest fds to host fds via FdTable.
             auto node_in = fds_.get(static_cast<int>(a0));
-            int hfd_in = node_in ? node_in->host_fd() : static_cast<int>(a0);
+            int hfd_in = node_in ? node_in->host_fd() : -1;
             if (hfd_in < 0) { ret_err(EBADF); return 0; }
             auto node_out = fds_.get(static_cast<int>(a2));
-            int hfd_out = node_out ? node_out->host_fd() : static_cast<int>(a2);
+            int hfd_out = node_out ? node_out->host_fd() : -1;
             if (hfd_out < 0) { ret_err(EBADF); return 0; }
             // off_in/off_out are pointers to loff_t (64-bit) in guest memory.
             // They can be NULL (for pipes). Read them into host loff_t.
@@ -74,7 +76,7 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
                 off_out = static_cast<loff_t>(mem_.load<uint64_t>(a3));
                 poff_out = &off_out;
             }
-            ssize_t r = ::splice(hfd_in, poff_in, hfd_out, poff_out,
+            ssize_t r = blocking_syscall(SYS_splice, hfd_in, poff_in, hfd_out, poff_out,
                                  static_cast<size_t>(a4),
                                  static_cast<int>(a5));
             if (r < 0) { ret_errno(); return 0; }
@@ -87,12 +89,12 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
         case 77: { // tee(fd_in, fd_out, len, flags)
             // Both fds must be pipes. Resolve via FdTable.
             auto node_in = fds_.get(static_cast<int>(a0));
-            int hfd_in = node_in ? node_in->host_fd() : static_cast<int>(a0);
+            int hfd_in = node_in ? node_in->host_fd() : -1;
             if (hfd_in < 0) { ret_err(EBADF); return 0; }
             auto node_out = fds_.get(static_cast<int>(a1));
-            int hfd_out = node_out ? node_out->host_fd() : static_cast<int>(a1);
+            int hfd_out = node_out ? node_out->host_fd() : -1;
             if (hfd_out < 0) { ret_err(EBADF); return 0; }
-            ssize_t r = ::tee(hfd_in, hfd_out,
+            ssize_t r = blocking_syscall(SYS_tee, hfd_in, hfd_out,
                               static_cast<size_t>(a2),
                               static_cast<int>(a3));
             if (r < 0) { ret_errno(); return 0; }
@@ -118,7 +120,7 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
             if (a2 != 0) {
                 try { off = mem_.load<off_t>(a2); offp = &off; } catch (...) {}
             }
-            ssize_t r = ::sendfile(out_hfd, in_hfd, offp, a3);
+            ssize_t r = blocking_syscall(SYS_sendfile, out_hfd, in_hfd, offp, a3);
             if (r < 0) { ret_errno(); return 0; }
             if (offp && a2) { try { mem_.store<off_t>(a2, off); } catch (...) {} }
             ret_host(static_cast<uint64_t>(r)); return 0;

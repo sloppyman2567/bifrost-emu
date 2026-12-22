@@ -14,11 +14,13 @@
 //   114 = clock_getres
 //   115 = clock_nanosleep   (NOT 206 — that's getsockname, handled in Files/Sockets.cpp)
 //   169 = gettimeofday
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Syscalls/Syscalls.hpp"
+#include <sys/syscall.h>
 #include <errno.h>
 #include <sys/time.h>
 #include <time.h>
@@ -124,8 +126,9 @@ int64_t syscall_time(Emulator& emu, CPU& cpu, uint64_t num) {
                 fprintf(stderr, "[signal] nanosleep(%lds, %ldns) called\n",
                         (long)ts.tv_sec, (long)ts.tv_nsec);
             }
-            int r = ::nanosleep(&ts, &rem);
-            if (r < 0 && errno == EINTR) {
+            rem = ts;  // a signal just before the sleep leaves all of it
+            int r;
+            while ((r = static_cast<int>(blocking_syscall(SYS_nanosleep, &ts, &rem))) < 0 && errno == EINTR) {
                 // Write remaining time to `rem` if provided.
                 if (a1) {
                     try {
@@ -139,11 +142,10 @@ int64_t syscall_time(Emulator& emu, CPU& cpu, uint64_t num) {
                 // captures it. After sigreturn, cpu.regs[0] = -EINTR.
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
                 if (emu.handle_eintr(cpu)) return 0;  // handler will run
-                // No signal delivered (SIG_IGN). cpu.regs[0] is -EINTR.
                 if (trace) {
-                    fprintf(stderr, "[signal] nanosleep returned -EINTR (SIG_IGN)\n");
+                    fprintf(stderr, "[signal] nanosleep interrupted (SIG_IGN)\n");
                 }
-                return 0;
+                ts = rem;  // Linux sleeps on for an ignored signal
             }
             if (r < 0) { ret_errno(); return 0; }
             ret_ok();
@@ -168,11 +170,9 @@ int64_t syscall_time(Emulator& emu, CPU& cpu, uint64_t num) {
                 ret_err(EFAULT);
                 return 0;
             }
-            int r = ::clock_nanosleep(static_cast<clockid_t>(a0),
-                                      static_cast<int>(a1), &ts, &rem);
-            // clock_nanosleep returns 0 on success or a *positive* errno
-            // (e.g. EINTR=4) — never negative, never -1+errno.
-            if (r == EINTR) {
+            rem = ts;  // a signal just before the sleep leaves all of it
+            int r;
+            while ((r = blocking_syscall(SYS_clock_nanosleep, static_cast<int>(a0), static_cast<int>(a1), &ts, &rem) < 0 ? errno : 0) == EINTR) {
                 if (a3) {
                     try {
                         mem_.store<uint64_t>(a3,     static_cast<uint64_t>(rem.tv_sec));
@@ -184,8 +184,7 @@ int64_t syscall_time(Emulator& emu, CPU& cpu, uint64_t num) {
                 // Pre-set cpu.regs[0] = -EINTR, then drain signals.
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
                 if (emu.handle_eintr(cpu)) return 0;  // handler will run
-                // No signal delivered (SIG_IGN). Return -EINTR.
-                return 0;  // cpu.regs[0] is already -EINTR
+                if (!(a1 & TIMER_ABSTIME)) ts = rem;  // Linux sleeps on for an ignored signal
             }
             if (r != 0) {
                 ret_host(static_cast<int64_t>(-r));

@@ -171,16 +171,15 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             //   +0x88: stx_dev_major (u32),  +0x8C: stx_dev_minor (u32),
             //   +0x90: stx_mnt_id (u64), +0x98: stx_dio_mem_align (u32),
             //   +0x9C: stx_dio_offset_align (u32), ... (rest is padding)
+            if (((a2 & 0xffffffffu) & ~uint64_t(0x100 | 0x800 | 0x1000 | 0x6000)) || (a2 & 0x6000) == 0x6000 ||
+                (a3 & 0x80000000u)) { ret_err(EINVAL); return 0; }  // STATX__RESERVED
             std::string raw_path = yggdrasil::Yggdrasil::read_path(mem_, a1);
             struct stat st;
             int proc_result = 0;
             if (stat_proc_path(vfs_, fds_, a0, raw_path, static_cast<int>(a2), &st, proc_result)) {
-                if (a2 & ~uint64_t(0x100 | 0x800 | 0x1000 | 0x6000) || (a2 & 0x6000) == 0x6000) { ret_err(EINVAL); return 0; }
                 if (proc_result < 0) { ret_host(proc_result); return 0; }
             } else if (yggdrasil::Yggdrasil::binder_device_stat(raw_path, &st) ||
                 yggdrasil::Yggdrasil::sysfs_stat(raw_path, &st)) {
-                if (a2 & ~uint64_t(0x100 | 0x800 | 0x1000 | 0x6000)) { ret_err(EINVAL); return 0; }
-                if ((a2 & 0x6000) == 0x6000) { ret_err(EINVAL); return 0; }
             } else if (is_proc_exe_path(raw_path)) {
                 proc_exe_stat(elf_path_,
                               (static_cast<int>(a2) & AT_SYMLINK_NOFOLLOW) != 0, &st);
@@ -252,15 +251,14 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
         case 79: { // fstatat / newfstatat(dirfd, pathname, statbuf, flags)
             // Do a real stat on the (mapped) host path so guest programs
             // see correct file sizes, types, and permissions.
+            if ((a3 & 0xffffffffu) & ~uint64_t(0x100 | 0x800 | 0x1000)) { ret_err(EINVAL); return 0; }
             std::string raw_path = yggdrasil::Yggdrasil::read_path(mem_, a1);
             struct stat st;
             int proc_result = 0;
             if (stat_proc_path(vfs_, fds_, a0, raw_path, static_cast<int>(a3), &st, proc_result)) {
-                if (a3 & ~uint64_t(0x100 | 0x800 | 0x1000)) { ret_err(EINVAL); return 0; }
                 if (proc_result < 0) { ret_host(proc_result); return 0; }
             } else if (yggdrasil::Yggdrasil::binder_device_stat(raw_path, &st) ||
                 yggdrasil::Yggdrasil::sysfs_stat(raw_path, &st)) {
-                if (a3 & ~uint64_t(0x100 | 0x800 | 0x1000)) { ret_err(EINVAL); return 0; }
             } else if (is_proc_exe_path(raw_path)) {
                 proc_exe_stat(elf_path_,
                               (static_cast<int>(a3) & AT_SYMLINK_NOFOLLOW) != 0, &st);
@@ -368,8 +366,13 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             } else {
                 r = ::statfs(yggdrasil::Yggdrasil::remap_path(guest).c_str(), &sfs);
             }
+            struct stat served;
+            if (r < 0 && !Yggdrasil::binder_device_stat(guest, &served) && !Yggdrasil::sysfs_stat(guest, &served)) {
+                ret_errno();
+                return 0;
+            }
             if (r < 0) {
-                // Fallback: synthesize a minimal ext4-like result.
+                // A file only Bifrost serves: synthesize a minimal ext4-like result.
                 sfs.f_type = 0xEF53;       // ext2/3/4 magic
                 sfs.f_bsize = 4096;
                 sfs.f_namelen = 255;
@@ -397,24 +400,39 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(r);
             return 0;
         }
-        case 53: { // fchmodat(dirfd, path, mode) — AArch64 53
-            // The raw syscall takes three arguments and always follows
+        case 53:    // fchmodat(dirfd, path, mode) — AArch64 53
+        case 452: { // fchmodat2(dirfd, path, mode, flags)
+            // fchmodat takes three arguments and always follows
             // symlinks (Linux fs/open.c: SYSCALL_DEFINE3, flags 0); x3 is
-            // caller garbage. Flags exist only in fchmodat2 (452).
+            // caller garbage. Flags exist only in fchmodat2.
+            const int flags = num == 452 ? static_cast<int>(a3) : 0;
+            if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) { ret_err(EINVAL); return 0; }
+            std::string guest = yggdrasil::Yggdrasil::read_path(mem_, a1);
+            if (guest.empty() && (flags & AT_EMPTY_PATH)) {
+                auto node = fds_.get(static_cast<int>(a0));
+                if (!node) { ret_err(EBADF); return 0; }
+                if (node->host_fd() < 0) { ret_err(EINVAL); return 0; }
+                if (Yggdrasil::readonly_fd(node->host_fd())) { ret_err(EROFS); return 0; }
+                if (::chmod(Yggdrasil::proc_fd_path(node->host_fd()).c_str(), static_cast<mode_t>(a2)) < 0) { ret_errno(); return 0; }
+                ret_host(0);
+                return 0;
+            }
             int hfd = resolve_dirfd(fds_, a0);
             if (hfd == -1 && static_cast<int64_t>(a0) != -100) {
                 ret_err(EBADF); return 0;
             }
-            std::string guest = yggdrasil::Yggdrasil::read_path(mem_, a1);
             int r;
             if (Yggdrasil::path_confined(hfd, guest)) {
-                ScopedHostFd target(Yggdrasil::open_confined_path(hfd, guest, true));
+                ScopedHostFd target(Yggdrasil::open_confined_path(hfd, guest, !(flags & AT_SYMLINK_NOFOLLOW)));
+                struct stat st;
+                // A symlink itself has no mode to change.
+                if (target.fd >= 0 && ::fstat(target.fd, &st) == 0 && S_ISLNK(st.st_mode)) { ret_err(EOPNOTSUPP); return 0; }
                 if (target.fd >= 0 && Yggdrasil::readonly_fd(target.fd)) { ret_err(EROFS); return 0; }
                 r = target.fd < 0 ? -1
                     : ::chmod(Yggdrasil::proc_fd_path(target.fd).c_str(), (mode_t)a2);
             } else {
                 std::string path = yggdrasil::Yggdrasil::remap_path(guest);
-                r = ::fchmodat(hfd, path.c_str(), (mode_t)a2, 0);
+                r = ::fchmodat(hfd, path.c_str(), (mode_t)a2, flags & AT_SYMLINK_NOFOLLOW);
             }
             if (r < 0) { ret_errno(); return 0; }
             ret_host(r);
@@ -445,6 +463,8 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
             }
             const int flags = static_cast<int>(a3);
+            // Nothing to change: Linux doesn't even look the file up.
+            if (times_ptr && times_buf[0].tv_nsec == UTIME_OMIT && times_buf[1].tv_nsec == UTIME_OMIT) { ret_host(0); return 0; }
             int r;
             if (a1 && Yggdrasil::path_confined(hfd, guest)) {
                 if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) { ret_err(EINVAL); return 0; }

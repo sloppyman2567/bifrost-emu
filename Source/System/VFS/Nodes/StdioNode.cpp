@@ -5,9 +5,11 @@
 // dispatched on the request code with a big if-else chain and guessed
 // the fd type — now the Node owns its ioctls.
 // helper. Was duplicated verbatim in HostNode.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/VFS/Nodes/StdioNode.hpp"
 #include "System/VFS/Nodes/TerminalIoctls.hpp"  // shared ioctl dispatch
 #include "System/Memory/Memory.hpp"
+#include <sys/syscall.h>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -17,11 +19,11 @@
 #include <unistd.h>
 namespace arm64emu::yggdrasil {
 ssize_t StdioNode::read(uint64_t off, void* buf, size_t n) {
-    ssize_t r = off == UINT64_MAX ? ::read(fd_, buf, n) : ::pread(fd_, buf, n, static_cast<off_t>(off));
+    ssize_t r = off == UINT64_MAX ? blocking_syscall(SYS_read, fd_, buf, n) : ::pread(fd_, buf, n, static_cast<off_t>(off));
     return r < 0 ? -errno : r;
 }
 ssize_t StdioNode::write(uint64_t off, const void* buf, size_t n) {
-    ssize_t r = off == UINT64_MAX ? ::write(fd_, buf, n) : ::pwrite(fd_, buf, n, static_cast<off_t>(off));
+    ssize_t r = off == UINT64_MAX ? blocking_syscall(SYS_write, fd_, buf, n) : ::pwrite(fd_, buf, n, static_cast<off_t>(off));
     return r < 0 ? -errno : r;
 }
 ssize_t StdioNode::lseek(int64_t off, int whence) {

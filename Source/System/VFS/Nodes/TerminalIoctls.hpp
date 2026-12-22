@@ -161,10 +161,9 @@ inline int dispatch_terminal_ioctl(int host_fd, uint32_t request,
         case ioctl_num::REQ_TCFLSH:
         case ioctl_num::REQ_TCSBRKP:
             return ::ioctl(host_fd, request, static_cast<unsigned long>(static_cast<int>(argp))) < 0 ? -errno : 0;
-        // The guest's session is virtual (plain runs present PID 1 as the session leader, see
-        // TIOCGSID below), so acquiring a controlling terminal is the host's answer when the
-        // emulator really is a leader, and success when the kernel only says "you are not a
-        // session leader". Giving the terminal up is never forwarded: it would detach the
+        // An Android app's session is its supervisor's, so acquiring a controlling terminal is
+        // the host's answer when the emulator really is a leader, and success when the kernel
+        // only says "you are not a session leader". Giving the terminal up is never forwarded: it would detach the
         // emulator's own terminal.
         case ioctl_num::REQ_TIOCSCTTY: {
             if (::ioctl(host_fd, request, static_cast<unsigned long>(static_cast<int>(argp))) < 0 && errno != EPERM)
@@ -234,12 +233,10 @@ inline int dispatch_terminal_ioctl(int host_fd, uint32_t request,
             return 0;
         }
         case ioctl_num::REQ_TIOCGPGRP: {
-            // Get the foreground process group of the terminal.
-            //
-            // The guest is a single-process model: getpid()=1, getpgid()=1.
-            // If we forwarded to the host, tcgetpgrp() would return the
-            // HOST foreground pgrp (e.g., 12345), which would never match
-            // getpgrp()=1 — making the guest think it's a background job.
+            // Get the foreground process group of the terminal. Linux programs
+            // with a real identity get the host's (syscall_ioctls); this is
+            // for Android apps and the PID-1 model, where it must match
+            // getpgrp()=1 or the guest thinks it's a background job.
             // Shells (toybox sh, bash) check tcgetpgrp(0)==getpgrp() to
             // decide if they're interactive; if not, they set SIGINT to
             // SIG_IGN, breaking Ctrl+C. Return 1 (the guest PGID) so the
@@ -248,8 +245,7 @@ inline int dispatch_terminal_ioctl(int host_fd, uint32_t request,
             return 0;
         }
         case ioctl_num::REQ_TIOCSPGRP: {
-            // Set the foreground process group. No-op in the single-process
-            // guest model — there's only one process group (PGID=1).
+            // Set the foreground process group: nothing to do with one group (see above).
             return 0;
         }
         case ioctl_num::REQ_TIOCGSID: {

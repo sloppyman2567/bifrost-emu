@@ -156,7 +156,9 @@ static int check_identity_both(void) {
 
 int main(void) {
     int failed = 0;
-    const char *names[] = {"/proc/self/exe", "/proc/1/exe"};
+    char own[32];
+    snprintf(own, sizeof(own), "/proc/%d/exe", getpid());
+    const char *names[] = {"/proc/self/exe", own};
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
         int fd = open(names[i], O_RDONLY | O_CLOEXEC);
         unsigned char header[4] = {0};

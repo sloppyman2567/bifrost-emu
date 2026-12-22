@@ -24,13 +24,22 @@
 - `munmap` returns its range to the allocator before it drops the JIT translations, so a racing `mmap` can be handed an
   address whose old code is still translated; a file mapping runs without cache maintenance. Non-fixed and
   `MAP_FIXED_NOREPLACE` `mmap` therefore invalidate their range before returning. `jit_unmap_reuse_race` covers it.
-- A blocking call that waits again after an EINTR with no guest handler (`ppoll`, `pselect6`) must leave when
-  `Emulator::handle_eintr` returns true, which it also does for a CPU told to stop: otherwise the thread swallows
-  group_exit's kick and joining it keeps the process alive. `test_exit_waits` (and its `worker` form) covers it.
+- Make every host call that can wait through `blocking_syscall` (`Core/BlockingSyscall.hpp`), never through libc: a signal that
+  arrives between the guest's last check and the kernel's wait then ends the call with EINTR instead of being slept through.
+  `drain_host_signals` opens the window (`begin_signal_check`); the forwarding and kick handlers close it. A signal the kernel
+  gives to a helper thread (the debugger's, a driver's) is passed on by kicking the main guest thread. A private futex wait is a
+  condition variable, which no signal wakes: the process's first thread looks for one every 100 ms (`signal_since_check`). FIFO `open`, Binder and
+  `rt_sigsuspend` still have the gap. `test_process_groups` covers it with 180 unsynchronized kills.
+- An EINTR with no guest handler is not the guest's to see: Linux waits on. The dispatcher issues reads, writes, socket calls and
+  locks again (`restart_unless_signalled`); child waits loop; calls with a timeout loop for the rest of it (`ppoll`,
+  `pselect6`, `epoll_pwait`, the sleeps). Such a loop must leave when `Emulator::handle_eintr` returns true, which it also
+  does for a CPU told to stop, before the call or by a default-fatal signal it just drained: otherwise the thread swallows
+  group_exit's kick, or sleeps on after its SIGTERM. `test_exit_waits` (and its `worker` form) covers the first.
 - An interrupted child wait, pipe read or signalfd read may use `handle_restartable_eintr`. Only a caught
   `SA_RESTART` handler saves the SVC address and its original X0 in the guest context. The handler can edit
-  it or leave with `siglongjmp`; do not retry in the host syscall loop or keep a restart flag across guest
-  execution. Leave non-restartable interfaces and partial I/O alone. `test_sig_restart` and `test_signalfd` cover
+  it or leave with `siglongjmp`; do not keep a restart flag across guest
+  execution. Leave non-restartable interfaces and partial I/O alone; socket calls return EINTR to a `SA_RESTART` handler,
+  where Linux restarts them. `test_sig_restart` and `test_signalfd` cover
   these boundaries.
 - `exit_group` uses Emulator::group_exit, waking blocked CPUs and preserving
   the successful exit code through native JIT callers. kill/tkill/tgkill
@@ -59,13 +68,26 @@
   (`Yggdrasil::zygote_unspecialized`), as `SpecializeCommon` does, and every other Android process keeps EPERM.
   `PR_SET_PDEATHSIG` reaches the host in a real host-fork child (its guest parent is its host parent) and is ignored
   elsewhere; `test_asgard.py` covers both in its Zygote cases.
-- Process identity comes from `Yggdrasil::process_ids()`: the PID-1 model of
-  a plain run, or the host process's identity for fork children and
-  Binder-broker apps. getpid/getppid/getpgid/getsid, `kill` and
-  `/proc/self/{stat,status}` must agree with it; a leader's TID equals its
-  PID, including after execve.
-  `setsid` is real for a host-fork child of a plain run (forkpty, daemons: `getsid`, `/proc` and the pty's `TIOCGSID` then agree); the PID-1 model
-  answers 1, and the Android runtime keeps EPERM because its supervisor owns the session its helpers share.
+- Process identity comes from `Yggdrasil::process_ids()`: the host process's own, for a plain run as for its forked children
+  and Binder-broker apps, so a number saved before a fork means the same after it (a lock's owner, `getppid`, a group).
+  The program the emulator starts sees parent 1, not the user's shell.
+  The PID-1 model remains only for an embedder that never calls `set_self_pid`. getpid/getppid/getpgid/getsid, `kill` and
+  `/proc/self/{stat,status}` must agree with it; a leader's TID equals its PID, including after execve.
+- Process groups and sessions of Linux programs are the host's (`setpgid`, `setsid`, `TIOCSPGRP`), but only guest processes may
+  be named: the host's group also holds the shell or script that started the emulator, and `kill(-1)` would reach the user's
+  desktop. Ask `GuestDebugger::group_members`/`is_guest_process` and signal members one by one; never pass a negative or zero
+  pid to the host. A parent registers its child during the fork (`fork_return`), before anyone can look for it. The Android
+  runtime keeps its fixed answers (setpgid 0, setsid EPERM, group kills are "self"): its supervisor ends an app by its group.
+  `test_process_groups` covers it.
+- Scheduling calls, `setpriority` and `ioprio_*` of Linux programs go to the host kernel for the named guest threads
+  (`GuestDebugger::host_thread(s)`), never for a host group or user. A CPU mask is remembered per thread but not enforced: the
+  guest's CPUs aren't the host's. Android apps are told yes to everything (`android_scheduling`): a phone grants them priorities a
+  desktop user can't, and a refusal is a Java exception.
+- Never answer "ok" for something that isn't done. Refuse it as Linux 6.5 (the kernel `uname` names) refuses an ordinary user,
+  or with ENOSYS if it lacks the call (`mseal`, protection keys on arm64). `test_honest_answers` covers the calls this was wrong for. Still
+  accepted without effect: NUMA policy, MADV_DONTFORK, MCL_FUTURE and the guest's RLIMIT_FSIZE.
+- Every path argument is checked once, before the dispatch (`path_arguments_error`): add a new path call to its table.
+- A guest descriptor that isn't open is EBADF. Never fall back to the number itself: it would name one of the emulator's own.
 - Guest forks are registered in `GuestChildren.cpp`. Explicit `SIGCHLD` ignore and
   `SA_NOCLDWAIT` discard statuses for those children, never for native host subprocesses.
   Default disposition keeps statuses waitable. `SA_NOCLDWAIT` still delivers the child
@@ -105,11 +127,15 @@
   stay ENOSYS. `test_posix_spawn` covers it.
 - Resource limits live in `Emulator::get_rlimit/set_rlimit` (`ResourceLimits.cpp`): seeded from the host,
   per process, changed only in that table, never on the host. RLIMIT_NOFILE is enforced by `FdTable`
-  (EMFILE). `kill(pid, 0)` asks the host for any pid but the caller's own (ESRCH/EPERM).
+  (EMFILE; EBADF for a `dup2` target, EINVAL for an `F_DUPFD` minimum). `kill(pid, 0)` asks the host for any pid but the caller's own (ESRCH/EPERM).
   `test_rlimit` and `test_signal_semantics` cover them.
 - fcntl owner, signal and lease state (`F_SETOWN`/`F_SETSIG`/`F_SETLEASE`, `Node::async_owner`/`async_sig`/`lease`) belongs
   to the open file description, so dup()ed descriptors share it. Nothing is delivered and leases are never broken: do not
   forward these commands to the host fd, whose lease break would raise SIGIO against the emulator itself.
+- Record locks (`F_SETLK`) and open file description locks (`F_OFD_*`) are the host's. The host drops a process's record locks
+  when it closes any descriptor of the file, so `FdTable` does the same for a dup()ed guest descriptor that shares a host one
+  (`drop_record_locks`), and keeps the descriptor `Memory` holds for a mapped file until the guest closes the file
+  (`close_mapped_file`): `munmap` must not cost SQLite its locks. `test_file_locks` covers both.
   `test_fcntl_owner` covers it (the `emu` argument selects the pre-6.15 procfs lease behaviour).
 - Anonymous MAP_SHARED memory is a memfd that `mmap` makes and maps like a guest file, so forked children share it; above 4 GiB it
   stays private. `/proc/self/maps` shows the memfd's name, not Linux's `/dev/zero (deleted)`. `test_shared_anonymous` covers it.
@@ -148,7 +174,7 @@
   host address, so another mapping of the page, in this or another process,
   reaches the same waiters (AudioTrack's control block). Other words keep the
   in-process table keyed by guest address. A host wait interrupted by a signal
-  returns EINTR if `handle_eintr` delivered a handler, else 0, a spurious wake.
+  returns EINTR if `handle_eintr` delivered a handler, else waits on: a 0 says "woken", and some callers believe it.
   `futex_shared_memfd` covers it. `BIFROST_NO_SHARED_FUTEX=1` (DebugFlags) switches the
   shared path off, to A/B a suspected futex problem on the same build.
 - A private wake need not allocate a slot when the key is absent under the shard lock and there are no private

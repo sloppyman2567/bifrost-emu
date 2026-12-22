@@ -794,12 +794,13 @@ int main(int argc, char** argv) {
     emu.set_guest_linker(guest_ld);
     if (android_runtime) emu.vfs().set_process_identity(android_app_id, android_app_id);
     if (android_zygote) emu.vfs().set_zygote_identity();
-    if (!android_binder_broker.empty()) {
-        emu.vfs().set_binder_broker(android_binder_broker);
-        emu.vfs().set_self_pid(::getpid());
-        emu.main_cpu().tid = ::getpid();
-        emu.main_cpu().is_fork_process = true;
-    }
+    if (!android_binder_broker.empty()) emu.vfs().set_binder_broker(android_binder_broker);
+    // The guest is this process and its forked children are host processes: with one set of numbers, what a program saved
+    // from getpid() before a fork is what its child sees as getppid(), a lock's owner or a process group. A program's own
+    // parent, the shell that started the emulator, is no guest: it sees init there.
+    emu.vfs().set_self_pid(::getpid(), android_binder_broker.empty() ? 1 : 0);
+    emu.main_cpu().tid = ::getpid();
+    emu.main_cpu().is_fork_process = true;
     if (android_services || !android_binder_broker.empty()) emu.enable_android_services();
     emu.set_verbose(cfg.log_verbose);
     emu.set_trace(cfg.log_trace);

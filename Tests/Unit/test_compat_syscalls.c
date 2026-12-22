@@ -1,9 +1,10 @@
 // test_compat_syscalls.c — regression coverage for the compatibility
 // syscalls added to Source/System/Syscalls/Compatibility.cpp.
 //
-// Two categories are checked:
-//   - permissive no-ops that must report success (NUMA policy, ioprio,
-//     settimeofday/adjtimex, vhangup/swapoff)
+// Three categories are checked:
+//   - permissive no-ops that must report success (NUMA policy)
+//   - privileged calls that are refused as for any ordinary user
+//     (settimeofday, vhangup, swapoff)
 //   - genuinely unsupported facilities that must report a specific error
 //     (-ENOSYS / -EPERM) so callers can pick a fallback
 //
@@ -110,20 +111,21 @@ static void test_permissive(void) {
     tv.tv_sec = 1000000000;
     tv.tv_usec = 0;
     r = syscall(SYS_settimeofday, &tv, (void*)0);
-    CHECK(r == 0, "settimeofday succeeds");
+    CHECK(r == -1 && errno == EPERM, "settimeofday is refused");
 
     struct timex tx;
     memset(&tx, 0xAA, sizeof(tx));
     tx.modes = 0;
     r = syscall(SYS_adjtimex, &tx);
-    CHECK(r == 0, "adjtimex returns TIME_OK");
-    CHECK(tx.modes == 0 && tx.offset == 0, "adjtimex clears the timex struct");
+    CHECK(r >= 0 && tx.modes == 0 && tx.tick > 0, "adjtimex reads the clock's state");
+    tx.modes = 1;  // ADJ_OFFSET
+    CHECK(syscall(SYS_adjtimex, &tx) == -1 && errno == EPERM, "adjtimex may not change it");
 
     r = syscall(SYS_vhangup);
-    CHECK(r == 0, "vhangup succeeds");
+    CHECK(r == -1 && errno == EPERM, "vhangup is refused");
 
     r = syscall(SYS_swapoff, (void*)0);
-    CHECK(r == 0, "swapoff succeeds");
+    CHECK(r == -1 && errno == EPERM, "swapoff is refused");
 }
 
 static void test_unsupported(void) {

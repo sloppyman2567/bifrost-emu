@@ -225,7 +225,7 @@ int main(int argc, char **argv) {
             n = readlinkat(directory, path, target, sizeof(target));
             CHECK(n == 13 && !memcmp(target, "/sub/real.txt", 13), "proc fd relative directory lookup");
             if (directory >= 0) close(directory);
-            snprintf(path, sizeof(path), "/proc/1/fd/%d", high);
+            snprintf(path, sizeof(path), "/proc/%d/fd/%d", getpid(), high);
             CHECK(readlink(path, target, sizeof(target)) == 13, "guest process fd alias");
             close(high);
             errno = 0;

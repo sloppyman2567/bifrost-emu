@@ -133,6 +133,8 @@ public:
     // fcntl F_SETOWN/F_SETSIG state of this open file description: dup()ed descriptors share it. `owner` is
     // the pid that would receive SIGIO (negative: that process group), 0 for none; `sig` the signal sent
     // instead of SIGIO (0 = SIGIO). Nothing is delivered: the emulator raises no async I/O signals.
+    std::string socket_path;  // the guest's name of a pathname socket bound inside BIFROST_ROOT
+    std::atomic<bool> async_owner_is_thread{false};  // F_SETOWN_EX with F_OWNER_TID
     std::atomic<int32_t> async_owner{0};
     std::atomic<int32_t> async_sig{0};
     // fcntl F_SETLEASE state: F_RDLCK (0), F_WRLCK (1) or F_UNLCK (2, none). Recorded and read back, never

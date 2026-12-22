@@ -8,6 +8,7 @@
 // Host fds are wrapped in HostNode and registered in the FdTable, so
 // close() releases them and guest/host descriptor numbers stay
 // independent. epoll_pwait honors the guest sigmask.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -18,6 +19,7 @@
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/Nodes/AudioNode.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
+#include <climits>
 #include <chrono>
 #include <algorithm>
 #include <errno.h>
@@ -101,9 +103,9 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             int n;
             int remaining = static_cast<int>(a3);
             const bool guest_sigfds = emu.has_linux_signalfds();
-            const auto start = guest_sigfds ? std::chrono::steady_clock::now()
-                                            : std::chrono::steady_clock::time_point{};
-            bool final_probe = false;
+            const auto start = remaining > 0 ? std::chrono::steady_clock::now()
+                                             : std::chrono::steady_clock::time_point{};
+            bool final_probe = remaining == 0;
             for (;;) {
                 int slice = remaining;
                 if (guest_sigfds) {
@@ -111,14 +113,13 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                     constexpr int recheck = yggdrasil::SignalFdNode::recheck_ms;
                     slice = remaining < 0 ? recheck : std::min(remaining, recheck);
                 }
-                n = have_mask ? ::epoll_pwait(epfd, evs, maxev, slice, &guestmask)
-                              : ::epoll_wait(epfd, evs, maxev, slice);
-                if (!guest_sigfds || n > 0 || (n < 0 && errno != EINTR) || (n == 0 && final_probe)) break;
+                n = static_cast<int>(blocking_syscall(SYS_epoll_pwait, epfd, evs, maxev, slice, have_mask ? &guestmask : nullptr, 8));
+                if (n > 0 || (n < 0 && errno != EINTR) || (n == 0 && (!guest_sigfds || final_probe))) break;
                 // An unrelated active host thread can receive the SIGCHLD;
                 // the emulator's guest queue still has to be drained.
                 ret_err(EINTR);
                 if (emu.handle_eintr(cpu)) return 0;
-                if (remaining >= 0) {
+                if (remaining > 0) {
                     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - start).count();
                     remaining = static_cast<int>(std::max<int64_t>(0, static_cast<int>(a3) - elapsed));
@@ -158,11 +159,13 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             int r;
             fd_set rfds, wfds, efds;
             int max_hfd = 0;
+            bool closed = false;
             auto fill_set = [&](uint64_t addr, fd_set* set, int* maxfd_out) {
                 if (!addr) return;
                 for (int fd = 0; fd < nfds && fd < FD_SETSIZE; fd++) {
                     if (mem_.load<uint8_t>(addr + fd/8) & (1 << (fd%8))) {
                         int hfd = resolve_sock_fd(emu, fd);
+                        closed |= hfd < 0 && !emu.fds().get(fd);
                         if (hfd >= 0 && hfd < FD_SETSIZE) {
                             FD_SET(hfd, set);
                             if (hfd > *maxfd_out) *maxfd_out = hfd;
@@ -178,6 +181,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 fill_set(a1, &rfds, &max_hfd);
                 fill_set(a2, &wfds, &max_hfd);
                 fill_set(a3, &efds, &max_hfd);
+                if (closed) { ret_err(EBADF); return 0; }
                 struct timeval slice{};
                 if (signal_wait) {
                     constexpr auto recheck = std::chrono::milliseconds(yggdrasil::SignalFdNode::recheck_ms);
@@ -191,8 +195,8 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                     slice.tv_usec = interval.count();
                     emu.refresh_signalfds();
                 }
-                r = ::select(max_hfd + 1, a1 ? &rfds : nullptr, a2 ? &wfds : nullptr,
-                             a3 ? &efds : nullptr, signal_wait ? &slice : tvp);
+                r = static_cast<int>(blocking_syscall(SYS_select, max_hfd + 1, a1 ? &rfds : nullptr, a2 ? &wfds : nullptr,
+                                                      a3 ? &efds : nullptr, signal_wait ? &slice : tvp));
                 if (r > 0 || (r == 0 && (!signal_wait || final_probe)) || (r < 0 && errno != EINTR)) break;
                 ret_err(EINTR);
                 if (emu.handle_eintr(cpu)) return 0;  // handler will run
@@ -234,7 +238,8 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 audio_nodes[i] = std::dynamic_pointer_cast<yggdrasil::AudioNode>(node);
                 if (may_have_signalfd) signal_wait |= dynamic_cast<yggdrasil::SignalFdNode*>(node.get()) != nullptr;
                 virtual_audio |= static_cast<bool>(audio_nodes[i]);
-                pfds[i].fd      = resolve_sock_fd(emu, mem_.load<int>(a0 + static_cast<uint64_t>(i) * 8));
+                // A closed descriptor is POLLNVAL, which the host reports for a number that is never open.
+                pfds[i].fd      = node || guest_fd < 0 ? resolve_sock_fd(emu, guest_fd) : INT_MAX;
                 pfds[i].events  = mem_.load<int16_t>(a0 + static_cast<uint64_t>(i) * 8 + 4);
                 pfds[i].revents = 0;
             }
@@ -285,7 +290,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                     wait_ms = wait_ms < 0 ? recheck : std::min(wait_ms, recheck);
                     emu.refresh_signalfds();
                 }
-                r = ::poll(pfds.data(), nfds, wait_ms);
+                r = static_cast<int>(blocking_syscall(SYS_poll, pfds.data(), nfds, wait_ms));
                 if (signal_wait && r == 0 && !final_poll) {
                     ret_err(EINTR);
                     if (emu.handle_eintr(cpu)) return 0;

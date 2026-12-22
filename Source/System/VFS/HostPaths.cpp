@@ -7,6 +7,7 @@
 //
 // If BIFROST_ROOT is not set, the path is passed through to the host
 // openat() unchanged.
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/VFS/VFS.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/Nodes/TerminalIoctls.hpp"  // shared ioctl dispatch
@@ -771,7 +772,7 @@ ssize_t HostNode::read(uint64_t off, void* buf, size_t n) {
         ssize_t r = ::pread(fd_, buf, n, static_cast<off_t>(off));
         return r < 0 ? -errno : r;
     }
-    ssize_t r = ::read(fd_, buf, n);
+    ssize_t r = blocking_syscall(SYS_read, fd_, buf, n);
     return r < 0 ? -errno : r;
 }
 ssize_t HostNode::write(uint64_t off, const void* buf, size_t n) {
@@ -779,7 +780,7 @@ ssize_t HostNode::write(uint64_t off, const void* buf, size_t n) {
         ssize_t r = ::pwrite(fd_, buf, n, static_cast<off_t>(off));
         return r < 0 ? -errno : r;
     }
-    ssize_t r = ::write(fd_, buf, n);
+    ssize_t r = blocking_syscall(SYS_write, fd_, buf, n);
     return r < 0 ? -errno : r;
 }
 ssize_t HostNode::lseek(int64_t off, int whence) {

@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <mutex>
 namespace arm64emu {
 // Resolve a guest file descriptor to its host file descriptor, or -1 if
@@ -28,6 +29,12 @@ static int resolve_host_fd(Emulator& emu, int guest_fd) {
     auto node = emu.fds().get(guest_fd);
     if (!node) return -1;
     return node->host_fd();
+}
+// The guest's own RLIMIT_MEMLOCK, which it may have set below the host's: EPERM if it is 0, ENOMEM if `size` is above it.
+static int lock_limit_error(Emulator& emu, uint64_t size) {
+    Emulator::Rlimit64 limit;
+    if (!emu.get_rlimit(RLIMIT_MEMLOCK, limit)) return 0;
+    return limit.cur == 0 ? EPERM : size > limit.cur ? ENOMEM : 0;
 }
 int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
@@ -51,6 +58,17 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             uint64_t flags = a3;
             constexpr uint64_t BIFROST_MAP_ANONYMOUS = 0x20;
             if (length == 0) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-22)); return 0; } // EINVAL
+            // Exactly one kind of mapping. MAP_SHARED_VALIDATE is for files and refuses flags that MAP_SHARED ignores.
+            constexpr uint64_t PLAIN_FLAGS = 0x7c07f933;  // LEGACY_MAP_MASK, include/linux/mman.h, on arm64
+            const uint64_t kind = flags & 0xf;
+            if (kind != MAP_SHARED && kind != MAP_PRIVATE && (kind != 3 || (flags & BIFROST_MAP_ANONYMOUS))) {
+                ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL)));
+                return 0;
+            }
+            if (kind == 3 && (flags & 0xffffffffu & ~PLAIN_FLAGS)) {
+                ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EOPNOTSUPP)));
+                return 0;
+            }
             // Sanity-check the length: real Linux rejects absurdly large
             // mmaps based on RLIMIT_AS and available address space. A 64 GiB
             // cap applies to mappings that can commit memory (the strict
@@ -326,7 +344,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // overflow). Without this, the page rounding in
             // untrack_allocation could cover the entire address space and
             // free live mappings.
-            if (a0 + a1 < a0) {
+            if (a1 == 0 || a0 + a1 < a0) {
                 ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL)));
                 return 0;
             }
@@ -349,7 +367,6 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(0);
             return 0;
         }
-        case 288:   // pkey_mprotect: keys are stubbed, permissions still apply
         case 226: { // mprotect
             if ((a0 & Memory::PAGE_MASK) || (a2 & ~uint64_t(7))) {
                 ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL)));
@@ -472,8 +489,11 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // neither may start + length. ART computes a negative length
             // when its stack bounds are wrong; applying it would discard
             // every page above the start address.
+            const int advice = static_cast<int>(a2);
             const uint64_t madvise_len = (a1 + Memory::PAGE_MASK) & ~Memory::PAGE_MASK;
-            if ((a0 & Memory::PAGE_MASK) || (a1 && !madvise_len) ||
+            // The advices of Linux 6.5, the kernel uname names. Its hardware poison pair (100, 101) needs privileges.
+            const bool known = (advice >= 0 && advice <= 25 && !(advice >= 5 && advice <= 7)) || advice == 100 || advice == 101;
+            if (!known || (a0 & Memory::PAGE_MASK) || (a1 && !madvise_len) ||
                 a0 + madvise_len < a0) {
                 ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL)));
                 return 0;
@@ -485,16 +505,64 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // a no-op here kept stale data and shredded its heap
             // (AllocBlock: full). MADV_REMOVE (9) is not a hint either:
             // see Memory::madvise_remove. Other advices stay no-op.
-            if ((int64_t)a2 == 4 /* MADV_DONTNEED */) {
+            // Host pages do MADV_WIPEONFORK (18) and MADV_KEEPONFORK (19): crypto libraries rely on the first to never repeat
+            // their random numbers in a forked child, so it must not be claimed and skipped.
+            if (madvise_len == 0) { ret_host(0); return 0; }
+            if (advice >= 100) { ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EPERM))); return 0; }
+            if (advice == 18 || advice == 19) {
+                ret_host(static_cast<uint64_t>(-static_cast<int64_t>(mem_.advise_fork(a0, madvise_len, advice == 18))));
+                return 0;
+            }
+            if (advice == 4 /* MADV_DONTNEED */) {
                 const bool covered = mem_.host_covers_missing();
-                mem_.madvise_dontneed(a0, a1);
+                const int error = mem_.madvise_dontneed(a0, a1);
                 if (covered && !mem_.host_covers_missing()) emu.require_jit_guards();
                 emu.invalidate_jit_range(a0, a1, CodeInvalidation::Discard);
-            } else if ((int64_t)a2 == 9 /* MADV_REMOVE */) {
+                if (error) { ret_host(static_cast<uint64_t>(-static_cast<int64_t>(error))); return 0; }
+            } else if (advice == 9 /* MADV_REMOVE */) {
                 const int error = mem_.madvise_remove(a0, madvise_len);
                 emu.invalidate_jit_range(a0, madvise_len, CodeInvalidation::Discard);
                 ret_host(static_cast<uint64_t>(-static_cast<int64_t>(error)));
                 return 0;
+            }
+            // Linux works through the mapped parts first and then reports a hole.
+            ret_host(mem_.mapped_length(a0, madvise_len) == madvise_len ? 0 : static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
+            return 0;
+        }
+        case 228:   // mlock(addr, len)
+        case 229:   // munlock(addr, len)
+        case 284: { // mlock2(addr, len, flags)
+            if (num == 284 && (a2 & 0xffffffffu & ~uint64_t(1))) { ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL))); return 0; }
+            const uint64_t at = Memory::untagged_address(a0), start = at & ~Memory::PAGE_MASK;
+            const uint64_t size = (a1 + (at & Memory::PAGE_MASK) + Memory::PAGE_MASK) & ~Memory::PAGE_MASK;
+            if (start + size < start) { ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL))); return 0; }
+            const auto mode = num == 229 ? Memory::PageLock::Unlock
+                : num == 284 && (a2 & 1) ? Memory::PageLock::LockOnFault : Memory::PageLock::Lock;
+            if (mode != Memory::PageLock::Unlock) {
+                if (const int error = lock_limit_error(emu, size)) { ret_host(static_cast<int64_t>(-error)); return 0; }
+            }
+            ret_host(static_cast<uint64_t>(-static_cast<int64_t>(size ? mem_.lock_pages(start, size, mode) : 0)));
+            return 0;
+        }
+        case 230:   // mlockall(flags)
+        case 231: { // munlockall()
+            constexpr uint64_t CURRENT = 1, FUTURE = 2, ONFAULT = 4;
+            const uint64_t flags = a0 & 0xffffffffu;
+            if (num == 230 && (!flags || (flags & ~(CURRENT | FUTURE | ONFAULT)) || flags == ONFAULT)) {
+                ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EINVAL)));
+                return 0;
+            }
+            const auto mappings = mem_.mappings_snapshot();
+            uint64_t total = 0;
+            for (const auto& m : mappings) total += m.end - m.start;
+            if (num == 230) {
+                if (const int error = lock_limit_error(emu, flags & CURRENT ? total : 0)) { ret_host(static_cast<int64_t>(-error)); return 0; }
+            }
+            // MCL_FUTURE alone locks nothing here: the host's own form would lock the whole address window.
+            if (num == 231 || (flags & CURRENT)) {
+                const auto mode = num == 231 ? Memory::PageLock::Unlock
+                    : flags & ONFAULT ? Memory::PageLock::LockOnFault : Memory::PageLock::Lock;
+                for (const auto& m : mappings) (void)mem_.lock_pages(m.start, m.end - m.start, mode);
             }
             ret_host(0);
             return 0;

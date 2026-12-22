@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstring>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <syscall.h>
@@ -62,8 +63,8 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 159: { // setgroups(size, list[]) — AArch64 syscall 159
             if (emu.android_runtime()) { ret_err(EPERM); return 0; }
-            // No-op for emulation. The guest is a single-user sandbox; we
-            // accept any setgroups() call and pretend it succeeded.
+            // Needs CAP_SETGID. Only a run as root is told yes, without touching the emulator's own groups.
+            if (::geteuid() != 0) { ret_err(EPERM); return 0; }
             ret_host(0);
             return 0;
         }
@@ -353,8 +354,7 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 172: { // getpid
             // CLONE_THREAD semantics: all threads in the same thread
-            // group see the same PID (= the main thread's TID, which is
-            // 1 for the guest process). Forked children (clone without
+            // group see the same PID (= the main thread's TID). Forked children (clone without
             // CLONE_VM) are separate processes — they must report a
             // DIFFERENT PID so that getpid() != parent_pid, which lets
             // the child detect it's a forked process and reset signal
@@ -362,9 +362,9 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
             // "if (getpid() != TT.pid) signal(SIGINT, SIG_DFL)").
             // Without this, the forked child inherits SIG_IGN from the
             // parent and Ctrl+C can't interrupt foreground commands.
-            // A fork child's pid is its host pid (fork_guest gives the
-            // forking thread that tid), for every thread: threads created
-            // in the child inherit is_fork_process but have their own tid.
+            // It is the host pid, in a fork child too (fork_guest gives the
+            // forking thread that tid), for every thread: other threads
+            // have small tids of their own.
             // process_ids() is the shared identity: /proc and getpgid agree.
             ret_host(static_cast<uint64_t>(emu.vfs().process_ids().pid));
             return 0;
@@ -480,16 +480,24 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 232: { // mincore(addr, length, vec) — AArch64 232
-            // mincore is syscall 232 (epoll_wait does not exist on AArch64; epoll_pwait at 22 is handled). Return 0 (success)
-            // and write 1s to the vec bitmap, indicating all pages are in memory (true for our sparse memory).
-            if (a2 != 0 && a1 > 0) {
-                uint64_t pages = (a1 + 4095) / 4096;
-                try {
-                    for (uint64_t i = 0; i < pages; i++) {
-                        mem_.store<uint8_t>(a2 + i, 1);
-                    }
-                } catch (...) { ret_err(EFAULT); return 0; }
+            // Guest pages are host pages of the reservation, so the host knows which are resident. As in Linux, the vector is
+            // filled up to the first hole and no further: a wrong length must not run over the caller's memory.
+            const uint64_t start = Memory::untagged_address(a0);
+            if (start & Memory::PAGE_MASK) { ret_err(EINVAL); return 0; }
+            const uint64_t asked = a1 / Memory::PAGE_SIZE + ((a1 & Memory::PAGE_MASK) != 0);
+            const uint64_t pages = mem_.mapped_length(start, a1) / Memory::PAGE_SIZE + ((a1 & Memory::PAGE_MASK) && mem_.mapped_length(start, a1) == a1);
+            uint8_t resident[1024];
+            for (uint64_t done = 0; done < pages;) {
+                const uint64_t count = std::min<uint64_t>(pages - done, sizeof(resident));
+                if (::mincore(mem_.direct_window() + start + done * Memory::PAGE_SIZE, count * Memory::PAGE_SIZE, resident) < 0) {
+                    ret_errno(); return 0;
+                }
+                for (uint64_t i = 0; i < count; ++i) resident[i] &= 1;
+                try { mem_.write(a2 + done, resident, count); }
+                catch (...) { ret_err(EFAULT); return 0; }
+                done += count;
             }
+            if (pages < asked) { ret_err(ENOMEM); return 0; }
             ret_host(0);
             return 0;
         }
@@ -684,13 +692,17 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
             // is much higher (effectively unlimited). The 256-byte cap
             // broke OpenSSL's RAND_bytes for RSA key generation and
             // arc4random's periodic re-seed.
-            if (a1 == 0 || a0 == 0) { ret_host(0); return 0; }
+            const uint64_t flags = a2 & 0xffffffffu;
+            if ((flags & ~uint64_t(7)) || (flags & 6) == 6) { ret_err(EINVAL); return 0; }  // GRND_RANDOM with GRND_INSECURE
+            if (a1 == 0) { ret_host(0); return 0; }
+            if (a0 == 0) { ret_err(EFAULT); return 0; }
             // Reasonable upper bound to prevent OOM: 1 MiB per call.
             // (The kernel itself has a similar internal cap.)
             size_t len = std::min<uint64_t>(a1, 1u << 20);
             std::vector<uint8_t> tmp(len);
             ssize_t got = ::syscall(SYS_getrandom, tmp.data(), len,
                                     static_cast<unsigned int>(a2));
+            if (got < 0 && errno != ENOSYS) { ret_errno(); return 0; }
             if (got < 0) {
                 // Fall back to /dev/urandom if the host kernel doesn't
                 // support getrandom (very old kernels, < 3.17).

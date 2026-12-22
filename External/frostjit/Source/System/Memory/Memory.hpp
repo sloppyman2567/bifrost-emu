@@ -162,6 +162,9 @@ public:
                  uint8_t prot, bool shared);
     // Called after map_file maps a file with PROT_EXEC, with the Memory lock released: (addr, length, the caller's fd, file
     // offset). The emulator uses it to find the memory routines of a libc the guest's own linker loaded; unset does nothing.
+    // Close the descriptor kept for a mapped file once its last page is gone, instead of ::close. Called with `mu_` held.
+    // Set it before the first mapping.
+    void set_file_close_hook(std::function<void(int)> hook) { file_close_hook_ = std::move(hook); }
     void set_exec_map_hook(std::function<void(uint64_t, uint64_t, int, uint64_t)> hook) { exec_map_hook_ = std::move(hook); }
     int sync_shared(uint64_t addr, uint64_t size, int flags);
     // ── Bulk read/write ───────────────────────────────────────────────
@@ -250,7 +253,15 @@ public:
     // MADV_DONTNEED: discard covered pages without unmapping them.
     // Anonymous pages read back as zero; file pages refault from
     // the file. mimalloc reuses decommitted segments as "initially zero".
-    void madvise_dontneed(uint64_t addr, uint64_t len);
+    // Returns EINVAL if some of the pages are locked in memory (they stay), as Linux does, else 0.
+    int madvise_dontneed(uint64_t addr, uint64_t len);
+    // The mlock family and MADV_WIPEONFORK/MADV_KEEPONFORK: guest pages are host pages, so the host does the work, within
+    // its own RLIMIT_MEMLOCK. Returns 0 or an errno; ENOMEM, after the mapped pages, if some of the range isn't mapped.
+    enum class PageLock { Unlock, Lock, LockOnFault };
+    int lock_pages(uint64_t addr, uint64_t size, PageLock mode);
+    int advise_fork(uint64_t addr, uint64_t size, bool wipe);
+    // How much of [addr, addr + size) is mapped before the first hole, whatever the protection. Walks the mappings, not the pages.
+    uint64_t mapped_length(uint64_t addr, uint64_t size) const;
     // MADV_REMOVE (mm/madvise.c madvise_remove): punch a hole in the file
     // behind a writable shared mapping, so the pages read back as zero.
     // Pages are visited in address order and the first failure stops:
@@ -504,6 +515,7 @@ public:
     }
 private:
     std::function<void(uint64_t, uint64_t, int, uint64_t)> exec_map_hook_;
+    std::function<void(int)> file_close_hook_;  // before file_pages_, which uses it on destruction
     void record_write(uint64_t addr, const void* src, size_t n);
     std::atomic<bool> data_top_byte_ignore_{false};
     std::atomic<bool> late_tag_strip_{false};
@@ -520,6 +532,10 @@ private:
     int map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
                       uint8_t prot, bool shared, bool fresh);
     bool range_overlaps_locked(uint64_t lo, uint64_t hi) const;
+    // Undo lock_pages and advise_fork on pages that are going away: the window's host pages outlive a guest mapping.
+    void reset_host_page_state(uint64_t lo, uint64_t hi);
+    template <typename Fn> int for_mapped_parts(uint64_t addr, uint64_t size, Fn&& apply);
+    std::atomic<bool> host_page_state_{false};  // lock_pages or advise_fork was used
     uint64_t mmap_noreplace(uint64_t addr, uint64_t size, bool noreserve,
                             uint8_t prot, bool ordinary_hint);
     bool mapping_prot_at_locked(uint64_t addr, uint8_t& prot) const;
@@ -578,6 +594,7 @@ private:
         // code_origin's path hash: 0 until first asked, kNoStableFile when
         // the descriptor names no file that a later run could open again.
         mutable std::atomic<uint64_t> path_key{0};
+        const std::function<void(int)>* close_hook = nullptr;  // Memory::file_close_hook_
         ~FileBacking();
     };
     static constexpr uint64_t kNoStableFile = 1;

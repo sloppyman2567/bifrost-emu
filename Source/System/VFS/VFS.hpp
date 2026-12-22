@@ -241,16 +241,16 @@ public:
     void set_debug_status_provider(std::function<bool(int, std::string&)> cb) {
         debug_status_provider_ = std::move(cb);
     }
-    // The guest's own pid as getpid() reports it: 1, or the host pid in a
-    // fork child. /proc/<that pid> names the same process as /proc/self.
+    // The guest's own pid as getpid() reports it: the host pid, or 1 for an
+    // embedder that never sets it. /proc/<that pid> names the same process as /proc/self.
     // `parent_pid` is the host pid that forked this process, taken before the fork: reading getppid() in the
     // child can already see the adopter when the parent exits first.
     void set_self_pid(int pid, int parent_pid = 0);
     int self_pid() const { return self_pid_; }
     int initial_ppid_ = 0;  // the host parent when self_pid_ was set; 0 in the PID-1 model
     // The process identity getpid/getppid/getpgid/getsid and /proc report:
-    // the PID-1 model of a plain run, or the host process's own identity
-    // for fork children and Binder-broker apps (self_pid != 1).
+    // the host process's own, or the PID-1 model of an embedder that never
+    // called set_self_pid.
     // An orphan (its starting parent has died and the host adopted it) sees parent 1, the guest's init, as on
     // Linux and Android; the host's adopter (a session manager, a subreaper) is not a guest process.
     struct ProcessIds { int pid, ppid, pgid, sid; };
@@ -412,6 +412,13 @@ public:
     int allocate(std::shared_ptr<Node> node);
     // RLIMIT_NOFILE for guest descriptors: numbers at or above `limit` are never allocated.
     void set_fd_limit(int limit) { fd_limit_.store(limit, std::memory_order_relaxed); }
+    int fd_limit() const { return fd_limit_.load(std::memory_order_relaxed); }
+    // The process has taken a POSIX record lock. Closing any descriptor of a file drops the process's locks on it; the host
+    // does that for a host descriptor, but dup()ed guest descriptors share one that stays open.
+    // Close the emulator's own descriptor of a file the guest had mapped. That would drop the process's record locks on the
+    // file, which munmap doesn't do, so while there may be some it is kept until the guest closes the file.
+    void close_mapped_file(int host_fd);
+    void record_locks_used() { record_locks_used_.store(true, std::memory_order_relaxed); }
     // Look up the Node for `fd`. Returns nullptr if fd is not open.
     std::shared_ptr<Node> get(int fd) const;
     // Close `fd`. Returns 0 on success, -errno on failure.
@@ -449,6 +456,9 @@ private:
     std::unordered_map<int, std::shared_ptr<Node>> table_;
     std::unordered_set<int> cloexec_;  // descriptors with FD_CLOEXEC; guarded by mu_
     std::atomic<int> fd_limit_{INT_MAX};
+    std::atomic<bool> record_locks_used_{false};
+    void drop_record_locks(Node* closed);
+    std::vector<int> held_mapped_files_;  // see close_mapped_file
     std::vector<std::weak_ptr<Node>> mapping_devices_;
     std::atomic<bool> has_mapping_devices_{false};
     std::vector<std::shared_ptr<Node>> mapping_devices_snapshot();

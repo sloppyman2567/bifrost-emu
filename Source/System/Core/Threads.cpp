@@ -468,7 +468,7 @@ int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
     // reap_finished_threads()/kill_other_threads() observe (and join) a
     // half-assigned std::thread — host-heap corruption. Installing the
     // handle first means any published GuestThread is fully initialised.
-    if (!debugger_->register_task(gtp->cpu)) return -1;
+    if (!debugger_->register_task(gtp->cpu, &parent_cpu)) return -1;
     alive_threads_.fetch_add(1);
     try { gtp->host_thread = std::thread(thread_entry, this, gtp); }
     catch (const std::system_error&) {
@@ -998,7 +998,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     }
     const pid_t forking_pid = ::getpid();
     pid_t child_pid = ::fork();
-    debugger_->fork_return(child_pid == 0);
+    debugger_->fork_return(child_pid, parent_cpu);
     if (sdl_iconv_lock.owns_lock()) sdl_iconv_lock.unlock();
     else if (child_pid == 0 && graphics) graphics->abandon_sdl_iconv_after_fork();
     if (child_pid < 0) {
@@ -1089,7 +1089,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         }
         int child_tid = static_cast<int>(getpid());
         parent_cpu.tid = child_tid;
-        parent_cpu.is_fork_process = true;  // getpid() returns host PID, not 1
+        parent_cpu.is_fork_process = true;  // getpid() returns the host PID
         // fork(2): the child starts with no pending signals.
         parent_cpu.sigpending.store(0);
         parent_cpu.pending_head.store(parent_cpu.pending_tail.load());
