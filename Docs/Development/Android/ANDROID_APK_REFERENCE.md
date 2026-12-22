@@ -532,7 +532,8 @@ In Steam's Game Mode, or once it is chosen in the library menu, the library open
 focused app is shown large: its name, compatibility pill, one status line (which counts the playing time in seconds while it
 runs), and Play and Settings buttons, over its own icon blurred and darkened to fill the window. All apps sit in one row of
 icon tiles along the bottom; Left and Right move along it, and the focused tile grows and gets a white ring with a dark edge,
-so it shows over a pale icon; the ring is faint while the pad is on Play or Settings. A dot on a tile
+so it shows over a pale icon; the ring is faint while the pad is on Play or Settings. The row fades out at an end that has more
+tiles beyond it. A dot on a tile
 means the app is running (green) or starting (amber). A small icon on a dark disc in the corner says what the compatibility list records
 about the app: the same icon the compatibility pill shows (a check for playable, a warning triangle for flaky, a struck-through circle for
 blocked, and so on). An app with no recorded
@@ -547,7 +548,8 @@ Google account, Updates and Developer are left out; Start has Install, Google ac
 
 The layout is the `layout` setting (Qt settings, `Asgard/Library`): `desktop` for the grid of cards, `big` for the gamepad
 layout. The Library menu writes it, and the choice then holds everywhere. Without one (or with the `auto` of earlier versions)
-the library uses the desktop layout, and the gamepad layout in Game Mode.
+the library uses the desktop layout, and the gamepad layout in Game Mode. Each layout remembers its own sort order: the grid
+starts by name (`sort`), the gamepad layout with the game played last (`sort_gamepad`).
 Open it with the **Library menu** button on desktop, the clickable hint in the gamepad layout, **Alt+L** in either layout,
 or controller **Start/Options**. Choose **Gamepad layout** or **Desktop layout**. Switching to gamepad layout also goes
 full screen. In Steam's Game Mode or a gamescope session the

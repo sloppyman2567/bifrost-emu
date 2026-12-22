@@ -121,8 +121,9 @@ FAILED = ("failed", "timed_out", "interrupted")
 MIN_CARD, MAX_CARD, GAP = 208, 280, 18
 GUTTER = 10  # between the cards and the scrollbar
 # The gamepad layout: type for arm's length, the focused app large over one row of tiles, no controls that need a mouse or a
-# keyboard. A tile's side is a share of the window's height, within limits; the focused tile is larger by TILE_FOCUS.
-BIG_FONT, TILE_SHARE, TILE_LIMITS, TILE_FOCUS, TILE_GAP = 1.3, .16, (84, 200), 1.3, 26
+# keyboard. A tile's side is a share of the window's height, within limits; the focused tile is larger by TILE_FOCUS, and the
+# row fades out over TILE_FADE of a side where it goes on.
+BIG_FONT, TILE_SHARE, TILE_LIMITS, TILE_FOCUS, TILE_GAP, TILE_FADE = 1.3, .16, (84, 200), 1.3, 26, .75
 # Its general type (hints, menus, settings page, clock) is BIG_FONT times the desktop's, and on a larger window this share of
 # its height in pixels, held by a share of the width, so the hints still fit, and by a limit.
 TYPE_SHARE, TYPE_WIDTH_SHARE, TYPE_LIMIT = .02, .0125, 24
@@ -1525,7 +1526,18 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if value != self.selected: self.selected = value; self.fit()
 
         def paintEvent(self, event):
-            painter = QPainter(self)
+            fade = self.window.row_fade(self)
+            if fade is None:
+                painter = QPainter(self); self.draw(painter); painter.end(); return
+            # Drawn apart, so that the fade thins out the tile alone and not the backdrop already behind it.
+            ratio = self.devicePixelRatioF(); layer = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
+            layer.setDevicePixelRatio(ratio); layer.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(layer); self.draw(painter); painter.end()
+            painter = QPainter(layer); painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            painter.fillRect(self.rect(), fade); painter.end()
+            painter = QPainter(self); painter.drawPixmap(0, 0, layer); painter.end()
+
+        def draw(self, painter):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing); painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             side = self.side(); box = QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
             painter.drawPixmap(box, self.pixmap, QRectF(self.pixmap.rect()))
@@ -1556,7 +1568,6 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 pen.setColor(colors[tone] if tone in colors else colors["muted"]); pen.setWidthF(1.9 / scale)
                 painter.setPen(pen); draw_glyph(painter, mark)
                 painter.restore()
-            painter.end()
 
     class Backdrop(QWidget):
         """The library window's body. In the gamepad layout it draws the focused app's art behind everything, blurred (scaled
@@ -1760,8 +1771,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 action.triggered.connect(lambda _, key=key: self.set_sort(key))
             self.sort_button = QPushButton(); self.sort_button.setObjectName("sort")
             self.sort_button.setMenu(self.sort_menu); self.sort_button.setToolTip("Sort apps")
-            self.sort_mode = "name"
-            self.set_sort(str(self.settings.value("sort", "name")), save=False)
+            self.load_sort()
             self.install_button = QPushButton(glyph("plus", "onaccent"), "Install APK…")
             self.install_button.setObjectName("primary"); self.install_button.setIconSize(QSize(ICON, ICON))
             self.install_button.clicked.connect(self.install)
@@ -1866,6 +1876,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             strip = QWidget(); self.row = QHBoxLayout(strip); self.row.setContentsMargins(0, 0, 24, 0)
             self.row.setSpacing(TILE_GAP); self.row.addStretch(); self.row_scroll.setWidget(strip)
             self.row_scroll.viewport().setAutoFillBackground(False); strip.setAutoFillBackground(False)
+            bar = self.row_scroll.horizontalScrollBar()          # which tiles fade changes with both (row_fade)
+            for moved in (bar.valueChanged, bar.rangeChanged): moved.connect(lambda *_: self.row_scroll.viewport().update())
             column.addStretch(3); column.addWidget(self.hero_title); column.addSpacing(8); column.addLayout(details)
             column.addSpacing(26); column.addLayout(buttons); column.addStretch(2); column.addWidget(self.row_scroll)
             return page
@@ -1916,6 +1928,19 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 button.setStyleSheet(f"border-radius: {tall // 2}px; padding: 0 {pixels}px;")
             self.hero_play.setIconSize(QSize(round(pixels * .8), round(pixels * .8)))
             self.show_hero()
+
+        def row_fade(self, tile):
+            """The gradient that fades `tile` out at an end of the row that has more beyond it, or None for a tile drawn whole.
+            It is narrower than the room reveal_selected leaves beside the selected tile, which therefore never fades."""
+            view, bar = self.row_scroll.viewport(), self.row_scroll.horizontalScrollBar()
+            width = view.width(); edge = min(self.tile_side * TILE_FADE, width / 3)
+            left, right = (edge if more else 0 for more in (bar.value() > bar.minimum(), bar.value() < bar.maximum()))
+            x = tile.mapTo(view, QPoint(0, 0)).x()
+            if not (left or right) or (x >= left and x + tile.width() <= width - right): return None
+            fade = QLinearGradient(-x, 0, width - x, 0)
+            for at, alpha in ((0, 0 if left else 255), (left / width, 255), (1 - right / width, 255), (1, 0 if right else 255)):
+                fade.setColorAt(at, QColor(0, 0, 0, alpha))
+            return fade
 
         def show_hero(self):
             """The focused app, large: its name, compatibility, last session, and its Play and Settings buttons."""
@@ -1995,13 +2020,15 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             else:
                 closing = self.drawer.isVisible() or self.notice.isVisible()
                 history = bool(app and (app["session"].get("session_id") or app.get("error")))   # something to look at
-                # On the hero's buttons A presses the one it is on; on a tile it plays or stops the app.
-                if self.hero_play.hasFocus(): primary, run = (self.hero_play.text() or "Play"), self.hero_play.click
+                # On the hero's buttons A presses the one it is on; on a tile it plays or stops the app. An empty library has only
+                # its Install button, and nothing to sort or open a menu for.
+                if app is None: primary, run = "Install APK…", self.empty_install.click
+                elif self.hero_play.hasFocus(): primary, run = (self.hero_play.text() or "Play"), self.hero_play.click
                 elif self.hero_settings.hasFocus(): primary, run = "Settings", self.hero_settings.click
-                else: primary, run = (rule["text"] if rule else "Select"), lambda: self.on_selected(self.activate_card)
+                else: primary, run = rule["text"], lambda: self.on_selected(self.activate_card)
                 shown = ((label(android_gamepad.SOUTH, "A"), primary, True, run),
-                         (label(android_gamepad.WEST, "X"), "Sort", True, self.cycle_sort),
-                         (label(android_gamepad.NORTH, "Y"), "Menu", True,
+                         (label(android_gamepad.WEST, "X"), "Sort", app is not None, self.cycle_sort),
+                         (label(android_gamepad.NORTH, "Y"), "Menu", app is not None,
                           lambda: self.on_selected(lambda app: self.card_menu(app, None, keyboard=True))),
                          ("Select", "Last session", history and not self.drawer.isVisible(), self.show_details),
                          (label(android_gamepad.EAST, "B"), "Close" if closing else "Leave full screen",
@@ -2028,7 +2055,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if on:            # while the desktop cards are still there: both re-render them
                 self.search.clear()                      # a filter the gamepad layout has no box to show or clear
                 self.developer_toggle.setChecked(False)
-            self.big = on
+            self.big = on; self.load_sort()
             self.theming = True                          # apply_theme follows, once
             if on: base_palette = QPalette(application.palette())
             application.setPalette(cinema_palette() if on else base_palette)
@@ -2422,6 +2449,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 previous = card
             if keep in self.order: self.cards[keep].setFocus()
             elif hero is not None: hero.setFocus()
+            if self.big: QTimer.singleShot(0, self.reveal_selected)      # a game started from Play moves to the front of the row
 
         def eventFilter(self, watched, event):
             # The viewport gets its size after the window's own resize event, so only
@@ -2485,12 +2513,20 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if wait is not None and time.monotonic() - self.polled >= wait: self.refresh()
             if self.big: self.clock.setText(time_of_day(time.localtime()))
 
+        def sort_setting(self):
+            """The setting that keeps this layout's order, and the order it starts with. Each layout remembers its own: the gamepad
+            layout opens on the game played last, the grid is for finding one by name."""
+            return ("sort_gamepad", "played") if self.big else ("sort", "name")
+
+        def load_sort(self):
+            self.set_sort(str(self.settings.value(*self.sort_setting())), save=False)
+
         def set_sort(self, mode, save=True):
-            labels = dict(SORTS)
-            self.sort_mode = mode if mode in labels else "name"
+            labels = dict(SORTS); setting, default = self.sort_setting()
+            self.sort_mode = mode if mode in labels else default
             self.sort_button.setText("Sort: " + labels[self.sort_mode])
             for action in self.sort_group.actions(): action.setChecked(action.data() == self.sort_mode)
-            if save: self.settings.setValue("sort", self.sort_mode); self.render(True)
+            if save: self.settings.setValue(setting, self.sort_mode); self.render(True)
 
         def apply_theme(self):
             """Stylesheet and glyphs follow the palette, including a theme change while running."""
@@ -2514,8 +2550,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if not self.big: self.scroll.ensureWidgetVisible(card)
 
         def reveal_selected(self):
+            """Scroll the row so that a tile's width stays free on both sides of the selected one, clear of the fade. By its two
+            edges: ensureWidgetVisible keeps no margin for a widget that is already in view."""
             tile = self.cards.get(self.selected)
-            if self.big and tile is not None and tile.isVisible(): self.row_scroll.ensureWidgetVisible(tile, self.tile_side, 0)
+            if self.big and tile is not None and tile.isVisible():
+                for x in (tile.x(), tile.x() + tile.width()): self.row_scroll.ensureVisible(x, 0, self.tile_side, 0)
 
         def build_menu(self, app):
             menu = QMenu(self); rule = card_state(app, self.pending.get(app["package"]))

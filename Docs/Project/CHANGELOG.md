@@ -84,6 +84,9 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   dark disc, so busy game art no longer hides them.
 - Only one thing looks selected at a time: the game's ring fades while you're on **Play** or **Settings**. The mouse-only
   **Updates** button is gone from this layout; use **Check for updates** in the Library menu.
+- The gamepad layout now starts with the game you played last. It remembers its own sort order, so the one you picked
+  for the grid doesn't change. The row of games fades out where there's more to see.
+- An empty library in that layout only shows the buttons that do something there.
 - The **Bifrost updates** window now fits its whole message. It used to cut off the top and bottom lines.
 
 ### Library

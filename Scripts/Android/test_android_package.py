@@ -1600,6 +1600,59 @@ class LauncherLibraryTests(unittest.TestCase):
         window.set_big(False); self.settle()
         self.assertEqual(self.qt.font().pointSizeF(), self.font.pointSizeF())    # the desktop's own size comes back
 
+    def test_each_layout_remembers_its_own_order_and_the_gamepad_one_starts_with_the_last_played(self):
+        window = self.pad_window(layout="big", sort="name")          # chosen in the grid: the row does not follow it
+        window.apps = [self.app(i, started_at=100 * i) for i in range(4)]; window.render(True); self.settle()
+        latest_first = [f"org.fixture.g{i}" for i in (3, 2, 1, 0)]
+        self.assertEqual((window.sort_mode, window.order), ("played", latest_first))
+        self.assertIsNone(self.settings.value("sort_gamepad"))       # opening it is not a choice
+        window.set_big(False); self.settle()
+        self.assertEqual((window.sort_mode, window.order), ("name", latest_first[::-1]))
+        window.set_big(True); window.cycle_sort(); self.settle()
+        self.assertEqual((window.sort_mode, self.settings.value("sort_gamepad"), self.settings.value("sort")), ("name",) * 3)
+        window.set_big(False); window.set_sort("played"); window.set_big(True); self.settle()
+        self.assertEqual(window.sort_mode, "name")
+
+    def test_a_game_started_from_the_hero_stays_in_view_when_it_moves_to_the_front_of_the_row(self):
+        window = self.pad_window(20, layout="big")
+        started = window.order[12]
+        window.cards[started].setFocus(); self.settle()
+        self.assertGreater(window.row_scroll.horizontalScrollBar().value(), 0)
+        window.focus_hero()
+        window.app(started)["session"].update(state="running", started_at=5000); window.render(); self.settle()
+        self.assertEqual((window.order[0], window.selected), (started, started))
+        self.assertTrue(window.hero_play.hasFocus())
+        self.assertEqual(window.row_scroll.horizontalScrollBar().value(), 0)
+
+    def test_the_row_fades_only_where_it_goes_on_and_never_the_selected_tile(self):
+        window = self.pad_window(20, layout="big")
+        self.settle(lambda: not window.refreshing)                    # its listing of the empty library would end the walk below
+        window.refresh = lambda: None; self.fill(20, window)
+        def faded(window):
+            tiles = [window.cards[package] for package in window.order]
+            shown = [t for t in tiles if not t.visibleRegion().isEmpty()]
+            return [t for t in shown if window.row_fade(t) is not None], shown
+        for index, left, right in ((0, False, True), (10, True, True), (19, True, False)):
+            tile = window.cards[window.order[index]]
+            tile.setFocus(); self.settle()
+            fading, shown = faded(window)
+            self.assertEqual((shown[0] in fading, shown[-1] in fading), (left, right), index)
+        for package in window.order[::-1] + window.order:             # to the start and back, a tile at a time
+            window.cards[package].setFocus(); self.settle()
+            self.assertIsNone(window.row_fade(window.cards[package]), package)
+        self.assertEqual(faded(self.pad_window(2, layout="big"))[0], [])      # a row that fits has no more to hint at
+
+    def test_an_empty_librarys_hints_offer_what_works_there(self):
+        window = self.pad_window(0, layout="big")
+        shown = lambda: [(key.accessibleName() or key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
+        self.assertEqual(shown(), [("A", "Install APK…"), ("Start", "Library menu")])
+        clicked = []
+        window.empty_install.clicked.disconnect(); window.empty_install.clicked.connect(lambda: clicked.append(True))
+        window.hint_parts[0][1].on_click()
+        self.assertEqual(clicked, [True])
+        self.fill(1, window)
+        self.assertEqual(shown(), [("A", "Play"), ("X", "Sort"), ("Y", "Menu"), ("Start", "Library menu")])
+
     def test_the_gamepad_layout_shows_the_focused_app_large(self):
         import android_gamepad as pads
         from qt_binding.QtGui import QPalette
@@ -1736,7 +1789,7 @@ class LauncherLibraryTests(unittest.TestCase):
         key, text = window.hint_parts[1]
         self.assertEqual(text.text(), "Sort")
         QTest.mouseClick(text, Qt.MouseButton.LeftButton)
-        self.assertEqual(window.sort_mode, "played")
+        self.assertEqual(window.sort_mode, "name")                  # from recently played, which this layout starts with
 
     def test_the_pad_moves_between_cards_and_launches_the_focused_one(self):
         import android_gamepad as pads
@@ -1760,9 +1813,9 @@ class LauncherLibraryTests(unittest.TestCase):
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)
         self.press(window, pads.WEST)
-        self.assertEqual(window.sort_mode, "played")
-        self.press(window, pads.WEST)
         self.assertEqual(window.sort_mode, "name")
+        self.press(window, pads.WEST)
+        self.assertEqual(window.sort_mode, "played")
         self.press(window, pads.START)
         self.assertIsNotNone(window.sheet)                          # inside the window, not a popup window of its own
         self.assertIsNone(self.qt.activePopupWidget())
