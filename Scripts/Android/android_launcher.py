@@ -576,7 +576,7 @@ def pad_row_class():
 
 def settings_dialog(window, app, settings):
     """Edit one persistent app profile; changes are staged until Save."""
-    from qt_binding.QtCore import Qt, QTimer, QUrl
+    from qt_binding.QtCore import QSize, Qt, QTimer, QUrl
     from qt_binding.QtGui import QDesktopServices, QIcon, QPalette
     from qt_binding.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                  QFormLayout, QHeaderView, QHBoxLayout, QLabel, QPushButton, QScrollArea,
@@ -591,6 +591,22 @@ def settings_dialog(window, app, settings):
     settings = {**defaults, **saved}
     PadRow = pad_row_class()
 
+    class Choice(QComboBox):
+        """The wheel scrolls the page, and never changes a setting that passes under the pointer."""
+        def wheelEvent(self, event): event.ignore()
+
+    class Page(QScrollArea):
+        """A tab that scrolls when the screen is too short for it, and asks for its whole height when it isn't."""
+        def __init__(self, content):
+            super().__init__(); self.setWidgetResizable(True); self.setFrameShape(QFrame.Shape.NoFrame)
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus); self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.setWidget(content); content.setAutoFillBackground(False); self.viewport().setAutoFillBackground(False)
+
+        def sizeHint(self): return self.widget().sizeHint() + QSize(self.verticalScrollBar().sizeHint().width(), 0)
+
+        def minimumSizeHint(self):
+            return QSize(self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width(), 120)
+
     class Settings(QDialog):
         def __init__(self):
             # In the gamepad layout the page is drawn inside the library window (a child widget over a dimmed backdrop), not
@@ -599,7 +615,6 @@ def settings_dialog(window, app, settings):
             else: super().__init__(window)
             self.backdrop = None
             self.setWindowTitle(app["label"] + " settings")
-            self.resize(620, 500)
             self.settings, self.removals = dict(saved), []
             layout = QVBoxLayout(self); layout.setContentsMargins(16, 14, 16, 14); layout.setSpacing(12)
             dim = lambda label: (label.setForegroundRole(QPalette.ColorRole.PlaceholderText), label)[1]
@@ -612,60 +627,60 @@ def settings_dialog(window, app, settings):
             form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
             self.stats = QCheckBox("Show FPS, load and temperatures while the app runs")
             self.stats.setChecked(settings.get("window_stats", False)); form.addRow("Window stats", self.stats)
-            self.stats_mode = QComboBox()
+            self.stats_mode = Choice()
             for name, text in STATS_MODES: self.stats_mode.addItem(text, name)
             self.stats_mode.setCurrentIndex(max(0, self.stats_mode.findData(settings.get("window_stats_mode", "normal"))))
             self.stats_mode.setEnabled(self.stats.isChecked()); self.stats.toggled.connect(self.stats_mode.setEnabled)
             form.addRow("Stats layout", self.stats_mode)
-            self.back = QComboBox()
+            self.back = Choice()
             for name, text in BACK_KEYS: self.back.addItem(text, name)
             self.back.setCurrentIndex(max(0, self.back.findData(settings.get("back_key", "escape"))))
             form.addRow("Back key", self.back)
-            self.enter = QComboBox()
+            self.enter = Choice()
             for name, text in ENTER_KEYS: self.enter.addItem(text, name)
             self.enter.setCurrentIndex(max(0, self.enter.findData(settings.get("enter_key", "enter"))))
             form.addRow("Enter key", self.enter)
-            self.disk_cache = QComboBox()
+            self.disk_cache = Choice()
             for name, text in JIT_DISK_CACHES: self.disk_cache.addItem(text, name)
             self.disk_cache.setCurrentIndex(max(0, self.disk_cache.findData(settings.get("jit_disk_cache", "default"))))
             self.disk_cache.setToolTip("Keep translated code between launches so later starts compile less. "
                                        "Default follows [jit] disk_cache in bifrost.toml, which is off unless you set it")
             form.addRow("JIT disk cache", self.disk_cache)
-            self.disk_cache_mb = QComboBox()
+            self.disk_cache_mb = Choice()
             for name, text in JIT_DISK_CACHE_SIZES: self.disk_cache_mb.addItem(text, name)
             self.disk_cache_mb.setCurrentIndex(max(0, self.disk_cache_mb.findData(settings.get("jit_disk_cache_mb", "default"))))
             self.disk_cache_mb.setToolTip("Most disk space this app's cache may use. "
                                           "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB")
             form.addRow("JIT disk cache size", self.disk_cache_mb)
-            self.carry = QComboBox()
+            self.carry = Choice()
             for name, text in JIT_CARRIES: self.carry.addItem(text, name)
             self.carry.setCurrentIndex(max(0, self.carry.findData(settings.get("jit_carry", "default"))))
             self.carry.setToolTip("The JIT keeps guest registers in host registers across branches and between blocks. "
                                   "Faster code, but translating takes longer. Code loaded from the JIT disk cache gets it once it runs often. Default is on")
             form.addRow("JIT Carry", self.carry)
-            self.network = QComboBox()
+            self.network = Choice()
             for name, text in zip(NETWORKS, ("Follow this computer", "Offline")): self.network.addItem(text, name)
             self.network.setCurrentIndex(max(0, self.network.findData(settings.get("network", "auto"))))
             self.clipboard = QCheckBox("Share the clipboard with the desktop")
             self.clipboard.setChecked(settings.get("clipboard", True))
             self.clipboard.setToolTip("Copy text or a picture on the desktop and paste it in the app, or the other way round, while the app's window "
                                       "has focus. A focused app can read what you last copied, passwords included")
-            network_row = QHBoxLayout(); network_row.setSpacing(8)  # one row: the dialog fits 720 units, as below
+            network_row = QHBoxLayout(); network_row.setSpacing(8)  # one row, to keep the page short, as below
             network_row.addWidget(self.network); network_row.addWidget(self.clipboard); network_row.addStretch(1)
             form.addRow("Network", network_row)
-            self.notifications = QComboBox()
+            self.notifications = Choice()
             for name, text in NOTIFICATIONS: self.notifications.addItem(text, name)
             self.notifications.setCurrentIndex(max(0, self.notifications.findData(settings.get("notifications", "ask"))))
             self.notifications.setToolTip("Whether the app may post notifications. Ask puts Android's own question in the app's "
                                           "window when the app requests them, and saves your answer here")
             form.addRow("Notifications", self.notifications)
-            self.window_mode = QComboBox()
+            self.window_mode = Choice()
             for name, text in WINDOW_MODES: self.window_mode.addItem(text, name)
             self.window_mode.setCurrentIndex(max(0, self.window_mode.findData(settings.get("window_mode", "resizable"))))
             self.window_mode.setToolTip("Resizable: the window's size becomes the app's, for an app that adapts to it. Keep the "
                                         "app's shape: the app gets a fixed panel of the shape it opened at, scaled to the window, "
                                         "for a game that draws wrongly in a window of another shape")
-            self.frame_rate = QComboBox()
+            self.frame_rate = Choice()
             for name, text in FRAME_RATES: self.frame_rate.addItem(text, name)
             self.frame_rate.setCurrentIndex(max(0, self.frame_rate.findData(settings.get("frame_rate", "display"))))
             self.frame_rate.setToolTip("How often the app's screen refreshes. Match the display: as fast as the monitor the window "
@@ -673,28 +688,28 @@ def settings_dialog(window, app, settings):
                                        "60 Hz: exact for a game capped at 60 or 30 FPS, and the fix for one that runs too fast or "
                                        "unevenly. A capped game on a monitor whose rate 60 doesn't divide into (144, 165, "
                                        "200 Hz) skips unevenly: about 55 FPS at 165 Hz, 27 for a 30 FPS game")
-            window_row = QHBoxLayout(); window_row.setSpacing(8)  # one row, as Resolution below: the dialog fits 720 units
+            window_row = QHBoxLayout(); window_row.setSpacing(8)  # one row, as Resolution below
             window_row.addWidget(self.window_mode); window_row.addWidget(QLabel("Frame rate")); window_row.addWidget(self.frame_rate)
             window_row.addStretch(1)
             form.addRow("Window", window_row)
-            self.resolution = QComboBox()
+            self.resolution = Choice()
             for name, text in RESOLUTIONS: self.resolution.addItem(text, name)
             self.resolution.setCurrentIndex(max(0, self.resolution.findData(settings.get("resolution", "window"))))
             self.resolution.setToolTip("The size the app draws at, as the short side in pixels (1080p is 1080x1920 or 1920x1080). "
                                        "The window scales it to its own size. Follow the window: the app draws at the size the "
                                        "window has when it starts, and a game that keeps that size looks soft once the window "
                                        "grows. Bigger is sharper and slower")
-            self.rotation = QComboBox()
+            self.rotation = Choice()
             for name, text in ROTATIONS: self.rotation.addItem(text, name)
             self.rotation.setCurrentIndex(max(0, self.rotation.findData(settings.get("rotation", "keep"))))
             self.rotation.setToolTip("For an app whose shape is fixed, when it turns between portrait and landscape. Keep the "
                                      "window: the app turns inside the window you have. Reshape the window: the window takes "
                                      "the app's new shape each time, and may reach past the edge of the screen")
-            # One row: the dialog must fit a 720-unit desktop (3440x1440 at 200%).
+            # One row: a 720-unit desktop (3440x1440 at 200%) then shows most of the page without scrolling.
             panel = QHBoxLayout(); panel.setSpacing(8)
             panel.addWidget(self.resolution); panel.addWidget(QLabel("Rotation")); panel.addWidget(self.rotation); panel.addStretch(1)
             form.addRow("Resolution", panel)
-            self.controller = QComboBox()
+            self.controller = Choice()
             for name, text in CONTROLLERS: self.controller.addItem(text, name)
             self.controller.setCurrentIndex(max(0, self.controller.findData(settings.get("controller", "auto"))))
             self.controller.setToolTip("For an app that only takes touch. Auto: the pad stays a pad, and Start and Select held "
@@ -724,7 +739,7 @@ def settings_dialog(window, app, settings):
             folder = QPushButton("Open app folder")
             folder.setToolTip("The app environment: its files, data and logs")
             folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory.resolve()))))
-            files_row = QHBoxLayout(); files_row.setSpacing(8)  # the runtime beside it: the dialog fits 720 units
+            files_row = QHBoxLayout(); files_row.setSpacing(8)  # the runtime beside it
             files_row.addWidget(folder); files_row.addWidget(dim(QLabel(f"Android API {API} · bundled runtime"))); files_row.addStretch(1)
             form.addRow("Files", files_row)
             page.addStretch(1)
@@ -738,10 +753,10 @@ def settings_dialog(window, app, settings):
                 button.clicked.connect(lambda _, command=command: self.reject() if window.remove_app(app, command) else None)
                 removal.addWidget(button); self.removals.append(button)
             removal.addStretch(); page.addLayout(removal)
-            tabs.addTab(general, "General")
+            tabs.addTab(Page(general), "General")
 
             compatibility = QWidget(); compat = QVBoxLayout(compatibility); compat.setContentsMargins(14, 14, 14, 14); compat.setSpacing(10)
-            policy = QFormLayout(); self.emulator = QComboBox()
+            policy = QFormLayout(); self.emulator = Choice()
             for text, value in (("Runtime default", None), ("Off", "0"), ("On", "1")):
                 self.emulator.addItem(text, value)
             value = settings.get("property.ro.kernel.qemu")
@@ -749,7 +764,7 @@ def settings_dialog(window, app, settings):
                 self.emulator.addItem("Custom: " + (value or "(empty)"), value)
             self.emulator.setCurrentIndex(max(0, self.emulator.findData(value)))
             policy.addRow("Android emulator flag", self.emulator)
-            self.bionic_time = QComboBox()
+            self.bionic_time = Choice()
             default = "Fast" if defaults.get("bionic_time") == "inverse-v1" else "Stock"
             self.bionic_time.addItem(f"App default ({default})", None)
             self.bionic_time.addItem("Stock", "stock")
@@ -793,7 +808,7 @@ def settings_dialog(window, app, settings):
                 text = "Compatibility report unavailable"
             report = QLabel(text); report.setWordWrap(True)
             report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); compat.addWidget(report)
-            tabs.addTab(compatibility, "Compatibility")
+            tabs.addTab(Page(compatibility), "Compatibility")
             managed = app.get("launcher") == "managed_activity"
             if not managed:
                 self.emulator.setEnabled(False); self.properties.setEnabled(False); self.bionic_time.setEnabled(False)
@@ -881,7 +896,13 @@ def settings_dialog(window, app, settings):
 
         def showEvent(self, event):
             super().showEvent(event)
-            if not self.isWindow():          # the gamepad page: put it over a backdrop, in the middle of the library window
+            if self.isWindow():
+                # The page's whole height where the screen has it, else the page scrolls, so that Save and Cancel are always on
+                # the screen. The title bar and the desktop's panel come off the screen by hand: Wayland tells Qt neither. Not
+                # earlier: the stylesheet's padding counts from here on.
+                self.resize(self.sizeHint().expandedTo(QSize(620, 500))
+                            .boundedTo(self.screen().availableGeometry().size() - QSize(24, 90)))
+            else:                            # the gamepad page: put it over a backdrop, in the middle of the library window
                 if self.backdrop is None:
                     self.backdrop = QFrame(self.parentWidget()); self.backdrop.setObjectName("sheet"); self.backdrop.show()
                     window.sheet_widget = self; window.pages.setEnabled(False)
@@ -1798,19 +1819,21 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.sheet, self.sheet_widget = None, None   # the open Sheet; the settings page while it is drawn in this window
             self.metrics, self.polled, self.install_queue, self.install_batch = None, 0.0, [], None
             self.setup_status, self.setting_up, self.notice_action_run = None, False, None  # what asgard setup --check last said
-            self.setWindowTitle("Asgard"); self.setMinimumSize(720, 480); self.setAcceptDrops(True)
+            self.setWindowTitle("Asgard"); self.setAcceptDrops(True)
+            screen = self.screen().availableGeometry().size()       # a Steam Deck's at 150% is 853x533
+            self.setMinimumSize(QSize(720, 480).boundedTo(screen))
             self.setWindowIcon(application.windowIcon()); self.theming = False
             body = self.backdrop = Backdrop(self); outer = QVBoxLayout(body)
             outer.setContentsMargins(24, 20, 24, 16); outer.setSpacing(12)
-            heading = QHBoxLayout(); heading.setSpacing(10)
-            titles = QVBoxLayout(); titles.setSpacing(0)
+            heading = self.header = QHBoxLayout(); heading.setSpacing(10)
+            titles = self.titles = QVBoxLayout(); titles.setSpacing(0)
             self.heading = scaled(QLabel("App library"), 1.8, True); titles.addWidget(self.heading)
             self.summary = muted(QLabel()); titles.addWidget(self.summary)
             self.library_menu_button = QPushButton("Library menu")
             self.library_menu_button.setObjectName("ghost")
             self.library_menu_button.setToolTip("Open the library menu (Alt+L)")
             self.library_menu_button.clicked.connect(self.launcher_menu)
-            titles.addWidget(self.library_menu_button, alignment=Qt.AlignmentFlag.AlignLeft)
+            titles.addSpacing(6); titles.addWidget(self.library_menu_button, alignment=Qt.AlignmentFlag.AlignLeft)
             self.library_menu_shortcut = QShortcut(QKeySequence("Alt+L"), self)
             self.library_menu_shortcut.activated.connect(self.launcher_menu)
             heading.addLayout(titles); heading.addStretch()
@@ -1898,7 +1921,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.drop_hint.setObjectName("drop"); self.drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.drop_hint.hide()
             geometry = self.settings.value("geometry")
-            if not (geometry and self.restoreGeometry(geometry)): self.resize(1080, 720)
+            if not (geometry and self.restoreGeometry(geometry)):
+                size = QSize(1080, 720); self.resize(size.boundedTo(screen))
+                if size.boundedTo(screen) != size: self.setWindowState(Qt.WindowState.WindowMaximized)
             self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(1500)
             # The hero's playing time counts in seconds, so the console page gets a tick of its own while an app runs.
             self.hero_timer = QTimer(self); self.hero_timer.timeout.connect(self.tick_hero); self.hero_timer.start(1000)
@@ -2531,7 +2556,27 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             super().resizeEvent(event)
             self.layout_overlays(); self.fit_cinema()
             if self.big: self.fit_hints()
-            self.google_button.setText("Google account" if self.width() >= 900 else "")
+            self.fit_header()
+
+        def fit_header(self):
+            """Fit the grid's header to the window. The Google button loses its words first; then the buttons that are in the
+            Library menu too go, one at a time, so none is ever squeezed or cut off."""
+            if self.big: return
+            margins = self.backdrop.layout().contentsMargins()
+            room = self.backdrop.width() - margins.left() - margins.right()
+            def width(button):
+                button.ensurePolished()             # a button that was never shown has no stylesheet padding yet
+                return button.sizeHint().width() + self.header.spacing()
+            spare = [button for button in (self.steam_button, self.updates_button, self.google_button) if button is not None]
+            self.google_button.setText("Google account")
+            used = self.titles.minimumSize().width() + self.search.minimumWidth() + self.header.spacing() + \
+                sum(width(button) for button in (self.sort_button, self.install_button, *spare))
+            if used > room:
+                used -= width(self.google_button); self.google_button.setText(""); used += width(self.google_button)
+            for button in spare:
+                shown = used <= room
+                if not shown: used -= width(button)
+                button.setVisible(shown)
 
         def changeEvent(self, event):
             super().changeEvent(event)
@@ -2589,6 +2634,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.sort_mode = mode if mode in labels else default
             self.sort_button.setText("Sort: " + labels[self.sort_mode])
             for action in self.sort_group.actions(): action.setChecked(action.data() == self.sort_mode)
+            if self.centralWidget() is not None: self.fit_header()      # None while the window is being built
             if save: self.settings.setValue(setting, self.sort_mode); self.render(True)
 
         def apply_theme(self):
@@ -2597,7 +2643,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.search_action.setIcon(glyph("search", "muted")); self.google_button.setIcon(glyph("person", "text"))
             self.install_button.setIcon(glyph("plus", "onaccent")); self.empty_install.setIcon(glyph("plus", "onaccent"))
             for card in self.cards.values(): card.art = None; card.update_app(card.app, self.pending.get(card.app["package"]))
-            self.render(True)
+            self.fit_header(); self.render(True)
 
         def activate_card(self, app):
             if card_state(app, self.pending.get(app["package"]))["enabled"]: self.act(app)

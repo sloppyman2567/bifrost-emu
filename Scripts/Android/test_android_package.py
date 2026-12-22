@@ -1271,7 +1271,9 @@ class LauncherLibraryTests(unittest.TestCase):
         window = self.launcher.build(self.root / "state", self.qt, self.settings, pads=pads)
         window.timer.stop(); self.windows.append(window)
         self.settle(lambda: not window.refreshing)       # the initial listing of the empty library
-        if size: window.resize(*size)
+        if size:
+            window.setWindowState(window.windowState().__class__(0))     # Qt's offscreen screen is small, so it opens maximized
+            window.resize(*size)
         window.show(); self.settle()
         return window
 
@@ -1314,6 +1316,66 @@ class LauncherLibraryTests(unittest.TestCase):
             self.assertLessEqual(columns * card + (columns - 1) * GAP, width)
             # No further column would fit, so the row is as full as the limits allow.
             self.assertGreater((columns + 1) * MIN_CARD + columns * GAP, width)
+
+    def test_the_header_fits_narrow_windows(self):
+        """On a Steam Deck at 150% (853x533) the title and the buttons were cut off and ran into each other."""
+        with patch("android_steam.is_steamos", return_value=True):
+            window = self.open_window()
+        extras = {window.steam_button: "Steam shortcut…", window.updates_button: "Updates…"}
+        header = [window.heading, window.library_menu_button, window.search, window.sort_button, window.google_button,
+                  window.install_button, *extras]
+        for sort in ("name", "played"):
+            window.set_sort(sort)
+            for width in (1280, 1080, 1024, 960, 900, 853, 800, 731, 1280):
+                window.resize(width, 533); self.settle()
+                shown = [widget for widget in header if widget.isVisible()]
+                for widget in shown:
+                    self.assertGreaterEqual(widget.width(), widget.minimumSizeHint().width(), (sort, width, widget.objectName()))
+                row = sorted((widget.geometry() for widget in shown if widget is not window.library_menu_button), key=lambda r: r.x())
+                for left, right in zip(row, row[1:]): self.assertLess(left.right(), right.x(), (sort, width))
+                for button, words in extras.items():
+                    self.assertTrue(button.isVisible() or width < 1100, (sort, width, words))
+        window.resize(853, 533); self.settle()
+        self.assertFalse(window.steam_button.isVisible())
+        with patch.object(window, "show_sheet") as sheet: window.launcher_menu()
+        names = [row[0] for row in sheet.call_args.args[1]]       # what the header drops is in the Library menu
+        for name in ("Steam shortcut…", "Check for updates…", "Google account…"): self.assertIn(name, names)
+
+    def test_the_library_and_its_settings_open_within_a_small_screen(self):
+        from qt_binding.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QTabWidget
+        window = self.open_window(size=None)
+        area = window.screen().availableGeometry()                # 800x800 offscreen, smaller than the usual 1080x720
+        self.assertTrue(window.isMaximized())
+        self.assertTrue(window.width() <= area.width() and window.height() <= area.height())
+        shown = []
+        def opened(dialog):
+            dialog.show(); self.settle(); shown.append(dialog)
+            self.assertLessEqual(dialog.height(), area.height() - 90)
+            dialog.resize(dialog.minimumSizeHint().width(), 420); self.settle()      # a Steam Deck's 533, less its panel
+            self.assertEqual(dialog.height(), 420)
+            save = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save)
+            self.assertLessEqual(save.mapTo(dialog, save.rect().bottomRight()).y(), dialog.height())
+            tabs = dialog.findChild(QTabWidget)
+            for index in range(tabs.count()):
+                tabs.setCurrentIndex(index); self.settle(); page = tabs.widget(index)
+                self.assertGreater(page.verticalScrollBar().maximum(), 0)
+                self.assertLessEqual(page.widget().width(), page.viewport().width(), "cut off at the side")
+            tabs.setCurrentIndex(0); self.settle()
+            choice = dialog.findChild(QComboBox); before = choice.currentIndex()
+            choice.setFocus(); self.wheel(choice)
+            self.assertEqual(choice.currentIndex(), before, "scrolling the page changed a setting")
+            dialog.close(); return 0
+        with patch.object(QDialog, "exec", opened): window.configure(self.app(0))
+        self.assertTrue(shown)
+
+    def wheel(self, widget):
+        """One notch down over the middle of `widget`."""
+        from qt_binding.QtCore import QPoint, QPointF, Qt
+        from qt_binding.QtGui import QWheelEvent
+        middle = QPointF(widget.rect().center())
+        self.qt.sendEvent(widget, QWheelEvent(middle, QPointF(widget.mapToGlobal(widget.rect().center())), QPoint(), QPoint(0, -120),
+                                              Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+        self.settle()
 
     def test_cards_fill_the_viewport_on_first_show_and_follow_resizes(self):
         # The grid once used the viewport width from before the window's layout, so a window
