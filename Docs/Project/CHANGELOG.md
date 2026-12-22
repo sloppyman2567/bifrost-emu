@@ -77,6 +77,7 @@ The speedups here come from small tests. Game frame rates haven't been compared 
 
 - The CPU core now lives in `External/frostjit/`, with its own docs, tests and build. Run `make check` there to
   build and test it without the rest of Bifrost.
+- The CPU core, FrostJIT, is now version 1.1.0. It has its own version number, separate from Bifrost's.
 
 ## [2.1.0] — faster loops, a standalone CPU library and Android program fixes (2026-12-18)
 

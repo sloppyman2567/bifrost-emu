@@ -5,7 +5,7 @@ Dated optimization checkpoints, measurements and fixes moved out of [the JIT gui
 ## Jolly release: instructions that ran and gave wrong results (2026-12-21)
 
 These bugs were bad. The guest got no error, only a wrong value or a missing effect, and except where noted
-the JIT and the interpreter agreed on it. The library version is unchanged.
+the JIT and the interpreter agreed on it. Fixed in FrostJIT 1.1.0.
 
 | What the guest did | What it got before | Now |
 |---|---|---|
