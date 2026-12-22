@@ -12,6 +12,7 @@
 #include "System/Core/Signals.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Syscalls/Syscalls.hpp"
+#include "System/Syscalls/Files/FilesInternal.hpp"
 #include <errno.h>
 #include <fcntl.h>
 #include <cstdio>
@@ -99,6 +100,20 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
                     return 0;
                 }
             }
+            // Shared anonymous memory is an unnamed file, as in the kernel (shmem_zero_setup): a forked child maps the same pages.
+            // File pages are tracked one by one, so a reservation too large for that stays private.
+            constexpr uint64_t MAX_SHARED_ANONYMOUS = 4ULL * 1024 * 1024 * 1024;
+            ScopedHostFd shared_memory(-1);
+            if ((flags & BIFROST_MAP_ANONYMOUS) && (flags & 3 & MAP_SHARED) && length <= MAX_SHARED_ANONYMOUS) {
+                shared_memory.fd = ::memfd_create("bifrost-shared", MFD_CLOEXEC);
+                if (shared_memory.fd < 0 || ::ftruncate(shared_memory.fd, static_cast<off_t>(
+                        (length + Memory::PAGE_MASK) & ~uint64_t(Memory::PAGE_MASK))) < 0) {
+                    ret_host(static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
+                    return 0;
+                }
+            }
+            const bool file_backed = !(flags & BIFROST_MAP_ANONYMOUS) || shared_memory.fd >= 0;
+            const uint64_t file_offset = shared_memory.fd >= 0 ? 0 : a5;
             constexpr uint64_t BIFROST_MAP_FIXED          = 0x10;
             constexpr uint64_t BIFROST_MAP_FIXED_NOREPLACE = 0x100000;
             if (prot & ~uint64_t(7)) {
@@ -145,15 +160,15 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
                     ret_host(static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
                     return 0;
                 }
-                if (!(flags & BIFROST_MAP_ANONYMOUS)) {
-                    const int error = mem_.map_file(addr, length,
-                        resolve_host_fd(emu, static_cast<int>(a4)), a5, prot, flags & 1);
+                if (file_backed) {
+                    const int error = mem_.map_file(addr, length, shared_memory.fd >= 0 ? shared_memory.fd
+                        : resolve_host_fd(emu, static_cast<int>(a4)), file_offset, prot, flags & 1);
                     if (error) {
                         mem_.untrack_allocation(addr, length);
                         ret_host(static_cast<uint64_t>(-static_cast<int64_t>(error)));
                         return 0;
                     }
-                    if (graphics_.ready() && graphics_.owns_fd(static_cast<int>(a4)))
+                    if (shared_memory.fd < 0 && graphics_.ready() && graphics_.owns_fd(static_cast<int>(a4)))
                         graphics_.set_guest_fb_addr(addr);
                 }
                 int protection_error = ENOMEM;
@@ -267,16 +282,16 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             // Keep private file mappings backed by the file too: a later
             // MADV_DONTNEED must restore file bytes, not anonymous zeros.
-            if (!(flags & BIFROST_MAP_ANONYMOUS)) {
-                const int error = mem_.map_file(mapped, length,
-                    resolve_host_fd(emu, static_cast<int>(a4)), a5, prot, flags & 1);
+            if (file_backed) {
+                const int error = mem_.map_file(mapped, length, shared_memory.fd >= 0 ? shared_memory.fd
+                    : resolve_host_fd(emu, static_cast<int>(a4)), file_offset, prot, flags & 1);
                 if (error) {
                     mem_.untrack_allocation(mapped, length);
                     emu.invalidate_jit_range(mapped, length, CodeInvalidation::Unmap);
                     ret_host(static_cast<uint64_t>(-static_cast<int64_t>(error)));
                     return 0;
                 }
-                if (graphics_.ready() && graphics_.owns_fd(static_cast<int>(a4)))
+                if (shared_memory.fd < 0 && graphics_.ready() && graphics_.owns_fd(static_cast<int>(a4)))
                     graphics_.set_guest_fb_addr(mapped);
             }
             int protection_error = ENOMEM;

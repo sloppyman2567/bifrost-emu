@@ -65,7 +65,8 @@ State shared between them goes in `MemoryInternal.hpp`.
   file mapping has the read bit. It strips a data tag first, as the kernel keys a shared futex by its page.
   The page flag `PAGE_PRIVATE_FUTEX` (0x40) caches only the absence of shared file backing, never a host pointer.
   A new shared alias must clear it under exclusive `mu_` before the host mapping changes, as `map_file` does.
-  Anonymous MAP_SHARED mappings are not covered: they are private memory today, so a fork child does not share them.
+  Anonymous MAP_SHARED memory is covered when the host maps it as a file: Bifrost's `mmap` backs it with a memfd, up to
+  4 GiB, since `file_pages_` has an entry per page. A larger one is private memory, so a fork child does not share it.
 - `set_late_tag_strip` only orders the JIT's tag strip and bound compare (`FrostJIT::lazy_tags`); it never changes a result.
 - A file can get shorter while mapped, and the host then raises SIGBUS for the lost pages. `PAGE_FILE` (0x08) marks every
   page in `file_pages_`: `map_file` sets it, `detach_file_locked` clears it and `set_mapping_locked` keeps it. `check_access`

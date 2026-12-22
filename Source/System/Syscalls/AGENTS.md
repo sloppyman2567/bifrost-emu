@@ -111,6 +111,9 @@
   to the open file description, so dup()ed descriptors share it. Nothing is delivered and leases are never broken: do not
   forward these commands to the host fd, whose lease break would raise SIGIO against the emulator itself.
   `test_fcntl_owner` covers it (the `emu` argument selects the pre-6.15 procfs lease behaviour).
+- Anonymous MAP_SHARED memory is a memfd that `mmap` makes and maps like a guest file, so forked children share it; above 4 GiB it
+  stays private. `/proc/self/maps` shows the memfd's name, not Linux's `/dev/zero (deleted)`. `test_shared_anonymous` covers it.
+- `close_range` ends are unsigned (`~0U` is usual). CLOSE_RANGE_UNSHARE is ENOMEM with more than one thread: they share one table.
 - FD_CLOEXEC is per guest descriptor (`FdTable::set_cloexec`): set it wherever a creating call takes
   O_CLOEXEC-style flags, never forward F_SETFD to the shared host fd.
 - A syscall that delivers a signal to its own caller (`kill` of self, `tgkill`, `tkill`)
@@ -141,7 +144,7 @@
 - `rt_sigtimedwait` really blocks for its requested bounded wait; futex requeue
   reads its count from the correct ABI slot. Preserve the relevant regressions.
 - A futex word in a writable MAP_SHARED file mapping (`Memory::shared_futex_word`:
-  memfd, ashmem, files) waits, wakes and requeues through the host futex on its
+  memfd, ashmem, files, shared anonymous memory) waits, wakes and requeues through the host futex on its
   host address, so another mapping of the page, in this or another process,
   reaches the same waiters (AudioTrack's control block). Other words keep the
   in-process table keyed by guest address. A host wait interrupted by a signal

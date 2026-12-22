@@ -99,6 +99,9 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - Removing `folder/.` no longer deletes the folder. Linux refuses it, and so does Bifrost now.
 - Six less common file calls (`preadv2`, `pwritev2`, `copy_file_range`, `sync_file_range`, `readahead` and `fadvise64`) work
   on the program's own file. They used the wrong file number, so they failed, and could have hit a file Bifrost itself had open.
+- A program and the child processes it starts now really share the memory they ask to share. Each used to get its own copy.
+- `close_range`, which programs use to close leftover files before they start another program, now works. It closed nothing
+  when asked for "everything from here up", and closed files at once that should only close later.
 - Files in `/proc` look like they do on Linux: read-only, on the `proc` file system and with a size of 0. Bifrost said anyone
   could change them.
 

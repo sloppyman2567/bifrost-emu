@@ -144,8 +144,6 @@ no follow-up run has confirmed it.
   wait burns a CPU core until the value changes.
 - While a program has a second thread, an outside signal such as an alarm doesn't interrupt a futex wait. If every
   thread is waiting, the signal isn't handled until a wait ends.
-- Memory a program shares with its forked child (anonymous `MAP_SHARED`) isn't shared: what the child writes stays in
-  the child.
 
 ### JIT code layout
 

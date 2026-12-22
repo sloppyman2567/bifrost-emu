@@ -185,6 +185,11 @@ void FdTable::close_range(int first, int last) {
     }
     g.unlock();
 }
+void FdTable::cloexec_range(int first, int last) {
+    std::lock_guard<std::mutex> g(mu_);
+    for (const auto& kv : table_)
+        if (kv.first >= first && kv.first <= last) cloexec_.insert(kv.first);
+}
 void FdTable::set_cloexec(int fd, bool on) {
     std::lock_guard<std::mutex> g(mu_);
     if (!table_.count(fd)) return;

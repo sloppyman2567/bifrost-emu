@@ -426,6 +426,8 @@ public:
     // Iterates only over the open fds (not every integer in the range),
     // so a huge range with few open fds is O(open_fds), not O(range).
     void close_range(int first, int last);
+    // Set FD_CLOEXEC on every open fd in [first, last] (CLOSE_RANGE_CLOEXEC).
+    void cloexec_range(int first, int last);
     // True if `fd` is open.
     bool is_open(int fd) const;
     // FD_CLOEXEC is a property of the descriptor, not of the shared Node: dup()ed

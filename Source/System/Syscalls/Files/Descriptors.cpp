@@ -732,9 +732,17 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         // ── close_range (syscall 436) ────────────────────────────────
         // Iterates only over the FdTable's open entries, so a1 = INT_MAX does not loop two billion times.
         case 436: { // close_range(first, last, flags)
-            int first = static_cast<int>(a0);
-            int last  = static_cast<int>(a1);
-            emu.fds().close_range(first, last);
+            // Both ends are unsigned: ~0U is the usual "to the last one".
+            const uint32_t first = static_cast<uint32_t>(a0), last = static_cast<uint32_t>(a1);
+            constexpr uint64_t unshare = 1u << 1, cloexec = 1u << 2;
+            if ((a2 & 0xffffffffu & ~(unshare | cloexec)) || first > last) { ret_err(EINVAL); return 0; }
+            // CLOSE_RANGE_UNSHARE first gives the caller a table of its own. Guest threads always share one here, so it is
+            // refused once there are others: closing their descriptors would be worse.
+            if ((a2 & unshare) && !emu.has_only_calling_thread()) { ret_err(ENOMEM); return 0; }
+            if (first <= INT32_MAX) {
+                const int from = static_cast<int>(first), to = static_cast<int>(std::min<uint32_t>(last, INT32_MAX));
+                if (a2 & cloexec) emu.fds().cloexec_range(from, to); else emu.fds().close_range(from, to);
+            }
             ret_host(0);
             return 0;
         }
