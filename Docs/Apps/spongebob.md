@@ -84,7 +84,7 @@ fallback profile diffed across one equip (`BIFROST_FALLBACK_PROFILE` with
 QEMU, vector `FCVTL` (half to single, `0x0E217800`) returned garbage: only the
 single-to-double form was implemented. Related half-precision and NaN defects
 were fixed with it; see [the JIT guide](../../External/frostjit/Docs/archive/JIT-history.md#half-precision-conversions-and-arm-nan-results-2026-10-12).
-The user confirmed the character, portrait and lobby draw correctly afterwards.
+The maintainer confirmed the character, portrait and lobby draw correctly afterwards.
 Native-density rendering was ruled out first with `BIFROST_ANDROID_LOGICAL_PIXELS=1`.
 
 ## Fixed: IL2CPP heap corruption crash (2026-10-13)

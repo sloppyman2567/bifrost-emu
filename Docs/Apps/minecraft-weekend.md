@@ -2,7 +2,7 @@
 
 ## Current status (2026-10-03)
 
-The user reports stable gameplay and reconfirmed that the game works after
+The maintainer reports stable gameplay and reconfirmed that the game works after
 launching with the repaired emulator. Chunk rendering can be laggy. The
 suspected cost of guest allocation/brk activity has not been established by
 this gameplay confirmation.

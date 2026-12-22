@@ -17,7 +17,7 @@ refused nested APKs over 1 GiB and APK sets over 2 GiB uncompressed.
 
 ## What is established
 
-- User-reported: install, microG sign-in and a battle at about 60 FPS, with no problems noticed (2026-11-03).
+- Maintainer-reported: install, microG sign-in and a battle at about 60 FPS, with no problems noticed (2026-11-03).
 - Not recorded: frame-time logs, audio, long sessions, pause/resume, and how far past the first battle the game works.
   The 60 FPS figure is the user's observation, not a measurement.
 

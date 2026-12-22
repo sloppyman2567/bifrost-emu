@@ -57,7 +57,7 @@ For Linux programs, say yes when it offers the Linux rootfs (about 4 MB), then r
 
 ## Does my game run?
 
-Players report **16 of 19 Android games** and **4 of 5 Linux games** playable.
+**16 of 19 Android games** and **4 of 5 Linux games** are playable, as tested by the maintainer.
 Solar Smash can still freeze if you maximize the window while pressing Play.
 Zenless Zone Zero can crash at login. Roblox and TrickCal are blocked.
 [Check the tested versions and known issues](Docs/Players/COMPATIBILITY.md) before downloading a game.

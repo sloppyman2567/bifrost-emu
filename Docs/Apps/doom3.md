@@ -35,7 +35,7 @@ new-game session remains unresolved; this default change is not a crash fix.
 
 Default-JIT gameplay, character animation and audio work in the observed demo
 sessions, including the user's approximately 27-minute crash-free recording.
-The October 5 user report adds about 25 minutes of stable gameplay with the
+The maintainer's October 5 report adds about 25 minutes of stable gameplay with the
 other games initially running concurrently: mostly 25+ FPS, warm-up dips around
 9–19 FPS and some stretches at 60 FPS. The spider-robot/enemy encounter drops
 to 1–5 FPS. These are user observations, not an instrumented frame-time series.

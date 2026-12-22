@@ -5,7 +5,7 @@ Status: **playable**, from the user's report on November 8, 2026, on Bifrost 2.0
 stutter was noticed. A frame from the user's 4 minute screen recording at 3440x1440 shows level gameplay (below).
 The user also posted a video of it: [Oddmar on bifrost-emu (YouTube)](https://www.youtube.com/watch?v=5kNMdiAzoLA).
 
-On November 25, 2026 (2.0.0-beta.3) the user reports it is very stable, with no crash in a 2 minute session. Two captures read 163 FPS on the
+On November 25, 2026 (2.0.0-beta.3) the maintainer reports it is very stable, with no crash in a 2 minute session. Two captures read 163 FPS on the
 title screen and 164 FPS in a rainy level ridden on the boar (frame times 5 to 7 ms on the overlay).
 
 ## Needs
@@ -15,7 +15,7 @@ JVM?` without the Java Binder attach preload. All three are in the runtime (2026
 
 ## What is established
 
-- User-reported: the first level plays very well with no stutter noticed (2026-11-08). Frames from the recording at 1:04, 2:08
+- Maintainer-reported: the first level plays very well with no stutter noticed (2026-11-08). Frames from the recording at 1:04, 2:08
   and 3:12 each show gameplay with the HUD (triangle count, two hearts, pause button) and the character in a level, in three
   different places, so the recording is of play, not a menu or loading screen.
 - Not recorded: frame-time logs or any measurement of smoothness (the frames above cannot show it), audio, later levels, long

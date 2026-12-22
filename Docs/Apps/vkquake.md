@@ -1,6 +1,6 @@
 # vkQuake
 
-On 2026-10-02 the user confirmed working gameplay with the repaired default
+On 2026-10-02 the maintainer confirmed working gameplay with the repaired default
 JIT build and supplied four screenshots showing the world, HUD, main menu,
 help, and load menu. This is a Vulkan game bring-up milestone, with remaining
 camera and rendering issues at that checkpoint; it is not a claim of

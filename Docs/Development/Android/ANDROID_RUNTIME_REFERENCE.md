@@ -2047,7 +2047,7 @@ same message, not re-tested). Every managed app process now preloads `libbifrost
 `BBinder::transact` and attaches an unattached thread under the same rules. The same probe transacts on a Java Binder
 through the NDK's `AIBinder` from two fresh pthreads. Without the preload it reproduces the abort (exit 127).
 
-The next GPU-enabled run reached rendering and a user-confirmed splash/loading
+The next GPU-enabled run reached rendering and a maintainer-confirmed splash/loading
 screen, then crashed in the image's `libnativewindow.so` at
 `ANativeWindow_setFrameRate+0x28`. The saved instruction bytes identified that
 function, and X0 held Bifrost's opaque native-window handle. Swappy resolves
@@ -3098,7 +3098,7 @@ runs only when pygame_sdl2's `recreate_gl_context()` returns True, and that retu
 Android layer (release-2.30.x `SDLSurface.surfaceChanged`, `onNativeSurfaceChanged`) leaves the EGL surface and context alone on a
 size-only change, which is what the runtime delivers, so the guest's own resize path produces this; no GL call is mistranslated
 (the render thread's textures are generated, deleted and bound consistently). Whether a real device with a resizable window
-behaves the same was not checked. With `window_mode=keep` Ren'Py never sees a resize and the images stay (user-confirmed
+behaves the same was not checked. With `window_mode=keep` Ren'Py never sees a resize and the images stay (maintainer-confirmed
 2026-11-08), so the app's `compatibility.json` entry carries `"settings": {"window_mode": "keep"}` as its built-in default.
 Geometry Dash Lite and Family Island carry it too (2026-11-25): a resize after the first frame leaves their screen laid out for the
 old size until the next scene (maintainer-reported). Stock Cocos2d-x 2.2.6 ignores `onSurfaceChanged` (its source); the game's own

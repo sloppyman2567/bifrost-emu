@@ -76,9 +76,9 @@ def status_of(text):
     lowered = text.lower()
     if lowered.startswith("blocked"):
         return "blocked"
-    if lowered.startswith("flaky"):  # played once, but not counted: the row may still say user-confirmed further on
+    if lowered.startswith("flaky"):  # played once, but not counted: the row may still say maintainer-confirmed further on
         return "flaky"
-    if re.search(r"user-(confirmed|reported)( stable)? (gameplay|playable|play|cooking|extended)", lowered):
+    if re.search(r"maintainer-(confirmed|reported)( stable)? (gameplay|playable|play|cooking|extended)", lowered):
         return "playable"
     if lowered.startswith(("covered by", "crc-validated")):
         return "tested"
@@ -132,7 +132,7 @@ def games(compat):
         if state == "playable":  # names for the home page, without versions
             playable += [re.sub(r"\s+\d+(\.\d+)+$", "", name.strip()) for name in plain(program).split(", ")]
         if not kind.startswith("Android"):
-            result = re.sub(r"^User-(confirmed|reported) ", "", status)
+            result = re.sub(r"^Maintainer-(confirmed|reported) ", "", status)
             add_row(inline(program), "Linux", state, inline(kind), inline(result[:1].upper() + result[1:]))
 
     # Launcher records distinguish editions and individual games grouped in the guide.
