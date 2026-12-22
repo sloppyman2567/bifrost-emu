@@ -30,7 +30,7 @@ the source directory and the files to start with.
 | Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp` |
 | Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
 | Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
-| Dispatch, publish and retire code | `FrostJIT/Runtime/`: `Dispatch.cpp`, `CodeCache.cpp`, `Compilers.cpp`, `CodeRecycling.cpp` |
+| Dispatch, publish and retire code | `FrostJIT/Runtime/`: `Dispatch.cpp`, `DispatchCaches.hpp`, `CodeCache.cpp`, `BlockEntry.hpp`, `Compilers.cpp`, `CodeRecycling.cpp` |
 
 A translation can call the interpreter for a supported instruction without native lowering.
 Blocks with too many fallbacks can run wholly in the interpreter. Unsupported encodings

@@ -78,7 +78,7 @@ public:
     // the outer dispatcher continues at the already committed CPU.pc.
     static constexpr uint64_t JIT_MAX_CALL_DEPTH = 16;
     uint64_t jit_call_depth = 0;
-    // Host-only: the FrostJIT::IblTable (indirect-branch targets) generated code
+    // Host-only: the DispatchCaches::IblTable (indirect-branch targets) generated code
     // looks in, bound at every native entry (FrostJIT::bind_ibl). Never null: a CPU starts with the table that never matches.
     void* jit_ibl_table = jit_no_targets();
     // Host-only: the preemption epoch this CPU last observed at a dispatch

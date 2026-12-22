@@ -20,7 +20,7 @@ int main() {
     assert(emu->mem().map_range(first, 8192));
     assert(emu->mem().mprotect_guest(first, 8192, 7));
     auto block = [&](J& dst, uint64_t pc, uint32_t offset) {
-        J::BlockEntry e;
+        BlockEntry e;
         e.fn = reinterpret_cast<decltype(e.fn)>(j.code_buf_ + offset);
         const uint32_t words[] = {offset, offset + 1};
         emu->mem().write(pc, words, 4);
@@ -29,7 +29,7 @@ int main() {
         e.code_words_off = dst.code_words_.append_run(words, 2);
         e.flag_deps_off = dst.flag_dep_table_.size();
         dst.flag_dep_table_.push_back({pc + 128, 1, e.code_words_off + 1});
-        J::RegPass p;
+        RegPass p;
         p.entry_layout = 0x020102;
         p.regs_entry_off = offset + 8;
         p.stub_first = dst.reg_stubs_.size();
@@ -55,9 +55,9 @@ int main() {
     j.side_bank_ = !j.side_bank_;
     // The serialized compiler collects edges before publishing. Its new layout and the
     // previous bank's unrelated layout deliberately have the same one-based index.
-    J::BlockEntry fresh;
+    BlockEntry fresh;
     fresh.chain_patch_off = 72;
-    J::RegPass pass;
+    RegPass pass;
     pass.exit_layout = 0x0101;
     fresh.reg_pass = j.add_reg_pass(pass);
     auto* edge = j.create_chain_edge(first, false, fresh.chain_patch_off);
@@ -95,7 +95,7 @@ int main() {
     constexpr size_t survivor = 8191;
     for (size_t i = 0; i < 8193; ++i) {
         auto edge = j.new_mt_edge();
-        if (i % J::MtEdgeSlab::kSize)
+        if (i % MtEdgeSlab::kSize)
             assert(edge->target.word.get() == j.mt_edges_[i - 1]->target.word.get() + 1);
         edge->reclaimed = i != survivor;
         j.mt_edges_.push_back(std::move(edge));
@@ -105,8 +105,8 @@ int main() {
     live->target.store(456);
     auto* word = live->target.word.get();
     j.mt_edge_slab_.reset();  // as on lease change: only edge owners retain their slabs
-    assert(live->target.word.use_count() == J::MtEdgeSlab::kSize);
-    assert(j.mt_edge_slabs_.load() == initial_slabs + 8192 / J::MtEdgeSlab::kSize + 1);
+    assert(live->target.word.use_count() == MtEdgeSlab::kSize);
+    assert(j.mt_edge_slabs_.load() == initial_slabs + 8192 / MtEdgeSlab::kSize + 1);
     j.has_reclaimed_edges_ = true;
     for (unsigned round = 1; round <= 2; ++round) {
         while (!j.side_tables_due_locked()) j.code_words_.push_back(0);

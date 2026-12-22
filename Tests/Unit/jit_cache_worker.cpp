@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
     j.code_next_lease_.store(n * J::kCodeChunk);
     for (size_t c = 1; c < n; ++c) {
         j.code_chunks_[c].state = J::CodeChunk::Open;
-        J::BlockEntry block;
+        BlockEntry block;
         block.fn = reinterpret_cast<decltype(block.fn)>(j.code_buf_ + c * J::kCodeChunk);
         block.instr_count = 1;
         j.publish_block(pc(c), block);
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
     last->code_buf_used_ = last->code_lease_end_ - 2048;
     assert(!last->take_code_lease() && last->lease_waiting_ && !last->ensure_code_space(1));
     assert(!last->code_lease_end_ && j.recycle_wanted());
-    J::BlockEntry out;
+    BlockEntry out;
     assert(!j.compile_entry(*emu, pc(n), out));
     assert(!j.code_budget_exhausted_ && !j.renewal_wanted() && !j.blocks_.count(pc(n)));
     auto& late = j.compilers_[0];

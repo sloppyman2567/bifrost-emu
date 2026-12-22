@@ -19,7 +19,7 @@
 
 namespace arm64emu {
 
-extern "C" void jit_carry_trip(FrostJIT* jit, FrostJIT::CarryProfile* profile) { jit->carry_trip(profile); }
+extern "C" void jit_carry_trip(FrostJIT* jit, CarryProfile* profile) { jit->carry_trip(profile); }
 extern "C" void jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc) { jit->carry_promote(budget, pc); }
 
 // The entry budget, an exit profile's or a Lean block's (a block has one or the other): `sub dword [rax], 1; jle trip`. RAX is free at an entry.

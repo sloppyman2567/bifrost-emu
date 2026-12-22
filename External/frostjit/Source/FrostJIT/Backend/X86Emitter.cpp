@@ -785,13 +785,6 @@ extern "C" {
 //   reg_vreg_[r]  = vreg currently in x86 reg r, or -1.
 //   vreg_dirty_[v] = true if the cached value differs from cpu.regs[]/stack.
 //
-// Available x86 regs (12 total):
-//   Caller-saved (clobbered by C calls): RAX, RCX, RDX, R8, R9, R11, RSI, RDI
-//   Callee-saved (preserved by C calls): R12, R13, R14, R15
-// Reserved: RBX=CPU+kCpuBias, R10=window, RBP=frame, RSP=stack. Emu lives in
-// CPU::jit_emu, not R14.
-// constexpr int FrostJIT::ALLOC_REGS[] = {RAX,RCX,RDX,R8,R9,R11,R12,R13,R15,R14,RSI,RDI};
-// (defined in FrostJIT.hpp; vregs cached in R12-R15 survive CALL_INTERP)
 // ── emit_load_mem / emit_store_mem ─────────────────────────────────────
 // Memory access through the guest reservation (R10 = its base) when the
 // access lies inside it; falls back to the C helper (jit_load_mem_slow /

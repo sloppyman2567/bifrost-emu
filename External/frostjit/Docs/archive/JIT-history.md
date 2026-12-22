@@ -2,6 +2,31 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## FrostJIT.hpp in parts (2026-12-22)
+
+The header still held everything (2,925 lines), three weeks after the first split (2026-11-29). Its state is now in one struct per subject, which
+`FrostJIT` inherits as it does `LeanPrescan`, so no member was renamed: registers, dispatch caches, allocator, register passing, deferred exits, vector
+cache, recording and chunk recycling. The table records (`BlockEntry`, `MtEdge`, `EdgeTarget`, `RegPass`, `CarryProfile`) are types of the namespace.
+`FrostJIT.hpp` has 1,857 lines: the tables, their locks and the method declarations.
+
+- `DispatchCaches` is a unit of its own with a `.cpp`; it no longer needs `FrostJIT`. `sync_dispatch_cache` stays in the class because it also registers the thread
+  with the profiler.
+- Only this compile's register-passing state moved. The published tables (`reg_pass_`, `reg_stubs_`) stay with the other tables, which the first split had
+  given as the reason to wait.
+- The x86 emitters were left. About 70 of 84 need only the code buffer, but `emit_byte`, `emit_u64` and `emit_call_abs` reach the core's growth count, the recording
+  log and the block's call-out flag. A class of their own needs those three untangled first.
+
+The generated code is the same, checked as in the section below against the build from before both changes. 206 of 245 programs gave the same blocks outright
+(245,512 blocks). Those 206 were run in eight more modes: Carry from the first entry, no Carry, no chain-skip, leaf inlining, no optimizer, no
+chaining, slow stores and `BIFROST_JIT_VERIFY`; 189 to 197 were the same outright (three hit the 12-second limit without chaining). Eight programs that differed were run ten times on
+each build: all vary on the old build too, and each gave some outcome on both. One program ended with another exit code once with slow stores. The script did
+not print which; it did not happen again in 2,394 runs of each build.
+
+Compile cost over both changes: +1.0% instructions, cycles +0.5% where the old build differs from itself by 0.7%. CoreMark: instructions +0.01%, cycles 0.0%.
+
+Passed: `verify_jit` (121 differential, 19 threaded), the core checks (`test-frost-cpu`, 109 fixtures on `frost-run`, effects, include check), 73 `jit` entries and 32
+thread, fork, futex and signal entries. Not run: `--no-jit`, a build with a display, games, Android apps.
+
 ## translate_block in stages (2026-12-22)
 
 `translate_block` was one function of about 1,890 lines whose locals reached from the decode loop to the table entry. It is now a list of stages
@@ -3606,7 +3631,7 @@ under an absolute and then a relative spelling of the same `BUILD_DIR`; the `.d`
 almost nothing and 19 JIT objects compiled against the old layout were linked with new ones. An empty folder built it correctly. Measure from a
 folder built with one spelling, and cap test runs with `MemorySwapMax=0` as well as `MemoryMax`.
 
-Left for later (roadmap): the register-passing and vector-cache state mix per-compile fields with per-JIT published tables (`reg_pass_`,
+Left for later (done on 2026-12-22): the register-passing and vector-cache state mix per-compile fields with per-JIT published tables (`reg_pass_`,
 `reg_stubs_`) that the staged-compile adopt and clone paths handle, so moving them needs that reasoning, not just a move; the fold-ahead, FP-load,
 lazy-load and scaled-add scans are still inline in `translate_block`. Not run: the full suite, `--no-jit`, games.
 

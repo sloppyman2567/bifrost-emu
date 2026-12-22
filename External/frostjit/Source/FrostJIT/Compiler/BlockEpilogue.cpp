@@ -210,7 +210,7 @@ void FrostJIT::print_regalloc_stats(const BlockBuild& b) const {
             b.recovery_start - b.block_start, code_buf_used_ - b.recovery_start);
 }
 // The table entry of the finished block. Patches its self-loop slot, which needs the final offsets.
-FrostJIT::BlockEntry FrostJIT::make_block_entry(const BlockBuild& b) {
+BlockEntry FrostJIT::make_block_entry(const BlockBuild& b) {
     // If the block ended with an unchainable op (BR/BRCOND/SVC), force
     // chain_target_pc_ to 0 so try_chain_block() skips it.
     if (unchainable_end_) chain_target_pc_ = 0;

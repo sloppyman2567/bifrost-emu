@@ -130,7 +130,7 @@ void FrostJIT::note_chunk_retirement(const BlockEntry& entry) {
     }
 }
 
-FrostJIT::CarryProfile* FrostJIT::new_carry_profile() {
+CarryProfile* FrostJIT::new_carry_profile() {
     if (core_->recycles_code_) {
         std::lock_guard<std::mutex> lease(core_->lease_mutex_);
         if (!core_->free_carry_profiles_.empty()) {

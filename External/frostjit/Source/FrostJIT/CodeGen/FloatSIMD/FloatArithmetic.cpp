@@ -38,7 +38,7 @@
 namespace arm64emu {
 // The vector planner and emitter agree on the source register and fixed
 // scratch. The allocator chooses any additional GPR after operand setup.
-FrostJIT::InstructionEffects FrostJIT::conversion_effects(const IRInst& inst, FpFixedParams& fp) {
+InstructionEffects FrostJIT::conversion_effects(const IRInst& inst, FpFixedParams& fp) {
     if (inst.op == IROp::FP_I2F) {
         const auto p = inst.fp_i2f_params();
         fp = {p.ftype, p.is_unsigned, p.sf, 0, false};

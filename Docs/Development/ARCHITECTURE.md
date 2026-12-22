@@ -97,7 +97,8 @@ instructions; `RegisterAlloc/RegisterAllocator.cpp` manages scalar homes and
 spills. Runtime dispatch, fault recovery, code caching, profiling and emulator
 bridges live in `Runtime/`. Code outside `External/frostjit/Source/FrostJIT/` uses a JIT only through
 `Runtime/EmulatorBridge.hpp` (free functions and an owning pointer); `Compiler/FrostJIT.hpp`
-is private to the JIT, so changing it rebuilds only the JIT. `Runtime/Compilers.cpp` lets several threads
+is private to the JIT, so changing it rebuilds only the JIT. The class inherits its state in parts, one header per subject; the list is
+at the top of that file. `Runtime/Compilers.cpp` lets several threads
 translate at once, `Runtime/GrowingTables.hpp`, `Runtime/CodeIndex.hpp` and `Runtime/PcFilter.hpp`
 hold the containers of the block tables and `Runtime/SpinWait.hpp` the short
 waits, `Runtime/CodeRecycling.cpp` reuses the oldest code chunks when the cache fills,

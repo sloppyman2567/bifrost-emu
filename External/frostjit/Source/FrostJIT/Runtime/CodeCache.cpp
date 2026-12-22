@@ -43,13 +43,6 @@
 #include <new>
 #include <string>
 namespace arm64emu {
-std::atomic<uint64_t> FrostJIT::next_cache_generation_{1};
-thread_local const FrostJIT* FrostJIT::tls_cache_owner_ = nullptr;
-thread_local uint64_t FrostJIT::tls_cache_generation_ = 0;
-thread_local std::unique_ptr<FrostJIT::IblTable> FrostJIT::tls_ibl_;
-FrostJIT::IblEntry FrostJIT::no_target_{~0ULL, 0};
-FrostJIT::IblTable FrostJIT::no_targets_(&no_target_);
-void* jit_no_targets() { return &FrostJIT::no_targets_; }
 uint64_t (*FrostJIT::lookup_or_translate(ExecutionContext& emu, uint64_t pc))(CPU*, ExecutionContext*) {
     {
         std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
@@ -395,7 +388,7 @@ size_t FrostJIT::emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_lay
     }
     return emit_jcc_rel8_placeholder(5);  // jne past the slot, into its cold exit
 }
-std::unique_ptr<FrostJIT::MtEdge> FrostJIT::new_mt_edge() {
+std::unique_ptr<MtEdge> FrostJIT::new_mt_edge() {
     if (!mt_edge_slab_ || mt_edge_next_ == MtEdgeSlab::kSize) {
         mt_edge_slab_ = std::make_shared<MtEdgeSlab>(core_->mt_edge_slabs_);
         mt_edge_next_ = 0;
@@ -405,7 +398,7 @@ std::unique_ptr<FrostJIT::MtEdge> FrostJIT::new_mt_edge() {
     edge->target.word = {mt_edge_slab_, &mt_edge_slab_->words[i]};
     return edge;
 }
-FrostJIT::MtEdge* FrostJIT::create_chain_edge(uint64_t target_pc, bool cold_entry, size_t off) {
+MtEdge* FrostJIT::create_chain_edge(uint64_t target_pc, bool cold_entry, size_t off) {
     auto cell = new_mt_edge();
     cell->source_pc = current_start_pc_;
     cell->cold_entry = cold_entry;
@@ -531,7 +524,7 @@ void FrostJIT::emit_indirect_branch_probe() {
     }
 }
 // Points an edge at its target's translation, or at the edge's own cold exit when there is none.
-FrostJIT::EdgeTarget& FrostJIT::edge_target(uint64_t pc) {
+EdgeTarget& FrostJIT::edge_target(uint64_t pc) {
     return mt_targets_.at(pc, [](EdgeTarget& target) {
         target.touched = jit_generations::g_epoch.load(std::memory_order_seq_cst);
     });

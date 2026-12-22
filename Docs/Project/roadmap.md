@@ -147,7 +147,6 @@ no follow-up run has confirmed it.
 
 ### JIT code layout
 
-- Move the register-passing and vector-cache state out of `FrostJIT.hpp` the way the pre-scan tables went.
 - The CPU core (FrostJIT, the interpreter and guest memory) has its own repository,
   `https://github.com/sloppyman2567/FrostJIT`, so Machcompat can use it without all of Bifrost. Bifrost keeps it at
   `External/frostjit/` as a git subtree on the `frostjit` remote. Pull core changes with

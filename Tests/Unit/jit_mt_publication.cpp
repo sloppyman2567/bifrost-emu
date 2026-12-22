@@ -612,7 +612,7 @@ static bool check_incoming_edges() {
 
     auto check = [&](unsigned remaining) {
         bool valid = false;
-        j->mt_targets_.with(target, [&](FrostJIT::EdgeTarget& record) {
+        j->mt_targets_.with(target, [&](EdgeTarget& record) {
             auto** link = &record.in;
             for (int i = 4; i >= 0; --i) {
                 if (!(remaining & (1u << i))) continue;

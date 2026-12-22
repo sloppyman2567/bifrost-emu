@@ -26,6 +26,11 @@ A new history section can make an older "not measured" or "next section" line wr
   records differential replay footprints. The translator alone decides what the interpreter steps:
   `instr_will_call_interp` translates the word into a scratch block and looks for `CALL_INTERP`. Never list instructions there. A form
   that no host can emit natively gets its `CALL_INTERP` in the translator, not a refusal in the emitter, which the question can't see.
+- `FrostJIT` inherits its parts: a state struct per subject, each in a header beside the `.cpp` that works on it (the list is at the top of
+  `Compiler/FrostJIT.hpp`). Put a new member in the part it belongs to; `FrostJIT.hpp` itself keeps the tables, their locks and method
+  declarations. Two parts must not use the same member name. A part is destroyed after every member of `FrostJIT`, so it must not own
+  anything that points into one (the edge slabs and the compilers stay members for that reason). `DispatchCaches` knows nothing of
+  `FrostJIT` and must stay that way.
 - `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses
   `Runtime/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
   `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. The context-only bridge
