@@ -97,7 +97,7 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 
 - When an app crashes, the library says why, such as "The app tried to pick a photo, and Bifrost can't do that yet." It
   used to say it knew no cause, even when the log had one. **Copy report** in **Last session** copies the details for a bug
-  report, without your user name, mail address or web addresses.
+  report, with your CPU and graphics card but without your user name, mail address or web addresses.
 - **Open saved files** in an app's menu and in the Library menu opens what your apps saved to `~/Bifrost`.
 - On a desktop, the app library now opens in a normal window with the grid of games and the search box. In Steam's Game
   Mode it opens full screen in the gamepad layout. If you already picked a layout in the **Library menu**, it stays. To

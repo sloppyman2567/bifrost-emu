@@ -610,8 +610,9 @@ the exit, or Android's own `FATAL EXCEPTION` lines. A trace an app printed earli
 the bottom of the trace decides. "Hit a missing feature" is a service call Bifrost refuses (`UnsupportedOperationException:
 <service>.<method>` thrown by a `Framework*` class), an Intent no Activity answers, or a call on a system service that is null;
 `SERVICES` and `ACTIONS` hold the plain words for them. Anything else is "Crashed in Java code". The terminal prints the same
-sentence. After a failed run the drawer has **Copy report**: app, version, system, what happened and the trace, or the fault lines
-of a native crash. It never copies other log lines, since a log also holds the text of the app's windows, and
+sentence. After a failed run the drawer has **Copy report**: app, version, system, CPU, every graphics card with its kernel driver and the Mesa
+or NVIDIA version (read from `/proc`, `/sys` and the installed libraries when the button is pressed, so not from the run itself),
+what happened and the trace, or the fault lines of a native crash. It never copies other log lines, since a log also holds the text of the app's windows, and
 `android_crash.private` takes out the home folder, user name, mail and web addresses, and long tokens.
 An app that exits with status 0 is quiet too, except when its log shows Google Play's licence check failing
 (`LicenseClient: Error while checking license`, from the pairip app protection some games ship with, which asks

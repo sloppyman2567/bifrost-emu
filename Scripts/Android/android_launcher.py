@@ -2303,7 +2303,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.open_folder.clicked.connect(lambda: self.open_path(str(Path(log).parent)
                 if (log := session_log(self.drawer_app()["session"])) else None))
             self.copy_report = QPushButton("Copy report"); self.copy_report.setObjectName("ghost")
-            self.copy_report.setToolTip("Copies what went wrong, without your user name, mail address or web addresses")
+            self.copy_report.setToolTip("Copies what went wrong, your system, CPU and graphics card, without your user name, mail address or web addresses")
             self.copy_report.clicked.connect(self.copy_crash_report)
             layout.addWidget(self.copy_report); layout.addWidget(self.open_log); layout.addWidget(self.open_folder)
             self.drawer.hide()

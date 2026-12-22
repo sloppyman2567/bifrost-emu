@@ -128,6 +128,43 @@ def system():
     return ", ".join(part for part in (name, "kernel " + platform.release(), os.environ.get("XDG_CURRENT_DESKTOP", ""), session) if part)
 
 
+def contents(path):
+    try: return Path(path).read_text(errors="replace").strip()
+    except OSError: return ""
+
+
+def processor(root="/"):
+    found = re.search(r"^model name\s*:\s*(.+)$", contents(Path(root, "proc/cpuinfo")), re.M)
+    return found[1] if found else ""
+
+
+VENDORS = {"1002": "AMD", "10de": "NVIDIA", "8086": "Intel"}
+
+
+def card_name(vendor, device, root="/"):
+    """A PCI graphics card's name from the system's hardware list, or its ids where that list is missing."""
+    ids = next((text for name in ("hwdata", "misc") if (text := contents(Path(root, "usr/share", name, "pci.ids")))), "")
+    section = re.search(rf"^{vendor}  (.+)\n((?:[\t#].*\n?)*)", ids, re.M)
+    model = section and re.search(rf"^\t{device}  (.+)$", section[2], re.M)
+    maker = VENDORS.get(vendor) or (section[1] if section else "")
+    return " ".join(part for part in (maker, model[1] if model else "", f"({vendor}:{device})") if part)
+
+
+def graphics(root="/"):
+    """Every graphics card with its kernel driver, then the version of the driver's user side: Mesa's, or NVIDIA's own."""
+    cards = []
+    for card in sorted(Path(root, "sys/class/drm").glob("card*")):
+        if not re.fullmatch(r"card\d+", card.name): continue        # card1-DP-1 is a connector
+        values = dict(line.split("=", 1) for line in contents(card / "device/uevent").splitlines() if "=" in line)
+        vendor, _, device = values.get("PCI_ID", "").lower().partition(":")
+        name = card_name(vendor, device, root) if device else ""
+        cards.append(", ".join(part for part in (name, values.get("DRIVER")) if part))
+    mesa = {found[1] for folder in ("lib64", "lib", "lib/x86_64-linux-gnu") for path in Path(root, "usr", folder).glob("libgallium-*.so")
+            if (found := re.match(r"libgallium-(\d[\d.]*\d)", path.name))}
+    nvidia = contents(Path(root, "sys/module/nvidia/version"))
+    return "; ".join([card for card in cards if card] + [f"Mesa {version}" for version in sorted(mesa)] + ([f"NVIDIA {nvidia}"] if nvidia else []))
+
+
 def report(app, outcome, duration, exit_code, lines, version):
     """A Markdown report of a run that went wrong, for an issue or a chat."""
     trace = uncaught(lines) or [line for line in lines if NATIVE.search(line)][-25:]
@@ -135,7 +172,7 @@ def report(app, outcome, duration, exit_code, lines, version):
     facts = [("App", f"{app['label']} {app.get('version') or ''}".strip() + f" ({app['package']})"), ("What happened", outcome),
              ("Details", (finding(lines) or {}).get("what")),
              ("Ran for", (duration or "unknown") + (f", exit status {exit_code}" if exit_code is not None else "")),
-             ("Bifrost", version), ("System", system())]
+             ("Bifrost", version), ("System", system()), ("CPU", processor()), ("Graphics", graphics())]
     text = "**Bifrost crash report**\n\n" + "\n".join(f"- {name}: {value}" for name, value in facts if value) + "\n"
     if trace: text += "\n```text\n" + "\n".join(line.replace("```", "'''")[:300] for line in trace) + "\n```\n"
     return private(text)

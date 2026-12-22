@@ -3,6 +3,7 @@
 are shortened from real sessions."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -83,6 +84,24 @@ class CrashTests(unittest.TestCase):
                               [window, "[crash] signal 11 pc=0x7000 libgame.so+0x120"], "bifrost-emu 2.2.0")
         self.assertIn("libgame.so+0x120", native)
         self.assertNotIn("private page", native)
+
+    def test_the_report_names_the_processor_and_every_graphics_card(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def write(name, text):
+                path = Path(directory, name); path.parent.mkdir(parents=True, exist_ok=True); path.write_text(text)
+            self.assertEqual((crash.processor(directory), crash.graphics(directory)), ("", ""))      # nothing to read: no line
+            write("proc/cpuinfo", "processor\t: 0\nmodel name\t: Fixture CPU 9000\nprocessor\t: 1\nmodel name\t: Fixture CPU 9000\n")
+            write("sys/class/drm/card0/device/uevent", "DRIVER=nvidia\nPCI_ID=10DE:2684\n")
+            write("sys/class/drm/card1/device/uevent", "DRIVER=amdgpu\nPCI_ID=1002:7480\n")
+            write("sys/class/drm/card1-DP-1/status", "connected")
+            write("sys/module/nvidia/version", "570.1\n")
+            write("usr/lib/x86_64-linux-gnu/libgallium-25.0.7-2.so", "")
+            self.assertEqual(crash.processor(directory), "Fixture CPU 9000")
+            self.assertEqual(crash.graphics(directory), "NVIDIA (10de:2684), nvidia; AMD (1002:7480), amdgpu; Mesa 25.0.7; NVIDIA 570.1")
+            write("usr/share/misc/pci.ids", "# list\n1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t7480  Navi 33 [Radeon RX 7600]\n"
+                  "\t\t1002 0001  A board\n10de  NVIDIA Corporation\n\t2684  AD102 [GeForce RTX 4090]\n")
+            self.assertEqual(crash.graphics(directory), "NVIDIA AD102 [GeForce RTX 4090] (10de:2684), nvidia; "
+                             "AMD Navi 33 [Radeon RX 7600] (1002:7480), amdgpu; Mesa 25.0.7; NVIDIA 570.1")
 
 
 if __name__ == "__main__":
