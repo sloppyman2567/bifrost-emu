@@ -35,7 +35,7 @@ uint32_t FrostJIT::stored_flag_mask(uint8_t cond, bool& true_if_set) const {
 void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
     if (flags_in_host_) {
         dead = dead || host_flags_match_pstate() || nzcv_flags_dead_ahead();
-        // The NZCV pack uses only RAX, saved when mapped. Allocator-safe
+        // The NZCV pack uses only RAX, saved when mapped or reserved. Allocator-safe
         // callers need no eviction. Other callers can use all three fixed
         // scratch registers afterwards, or hold an untracked value in RAX.
         constexpr uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX);
@@ -43,7 +43,8 @@ void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
             flush_dirty_host_regs(scratch);
             flush_scratch_host_regs(scratch);
         }
-        const bool keep_rax = !preserve_gprs || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0;
+        const bool keep_rax = !preserve_gprs || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0 ||
+                              (unavailable_gprs() & (1u << RAX));
         if (!dead) emit_materialize_flags(flags_from_sub_, keep_rax);
         flags_in_host_ = false;
         if (!preserve_gprs) invalidate_host_regs(scratch);

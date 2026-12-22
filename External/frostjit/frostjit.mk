@@ -101,6 +101,15 @@ test-frost-effects: $(FROST_RUN_OBJECTS) $(FROST_LIB) $(FROST_CHECKED) \
 	$(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_neon_struct.elf no-fault
 	BIFROST_NO_VEC_CACHE=1 BIFROST_JIT_SOFTWARE_GUARD=1 $(OBJDIR)/frost-run-effects $(FROST_PREFIX)Tests/Unit/jit_neon_struct.elf no-fault
 
+# The same check where Capstone's development files are installed, a note where they are not. `check` and Bifrost's
+# `verify` run this one. The library is built here first, so the inner make does not build it a second time alongside.
+.PHONY: test-frost-effects-if-capstone
+test-frost-effects-if-capstone: $(FROST_RUN_OBJECTS) $(FROST_LIB)
+	@if printf '#include <capstone/capstone.h>\nint main() { return !cs_version(0, 0); }\n' | \
+	    $(CXX) -x c++ - -lcapstone -o /dev/null >/dev/null 2>&1; then \
+	    $(MAKE) --no-print-directory test-frost-effects; \
+	else echo "test-frost-effects: skipped, Capstone development files not found"; fi
+
 # The guest fixtures (Tests/Unit/jit_*.c), static musl programs: make frost-fixtures MUSL_CC=aarch64-linux-musl-gcc
 FROST_FIXTURES := $(patsubst %.c,%.elf,$(sort $(wildcard $(FROST_PREFIX)Tests/Unit/jit_*.c)))
 frost-fixtures: $(FROST_FIXTURES)

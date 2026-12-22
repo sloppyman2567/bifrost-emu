@@ -82,7 +82,7 @@ jobs:
       - name: Install host and AArch64 build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 curl libffi-dev gcc-aarch64-linux-gnu libwayland-bin qemu-user
+          sudo apt-get install -y build-essential python3 curl libffi-dev gcc-aarch64-linux-gnu libwayland-bin qemu-user libcapstone-dev
       - name: Provision checksum-pinned musl toolchain
         run: |
           python3 Scripts/Setup/test_musl_fetch.py

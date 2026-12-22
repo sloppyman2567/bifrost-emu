@@ -182,9 +182,9 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             fp_zero_hi(inst.dest);
 #ifdef FROST_CHECK_EFFECTS
             InstructionEffects effects;
+            instruction_effects(inst, effects);  // the operands the vector cache loaded
             effects.gpr_clobbers = (1u << mask) | (1u << sign);
             effects.xmm_clobbers = 7;
-            effects.writes = 1u << inst.dest;
             effects.clobbers_flags = direct_mask || need_cmc;
             check_body(inst.arm_pc, begin, effects);
 #endif
@@ -345,9 +345,9 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
 #ifdef FROST_CHECK_EFFECTS
             if (opc != 3) {
                 InstructionEffects effects;
+                instruction_effects(inst, effects);  // the operands the vector cache loaded
                 if (bits >= 0) effects.gpr_clobbers = 1u << bits;
                 effects.xmm_clobbers = bits >= 0 ? 3 : 1;
-                effects.writes = 1u << inst.dest;
                 check_body(inst.arm_pc, begin, effects);
             }
 #endif
@@ -1062,9 +1062,9 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             fp_zero_hi(inst.dest);
 #ifdef FROST_CHECK_EFFECTS
             InstructionEffects effects;
+            instruction_effects(inst, effects);  // the operands the vector cache loaded
             effects.gpr_clobbers = 1u << bits;
             effects.xmm_clobbers = 1;
-            effects.writes = 1u << inst.dest;
             check_body(inst.arm_pc, begin, effects);
 #endif
             return true;

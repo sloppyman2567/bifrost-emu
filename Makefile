@@ -425,7 +425,7 @@ test: $(TARGET)
 
 # Differential replay plus separate threaded oracle runs (no shared-memory replay).
 SHELL := /bin/bash
-verify: $(TARGET) test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork test-frost-cpu \
+verify: $(TARGET) test-frost-effects-if-capstone test-register-passing-plan test-native-simd-helpers test-guest-debugger-before-fork test-frost-cpu \
         core-include-check test-frost-run
 	@bash Scripts/Testing/verify_jit.sh "$(TARGET)"
 

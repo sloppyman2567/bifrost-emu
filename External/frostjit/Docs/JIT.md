@@ -356,8 +356,10 @@ The implementation is `Source/FrostCPU/FrostCPU.cpp` (the `ExecutionContext` imp
 
 With Capstone development headers and the x86 library installed, run
 `make test-frost-effects` to build a separate `frost-run-effects` runner.
+`make check` and Bifrost's `make verify` run it too, and skip it without Capstone.
 It decodes the declared bodies during translation and rejects undeclared
-GPR, XMM or flag writes. It rejects calls, returns and jumps except for
+GPR, XMM or flag writes, and reads of a cached vector register that the
+declaration does not list. It rejects calls, returns and jumps except for
 the two local jumps in unsigned 64-bit conversion, whose targets it checks.
 It covers the declared SIMD bodies, CSET after flag
 setup, BMI2 shifts, UBFM/SBFM, FCSEL, FP_MOVI, non-square-root scalar unary

@@ -489,10 +489,10 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     // The guard and its failure path precede each checked transfer. A
     // cached store reads its pin without writing any host register. An
     // uncached transfer stages through XMM0, including partial lanes.
-    auto check_transfer = [&](size_t begin, int v, int xmm) {
+    auto check_transfer = [&](size_t begin, int xmm) {
         InstructionEffects effects;
+        instruction_effects(inst, effects);  // the operands the vector cache loaded
         if (xmm < 0) effects.xmm_clobbers = 1;
-        else if (load) effects.writes = 1u << v;
         check_body(inst.arm_pc, begin, effects);
     };
 #endif
@@ -528,7 +528,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
                 else store_v16(0, v);
             }
 #ifdef FROST_CHECK_EFFECTS
-            check_transfer(begin, v, xmm);
+            check_transfer(begin, xmm);
 #endif
         }
         return true;
@@ -594,7 +594,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         access(pinned >= 0 ? pinned : 0);
     }
 #ifdef FROST_CHECK_EFFECTS
-    check_transfer(guard.access, reg, pinned);
+    check_transfer(guard.access, pinned);
 #endif
     if (tagged_q && gated && cur_op_index_ + 1 < cur_insts_->size() &&
         (*cur_insts_)[cur_op_index_ + 1].op == inst.op)

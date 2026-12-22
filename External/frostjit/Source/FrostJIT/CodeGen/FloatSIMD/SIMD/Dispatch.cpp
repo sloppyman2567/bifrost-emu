@@ -86,6 +86,18 @@ void FrostJIT::check_body(uint64_t pc, size_t begin, const InstructionEffects& e
         std::fprintf(stderr, "FrostJIT effects check needs Capstone with x86 detail support\n");
         std::abort();
     }
+    // XMM registers holding a guest register that the body may not read yet. A destination that is not also a source
+    // was not loaded, so it becomes readable only once the body has written it.
+    uint16_t unloaded = 0;
+    for (int v = 0; v < 32; ++v) {
+        const int slot = vec_xmm(v);
+        if (slot >= 0 && !((effects.reads | effects.recovery_reads) & (1u << v))) unloaded |= 1u << slot;
+    }
+    auto xmm_index = [](unsigned reg) {
+        if (reg >= X86_REG_XMM0 && reg <= X86_REG_XMM15) return int(reg - X86_REG_XMM0);
+        if (reg >= X86_REG_YMM0 && reg <= X86_REG_YMM15) return int(reg - X86_REG_YMM0);
+        return -1;
+    };
     cs_insn* ins = cs_malloc(handle);
     if (!ins) std::abort();
     uint64_t offset = 0;
@@ -127,7 +139,21 @@ void FrostJIT::check_body(uint64_t pc, size_t begin, const InstructionEffects& e
         cs_regs reads, writes;
         uint8_t nr, nw;
         if (cs_regs_access(handle, ins, reads, &nr, writes, &nw) != CS_ERR_OK) fail("unknown register effects");
+        // XOR of a register with itself only zeroes it.
+        const auto& x86 = ins->detail->x86;
+        const unsigned id = ins->id;
+        const bool zeroes = (id == X86_INS_PXOR || id == X86_INS_XORPS || id == X86_INS_XORPD ||
+                             id == X86_INS_VPXOR || id == X86_INS_VXORPS || id == X86_INS_VXORPD) &&
+                            x86.op_count >= 2 && x86.operands[x86.op_count - 1].type == X86_OP_REG &&
+                            x86.operands[x86.op_count - 2].type == X86_OP_REG &&
+                            x86.operands[x86.op_count - 1].reg == x86.operands[x86.op_count - 2].reg;
+        for (unsigned i = 0; i < nr && !zeroes; ++i) {
+            const int xmm = xmm_index(reads[i]);
+            if (xmm >= 0 && (unloaded & (1u << xmm))) fail("undeclared vector read");
+        }
         for (unsigned i = 0; i < nw; ++i) {
+            const int xmm = xmm_index(writes[i]);
+            if (xmm >= 0) unloaded &= ~(1u << xmm);
             const unsigned r = writes[i];
             if (r == X86_REG_EFLAGS && effects.clobbers_flags) continue;
             if (r >= X86_REG_XMM0 && r <= X86_REG_XMM15 && (xmms & (1u << (r - X86_REG_XMM0)))) continue;

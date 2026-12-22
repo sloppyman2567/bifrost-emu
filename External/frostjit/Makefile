@@ -4,7 +4,7 @@
 #   make                      libfrostjit.a and frost-run
 #   make frost-fixtures       the guest fixtures (needs MUSL_CC, an AArch64 musl cross compiler)
 #   make check                the include check, the API and helper tests, the generated-table check and the fixtures
-#                             on frost-run with the JIT and the interpreter
+#                             on frost-run with the JIT and the interpreter, and the emitted-code check where Capstone is installed
 
 BUILD_PROFILE ?= release
 BUILD_DIR ?= build/$(BUILD_PROFILE)
@@ -24,7 +24,7 @@ all: frostlib frost-run
 
 include frostjit.mk
 
-check: core-include-check test-frost-cpu test-native-simd-helpers frost-generated-check test-frost-run
+check: core-include-check test-frost-cpu test-native-simd-helpers frost-generated-check test-frost-run test-frost-effects-if-capstone
 
 $(OBJDIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)

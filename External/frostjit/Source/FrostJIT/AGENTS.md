@@ -308,7 +308,9 @@ A new history section can make an older "not measured" or "next section" line wr
   `relocate_simd_temps` only runs for MOVI/MVNI and ORR/BIC before the scratch flush. They have no GPR
   inputs. Reserve RAX and RCX across the whole run, including cache changes. A new immediate scratch register
   must be excluded there too. Live host flags can turn a freed RAX into an extra save/restore around LAHF.
-  Run `make test-frost-effects` with Capstone to check host writes and test both cache modes for live NZCV.
+  Run `make test-frost-effects` with Capstone to check host writes and cached vector reads, and test both cache modes
+  for live NZCV. `make check` and Bifrost's `make verify` run it when Capstone is installed. A `check_body` call takes its
+  vector reads and writes from `instruction_effects`, so the check tests what the allocator loaded; add only scratch and flags.
   Add each checked translation unit to `FROST_CHECKED`. Keep the class declaration identical across builds.
   `check_body` accepts a separate allocated GPR result and defaults to straight-line code. A guarded vector
   transfer starts after its guard, with the original fault snapshot. A cold exit has its own contract.
