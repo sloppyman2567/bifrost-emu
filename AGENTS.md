@@ -76,6 +76,9 @@ graphics/audio adapters.
   takes `SRC`, `OUT` and `INPUT`, and installs packages only as root). It installs its Python, Java and image tools in
   `<prefix>/share/bifrost/runtime`, where the `asgard` wrapper and `android_paths.java()` find them; a new host program
   that provisioning or an app install runs must be bundled there too, or the AppImage install breaks on a bare system.
+- What the AppImage carries brings its license along. In `build-in-container.sh`, copy a file of an Ubuntu package with `carry`, which
+  collects the package's license and source link; for anything from elsewhere add the text and a line in `licenses/README.txt` in
+  `build-appimage.sh`. The installer copies `licenses/` to `<prefix>/share/bifrost/licenses`.
 - Setup tells people only what it really does. A script names long work with `download_progress.announce` where that work
   starts, in a few plain words; the installer's window and the library's setup show it. An update that keeps its Android
   files lists no Android step.

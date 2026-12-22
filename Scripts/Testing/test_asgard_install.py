@@ -36,7 +36,7 @@ class AsgardInstallTests(unittest.TestCase):
         for name in ("Scripts/Android/asgard.py", "Scripts/Android/test_skip.py", "Tools/Android/android_old.py",
                      "Tools/Android/helper.cpp", "Tools/android-tools/aapt2", "Tools/android-tools/apksigner.jar",
                      "Tools/android-runtime/rootfs/a", "Guest/Android/Managed/Launcher.java",
-                     "Tests/Unit/android_bionic_start.S",
+                     "Tests/Unit/android_bionic_start.S", "LICENSES/README.md",
                      "build/android-art/rootfs/apex/x", "build/android-art/rootfs/bifrost-art.json",
                      "build/android-adapters/adapters.json", "build/android-managed-launcher/classes.dex"):
             path = self.checkout / name

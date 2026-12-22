@@ -2436,6 +2436,29 @@ class LauncherLibraryTests(unittest.TestCase):
                 self.assertNotIn("Open saved pictures", [entry[0] for entry in self.window.menu_entries(app)])
         self.assertEqual(opened, [f"Bifrost/Downloads/{app['label']}", f"Bifrost/Pictures/{app['label']}"])
 
+    def test_about_names_the_version_and_opens_the_licenses(self):
+        root = self.root / "share/bifrost/asgard"; (root / "LICENSES").mkdir(parents=True)
+        folder = self.launcher.license_folder
+        with patch.object(self.launcher.android_paths, "installed", return_value=False):
+            (root.parent / "licenses").mkdir()
+            self.assertEqual(folder(root), root / "LICENSES")            # a checkout: the folder next to it isn't ours
+        with patch.object(self.launcher.android_paths, "installed", return_value=True):
+            self.assertEqual(folder(root), root.parent / "licenses")
+            (root.parent / "licenses").rmdir()
+            self.assertEqual(folder(root), root / "LICENSES")            # installed without the AppImage
+        text = self.launcher.about_text("bifrost-emu 9.8.7", "PySide6", "6.12.0", True)
+        for fact in ("bifrost-emu 9.8.7", "Qt 6.12.0 through PySide6 (LGPL 3)", "OpenJDK"): self.assertIn(fact, text)
+        self.assertNotIn("OpenJDK", self.launcher.about_text("", "PyQt6", "6", False))
+        opened = []; self.window.open_path = opened.append
+        self.window.launcher_menu(); self.settle()
+        next(row for row in self.window.sheet.rows if row.name.text() == "About Bifrost…").step(1); self.settle(lambda: self.window.sheet)
+        self.assertEqual([row.name.text() for row in self.window.sheet.rows], ["Open licenses", "Close"])
+        self.window.choose_layout(True); self.settle()
+        self.window.about(); self.settle(); note = self.window.sheet.note
+        self.assertGreaterEqual(note.height(), note.heightForWidth(note.width()))                 # nothing is cut off
+        self.window.sheet.rows[0].step(1); self.settle(lambda: opened)
+        self.assertEqual(opened, [ROOT / "LICENSES"])
+
     def test_a_crash_says_what_was_missing_and_copies_a_report(self):
         from test_android_crash import PICKER, ended
         log = self.root / "session/stdout.log"; log.parent.mkdir(); log.write_text("\n".join(ended(*PICKER)))

@@ -45,7 +45,14 @@ python3 Tools/Fetch/fetch-sdl3.py >"$OUT"/build.log 2>&1 || { tail -40 "$OUT"/bu
 # named differently on every distribution.
 make -j"$(nproc)" USE_SDL2=1 USE_THUNK_GL=1 USE_MEDIA=0 all >>"$OUT"/build.log 2>&1 || { tail -40 "$OUT"/build.log; exit 1; }
 
-mkdir -p "$OUT"/bin "$OUT"/lib/bifrost "$OUT"/tools/bin "$OUT"/tools/lib "$OUT"/licenses
+mkdir -p "$OUT"/bin "$OUT"/lib/bifrost "$OUT"/tools/bin "$OUT"/tools/lib "$OUT"/licenses "$OUT"/qt
+# Copies a file of an Ubuntu package and notes the package, whose license and source are collected at the end.
+carry() {  # FILE FOLDER
+    cp -L "$1" "$2"/
+    file=$(readlink -f "$1")
+    package=$(dpkg -S "$file" 2>/dev/null || dpkg -S "${file#/usr}")   # some packages list their files without /usr
+    echo "${package%%:*}" >>"$TMP"/packages
+}
 install -m 755 bifrost-emu "$OUT"/bin/
 install -m 644 libbifrost-desktop.so "$OUT"/lib/bifrost/
 cp -a Tools/sdl3/lib/libSDL3.so* "$OUT"/lib/bifrost/
@@ -62,7 +69,7 @@ cmake -S "$TMP/SDL2-$SDL2_VERSION" -B "$TMP"/sdl2-build -G Ninja -DCMAKE_BUILD_T
 cmake --build "$TMP"/sdl2-build --parallel "$(nproc)" >>"$OUT"/build.log 2>&1
 cp -L "$TMP"/sdl2-build/libSDL2-2.0.so.0 "$OUT"/lib/bifrost/
 # libffi is linked too; carry it, and look for both beside the emulator first.
-cp -L "$(ldconfig -p | awk '$1 == "libffi.so.8" && /x86-64/ {print $NF; exit}')" "$OUT"/lib/bifrost/libffi.so.8
+carry "$(ldconfig -p | awk '$1 == "libffi.so.8" && /x86-64/ {print $NF; exit}')" "$OUT"/lib/bifrost
 patchelf --set-rpath '$ORIGIN/../lib/bifrost' "$OUT"/bin/bifrost-emu
 # The Makefile leaves out the Android window backend, which opens the bundled libSDL3 at run time, when pkg-config does
 # not find SDL3; Android apps would then have no window. Its search path is only compiled in with the backend.
@@ -77,32 +84,37 @@ done
 # A Java runtime with only what apksigner needs (it checks an app's signature before the app is installed).
 modules=$(jdeps --ignore-missing-deps --print-module-deps --multi-release 21 "$INPUT"/apksigner.jar)
 jlink --add-modules "$modules" --strip-debug --no-man-pages --no-header-files --compress=2 --output "$OUT"/java
+echo openjdk-21-jre-headless >>"$TMP"/packages
 
 # debugfs reads the Android image's ext4 partition; readelf lists the image's libraries. Each carries the libraries it
 # needs beyond glibc.
-cp /sbin/debugfs /usr/bin/readelf "$OUT"/tools/bin/
+carry /sbin/debugfs "$OUT"/tools/bin
+carry /usr/bin/readelf "$OUT"/tools/bin
 for tool in "$OUT"/tools/bin/*; do
     ldd "$tool" | awk '$3 ~ /^\// {print $3}' | while read -r library; do
         case "$(basename "$library")" in
             libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*) ;;
-            *) cp -L -n "$library" "$OUT"/tools/lib/ ;;
+            *) carry "$library" "$OUT"/tools/lib ;;
         esac
     done
     patchelf --set-rpath '$ORIGIN/../lib' "$tool"
 done
 
 # Qt's X11 platform plugin (in the bundled PySide6) needs libxcb-cursor, which not every desktop installs.
-mkdir -p "$OUT"/qt
-cp -L /usr/lib/x86_64-linux-gnu/libxcb-cursor.so.0 "$OUT"/qt/
+carry /usr/lib/x86_64-linux-gnu/libxcb-cursor.so.0 "$OUT"/qt
 
-# Licenses of what this container contributes, as Ubuntu ships them.
-for package in libffi8 e2fsprogs libext2fs2t64 libcom-err2 libss2 binutils openjdk-21-jre-headless \
-               libxcb-cursor0; do
-    [ -f "/usr/share/doc/$package/copyright" ] && cp "/usr/share/doc/$package/copyright" "$OUT/licenses/$package.copyright"
-done
-cp "$OUT"/java/legal/java.base/LICENSE "$OUT"/licenses/openjdk-LICENSE 2>/dev/null || true
-cp Tools/sdl3/share/licenses/SDL3/LICENSE.txt "$OUT"/licenses/SDL3-LICENSE.txt 2>/dev/null || true
+# The license of every package something above came from and where its exact source is, then the license texts (GPL, LGPL
+# and others) those files only point to.
+sort -u "$TMP"/packages >"$TMP"/carried
+while read -r package; do
+    cp -L "/usr/share/doc/$package/copyright" "$OUT/licenses/$package.copyright"
+    dpkg-query -W -f '${source:Package} ${source:Version}\n' "$package" >>"$TMP"/sources
+done <"$TMP"/carried
+sort -u "$TMP"/sources | while read -r name version; do
+    echo "$name $version https://launchpad.net/ubuntu/+source/$name/$version"
+done >"$OUT"/licenses/ubuntu-24.04-sources.txt
+cp -rL /usr/share/common-licenses "$OUT"/licenses/common-licenses
+cp "$OUT"/java/legal/java.base/LICENSE "$OUT"/licenses/openjdk-LICENSE
+cp Tools/sdl3/share/licenses/SDL3/LICENSE.txt "$OUT"/licenses/SDL3-LICENSE.txt
 cp "$TMP/SDL2-$SDL2_VERSION/LICENSE.txt" "$OUT"/licenses/SDL2-LICENSE.txt
-dpkg-query -W -f '${Package} ${Version}\n' libffi8 e2fsprogs binutils openjdk-21-jdk-headless \
-    libxcb-cursor0 > "$OUT"/licenses/ubuntu-24.04-versions.txt
 

@@ -13,8 +13,12 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WORK="$ROOT/build/appimage"
-PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz"
+PYTHON_RELEASE=20261124
+PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/$PYTHON_RELEASE/cpython-3.12.16%2B$PYTHON_RELEASE-x86_64-unknown-linux-gnu-install_only.tar.gz"
 PYTHON_SHA256=6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461
+# The libraries linked into that Python. Its archive leaves their licenses out, so they come from the same release's sources.
+PYTHON_LIBRARIES="bzip2 expat libedit libffi liblzma libuuid mpdecimal ncurses openssl-3 sqlite zlib"
+PYTHON_LICENSES_SHA256=ca3551763a65f83d1a88df49d3087c7a962b5346704eb76db044552213a466eb
 PYSIDE_VERSION=6.12.0
 cd "$ROOT"
 
@@ -66,6 +70,17 @@ if [ ! -f "$archive" ] || [ "$(sha256sum "$archive" | cut -d' ' -f1)" != "$PYTHO
     mv "$archive.part" "$archive"
 fi
 [ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$PYTHON_SHA256" ] || { echo "error: $archive does not match its pin" >&2; exit 1; }
+texts="$WORK/cache/python-licenses-$PYTHON_RELEASE"
+mkdir -p "$texts"
+for library in $PYTHON_LIBRARIES; do
+    if [ ! -s "$texts/$library.txt" ]; then
+        curl -fsSL --retry 3 -o "$texts/$library.part" \
+            "https://raw.githubusercontent.com/astral-sh/python-build-standalone/$PYTHON_RELEASE/LICENSE.$library.txt"
+        mv "$texts/$library.part" "$texts/$library.txt"
+    fi
+done
+[ "$(for library in $PYTHON_LIBRARIES; do cat "$texts/$library.txt"; done | sha256sum | cut -d' ' -f1)" = "$PYTHON_LICENSES_SHA256" ] ||
+    { echo "error: the license texts in $texts do not match their pin" >&2; exit 1; }
 app="$WORK/AppDir"
 mkdir -p "$app/runtime"
 tar -x -C "$app/runtime" -f "$archive"   # -> runtime/python
@@ -74,11 +89,12 @@ python="$app/runtime/python/bin/python3"
     "PySide6-Essentials==$PYSIDE_VERSION"
 qtlib=$("$python" -c 'import PySide6, pathlib; print(pathlib.Path(PySide6.__file__).parent / "Qt/lib")')
 cp "$out/qt/libxcb-cursor.so.0" "$qtlib/"
-# What neither the installer nor the app library uses.
+# What neither the installer nor the app library uses (_dbm is Berkeley DB, which has license terms of its own).
 stdlib="$app/runtime/python/lib/python3.12"
 rm -rf "$stdlib/test" "$stdlib/idlelib" "$stdlib/tkinter" "$stdlib/turtledemo" "$stdlib/lib2to3" \
        "$app/runtime/python/lib/"tcl* "$app/runtime/python/lib/"tk* "$app/runtime/python/lib/"libtcl* \
-       "$app/runtime/python/lib/"libtk* "$stdlib/lib-dynload/_tkinter"*
+       "$app/runtime/python/lib/"libtk* "$app/runtime/python/lib/"itcl* "$app/runtime/python/lib/"thread* \
+       "$stdlib/lib-dynload/_tkinter"* "$stdlib/lib-dynload/_dbm"*
 find "$app/runtime/python" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 echo "== The payload"
@@ -100,6 +116,7 @@ done
 find "$asgard/Scripts/Android" \( -name 'test_*' -o -name 'run_*.sh' \) -delete
 cp "$WORK/src/Scripts/Setup/install-asgard.py" "$asgard/Scripts/Setup/"
 cp "$WORK/src/Tests/Unit/android_bionic_start.S" "$asgard/Tests/Unit/"
+cp -a "$WORK/src/LICENSES" "$asgard/"
 mkdir -p "$asgard/Tools"
 cp -a Tools/android-tools Tools/android-runtime "$asgard/Tools/"
 cp -a build/android-adapters build/android-managed-launcher build/android-codec-adapters "$asgard/build/"
@@ -125,23 +142,33 @@ printf '{"version": "%s", "revision": "%s", "committed": %s, "runtime": "%s"}\n'
 cp -a "$out/licenses/." "$app/licenses/"
 cp LICENSE "$app/licenses/bifrost-emu-Unlicense.txt"
 cp -a LICENSES "$app/licenses/bifrost-emu"
-cp "$app/runtime/python/lib/python3.12/LICENSE.txt" "$app/licenses/python-LICENSE.txt" 2>/dev/null || true
-find "$app/runtime/python/lib/python3.12/site-packages" -path '*PySide6*dist-info*' -o -path '*shiboken6*dist-info*' |
-    grep -i -E 'licen[cs]e' | while read -r file; do cp "$file" "$app/licenses/$(basename "$(dirname "$file")")-$(basename "$file")"; done
+cp "$app/runtime/python/lib/python3.12/LICENSE.txt" "$app/licenses/python-LICENSE.txt"
+for library in $PYTHON_LIBRARIES; do cp "$texts/$library.txt" "$app/licenses/python-$library-LICENSE.txt"; done
 cat > "$app/licenses/README.txt" <<EOF
-bifrost-emu $version installer
+bifrost-emu $version
 
-bifrost-emu's own code is in the public domain (bifrost-emu-Unlicense.txt); parts of its Android layer are Apache-2.0
-(bifrost-emu/). This AppImage also carries, unchanged:
-- Python 3.12 (python-build-standalone 20261124), PSF license: https://github.com/astral-sh/python-build-standalone
-- PySide6 and Qt $PYSIDE_VERSION (PySide6-Essentials wheel), LGPLv3: source at https://download.qt.io/official_releases/QtForPython/
-  and https://code.qt.io/; the Qt libraries are separate shared objects in runtime/python/lib/python3.12/site-packages/PySide6/Qt/lib
-  and can be replaced.
-- OpenJDK 21 (a jlink image of Ubuntu 24.04's openjdk-21), GPLv2 with the Classpath Exception
-- libffi, debugfs (e2fsprogs, GPLv2), readelf (binutils, GPLv3) and libxcb-cursor from Ubuntu 24.04, and SDL2 and SDL3
-  (zlib license) built from their releases: the versions are in ubuntu-24.04-versions.txt; Ubuntu's source packages are at
-  https://launchpad.net/ubuntu/+source/<package>.
+The installer copies this folder to share/bifrost/licenses, beside what it installs. bifrost-emu's own code is in the public domain (bifrost-emu-Unlicense.txt); parts of its Android layer are Apache-2.0
+(bifrost-emu/). It comes with these programs and libraries, unchanged except that a few tools were told to look for their
+libraries beside them. The full GPL and LGPL texts are in common-licenses/.
+- Python 3.12 (python-build-standalone $PYTHON_RELEASE), PSF license, and the libraries inside it (python-*-LICENSE.txt):
+  https://github.com/astral-sh/python-build-standalone
+- PySide6 and Qt $PYSIDE_VERSION (PySide6-Essentials wheel), used under the LGPLv3 (common-licenses/LGPL-3 and GPL-3). Source:
+  https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-$PYSIDE_VERSION-src/ and
+  https://download.qt.io/official_releases/qt/${PYSIDE_VERSION%.*}/$PYSIDE_VERSION/single/. The Qt libraries are separate files in
+  runtime/python/lib/python3.12/site-packages/PySide6/Qt/lib, and you may replace them with your own build. The libraries inside
+  Qt and their licenses are listed at https://doc.qt.io/qt-6/licenses-used-in-qt.html
+- OpenJDK 21 (a jlink image of Ubuntu 24.04's openjdk-21), GPLv2 with the Classpath Exception; more in runtime/java/legal
+- debugfs (e2fsprogs, GPLv2), readelf (binutils, GPLv3), and the libraries they, Qt and the emulator need, from Ubuntu 24.04:
+  each package's license is in <package>.copyright, and ubuntu-24.04-sources.txt has the version and source of each
+- SDL2 and SDL3 (zlib license), built from their releases: https://github.com/libsdl-org/SDL/releases
+- Android's build tools and libraries: asgard/Tools/android-tools/NOTICE and asgard/Tools/android-runtime/rootfs/NOTICE.html.gz
 EOF
+
+# Ubuntu's copyright files name the texts they rely on by path; Qt's wheel only names the LGPL.
+missing=$({ printf '%s\n' GPL-2 GPL-3 LGPL-3
+            grep -h -o '/usr/share/common-licenses/[A-Za-z0-9.+-]*' "$app"/licenses/*.copyright | sed 's|.*/||; s/\.$//'; } |
+    sort -u | while read -r text; do [ -s "$app/licenses/common-licenses/$text" ] || echo "$text"; done)
+[ -z "$missing" ] || { echo "error: the AppImage has no copy of these licenses:" $missing >&2; exit 1; }
 
 echo "== Every program and library needs glibc 2.38 and GLIBCXX 3.4.32 at most"
 # Ubuntu 24.04's headers and libstdc++ (GCC 14) can bring in newer symbol versions; a desktop with glibc 2.38 and GCC 13

@@ -32,6 +32,15 @@ the Apache License 2.0 ([Apache-2.0.txt](../../LICENSES/Apache-2.0.txt)). `Tools
 [googlefonts/roboto v2.138 release](https://github.com/googlefonts/roboto/releases/tag/v2.138) (the script records the file's
 SHA-256). The font file itself is not in the repository. The stats panel draws the glyphs with its own rasterizer.
 
+## What the installer AppImage carries
+
+The AppImage redistributes other projects' programs: Python and the libraries linked into it, PySide6 and Qt (used under the
+LGPL 3), a Java runtime, `debugfs`, `readelf`, SDL2, SDL3 and a few Ubuntu libraries. Its `licenses/README.txt`, written by
+`Tools/AppImage/build-appimage.sh`, lists them with their licenses and sources, beside the full license texts. The installer
+copies that folder to `<prefix>/share/bifrost/licenses`, and **Library menu → About Bifrost… → Open licenses** opens it. The
+libraries inside Qt are covered by a link to [Qt's own list](https://doc.qt.io/qt-6/licenses-used-in-qt.html), not by copies of
+their texts: the PySide6 package doesn't include them.
+
 ## Tracy profiler (optional, not distributed)
 
 `make USE_TRACY=1` builds the Tracy profiler's client sources into a separate emulator binary. They are fetched by

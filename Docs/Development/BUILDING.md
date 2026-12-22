@@ -54,6 +54,10 @@ FFmpeg's libraries are named differently on each distribution. The launcher and 
 machine. The AppImage also carries Python 3.12 with PySide6 for its window and the app library. It never carries PyQt6,
 which is GPL.
 
+Its `licenses` folder has the license of everything it carries, with links to the sources, and the installer copies that
+folder to `share/bifrost/licenses`. The build collects the licenses of Ubuntu's packages by itself. If you add something from
+elsewhere, add its license in `build-appimage.sh` too.
+
 If Docker's package downloads are slow, build that part in an Ubuntu 24.04 distrobox instead. Install the packages
 `Tools/AppImage/build-in-container.sh` lists in it once (it prints the `apt-get` command for any that are missing), then:
 

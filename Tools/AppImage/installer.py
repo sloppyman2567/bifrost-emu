@@ -46,6 +46,7 @@ VERSION = BUILD.get("version") or "unknown"
 ENTRY = "bifrost-asgard.desktop"
 RECORD = "share/bifrost/appimage-install.json"
 ASGARD_MARKER = "share/bifrost/asgard/.asgard-install"
+LICENSES = "share/bifrost/licenses"      # of everything this AppImage carries; the library's About page opens it
 # Trees an update carries from the installed Asgard into the staging tree (the provisioning steps keep what is current).
 REUSED = ("build/android-framework/rootfs", "build/android-art/rootfs", "build/microg")
 
@@ -337,6 +338,7 @@ class Installer:
         target = self.prefix / "share/bifrost/setup"
         for file in sorted(p for p in setup.rglob("*") if p.is_file()):
             replace_file(file, target / file.relative_to(setup))
+        replace_tree(APPDIR / "licenses", self.prefix / LICENSES)
 
     def install_runtime(self):
         record = load_json(self.prefix / RECORD, {})
@@ -440,6 +442,7 @@ class Installer:
         for library in (PAYLOAD / "lib/bifrost").iterdir():
             (self.prefix / "lib/bifrost" / library.name).unlink(missing_ok=True)
         shutil.rmtree(self.runtime, ignore_errors=True)
+        shutil.rmtree(self.prefix / LICENSES, ignore_errors=True)
         setup = PAYLOAD / "linux-setup"
         target = self.prefix / "share/bifrost/setup"
         for file in (p for p in setup.rglob("*") if p.is_file()):

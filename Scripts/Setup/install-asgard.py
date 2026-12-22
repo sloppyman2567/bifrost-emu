@@ -65,6 +65,7 @@ FILES = [
     ("Tools/android-tools", ()),
     ("Tools/android-runtime", ()),
     ("Guest/Android", ()),
+    ("LICENSES", ()),
     ("Tests/Unit/android_bionic_start.S", ()),
     ("build/android-framework/rootfs", ()),
     ("build/android-art/rootfs", ()),

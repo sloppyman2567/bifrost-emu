@@ -99,6 +99,9 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   used to say it knew no cause, even when the log had one. **Copy report** in **Last session** copies the details for a bug
   report, with your CPU and graphics card but without your user name, mail address or web addresses.
 - **Open saved files** in an app's menu and in the Library menu opens what your apps saved to `~/Bifrost`.
+- **About Bifrost** in the Library menu shows the version, the projects Bifrost relies on and their licenses. The AppImage now
+  includes the full license texts of everything it brings, and installs them too.
+- Long messages in the gamepad layout are no longer cut off at the top and bottom.
 - On a desktop, the app library now opens in a normal window with the grid of games and the search box. In Steam's Game
   Mode it opens full screen in the gamepad layout. If you already picked a layout in the **Library menu**, it stays. To
   get the full-screen one back, choose **Library menu → Gamepad layout**.

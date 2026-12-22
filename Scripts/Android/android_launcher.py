@@ -486,6 +486,21 @@ def saved_folders(app):
     return [("Open saved files", *found.values())] if len(found) == 1 else sorted(found.items())
 
 
+def license_folder(root=ROOT):
+    """The license texts to show: those of everything the installer AppImage put beside this Asgard, or Bifrost's own."""
+    folders = ([root.parent / "licenses"] if android_paths.installed() else []) + [root / "LICENSES"]
+    return next((folder for folder in folders if folder.is_dir()), None)
+
+
+def about_text(version, binding, qt, bundled):
+    """What the About page says. `bundled`: this install also carries what the installer AppImage brings."""
+    terms = "LGPL 3" if binding == "PySide6" else "GPL 3"
+    return (f"{version}\n\nBifrost runs Android apps and ARM Linux programs on your PC. Its own code is in the public domain, so "
+            "anyone may use it for anything.\n\nIt relies on other projects, which keep their own licenses: Android and "
+            f"LineageOS, microG and SDL. This window is drawn by Qt {qt} through {binding} ({terms})."
+            + (" Python, OpenJDK, e2fsprogs and binutils were installed with it." if bundled else ""))
+
+
 def quit_reason(log_path):
     """Why an app that exited with status 0 quit by itself, as one sentence, or None when it was an ordinary exit."""
     try: ending = explain_ending({"state": "exited", "exit_code": 0}, read_findings(log_path))
@@ -1318,8 +1333,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.panel.setFixedWidth(min(round(560 * window.type_growth), max(320, body.width() - 80)))
             column = QVBoxLayout(self.panel); column.setContentsMargins(22, 20, 22, 20); column.setSpacing(8)
             column.addWidget(scaled(QLabel(title), 1.3, True))
-            if message:
-                note = muted(QLabel(message)); note.setWordWrap(True); column.addWidget(note); column.addSpacing(4)
+            self.note = muted(QLabel(message)) if message else None
+            if self.note: self.note.setWordWrap(True); column.addWidget(self.note); column.addSpacing(4)
             self.rows = []
             for text, run, enabled, tone in entries:
                 row = SheetRow(text, None, (lambda d, run=run: self.choose(run) if d > 0 else None), (lambda enabled=enabled: enabled), tone)
@@ -1327,6 +1342,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 column.addWidget(row); self.rows.append(row)
             outer.addWidget(self.panel)
             self.setGeometry(body.rect()); self.show(); self.raise_()
+            # A centred panel is laid out by its size hint, which guesses a wrapped text's height: give it the real one, in the
+            # font the layout's style sets.
+            if self.note: self.note.setMinimumHeight(self.note.heightForWidth(self.panel.contentsRect().width() - 44))
             window.pages.setEnabled(False)       # the cards underneath cannot take the focus or a click
             first = next((row for row in self.rows if row.isEnabled()), None)
             if first: first.setFocus()
@@ -2223,6 +2241,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 ("Desktop layout" if self.big else "Gamepad layout", lambda: self.choose_layout(not self.big), True, ""),
                 ("Leave full screen" if self.isFullScreen() else "Full screen",
                  lambda: self.set_fullscreen(not self.isFullScreen()), True, ""),
+                ("About Bifrost…", self.about, True, ""),
                 ("Quit the library", self.close, True, "danger")])
 
         def update_blocker(self):
@@ -2849,11 +2868,23 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.copy_report.setVisible(bool(info) and session.get("state") in FAILED)
             self.open_log.setEnabled(bool(info)); self.open_folder.setVisible(self.developer_mode() and bool(log))
 
+        def emulator_version(self):
+            try: said = subprocess.run([str(self.emu), "--version"], capture_output=True, text=True, timeout=5).stdout.split("\n")[0]
+            except (OSError, subprocess.SubprocessError): said = ""
+            return said.strip() or "unknown version"
+
+        def about(self):
+            import qt_binding
+            from qt_binding.QtCore import qVersion
+            folder = license_folder()
+            self.show_sheet("About Bifrost", [
+                *([("Open licenses", lambda: self.open_path(folder), True, "")] if folder and not android_gamepad.in_game_mode() else []),
+                ("Close", None, True, "")],
+                about_text(self.emulator_version(), qt_binding.NAME, qVersion(), folder is not None and folder.name == "licenses"))
+
         def copy_crash_report(self):
-            try: version = subprocess.run([str(self.emu), "--version"], capture_output=True, text=True, timeout=5).stdout.strip()
-            except (OSError, subprocess.SubprocessError): version = ""
             app = self.drawer_app()
-            try: text = crash_report(app, version.splitlines()[0] if version else "unknown version") if session_log(app["session"]) else None
+            try: text = crash_report(app, self.emulator_version()) if session_log(app["session"]) else None
             except OSError: text = None
             if text is None: self.show_notice("Couldn't copy a report: this session's log is gone.", error=True); return
             application.clipboard().setText(text)
