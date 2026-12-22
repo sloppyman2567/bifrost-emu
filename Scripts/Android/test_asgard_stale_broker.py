@@ -202,17 +202,34 @@ def process_running(pid):
         return False
 
 
+def request(path, operation, body, key=(0, 0)):
+    """Send the broker one Binder request and leave its connection open. Returns the connection and the reply's channel key."""
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    connection.settimeout(5)
+    connection.connect(str(path))
+    connection.sendall(asgard.HEADER.pack(asgard.MAGIC, asgard.VERSION, operation, len(body), *key) + body)
+    magic, _, answered, size, *key = asgard.HEADER.unpack(asgard.receive(connection, asgard.HEADER.size))
+    reply = asgard.receive(connection, size)
+    assert (magic, answered) == (asgard.MAGIC, operation) and struct.unpack("<q", reply[:8])[0] == 0
+    return connection, key
+
+
 def open_channel(path):
     """Attach to the broker the way an app's /dev/binder open does: an OPEN request whose connection stays open."""
-    channel = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    channel.settimeout(5)
-    channel.connect(str(path))
-    body = struct.pack("<IIIi", 0, os.O_RDWR, 10000, os.getpid())
-    channel.sendall(asgard.HEADER.pack(asgard.MAGIC, asgard.VERSION, 1, len(body), 0, 0) + body)
-    magic, _, operation, size, _, _ = asgard.HEADER.unpack(asgard.receive(channel, asgard.HEADER.size))
-    reply = asgard.receive(channel, size)
-    assert (magic, operation) == (asgard.MAGIC, 1) and struct.unpack("<q", reply[:8])[0] == 0
-    return channel
+    return request(path, 1, struct.pack("<IIIi", 0, os.O_RDWR, 10000, os.getpid()))
+
+
+def act_as_service(path, attached):
+    """What a codec service holds while it runs: its channel and a connection it keeps for its next request (here an
+    UNMAP of nothing). Creates `attached` once it has both, and returns when the broker ends."""
+    while not Path(path).exists():
+        time.sleep(0.02)
+    channel, key = open_channel(path)
+    reused, _ = request(path, 4, struct.pack("<QQ", 0, 0), key)
+    Path(attached).touch()
+    channel.settimeout(None)
+    channel.recv(1)
+    reused.close()
 
 
 @unittest.skipUnless(EMU.is_file(), "needs a bifrost-emu build (BIFROST_EMU)")
@@ -224,9 +241,9 @@ class RealmIdleTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.state.parent, True)
         self.addCleanup(lambda: asgard.stop_realm(self.state, force=True))
 
-    def start(self, idle):
+    def start(self, idle, emulator=EMU):
         with mock.patch.dict(os.environ, {"ASGARD_REALM_IDLE_SECONDS": str(idle)}):
-            status = asgard.ensure_broker(self.state, EMU)
+            status = asgard.ensure_broker(self.state, emulator)
         return status, asgard.broker_pid(status["socket"])
 
     def wait_until_gone(self, pid, seconds):
@@ -245,11 +262,32 @@ class RealmIdleTests(unittest.TestCase):
 
     def test_an_attached_app_keeps_the_realm_until_it_leaves(self):
         status, pid = self.start(2)
-        channel = open_channel(status["socket"])
+        channel, _ = open_channel(status["socket"])
         time.sleep(5)  # more than twice the idle time; no control request in between, which would restart the clock
         self.assertTrue(process_running(pid), "the broker ended with an app attached")
         channel.close()
         self.assertTrue(self.wait_until_gone(pid, 12), "the broker stayed after the app left")
+
+    def test_the_realms_own_services_do_not_keep_it_running(self):
+        attached = self.state.parent / "attached"
+        wrapper = self.state.parent / "emulator-with-a-service"  # its child becomes the broker's
+        wrapper.write_text(f"""#!{sys.executable}
+import os, sys
+if os.fork() == 0:
+    sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+    import test_asgard_stale_broker
+    test_asgard_stale_broker.act_as_service(sys.argv[2], {str(attached)!r})
+    os._exit(0)
+os.execv({str(EMU)!r}, [{str(EMU)!r}, *sys.argv[1:]])
+""")
+        wrapper.chmod(0o755)
+        status, pid = self.start(2, wrapper)
+        channel, _ = open_channel(status["socket"])
+        time.sleep(5)
+        self.assertTrue(attached.exists(), "the stand-in for a service never attached")
+        self.assertTrue(process_running(pid), "the broker ended with an app attached")
+        channel.close()
+        self.assertTrue(self.wait_until_gone(pid, 12), "the broker waited for its own service")
 
     def test_a_control_request_restarts_the_clock(self):
         status, pid = self.start(4)

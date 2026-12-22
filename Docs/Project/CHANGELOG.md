@@ -47,6 +47,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   report, with your CPU and graphics card but without your user name, mail address or web addresses.
 - **Stop** works right away on an app that's still starting. It used to finish getting the app ready first, which could take
   over ten seconds, while the button went back to **Stop** as if you hadn't pressed it.
+- Asgard's background service now quits 10 minutes after your last app closes, as it was meant to. It used to stay for
+  good once an app had started its video decoders, and kept about 80 MB of memory.
 - **Open saved files** in an app's menu and in the Library menu opens what your apps saved to `~/Bifrost`.
 - **About Bifrost** in the Library menu shows the version, the projects Bifrost relies on and their licenses. The AppImage now
   includes the full license texts of everything it brings, and installs them too.

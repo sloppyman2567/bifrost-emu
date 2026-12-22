@@ -502,11 +502,12 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   covers both.
 
 - The realm broker ends itself after `--asgard-idle SECONDS` without an app (`asgard_broker_main`; Asgard passes
-  `ASGARD_REALM_IDLE_SECONDS`, default 600, 0 never). Only `OPEN` channels of peers that are not the broker's own children
-  count (`child_of_broker`: the codec services hold channels too); control requests only restart the clock. `Broker::gate`
-  orders every accept against the decision to retire, so keep a new accept path under it, and `unlink_if_ours` compares the
-  socket's inode so a retiring or stopping broker never removes a successor's socket. `RealmIdleTests` in
-  `test_asgard_stale_broker.py` cover it with the real emulator; a realm with media services attached is not tested.
+  `ASGARD_REALM_IDLE_SECONDS`, default 600, 0 never). No connection of the broker's own children counts
+  (`child_of_broker`: the codec services keep their channels and `RemoteBinder`'s pooled request connections open as long as
+  they run); any other open connection does, and a control request restarts the clock. `Broker::gate` orders every accept
+  against the decision to retire, so keep a new accept path under it, and `unlink_if_ours` compares the socket's inode so a
+  retiring or stopping broker never removes a successor's socket. `RealmIdleTests` in `test_asgard_stale_broker.py` cover it
+  with the real emulator and a stand-in for a codec service; no automated test runs the real services.
 - `ProcessHost` starts every service child with `--asgard-service-parent <its pid>` from its single long-lived thread (the parent-death signal follows the spawning thread); keep both, or a killed supervisor leaves orphaned service processes. `asgard.broker_clients` treats `--service-child` processes as clients and other parent-bound helpers as not.
 - `FrameworkProcessRuntime` holds each child's lifetime binder (`Child.lifetime`) while it tracks the child: a collected
   `BinderProxy` drops its death recipients, and a child that exits in `onDestroy` (the WebView renderer) would never be

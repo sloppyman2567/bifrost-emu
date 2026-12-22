@@ -353,8 +353,8 @@ struct Endpoint {
 int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-// Whether `pid` is a direct child of this process: the codec services the broker starts hold Binder channels of their
-// own, and those must not count as clients when deciding the realm is idle.
+// Whether `pid` is a direct child of this process: the codec services the broker starts stay connected as long as they
+// run, and must not count as clients when deciding the realm is idle.
 bool child_of_broker(pid_t pid) {
     char path[48];
     std::snprintf(path, sizeof path, "/proc/%d/stat", static_cast<int>(pid));
@@ -374,9 +374,9 @@ struct Broker {
     std::array<std::shared_ptr<BinderDomain>, 3> domains;
     std::string path;
     std::atomic<unsigned> connections{0};
-    // Idle accounting. `services` counts the persistent Binder channels of the broker's own children; every other
-    // connection (an app's channels, a control request in flight) keeps the realm busy. `gate` orders an accept against
-    // the decision to retire, so a connection is never accepted and then lost.
+    // Idle accounting. `services` counts the connections of the broker's own children: their Binder channels and the
+    // connections RemoteBinder keeps for its next request. Every other one (an app's, a control request in flight) keeps
+    // the realm busy. `gate` orders an accept against the decision to retire, so a connection is never accepted and then lost.
     std::atomic<unsigned> services{0};
     std::atomic<int64_t> last_active_ms{steady_ms()};
     std::mutex gate;
@@ -398,6 +398,11 @@ struct Broker {
         struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
         ucred credentials{}; socklen_t size = sizeof(credentials);
         if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &size) || credentials.uid != ::getuid()) return;
+        struct ServiceCount {
+            std::atomic<unsigned>* count;
+            explicit ServiceCount(std::atomic<unsigned>* count) : count(count) { if (count) ++*count; }
+            ~ServiceCount() { if (count) --*count; }
+        } service_count{child_of_broker(credentials.pid) ? &services : nullptr};
         timeval receive_timeout{5, 0};
         ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &receive_timeout, sizeof(receive_timeout));
         bool first = true;
@@ -464,12 +469,9 @@ struct Broker {
                 Key key; if (::getrandom(key.data(), sizeof(key), 0) != sizeof(key)) return;
                 { std::lock_guard<std::mutex> lock(mutex); if (endpoints.size() >= 128) return; endpoints[key] = endpoint; }
                 packet.header.key = key; append(output, Result{0});
-                const bool own_service = child_of_broker(credentials.pid);
-                if (own_service) ++services;
                 if (send_packet(fd, packet.header, output)) {
                     char ignored; while (::recv(fd, &ignored, 1, 0) < 0 && errno == EINTR) {}
                 }
-                if (own_service) --services;
                 touch();
                 endpoint->node->disconnect();
                 { std::lock_guard<std::mutex> lock(mutex); endpoints.erase(key); }
