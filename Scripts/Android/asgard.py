@@ -506,7 +506,7 @@ COMMANDS = {
     "list": "installed apps and what each is doing (also: apps)",
     "apps": "same as list",
     "status": "whether an app is running",
-    "stop": "ask a running app to stop",
+    "stop": "stop an app",
     "resume": "bring a backgrounded app back",
     "logs": "the end of an app's session log",
     "config": "show or change an app's saved settings",

@@ -922,14 +922,28 @@ def image_properties(root, names, prefixes=()):
     return values
 
 
-def run_guest_tool(root, emu, guest_env, no_jit, binary, *args, timeout):
-    """Run one image command-line tool (profman, dex2oat64) in the app root."""
+def run_guest_tool(root, emu, guest_env, no_jit, binary, *args, timeout, check=None):
+    """Run one image command-line tool (profman, dex2oat64) in the app root. `check` is called while it runs; if it raises, the
+    tool is ended."""
     environment = dict(android_settings.auxiliary_environment(os.environ), **READONLY_ENVIRONMENT,
                        BIFROST_GUEST_ENV=";".join(f"{k}={v}" for k, v in guest_env.items()))
     environment.pop("BIFROST_ROOT", None)
     command = [str(emu), *(["--no-jit"] if no_jit else []), "--android-runtime",
                "--rootfs", str(root), binary, *args]
-    return subprocess.run(command, env=environment, capture_output=True, timeout=timeout)
+    if check is None: return subprocess.run(command, env=environment, capture_output=True, timeout=timeout)
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        try:
+            while True:
+                try:
+                    stdout, stderr = process.communicate(timeout=0.1)
+                    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+                except subprocess.TimeoutExpired:
+                    check()
+                    if time.monotonic() >= deadline: raise
+        except BaseException:
+            process.kill()
+            raise
 
 
 DEXOPT_PROPERTIES = {"dalvik.vm.isa.arm64.variant", "dalvik.vm.isa.arm64.features", "dalvik.vm.dex2oat-Xms",
@@ -1056,7 +1070,7 @@ def microg_dexopt_key(identity, root, guest_env):
                             if k in guest_env}}
 
 
-def microg_dexopt(state, root, emu, guest_env, no_jit=False):
+def microg_dexopt(state, root, emu, guest_env, no_jit=False, check=None):
     """The install dexopt of microG's system packages (verify), shared by every app's root.
 
     GmsCore keeps 48 MB of dex compressed in its APK: without a vdex every process that loads its code (microG's own,
@@ -1082,7 +1096,7 @@ def microg_dexopt(state, root, emu, guest_env, no_jit=False):
                 try:
                     result = run_guest_tool(root, emu, guest_env, no_jit, "/apex/com.android.art/bin/dex2oat64",
                                             *dex2oat_arguments(key, apk, guest, None, False, directory + ".odex"),
-                                            timeout=600)
+                                            timeout=600, check=check)
                     ok = result.returncode == 0
                 except subprocess.TimeoutExpired:
                     result, ok = None, False
@@ -1118,14 +1132,15 @@ def microg_dexopt(state, root, emu, guest_env, no_jit=False):
                 (target / name).chmod(0o444)
 
 
-def dexopt(managed, root, metadata, code, emu, guest_env, no_jit=False):
+def dexopt(managed, root, metadata, code, emu, guest_env, no_jit=False, check=None):
     """ART Service's install dexopt of the base APK (artd/artd.cc), on the launch path.
 
     It compiles only when no valid artifacts exist for the committed reference profile (first launch, a new
     framework, APK or property set): profile merges and the recompiles they call for run after the session
     (optimize_after_session), as ART Service's background dexopt does on a device, so a launch never waits for
     them. Without a reference profile the image's speed-profile install filter degrades to verify. Split APK
-    code stays with ART's JIT. Caller holds the package lock.
+    code stays with ART's JIT. Caller holds the package lock. If `check` raises, the compile ends without a record, so the
+    next launch starts it again.
     """
     package = metadata["package"]
     apk = code + "/base.apk"
@@ -1151,10 +1166,14 @@ def dexopt(managed, root, metadata, code, emu, guest_env, no_jit=False):
         for path in outputs: path.unlink(missing_ok=True)
         try:
             result = run_guest_tool(root, emu, guest_env, no_jit, "/apex/com.android.art/bin/dex2oat64",
-                                    *dex2oat_arguments(stamp, apk, oat, reference, profiled), timeout=3600)
+                                    *dex2oat_arguments(stamp, apk, oat, reference, profiled), timeout=3600,
+                                    check=check)
             failed = result.returncode != 0
         except subprocess.TimeoutExpired:
             result, failed = None, True
+        except BaseException:
+            for path in outputs: path.unlink(missing_ok=True)
+            raise
         if failed:
             for path in outputs: path.unlink(missing_ok=True)
             detail = result.stderr.decode(errors="replace")[-2000:] if result else "timed out"
@@ -1327,11 +1346,14 @@ def stage_bionic_profile(root, payload):
         raise ValueError("Failed staging inverse-v1 libc")
 
 
-def prepare_root(app, metadata, code, installed_root, framework, art, adapters, dex, media_mask=15, *, report=None):
+def prepare_root(app, metadata, code, installed_root, framework, art, adapters, dex, media_mask=15, *, report=None,
+                 check=lambda: None):
     """Rebuild only the runtime; retain app data across starts and upgrades.
 
     Caller holds the package lock through preparation AND the live session.
     Never modify the installer's verified code/runtime tree.
+    `check` may raise to give the launch up. It is only called where the current root is still untouched, never between
+    moving it aside and committing its replacement.
     """
     environment = android_framework.install(framework, art)["environment"]
     adapter_manifest = json.loads((adapters / "adapters.json").read_text())
@@ -1381,6 +1403,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
                 if real is None: real = directories[target.parent] = target.parent.resolve()
                 return real == root_real or root_real in real.parents
             for relative, value in saved["immutable"].items():
+                check()
                 target = root / relative
                 if "link" in value:
                     valid = target.is_symlink() and str(target.readlink()) == value["link"]
@@ -1402,10 +1425,18 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
         saved_parse_code = None
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=managed) as temporary:
         fresh = Path(temporary) / "rootfs"
+        def check_rebuild():
+            """The unfinished root holds links to the app's data: take it apart like an old root, which changes no file's mode."""
+            try: check()
+            except BaseException:
+                if fresh.exists(): remove_runtime(fresh)
+                raise
         image, image_key = runtime_image(app.parent, framework, adapters, media_mask, {
             "framework": identity["framework"], "microg": identity["microg"],
             "adapters": identity["adapters"], "media_mask": media_mask})
+        check_rebuild()
         link_runtime_image(image, fresh)
+        check_rebuild()
         if bionic is not None:
             stage_bionic_profile(fresh, bionic)
         android_settings.install_properties(fresh, property_overrides)
@@ -1427,6 +1458,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
         data_source = root if root.is_dir() else installed_root
         for relative in ("data/user", "data/user_de", "data/misc/profiles", "data/misc/keystore", "storage"):
             if data_source is None: break
+            check_rebuild()
             source = data_source / relative
             target = fresh / relative
             if source.is_dir():
@@ -1442,10 +1474,13 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
         retained_dexopt = retain_dexopt(managed, root, fresh, identity, metadata, code, environment)
         import android_art
         # Only these are checked before reuse; the guest's data (`storage`, `data/user`) is never hashed.
-        immutable = android_art.inventory(fresh, lambda name: (
-            name.startswith(("system/", "system_ext/", "product/", "vendor/", "apex/", "data/app/", "data/local/tmp/"))
-            or name in ("data/system/users/0/bifrost-ssaid-key", "debug_ramdisk/adb_debug.prop"))
-            and not name.startswith((code.lstrip("/") + "/oat/", PARSE_CACHE + "/")))
+        def is_immutable(name):
+            check_rebuild()
+            return ((name.startswith(("system/", "system_ext/", "product/", "vendor/", "apex/", "data/app/", "data/local/tmp/"))
+                     or name in ("data/system/users/0/bifrost-ssaid-key", "debug_ramdisk/adb_debug.prop"))
+                    and not name.startswith((code.lstrip("/") + "/oat/", PARSE_CACHE + "/")))
+        immutable = android_art.inventory(fresh, is_immutable)
+        check_rebuild()      # the last time: from here the replacement is carried through
         backup = managed / "previous-rootfs"
         if backup.exists():
             raise ValueError("Interrupted managed runtime replacement; preserve previous-rootfs before retrying")
@@ -1513,30 +1548,34 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
     if process_session is None: raise ValueError("Managed launch requires an app process session")
     emu_args, launch_env = managed_window(metadata, emu_args, os.environ)
     dex = launcher_dex(ROOT / "build/android-managed-launcher")
-    process_session.update(phase="Checking media services")
+    process_session.begin("Checking media services")
     from asgard import decoder_mask
     broker = emu_args[emu_args.index('--android-binder-broker') + 1] if '--android-binder-broker' in emu_args else None
     media_mask = decoder_mask(emu, broker)
-    # The validation probe can wait for its timeout; overlap it with root setup.
-    with ThreadPoolExecutor(1) as pool:
+    # The validation probe can wait for its timeout; overlap it with root setup. A launch given up doesn't wait for it.
+    pool = ThreadPoolExecutor(1)
+    try:
         network = pool.submit(host_network_environment)
-        process_session.update(phase="Preparing Android runtime")
+        process_session.begin("Preparing Android runtime")
         runtime_report = {}
         root, guest_env = prepare_root(app, metadata, code, installed_root,
                                       android_framework.managed_framework(ROOT / "build/android-framework/rootfs"),
                                       ROOT / "build/android-art/rootfs",
-                                      ROOT / "build/android-adapters", dex, media_mask, report=runtime_report)
+                                      ROOT / "build/android-adapters", dex, media_mask, report=runtime_report,
+                                      check=process_session.check)
         guest_env = dict(guest_env, **network.result(), **window_mode_environment(launch_env),
                          **resolution_environment(launch_env), **theme_environment(os.environ),
                          **notifications_environment(os.environ))
         guest_env["PATH"] = "/system/bin:/apex/com.android.runtime/bin"
         session_preload = {"LD_PRELOAD": "/system/lib64/" + BINDER_ATTACH}
-    process_session.update(phase="Optimizing Android app code", **runtime_report)
-    microg_dexopt(app.parent, root, emu, guest_env, no_jit)
+    finally:
+        pool.shutdown(wait=False)
+    process_session.begin("Optimizing Android app code", **runtime_report)
+    microg_dexopt(app.parent, root, emu, guest_env, no_jit, process_session.check)
     # A system app (microG) has no installed base.apk to compile; ART's JIT runs it.
     if not metadata.get("system"):
-        dexopt(app / "managed", root, metadata, code, emu, guest_env, no_jit)
-    process_session.update(phase="Starting Android app process")
+        dexopt(app / "managed", root, metadata, code, emu, guest_env, no_jit, process_session.check)
+    process_session.begin("Starting Android app process")
     # The Google accounts signed in on this device, with microG's registration for them, for microG's own app and an
     # app switched on to use them; any other app's root has them taken out.
     shares_google = android_google.prepare_session(app, root, bool(metadata.get("system")))

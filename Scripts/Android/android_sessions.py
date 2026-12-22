@@ -360,11 +360,14 @@ def session_log(session):
     return existing[0] if existing else None
 
 
+ACTIVE = ("preparing", "running", "stopping")
+
+
 def control(app, operation="status"):
     path = app / "managed/session.json"
     if not path.is_file(): return {"state": "stopped"}
     saved = json.loads(path.read_text())
-    if saved.get("state") not in ("preparing", "running", "stopping"): return saved
+    if saved.get("state") not in ACTIVE: return saved
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(1)
@@ -378,6 +381,17 @@ def control(app, operation="status"):
     except (OSError, KeyError, ValueError):
         # Never signal a PID from a stale file: it may now belong to another app.
         return dict(saved, state="interrupted", socket=None, token=None)
+
+
+def wait_ended(app, session, timeout=15):
+    """Follow a session until it has ended (or another has taken its place); its last known state after `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while session.get("state") in ACTIVE and time.monotonic() < deadline:
+        time.sleep(0.05)
+        now = control(app)
+        if now.get("session_id") != session.get("session_id"): return dict(session, state="stopped")
+        session = now
+    return session
 
 
 def update_session_blocker(state):
@@ -572,6 +586,10 @@ def session_logs_only(directory):
     return True
 
 
+class LaunchStopped(Exception):
+    """The app was stopped while its launch was still being prepared."""
+
+
 class Session:
     def __init__(self, app, package, uid, session_id=None):
         self.app = app
@@ -596,7 +614,17 @@ class Session:
 
     def snapshot(self):
         with self.lock:
-            return dict(self.data, elapsed_seconds=round(time.monotonic() - self.started, 2))
+            return dict(self.data, elapsed_seconds=round(time.monotonic() - self.started, 2),
+                        stop_requested=self.stop.is_set())
+
+    def check(self):
+        """Called throughout a launch's preparation, wherever giving up leaves the app as it was."""
+        if self.stop.is_set(): raise LaunchStopped()
+
+    def begin(self, phase, **changes):
+        """Start the next step of the preparation, unless the app was stopped meanwhile."""
+        self.check()
+        self.update(phase=phase, **changes)
 
     def update(self, **changes):
         with self.lock:
@@ -701,7 +729,9 @@ class Session:
         return 0 if reason == "closed" else code
 
     def __exit__(self, kind, error, traceback):
-        if error is not None or self.data["state"] == "preparing":
+        if isinstance(error, LaunchStopped):
+            self.update(state="stopped", exit_code=143, ended_at=time.time())
+        elif error is not None or self.data["state"] == "preparing":
             self.update(state="failed", exit_code=1, error=str(error) if error else "App did not start",
                         ended_at=time.time())
         self.closed.set()

@@ -100,6 +100,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - When an app crashes, the library says why, such as "The app tried to pick a photo, and Bifrost can't do that yet." It
   used to say it knew no cause, even when the log had one. **Copy report** in **Last session** copies the details for a bug
   report, with your CPU and graphics card but without your user name, mail address or web addresses.
+- **Stop** works right away on an app that's still starting. It used to finish getting the app ready first, which could take
+  over ten seconds, while the button went back to **Stop** as if you hadn't pressed it.
 - **Open saved files** in an app's menu and in the Library menu opens what your apps saved to `~/Bifrost`.
 - **About Bifrost** in the Library menu shows the version, the projects Bifrost relies on and their licenses. The AppImage now
   includes the full license texts of everything it brings, and installs them too.

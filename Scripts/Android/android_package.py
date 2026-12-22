@@ -644,13 +644,14 @@ def verify_media(root, metadata):
         raise ValueError("Installed media linker namespace was modified")
 
 
-def verify_installed(package, app, metadata):
-    """Shared integrity gate for Activity launch and native-library diagnostics."""
+def verify_installed(package, app, metadata, check=lambda: None):
+    """Shared integrity gate for Activity launch and native-library diagnostics. `check` is called between files; it may raise."""
     code = metadata["guest_code"]
     if not re.fullmatch("/data/app/" + re.escape(package) + r"-[0-9a-f]{24}", code):
         raise ValueError("Invalid installed code path")
     root = app / "rootfs"
     for path, value in metadata["files"].items():
+        check()
         if digest(root / code.lstrip("/") / path) != value:
             raise ValueError(f"Installed package was modified: {path}")
     for remote, value in metadata["runtime_files"].items():
@@ -675,7 +676,7 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
         raise ValueError("Invalid package name")
     close_state_to_others(state)
     app = state / package
-    from android_sessions import Session, app_id, prune_session_logs
+    from android_sessions import LaunchStopped, Session, app_id, prune_session_logs
     from android_managed import cancel_optimizer
     # A finished session may still be compiling the app for this launch's benefit: stop it rather than refuse.
     with app_lock(app, blocking=False, on_busy=lambda: cancel_optimizer(app / "managed")):
@@ -684,21 +685,25 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
         preflight.require_arm64(abi for report in metadata.get("packages", []) for abi in report.get("abis", []))
         prune_session_logs(app)
         uid = app_id(state, package)
-        with Session(app, package, uid, session_id) as session:
-            return launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
-                                  emu_args, timeout, trace_apk, trace_after, trace_duration, session)
+        try:
+            with Session(app, package, uid, session_id) as session:
+                return launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
+                                      emu_args, timeout, trace_apk, trace_after, trace_duration, session)
+        except LaunchStopped:
+            print(f"{package} was stopped before it opened", flush=True)
+            return 143
 
 
 def launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
                    emu_args, timeout, trace_apk, trace_after, trace_duration, session):
-    session.update(phase="Verifying installed files")
+    session.begin("Verifying installed files")
     launcher = metadata["launcher"]
     if launcher["kind"] == "managed_activity":
         if frames:
             raise ValueError("--frames is a NativeActivity redraw bound; use --timeout for managed apps")
         # A provisioned system app (microG) runs from its priv-app directory in the managed root.
         code, root = (metadata["guest_code"], None) if metadata.get("system") \
-            else verify_installed(package, app, metadata)
+            else verify_installed(package, app, metadata, session.check)
         from android_managed import launch_managed
         return launch_managed(app, metadata, code, root, emu, no_jit,
                               window_plugin, emu_args, timeout, trace_apk, trace_after, trace_duration, session)
@@ -718,7 +723,7 @@ def launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
     relative = "lib/arm64/lib" + library + ".so"
     if relative not in metadata["files"]:
         raise ValueError("NativeActivity has no packaged ARM64 entry library")
-    code, root = verify_installed(package, app, metadata)
+    code, root = verify_installed(package, app, metadata, session.check)
     command = [str(emu), *emu_args]
     if no_jit:
         command += ["--no-jit"]
@@ -1170,11 +1175,13 @@ def main():
     add_launch_options(starter)
     listing = commands.add_parser("list", aliases=["apps"], help="show installed apps and live sessions")
     listing.add_argument("--json", action="store_true")
-    for name, text in (("status", "show whether an app is running"), ("stop", "ask a running app to stop"),
+    for name, text in (("status", "show whether an app is running"), ("stop", "stop an app, also while it is starting"),
                        ("logs", "print the end of an app's session log"), ("resume", "bring a backgrounded app back")):
         command = commands.add_parser(name, help=text)
         command.add_argument("package")
-        if name == "status": command.add_argument("--json", action="store_true")
+        if name in ("status", "stop"): command.add_argument("--json", action="store_true")
+        if name == "stop":
+            command.add_argument("--wait", action="store_true", help="return once the app has stopped (or after 15 seconds)")
         if name == "logs":
             command.add_argument("--lines", type=int, default=80)
             command.add_argument("--logd", action="store_true")
@@ -1280,10 +1287,11 @@ def main():
                 if not apps: print("No apps installed. Use install <APK/APKM> or open launcher.")
             return 0
         if args.command in ("status", "stop", "logs", "resume"):
-            from android_sessions import control
+            from android_sessions import control, wait_ended
             if not PACKAGE.fullmatch(args.package) or not (args.state_root / args.package / "package.json").is_file():
                 raise ValueError("Package is not installed: " + args.package)
             value = control(args.state_root / args.package, args.command if args.command in ("stop", "resume") else "status")
+            if args.command == "stop" and args.wait: value = wait_ended(args.state_root / args.package, value)
             if args.command == "resume" and (value.get("error") or value.get("state") != "running"):
                 raise ValueError(value.get("error", "App is not running"))
             if args.command == "logs":
@@ -1293,7 +1301,7 @@ def main():
                 from collections import deque
                 with Path(path).open(errors="replace") as log:
                     print("".join(deque(log, maxlen=args.lines)), end="")
-            elif args.command == "status" and args.json: print(json.dumps(value))
+            elif args.command in ("status", "stop") and args.json: print(json.dumps(value))
             else:
                 print(f"{args.package}: {'stop requested' if args.command == 'stop' and value['state'] in ('running', 'preparing', 'stopping') else value['state']}"
                       f" (pid={value.get('pid') or '-'}, exit={value.get('exit_code')})")

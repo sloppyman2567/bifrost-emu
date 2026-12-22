@@ -149,7 +149,7 @@ command's options, and a package name, part of one, or an app's title is enough 
 | `start` | Start apps in the background. |
 | `list` (`apps`) | Installed apps and what each is doing. |
 | `status` | Whether an app is running. |
-| `stop` | Ask a running app to stop. |
+| `stop` | Stop an app, also one that is still starting. `--wait` returns once it has stopped, `--json` prints its session. |
 | `resume` | Bring a backgrounded app back. |
 | `logs` | The end of an app's session log. |
 | `config` | Show or change an app's saved settings (see [per-app settings](#per-app-settings)). |

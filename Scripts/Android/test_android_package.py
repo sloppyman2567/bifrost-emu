@@ -2478,10 +2478,34 @@ class LauncherLibraryTests(unittest.TestCase):
             log.write_text(""); app["session"].update(state="exited", exit_code=0); self.window.update_drawer(force=True)
             self.assertFalse(self.window.copy_report.isVisible())                   # nothing went wrong
 
+    def test_stop_shows_at_once_and_until_the_app_has_ended(self):
+        from android_launcher import card_state
+        self.settle(lambda: not self.window.refreshing)
+        ran = []
+        self.window.command = lambda args, done=None, env=None, progress=None: ran.append((args, done))
+        self.window.apps = [self.app(1, state="preparing", session_id="a" * 32)]; self.window.render(True)
+        card = self.window.cards["org.fixture.g1"]
+        self.assertEqual((card.action.text(), card.action.isEnabled()), ("Stop", True))
+        self.window.refresh()                                              # a listing is under way when Stop is pressed
+        card.action.click()
+        self.assertEqual((card.action.text(), card.action.isEnabled(), card.line.text()), ("Stopping…", False, "Stopping"))
+        self.assertEqual([args for args, _ in ran], [["list", "--json"], ["stop", "org.fixture.g1", "--wait", "--json"]])
+        ran[1][1](0, json.dumps(self.app(1, state="stopped", session_id="a" * 32)["session"]) + "\n")
+        self.assertEqual((card.action.text(), card.action.isEnabled()), ("Play", True))
+        ran[0][1](0, json.dumps([self.app(1, state="preparing", session_id="a" * 32)]))      # older than the stop: dropped
+        self.assertEqual(card.action.text(), "Play")
+        self.assertEqual(ran[2][0], ["list", "--json"])                     # and asked again
+        ran[2][1](0, json.dumps([self.app(1, state="stopped", session_id="a" * 32)]))
+        self.assertEqual((card.action.text(), len(ran)), ("Play", 3))
+        for state in ("preparing", "running", "stopping"):                  # stopped from a terminal, or slow to end
+            rule = card_state(self.app(1, state=state, stop_requested=True))
+            self.assertEqual((rule["text"], rule["enabled"]), ("Stopping…", False), state)
+
     def test_polling_slows_when_idle_and_stops_while_minimized(self):
         from android_launcher import poll_wait
         self.assertEqual((poll_wait(True, True, True), poll_wait(False, True, False), poll_wait(False, False, True),
                           poll_wait(False, False, False)), (None, 1.5, 1.5, 10.0))
+        self.settle(lambda: not self.window.refreshing)
         refreshed = []
         self.window.refresh = lambda: refreshed.append(1)
         def tick(minimized, active, age, running=False):
@@ -3382,6 +3406,31 @@ class SessionResultTests(unittest.TestCase):
                 prune_session_logs(redirect)
             read.assert_not_called()
 
+    def test_stopping_an_app_that_is_still_starting_ends_the_launch_at_once(self):
+        import threading
+        from android_sessions import control, wait_ended
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary); app = state / "org.bifrost.fixture"; app.mkdir()
+            (app / "package.json").write_text(json.dumps(dict(package=app.name, launcher={})))
+            preparing, results = threading.Event(), []
+            def prepare(*args):
+                session = args[-1]
+                session.begin("Preparing Android runtime"); preparing.set()
+                for _ in range(1500): session.check(); time.sleep(0.01)      # a long preparation, 15 s
+                self.fail("the launch went on after the stop")
+            with patch.object(package, "launch_session", side_effect=prepare):
+                launch = threading.Thread(target=lambda: results.append(package.launch(app.name, state, Path("/unused"))))
+                launch.start(); self.assertTrue(preparing.wait(5))
+                self.assertFalse(control(app)["stop_requested"])
+                asked = time.monotonic(); answer = control(app, "stop")
+                self.assertEqual((answer["state"], answer["stop_requested"]), ("preparing", True))   # what the library shows
+                ended = wait_ended(app, answer)
+                self.assertLess(time.monotonic() - asked, 2)
+                launch.join(5)
+            self.assertEqual((ended["state"], ended["exit_code"], results), ("stopped", 143, [143]))
+            self.assertNotIn("error", ended)
+            with package.app_lock(app, blocking=False): pass             # it can be started again
+
     def test_live_log_rollover_preserves_final_close_marker_and_target(self):
         from android_sessions import BoundedLog, Session
         with tempfile.TemporaryDirectory() as temporary:
@@ -3823,7 +3872,7 @@ class MicrogDexoptTests(unittest.TestCase):
         self.state = self.work / "state"
         self.env = {"BOOTCLASSPATH": "/system/framework/framework.jar"}
         self.compiles, self.fail = [], False
-        def tool(root, emu, env, no_jit, binary, *args, timeout):
+        def tool(root, emu, env, no_jit, binary, *args, timeout, check=None):
             odex = next(a for a in args if a.startswith("--oat-file=")).split("=", 1)[1]
             self.compiles.append(Path(odex).name)
             if self.fail:
@@ -3895,7 +3944,7 @@ class DexoptCacheTests(unittest.TestCase):
         self.env = {"BOOTCLASSPATH": "/system/framework/framework.jar"}
         self.write_runtime()
         self.compiles = 0
-        def tool(root, emu, env, no_jit, binary, *args, timeout):
+        def tool(root, emu, env, no_jit, binary, *args, timeout, check=None):
             if binary.endswith("dex2oat64"):
                 self.compiles += 1
                 for name in ("base.odex", "base.vdex", "base.art"):
@@ -3914,6 +3963,35 @@ class DexoptCacheTests(unittest.TestCase):
 
     def compile(self):
         self.managed.dexopt(self.work, self.root, self.metadata, self.code, Path("/unused"), self.env)
+
+    def test_a_stopped_compile_leaves_no_code_and_runs_again(self):
+        from android_sessions import LaunchStopped
+        output = self.root / self.code.lstrip("/") / "oat/arm64"
+        def stopped(root, emu, env, no_jit, binary, *args, timeout, check=None):
+            (output / "base.odex").write_bytes(b"half written")
+            raise LaunchStopped()
+        with patch.object(self.managed, "run_guest_tool", side_effect=stopped), self.assertRaises(LaunchStopped):
+            self.compile()
+        self.assertEqual(list(output.iterdir()), [])
+        self.compile(); self.assertEqual(self.compiles, 1)
+
+    def test_a_guest_tool_ends_when_the_launch_is_stopped(self):
+        from android_sessions import LaunchStopped
+        self.mock.stop()
+        try:
+            tool = self.work / "emulator"; pid = self.work / "pid"
+            tool.write_text(f"#!/bin/sh\necho $$ > {pid}\necho out; echo err >&2\n[ \"$4\" = quick ] && exit 3\nexec sleep 30\n"); tool.chmod(0o755)
+            run = lambda name, check: self.managed.run_guest_tool(self.root, tool, {}, False, name, timeout=20, check=check)
+            result = run("quick", lambda: None)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (3, b"out\n", b"err\n"))
+            def check():
+                if pid.exists() and time.monotonic() - began > 0.3: raise LaunchStopped()
+            pid.unlink(); began = time.monotonic()
+            with self.assertRaises(LaunchStopped): run("slow", check)
+            self.assertLess(time.monotonic() - began, 5)
+            self.assertFalse(Path(f"/proc/{pid.read_text().strip()}").exists())
+        finally:
+            self.mock.start()
 
     def test_unrelated_settings_hit_cache_but_compilation_inputs_invalidate(self):
         self.compile(); self.assertEqual(self.compiles, 1)
@@ -3968,7 +4046,7 @@ class DexoptCacheTests(unittest.TestCase):
         current.parent.mkdir(parents=True); current.write_bytes(b"session profile")
         outputs = self.root / self.code.lstrip("/") / "oat/arm64"
         merge = {"code": 1, "dex2oat": None}
-        def tool(root, emu, env, no_jit, binary, *args, timeout):
+        def tool(root, emu, env, no_jit, binary, *args, timeout, check=None):
             if binary.endswith("profman"):
                 staged = next(a for a in args if a.startswith("--reference-profile-file="))
                 (root / staged.split("=", 1)[1].lstrip("/")).write_bytes(b"merged profile " + str(self.compiles).encode())
@@ -4203,6 +4281,43 @@ class SettingsIdentityTests(unittest.TestCase):
             (root / managed.PARSE_CACHE / "entry.bin").write_bytes(b"x")
             dex.write_text("launcher version four")
             self.assertFalse((prepare() / managed.PARSE_CACHE).exists())
+
+    def test_a_launch_stopped_at_any_point_leaves_the_app_as_it_was(self):
+        import android_managed as managed
+        from android_sessions import LaunchStopped
+        with tempfile.TemporaryDirectory(prefix="bifrost-stopped-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            managed_runtime_patches(patches)
+            def prepare(check=lambda: None):
+                return managed.prepare_root(app, metadata, code, None, framework, work / "art", adapters, dex, check=check)[0]
+            root = prepare()
+            save = root / "data/user/0/org.bifrost.fixture/save"; save.write_text("saved game"); save.chmod(0o640)
+            closed = save.parent / "closed"; closed.mkdir(); (closed / "file").write_text("kept"); (closed / "file").chmod(0o600)
+            closed.chmod(0o500)                       # a directory the app made read-only: its files are linked, never chmodded
+            stamp = app / "managed/runtime.json"
+            def tree():
+                return {str(path.relative_to(root)): (path.lstat().st_mode, path.lstat().st_ino) for path in root.rglob("*")}
+            def stop_at(count):
+                calls = [0]
+                def check():
+                    calls[0] += 1
+                    if calls[0] == count: raise LaunchStopped()
+                return check, calls
+            for change in (None, "launcher version two"):      # a launch that reuses the runtime, then one that rebuilds it
+                if change: dex.write_text(change)
+                before, record, stops = tree(), stamp.read_bytes(), 0
+                while True:
+                    check, calls = stop_at(stops + 1)
+                    try: prepare(check)
+                    except LaunchStopped: stops += 1
+                    else: break
+                    self.assertEqual((tree(), stamp.read_bytes()), (before, record), f"stopped at check {stops}")
+                    self.assertEqual([path.name for path in (app / "managed").iterdir() if path.name.startswith((".", "prev"))], [])
+                self.assertGreater(stops, 3)
+                self.assertEqual((save.read_text(), (closed / "file").read_text()), ("saved game", "kept"))
+            self.assertNotEqual(stamp.read_bytes(), record)    # the last one was carried through
+            closed.chmod(0o700)
 
     def test_a_rebuilt_runtime_carries_the_guests_storage_by_link_not_by_copy(self):
         import android_managed as managed

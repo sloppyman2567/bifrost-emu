@@ -93,6 +93,9 @@ def card_state(app, pending=None):
     if pending:
         return {"action": pending, "enabled": False, "badge": None,
                 "text": "Starting…" if pending == "play" else "Stopping…"}
+    if state in ACTIVE and app["session"].get("stop_requested"):   # it says so until it has ended, whoever asked
+        return {"action": "stop", "enabled": False, "badge": "Starting" if state in ("preparing", "starting") else "Running",
+                "text": "Stopping…"}
     if state in ("preparing", "starting"):
         return {"action": "stop", "enabled": True, "badge": "Starting", "text": "Stop"}
     if state == "running":
@@ -161,9 +164,9 @@ def activity_line(app, now=None, live=False):
     `live` counts a running session in seconds, for the hero, where it ticks."""
     now = time.time() if now is None else now
     session = app["session"]; state = session.get("state", "stopped"); started = session.get("started_at")
-    if state == "running" and started:
+    if state == "running" and started and not session.get("stop_requested"):
         return ("Playing for " + playing_span(now - started) if live else "Running for " + span(now - started)), ""
-    if state in ACTIVE: return STATES.get(state, state), ""
+    if state in ACTIVE: return STATES["stopping" if session.get("stop_requested") else state], ""
     if state in FAILED + ("exited",) and (ending := session_ending(session)): return ending[0], "problem"
     if started: return "Played " + clock(started, now), ""
     return "Not played yet", ""
@@ -1778,7 +1781,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             from android_steam import is_steamos
             self.steamos = is_steamos()
             self.jobs, self.pending, self.cards = set(), {}, {}
-            self.refreshing, self.apps, self.columns = False, [], 0
+            self.refreshing, self.outdated, self.apps, self.columns = False, False, [], 0
             self.checking_updates = False
             self.icons_scanned = None
             self.warned = ""   # the last warning Asgard printed before its output, shown once
@@ -2405,13 +2408,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                                            "--emu", str(self.emu), *args])
 
         def refresh(self):
-            if self.refreshing or self.checking_updates: return
-            self.refreshing, self.polled = True, time.monotonic()
+            """List the apps again. Asked for while a listing is under way, that one's answer may be older than what just
+            changed: it is dropped and the apps are listed once more."""
+            if self.checking_updates: return
+            if self.refreshing: self.outdated = True; return
+            self.refreshing, self.outdated, self.polled = True, False, time.monotonic()
             requested_state = self.state
             def loaded(code, output):
                 self.refreshing = False
                 if self.checking_updates: return  # no icon refresh or app activity while the installer can replace files
-                if requested_state != self.state: self.refresh(); return
+                if requested_state != self.state or self.outdated: self.refresh(); return
                 try:
                     if code: raise ValueError(short_error(output))
                     # System apps (microG's sign-in window) are not games.
@@ -2567,7 +2573,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             """Poll the library, less often when nothing is happening and not at all when minimized."""
             busy = bool(self.pending) or any(a["session"].get("state") in ACTIVE for a in self.apps)
             wait = poll_wait(self.isMinimized() or not self.isVisible(), self.isActiveWindow(), busy)
-            if wait is not None and time.monotonic() - self.polled >= wait: self.refresh()
+            if wait is not None and not self.refreshing and time.monotonic() - self.polled >= wait: self.refresh()
             if self.big: self.clock.setText(time_of_day(time.localtime()))
 
         def sort_setting(self):
@@ -2730,12 +2736,19 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def stop_app(self, app):
             package = app["package"]
+            app["session"] = dict(app["session"], stop_requested=True)
             self.pending[package] = "stop"; self.render()
             def stopped(code, output):
                 self.pending.pop(package, None)
                 if code: self.show_notice(f"Couldn't stop {app['label']}: {short_error(output)}", error=True, package=package)
+                else:
+                    try: ended = json_output(output)[0]
+                    except ValueError: ended = None
+                    listed = self.app(package)
+                    if listed and isinstance(ended, dict): listed["session"] = ended; self.render(); self.update_drawer()
                 self.refresh()
-            self.command(["stop", package], stopped)
+            # It returns once the app has stopped, so the card says "Stopping…" until then and Play right after.
+            self.command(["stop", package, "--wait", "--json"], stopped)
 
         def configure(self, app):
             if not PACKAGE.fullmatch(app["package"]): return
