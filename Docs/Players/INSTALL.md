@@ -4,19 +4,30 @@ Already installed? [Play an Android game](ANDROID_APK.md) · [Update](#update) �
 
 ## Install
 
-**Already built?** Run `make install-local` (equivalent to `sh install.sh --reuse-build` or option **3**) to
-install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads, unless an
-Android part is missing or out of date: then it lists them and asks whether to build them.
-Use `sh install.sh --reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
-missing. From a Git checkout it also warns if the build's recorded source files differ, or it can't verify
-an older build. The warning doesn't start a build. Run `make` yourself, then repeat the install command.
-Local C/C++ build files count too; unrelated files and documentation don't. The check is an advisory, not a
-reproducible-build guarantee. If Make says it has nothing to do but the warning remains (for example,
-after restoring old timestamps), run `make -B` to rebuild.
-Without a terminal to ask on, it stops before copying anything: run `make android-provision`, then
-repeat the install command.
-If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
-with `type -a bifrost-emu asgard`.
+### The installer AppImage
+
+This is the easiest way. Download the file that ends in `x86_64.AppImage` from the
+[newest release](https://github.com/sloppyman2567/bifrost-emu/releases/latest). It includes Python, Qt, Java and SDL3,
+and needs glibc 2.38 or newer (Ubuntu 24.04, Fedora 39, Debian 13 or later) and working OpenGL drivers.
+Allow it to run as a program in your file manager and open it, or run it from its folder:
+
+```bash
+chmod +x Bifrost-Installer-*-x86_64.AppImage
+./Bifrost-Installer-*-x86_64.AppImage
+```
+
+The default folder is `~/.local`. You don’t need an administrator password there.
+Choose **Bifrost + Asgard** for Android games or **Bifrost** for ARM64 Linux apps only.
+For Android, allow about 7 GB of free space during setup, including the 1.1 GB image download.
+The installer checks the install folder and the download cache separately if they’re on different drives.
+Updates can reuse files and may need less space.
+
+**Show details** opens the log. **Stop** interrupts setup. Start again to resume downloads.
+After a first install, choose **Launch Asgard** to add a game. After an update, close and reopen Asgard.
+Choose **Uninstall** to remove Bifrost. Your Android apps and saves stay on this PC.
+The terminal options are `--cli` and `--uninstall`. Linux libraries are separate.
+
+### Build from source
 
 For Android games, use an x86_64 Linux desktop with working graphics drivers, Git, Make and Python 3.12+.
 Expect a 1.3 GB Android download. Allow several GB of free space for setup, plus room for your games.
@@ -45,6 +56,22 @@ See [APK files, updates and settings](ANDROID_APK.md). On SteamOS, Asgard can pr
 The build asks for `sudo` if packages are missing, then installs Bifrost and Asgard under `~/.local`.
 The PATH line works in this terminal. Add it to your shell's startup file to keep it.
 [Other install methods](#other-ways-to-install) include Debian packages and a system-wide install.
+
+### Install a build you already have
+
+Run `make install-local` (equivalent to `sh install.sh --reuse-build` or option **3**) to
+install the existing Bifrost and Asgard files under `~/.local`. No AppImage, builds, or downloads, unless an
+Android part is missing or out of date: then it lists them and asks whether to build them.
+Use `sh install.sh --reuse-build --emulator` if you only want Bifrost. The installer tells you if anything is
+missing. From a Git checkout it also warns if the build's recorded source files differ, or it can't verify
+an older build. The warning doesn't start a build. Run `make` yourself, then repeat the install command.
+Local C/C++ build files count too; unrelated files and documentation don't. The check is an advisory, not a
+reproducible-build guarantee. If Make says it has nothing to do but the warning remains (for example,
+after restoring old timestamps), run `make -B` to rebuild.
+Without a terminal to ask on, it stops before copying anything: run `make android-provision`, then
+repeat the install command.
+If commands still resolve to `/usr/local`, put `~/.local/bin` first on PATH and check
+with `type -a bifrost-emu asgard`.
 
 ### Only running Linux programs?
 
@@ -206,28 +233,6 @@ asgard launcher
 ```
 
 If the parent folder has several versions, use the exact new filenames instead of the wildcards.
-
-### The installer AppImage
-
-Check [releases](https://github.com/sloppyman2567/bifrost-emu/releases) for an AppImage that matches the version you want.
-If there isn't one, [build it from source](../Development/BUILDING.md#the-installer-appimage). It includes Python, Qt, Java and SDL3,
-and needs glibc 2.38 or newer and working OpenGL drivers. Run it from its folder:
-
-```bash
-chmod +x Bifrost-Installer-*-x86_64.AppImage
-./Bifrost-Installer-*-x86_64.AppImage
-```
-
-The default folder is `~/.local`. You don’t need an administrator password there.
-Choose **Bifrost + Asgard** for Android games or **Bifrost** for ARM64 Linux apps only.
-For Android, allow about 7 GB of free space during setup, including the 1.1 GB image download.
-The installer checks the install folder and the download cache separately if they’re on different drives.
-Updates can reuse files and may need less space.
-
-**Show details** opens the log. **Stop** interrupts setup. Start again to resume downloads.
-After a first install, choose **Launch Asgard** to add a game. After an update, close and reopen Asgard.
-Choose **Uninstall** to remove Bifrost. Your Android apps and saves stay on this PC.
-The terminal options are `--cli` and `--uninstall`. Linux libraries are separate.
 
 ### For all users, under /usr/local
 

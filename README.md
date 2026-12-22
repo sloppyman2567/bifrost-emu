@@ -31,8 +31,17 @@ For ARM64 Linux programs, use **bifrost-emu** directly.
 
 Already installed? [Open a game in Asgard](Docs/Players/ANDROID_APK.md).
 
-For Android, you'll need x86_64 Linux with SSE4.1 and FMA3, Git, Make and Python 3.12+.
-Allow about 1.3 GB for the Android download. [Check requirements or choose another install method](Docs/Players/INSTALL.md).
+Download the installer (the file that ends in `x86_64.AppImage`) from the
+[newest release](https://github.com/sloppyman2567/bifrost-emu/releases/latest), allow it to run as a program and open it.
+You'll need x86_64 Linux with glibc 2.38 or newer, a CPU with SSE4.1 and FMA3, and about 7 GB of free space for Android.
+[Check requirements or choose another install method](Docs/Players/INSTALL.md).
+
+Drop an APK, APKM, APKS or XAPK into the library, select the game and choose **Play**.
+To install and play directly, run `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
+
+### Build from source
+
+You'll also need Git, Make and Python 3.12+.
 
 ```bash
 git clone https://github.com/sloppyman2567/bifrost-emu && cd bifrost-emu
@@ -42,9 +51,6 @@ asgard launcher
 ```
 
 Already built and provisioned the checkout? Run `make install-local` (option **3** in `sh install.sh`) to copy it to `~/.local` without an AppImage, a rebuild, or a download.
-
-Drop an APK, APKM, APKS or XAPK into the library, select the game and choose **Play**.
-To install and play directly, run `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
 
 **Only running ARM64 Linux programs?** Use `sh install.sh` instead of `make bootstrap` and choose **1**.
 Use the same PATH line. For a static binary, run `bifrost-emu ./program-arm64`. For a dynamically linked

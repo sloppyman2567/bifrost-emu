@@ -1,10 +1,10 @@
 <div class="hero">
-  <span class="badge">$version Release</span>
+  <a class="badge" href="${url}changelog/">Version $version</a>
   <h1>Play Android games on your Linux PC</h1>
   <p>Open an APK and play with your mouse or controller. No phone or virtual machine needed.</p>
   <div class="actions">
-    <a class="button primary" href="${url}games/">Check compatibility</a>
-    <a class="button" href="${url}install/">Install from source</a>
+    <a class="button primary" href="${url}install/">Install Bifrost</a>
+    <a class="button" href="${url}games/">See which games work</a>
     <a class="button" href="${url}changelog/">What’s new</a>
   </div>
   <div class="facts">
@@ -14,9 +14,9 @@
   <div class="previews">
 $gameplay
     <figure class="wide">
-      <a href="${url}images/asgard-library.png"><img src="${url}images/asgard-library.png" width="1024" height="620"
-        alt="Asgard library with four app icons and Subway Surfers selected"></a>
-      <figcaption>Asgard’s gamepad view. See the <a href="${url}games/">current ratings</a> for updated results.</figcaption>
+      <a href="${url}images/asgard-library.webp"><img src="${url}images/asgard-library.webp" width="$library_width" height="$library_height"
+        alt="$library_alt" decoding="async"></a>
+      <figcaption>Asgard, the library your games live in</figcaption>
     </figure>
   </div>
 </div>
@@ -39,7 +39,7 @@ $gameplay
 </section>
 
 <section id="games" aria-labelledby="games-title">
-  <h2 id="games-title">Android and Linux games that run</h2>
+  <h2 id="games-title">Games that run</h2>
   <p class="lead">$summary</p>
   <ul class="names">
 $playable_names

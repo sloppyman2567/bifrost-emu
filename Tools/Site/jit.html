@@ -36,27 +36,17 @@
     <div><h3>Warm helper processes</h3><p>Android starts an app's helper processes by forking a prepared process. Each
     child keeps the parent's translations, so it starts out running native code.</p></div>
   </div>
-  <p class="small" style="margin-top: 24px">Experimental and off by default: a disk cache that reuses translations from a
+  <p class="small">Experimental and off by default: a disk cache that reuses translations from a
   previous launch. A background thread saves the code while the program runs. Code loaded from the cache is compiled again, with more
   optimization, once it runs often.</p>
 </section>
 
 <section id="performance" aria-labelledby="performance-title">
   <h2 id="performance-title">How fast</h2>
-  <p class="lead">Recent FrostJIT changes cut CPU time for RGB JPEG decoding by about 4–6% in one comparison
-  and for Paeth-filtered PNG decoding by 2–3% in another. Whole zstd runs changed by less than 1%.
-  See the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#image-decoding-and-compression">workloads and measurements</a>.</p>
-  <p>In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#melon-sandbox-startup">offline Melon Sandbox tests</a>,
-  the first frame took about 17 seconds with an empty disk cache and 13 with a populated one.
-  The cache has a cost too. In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">Android CoreMark</a>,
-  replay ran about 5% slower than leaving it off. Both tests are from before 2.2.0 changed how the cache is saved.</p>
-  <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">December 15 comparison</a>,
-  FrostJIT scored about 3% above Waydroid's ARM translator on Android CoreMark. It was faster on three smaller loops,
-  and Waydroid was still well ahead on two floating-point ones. The two use different loaders, so this isn't a pure JIT comparison.</p>
-  <p>For a matched <code>-O2</code> comparison, see the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#linux-coremark-at--o2-one-thread">Linux results</a>.
-  In an earlier CoreMark comparison on $host ($measured), the development build ran
-  <strong>$vs_qemu times</strong> as many iterations per second as QEMU's user-mode emulator, and <strong>$vs_native%</strong> of what
-  the same program does when it is compiled for the PC itself.</p>
+  <p class="lead">In CoreMark, a processor benchmark, FrostJIT ran <strong>$vs_qemu times</strong> as many iterations per second as QEMU’s
+  user-mode emulator, and <strong>$vs_native%</strong> of what the same program does when it’s compiled for the PC itself.
+  That was a development build on $host ($measured).
+  There’s also a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#linux-coremark-at--o2-one-thread">comparison with matched <code>-O2</code> builds</a>.</p>
   <figure class="chart">
     <figcaption id="coremark-title">CoreMark iterations per second (higher is better)</figcaption>
     <table class="bars" aria-labelledby="coremark-title">
@@ -66,6 +56,18 @@ $coremark_rows
       </tbody>
     </table>
   </figure>
+  <h3 class="table-title">Against Waydroid</h3>
+  <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">December 15 comparison</a>,
+  FrostJIT scored about 3% above Waydroid's ARM translator on Android CoreMark. It was faster on three smaller loops,
+  and Waydroid was still well ahead on two floating-point ones. The two use different loaders, so this isn't a pure JIT comparison.</p>
+  <h3 class="table-title">Loading and decoding</h3>
+  <p>In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#melon-sandbox-startup">offline Melon Sandbox tests</a>,
+  the first frame took about 17 seconds with an empty disk cache and 13 with a populated one.
+  The cache has a cost too. In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">Android CoreMark</a>,
+  replay ran about 5% slower than leaving it off. Both tests are from before 2.2.0 changed how the cache is saved.</p>
+  <p>Recent FrostJIT changes cut CPU time for RGB JPEG decoding by about 4–6% in one comparison
+  and for Paeth-filtered PNG decoding by 2–3% in another. Whole zstd runs changed by less than 1%.
+  See the <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#image-decoding-and-compression">workloads and measurements</a>.</p>
   <h3 class="table-title">CoreMark across threads (updated December 16, 2026)</h3>
   <p>Each score is the median of three runs, in total iterations per second. The Linux benchmarks use the same
   CoreMark source and Clang <code>-O3</code> on both architectures; QEMU wasn't timed in this run.
@@ -101,6 +103,6 @@ $bench_rows
 <section aria-labelledby="more-title">
   <h2 id="more-title">Read more</h2>
   <p class="lead">The <a href="$repo/blob/main/External/frostjit/Docs/JIT.md">JIT guide</a> describes how it works for contributors,
-  and <a href="$repo/blob/main/Docs/archive/JIT-history.md">its history</a> records each change with its measurements.
+  and <a href="$repo/blob/main/External/frostjit/Docs/archive/JIT-history.md">its history</a> records each change with its measurements.
   The JIT needs an x86_64 CPU with SSE4.1 and FMA3; see the <a href="${url}install/">install page</a>.</p>
 </section>

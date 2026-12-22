@@ -9,8 +9,8 @@ Each table row's status is checked against Scripts/Android/compatibility.json, a
 rather than publish a page that disagrees with it. Writes one index.html per page, sitemap.xml
 (submitted in Search Console: a project page's robots.txt is not read, only the domain root's) and
 the screenshots (WebP; needs Pillow) to the output directory (default build/site), with the icon from
-Assets/Branding, the Asgard preview and the Search Console verification files kept beside this
-script (google<token>.html, unchanged).
+Assets/Branding, the library's picture (asgard-library.png) and the Search Console verification files
+(google<token>.html, unchanged) kept beside this script.
 
 Environment: SITE_URL (default from GITHUB_REPOSITORY, else the project's Pages address).
 """
@@ -28,7 +28,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/sloppyman2567/bifrost-emu"
 DESCRIPTION = ("Free, open-source emulator that runs Android games from an APK and ARM64 Linux apps on x86_64 Linux. "
-               "JIT, Android 15 and your own GPU. Experimental source build v{version}.")
+               "JIT, Android 15 and your own GPU. Experimental, version {version}.")
+LIBRARY_ALT = "The Asgard library with eight Android games, each marked Playable"
 
 
 def site_url():
@@ -84,6 +85,12 @@ def status_of(text):
     return "starts"
 
 
+def readable(date):
+    """An ISO date the way the changelog page writes it: Dec 21, 2026."""
+    day = datetime.date.fromisoformat(date)
+    return f"{day:%b} {day.day}, {day.year}"
+
+
 LABELS = {"playable": "Playable", "flaky": "Flaky", "blocked": "Blocked", "tested": "Tested", "starts": "Starts"}
 
 
@@ -130,14 +137,17 @@ def games(compat):
 
     # Launcher records distinguish editions and individual games grouped in the guide.
     # Use their actual observations once, rather than repeating the guide's account.
+    # Playable ones come first, then by name; the Linux programs keep the guide's order.
     linux_rows = rows
     rows = []
-    for app in compat["apps"].values():
+    order = ("playable", "flaky", "starts", "blocked")
+    for app in sorted(compat["apps"].values(), key=lambda app: (order.index(app["status"]) if app["status"] in order else len(order),
+                                                                app["name"].casefold())):
         name = html.escape(app["name"])
         if app.get("page"):
             name = f'<a href="{REPO}/blob/main/{html.escape(app["page"])}">{name}</a>'
         version = f' · v{html.escape(app["tested_version"])}' if app.get("tested_version") else ""
-        metadata = f'Android{version} · {html.escape(app["checked"])}'
+        metadata = f'Android{version} · {readable(app["checked"])}'
         result = html.escape(app["evidence"])
         notes = app.get("notes", [])
         for note in notes:
@@ -161,7 +171,7 @@ def games(compat):
             raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json flaky")
         if app["status"] == "blocked" and found[0] not in ("blocked", "playable"):
             raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json blocked")
-    text = " ".join(summary.group(0).split())
+    text = " ".join(summary.group(0).split()).replace(summary.group(2), readable(summary.group(2)), 1)
     return summary, inline(text), "\n".join(rows), playable
 
 
@@ -221,23 +231,40 @@ def screenshots(output, url):
                 # A gameplay loop is already sized and encoded for the page: re-encoding would keep one frame.
                 width, height = image.size
                 shutil.copyfile(source, images / f"{stem}.webp")
+                image.seek(0)
+                image.convert("RGBA").save(images / f"{stem}-still.webp", quality=80, method=6)
             else:
                 image = image.convert("RGB")
                 image.thumbnail((960, 960))
                 image.save(images / f"{stem}.webp", quality=80, method=6)
                 width, height = image.size
         figure = '<figure class="wide">' if animated else "<figure>"
+        # People who ask for less motion get a still of the loop.
+        still = f'<picture><source media="(prefers-reduced-motion: reduce)" srcset="{url}images/{stem}-still.webp">'
         if animated and not hero:  # shown at the top of the home page, so not lazy
-            hero = (f'  <figure class="wide hero-shot"><img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
-                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"><figcaption>{html.escape(caption)}</figcaption></figure>')
+            hero = (f'    <figure class="wide hero-shot">{still}<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
+                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"></picture><figcaption>{html.escape(caption)}</figcaption></figure>')
         picture = (f'<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
                    f'height="{height}" loading="lazy" decoding="async">')
-        if not animated:  # a tile is cropped to 16:9, so it links to the whole picture
+        if animated:
+            picture = still + picture + "</picture>"
+        else:  # a tile is cropped to 16:9, so it links to the whole picture
             picture = f'<a href="{url}images/{stem}.webp">{picture}</a>'
         shots.append(f"    {figure}{picture}<figcaption>{html.escape(caption)}</figcaption></figure>")
     if not shots:
         raise SystemExit("Docs/Players/SCREENSHOTS.md has no screenshots")
     return "\n".join(shots), hero
+
+
+def library_picture(images):
+    """The library's picture for the home page (WebP, with its size) and for link previews (PNG: not every site shows WebP there)."""
+    from PIL import Image
+    with Image.open(Path(__file__).with_name("asgard-library.png")) as image:
+        image = image.convert("RGB")
+        image.save(images / "asgard-library.webp", quality=85, method=6)
+        preview = image.resize((1200, round(image.height * 1200 / image.width)), Image.LANCZOS)
+        preview.save(images / "asgard-library.png", optimize=True)
+        return image.size, preview.size
 
 
 def main():
@@ -253,7 +280,7 @@ def main():
     args.output.mkdir(parents=True)
     summary, summary_html, rows, playable = games(compat)
     shots, gameplay = screenshots(args.output, url)
-    shutil.copyfile(Path(__file__).with_name("asgard-library.png"), args.output / "images/asgard-library.png")
+    library, og = library_picture(args.output / "images")
     preview = url + "images/asgard-library.png"
     branding = ROOT / "Assets/Branding"
     shutil.copyfile(branding / "bifrost-emu-icon.svg", args.output / "icon.svg")
@@ -265,7 +292,7 @@ def main():
         "@type": "SoftwareApplication", "@id": url + "#software", "name": "bifrost-emu",
         "alternateName": "Bifrost", "applicationCategory": "UtilitiesApplication", "applicationSubCategory": "Emulator",
         "operatingSystem": "Linux (x86_64)", "softwareRequirements": "x86_64 Linux with SSE4.1 and FMA3",
-        "softwareVersion": version, "description": description, "url": url, "downloadUrl": REPO,
+        "softwareVersion": version, "description": description, "url": url, "downloadUrl": REPO + "/releases/latest",
         "installUrl": url + "install/", "codeRepository": REPO, "license": "https://unlicense.org/",
         "isAccessibleForFree": True, "image": preview,
         "featureList": ["Run Android games and apps from an APK on Linux", "Run ARM64 (AArch64) Linux programs on x86_64",
@@ -295,7 +322,7 @@ def main():
         main = string.Template(Path(__file__).with_name(name).read_text()).substitute(url=url, repo=REPO, **values)
         page = string.Template(Path(__file__).with_name("layout.html").read_text()).substitute(
             title=html.escape(title), description=html.escape(description), canonical=url + path, url=url, repo=REPO,
-            og_image=preview, icon=icon, nav=links(pages[:3]), more=links(pages[3:] + technical), panel=panel,
+            og_image=preview, og_width=og[0], og_height=og[1], og_alt=LIBRARY_ALT, icon=icon, nav=links(pages[:3]), more=links(pages[3:] + technical), panel=panel,
             json_ld=json.dumps(structured, separators=(",", ":")).replace("</", "<\\/"), version=html.escape(version), main=main)
         target = args.output / path / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -303,9 +330,9 @@ def main():
     names = "\n".join(f"    <li>{html.escape(name)}</li>" for name in playable)
     render("home.html", "Run Android Games and ARM64 Apps on Linux | bifrost-emu", "", description, json_ld,
            version=html.escape(version), games=summary.group(1), playable=summary.group(3), summary=summary_html,
-           playable_names=names, gameplay=gameplay)
-    install_description = ("Install bifrost-emu on Linux: build the emulator and Android runtime from source, plus Debian, "
-                           "Ubuntu and Bazzite steps to run Android APKs and ARM64 apps.")
+           playable_names=names, gameplay=gameplay, library_width=library[0], library_height=library[1], library_alt=LIBRARY_ALT)
+    install_description = ("Install bifrost-emu on Linux with the AppImage installer or from source, add an Android APK and play. "
+                           "Also covers Debian, Ubuntu and Bazzite.")
     render("install.html", "Install bifrost-emu: Android APK Emulator for Linux", "install/", install_description,
            page_ld("WebPage", "Install bifrost-emu", "install/", install_description))
     changelog_description = "What changed in bifrost-emu: short release notes for Asgard, FrostJIT, and ARM64 Linux apps."
@@ -330,7 +357,7 @@ def main():
     games_description = lead + joined(listed) + "."
     render("games.html", "Android Games That Run on Linux: bifrost-emu List", "games/", games_description,
            page_ld("CollectionPage", "bifrost-emu game compatibility", "games/", games_description),
-           games=summary.group(1), playable=summary.group(3), checked=summary.group(2), rows=rows)
+           games=summary.group(1), playable=summary.group(3), checked=readable(summary.group(2)), rows=rows)
     # Search Console's HTML-file verification: served as downloaded, next to the page.
     for verification in sorted(Path(__file__).parent.glob("google*.html")):
         if not re.fullmatch(r"google[0-9a-f]{16}\.html", verification.name) or \

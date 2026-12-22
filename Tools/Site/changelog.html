@@ -1,7 +1,9 @@
 <div class="release-page">
-  <header>
+  <header class="page-head">
     <h1>Changelog</h1>
-    <p>What’s new in Bifrost.</p>
+    <nav class="jump" aria-label="Versions">
+      <a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+    </nav>
   </header>
   <article id="v2-2-0" aria-labelledby="version-2-2-0-title">
     <header class="release-version">
@@ -17,6 +19,7 @@
       <li>Some work that Unity games do constantly costs less: setting bits that are already set, changing one lane of a vector, and adding neighbouring lanes.</li>
       <li>More values stay in registers around vector code, conversions and short calls.</li>
       <li>Fixed ARM instructions that gave wrong results without an error. Floating-point math now follows the rounding mode a program picks, programs that read the CPU’s timer directly get the time instead of 0, and <code>dc zva</code> clears memory.</li>
+      <li>Fixed a rare mix of instructions that made a loop read or write the wrong address. It could affect Android apps and Linux programs.</li>
       <li>Instructions that FrostJIT doesn’t support now stop the program with an illegal instruction error, as on a real CPU, instead of being skipped.</li>
       <li>Bifrost no longer crashes when another program shortens a file that the guest has mapped.</li>
     </ul>
@@ -40,6 +43,9 @@
       <li>On a desktop, the library now opens in a normal window with the grid of games and the search box. In Steam’s Game Mode it opens full screen in the gamepad layout. If you already picked a layout, it stays. To switch, choose <strong>Gamepad layout</strong> or <strong>Desktop layout</strong> in the library menu.</li>
       <li>In the gamepad layout, the button hints, menus, settings and clock grow with the screen, and busy game art no longer hides the compatibility icons.</li>
       <li>The gamepad layout starts with the game you played last and remembers its own sort order.</li>
+      <li>When an app crashes, the library tells you why more often. <strong>Copy report</strong> in <strong>Last session</strong> copies the details for a bug report, without your user name, mail address or web addresses.</li>
+      <li><strong>Open saved files</strong> opens what your apps saved. <strong>About Bifrost</strong> shows the version and the licenses of everything it uses.</li>
+      <li>The installer says what it’s really doing, and only lists Android steps when it has to set up Android. It unpacks the Android image once, so setup finishes sooner.</li>
       <li>The updates window now fits its whole message instead of cutting off the top and bottom lines.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>. <a href="${url}games/">Check your game’s compatibility</a>.</p>

@@ -62,7 +62,9 @@ graphics/audio adapters.
   in the `Docs/Players/COMPATIBILITY.md` row (the site shows it as the row's details), `compatibility.json` and the README's games count
   and badge; the site build fails if the table and `compatibility.json` disagree. The JIT page reads `Docs/Development/PERFORMANCE.md` (the
   CoreMark date and host sentence, the one-thread table with one Native and one QEMU row, the threads table and the `bench_*` table); keep their headers when re-measuring. The site's
-  screenshots are the images listed in `Docs/Players/SCREENSHOTS.md`.
+  screenshots are the images listed in `Docs/Players/SCREENSHOTS.md`. `Tools/Site/asgard-library.png` is the real library window drawn
+  offscreen at twice its size; redraw it when the desktop layout changes, and the build makes the page's and link previews' copies.
+  The site, README and install guide offer the released AppImage first and building from source second.
 - Setup scripts find host tools through `Scripts/Setup/find-host-tools.sh` and download through
   `download_progress.fetch`. The setup step list in `Scripts/Android/android_provisioning.py` stays in step with
   the Makefile's `android-provision` and `install-asgard.py`.
