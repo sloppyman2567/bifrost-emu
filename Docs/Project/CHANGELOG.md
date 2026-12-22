@@ -8,6 +8,14 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.2.1] — the app library fits the Steam Deck's screen (2026-12-22)
+
+- The app library no longer cuts off or squeezes its title and buttons on a small screen, such as a Steam Deck's in Desktop
+  Mode. When there's no room, **Steam shortcut…** and **Updates…** move out of the way. You'll find them in **Library menu**.
+- On a small screen, the library opens maximized the first time.
+- App settings scroll when they're taller than the screen, so **Save** and **Cancel** are always there. Scrolling with the
+  mouse wheel no longer changes a setting under the pointer.
+
 ## [2.2.0] — Firefox, files shared with your desktop and less stutter on AMD cards (2026-12-22)
 
 ### Highlights

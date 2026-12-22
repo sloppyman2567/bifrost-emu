@@ -263,6 +263,7 @@ namespace arm64emu {
 //   What keeps it from being production grade is in Docs/Project/roadmap.md.
 // 2.2.0 (2026-12-22): Android apps without most memory-bounds checks, ETC2 textures decoded on the GPU for OpenGL ES apps on AMD,
 //   a disk cache that records in the background and less overhead in hot Unity code; see CHANGELOG.md.
-constexpr const char* VERSION  = "2.2.0";
+// 2.2.1 (2026-12-22): the Asgard library and its app settings fit small screens such as the Steam Deck's.
+constexpr const char* VERSION  = "2.2.1";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu
