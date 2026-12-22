@@ -378,14 +378,16 @@ class UpdateDialogTests(unittest.TestCase):
         root = Path("/usr/local/share/bifrost/asgard")
         call_status = update.select_release(update.Install("system", Path("/usr/local")), [release()])
         for response, expected in ((call_status, "sudo make install"), (update.UpdateError("Offline"), "Offline")):
-            found = []
+            found, clipped = [], []
             def close_when_ready():
                 dialog = self.application.activeModalWidget()
                 if dialog is None or not dialog.isVisible():
                     return
                 label = dialog.findChild(QLabel)
                 if expected in label.text():
+                    self.application.processEvents()      # the layout answers the new text
                     found.append([b.text() for b in dialog.findChildren(QPushButton) if b.isVisible()])
+                    clipped.append(label.height() < label.heightForWidth(label.width()))
                     dialog.reject()
                 elif time.monotonic() - started > 5:
                     dialog.reject()
@@ -398,6 +400,7 @@ class UpdateDialogTests(unittest.TestCase):
                 installer.assert_not_called()
             timer.stop(); timer.timeout.disconnect(); timer.deleteLater(); self.application.processEvents()
             self.assertEqual(found, [["Release page…", "Update instructions…", "Close"]])
+            self.assertEqual(clipped, [False])            # the window opened for one line and cut longer text off
 
 
 if __name__ == "__main__":

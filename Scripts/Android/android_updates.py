@@ -379,7 +379,7 @@ def installer_result(status, path, root, code):
 def dialog(parent, root, blocker):
     """The launcher starts one bounded worker per choice; workers never touch Qt or open the installer."""
     from android_gamepad import focus_ring
-    from qt_binding.QtCore import QTimer, Qt, QUrl
+    from qt_binding.QtCore import QEvent, QTimer, Qt, QUrl
     from qt_binding.QtGui import QDesktopServices
     from qt_binding.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
 
@@ -396,9 +396,22 @@ def dialog(parent, root, blocker):
             else:
                 event.ignore()
 
+        def event(self, event):
+            handled = super().event(event)
+            if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):    # new text, a button shown, another width
+                self.fit()
+            return handled
+
+        def fit(self):
+            """Room for every button and the whole message: a layout does not grow a window for a wrapped label's new lines."""
+            box = self.layout()
+            if box is None:
+                return
+            self.setMinimumWidth(max(540, box.totalMinimumSize().width()))
+            self.setMinimumHeight(box.totalHeightForWidth(self.width()))
+
     window = Updates(parent)
     window.setWindowTitle("Bifrost updates")
-    window.setMinimumWidth(540)
     focus_ring(window)
     layout = QVBoxLayout(window)
     message = QLabel(); message.setWordWrap(True)

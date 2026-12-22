@@ -1890,7 +1890,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return True
 
         def fit_empty_hint(self):
-            self.empty_hint.setFixedHeight(self.empty_hint.heightForWidth(self.empty_hint.maximumWidth()))
+            self.empty_hint.setFixedHeight(max(0, self.empty_hint.heightForWidth(self.empty_hint.maximumWidth())))   # -1: no text yet
 
         def fit_cinema(self):
             """Size the gamepad layout to the window: the tiles to a share of its height, and the name and the type with them."""
