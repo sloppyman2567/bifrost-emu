@@ -15,6 +15,9 @@ using namespace arm64emu;
 int main() {
     Emulator emu;
     GuestDebugger& debugger = emu.debugger();
+    // This test never calls fork(), so it hands back what a refused one does: no child to register, only the lock to release.
+    CPU forking;
+    constexpr int kNoChild = -1;
 
     rlimit original{};
     if (getrlimit(RLIMIT_NPROC, &original) != 0) { std::perror("getrlimit"); return 1; }
@@ -40,12 +43,12 @@ int main() {
     // The contract: nothing escapes and the caller goes on to fork.
     debugger.before_fork();
     setrlimit(RLIMIT_NPROC, &original);
-    debugger.fork_return(false); // parent side: unlock for the next fork
+    debugger.fork_return(kNoChild, forking);  // unlock for the next fork
 
     // With the limit lifted the same path has to work, so the failure must not have left the
     // service or the fork lock wedged.
     debugger.before_fork();
-    debugger.fork_return(false);
+    debugger.fork_return(kNoChild, forking);
 
     // Several threads of one process can fork at once: Bionic's and musl's vfork() skip the
     // atfork lock that serializes libc fork(), and libcore's Runtime.exec uses vfork. Only a
@@ -62,7 +65,7 @@ int main() {
                 ready.fetch_add(1);
                 while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
                 fresh.before_fork();
-                fresh.fork_return(false);
+                fresh.fork_return(kNoChild, forking);
             });
         while (ready.load() < kCallers) std::this_thread::yield();
         go.store(true, std::memory_order_release);
