@@ -131,6 +131,7 @@ public final class ManagedLauncher {
     private static final FrameworkAppWidgets appWidgets = new FrameworkAppWidgets(packages, displays);
     private static final FrameworkRoles roles = new FrameworkRoles(packages);
     private static final FrameworkShortcuts shortcuts = new FrameworkShortcuts(packages);
+    private static final FrameworkUriGrants uriGrants = new FrameworkUriGrants(packages);
     private static final FrameworkAlarms alarms = new FrameworkAlarms(packages);
     private static final FrameworkAccounts accounts = new FrameworkAccounts(packages);
     private static final FrameworkLocation location = new FrameworkLocation(packages);
@@ -716,6 +717,7 @@ public final class ManagedLauncher {
         appWidgets.install(services);
         roles.install(services);
         shortcuts.install(services);
+        uriGrants.install(services);
         // The runner provisions one writable emulated volume for user 0.
         // Android 15's VolumeInfo.buildStorageVolume uses the same path for
         // both app and internal access to an emulated volume.

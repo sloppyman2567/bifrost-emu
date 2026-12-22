@@ -1802,6 +1802,21 @@ public final class ManagedServiceBatch {
         checks++;
     }
 
+    // ContentResolver's saved URI permissions, which Firefox lists before each download: this session keeps none, and
+    // ContentResolver calls the service without a null check.
+    private static void uriGrants(Context context) throws Exception {
+        android.content.ContentResolver resolver = context.getContentResolver();
+        check(resolver.getPersistedUriPermissions().isEmpty(), "no saved URI permission");
+        check(resolver.getOutgoingPersistedUriPermissions().isEmpty(), "no URI permission given away");
+        android.net.Uri folder = android.net.Uri.parse("content://org.bifrost.absent/tree/1");
+        denied(() -> resolver.takePersistableUriPermission(folder, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        denied(() -> resolver.releasePersistableUriPermission(folder, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        Object service = endpoint("uri_grants", "android.app.IUriGrantsManager");
+        denied(() -> invoke(service, "getUriPermissions", "org.bifrost.absent", true, true));
+        denied(() -> invoke(service, "getGrantedUriPermissions", NAME, 0));
+        checks++;
+    }
+
     // AppWidgetManager.getInstalledProvidersForProfile, which Roblox calls: the caller's own profile lists no providers.
     private static void appWidgets(Context context) throws Exception {
         Object widgets = endpoint("appwidget", "com.android.internal.appwidget.IAppWidgetService");
@@ -2455,7 +2470,7 @@ public final class ManagedServiceBatch {
         staticAudioTracks();
         audioEffects();
         notifications(context, packages); audio(context); nativeServices(); power(context); wifi(context); connectivity(context);
-        uiMode(context); permissions(context); appOps(context, packages); appWidgets(context); roles(context); shortcuts(context);
+        uiMode(context); permissions(context); appOps(context, packages); appWidgets(context); roles(context); shortcuts(context); uriGrants(context);
         lockScreenFlagsAndPlatformPackage(context);
         battery(context); vibratorAndKeyguard(context); usageAndNetworkStats(context); mediaLocaleLegacyAuth(context); batteryFromSupplies(context); clipboard(context, packages);
         alarmsAccountsLocation(context);

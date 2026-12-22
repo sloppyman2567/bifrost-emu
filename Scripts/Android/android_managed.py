@@ -66,6 +66,7 @@ LAUNCHER_SOURCES = ("ManagedLauncher.java", "ManagedZygote.java", "ActivityProbe
                     "Framework/FrameworkDeviceIdle.java", "Framework/FrameworkMediaRouter.java",
                     "Framework/FrameworkTelephony.java", "Framework/FrameworkPackageChecksums.java",
                     "Framework/FrameworkAppWidgets.java", "Framework/FrameworkRoles.java", "Framework/FrameworkShortcuts.java", "Framework/FrameworkCursors.java",
+                    "Framework/FrameworkUriGrants.java",
                     "Framework/FrameworkUsageStats.java", "Framework/FrameworkNetworkStats.java", "Framework/FrameworkMediaMetrics.java",
                     "Framework/FrameworkLocales.java", "Framework/FrameworkLegacyPermissions.java", "Framework/FrameworkAuth.java", "Framework/FrameworkSharedLibraries.java",
                     "Framework/FrameworkKeystore.java")
