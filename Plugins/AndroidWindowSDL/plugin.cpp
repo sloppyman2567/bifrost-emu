@@ -82,11 +82,32 @@ int32_t set_clipboard(void *instance, const char *utf8, uint32_t length) {
   catch (const std::bad_alloc &) { return -ENOMEM; }
   catch (...) { return -EIO; }
 }
+int32_t clipboard_image_offered(void *instance) {
+  return static_cast<AndroidWindowBackend *>(instance)->clipboard_image_offered() ? 1 : 0;
+}
+int32_t read_clipboard_image(void *instance, const void **png, uint32_t *length) {
+  static std::string picture;  // valid until the next call, as the ABI allows
+  try {
+    const int result = static_cast<AndroidWindowBackend *>(instance)->read_clipboard_image(picture);
+    if (result) return result;
+    if (picture.size() > BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX) return -EFBIG;
+    *png = picture.data(); *length = static_cast<uint32_t>(picture.size());
+    return 0;
+  } catch (const std::bad_alloc &) { return -ENOMEM; }
+  catch (...) { return -EIO; }
+}
+int32_t set_clipboard_image(void *instance, const void *png, uint32_t length) {
+  if (!png || length > BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX) return -EINVAL;
+  try {
+    return static_cast<AndroidWindowBackend *>(instance)->set_clipboard_image(std::string(static_cast<const char *>(png), length));
+  } catch (const std::bad_alloc &) { return -ENOMEM; }
+  catch (...) { return -EIO; }
+}
 const bifrost_android_window_plugin_v2 api = {
     BIFROST_ANDROID_WINDOW_ABI_V2, sizeof(api), "sdl3-egl-plugin",
     create, destroy, open, close, resize, binding, poll, show_popup, remove_popup,
     set_text_input, poll_text, set_task_visible, set_cursor, nullptr,
-    poll_clipboard, set_clipboard};
+    poll_clipboard, set_clipboard, clipboard_image_offered, read_clipboard_image, set_clipboard_image};
 }
 extern "C" __attribute__((visibility("default")))
 const bifrost_android_window_plugin_v2 *bifrost_android_window_plugin_get_api(uint32_t host_abi) {

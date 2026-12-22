@@ -131,6 +131,26 @@ int main() {
     send("clipboard");
     CHECK(first->poll_clipboard(text) == 0);  // an empty clipboard is not reported
     CHECK(first->set_clipboard("app text") == 0);
+    // A picture is only announced, once, and only without text beside it; our own is not announced to us.
+    setenv("BIFROST_TEST_SDL_PICTURE", "pixels", 1);
+    send("clipboard");
+    CHECK(!first->clipboard_image_offered() && first->poll_clipboard(text) == 0);
+    CHECK(first->clipboard_image_offered() && !first->clipboard_image_offered());
+    CHECK(first->read_clipboard_image(text) == 0 && text == "pixels");
+    setenv("BIFROST_TEST_SDL_WINDOW_FLAGS", "unfocused", 1);
+    CHECK(first->read_clipboard_image(text) == -EACCES && first->set_clipboard_image("app pixels") == -EACCES);
+    unsetenv("BIFROST_TEST_SDL_WINDOW_FLAGS");
+    CHECK(first->set_clipboard_image("app pixels") == 0 && first->set_clipboard_image("newer pixels") == 0);
+    send("clipboard-own");
+    send("window:focus");
+    CHECK(first->poll_clipboard(text) == 0 && !first->clipboard_image_offered());
+    send("clipboard");
+    CHECK(first->poll_clipboard(text) == 0 && first->clipboard_image_offered());
+    setenv("BIFROST_TEST_SDL_CLIPBOARD", "text beside it", 1);
+    send("clipboard");
+    CHECK(first->poll_clipboard(text) == 1 && !first->clipboard_image_offered());
+    unsetenv("BIFROST_TEST_SDL_PICTURE");
+    CHECK(first->read_clipboard_image(text) == -ENOENT);
     unsetenv("BIFROST_TEST_SDL_CLIPBOARD");
     unsetenv("BIFROST_TEST_SDL_EVENT");
   }
@@ -194,7 +214,7 @@ int main() {
 #endif
   // Opening keeps the requested desktop size: no host resize follows creation.
   CHECK(contents(log) == "video-init\nwindow-create\ngamepad-init\nvideo-init\nwindow-create\ngamepad-init\nwindow-icon\nload\n"
-                       "create\ncreate\ncopy app text\ndestroy\ngamepad-quit\nwindow-destroy\nvideo-quit\n");
+                       "create\ncreate\ncopy app text\npicture image/png app pixels\npicture image/png newer pixels\ndestroy\ngamepad-quit\nwindow-destroy\nvideo-quit\n");
   CHECK(second->resize(320, 240, false) == 0);
   second.reset();
   CHECK(contents(log).find("resize\ndestroy\nunload\ngamepad-quit\nwindow-destroy\nvideo-quit\n") != std::string::npos);

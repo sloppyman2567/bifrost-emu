@@ -86,6 +86,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   `~/Pictures/Bifrost`. Files don't take up space twice, and Bifrost never replaces a file you already have.
 - Picking a photo or file in an app, for example to upload it, opens your desktop's file window. It used to close
   Firefox. The app only gets copies of the files you choose, so it can't change the originals.
+- You can copy and paste pictures between Android apps and your desktop, not just text. It follows the same setting, now called
+  **Share the clipboard with the desktop**. An app only gets a picture from your clipboard when you paste it.
 - Selecting text on a page, or choosing a download from the long-press menu, no longer closes Firefox.
 - When a picture drawn by a helper process or by the CPU changes size, it's drawn again at the new size. An app could close
   when you made its window bigger.

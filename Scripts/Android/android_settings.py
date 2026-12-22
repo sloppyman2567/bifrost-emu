@@ -74,8 +74,9 @@ KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_
         "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "amd_etc2", "clipboard", "notifications",
         "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
-# renderer name on an AMD GPU without ETC2 (off sets BIFROST_ANDROID_AMD_ETC2=0). clipboard is on by default: text copied in the app or on the desktop is shared while the
-# app's window has focus (off sets BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
+# renderer name on an AMD GPU without ETC2 (off sets BIFROST_ANDROID_AMD_ETC2=0). clipboard is on by default: text and
+# pictures copied in the app or on the desktop are shared while the app's window has focus (off sets
+# BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
 # sign-in (android_google); unset, only an app that already holds the account does.
 SWITCHES = ("amd_etc2", "window_stats", "menu_entry", "clipboard", "google_account")
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}

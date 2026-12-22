@@ -127,7 +127,16 @@ public final class ManagedLauncher {
     private static final FrameworkKeyguard keyguard = new FrameworkKeyguard(packages);
     private static final FrameworkKeystore keystore = new FrameworkKeystore();
     private static final FrameworkClipboard clipboard =
-            new FrameworkClipboard(packages, () -> windowOpen, ManagedLauncher::copyToDesktop);
+            new FrameworkClipboard(packages, () -> windowOpen, new FrameworkClipboard.Desktop() {
+                @Override public void text(String text) { copyToDesktop(text); }
+                @Override public void picture(java.io.FileDescriptor png) throws Exception {
+                    if (!windowOpen) return;
+                    try (ParcelFileDescriptor file = ParcelFileDescriptor.dup(png)) {
+                        int result = shareClipboardImage(file.getFd());
+                        if (result != 0) throw new java.io.IOException("The desktop did not take the picture (" + result + ")");
+                    }
+                }
+            });
     private static final FrameworkAppWidgets appWidgets = new FrameworkAppWidgets(packages, displays);
     private static final FrameworkRoles roles = new FrameworkRoles(packages);
     private static final FrameworkShortcuts shortcuts = new FrameworkShortcuts(packages);
@@ -166,7 +175,23 @@ public final class ManagedLauncher {
         if (utf8.length <= CLIPBOARD_MAX) shareClipboard(utf8);
     }
 
-    private static void desktopClipboardChanged() {
+    // Ops 37 and 38: the desktop clipboard's picture into a file, a PNG (its size), and the app's copied one.
+    private static native int readClipboardImage(int fd);
+    private static native int shareClipboardImage(int fd);
+
+    private static ParcelFileDescriptor desktopPicture() throws Exception {
+        java.io.FileDescriptor file = android.system.Os.memfd_create("desktop-clipboard", 0);
+        try {
+            ParcelFileDescriptor png = ParcelFileDescriptor.dup(file);
+            int result = readClipboardImage(png.getFd());
+            if (result > 0) return png;
+            png.close();
+            throw new java.io.IOException("No picture on the desktop's clipboard (" + result + ")");
+        } finally { android.system.Os.close(file); }
+    }
+
+    private static void desktopClipboardChanged(boolean picture) {
+        if (picture) { clipboard.fromDesktop(ManagedLauncher::desktopPicture); return; }
         byte[] utf8 = new byte[CLIPBOARD_MAX];
         int length = takeClipboard(utf8);
         if (length > 0) clipboard.fromDesktop(new String(utf8, 0, length, java.nio.charset.StandardCharsets.UTF_8));
@@ -2127,7 +2152,7 @@ public final class ManagedLauncher {
                         if (event[0] == 0x101) gamepads.deviceEvent(event, KeyCharacterMap.VIRTUAL_KEYBOARD);
                         else if (event[0] == 0x102) activities.windowVisible(event[4] != 0, event[12]);
                         else if (event[0] == 0x103) themeChanged(event[4] != 0);
-                        else if (event[0] == 0x104) desktopClipboardChanged();
+                        else if (event[0] == 0x104) desktopClipboardChanged(event[4] != 0);
                         else if (!activities.isBackground()) dispatch(root, event);
                     }
                     activities.update();

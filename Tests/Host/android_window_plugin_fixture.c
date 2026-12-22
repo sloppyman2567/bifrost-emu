@@ -265,13 +265,41 @@ static int32_t set_clipboard(void *instance, const char *utf8, uint32_t length) 
     record(line);
     return 0;
 }
+/* The desktop's picture in the "clipboard-picture" mode: 1x1, opaque 336699. */
+static const unsigned char picture[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49,
+    0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x30, 0x4e, 0x9b, 0x09, 0x00, 0x02, 0x02, 0x01, 0x33, 0x68, 0x7a, 0x31, 0xf8,
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+static int32_t clipboard_image_offered(void *instance) {
+    static int told;
+    (void)instance;
+    return mode("clipboard-picture") && !told++;
+}
+static int32_t read_clipboard_image(void *instance, const void **png, uint32_t *length) {
+    (void)instance;
+    if (mode("clipboard-picture-empty")) return 0;
+    if (!mode("clipboard-picture")) return -ENOENT;
+    record("picture-read");
+    *png = picture; *length = sizeof(picture);
+    return 0;
+}
+static int32_t set_clipboard_image(void *instance, const void *png, uint32_t length) {
+    (void)instance;
+    char line[64];
+    snprintf(line, sizeof(line), "picture %s", length > 8 && !memcmp(png, picture, 8) ? "png" : "other");
+    record(line);
+    return 0;
+}
 const bifrost_android_window_plugin_v2 *bifrost_android_window_plugin_get_api(uint32_t host_abi) {
     static bifrost_android_window_plugin_v2 api;
     if (host_abi != BIFROST_ANDROID_WINDOW_ABI_V2 || mode("null-api")) return NULL;
     api = (bifrost_android_window_plugin_v2){2, sizeof(api), "c-fixture",
         create, destroy, open_window, close_window, resize, binding, poll_window,
         show_popup, remove_popup, set_text_input, poll_text, set_task_visible, set_cursor, poll_gamepad,
-        poll_clipboard, set_clipboard};
+        poll_clipboard, set_clipboard, clipboard_image_offered, read_clipboard_image, set_clipboard_image};
+    // The clipboard's text without its picture (before clipboard_image_offered was appended).
+    if (mode("no-picture")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, clipboard_image_offered);
     // Everything but the clipboard (before poll_clipboard was appended).
     if (mode("no-clipboard")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, poll_clipboard);
     // Everything but gamepads (before poll_gamepad was appended).

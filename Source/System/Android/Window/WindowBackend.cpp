@@ -16,6 +16,7 @@
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <deque>
 #include <dlfcn.h>
 #include <map>
@@ -78,7 +79,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(AddEventWatch) X(RemoveEventWatch) \
   X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
   X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
-  X(GetClipboardText) X(SetClipboardText) X(free)
+  X(GetClipboardText) X(SetClipboardText) X(HasClipboardData) X(GetClipboardData) X(SetClipboardData) X(free)
 // libSDL3.so.0 from the system; else the copy Tools/Fetch/fetch-sdl3.py builds for hosts without SDL3:
 // <prefix>/lib/bifrost beside an installed emulator, or Tools/sdl3/lib in the checkout above the executable.
 void *open_sdl3() {
@@ -874,6 +875,7 @@ public:
     const bool carried = length > 0 && length <= BIFROST_WINDOW_CLIPBOARD_MAX;
     if (carried) text.assign(raw, length);
     sdl_.free(raw);
+    clipboard_image_ = length == 0 && !clipboard_own_ && sdl_.HasClipboardData(kClipboardImage);
     return carried ? 1 : 0;
 #else
     (void)text;
@@ -890,6 +892,38 @@ public:
     return -ENOTSUP;
 #endif
   }
+#if defined(BIFROST_USE_SDL3)
+  bool clipboard_image_offered() override { return std::exchange(clipboard_image_, false); }
+  int read_clipboard_image(std::string &png) override {
+    if (!window_) return -ENODEV;
+    if (!(sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS)) return -EACCES;
+    if (!sdl_.HasClipboardData(kClipboardImage)) return -ENOENT;
+    size_t length = 0;
+    void *raw = sdl_.GetClipboardData(kClipboardImage, &length);
+    if (!raw) return fail("GetClipboardData");
+    png.assign(static_cast<const char *>(raw), length);
+    sdl_.free(raw);
+    return 0;
+  }
+  int set_clipboard_image(std::string png) override {
+    if (!window_) return -ENODEV;
+    if (!(sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS)) return -EACCES;
+    // SDL asks for the bytes whenever a program pastes and releases them when the clipboard changes, also after a failure.
+    const char *type = kClipboardImage;
+    if (!sdl_.SetClipboardData(
+            [](void *held, const char *wanted, size_t *size) -> const void * {
+              const auto *picture = static_cast<const std::string *>(held);
+              const bool ours = wanted && !std::strcmp(wanted, kClipboardImage);
+              *size = ours ? picture->size() : 0;
+              return ours ? picture->data() : nullptr;
+            },
+            [](void *held) { delete static_cast<std::string *>(held); },
+            new std::string(std::move(png)), &type, 1))
+      return fail("SetClipboardData");
+    clipboard_own_ = true;
+    return 0;
+  }
+#endif
   bool window_info(arm64emu::window_stats::WindowInfo &info) override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return false;
@@ -1417,6 +1451,7 @@ private:
       // while focused arrives as an update (our own sets are marked as ours). poll_clipboard reads it.
       if (e.type == SDL_EVENT_CLIPBOARD_UPDATE) {
         clipboard_stale_ = clipboard_stale_ || !e.clipboard.owner;
+        clipboard_own_ = clipboard_own_ && e.clipboard.owner;
         continue;
       }
       if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED && e.window.windowID == id) clipboard_stale_ = true;
@@ -2068,6 +2103,9 @@ private:
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open
   bool clipboard_stale_ = false;  // the desktop clipboard may have changed since poll_clipboard last read it
+  static constexpr const char *kClipboardImage = "image/png";
+  bool clipboard_image_ = false;  // poll_clipboard found another program's picture; clipboard_image_offered tells it once
+  bool clipboard_own_ = false;    // the clipboard still holds the picture set_clipboard_image put there
   // Wheel, pinch and middle-drag gestures: their synthetic fingers wait in pending_ for the next polls.
   WheelGestures gestures_;
   std::deque<AndroidWindowEvent> pending_;

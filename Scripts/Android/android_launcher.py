@@ -595,9 +595,9 @@ def settings_dialog(window, app, settings):
             self.network = QComboBox()
             for name, text in zip(NETWORKS, ("Follow this computer", "Offline")): self.network.addItem(text, name)
             self.network.setCurrentIndex(max(0, self.network.findData(settings.get("network", "auto"))))
-            self.clipboard = QCheckBox("Share copied text with the desktop")
+            self.clipboard = QCheckBox("Share the clipboard with the desktop")
             self.clipboard.setChecked(settings.get("clipboard", True))
-            self.clipboard.setToolTip("Copy on the desktop and paste in the app, or the other way round, while the app's window "
+            self.clipboard.setToolTip("Copy text or a picture on the desktop and paste it in the app, or the other way round, while the app's window "
                                       "has focus. A focused app can read what you last copied, passwords included")
             network_row = QHBoxLayout(); network_row.setSpacing(8)  # one row: the dialog fits 720 units, as below
             network_row.addWidget(self.network); network_row.addWidget(self.clipboard); network_row.addStretch(1)
@@ -801,7 +801,7 @@ def settings_dialog(window, app, settings):
                     choice("Network", self.network), choice("Window", self.window_mode),
                     choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller), choice("Frame rate", self.frame_rate),
                     toggle("Decode ETC2 textures on the GPU (AMD)", self.amd_etc2),
-                    toggle("Share copied text with the desktop", self.clipboard), choice("Notifications", self.notifications),
+                    toggle("Share the clipboard with the desktop", self.clipboard), choice("Notifications", self.notifications),
                     toggle("Show in the desktop's application menu", self.menu)]
             if managed: rows += [toggle("Let this app use your Google account", self.google),
                                  choice("Android emulator flag", self.emulator), choice("Time conversion", self.bionic_time)]

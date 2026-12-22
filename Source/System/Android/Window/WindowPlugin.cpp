@@ -36,6 +36,11 @@ public:
       api_.poll_clipboard = nullptr;
       api_.set_clipboard = nullptr;
     }
+    if (!api_.clipboard_image_offered || !api_.read_clipboard_image || !api_.set_clipboard_image) {
+      api_.clipboard_image_offered = nullptr;
+      api_.read_clipboard_image = nullptr;
+      api_.set_clipboard_image = nullptr;
+    }
   }
   ~PluginWindowBackend() override {
     if (instance_) {
@@ -71,6 +76,24 @@ public:
     if (!api_.set_clipboard) return -ENOTSUP;
     if (text.size() > BIFROST_WINDOW_CLIPBOARD_MAX || text.find('\0') != std::string::npos) return -EINVAL;
     return status(api_.set_clipboard(instance_, text.c_str(), static_cast<uint32_t>(text.size())));
+  }
+  bool clipboard_image_offered() override {
+    return api_.clipboard_image_offered && api_.clipboard_image_offered(instance_) == 1;
+  }
+  int read_clipboard_image(std::string &png) override {
+    if (!api_.read_clipboard_image) return -ENOTSUP;
+    const void *bytes = nullptr;
+    uint32_t length = 0;
+    const int32_t result = api_.read_clipboard_image(instance_, &bytes, &length);
+    if (result) return status(result);
+    if (!bytes || !length || length > BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX) return -EPROTO;
+    png.assign(static_cast<const char *>(bytes), length);
+    return 0;
+  }
+  int set_clipboard_image(std::string png) override {
+    if (!api_.set_clipboard_image) return -ENOTSUP;
+    if (png.empty() || png.size() > BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX) return -EINVAL;
+    return status(api_.set_clipboard_image(instance_, png.data(), static_cast<uint32_t>(png.size())));
   }
   int create() {
     int result = status(api_.create(&instance_));

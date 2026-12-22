@@ -339,9 +339,9 @@ next start. Position and fullscreen are not remembered; delete the file to forge
 You can resize microG settings and sign-in windows, but they open at the default size each time and never show game stats.
 ([details](ANDROID_RUNTIME_REFERENCE.md#fullscreen-and-remembered-size-2026-11-07))
 
-Copied text is shared with the desktop while the app's window has focus: copy on the desktop and paste in the app, or the
-other way round. Only plain text is carried. A focused app can read what you copied last, passwords included. To keep an
-app's clipboard to itself, turn off "Share copied text with the desktop" in its settings, or run:
+Copied text and pictures are shared with the desktop while the app's window has focus: copy on the desktop and paste in the
+app, or the other way round. Nothing else is carried. A focused app can read what you copied last, passwords included. To keep an
+app's clipboard to itself, turn off "Share the clipboard with the desktop" in its settings, or run:
 
 ```bash
 python3 Scripts/Android/asgard.py config org.example.package clipboard off

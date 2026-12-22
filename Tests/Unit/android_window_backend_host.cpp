@@ -2,11 +2,15 @@
 #include "System/Android/Window/BufferTransform.hpp"
 #include "System/Android/Window/DisplayRefresh.hpp"
 #include "System/Android/Window/PixelBox.hpp"
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <cerrno>
+#include <thread>
+#include <utility>
 
 namespace {
 struct State {
@@ -30,6 +34,9 @@ struct State {
   bool desktop_changed = false;
   std::vector<std::string> copies;
   int copy_result = 0;
+  std::string picture;  // the desktop clipboard's; read_result refuses a read of it
+  bool picture_changed = false;
+  int read_result = 0, picture_reads = 0;
   // Popup layers the manager drew (the stats overlay is one).
   bool popups_unsupported = false;
   std::vector<uint32_t> popup_ids;
@@ -119,6 +126,19 @@ public:
     if (state_->copy_result) return state_->copy_result;
     state_->copies.push_back(text);
     state_->desktop = text;
+    state_->picture.clear();
+    return 0;
+  }
+  bool clipboard_image_offered() override { return std::exchange(state_->picture_changed, false); }
+  int read_clipboard_image(std::string &png) override {
+    ++state_->picture_reads;
+    png = state_->picture;
+    return state_->read_result;
+  }
+  int set_clipboard_image(std::string png) override {
+    if (state_->copy_result) return state_->copy_result;
+    state_->picture = std::move(png);
+    state_->desktop.clear();
     return 0;
   }
   bool window_info(arm64emu::window_stats::WindowInfo &info) override {
@@ -561,6 +581,46 @@ int main() {
     CHECK(local.share_clipboard(std::string("a\0b", 3)) == -EINVAL);
     CHECK(local.share_clipboard(std::string(BIFROST_WINDOW_CLIPBOARD_MAX + 1, 'x')) == -EINVAL);
   }
+  // Its picture: announced without being read, read by any thread through the window thread, only ever a whole PNG.
+  auto gallery = std::make_shared<State>();
+  {
+    frost::AndroidSurfaceManager local(std::make_unique<TestBackend>(gallery));
+    CHECK(local.open_host_window());
+    const uint64_t queue = frost::AndroidSurfaceManager::kQueueBase | 1;
+    const std::string end("\0\0\0\0IEND\xae\x42\x60\x82", 12), png = "\x89PNG\r\n\x1a\n" + std::string(300, 'p') + end;
+    std::string read;
+    uint64_t handle = 0;
+    gallery->picture = png;
+    gallery->picture_changed = true;
+    local.pump_host_events(nullptr);
+    CHECK(local.queue_get_event(queue, &handle, true) == 0 && local.motion_action(handle) == 1);
+    CHECK(local.event_type(handle) == frost::AndroidSurfaceManager::EVENT_TYPE_CLIPBOARD);
+    local.queue_finish_event(queue, handle);
+    CHECK(gallery->picture_reads == 0 && local.take_clipboard(read) == 0);
+    CHECK(local.read_clipboard_image(read) == 0 && read == png);  // the window thread itself
+    std::atomic<int> result{1};
+    std::string other;
+    std::thread app([&] { result = local.read_clipboard_image(other); });
+    while (result == 1) { local.pump_host_events(nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    app.join();
+    CHECK(result == 0 && other == png && gallery->picture_reads == 2);
+    gallery->picture.resize(png.size() - 4);  // the owner was too slow to write it all
+    CHECK(local.read_clipboard_image(read) == -EIO && read.empty());
+    gallery->read_result = -ENOENT;
+    CHECK(local.read_clipboard_image(read) == -ENOENT);
+    CHECK(local.share_clipboard_image("not a picture") == -EINVAL && local.share_clipboard_image(png.substr(0, 100)) == -EINVAL);
+    CHECK(local.share_clipboard_image(png) == 0);
+    local.pump_host_events(nullptr);
+    CHECK(gallery->picture == png && gallery->copies.empty());
+    CHECK(local.share_clipboard_image(png) == 0 && local.share_clipboard("newer text") == 0);  // the newest copy wins
+    local.pump_host_events(nullptr);
+    CHECK(gallery->copies.size() == 1 && gallery->desktop == "newer text" && gallery->picture.empty());
+    CHECK(local.share_clipboard_image(png) == 0);
+    local.pump_host_events(nullptr);
+    CHECK(local.share_clipboard("") == 0);  // a clear takes the app's picture back
+    local.pump_host_events(nullptr);
+    CHECK(gallery->copies.size() == 2 && gallery->picture.empty());
+  }
   setenv("BIFROST_ANDROID_CLIPBOARD", "0", 1);
   auto unshared = std::make_shared<State>();
   {
@@ -571,6 +631,7 @@ int main() {
     local.pump_host_events(nullptr);
     std::string text;
     CHECK(local.take_clipboard(text) == -EPERM && local.share_clipboard("from app") == -EPERM);
+    CHECK(local.read_clipboard_image(text) == -EPERM && local.share_clipboard_image(text) == -EPERM);
     CHECK(unshared->desktop_changed && unshared->copies.empty());  // the host never read or wrote it
   }
   unsetenv("BIFROST_ANDROID_CLIPBOARD");

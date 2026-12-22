@@ -16,7 +16,7 @@ asgard launcher
 Need Asgard? [Install Bifrost with Android support](INSTALL.md#install). You don't need a Linux rootfs.
 
 Use files you trust. Bifrost [isn't a sandbox](../Project/SECURITY.md). By default, a focused game can read the last
-text you copied, even a password. To prevent that, turn off **Share copied text with the desktop** in
+text or picture you copied, even a password. To prevent that, turn off **Share the clipboard with the desktop** in
 **Settings** before you play.
 
 [Files and updates](#which-file-do-i-need) · [Settings](#per-app-settings) · [Troubleshooting](#if-a-game-wont-start) · [Developer reference](../Development/Android/ANDROID_APK_REFERENCE.md)

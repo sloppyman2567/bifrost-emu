@@ -1,5 +1,8 @@
 /* SDL3 DSO oracle, built against real public headers; no compositor needed. */
+/* Its list of types gained a const between SDL 3.2 and 3.4; the fixture defines it below for either header. */
+#define SDL_SetClipboardData declared_SDL_SetClipboardData
 #include <SDL3/SDL.h>
+#undef SDL_SetClipboardData
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +50,28 @@ bool SDL_SetClipboardText(const char *text) {
     snprintf(line, sizeof(line), "copy %s", text);
     record(line);
     return true;
+}
+/* BIFROST_TEST_SDL_PICTURE is the desktop clipboard's picture; a copied one is logged as "picture BYTES", then its release. */
+static SDL_ClipboardCleanupCallback picture_cleanup;
+static void *picture_userdata;
+bool SDL_HasClipboardData(const char *type) { return getenv("BIFROST_TEST_SDL_PICTURE") && !strcmp(type, "image/png"); }
+void *SDL_GetClipboardData(const char *type, size_t *size) {
+    const char *picture = SDL_HasClipboardData(type) ? getenv("BIFROST_TEST_SDL_PICTURE") : NULL;
+    *size = picture ? strlen(picture) : 0;
+    void *copy = picture ? malloc(*size) : NULL;
+    if (copy) memcpy(copy, picture, *size);
+    return copy;
+}
+bool SDL_SetClipboardData(SDL_ClipboardDataCallback data, SDL_ClipboardCleanupCallback cleanup, void *userdata,
+                          const char *const *types, size_t count) {
+    char line[256];
+    size_t size = 0, other = 1;
+    if (picture_cleanup) picture_cleanup(picture_userdata);
+    picture_cleanup = cleanup; picture_userdata = userdata;
+    const char *bytes = count == 1 ? data(userdata, types[0], &size) : NULL;
+    snprintf(line, sizeof(line), "picture %s %.*s", count ? types[0] : "", (int)size, bytes ? bytes : "");
+    record(line);
+    return !data(userdata, "text/plain", &other) && !other;
 }
 void SDL_free(void *memory) { free(memory); }
 /* BIFROST_TEST_SDL_THEME is the desktop's colour scheme: dark, unknown, or (unset) light. */

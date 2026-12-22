@@ -33,13 +33,16 @@
 
 #include "System/Android/Window/WindowBackend.hpp"
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace arm64emu {
@@ -132,6 +135,11 @@ public:
     // Any thread: the window thread's pump makes the backend calls. -EPERM while sharing is off.
     int take_clipboard(std::string& text);
     int share_clipboard(std::string text);
+    // Its picture, a whole PNG of at most BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX bytes, by the same rules. An EVENT_TYPE_CLIPBOARD event
+    // with action 1 says the desktop has one, which is read only when read_clipboard_image asks: the picture there then
+    // (-ENOENT for none). Any thread; one that is not the window thread waits for the window thread's pump.
+    int read_clipboard_image(std::string& png);
+    int share_clipboard_image(std::string png);
     int set_window_identity(const std::string& title, const uint8_t* rgba, int32_t width, int32_t height);
     // The managed launcher's text input: while active the host reports committed
     // text and composition as EVENT_TYPE_TEXT events, in order with key events.
@@ -425,7 +433,8 @@ public:
     // Private: the desktop's colour scheme changed (action 1 dark, 0 light). Only the managed launcher takes it, to
     // change the system's night mode and tell the app.
     static constexpr int32_t EVENT_TYPE_THEME = 0x103;
-    // Private: the desktop clipboard has new text (take_clipboard). Only the managed launcher takes it.
+    // Private: the desktop clipboard has new text (action 0, take_clipboard) or a picture (1, read_clipboard_image). Only
+    // the managed launcher takes it.
     static constexpr int32_t EVENT_TYPE_CLIPBOARD = 0x104;
 
  private:
@@ -607,14 +616,20 @@ public:
     Slot slots_[32];
     int32_t last_pump_w_ = -1, last_pump_h_ = -1;
     bool stats_overlay_unsupported_ = false;  // the window backend cannot draw popup layers
-    // Clipboard sharing. The strings and flags below it are guarded by mu_.
+    // Clipboard sharing. Everything below clipboard_shared_ is guarded by mu_.
     void pump_clipboard_();
+    int read_clipboard_image_now_(std::string& png);
+    std::atomic<std::thread::id> window_thread_{};  // the thread that last pumped the window
     std::atomic<bool> clipboard_shared_{false};  // set when the window opens
     std::string clipboard_desktop_;   // the text the desktop and the app last agreed on
     std::string clipboard_incoming_;  // desktop text waiting for take_clipboard
     std::string clipboard_outgoing_;  // the app's copy waiting for the window thread
+    bool clipboard_outgoing_image_ = false;  // that copy is a picture
     bool clipboard_has_incoming_ = false, clipboard_has_outgoing_ = false;
     bool clipboard_from_app_ = false;  // the desktop holds what the app put there
+    struct ClipboardRead { std::string png; int result = 0; bool done = false; };
+    std::vector<std::shared_ptr<ClipboardRead>> clipboard_reads_;  // waiting for the window thread
+    std::condition_variable clipboard_read_done_;
 
     uint64_t alloc_event_slot_(const InputEvent& ev);  // caller holds mu_
 };

@@ -2250,7 +2250,18 @@ public final class ManagedServiceBatch {
         check(manager.getPrimaryClip() == null && !manager.hasPrimaryClip(), "clipboard readable without window focus");
         // A focused instance: the play window holds focus while it is open.
         java.util.List<String> shared = new java.util.ArrayList<>();
-        FrameworkClipboard focused = new FrameworkClipboard(packages, () -> true, shared::add);
+        java.util.concurrent.BlockingQueue<String> pictures = new java.util.concurrent.LinkedBlockingQueue<>();
+        FrameworkClipboard focused = new FrameworkClipboard(packages, () -> true, new FrameworkClipboard.Desktop() {
+            @Override public void text(String text) { shared.add(text); }
+            @Override public void picture(java.io.FileDescriptor png) throws Exception {
+                android.system.Os.lseek(png, 0, android.system.OsConstants.SEEK_SET);
+                android.graphics.Bitmap picture = android.graphics.BitmapFactory.decodeFileDescriptor(png);
+                byte[] signature = new byte[4];
+                android.system.Os.pread(png, signature, 0, 4, 0);
+                pictures.add((signature[1] == 'P' && signature[2] == 'N' ? "png " : "other ") + picture.getWidth() + "x"
+                        + picture.getHeight() + " " + Integer.toHexString(picture.getPixel(1, 1)));
+            }
+        });
         focused.install(new FrameworkServices());
         Object remote = endpoint("clipboard", "android.content.IClipboard");
         int[] changes = new int[1];
@@ -2277,6 +2288,37 @@ public final class ManagedServiceBatch {
         read = (android.content.ClipData) invoke(remote, "getPrimaryClip", NAME, null, 0, 0);
         check(read != null && "from the desktop".contentEquals(read.getItemAt(0).getText()) && changes[0] == 3
                 && shared.size() == 2, "desktop clipboard text did not become the clip");
+        // A desktop picture is a Uri that is read when the app opens it, as a browser does.
+        int[] reads = new int[1];
+        focused.fromDesktop(() -> {
+            reads[0]++;
+            File png = new File(context.getCacheDir(), "desktop.png");
+            java.nio.file.Files.write(png.toPath(), PICTURE);
+            return android.os.ParcelFileDescriptor.open(png, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+        });
+        read = (android.content.ClipData) invoke(remote, "getPrimaryClip", NAME, null, 0, 0);
+        check(read.getDescription().hasMimeType("image/png") && reads[0] == 0 && changes[0] == 4
+                && !(Boolean) invoke(remote, "hasClipboardText", NAME, null, 0, 0), "a desktop picture is not a lazy picture clip");
+        try (java.io.InputStream in = context.getContentResolver().openAssetFileDescriptor(read.getItemAt(0).getUri(), "r").createInputStream()) {
+            byte[] bytes = new byte[PICTURE.length + 1];
+            check(in.read(bytes) == PICTURE.length && Arrays.equals(Arrays.copyOf(bytes, PICTURE.length), PICTURE) && reads[0] == 1,
+                    "the desktop's picture has other bytes");
+        }
+        // The app's copied picture reaches the desktop as a PNG whatever its own format; one that something newer replaced does not.
+        android.graphics.Bitmap drawn = android.graphics.Bitmap.createBitmap(5, 3, android.graphics.Bitmap.Config.ARGB_8888);
+        drawn.eraseColor(0xff336699);
+        java.io.ByteArrayOutputStream webp = new java.io.ByteArrayOutputStream();
+        drawn.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSLESS, 100, webp);
+        File copied = new File(context.getCacheDir(), "copied.webp");
+        java.nio.file.Files.write(copied.toPath(), webp.toByteArray());
+        Uri picture = FrameworkDesktopFiles.add("copied.webp", "image/webp", webp.size(),
+                () -> android.os.ParcelFileDescriptor.open(copied, android.os.ParcelFileDescriptor.MODE_READ_ONLY));
+        invoke(remote, "setPrimaryClip", android.content.ClipData.newUri(context.getContentResolver(), "Image", picture), NAME, null, 0, 0);
+        String sent = pictures.poll(20, TimeUnit.SECONDS);
+        check("png 5x3 ff336699".equals(sent) && shared.size() == 2, "the copied picture reached the desktop as " + sent);
+        Uri file = FrameworkDesktopFiles.add("notes.pdf", "application/pdf", 1, () -> { throw new AssertionError("read a file that is no picture"); });
+        invoke(remote, "setPrimaryClip", android.content.ClipData.newUri(context.getContentResolver(), "File", file), NAME, null, 0, 0);
+        check(pictures.poll(1, TimeUnit.SECONDS) == null, "a copied file became a picture");
         denied(() -> invoke(remote, "setPrimaryClip", clip, "foreign.package", null, 0, 0));
         denied(() -> invoke(remote, "getPrimaryClip", NAME, null, 10, 0));
     }

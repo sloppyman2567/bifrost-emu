@@ -249,6 +249,11 @@ plugin; 0 for nothing to report; or a negative errno. A 1 with no text, a NUL or
 answers 0, `-EACCES` without keyboard focus, or another negative errno. Old plugins keep loading, and an app's clipboard
 then stays its own.
 
+After those, V2 descriptors may append the clipboard's picture, a PNG of at most `BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX` (64 MiB),
+as three callbacks (all or none): `clipboard_image_offered(instance)` answers 1 once after a `poll_clipboard` call that found
+another program's picture and no text, `read_clipboard_image(instance, png, length)` reads the one there now (`-ENOENT` for
+none), and `set_clipboard_image(instance, png, length)` replaces the clipboard with a copy of the bytes.
+
 The SDL3 backend reads `SDL_GetClipboardText` after the window gains focus or on an `SDL_EVENT_CLIPBOARD_UPDATE` that is
 not its own (the event's `owner` flag), only while the window has focus, and does not report empty or oversized text. The
 guest side is in [desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04).

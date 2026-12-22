@@ -1477,8 +1477,52 @@ int AndroidSurfaceManager::share_clipboard(std::string text) {
     // The app's copy is newer than desktop text it has not taken yet.
     if (!text.empty()) clipboard_has_incoming_ = false;
     clipboard_outgoing_ = std::move(text);
+    clipboard_outgoing_image_ = false;
     clipboard_has_outgoing_ = true;
     return 0;
+}
+
+// A PNG that is all there: its signature and its last chunk. SDL ends a transfer that its owner is slow to write without
+// an error, and half a picture must not pass for one.
+static bool whole_png(const std::string& data) {
+    static constexpr char kSignature[] = "\x89PNG\r\n\x1a\n", kEnd[] = "\0\0\0\0IEND\xae\x42\x60\x82";
+    const std::string end(kEnd, sizeof(kEnd) - 1);
+    return data.size() <= BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX && data.compare(0, sizeof(kSignature) - 1, kSignature) == 0 &&
+           data.find(end, data.size() - std::min<size_t>(data.size(), 256)) != std::string::npos;
+}
+
+int AndroidSurfaceManager::share_clipboard_image(std::string png) {
+    if (!clipboard_shared_.load()) return -EPERM;
+    if (!whole_png(png)) return -EINVAL;
+    std::lock_guard<std::mutex> lk(mu_);
+    clipboard_has_incoming_ = false;
+    clipboard_outgoing_ = std::move(png);
+    clipboard_outgoing_image_ = clipboard_has_outgoing_ = true;
+    return 0;
+}
+
+int AndroidSurfaceManager::read_clipboard_image_now_(std::string& png) {
+    if (!window_open_) return -ENODEV;
+    const int result = window_backend_->read_clipboard_image(png);
+    if (result) return result;
+    if (whole_png(png)) return 0;
+    std::fprintf(stderr, "[android] the desktop clipboard's picture is incomplete or over 64 MiB (%zu bytes)\n", png.size());
+    png.clear();
+    return -EIO;
+}
+
+int AndroidSurfaceManager::read_clipboard_image(std::string& png) {
+    if (!clipboard_shared_.load()) return -EPERM;
+    if (window_thread_.load() == std::this_thread::get_id()) return read_clipboard_image_now_(png);
+    auto read = std::make_shared<ClipboardRead>();
+    std::unique_lock<std::mutex> lk(mu_);
+    clipboard_reads_.push_back(read);
+    if (!clipboard_read_done_.wait_for(lk, std::chrono::seconds(10), [&] { return read->done; })) {
+        clipboard_reads_.erase(std::remove(clipboard_reads_.begin(), clipboard_reads_.end(), read), clipboard_reads_.end());
+        return -ETIMEDOUT;
+    }
+    png = std::move(read->png);
+    return read->result;
 }
 
 void AndroidSurfaceManager::pump_clipboard_() {
@@ -1486,19 +1530,22 @@ void AndroidSurfaceManager::pump_clipboard_() {
     std::string desktop;
     const int changed = window_backend_->poll_clipboard(desktop);
     if (changed == -ENOTSUP) { clipboard_shared_.store(false); return; }
+    const bool image = changed == 0 && window_backend_->clipboard_image_offered();
     std::string outgoing;
-    bool write = false;
+    bool write = false, outgoing_image = false;
+    std::vector<std::shared_ptr<ClipboardRead>> reads;
     {
         std::lock_guard<std::mutex> lk(mu_);
         // A window offered the same text again (every time it gains focus) keeps the app's newer clip.
-        if (changed == 1 && desktop != clipboard_desktop_) {
-            clipboard_desktop_ = desktop;
+        if (image || (changed == 1 && desktop != clipboard_desktop_)) {
+            clipboard_desktop_ = desktop;  // none beside a picture
             clipboard_from_app_ = false;
             if (!clipboard_has_outgoing_ || clipboard_outgoing_.empty()) {
                 clipboard_incoming_ = std::move(desktop);
-                clipboard_has_incoming_ = true;
+                clipboard_has_incoming_ = !image;
                 InputEvent ev{};
                 ev.type = EVENT_TYPE_CLIPBOARD;
+                ev.action = image ? 1 : 0;
                 ev.down_time_ns = ev.event_time_ns = monotonic_ns();
                 if (pending_.size() >= 256) pending_.pop_front();
                 pending_.push_back(ev);
@@ -1508,17 +1555,37 @@ void AndroidSurfaceManager::pump_clipboard_() {
             clipboard_has_outgoing_ = false;
             write = !clipboard_outgoing_.empty() || clipboard_from_app_;
             outgoing = std::move(clipboard_outgoing_);
+            outgoing_image = clipboard_outgoing_image_;
         }
+        reads.swap(clipboard_reads_);
     }
     // A copy the window cannot place (no focus) is dropped, so it never replaces something copied later.
-    if (write && window_backend_->set_clipboard(outgoing) == 0) {
+    if (write && outgoing_image) {
+        if (window_backend_->set_clipboard_image(std::move(outgoing)) == 0) {
+            std::lock_guard<std::mutex> lk(mu_);
+            clipboard_from_app_ = true;
+            clipboard_desktop_.clear();
+        }
+    } else if (write && window_backend_->set_clipboard(outgoing) == 0) {
         std::lock_guard<std::mutex> lk(mu_);
         clipboard_from_app_ = !outgoing.empty();
         clipboard_desktop_ = std::move(outgoing);
     }
+    for (const auto& read : reads) {
+        std::string png;
+        const int result = read_clipboard_image_now_(png);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            read->png = std::move(png);
+            read->result = result;
+            read->done = true;
+        }
+        clipboard_read_done_.notify_all();
+    }
 }
 
 void AndroidSurfaceManager::pump_host_events(CPU* cpu) {
+    window_thread_.store(std::this_thread::get_id());
     arm64emu::window_stats::WindowInfo info;
     if (window_open_ && window_backend_->window_info(info)) {
         auto title = arm64emu::window_stats::update_native(window_backend_.get(), info);

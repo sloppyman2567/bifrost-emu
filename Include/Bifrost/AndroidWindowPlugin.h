@@ -38,6 +38,8 @@ enum bifrost_android_window_text_kind {
 #define BIFROST_WINDOW_TEXT_MAX 255u
 /* The longest desktop clipboard text carried either way (poll_clipboard, set_clipboard). */
 #define BIFROST_WINDOW_CLIPBOARD_MAX (256u * 1024u)
+/* The largest picture (a PNG) carried either way (read_clipboard_image, set_clipboard_image). */
+#define BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX (64u * 1024u * 1024u)
 /* Pointer shapes for set_cursor: the nearest of the host toolkit's own system
  * cursors; an app's own bitmap cursor is not carried. */
 enum bifrost_android_window_cursor {
@@ -162,6 +164,18 @@ typedef struct bifrost_android_window_plugin_v2 {
      * 0, -EACCES without focus, or another negative errno. */
     int32_t (*poll_clipboard)(void *instance, const char **utf8, uint32_t *length);
     int32_t (*set_clipboard)(void *instance, const char *utf8, uint32_t length);
+    /* Optional: present when struct_size covers all three and all are non-null.
+     * The desktop clipboard's picture, a PNG, under the text's focus rule.
+     * clipboard_image_offered: 1 once after a poll_clipboard call that found
+     * another program's picture and no text, else 0; nothing is read for it.
+     * read_clipboard_image: the picture there now, which may wait for the
+     * program that has it; 0 and png/length, valid until the next call into
+     * the plugin, -ENOENT without one, or another negative errno.
+     * set_clipboard_image replaces the clipboard with a copy of the bytes:
+     * 0, -EACCES without focus, or another negative errno. */
+    int32_t (*clipboard_image_offered)(void *instance);
+    int32_t (*read_clipboard_image)(void *instance, const void **png, uint32_t *length);
+    int32_t (*set_clipboard_image)(void *instance, const void *png, uint32_t length);
 } bifrost_android_window_plugin_v2;
 /* Smallest valid v2 descriptor: every required callback, no optional ones. */
 #define BIFROST_ANDROID_WINDOW_PLUGIN_V2_MIN_SIZE \

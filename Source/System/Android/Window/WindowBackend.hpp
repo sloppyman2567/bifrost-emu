@@ -92,6 +92,13 @@ public:
   // BIFROST_WINDOW_CLIPBOARD_MAX is not reported. set_clipboard replaces it (empty clears), -EACCES without focus.
   virtual int poll_clipboard(std::string &) { return -ENOTSUP; }
   virtual int set_clipboard(const std::string &) { return -ENOTSUP; }
+  // The desktop clipboard's picture, a PNG, under the same focus rule. clipboard_image_offered answers true once after
+  // poll_clipboard found a picture of another program and no text, without reading it. read_clipboard_image reads the
+  // picture there now (-ENOENT for none) and can wait seconds for the program that has it. set_clipboard_image replaces
+  // the clipboard. Window thread only, like the text.
+  virtual bool clipboard_image_offered() { return false; }
+  virtual int read_clipboard_image(std::string &) { return -ENOTSUP; }
+  virtual int set_clipboard_image(std::string) { return -ENOTSUP; }
   // The desktop's colour scheme: 2 dark, 1 light (SDL_SYSTEM_THEME_*), 0 when it cannot tell. Display thread, once the
   // window is open. The managed launcher asks before the app starts and then follows BIFROST_WINDOW_THEME events.
   virtual int system_theme() { return 0; }

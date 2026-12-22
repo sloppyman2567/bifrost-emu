@@ -20,6 +20,8 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 namespace arm64emu {
 // Return a one-based visible pixel index, or zero if transparent. Count all
@@ -101,7 +103,7 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                                data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_THEME) ||
                                data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_CLIPBOARD)) {
                         // The window's visibility (word 4 = 1 visible, 0 not), the desktop's colour scheme (1 dark,
-                        // 0 light) or new desktop clipboard text (op 31 takes it); word 12 the host's time
+                        // 0 light) or the desktop clipboard's new text (0, op 31 takes it) or picture (1, op 37 reads it); word 12 the host's time
                         // (CLOCK_MONOTONIC ns).
                         data[4] = manager.motion_action(event);
                         data[12] = manager.motion_event_time(event);
@@ -277,6 +279,31 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                     if (!text.empty()) emu.mem().read(cpu.regs[1], &text[0], text.size());
                     ret_host(manager.share_clipboard(std::move(text)));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
+            }
+            else if (cpu.regs[0] == 37 || cpu.regs[0] == 38) {
+                // Managed clipboard's picture, a PNG in the guest's own file x1. 37 writes the desktop's there and returns
+                // its size, waiting for the window thread; 38 shares the app's.
+                const auto file = emu.fds().get(static_cast<int>(cpu.regs[1]));
+                if (!file || file->host_fd() < 0) { ret_host(-EBADF); return 0; }
+                std::string png;
+                size_t done = 0;
+                ssize_t moved = 0;
+                if (cpu.regs[0] == 37) {
+                    const int result = manager.read_clipboard_image(png);
+                    if (result) { ret_host(result); return 0; }
+                    while (done < png.size() && (moved = ::pwrite(file->host_fd(), &png[done], png.size() - done, done)) > 0) done += moved;
+                    ret_host(done == png.size() ? static_cast<int64_t>(done) : moved < 0 ? -errno : -EIO);
+                    return 0;
+                }
+                struct stat info{};
+                if (::fstat(file->host_fd(), &info)) { ret_host(-errno); return 0; }
+                if (info.st_size <= 0 || info.st_size > BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX) {
+                    ret_host(-EINVAL); return 0;
+                }
+                png.resize(static_cast<size_t>(info.st_size));
+                while (done < png.size() && (moved = ::pread(file->host_fd(), &png[done], png.size() - done, done)) > 0) done += moved;
+                if (done != png.size()) { ret_host(moved < 0 ? -errno : -EIO); return 0; }
+                ret_host(manager.share_clipboard_image(std::move(png)));
             }
             else if (cpu.regs[0] == 27) { // Managed display: the desktop's colour scheme, 2 dark, 1 light, 0 unknown.
                 if (!manager.ready()) { ret_host(-ENODEV); return 0; }

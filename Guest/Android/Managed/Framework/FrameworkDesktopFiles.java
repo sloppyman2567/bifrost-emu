@@ -1,6 +1,7 @@
 // Files the desktop hands to the app, served as content Uris by one private provider ("org.bifrost.desktop"): what the user
 // chooses in the desktop's file window, which answers Android's photo picker (ACTION_PICK_IMAGES), ACTION_GET_CONTENT,
-// ACTION_OPEN_DOCUMENT and a gallery's ACTION_PICK, also inside a chooser. The supervisor (android_document_import.py) opens
+// ACTION_OPEN_DOCUMENT and a gallery's ACTION_PICK, also inside a chooser, and a picture on the desktop's clipboard
+// (FrameworkClipboard). For a picked file the supervisor (android_document_import.py) opens
 // the window and keeps a private copy of each file, so the app never sees a host path and cannot change the original.
 // The results have the shape of Android 15's MediaProvider PickerResult and DocumentsUI's ActionHandler. The files are
 // readable while the process runs, and only in it.

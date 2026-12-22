@@ -2831,9 +2831,9 @@ queue (`make test-android-window-plugin`), the SDL3 backend's reports against a 
 scheme after a restart. Not checked: a live scheme change on a running app, an Activity that declares `uiMode` itself, and a
 desktop where SDL cannot read the scheme.
 
-### Desktop clipboard (2026-12-04)
+### Desktop clipboard (2026-12-04, pictures 2026-12-22)
 
-Plain text goes both ways between the app's `ClipboardManager` and the desktop clipboard while the app's window has
+Plain text and pictures go both ways between the app's `ClipboardManager` and the desktop clipboard while the app's window has
 keyboard focus. The per-app `clipboard` setting is on by default; off sets `BIFROST_ANDROID_CLIPBOARD=0`, which the host
 reads when the window opens, and the host then neither reads nor writes the desktop clipboard for that app.
 
@@ -2845,9 +2845,18 @@ reads when the window opens, and the host then neither reads nor writes the desk
 - **App to desktop.** `setPrimaryClip` with text in its first item, in the process that has the play window, leaves
   through host call 32, and the window thread writes it. `clearPrimaryClip` clears the desktop only while it still holds
   what the app put there. The one-hour auto-clear never touches the desktop.
+- **Pictures** cross as PNG, which nearly every desktop program offers and reads. When the desktop has one and no text, the
+  same event carries action 1 and nothing is read: the launcher makes a clip whose Uri (`FrameworkDesktopFiles`) reads the
+  picture the desktop holds at the moment the app opens it (host call 37 writes it into a file of the app; a thread that is
+  not the window's waits up to 10 seconds for the window thread). A clip whose Uri has an `image/*` type leaves through host
+  call 38: a worker reads it from the app's provider and converts it, unless the app copies something newer meanwhile. Both
+  directions take only whole PNGs of at most 64 MiB. SDL ends a transfer whose owner is slow without an error, so the host
+  looks for the last chunk; with SDL 3.2 on Wayland that wait is 14 ms, and a large picture the other program encodes only
+  when asked can fail to paste.
 - **Order.** An app copy wins over desktop text the app has not taken yet. A copy the window cannot place for lack of
   focus is dropped, so it never replaces something copied later.
-- **Limits.** Plain text only: no HTML, images, files or URIs without text. At most 256 KiB either way, and no text with a
+- **Limits.** Plain text and pictures only: no HTML, files or other URIs without text. Text beside a picture wins. At most
+  256 KiB of text either way, and no text with a
   NUL. A longer app copy is not sent, and the desktop keeps what it had. Desktop text arrives only when it changes, so text
   the desktop still holds is not offered again after the app's clip was replaced by something without text, or auto-cleared.
 - A window of another app that the session starts (a Google sign-in) does not inherit this setting.
@@ -2857,7 +2866,10 @@ C fixture, including older plugins and text with a NUL (`make test-android-windo
 fake SDL (`make test-android-sdl-backend`), the framework service (`ManagedServiceBatch`, JIT), and the setting and its
 two settings pages (offscreen). A one-off headless run (JIT) also drove the launcher's natives and host calls 31 and 32
 both ways through the plugin fixture. `SDL_ClipboardEvent.owner` is in SDL's headers since 3.2.0. A user reported the
-clipboard working in Azur Lane on their desktop (2026-12-05); which directions they used was not recorded. Not checked:
+clipboard working in Azur Lane on their desktop (2026-12-05); which directions they used was not recorded. For pictures the
+same tests cover the rules, the plugin callbacks, the SDL calls and the service, and a one-off run (JIT and interpreter)
+drove host calls 37 and 38 through the launcher's natives and the plugin fixture. Not checked: a picture through a real
+desktop clipboard,
 other compositors, X11 by itself, and `ManagedServiceBatch` in the interpreter with these checks.
 
 ### Notification permission question (2026-12-09)

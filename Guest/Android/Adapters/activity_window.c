@@ -375,6 +375,17 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_shareClipboard(JNIEnv *env, jclass t
     (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
     return (jint)result;
 }
+// The desktop clipboard's picture, a PNG, into the file `fd` (op 37): its size, or a negative errno. Waits for the window
+// thread unless this is it.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_readClipboardImage(JNIEnv *env, jclass type, jint fd) {
+    (void)env; (void)type;
+    return (jint)bifrost_window(37, fd, 0);
+}
+// The app's copied picture, the PNG in the file `fd`, for the desktop clipboard (op 38).
+JNIEXPORT jint JNICALL Java_ManagedLauncher_shareClipboardImage(JNIEnv *env, jclass type, jint fd) {
+    (void)env; (void)type;
+    return (jint)bifrost_window(38, fd, 0);
+}
 // The desktop's colour scheme: 2 dark, 1 light, 0 when the host cannot tell (op 27).
 JNIEXPORT jint JNICALL Java_ManagedLauncher_systemTheme(JNIEnv *env, jclass type) {
     (void)env; (void)type;
