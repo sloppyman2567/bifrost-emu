@@ -999,11 +999,23 @@ Bifrost passes it through unshortened: the image's build identity is what an app
 accurate. A guest reading `Build.FINGERPRINT` the old way gets an error rather than a string, here and on such a device
 alike.
 
-Azur Lane initialises device-identity SDKs (AiriSDK, Adjust, Firebase, Facebook) just before its first frame. On
-2026-12-01 its first launch after install died in Unity's surface setup with a guest SIGSEGV at a null address
-(`fault_addr=0x0`, `pc=0x735f9287a4`); its next three launches reached the title screen, so the crash is not reproduced
-and the fingerprint is not shown to be the cause. `BIFROST_CRASH_BT=1` prints the guest pc and lr with the library and
-offset whenever the next one is delivered.
+### Azur Lane's first-launch crash (2026-12-01)
+
+The first launch after an install died with a guest SIGSEGV (`fault_addr=0x0`, `pc=0x735f9287a4`) about 0.2 s after
+`MainActivity` started, right after Unity's surface was created. The log does not name the library, and it was not
+reproduced.
+
+Most likely cause, not proven: the `MREMAP_DONTUNMAP` races that `0c131ea6` closed on 2026-12-04 (first release: 2.0.0).
+While ART's concurrent mark-compact collector moved pages, another thread could read zeros from them. The collector had
+run 0.26 s before the crash, as it does in launches that work. Checked on 2026-12-21 with a stress of that move (register,
+move, four reader threads; 8 runs plain and 8 with tagged pointers): the commit before the fix read a zero and jumped to
+address 0 in 16 of 16 runs, `0c131ea6` and the 2.2.0 tree in none. Five launches after the fix, about 2 hours 15 minutes
+in total, had no guest SIGSEGV.
+
+Less likely: the identity SDKs that start just before the first frame (AiriSDK, Adjust, Firebase, Facebook) cannot read the
+96-character fingerprint above, but the launches that work on that image have the same limit. It was not the `finishToken` failure of
+issue #18: that is a Java exception at login, and this log has no login screen, toast or `finishToken` call.
+`BIFROST_CRASH_BT=1` prints the guest pc and lr with the library and offset if it happens again.
 
 ### Saved pictures (MediaStore images, 2026-11-11)
 
