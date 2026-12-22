@@ -987,11 +987,15 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                     kill_vreg(inst.dest);
                     return 0;
                 }
-                if (cur_op_index_ > 0 && cur_op_index_ - 1 < fold_ahead_kind_.size() && fold_ahead_kind_[cur_op_index_ - 1] == 4) {
-                    // The constant was never put in a register (fold_ahead_kind_ 4): store it as an immediate.
-                    emit_store_arm_imm32(inst.dest, static_cast<int32_t>(jit_consts_.at(inst.src1)));
-                    if (inst.dest <= 31) kill_vreg(inst.dest);
-                    return 0;
+                if (const auto constant = jit_consts_.find(inst.src1); constant != jit_consts_.end() &&
+                    vreg_home_[inst.src1] < 0 && vreg_last_use_this_op(inst.src1) && inst.dest <= 31) {
+                    // Nothing else wants the constant in a register: store it as an immediate if it fits.
+                    const int64_t c = static_cast<int64_t>(constant->second);
+                    if (static_cast<int64_t>(static_cast<int32_t>(c)) == c) {
+                        emit_store_arm_imm32(inst.dest, static_cast<int32_t>(c));
+                        kill_vreg(inst.dest);
+                        return 0;
+                    }
                 }
                 int s = ensure_vreg(inst.src1);
                 emit_store_arm(inst.dest, s);

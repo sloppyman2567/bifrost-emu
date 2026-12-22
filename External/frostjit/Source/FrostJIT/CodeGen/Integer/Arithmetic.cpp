@@ -76,8 +76,8 @@ void FrostJIT::materialize_scaled() {
     dirty_host_regs_ |= (1u << r);
 }
 // One AArch64 ANDS (immediate), split by the translator into three
-// adjacent operations. Fold IMM/TST only if the AND's existing x86
-// immediate path must consume it, so no vreg can be left unreadable.
+// adjacent operations. The TST emits nothing only if the AND after it must
+// take the x86 immediate path, which sets the same flags.
 const IRInst* FrostJIT::fold_ands_imm(size_t i) const {
     if (!cur_insts_ || i + 2 >= kill_ops_ || !skip_fixups_.empty()) return nullptr;
     const auto& im = (*cur_insts_)[i];
@@ -170,31 +170,9 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
                 // (wide_guest_pc) out of the fold and rematerialization paths
                 // and emits them as imm64, the only form a relocation can patch.
                 const bool wide = wide_guest_pc(inst.imm_value());
-                if (inst.dest > 32 && inst.dest < 4096 && !wide)
+                if (inst.dest > 32 && inst.dest < 4096 && !wide) {
                     jit_consts_.set(inst.dest, inst.imm_value());
-                if (!wide && fold_ands_imm(cur_op_index_)) return 0;
-                // Fold lookahead: when the immediately-following op folds
-                // this constant into an x86 immediate form (dead src2), the
-                // mov we'd emit here is dead code — skip it. The pre-scan
-                // (BlockCompiler.cpp) only marks IMMs whose dest's ONLY read
-                // is that foldable consumer, so the conditions here match
-                // the consumer's fold guards EXACTLY (including the ALU
-                // immediate's signed fit or unsigned AND case): a skipped mov whose
-                // consumer then did NOT fold would leave the vreg unmapped
-                // and the consumer's ensure_vreg would reload garbage.
-                if (cur_op_index_ < fold_ahead_kind_.size() && !wide) {
-                    uint8_t fa = fold_ahead_kind_[cur_op_index_];
-                    if (fa == 4) return 0;  // the STORE_REG after this stores the immediate itself
-                    if (fa == 1) {
-                        const uint64_t bits = inst.imm_value();
-                        const int64_t c = static_cast<int64_t>(bits);
-                        if (static_cast<int64_t>(static_cast<int32_t>(c)) == c ||
-                            (cur_insts_ && cur_op_index_ + 1 < cur_insts_->size() &&
-                             unsigned_and_imm((*cur_insts_)[cur_op_index_ + 1].op, bits)))
-                            return 0;
-                    } else if (fa == 2 || fa == 3) {
-                        return 0;
-                    }
+                    return 0;  // loaded by the first reader that needs it in a register
                 }
                 int d = alloc_reg_for(inst.dest, -1);
                 if (wide) emit_mov_imm64(d, inst.imm_value());
@@ -1051,8 +1029,7 @@ int FrostJIT::compile_ir_alu(const IRInst& inst) {
             const uint8_t cc = direct_mask ? (direct_true_if_set ? 5 /*JNE: set*/ : 4 /*JE: clear*/)
                              : always ? 0 : resolve_arm_cond_with_carry(cp.cond, need_cmc);
             // Operands. A constant second operand (the #imm form) folds into
-            // the instruction; the fold-lookahead pre-scan (BlockCompiler.cpp)
-            // skips its mov under exactly these conditions.
+            // the instruction.
             bool use_imm = false;
             int32_t imm = 0;
             if (inst.src2 == 32) {

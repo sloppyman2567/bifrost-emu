@@ -6,7 +6,7 @@
 //   2. Translates each to IR ops (IR/Translate/).
 //   3. Optimizes the IR (IR/Passes/Optimize.cpp).
 //   4. Plans the frame and vector caches (BlockFrame.cpp), emits the
-//      prologue and runs Lean's pre-scans (LeanPrescan.cpp; fold-ahead, FP-load,
+//      prologue and runs Lean's pre-scans (LeanPrescan.cpp; FP-load,
 //      lazy-load and scaled-add scans are inline here).
 //   5. Compiles each IR op to x86 via compile_ir_inst() (FrostJIT.cpp,
 //      CodeGen/).
@@ -848,6 +848,9 @@ if (demote_interp) {
     // invalidate the region's op count stored in the BRCOND_SKIP imm (the
     // compile-loop fixup target is an IR op index). The inlined bodies are
     // already tight native FP/GPR code; skipping the pass costs little.
+    // It also keeps every scratch value within one guest instruction: one
+    // first loaded or spilled inside the region would be missing on the path
+    // around it.
     static bool no_opt_ = dbg().no_opt;
     if (!no_opt_ && !has_brcond_skip) {
         optimize_ir(ir_block);
@@ -1331,99 +1334,6 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
                 }
             }
         }
-        // ── Fold-lookahead pre-scan ─────────────────────────────────
-        // For each IMM whose dest's ONLY read is the immediately-following
-        // op (and that op is a foldable ALU/shift consuming the dest as a
-        // dead src2), classify it so the IMM codegen can skip emitting the
-        // mov entirely — the consumer folds the const into an x86
-        // immediate and never reads the vreg's host mapping or stack slot.
-        // The conditions mirror the consumer's fold guards EXACTLY
-        // (Arithmetic.cpp): the IMM case additionally checks immediate fit
-        // for the ALU class, including plain AND's unsigned mask range.
-        fold_ahead_kind_.assign(n, 0);
-        for (size_t i = 0; i + 1 < n; i++) {
-            const IRInst& im = ir_block.insts[i];
-            if (im.op != IROp::IMM) continue;
-            if (!(im.dest > 32 && im.dest < 4096)) continue;
-            if (vreg_last_use_op_[im.dest] != static_cast<int>(i + 1)) continue;
-            const IRInst& nx = ir_block.insts[i + 1];
-            if (nx.src2 != im.dest || nx.dest == nx.src2 || nx.src1 == nx.src2) continue;
-            switch (nx.op) {
-                case IROp::ADD: case IROp::SUB: case IROp::AND:
-                case IROp::OR:  case IROp::XOR: case IROp::MUL:
-                    fold_ahead_kind_[i] = 1;  // ALU fold — check immediate fit in the emitter
-                    break;
-                case IROp::SHL: case IROp::SHR: case IROp::SAR: case IROp::ROR:
-                    fold_ahead_kind_[i] = 2;  // shift fold — any count folds
-                    break;
-                case IROp::SUBS: case IROp::ADDS: {
-                    // CMP/SUBS/ADDS with an immediate (FrostJIT.cpp ADDS/SUBS): the
-                    // 32-bit form takes any constant, the 64-bit one needs imm32 fit.
-                    const bool no_result = nx.dest == 0 ||
-                        (nx.dest > 32 && nx.dest < 4096 &&
-                         vreg_last_use_op_[nx.dest] <= static_cast<int>(i + 1));
-                    if (nx.op == IROp::ADDS && no_result && !jit_analysis::can_fold_cmn(im.imm_value())) break;
-                    fold_ahead_kind_[i] = nx.addsub_params().bits == 32 ? 2 : 1;
-                    break;
-                }
-                case IROp::TST:
-                    fold_ahead_kind_[i] = nx.tst_params().sf ? 1 : 2;
-                    break;
-                case IROp::CCMP:  // CCMP/CCMN #imm (Arithmetic.cpp): same widths
-                    fold_ahead_kind_[i] = nx.ccmp_params().sf ? 1 : 2;
-                    break;
-                default:
-                    break;
-            }
-        }
-        // CSET-form CSEL (its setcc path in Arithmetic.cpp): the IMMs that only
-        // it reads need no mov. Its runtime test is "both operands XZR or in
-        // jit_consts_, values 0 and 1"; 0 and 1 are never wide guest PCs, so
-        // every IMM here does reach jit_consts_.
-        auto block_const = [&](uint16_t v, size_t before, uint64_t& out) {
-            if (v == 32) { out = 0; return true; }
-            if (v <= 32 || v >= 4096) return false;
-            for (size_t k = before; k-- > 0;) {
-                const IRInst& d = ir_block.insts[k];
-                if (d.dest != v) continue;
-                if (d.op != IROp::IMM) return false;
-                out = d.imm_value();
-                return true;
-            }
-            return false;
-        };
-        for (size_t i = 0; i + 1 < n; i++) {
-            const IRInst& im = ir_block.insts[i];
-            if (im.op != IROp::IMM || fold_ahead_kind_[i]) continue;
-            if (!(im.dest > 32 && im.dest < 4096)) continue;
-            size_t j = i + 1;
-            if (j < n && ir_block.insts[j].op == IROp::IMM) ++j;
-            if (j >= n || vreg_last_use_op_[im.dest] != static_cast<int>(j)) continue;
-            const IRInst& cs = ir_block.insts[j];
-            if (cs.op != IROp::CSEL || cs.src1 == cs.src2) continue;
-            if (cs.src1 != im.dest && cs.src2 != im.dest) continue;
-            uint64_t c1, c2;
-            if (block_const(cs.src1, j, c1) && block_const(cs.src2, j, c2) &&
-                c1 <= 1 && c2 <= 1 && c1 != c2)
-                fold_ahead_kind_[i] = 3;
-        }
-    }
-    // A constant that only the next op reads, and that op is an eager STORE_REG of a guest register (every block but a loop that defers its
-    // stores): the store takes the immediate (`mov qword [reg slot], imm32`) and the constant is never put in a register. The guards mirror
-    // the STORE_REG case (Memory.cpp): not a deferred store, and the constant fits a sign-extended imm32.
-    if (!keep_store_dest_) {
-        const size_t count = ir_block.insts.size();
-        for (size_t i = 0; i + 1 < count && i < fold_ahead_kind_.size(); i++) {
-            const IRInst& im = ir_block.insts[i];
-            if (im.op != IROp::IMM || fold_ahead_kind_[i]) continue;
-            if (!(im.dest > 32 && im.dest < 4096) || wide_guest_pc(im.imm_value())) continue;
-            if (vreg_last_use_op_[im.dest] != static_cast<int>(i + 1)) continue;
-            const IRInst& nx = ir_block.insts[i + 1];
-            if (nx.op != IROp::STORE_REG || nx.dest > 31 || nx.src1 != im.dest) continue;
-            const int64_t c = static_cast<int64_t>(im.imm_value());
-            if (static_cast<int64_t>(static_cast<int32_t>(c)) != c) continue;
-            fold_ahead_kind_[i] = 4;
-        }
     }
     scan_result_constraints(ir_block.insts);
     // A forward skip can bypass a predicted conflict.
@@ -1649,7 +1559,6 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
     kill_ops_ = 0;
     gpr_clobbers_.clear();
     next_clobber_ = 0;
-    fold_ahead_kind_.clear();
     zext32_fused_.clear();
     sext_load_.clear();
     guard_cover_.clear();

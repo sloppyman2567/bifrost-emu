@@ -2,6 +2,31 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A constant is loaded by the op that needs it (2026-12-22)
+
+`fold_ahead_kind_` guessed, before a block was compiled, which constants the next op would take as an x86 immediate, so that the `mov` for
+them could be left out. Its guards had to match those of eight kinds of consumer exactly, and comments warned that a mismatch would read garbage. That was no
+longer true: `ensure_vreg`, `load_vreg_to_reg`, `force_vreg_to_reg` and `force_two_vregs_to` all rebuild a constant from `jit_consts_`. With thousands of wrong
+guesses forced on purpose, 268 programs gave the same output and `verify_jit` passed.
+
+The guess was also often wrong the harmless way. A constant that was not read by the very next op, or that a memory store took as an
+immediate, was put in a register nothing read: 22,000 times over those programs, 55,000 with `BIFROST_CARRY_AFTER=0`.
+
+Now an `IMM` emits nothing, and the op that reads it takes an immediate or loads it there. The scan is gone (about 100 lines of `translate_block`).
+Two things had to go with it:
+
+- `ensure_vreg` puts the constant in the register its own hint names and keeps the op's hint for the op's result. The first version did neither, and
+  SHA-512 took 1.5% more cycles.
+- A block with a `BRCOND_SKIP` (leaf inlining, off by default) could have loaded a constant only inside the skipped region. Such a block is not
+  optimized, so no scratch value outlives its guest instruction, and it can't happen.
+
+Over the 268 programs 7,845 blocks got shorter, by 76,604 bytes, and 11,589 with `BIFROST_CARRY_AFTER=0` (91,922 bytes). Some grew, mostly by a few
+bytes. The largest steady growth, 70 bytes in BusyBox, is in its side exits, where a register written late now has a longer offset; its hot path got shorter.
+
+Cycles, with every block moved by a random 0 to 63 bytes in both builds (mean, two standard errors): zstd -6 -2.4% (1.6), CoreMark -0.3% (1.2),
+bzip2 -2.1% (2.2), gzip -2.2% (3.5), SHA-512 -1.8% (3.9). Only zstd is clear of the noise. With the blocks where they happen to fall, CoreMark measured 1.5% slower,
+though its hottest blocks are the same code: judge a change of this size with the placement randomized. No game was measured.
+
 ## Asking the translator what the interpreter steps (2026-12-22)
 
 `instr_will_call_interp` tells the block splitter and the two loop scans which instructions end up as an interpreter step. It was a

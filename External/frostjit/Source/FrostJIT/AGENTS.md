@@ -94,8 +94,7 @@ A new history section can make an older "not measured" or "next section" line wr
   its admission check; in particular do not splice into a deferred PC-store stub. Hot PCs bypass the disk lookup. `rp_pred_layouts` leaves out a predecessor slot whose block has not been given
   Carry (`carry_hot_starts_` says no; a side-exit stub key maps to its block): counted as a slot that holds nothing, it left a block promoted before
   its predecessors with no register entry. `jit_carry_follow` and `jit_reg_pass` (last run of each) cover it.
-- `fold_ahead_kind_` 4 (a constant stored by the next eager `STORE_REG`) is decided by the pre-scan under the same guards the `STORE_REG` case re-checks
-  (not `keep_store_dest_`, GPR/SP destination, imm32 fit): a skipped `mov` whose consumer then stores a register leaves the vreg unmapped. Do not
+- An eager `STORE_REG` stores a constant as an immediate when it fits, no register holds it and nothing reads it later. Do not
   defer stores into RAX/RCX/RDX/R8 for a block that is not a loop to save the eager store: it was tried and added instructions (a spill at each clobber).
   Carry is on by default; only `BIFROST_CARRY=0` turns it off, so a test that needs Lean's blocks must set that, not unset the variable, and a test
   that needs Carry on a block's first translation sets `BIFROST_CARRY_AFTER=0`.
@@ -281,9 +280,10 @@ A new history section can make an older "not measured" or "next section" line wr
   `clobber_flags(dead, true)` keeps every mapping. Use it only when the caller uses no
   untracked fixed scratch: the NZCV pack saves RAX only if mapped or holding the next PC.
   Other callers still flush RAX/RCX/RDX and save RAX, which may hold an untracked value.
-- `fold_ahead_kind_` (BlockCompiler.cpp) must mirror its consumer's fold guards exactly: a
-  skipped `mov` whose consumer then does not fold leaves the vreg unmapped. Kind 3 is the CSET
-  form of CSEL (constants 0 and 1, read through `csel_const`). Pass 0b of
+- `IMM` emits nothing, it only records the constant in `jit_consts_`. The op that reads it decides: an x86 immediate, the CSET form of CSEL
+  (constants 0 and 1, read through `csel_const`), or a register, which `ensure_vreg`, `load_vreg_to_reg` and the `force_` pair load on the spot. Do not
+  predict that choice in a pre-scan, and never read a scratch operand's home or stack slot without one of those. `ensure_vreg` gives the constant the
+  register its own hint names (`rp_pref_`) and leaves the op's hint for the op's result: without that, SHA-512 took 1.5% more cycles. Pass 0b of
   `optimize_ir` relies on `LOAD_MEM` and the shared 32-bit `ADDS/SUBS` emitter zero-extending.
 - Scalar FMAX/FMIN/FMAXNM/FMINNM (`FP_BINOP` 4-7) take the cold step for NaN inputs only. Equal operands are exact
   inline: the operation in both operand orders, ANDed for max and ORed for min (x86 returns the second operand on a tie,
@@ -350,8 +350,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `cur_insts_`, the Lean block being compiled (null elsewhere, where the pstate sequence is used); either path is correct.
 - `CCMP`/`CCMN` leave their result in the host flags on both paths (`flags_from_sub_` = CCMP) and store nothing. Every
   allocation happens before the condition's jcc so both paths end with one register state; the false path loads the
-  immediate through `mov eax; add al, 0x7f; sahf`, saving RAX when it is mapped. Its `#imm` fold and the `fold_ahead_kind_`
-  CCMP entry must agree (constant src2 read only by the CCMP, 64-bit needs an imm32 fit). AL and NV always compare.
+  immediate through `mov eax; add al, 0x7f; sahf`, saving RAX when it is mapped. It takes a
+  constant src2 that only it reads as an immediate (64-bit needs an imm32 fit). AL and NV always compare.
 - A single LD16/ST16 and a single-lane LD1/ST1 of one register in Lean are `compile_guarded_vector`: the scalar
   guard, then one `movupd`, `pinsr*` or `pextr*` on the live XMM, and unguarded like a scalar access where
   `access_unguarded` allows it. A 16-byte access keeps its page checks in its own tail: the shared cold stubs exist
@@ -795,7 +795,7 @@ A new history section can make an older "not measured" or "next section" line wr
   authorizes skipping a flush. Grouped FP emission goes through `profile_ir` once per successful
   group, even when the allocation or sampling profiler is on.
 - `fp_load_`, `lazy_load_` and `scaled_add_` are Lean pre-scan requests (the per-op tables live in `Compiler/LeanPrescan.hpp`, which `FrostJIT`
-  inherits privately; the named scans are in `LeanPrescan.cpp`, the fold-ahead, FP-load, lazy-load and scaled-add scans inline in
+  inherits privately; the named scans are in `LeanPrescan.cpp`, the FP-load, lazy-load and scaled-add scans inline in
   `translate_block`); `zext32_fused_` and `sext_load_` come from `scan_result_constraints`. Every `LOAD_MEM`
   emitter honours `sext_load_requested` and sets `sext_load_done_`: a load into a pin (`scan_pin_dests`) skips its `SEXT`
   (`jit_pin_inplace_software_guard` covers the paths without fault sites). A lazy

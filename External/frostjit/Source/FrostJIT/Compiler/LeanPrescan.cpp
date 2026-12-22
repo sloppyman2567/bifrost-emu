@@ -1,7 +1,7 @@
 // LeanPrescan.cpp — Lean's pre-scans: the per-op plan in LeanPrescan.hpp, filled from a block's IR before it compiles.
 //
 // translate_block (BlockCompiler.cpp) runs these after optimize_ir and the use-scan, and its compile loop reads the
-// tables; the emitters that honour a request record what they did in its `_done_` marker. The fold-ahead, FP-load,
+// tables; the emitters that honour a request record what they did in its `_done_` marker. The FP-load,
 // lazy-load and scaled-add scans are still inline in translate_block.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CoreDebugFlags.hpp"

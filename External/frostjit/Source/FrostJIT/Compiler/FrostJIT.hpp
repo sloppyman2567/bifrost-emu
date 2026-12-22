@@ -2572,9 +2572,11 @@ private:
     void materialize_scaled();
     // ── Block-local constant tracking ────────────────────────────────
     // jit_consts_[v] = constant value of scratch vreg `v`, populated when
-    // the IMM op that defines it is compiled. Used to fold a constant src2
-    // into an x86 immediate form (ADD/SUB/AND/OR/XOR, shifts) when the vreg
-    // is dead after the consuming op. Safe because IR scratch vregs are
+    // the IMM op that defines it is compiled. The IMM itself emits nothing:
+    // the op that reads the constant takes it as an x86 immediate when it
+    // can and the vreg is dead after it, and any other reader gets it into a
+    // register from ensure_vreg, load_vreg_to_reg or the force_ pair (rematerialize_vreg).
+    // Read a scratch operand only through those. Safe because IR scratch vregs are
     // allocated monotonically (VregAlloc::next++) and defined exactly once
     // per block, so a vreg keyed here is always an IMM result. Defensively
     // erased when any non-IMM op writes the same dest vreg.

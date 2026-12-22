@@ -688,7 +688,13 @@ int FrostJIT::ensure_vreg(int v, int preferred) {
     // Already cached? Just return it — no moving.
     if (vreg_home_[v] >= 0) return vreg_home_[v];
     // Need to load. Try preferred first, then any free reg.
+    // This is where a constant first gets a register: the one its own hint names. The hint set now is for the result of the
+    // op being compiled, which would otherwise land elsewhere.
+    const bool constant = v > 32 && jit_consts_.count(v);
+    const int result_hint = rp_dest_hint_;
+    if (constant) rp_dest_hint_ = rp_mirrors_ && rp_pref_[v] ? rp_pref_[v] - 1 : -1;
     int r = alloc_reg(preferred);
+    if (constant) rp_dest_hint_ = result_hint;
     // Load v into r.
     if (rematerialize_vreg(v, r)) {
         // No stack home is required for a recoverable constant.

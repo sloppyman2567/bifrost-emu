@@ -15,21 +15,6 @@ struct LeanPrescan {
     struct GprClobber { uint16_t index, mask; };
     std::vector<GprClobber> gpr_clobbers_;
     size_t next_clobber_ = 0;
-    // fold_ahead_kind_[i] = fold-lookahead classification of IR op i:
-    //   0 = no fold ahead
-    //   1 = IMM whose dest's ONLY read is op i+1, and op i+1 is a foldable
-    //       ALU (ADD/SUB/AND/OR/XOR) consuming it as a dead src2 — the
-    //       IMM codegen may skip the mov if the const survives imm32
-    //       sign-extension (the consumer's exact fold check).
-    //   2 = same but the consumer is a shift (SHL/SHR/SAR/ROR) — any count
-    //       folds, so the IMM mov is always skippable.
-    //   3 = IMM 0 or 1 read only by a CSET-form CSEL at op i+1 or i+2 (only
-    //       IMMs between): both CSEL operands are 0/1 constants, which it
-    //       emits as setcc without reading either vreg.
-    // The consumer's fold conditions are replicated EXACTLY so a skipped
-    // mov never leaves a vreg unmapped that the consumer then reads (its
-    // ensure_vreg would reload garbage from the stack slot).
-    std::vector<uint8_t> fold_ahead_kind_;
     // zext32_fused_[i] = 1: op i (ADD/SUB/AND/OR/XOR/MUL/NOT, CSEL, SEXT 8/16,
     // BMI2-capable W-form SHL/SHR/SAR) defines a scratch vreg read only
     // by op i+1, a ZEXT 32 of it. Op i is emitted in

@@ -191,6 +191,8 @@ declare which guest vectors they read and write, which host registers they
 borrow and whether they overwrite flags. The dispatcher applies the scratch
 mask after the memory guard. Cached ORR/BIC keeps the comparison flags live.
 Its memory path saves live flags before the integer operation.
+A constant takes no register when it is defined. The instruction that reads it uses it as an x86
+immediate if it can, and otherwise the allocator loads it there.
 Before a vector immediate borrows a GPR, the allocator can move a dirty
 temporary to a free register for a nearby integer reader. It leaves
 constants to rematerialization and keeps the spill path under pressure.
