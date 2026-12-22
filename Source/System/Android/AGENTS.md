@@ -215,6 +215,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   Anything it does not model must keep answering as a missing provider does (null query and type, "Unknown URL",
   "No content provider"), never an exception apps did not get before: ad SDKs ask it for other collections.
   `MANAGED_MEDIA_STORE_OK` (`ManagedServiceBatch`, both engines) and `test_media_publish.py` cover it.
+- Android's photo and file pickers open the desktop's file window (`FrameworkDesktopFiles`, `android_document_import.py`).
+  Never pass the app a descriptor of a host file: a guest reopens it through `/proc/self/fd` for writing. It gets copies.
+  A refused pick is `RESULT_CANCELED`, never a missing Activity, which apps do not catch.
 - `media_session` (`FrameworkMediaSessions`) has no sessions and accepts only
   `dispatchMediaKeyEvent`; WebView forwards unhandled keys to it.
 - App processes register their code and profile paths with ART

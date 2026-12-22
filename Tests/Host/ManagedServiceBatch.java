@@ -1855,6 +1855,56 @@ public final class ManagedServiceBatch {
         checks++;
     }
 
+    // The desktop's file window behind the photo and file pickers (FrameworkDesktopFiles). The supervisor's stand-in for the
+    // window (test_android_framework.py) chooses the two files of the host folder it made, or none for audio.
+    private static void desktopFiles(Context context) throws Exception {
+        android.content.ContentResolver resolver = context.getContentResolver();
+        Intent photos = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+                .putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, 2);
+        check(photos.resolveActivity(context.getPackageManager()) != null, "no photo picker");
+        check(FrameworkDesktopFiles.request(new Intent(photos).setPackage("org.bifrost.absent")) == null
+                && FrameworkDesktopFiles.request(new Intent(Intent.ACTION_PICK).setType("vnd.android.cursor.dir/phone_v2")) == null
+                && FrameworkDesktopFiles.request(new Intent(Intent.ACTION_VIEW)) == null, "another request became a file picker");
+        check(FrameworkDesktopFiles.request(new Intent(photos).putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, 101))
+                .maximum == 0, "the photo picker took an invalid count");
+        Intent result = FrameworkDesktopFiles.pick(FrameworkDesktopFiles.request(photos), () -> true);
+        check(result.getData() == null && result.getClipData().getItemCount() == 2, "several photos came back as " + result);
+        Uri uri = result.getClipData().getItemAt(0).getUri();
+        String[] columns = {android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE, "_data"};
+        try (android.database.Cursor row = resolver.query(uri, columns, null, null, null)) {
+            check(row.moveToFirst() && "caf\u00e9.png".equals(row.getString(0)) && row.getLong(1) == PICTURE.length
+                    && row.isNull(2), "the picked file reads back wrong");
+        }
+        check("image/png".equals(resolver.getType(uri)), "getType " + resolver.getType(uri));
+        for (int i = 0; i < 2; i++) {  // each reader starts at the beginning
+            try (java.io.InputStream in = resolver.openInputStream(uri)) {
+                byte[] read = new byte[PICTURE.length + 1];
+                check(in.read(read) == PICTURE.length && Arrays.equals(Arrays.copyOf(read, PICTURE.length), PICTURE),
+                        "the picked file has other bytes");
+            }
+        }
+        try (android.os.ParcelFileDescriptor file = resolver.openFileDescriptor(uri, "r")) {
+            // The test then finds the original unchanged: a descriptor can be reopened for writing.
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream("/proc/self/fd/" + file.getFd())) { out.write(0); }
+        }
+        try { resolver.openFileDescriptor(uri, "w"); throw new AssertionError("a picked file opened for writing"); }
+        catch (java.io.FileNotFoundException expected) { }
+        resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        check(resolver.getPersistedUriPermissions().size() == 1
+                && resolver.getPersistedUriPermissions().get(0).getUri().equals(uri), "the kept permission is not listed");
+        resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        check(resolver.getPersistedUriPermissions().isEmpty(), "the released permission is still listed");
+        // An app wraps its request in a chooser; one file is the result's data.
+        Thread.sleep(1100);  // the supervisor opens at most one window a second
+        Intent chooser = Intent.createChooser(new Intent(Intent.ACTION_GET_CONTENT).setType("image/png"), null);
+        result = FrameworkDesktopFiles.pick(FrameworkDesktopFiles.request(chooser), () -> true);
+        check(result.getClipData() == null && "image/png".equals(resolver.getType(result.getData())), "one file came back as " + result);
+        Thread.sleep(1100);
+        check(FrameworkDesktopFiles.pick(FrameworkDesktopFiles.request(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*")),
+                () -> true) == null, "Cancel chose a file");
+        System.out.println("MANAGED_DESKTOP_FILES_OK");
+    }
+
     // AppWidgetManager.getInstalledProvidersForProfile, which Roblox calls: the caller's own profile lists no providers.
     private static void appWidgets(Context context) throws Exception {
         Object widgets = endpoint("appwidget", "com.android.internal.appwidget.IAppWidgetService");
@@ -2495,7 +2545,7 @@ public final class ManagedServiceBatch {
         new Thread(() -> {
         try {
         usersAndIdle(context);
-        mediaStore(context);
+        mediaStore(context); desktopFiles(context);
         cursors(context);
         gamepads();
         receivers(context);

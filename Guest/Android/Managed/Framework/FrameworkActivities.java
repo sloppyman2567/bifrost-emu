@@ -220,6 +220,16 @@ final class FrameworkActivities {
             if (main == null) throw new UnsupportedOperationException("activity_task.startActivity");
         }
         ComponentName component = intent.getComponent();
+        FrameworkDesktopFiles.Request pick = requestCode >= 0 && resultTo != null ? FrameworkDesktopFiles.request(intent) : null;
+        if (pick != null) {
+            // Not refused as an Activity nobody has: apps know every device has a picker, and end when it is missing.
+            if (background || find(resultTo) != top()
+                    || android.os.SystemClock.elapsedRealtime() - lastInput > BROWSER_INPUT_WINDOW_MS
+                    || !choosingDocument.compareAndSet(false, true))
+                documentResult(resultTo, resultWho, requestCode, null);
+            else chooseDocument(waiting -> FrameworkDesktopFiles.pick(pick, waiting), resultTo, resultWho, requestCode);
+            return START_SUCCESS;
+        }
         if (FrameworkDocuments.requested(intent) && requestCode >= 0 && resultTo != null) {
             if (background || resumedTop() == null || find(resultTo) != top()
                     || android.os.SystemClock.elapsedRealtime() - lastInput > BROWSER_INPUT_WINDOW_MS)
@@ -227,10 +237,7 @@ final class FrameworkActivities {
             if (!choosingDocument.compareAndSet(false, true)) {
                 documentResult(resultTo, resultWho, requestCode, null);
             } else {
-                Thread worker = new Thread(() -> chooseDocument(intent, resultTo, resultWho, requestCode),
-                        "AsgardDocumentPicker");
-                worker.setDaemon(true);
-                worker.start();
+                chooseDocument(waiting -> FrameworkDocuments.select(intent, waiting), resultTo, resultWho, requestCode);
             }
             return START_SUCCESS;
         }
@@ -301,20 +308,27 @@ final class FrameworkActivities {
         return START_SUCCESS;
     }
 
-    // Waiting for a desktop save dialog must not occupy either Android's UI thread or the host supervisor.
-    private void chooseDocument(Intent intent, IBinder token, String who, int request) {
-        Intent result = null;
-        try {
-            result = FrameworkDocuments.select(intent, () -> {
-                Record caller = find(token);
-                return caller != null && caller == top() && !caller.activity.isFinishing();
-            });
-        } catch (Exception refused) {
-            System.out.println("APP_DOCUMENT_EXPORT_UNAVAILABLE");
-        } finally {
-            choosingDocument.set(false);
-        }
-        documentResult(token, who, request, result);
+    // Asks the user in a desktop file window: the result Intent, or null; ends early when `waiting` turns false.
+    private interface DesktopWindow { Intent ask(java.util.function.BooleanSupplier waiting) throws Exception; }
+
+    // Waiting for a desktop file window must not occupy either Android's UI thread or the host supervisor.
+    private void chooseDocument(DesktopWindow window, IBinder token, String who, int request) {
+        Thread worker = new Thread(() -> {
+            Intent result = null;
+            try {
+                result = window.ask(() -> {
+                    Record caller = find(token);
+                    return caller != null && caller == top() && !caller.activity.isFinishing();
+                });
+            } catch (Exception refused) {
+                System.out.println("APP_DOCUMENT_WINDOW_UNAVAILABLE " + refused.getMessage());
+            } finally {
+                choosingDocument.set(false);
+            }
+            documentResult(token, who, request, result);
+        }, "AsgardDocumentPicker");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void documentResult(IBinder token, String who, int request, Intent chosen) {
@@ -325,9 +339,7 @@ final class FrameworkActivities {
                 return;
             }
             try {
-                method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
-                        Intent.class, String.class).invoke(caller.activity, who, request,
-                        chosen == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, chosen, "bifrost");
+                deliverResult(caller, who, request, chosen == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, chosen);
             } catch (Exception error) {
                 if (chosen != null) FrameworkDocuments.abandon(chosen);
                 throw new RuntimeException("Unable to deliver document result", error);
@@ -408,11 +420,15 @@ final class FrameworkActivities {
         Intent data = new Intent(ACTION_REQUEST_PERMISSIONS)
                 .putExtra(EXTRA_REQUEST_PERMISSIONS_NAMES, names)
                 .putExtra(EXTRA_REQUEST_PERMISSIONS_RESULTS, grants);
+        deliverResult(caller, resultWho, requestCode, Activity.RESULT_OK, data);
+    }
+
+    // The result of an Activity that ran over `caller`: the caller pauses, receives it, then resumes.
+    private void deliverResult(Record caller, String who, int request, int code, Intent data) throws Exception {
         boolean resumed = caller == top() && resumedState(caller.activity);
         if (resumed) pause(caller.activity);
         method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
-                Intent.class, String.class).invoke(caller.activity, resultWho, requestCode,
-                Activity.RESULT_OK, data, "bifrost");
+                Intent.class, String.class).invoke(caller.activity, who, request, code, data, "bifrost");
         if (resumed) {
             resume(caller.activity);
             System.out.println("APP_ACTIVITY_RESUMED " + caller.activity.getClass().getName());

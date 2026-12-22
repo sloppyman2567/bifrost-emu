@@ -1117,6 +1117,17 @@ public final class ManagedLauncher {
         holderType.getField("provider").set(mediaHolder,
                 services.local("bifrost.media", "android.content.IContentProvider", new FrameworkMediaStore()));
         holderType.getField("noReleaseNeeded").setBoolean(mediaHolder, true);
+        // Files the user picks on the desktop, served in this process (FrameworkDesktopFiles).
+        ProviderInfo desktopInfo = new ProviderInfo();
+        desktopInfo.authority = FrameworkDesktopFiles.AUTHORITY;
+        desktopInfo.name = "BifrostDesktopFiles";
+        desktopInfo.packageName = "android";
+        desktopInfo.applicationInfo = new ApplicationInfo();
+        desktopInfo.applicationInfo.packageName = "android";
+        Object desktopHolder = holderType.getConstructor(ProviderInfo.class).newInstance(desktopInfo);
+        holderType.getField("provider").set(desktopHolder,
+                services.local("bifrost.desktop", "android.content.IContentProvider", new FrameworkDesktopFiles()));
+        holderType.getField("noReleaseNeeded").setBoolean(desktopHolder, true);
         Object documentHolder = null;
         if (FrameworkDocuments.enabled()) {
             ProviderInfo info = new ProviderInfo();
@@ -1201,6 +1212,8 @@ public final class ManagedLauncher {
                 return holder;
             if (method.equals("getContentProvider") && FrameworkMediaStore.AUTHORITY.equals(a[2]))
                 return mediaHolder;
+            if (method.equals("getContentProvider") && FrameworkDesktopFiles.AUTHORITY.equals(a[2]))
+                return desktopHolder;
             if (method.equals("getContentProvider") && FrameworkDocuments.AUTHORITY.equals(a[2]) && documents != null)
                 return documents;
             if (method.equals("getContentProvider")) {

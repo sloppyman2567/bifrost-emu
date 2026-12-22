@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack, closing
+from android_document_import import DocumentImport
 from android_processes import ProcessHost
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +27,9 @@ from android_managed import (LogdReceiver, install_managed_graphics, installed_a
                              host_network_environment, install_settings_key, add_trace_arguments,
                              trace_options, collect_trace)
 
+# ManagedServiceBatch's PICTURE, and the names of the files it picks in the stand-in for the desktop's file window.
+PICTURE = b"\x89PNG\r\n\x1a\nbifrost"
+PICKED_FILES = ("caf\u00e9.png", "second.png")
 BATCH_PACKAGE = "org.bifrost.servicebatch"
 # What ManagedServiceBatch's notification check must send the supervisor, in order: an ongoing notification is not sent,
 # a long one is cut to 128 and 1024 characters, an update goes again, and each cancel follows.
@@ -142,13 +146,21 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
         with log_path.open("wb") as log, (output / (mode + ".logd")).open("wb") as logd_sink, ExitStack() as hosts:
             if services and mode != "qemu" and binder_mode == "broker":
                 shutil.rmtree(output / (mode + "-pictures"), ignore_errors=True)
+                shutil.rmtree(output / (mode + "-downloads"), ignore_errors=True)
+                picked = output / (mode + "-picked")
+                picked.mkdir(exist_ok=True)
+                for name in PICKED_FILES:
+                    (picked / name).write_bytes(PICTURE)
+                chooser = lambda types, maximum, _cancelled: [] if types == ["audio/*"] else [
+                    (str(picked / name), "image/png") for name in PICKED_FILES][:maximum]
                 process_host = hosts.enter_context(closing(ProcessHost(root, emu,
                     (["--no-jit"] if mode == "interp" else []) +
                     (["--android-binder-broker", str(binder_broker)] if binder_broker else []), environment,
                     "/data/local/tmp/probe.dex", output / "processes", trace_args,
                     media_destinations={
                         "DCIM": output / (mode + "-pictures"), "Pictures": output / (mode + "-pictures"),
-                        "Download": output / (mode + "-downloads")}, notifier=notifications)))
+                        "Download": output / (mode + "-downloads")}, notifier=notifications,
+                    document_import=DocumentImport(chooser, output, allowed_pid=lambda pid: pid == child.pid))))
                 environment = process_host.environment
                 arguments[1:1] = ["--android-binder-broker", process_host.socket]
             logd = LogdReceiver(root, logd_sink)
@@ -176,7 +188,7 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
         if services and main_class == "ActivityProbe$InputMethodProbe":
             markers += ("INPUT_METHOD_PROTOCOL_OK", "INPUT_METHOD_HOST_TEXT_OK")
         if main_class == "ManagedServiceBatch":
-            markers += ("MANAGED_MEDIA_STORE_OK", "MANAGED_KEYSTORE_OK", "MANAGED_ACCOUNT_STORE_OK", "MANAGED_GAMEPADS_OK",
+            markers += ("MANAGED_MEDIA_STORE_OK", "MANAGED_DESKTOP_FILES_OK", "MANAGED_KEYSTORE_OK", "MANAGED_ACCOUNT_STORE_OK", "MANAGED_GAMEPADS_OK",
                         "MANAGED_NOTIFICATION_CONSENT_OK", "MANAGED_SERVICE_BATCH_OK")
         if main_class == "ActivityProbe$NativeLooperProbe":
             markers += ("ANDROID_JAVA_NATIVE_LOOPER_OK",)
@@ -221,13 +233,16 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
         if main_class == "ManagedServiceBatch" and services and binder_mode == "broker" and mode != "qemu":
             # FrameworkMediaStore published both of the batch's pictures and its download to the host, byte for byte.
             pictures, downloads = output / (mode + "-pictures"), output / (mode + "-downloads")
-            picture = bytes([0x89]) + b"PNG\r\n\x1a\nbifrost"
             markers += ("HOST_MEDIA_PUBLISHED",)
             if pictures.is_dir() and sorted(path.name for path in pictures.iterdir()) == ["bifrost-probe (1).png", "bifrost-probe.png"] \
-                    and all(path.read_bytes() == picture for path in pictures.iterdir()) \
+                    and all(path.read_bytes() == PICTURE for path in pictures.iterdir()) \
                     and downloads.is_dir() and [(path.name, path.read_bytes()) for path in downloads.iterdir()] \
-                    == [("bifrost-probe.zip", picture)]:
+                    == [("bifrost-probe.zip", PICTURE)]:
                 text += "\nHOST_MEDIA_PUBLISHED"
+            # The app wrote to the copy it was given; the files the user picked are as they were.
+            markers += ("HOST_PICKED_FILES_KEPT",)
+            if all((output / (mode + "-picked") / name).read_bytes() == PICTURE for name in PICKED_FILES):
+                text += "\nHOST_PICKED_FILES_KEPT"
             # The notification relay sent the supervisor exactly what the batch's allowed app posted and cancelled.
             markers += ("HOST_NOTIFICATIONS_RELAYED",)
             if notifications.events == BATCH_NOTIFICATIONS:

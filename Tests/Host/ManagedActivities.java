@@ -83,6 +83,11 @@ public final class ManagedActivities extends Activity {
         }
         if (returned == 3) {
             System.out.println("MANAGED_ACTIVITIES_SENDER_RETURNED");
+            // The photo picker without a recent touch: cancelled. No app expects a device without one.
+            startActivityForResult(new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES), 46);
+            return;
+        }
+        if (returned == 4) {
             main.postDelayed(this::finish, 300);
             return;
         }

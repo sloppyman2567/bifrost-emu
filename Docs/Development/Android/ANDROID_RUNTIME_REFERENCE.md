@@ -1059,6 +1059,30 @@ the whole path through `ContentResolver`, and `test_android_framework.py` checks
 `Scripts/Android/test_media_publish.py` covers the host side, its copy fallback and its refusals. A user's Firefox saved a
 picture this way on 2026-12-21, before the hard links. Not yet run in Umamusume.
 
+### Picking photos and files (2026-12-22)
+
+Android's pickers open the desktop's own file window: `ACTION_PICK_IMAGES`, `ACTION_GET_CONTENT`, `ACTION_OPEN_DOCUMENT`,
+and a gallery's `ACTION_PICK`, also inside `ACTION_CHOOSER`. Before, `startActivityForResult` threw
+`ActivityNotFoundException`, which closed Firefox when a site asked for a picture.
+
+- `FrameworkActivities` takes the request only within 5 seconds of an input to the app's top Activity, one window at a time;
+  otherwise the app gets `RESULT_CANCELED`, never a missing Activity. The package manager names DocumentsUI's picker for these
+  requests when no installed app handles them. A request that names another app's package is not taken.
+- The supervisor (`android_document_import.py`, operations `import_begin`, `import_poll`, `import_describe`, `import_open`
+  and `import_abandon`) runs the window in a process of its own (`android_document_picker.py`) and copies each chosen file
+  into an unnamed file beside the app's data. The app gets descriptors of the copies: `/proc/self/fd` can reopen a read-only
+  descriptor for writing, so it must never hold one of the original. The app sees the name, size and type, not the path.
+- `FrameworkDesktopFiles` serves the files as `content://org.bifrost.desktop/file/<id>`, read-only. The result has the shape
+  Android 15 gives it: the photo picker's always has `ClipData`, and `data` only for a one-file request (`PickerResult`);
+  the others have `data` for one file and `ClipData` for several (DocumentsUI's `ActionHandler`).
+- **Limits.** At most 100 files at once, 16 GiB each. The Uris work in the app's main process while it runs; a kept
+  permission (`takePersistableUriPermission`) is listed until then. `ACTION_OPEN_DOCUMENT_TREE` (choosing a folder), camera
+  capture and writing back to a picked file are not provided.
+
+`ManagedServiceBatch` (`MANAGED_DESKTOP_FILES_OK`) drives the pickers through `ContentResolver` with a stand-in for the
+window, `test_android_document_import.py` covers the host side and the window (offscreen), and `ManagedActivities` the
+refused request. Not checked: a pick by hand in a real app, and Steam's Game Mode.
+
 ### MediaPlayer and SoundPool (2026-11-04)
 
 The broker runs the image's real `/system/bin/mediaserver` as UID 1013 in the slot that ran `bifrost-media-resource`

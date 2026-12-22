@@ -159,11 +159,11 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         }
     }
 
-    private interface Answer { Object get() throws Exception; }
+    interface Answer { Object get() throws Exception; }
 
     // ContentProvider.Transport's async replies: the result, or the exception, in one Bundle. RemoteCallback and
     // ParcelableException are hidden, so they are reached by reflection.
-    private static Object reply(Object callback, boolean string, Answer answer) throws Exception {
+    static Object reply(Object callback, boolean string, Answer answer) throws Exception {
         Bundle result = new Bundle();
         try {
             Object value = answer.get();
@@ -440,7 +440,7 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         return columns;
     }
 
-    private static String[] names(Enum<?>[] values) {
+    static String[] names(Enum<?>[] values) {
         String[] names = new String[values.length];
         for (int i = 0; i < values.length; i++) names[i] = values[i].name();
         return names;

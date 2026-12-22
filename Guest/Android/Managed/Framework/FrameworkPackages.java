@@ -493,8 +493,8 @@ final class FrameworkPackages {
                     return resolveActivity((Intent) a[0], (String) a[1], ((Number) a[2]).longValue(), (Integer) a[3]);
                 case "queryIntentActivities":
                     return Class.forName("android.content.pm.ParceledListSlice").getConstructor(List.class)
-                            .newInstance(queryActivityComponents((Intent) a[0], (String) a[1],
-                                    ((Number) a[2]).longValue(), (Integer) a[3], false));
+                            .newInstance(queryActivities((Intent) a[0], (String) a[1],
+                                    ((Number) a[2]).longValue(), (Integer) a[3]));
                 // (caller, specifics, specificTypes, intent, resolvedType, flags, userId)
                 case "queryIntentActivityOptions":
                     return Class.forName("android.content.pm.ParceledListSlice").getConstructor(List.class)
@@ -1099,7 +1099,10 @@ final class FrameworkPackages {
 
     private List<android.content.pm.ResolveInfo> queryActivities(Intent original, String type, long flags, int userId)
             throws Exception {
-        return queryActivityComponents(original, type, flags, userId, false);
+        List<android.content.pm.ResolveInfo> results = queryActivityComponents(original, type, flags, userId, false);
+        android.content.pm.ResolveInfo picker = results.isEmpty() ? FrameworkDesktopFiles.resolve(original) : null;
+        if (picker != null) results.add(picker);
+        return results;
     }
 
     private static ComponentName activityComponent(android.content.pm.ResolveInfo result) {

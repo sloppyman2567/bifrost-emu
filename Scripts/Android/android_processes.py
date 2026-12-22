@@ -152,7 +152,7 @@ def _link_free_name(source, directory, name):
     raise RuntimeError('No free name for the published media file')
 
 
-def _copy_file(source, target, limit):
+def copy_file(source, target, limit):
     """Fill `target` with `source`, sharing its blocks where the filesystem can (Btrfs, XFS)."""
     try:
         fcntl.ioctl(target.fileno(), FICLONE, source.fileno())
@@ -198,7 +198,7 @@ def publish_media(root, guest_path, destinations):
             handle, temporary = tempfile.mkstemp(prefix='.bifrost-media-', dir=destination)
             try:
                 with os.fdopen(handle, 'wb') as target:
-                    _copy_file(source, target, limit)
+                    copy_file(source, target, limit)
                 os.chmod(temporary, 0o644)
                 return dict(name=_link_free_name(temporary, directory, name))
             finally:
@@ -253,11 +253,14 @@ class ZygoteChild:
 class ProcessHost:
     def __init__(self, root, emu, emu_args, environment, dex, logs, art_options=(), media_mask=None,
                  activities=None, task_session=None, state=None, activity_finished=None, zygote=False,
-                 media_destinations=None, settings=None, notifier=None, document_export=None):
+                 media_destinations=None, settings=None, notifier=None, document_export=None,
+                 document_import=None):
         self.root, self.emu = Path(root), str(emu)
         # Shows the app's notifications on the desktop (android_notify.Notifier); None, for a system app's session, refuses them.
         self.notifier = notifier
         self.document_export = document_export
+        # Hands the app the files its user picks (android_document_import); None cancels every pick.
+        self.document_import = document_import
         # The app's settings directory (android_settings): notification_consent reads and saves its Notifications choice.
         # None, for a system app's session, refuses it.
         self.settings = None if settings is None else Path(settings)
@@ -664,6 +667,21 @@ class ProcessHost:
                         response = export.cancel_commit(pid, key)
                     else:
                         export.cancel(pid, key)
+            elif request['operation'] in ('import_begin', 'import_poll', 'import_abandon', 'import_describe', 'import_open'):
+                files = self.document_import
+                if files is None:
+                    raise PermissionError('Picking files is unavailable')
+                operation, key, response = request['operation'], request.get('id'), {}
+                if operation == 'import_begin':
+                    response = files.begin(peer[0], request.get('types'), request.get('maximum'))
+                elif operation == 'import_poll':
+                    response = files.poll(key)
+                elif operation == 'import_abandon':
+                    files.abandon(key)
+                elif operation == 'import_describe':
+                    response = files.describe(key, request.get('index'))
+                else:
+                    descriptor = files.open(key, request.get('index'))
             elif request['operation'] == 'notification_consent':
                 response = self.notification_consent(request.get('value'))
             elif request['operation'] == 'notify':
@@ -726,6 +744,8 @@ class ProcessHost:
         self.publisher.shutdown(wait=False)
         if self.document_export is not None:
             self.document_export.close()
+        if self.document_import is not None:
+            self.document_import.close()
         if self.notifier is not None:
             self.notifier.close()
         if self.activities is not None:

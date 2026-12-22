@@ -53,6 +53,7 @@ LAUNCHER_SOURCES = ("ManagedLauncher.java", "ManagedZygote.java", "ActivityProbe
                     "Framework/FrameworkAudio.java", "Framework/FrameworkNotifications.java",
                     "Framework/FrameworkPower.java", "Framework/FrameworkWifi.java", "Framework/FrameworkNsd.java", "Framework/FrameworkAudioTracks.java", "Framework/FrameworkToasts.java",
                     "Framework/FrameworkMediaStore.java", "Framework/FrameworkDocuments.java",
+                    "Framework/FrameworkDesktopFiles.java",
                     "Framework/FrameworkPermissions.java", "Framework/FrameworkUiMode.java",
                     "Framework/FrameworkBattery.java", "Framework/FrameworkVibrator.java",
                     "Framework/FrameworkKeyguard.java", "Framework/FrameworkClipboard.java",
@@ -1476,6 +1477,14 @@ def managed_window(metadata, emu_args, environment):
     return android_settings.auxiliary_arguments(emu_args), env
 
 
+def active_main(session):
+    """Whether a pid is the running app's main process, which alone may open a desktop file window."""
+    def allowed(pid):
+        snapshot = session.snapshot()
+        return snapshot.get("state") == "running" and snapshot.get("pid") == pid and not session.stop.is_set()
+    return allowed
+
+
 def managed_document_export(metadata, session, environment):
     """Prototype opt-in for a real managed app session, never a system app or a headless launcher."""
     variable = environment.pop("BIFROST_ANDROID_FILE_EXPORT", None)
@@ -1484,12 +1493,17 @@ def managed_document_export(metadata, session, environment):
         return None
     from android_document_picker import QtSaveFile
     from android_documents import AsyncDocumentExport
+    return AsyncDocumentExport(QtSaveFile(metadata["package"], environment=environment), allowed_pid=active_main(session))
 
-    def active_main(pid):
-        snapshot = session.snapshot()
-        return snapshot.get("state") == "running" and snapshot.get("pid") == pid and not session.stop.is_set()
 
-    return AsyncDocumentExport(QtSaveFile(metadata["package"], environment=environment), allowed_pid=active_main)
+def managed_document_import(metadata, session, environment, directory):
+    """The desktop file window behind an app's photo and file pickers; `directory` holds the copies the app reads."""
+    if metadata.get("system") or not (environment.get("DISPLAY") or environment.get("WAYLAND_DISPLAY")):
+        return None
+    from android_document_import import DocumentImport
+    from android_document_picker import QtOpenFiles
+    return DocumentImport(QtOpenFiles(metadata.get("label") or metadata["package"], environment=environment), directory,
+                          allowed_pid=active_main(session))
 
 
 def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
@@ -1548,6 +1562,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
         environment = dict(launch_env, **READONLY_ENVIRONMENT)
         environment.pop("BIFROST_ROOT", None)
         document_export = managed_document_export(metadata, process_session, environment)
+        document_import = managed_document_import(metadata, process_session, environment, app)
         # The persistent JIT cache (BIFROST_JIT_DISK_CACHE) keeps one directory and
         # budget per app, shared by the session's helper processes.
         environment.setdefault("BIFROST_JIT_CACHE_APP", metadata["package"])
@@ -1593,7 +1608,8 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 media_mask=media_mask, activities=relay, task_session=process_session, state=app.parent,
                 activity_finished=completion, zygote=True,
                 media_destinations=media_destinations(metadata.get("label"), metadata["package"]),
-                settings=None if metadata.get("system") else app, notifier=notifier, document_export=document_export)))
+                settings=None if metadata.get("system") else app, notifier=notifier, document_export=document_export,
+                document_import=document_import)))
             process_session.task_control = process_host.task
             environment = process_host.environment
             command[1:1] = ["--android-binder-broker", process_host.socket]

@@ -6853,7 +6853,8 @@ class PackageTests(unittest.TestCase):
                    # startIntentSenderForResult: a foreign sender is cancelled,
                    # the app's own one returns its result (Back: cancelled, no data).
                    "MANAGED_ACTIVITIES_FOREIGN_SENDER_CANCELED", "MANAGED_ACTIVITIES_RESULT 44 0 null",
-                   "MANAGED_ACTIVITIES_SENDER_RETURNED", "MANAGED_ACTIVITIES_ROOT_DESTROYED")
+                   "MANAGED_ACTIVITIES_SENDER_RETURNED", "MANAGED_ACTIVITIES_RESULT 46 0 null",
+                   "MANAGED_ACTIVITIES_ROOT_RESUMED returned=4", "MANAGED_ACTIVITIES_ROOT_DESTROYED")
         positions = [text.index(marker) for marker in markers]
         self.assertEqual(positions, sorted(positions), text[-30000:])
         # Only the opaque round stops the root; its window and SurfaceView
