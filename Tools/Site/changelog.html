@@ -28,6 +28,7 @@
       <li>The gamepad layout starts with the game you played last and remembers its own sort order.</li>
       <li>When an app crashes, the library tells you why more often. <strong>Copy report</strong> in <strong>Last session</strong> copies the details for a bug report, without your user name, mail address or web addresses.</li>
       <li><strong>Stop</strong> works right away on an app that’s still starting.</li>
+      <li>Asgard’s background service now quits 10 minutes after your last app closes. It used to stay and keep about 80 MB of memory.</li>
       <li><strong>Open saved files</strong> opens what your apps saved. <strong>About Bifrost</strong> shows the version and the licenses of everything it uses.</li>
       <li>The installer says what it’s really doing, and only lists Android steps when it has to set up Android. It unpacks the Android image once, so setup finishes sooner.</li>
       <li>The updates window now fits its whole message instead of cutting off the top and bottom lines.</li>
@@ -41,6 +42,7 @@
     <p>We compared Bifrost with Linux itself: 326 small questions and part of the Linux Test Project. Most of these fixes help Android apps too.</p>
     <ul>
       <li>A program that is waiting now stops when you ask it to. It could take a forced kill before.</li>
+      <li>A program no longer misses a wake-up that arrives just as its wait runs out. It could stall.</li>
       <li>File locks work between programs, so two programs can’t write to the same database at once.</li>
       <li>Shells can manage jobs, and Ctrl+C goes to the job in front.</li>
       <li>A program and the child processes it starts really share the memory they ask to share.</li>
@@ -53,6 +55,7 @@
       <li>Android apps skip the bounds check on most loads and stores, as Linux programs already did. A long Java test used about 35% less CPU time. On systems that block <code>userfaultfd</code>, the checks stay on.</li>
       <li>Translated code is smaller, so more of it fits in the CPU’s code cache. On Umamusume’s home screen the main thread used about 11% less CPU time per frame. The game still runs at 30 FPS there, and its short hitches haven’t changed.</li>
       <li>The experimental disk cache no longer slows down the run that fills it. A long Java test took 3% longer while filling, down from 52%, and 7% less time once the cache was full. The cache is still off by default.</li>
+      <li>Loops in single-threaded programs run as fast as in 2.0.1 again. Version 2.1.0 had slowed them down.</li>
       <li>Some work that Unity games do constantly costs less: setting bits that are already set, changing one lane of a vector, and adding neighbouring lanes.</li>
       <li>More values stay in registers around vector code, conversions and short calls.</li>
       <li>Fixed ARM instructions that gave wrong results without an error. Floating-point math now follows the rounding mode a program picks, programs that read the CPU’s timer directly get the time instead of 0, and <code>dc zva</code> clears memory.</li>

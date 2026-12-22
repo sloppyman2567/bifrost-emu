@@ -136,6 +136,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   through a slower helper. They're 7 to 15 times faster.
 - Loops in single-threaded programs run faster again. Since 2.1.0 every pass checked for signals such as Ctrl-C; now a signal
   stops the loop by itself. CoreMark uses about 3% fewer CPU cycles, as fast as in 2.0.1.
+- Loops that use ARM's floating-point absolute difference (`fabd`) are compiled as one piece. They used to be split up.
+  Two small test loops ran 1.2 and 1.6 times as fast.
 - Code that compares something, does a little math and then branches needs less bookkeeping. Copies of one Umamusume loop ran
   1% to 17% faster.
 - More values stay in registers around vector code, conversions, conditional selects, shifts, loop counters and short calls,
@@ -161,6 +163,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - The CPU core now lives in `External/frostjit/`, with its own docs, tests and build. Run `make check` there to
   build and test it without the rest of Bifrost.
 - The CPU core, FrostJIT, is now version 1.1.0. It has its own version number, separate from Bifrost's.
+- A program that uses the core can share a file of any size with the guest. The last part of a file that didn't fill a
+  whole 4 KiB page used to be refused.
 
 ## [2.1.0] — faster loops, a standalone CPU library and Android program fixes (2026-12-18)
 
