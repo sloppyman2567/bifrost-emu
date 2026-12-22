@@ -1,6 +1,7 @@
 """Supervise Android service VMs in the calling app's Binder realm: forked by a session Zygote, or fresh."""
 import array
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import os
@@ -30,8 +31,10 @@ NOTIFICATION_PACKAGE = re.compile(r'[A-Za-z0-9_.]{1,255}\Z')
 TRACE_OPTION = '-Dbifrost.apk.trace.dir='
 # Shared storage inside an app's root, and the folders MediaStore keeps images in (FrameworkMediaStore).
 MEDIA_STORAGE = ('storage', 'emulated', '0')
-MEDIA_DIRECTORIES = ('DCIM', 'Pictures')
-MAX_MEDIA_FILE = 256 * 1024 * 1024
+# The shared-storage folders whose finished files are copied to the host, with the desktop folder each goes to and the
+# largest file: a limit, because an app can make a file far larger than its disk use.
+MEDIA_DIRECTORIES = {'DCIM': ('PICTURES', 'Pictures', 256 << 20), 'Pictures': ('PICTURES', 'Pictures', 256 << 20),
+                     'Download': ('DOWNLOAD', 'Downloads', 16 << 30)}
 
 
 def exit_description(code):
@@ -109,9 +112,9 @@ def open_url(url, last, opener=None, popen=subprocess.Popen, clock=time.monotoni
     return dict(opened=True)
 
 
-def pictures_directory(environ=None, home=None):
-    """The desktop's Pictures folder: XDG_PICTURES_DIR in $XDG_CONFIG_HOME/user-dirs.dirs, read as xdg-user-dir reads it
-    ("$HOME/..." or an absolute path; a folder set to $HOME itself is disabled), else ~/Pictures."""
+def desktop_directory(name, fallback, environ=None, home=None):
+    """A desktop folder ("PICTURES", "DOWNLOAD"): XDG_<name>_DIR in $XDG_CONFIG_HOME/user-dirs.dirs, read as xdg-user-dir
+    reads it ("$HOME/..." or an absolute path; a folder set to $HOME itself is disabled), else ~/<fallback>."""
     environ = os.environ if environ is None else environ
     home = Path(home or environ.get('HOME') or Path.home())
     config = Path(environ.get('XDG_CONFIG_HOME') or home / '.config') / 'user-dirs.dirs'
@@ -120,23 +123,32 @@ def pictures_directory(environ=None, home=None):
     except OSError:
         lines = []
     for line in lines:
-        match = re.fullmatch(r'\s*XDG_PICTURES_DIR\s*=\s*"(.*)"\s*', line)
+        match = re.fullmatch(rf'\s*XDG_{name}_DIR\s*=\s*"(.*)"\s*', line)
         if not match:
             continue
         value = match.group(1)
         path = home / value[len('$HOME/'):] if value.startswith('$HOME/') else Path(value) if value.startswith('/') else None
         if path is not None and path != home:
             return path
-    return home / 'Pictures'
+    return home / fallback
 
 
 def media_folder(label, package):
-    """The app's folder under Pictures/Bifrost: its label as one safe path component, else its package."""
+    """The app's folder under Pictures/Bifrost and Downloads/Bifrost: its label as one safe path component, else its
+    package."""
     name = re.sub(r'[\x00-\x1f/\\]+', ' ', label or '').strip().lstrip('.').strip()[:100]
     return name or package
 
 
-def _open_guest_file(root, parts):
+def media_destinations(label, package, environ=None, home=None):
+    """Where publish_media copies an app's finished files, by their shared-storage folder: ~/Pictures/Bifrost/<app> and
+    ~/Downloads/Bifrost/<app>."""
+    folder = media_folder(label, package)
+    return {directory: desktop_directory(name, fallback, environ, home) / 'Bifrost' / folder
+            for directory, (name, fallback, _) in MEDIA_DIRECTORIES.items()}
+
+
+def _open_guest_file(root, parts, limit):
     """Open root/parts... for reading, refusing a symlink or special file at every step: the app owns every folder
     below its root and could swap one for a link to a host file."""
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -149,16 +161,17 @@ def _open_guest_file(root, parts):
     finally:
         os.close(directory)
     info = os.fstat(descriptor)
-    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_MEDIA_FILE:
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
         os.close(descriptor)
-        raise ValueError('Not a regular media file of at most 256 MiB')
+        raise ValueError(f'Not a regular file of at most {limit >> 20} MiB')
     return os.fdopen(descriptor, 'rb')
 
 
-def publish_media(root, guest_path, destination):
-    """Copy a finished MediaStore image out of an app's shared storage into `destination` (~/Pictures/Bifrost/<app>).
+def publish_media(root, guest_path, destinations):
+    """Copy a finished MediaStore picture or download out of an app's shared storage into the host folder `destinations`
+    (media_destinations) names for its directory.
 
-    The app is untrusted: only /storage/emulated/0/DCIM/... and /storage/emulated/0/Pictures/... regular files are read,
+    The app is untrusted: only regular files below DCIM, Pictures and Download of /storage/emulated/0 are read,
     never through a symlink, and the copy never replaces a host file: it is written under a temporary name and linked
     as "name.ext", "name (1).ext", ... (the first free one). Returns the response for the guest."""
     if not isinstance(guest_path, str) or len(guest_path) > 4096 or '\x00' in guest_path:
@@ -166,21 +179,21 @@ def publish_media(root, guest_path, destination):
     parts = guest_path.split('/')
     if parts[:4] != ['', *MEDIA_STORAGE] or len(parts) < 6 or parts[4] not in MEDIA_DIRECTORIES \
             or any(part in ('', '.', '..') for part in parts[4:]):
-        raise ValueError('Only images in DCIM/ or Pictures/ of shared storage are published')
+        raise ValueError('Only files in DCIM/, Pictures/ or Download/ of shared storage are published')
     name = parts[-1]
     if name.startswith('.') or len(name.encode()) > 200:
         raise ValueError('Invalid media file name')
-    destination = Path(destination)
+    destination, limit = Path(destinations[parts[4]]), MEDIA_DIRECTORIES[parts[4]][2]
     destination.mkdir(parents=True, exist_ok=True)
-    with _open_guest_file(root, [*MEDIA_STORAGE, *parts[4:]]) as source:
+    with _open_guest_file(root, [*MEDIA_STORAGE, *parts[4:]], limit) as source:
         handle, temporary = tempfile.mkstemp(prefix='.bifrost-media-', dir=destination)
         try:
             with os.fdopen(handle, 'wb') as target:
                 copied = 0
                 while chunk := source.read(1 << 20):
                     copied += len(chunk)
-                    if copied > MAX_MEDIA_FILE:
-                        raise ValueError('Media file grew past 256 MiB')
+                    if copied > limit:
+                        raise ValueError(f'The file grew past {limit >> 20} MiB')
                     target.write(chunk)
             os.chmod(temporary, 0o644)
             base, dot, extension = name.rpartition('.') if '.' in name else (name, '', '')
@@ -242,7 +255,7 @@ class ZygoteChild:
 class ProcessHost:
     def __init__(self, root, emu, emu_args, environment, dex, logs, art_options=(), media_mask=None,
                  activities=None, task_session=None, state=None, activity_finished=None, zygote=False,
-                 media_destination=None, settings=None, notifier=None, document_export=None):
+                 media_destinations=None, settings=None, notifier=None, document_export=None):
         self.root, self.emu = Path(root), str(emu)
         # Shows the app's notifications on the desktop (android_notify.Notifier); None, for a system app's session, refuses them.
         self.notifier = notifier
@@ -250,8 +263,11 @@ class ProcessHost:
         # The app's settings directory (android_settings): notification_consent reads and saves its Notifications choice.
         # None, for a system app's session, refuses it.
         self.settings = None if settings is None else Path(settings)
-        # Where finished MediaStore images go on the host (~/Pictures/Bifrost/<app>); None refuses publish_media.
-        self.media_destination = media_destination
+        # Where finished MediaStore pictures and downloads go on the host (media_destinations); None refuses publish_media.
+        self.media_destinations = media_destinations
+        # Copies them off the request loop, which starts processes and must answer within seconds. Python waits for the
+        # workers when the session ends, so a finished download still arrives if the app is closed right after it.
+        self.publisher = ThreadPoolExecutor(2, 'AsgardPublish')
         # Runs Activities of other apps' packages that the guest asks for (android_google.ActivityRelay).
         self.activities = activities
         self.activity_finished = activity_finished
@@ -582,6 +598,18 @@ class ProcessHost:
             self.notifier.cancel(self.notification_key(request))
         return {}
 
+    def publish(self, client, path):
+        with client:
+            try:
+                response = publish_media(self.root, path, self.media_destinations)
+            except (ValueError, OSError, RuntimeError) as error:
+                response = dict(error=str(error))
+            data = json.dumps(response).encode()
+            try:
+                client.sendall(struct.pack('!I', len(data)) + data)
+            except OSError:
+                pass  # the app's process ended meanwhile
+
     def serve(self, client):
         client.settimeout(5)
         descriptor = None
@@ -608,9 +636,10 @@ class ProcessHost:
             elif request['operation'] == 'open_url':
                 response = open_url(request['url'], self.last_url)
             elif request['operation'] == 'publish_media':
-                if self.media_destination is None:
-                    raise ValueError('Saving pictures to the host is unavailable')
-                response = publish_media(self.root, request['path'], self.media_destination)
+                if self.media_destinations is None:
+                    raise ValueError('Saving files to the host is unavailable')
+                self.publisher.submit(self.publish, client.dup(), request['path'])
+                return
             elif request['operation'] in ('document_begin', 'document_poll', 'document_abandon',
                                            'document_open', 'document_commit', 'document_poll_commit',
                                            'document_cancel_commit', 'document_cancel'):
@@ -695,6 +724,7 @@ class ProcessHost:
 
     def close(self):
         self.stopped.set()
+        self.publisher.shutdown(wait=False)
         if self.document_export is not None:
             self.document_export.close()
         if self.notifier is not None:

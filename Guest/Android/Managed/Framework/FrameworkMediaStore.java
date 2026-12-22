@@ -1,11 +1,12 @@
-// The "media" provider's images collection (MediaStore.Images, content://media/{external,external_primary}/images/media)
-// for the app's own process, as Android 15's MediaProvider answers an app that saves a picture: insert creates the file
-// under DCIM/ or Pictures/ in the app's shared storage (/storage/emulated/0), named as FileUtils.splitFileName and
+// The "media" provider's images and downloads collections (MediaStore.Images and MediaStore.Downloads,
+// content://media/{external,external_primary}/{images/media,downloads}) for the app's own process, as Android 15's
+// MediaProvider answers an app that saves a picture or a download: insert creates the file under DCIM/ or Pictures/, or
+// under Download/, in the app's shared storage (/storage/emulated/0), named as FileUtils.splitFileName and
 // buildUniqueFile name it, and returns the item's Uri; the app writes it through openAssetFile/openFile; an item is
 // published when its IS_PENDING is cleared, or, inserted without IS_PENDING, when a writable descriptor of it closes.
-// Publishing asks the supervisor (`publish_media`) to copy the finished file into the host's Pictures folder
-// (~/Pictures/Bifrost/<app>/); the guest keeps its copy. Rows live as long as the process: query, update, delete and
-// getType answer for items it inserted.
+// Publishing asks the supervisor (`publish_media`) to copy the finished file into the host's Pictures or Downloads folder
+// (~/Pictures/Bifrost/<app>/, ~/Downloads/Bifrost/<app>/); the guest keeps its copy. Rows live as long as the process:
+// query, update, delete and getType answer for items it inserted.
 //
 // Everything else (other collections, collection queries, selections, extras, unknown columns, renames, call, batch
 // operations) is answered exactly as ContentResolver answers when no "media" provider exists, which is what every app
@@ -44,15 +45,31 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
 
     static final String AUTHORITY = "media";
     private static final File STORAGE = new File("/storage/emulated/0");
-    // MediaProvider's allowed primary directories for images; the first is where an insert without RELATIVE_PATH goes.
-    private static final List<String> IMAGE_DIRECTORIES = Arrays.asList("Pictures", "DCIM");
+    // The supervisor answers when the copy is done, and a download can be gigabytes on a slow disk.
+    private static final int PUBLISH_TIMEOUT_MS = 10 * 60 * 1000;
+    // ContentResolver.MIME_TYPE_DEFAULT: a file of no known type.
+    private static final String UNKNOWN_TYPE = "application/octet-stream";
+
+    // A collection's path after the volume, its MIME type and MediaProvider's allowed primary directories for it; the
+    // first is where an insert without RELATIVE_PATH goes.
+    private enum Collection {
+        IMAGES("images/media", MediaStore.Images.Media.CONTENT_TYPE, "Pictures", "DCIM"),
+        DOWNLOADS("downloads", MediaStore.Downloads.CONTENT_TYPE, "Download");
+
+        final List<String> path, directories;
+        final String type;
+        Collection(String path, String type, String... directories) {
+            this.path = Arrays.asList(path.split("/")); this.type = type; this.directories = Arrays.asList(directories);
+        }
+    }
+
     private static final Set<String> VOLUMES = new HashSet<>(Arrays.asList(MediaStore.VOLUME_EXTERNAL,
             MediaStore.VOLUME_EXTERNAL_PRIMARY));
     // Provider-owned columns: an app's value is replaced, as MediaProvider recomputes them.
     private static final Set<String> OWNED = new HashSet<>(Arrays.asList(MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.OWNER_PACKAGE_NAME));
-    // Descriptive image columns an app may set; they are kept and returned, and change nothing on disk.
+    // Descriptive columns an app may set; they are kept and returned, and change nothing on disk.
     private static final Set<String> METADATA = metadataColumns();
 
     private final Map<Long, Item> items = new HashMap<>();
@@ -60,15 +77,16 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
 
     private static final class Item {
         final long id;
+        final Collection collection;
         final String volume, displayName, mimeType, relativePath, owner;
         final File file;
         final long added = System.currentTimeMillis() / 1000;
         final Map<String, Object> metadata = new HashMap<>();
         boolean pending, published;
         Long expires;
-        Item(long id, String volume, File file, String displayName, String mimeType, String relativePath,
-                String owner) {
-            this.id = id; this.volume = volume; this.file = file; this.displayName = displayName;
+        Item(long id, Collection collection, String volume, File file, String displayName, String mimeType,
+                String relativePath, String owner) {
+            this.id = id; this.collection = collection; this.volume = volume; this.file = file; this.displayName = displayName;
             this.mimeType = mimeType; this.relativePath = relativePath; this.owner = owner;
         }
     }
@@ -93,7 +111,7 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
                 return Class.forName("android.os.CancellationSignal").getMethod("createTransport").invoke(null);
             if (call == Contract.getTypeAnonymousAsync) return reply(arguments[1], true, () -> type(uri));
             // The deprecated overloads without an AttributionSource come here too; ContentResolver does not use them.
-            if (!(arguments[0] instanceof AttributionSource) || uri == null || !isImages(uri))
+            if (!(arguments[0] instanceof AttributionSource) || uri == null || collection(uri) == null)
                 throw new Unmodelled(method + (uri == null ? "" : " " + uri.getPath()));
             AttributionSource caller = (AttributionSource) arguments[0];
             if (caller.getUid() != Process.myUid()) throw new SecurityException("Foreign media caller");
@@ -177,24 +195,26 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         String displayName = own.getAsString(MediaStore.MediaColumns.DISPLAY_NAME);
         if (displayName == null || displayName.isEmpty()) displayName = String.valueOf(System.currentTimeMillis());
         displayName = displayName.replace('/', '_').replace('\0', '_');
+        Collection collection = collection(uri);
         String mimeType = own.getAsString(MediaStore.MediaColumns.MIME_TYPE);
         if (mimeType == null) mimeType = mimeFromName(displayName);
-        if (mimeType == null || !mimeType.startsWith("image/"))
+        if (mimeType == null && collection == Collection.DOWNLOADS) mimeType = UNKNOWN_TYPE;
+        if (collection == Collection.IMAGES && (mimeType == null || !mimeType.startsWith("image/")))
             throw new IllegalArgumentException("MIME type " + mimeType + " cannot be inserted into " + uri
                     + "; expected MIME type under image/*");
-        String relativePath = relativePath(own.getAsString(MediaStore.MediaColumns.RELATIVE_PATH), uri);
+        String relativePath = relativePath(own.getAsString(MediaStore.MediaColumns.RELATIVE_PATH), uri, collection);
         File directory = new File(STORAGE, relativePath);
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Failed to create directory " + directory);
         File file = uniqueFile(directory, displayName, mimeType);
         String volume = uri.getPathSegments().get(0);
-        Item item = new Item(nextId++, volume, file, file.getName(), mimeType, relativePath, owner);
+        Item item = new Item(nextId++, collection, volume, file, file.getName(), mimeType, relativePath, owner);
         Integer pending = own.getAsInteger(MediaStore.MediaColumns.IS_PENDING);
         item.pending = pending != null && pending != 0;
         item.expires = own.getAsLong(MediaStore.MediaColumns.DATE_EXPIRES);
         item.metadata.putAll(metadata);
         items.put(item.id, item);
-        return itemUri(volume, item.id);
+        return itemUri(item);
     }
 
     private int update(Uri uri, ContentValues values, Bundle extras) {
@@ -272,8 +292,8 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
     }
 
     private synchronized String type(Uri uri) {
-        if (uri == null || !isImages(uri)) throw new Unmodelled("getType " + (uri == null ? "" : uri.getPath()));
-        if (isCollection(uri)) return "vnd.android.cursor.dir/image";
+        if (uri == null || collection(uri) == null) throw new Unmodelled("getType " + (uri == null ? "" : uri.getPath()));
+        if (isCollection(uri)) return collection(uri).type;
         Item item = find(uri);
         return item == null ? null : item.mimeType;
     }
@@ -309,7 +329,7 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         }
         try {
             JSONObject response = FrameworkProcessRuntime.host(new JSONObject().put("operation", "publish_media")
-                    .put("path", item.file.getPath()));
+                    .put("path", item.file.getPath()), PUBLISH_TIMEOUT_MS);
             System.out.println("APP_MEDIA_PUBLISHED " + response.optString("name"));
         } catch (Exception error) {
             // The item stays in the app's storage; only the host copy failed.
@@ -317,29 +337,31 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         }
     }
 
-    // RELATIVE_PATH as MediaProvider accepts it for images: a primary directory of DCIM or Pictures, then plain
-    // segments, with a trailing slash; null places the item in Pictures/.
-    private static String relativePath(String requested, Uri uri) {
-        if (requested == null || requested.isEmpty()) return IMAGE_DIRECTORIES.get(0) + "/";
+    // RELATIVE_PATH as MediaProvider accepts it: one of the collection's primary directories, then plain segments, with a
+    // trailing slash; null places the item in the first of them.
+    private static String relativePath(String requested, Uri uri, Collection collection) {
+        if (requested == null || requested.isEmpty()) return collection.directories.get(0) + "/";
         String path = requested.endsWith("/") ? requested : requested + "/";
         String[] segments = path.substring(0, path.length() - 1).split("/", -1);
         for (String segment : segments)
             if (segment.isEmpty() || segment.equals(".") || segment.equals("..") || segment.indexOf('\0') >= 0)
                 throw new IllegalArgumentException("Invalid path " + requested);
-        if (!IMAGE_DIRECTORIES.contains(segments[0]))
+        if (!collection.directories.contains(segments[0]))
             throw new IllegalArgumentException("Primary directory " + segments[0] + " not allowed for " + uri
-                    + "; allowed directories are [DCIM, Pictures]");
+                    + "; allowed directories are " + new java.util.TreeSet<>(collection.directories));
         return path;
     }
 
-    // FileUtils.splitFileName keeps the display name's extension only if it maps to the MIME type, else appends the
-    // type's own; buildUniqueFile then tries "name (1).ext" .. "name (31).ext".
+    // FileUtils.splitFileName keeps the display name's extension only if it maps to the MIME type or is the type's own, else
+    // appends the type's own, which the unknown type has none of ("game.zip" stays); buildUniqueFile then tries "name (1).ext" .. "name (31).ext".
     private static File uniqueFile(File directory, String displayName, String mimeType) throws IOException {
-        String extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
+        String extension = mimeType.equalsIgnoreCase(UNKNOWN_TYPE) ? null
+                : MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
         String base = displayName, suffix = "";
         int dot = displayName.lastIndexOf('.');
         String own = dot > 0 ? displayName.substring(dot + 1) : null;
-        if (own != null && mimeType.equals(MimeTypeMap.getSingleton().getMimeTypeFromExtension(own.toLowerCase()))) {
+        if (own != null && (own.equals(extension)
+                || mimeType.equals(MimeTypeMap.getSingleton().getMimeTypeFromExtension(own.toLowerCase())))) {
             base = displayName.substring(0, dot); suffix = "." + own;
         } else if (extension != null) {
             suffix = "." + extension;
@@ -362,21 +384,28 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
                 || key.equals(MediaStore.MediaColumns.DATE_EXPIRES);
     }
 
-    // content://media/<external|external_primary>/images/media[/<id>]
-    private static boolean isImages(Uri uri) {
+    // The collection of content://media/<external|external_primary>/<its path>[/<id>], or null for any other Uri.
+    private static Collection collection(Uri uri) {
         List<String> path = uri.getPathSegments();
-        return AUTHORITY.equals(uri.getAuthority()) && (path.size() == 3 || path.size() == 4)
-                && VOLUMES.contains(path.get(0)) && path.get(1).equals("images") && path.get(2).equals("media");
+        if (!AUTHORITY.equals(uri.getAuthority()) || path.isEmpty() || !VOLUMES.contains(path.get(0))) return null;
+        for (Collection collection : Collection.values()) {
+            int end = 1 + collection.path.size();
+            if ((path.size() == end || path.size() == end + 1) && path.subList(1, end).equals(collection.path))
+                return collection;
+        }
+        return null;
     }
 
     private static boolean isCollection(Uri uri) {
-        return isImages(uri) && uri.getPathSegments().size() == 3;
+        Collection collection = collection(uri);
+        return collection != null && uri.getPathSegments().size() == 1 + collection.path.size();
     }
 
     private Item find(Uri uri) {
-        if (!isImages(uri) || isCollection(uri)) return null;
+        if (collection(uri) == null || isCollection(uri)) return null;
         try {
-            return items.get(Long.parseLong(uri.getPathSegments().get(3)));
+            Item item = items.get(Long.parseLong(uri.getLastPathSegment()));
+            return item != null && item.collection == collection(uri) ? item : null;
         } catch (NumberFormatException error) {
             return null;
         }
@@ -390,15 +419,17 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         return item;
     }
 
-    private static Uri itemUri(String volume, long id) {
-        return new Uri.Builder().scheme("content").authority(AUTHORITY)
-                .appendPath(volume).appendPath("images").appendPath("media").appendPath(String.valueOf(id)).build();
+    private static Uri itemUri(Item item) {
+        Uri.Builder uri = new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(item.volume);
+        for (String segment : item.collection.path) uri.appendPath(segment);
+        return uri.appendPath(String.valueOf(item.id)).build();
     }
 
-    // The String constants of MediaColumns and ImageColumns that describe an image, minus the ones handled above.
+    // The String constants of the column classes that describe an item, minus the ones handled above.
     private static Set<String> metadataColumns() {
         Set<String> columns = new HashSet<>();
-        for (Class<?> type : new Class<?>[] { MediaStore.MediaColumns.class, MediaStore.Images.ImageColumns.class })
+        for (Class<?> type : new Class<?>[] { MediaStore.MediaColumns.class, MediaStore.Images.ImageColumns.class,
+                MediaStore.DownloadColumns.class })
             for (Field field : type.getFields())
                 if (field.getType() == String.class && Modifier.isStatic(field.getModifiers()))
                     try { columns.add((String) field.get(null)); } catch (IllegalAccessException ignored) { }

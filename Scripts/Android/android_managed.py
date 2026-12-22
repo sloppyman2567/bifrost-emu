@@ -32,7 +32,7 @@ import android_microg
 import android_notify
 import android_paths
 import android_settings
-from android_processes import ProcessHost, media_folder, pictures_directory
+from android_processes import ProcessHost, media_destinations
 
 PRIORITIES = "??VDIWEFS"
 LAUNCHER_DIR = ROOT / "Guest/Android/Managed"
@@ -1592,8 +1592,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 environment, "/data/local/tmp/launcher.dex", log_path.parent / "processes", trace_args,
                 media_mask=media_mask, activities=relay, task_session=process_session, state=app.parent,
                 activity_finished=completion, zygote=True,
-                media_destination=pictures_directory() / "Bifrost"
-                    / media_folder(metadata.get("label"), metadata["package"]),
+                media_destinations=media_destinations(metadata.get("label"), metadata["package"]),
                 settings=None if metadata.get("system") else app, notifier=notifier, document_export=document_export)))
             process_session.task_control = process_host.task
             environment = process_host.environment

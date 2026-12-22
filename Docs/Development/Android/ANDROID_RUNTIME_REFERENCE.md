@@ -1019,15 +1019,17 @@ Less likely: the identity SDKs that start just before the first frame (AiriSDK, 
 issue #18: that is a Java exception at login, and this log has no login screen, toast or `finishToken` call.
 `BIFROST_CRASH_BT=1` prints the guest pc and lr with the library and offset if it happens again.
 
-### Saved pictures (MediaStore images, 2026-11-11)
+### Saved pictures and downloads (MediaStore, 2026-11-11, downloads 2026-12-21)
 
 An app that saves a picture to the gallery inserts it into MediaStore's images collection
 (`content://media/external_primary/images/media`); Umamusume's photo save does, and failed with "Failed to find
-provider info for media" before. `FrameworkMediaStore` serves the `media` authority in every app process, as Android
+provider info for media" before. A browser saves a download through the downloads collection
+(`content://media/external_primary/downloads`); Firefox's failed with "Unknown URL". `FrameworkMediaStore` serves the `media` authority in every app process, as Android
 15's MediaProvider answers such an app:
 
 - `insert` creates the file under `DCIM/` or `Pictures/` of `/storage/emulated/0` (`Pictures/` without
-  `RELATIVE_PATH`; any other folder or a non-`image/*` type is refused with MediaProvider's own message). The name is
+  `RELATIVE_PATH`; any other folder or a non-`image/*` type is refused with MediaProvider's own message). A download goes
+  under `Download/` and may have any type (`application/octet-stream` when neither the app nor the name gives one). The name is
   `DISPLAY_NAME` with the type's extension appended unless its own extension matches the type, and a taken name becomes
   `name (1).ext` up to `(31)`, as MediaProvider's `FileUtils.splitFileName` and `buildUniqueFile` do. Descriptive
   `MediaColumns`/`ImageColumns` values are kept; provider-owned ones (`_id`, `_size`, dates) are recomputed.
@@ -1035,13 +1037,14 @@ provider info for media" before. `FrameworkMediaStore` serves the `media` author
   descriptive columns), `delete` and `getType` answer for the items this process inserted.
 - An item is finished when its `IS_PENDING` is cleared, or, inserted without it, when a writable descriptor closes (a
   wrapping `ParcelFileDescriptor`, so this happens before the app's own `close` returns). A finished, non-empty item is
-  sent to the supervisor (`publish_media`), which copies it to `~/Pictures/Bifrost/<app label>/` (the desktop's
-  `XDG_PICTURES_DIR`, else `~/Pictures`) and logs `APP_MEDIA_PUBLISHED <name>`; a failed copy logs
+  sent to the supervisor (`publish_media`), which copies it to `~/Pictures/Bifrost/<app label>/` or
+  `~/Downloads/Bifrost/<app label>/` (the desktop's `XDG_PICTURES_DIR` and `XDG_DOWNLOAD_DIR`, else those) on a worker thread,
+  so the supervisor keeps serving other requests, and logs `APP_MEDIA_PUBLISHED <name>`; a failed copy logs
   `APP_MEDIA_PUBLISH_FAILED` and leaves the app's item as it is. The guest keeps its own file.
-- The copy treats the app as untrusted: only regular files below `DCIM/` or `Pictures/` of its shared storage, opened
-  one folder at a time without following a symlink, at most 256 MiB, written under a temporary name and linked to the
+- The copy treats the app as untrusted: only regular files below `DCIM/`, `Pictures/` or `Download/` of its shared storage,
+  opened one folder at a time without following a symlink, at most 256 MiB (16 GiB for a download), not executable, written under a temporary name and linked to the
   first free `name.ext`, `name (1).ext`, ..., so it never replaces a file already there.
-- Everything else (video, audio, downloads and files collections, collection queries and selections, extras, unknown
+- Everything else (video, audio and files collections, collection queries and selections, extras, unknown
   columns, renames, `call`, batch operations) is answered exactly as `ContentResolver` answers when no provider exists
   (`query` and `getType` return null, an open throws "No content provider", `insert`/`update`/`delete` "Unknown URL"),
   which is what apps saw before, and logs `SERVICE_CALL_UNSUPPORTED media <call>`. Ad SDKs in Battle Cats, Hungry Shark
@@ -1050,7 +1053,7 @@ provider info for media" before. `FrameworkMediaStore` serves the `media` author
 Rows live as long as the process: a later launch does not see earlier items (their files remain), pending items do not
 expire, and other apps' items are not visible. `ManagedServiceBatch` (`MANAGED_MEDIA_STORE_OK`, both engines) drives
 the whole path through `ContentResolver`, and `test_android_framework.py` checks the published copies;
-`Scripts/Android/test_media_publish.py` covers the host copy's refusals. Not yet run in Umamusume.
+`Scripts/Android/test_media_publish.py` covers the host copy's refusals. Not yet run in Umamusume or in Firefox.
 
 ### MediaPlayer and SoundPool (2026-11-04)
 

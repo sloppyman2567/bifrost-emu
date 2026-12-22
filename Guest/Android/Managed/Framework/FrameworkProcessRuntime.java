@@ -83,24 +83,32 @@ final class FrameworkProcessRuntime {
         thread.start();
     }
 
+    private static final int HOST_TIMEOUT_MS = 5000;
+
     static JSONObject host(JSONObject request) throws Exception {
-        return host(request, null);
+        return host(request, null, HOST_TIMEOUT_MS);
+    }
+
+    // For a request whose work takes as long as its data, such as copying a file.
+    static JSONObject host(JSONObject request, int timeoutMs) throws Exception {
+        return host(request, null, timeoutMs);
     }
 
     static ParcelFileDescriptor hostDescriptor(JSONObject request) throws Exception {
         ParcelFileDescriptor[] descriptor = new ParcelFileDescriptor[1];
-        host(request, descriptor);
+        host(request, descriptor, HOST_TIMEOUT_MS);
         if (descriptor[0] == null) throw new IllegalStateException("No document descriptor");
         return descriptor[0];
     }
 
-    private static JSONObject host(JSONObject request, ParcelFileDescriptor[] descriptor) throws Exception {
+    private static JSONObject host(JSONObject request, ParcelFileDescriptor[] descriptor, int timeoutMs)
+            throws Exception {
         String token = System.getenv("ASGARD_PROCESS_TOKEN");
         if (token == null) throw new IllegalStateException("Android process supervisor is unavailable");
         request.put("token", token);
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress("/dev/socket/asgard_process", LocalSocketAddress.Namespace.FILESYSTEM));
-            socket.setSoTimeout(5000);
+            socket.setSoTimeout(timeoutMs);
             byte[] payload = request.toString().getBytes(StandardCharsets.UTF_8);
             DataOutputStream output = new DataOutputStream(socket.getOutputStream());
             output.writeInt(payload.length); output.write(payload); output.flush();

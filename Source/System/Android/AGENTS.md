@@ -206,9 +206,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `set_orientation` turns it, so the panel keeps its resolution when an app rotates. `AndroidSurfaceManager::set_fixed_window`
   refreshes the display size from the backend. The guest and the host both read the variable and reject the same values.
   `make test-android-panel-resolution` covers the scaling.
-- The `media` provider (`FrameworkMediaStore`, in every app process) models MediaStore's images collection only: an
-  inserted, finished picture goes to the supervisor (`publish_media`), which copies it to `~/Pictures/Bifrost/<app>/`.
-  Keep the copy as untrusted as the app: below `DCIM/` or `Pictures/` of its shared storage, every folder opened with
+- The `media` provider (`FrameworkMediaStore`, in every app process) models MediaStore's images and downloads collections
+  only (`Collection`): an inserted, finished item goes to the supervisor (`publish_media`), which copies it to
+  `~/Pictures/Bifrost/<app>/` or `~/Downloads/Bifrost/<app>/` (`MEDIA_DIRECTORIES`), on a worker: the supervisor's request
+  loop starts processes and must never wait for a copy.
+  Keep the copy as untrusted as the app: below `DCIM/`, `Pictures/` or `Download/` of its shared storage, every folder opened with
   `O_NOFOLLOW` from the root, regular files only, bounded size, linked to a free name so no host file is ever replaced.
   Anything it does not model must keep answering as a missing provider does (null query and type, "Unknown URL",
   "No content provider"), never an exception apps did not get before: ad SDKs ask it for other collections.

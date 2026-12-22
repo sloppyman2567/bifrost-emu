@@ -146,7 +146,9 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
                     (["--no-jit"] if mode == "interp" else []) +
                     (["--android-binder-broker", str(binder_broker)] if binder_broker else []), environment,
                     "/data/local/tmp/probe.dex", output / "processes", trace_args,
-                    media_destination=output / (mode + "-pictures"), notifier=notifications)))
+                    media_destinations={
+                        "DCIM": output / (mode + "-pictures"), "Pictures": output / (mode + "-pictures"),
+                        "Download": output / (mode + "-downloads")}, notifier=notifications)))
                 environment = process_host.environment
                 arguments[1:1] = ["--android-binder-broker", process_host.socket]
             logd = LogdReceiver(root, logd_sink)
@@ -217,12 +219,14 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
         frames = max((int(n) for n in re.findall(r"\[frame\] eglSwapBuffers: (\d+) frames", text)),
                      default=0)
         if main_class == "ManagedServiceBatch" and services and binder_mode == "broker" and mode != "qemu":
-            # FrameworkMediaStore published both of the batch's pictures to the host, byte for byte.
-            pictures = output / (mode + "-pictures")
+            # FrameworkMediaStore published both of the batch's pictures and its download to the host, byte for byte.
+            pictures, downloads = output / (mode + "-pictures"), output / (mode + "-downloads")
             picture = bytes([0x89]) + b"PNG\r\n\x1a\nbifrost"
             markers += ("HOST_MEDIA_PUBLISHED",)
             if pictures.is_dir() and sorted(path.name for path in pictures.iterdir()) == ["bifrost-probe (1).png", "bifrost-probe.png"] \
-                    and all(path.read_bytes() == picture for path in pictures.iterdir()):
+                    and all(path.read_bytes() == picture for path in pictures.iterdir()) \
+                    and downloads.is_dir() and [(path.name, path.read_bytes()) for path in downloads.iterdir()] \
+                    == [("bifrost-probe.zip", picture)]:
                 text += "\nHOST_MEDIA_PUBLISHED"
             # The notification relay sent the supervisor exactly what the batch's allowed app posted and cancelled.
             markers += ("HOST_NOTIFICATIONS_RELAYED",)

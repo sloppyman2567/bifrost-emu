@@ -787,8 +787,46 @@ public final class ManagedServiceBatch {
         invalid(() -> resolver.insert(images, audio));
         check(resolver.query(android.provider.MediaStore.Video.Media.getContentUri("external"), null, null, null, null)
                 == null, "another collection no longer answers as a missing provider");
-        invalid(() -> resolver.insert(android.provider.MediaStore.Downloads.getContentUri("external"), values));
+        mediaDownloads(resolver);
         System.out.println("MANAGED_MEDIA_STORE_OK");
+    }
+
+    // The downloads collection, as Firefox saves a file: it looks the name up, inserts a pending item, writes it and clears
+    // IS_PENDING. Any type is taken, a file of the unknown type keeps its name, and only Download/ holds them.
+    private static void mediaDownloads(android.content.ContentResolver resolver) throws Exception {
+        Uri downloads = android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        String name = android.provider.MediaStore.MediaColumns.DISPLAY_NAME, path = android.provider.MediaStore.MediaColumns.RELATIVE_PATH;
+        String pending = android.provider.MediaStore.MediaColumns.IS_PENDING;
+        check(resolver.query(downloads, new String[] {name}, name + " = ?", new String[] {"bifrost-probe.zip"}, null) == null,
+                "a collection query is still unmodelled");
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put(name, "bifrost-probe.zip");
+        values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
+        values.put(android.provider.MediaStore.MediaColumns.SIZE, (long) PICTURE.length);
+        values.put(android.provider.MediaStore.Downloads.DOWNLOAD_URI, "https://example.org/bifrost-probe.zip");
+        values.put(pending, 1);
+        Uri item = resolver.insert(downloads, values);
+        check(item != null && item.toString().startsWith(downloads + "/"), "insert returned " + item);
+        try (android.os.ParcelFileDescriptor file = resolver.openFileDescriptor(item, "w");
+                java.io.FileOutputStream out = new java.io.FileOutputStream(file.getFileDescriptor())) { out.write(PICTURE); }
+        android.content.ContentValues done = new android.content.ContentValues();
+        done.put(android.provider.MediaStore.MediaColumns.SIZE, (long) PICTURE.length);
+        done.put(pending, 0);
+        check(resolver.update(item, done, null, null) == 1, "clearing IS_PENDING updated nothing");
+        try (android.database.Cursor row = resolver.query(item, new String[] {name, path, pending}, null, null, null)) {
+            check(row.moveToFirst() && "bifrost-probe.zip".equals(row.getString(0)) && "Download/".equals(row.getString(1))
+                    && row.getInt(2) == 0, "the published download reads back wrong");
+        }
+        check(new File("/storage/emulated/0/Download/bifrost-probe.zip").length() == PICTURE.length,
+                "the download is not in shared storage");
+        check("application/octet-stream".equals(resolver.getType(item))
+                && "vnd.android.cursor.dir/download".equals(resolver.getType(downloads)), "getType " + resolver.getType(item));
+        Uri images = android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        check(resolver.query(android.content.ContentUris.withAppendedId(images, android.content.ContentUris.parseId(item)),
+                null, null, null, null) == null, "a download answered as a picture");
+        android.content.ContentValues picture = new android.content.ContentValues(values);
+        picture.put(path, "Pictures/");
+        invalid(() -> resolver.insert(downloads, picture));
     }
     private static void check(boolean value, String message) {
         if (!value) throw new AssertionError(message);
