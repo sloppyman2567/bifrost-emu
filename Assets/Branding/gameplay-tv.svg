@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="996" height="654" viewBox="0 0 996 654" data-screen="18 18 960 540"
+     fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+  <!-- A TV in outline for gameplay clips. The clip goes in the screen area (data-screen: x, y, width, height). The lines
+       take the color of the text around them. -->
+  <rect x="3" y="3" width="990" height="570" rx="22"/>
+  <path d="M428 576 L412 649 M568 576 L584 649"/>
+  <path d="M308 649 H688"/>
+</svg>

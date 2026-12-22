@@ -123,10 +123,10 @@
     },
     "com.kiloo.subwaysurf": {
       "name": "Subway Surfers",
-      "tested_version": "3.71.10",
+      "tested_version": "3.72.10",
       "status": "playable",
-      "checked": "2026-12-01",
-      "evidence": "Gameplay was stable at about 60 FPS. Ads worked.",
+      "checked": "2026-12-22",
+      "evidence": "Gameplay was stable at over 160 FPS on a 165 Hz monitor. Ads worked.",
       "notes": [
         "Steam Deck (Desktop mode): 50 to 60 FPS in landscape, usually close to 60. The image fills the 16:10 screen without black bars but looks slightly stretched."
       ],

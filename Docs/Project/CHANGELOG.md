@@ -118,7 +118,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   Android steps only show up on a first install or when the Android image changes.
 - Setting up Android unpacks the big image once instead of twice or more, so it finishes sooner.
 - An app that opens but isn't confirmed as playable is now marked **Starts** everywhere. The **Title screen** label is gone.
-- The website and install guide start with the ready-made installer instead of building from source.
+- The website and install guide start with the ready-made installer instead of building from source. The website's front page
+  plays a Subway Surfers clip.
 - The **Bifrost updates** window now fits its whole message. It used to cut off the top and bottom lines.
 
 ### Library

@@ -64,6 +64,8 @@ graphics/audio adapters.
   CoreMark date and host sentence, the one-thread table with one Native and one QEMU row, the threads table and the `bench_*` table); keep their headers when re-measuring. The site's
   screenshots are the images listed in `Docs/Players/SCREENSHOTS.md`. `Tools/Site/asgard-library.png` is the real library window drawn
   offscreen at twice its size; redraw it when the desktop layout changes, and the build makes the page's and link previews' copies.
+  A gameplay clip is an animated `.webp` in that list, with the TV of `Assets/Branding/gameplay-tv.svg` drawn around it for GitHub, and
+  a 16:9 AV1 `.webm` of the same name beside it, which the site plays inside the drawing.
   The site, README and install guide offer the released AppImage first and building from source second.
 - Setup scripts find host tools through `Scripts/Setup/find-host-tools.sh` and download through
   `download_progress.fetch`. The setup step list in `Scripts/Android/android_provisioning.py` stays in step with

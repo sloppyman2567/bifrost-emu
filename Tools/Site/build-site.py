@@ -9,7 +9,7 @@ Each table row's status is checked against Scripts/Android/compatibility.json, a
 rather than publish a page that disagrees with it. Writes one index.html per page, sitemap.xml
 (submitted in Search Console: a project page's robots.txt is not read, only the domain root's) and
 the screenshots (WebP; needs Pillow) to the output directory (default build/site), with the icon from
-Assets/Branding, the library's picture (asgard-library.png) and the Search Console verification files
+Assets/Branding (and the TV around gameplay clips), the library's picture (asgard-library.png) and the Search Console verification files
 (google<token>.html, unchanged) kept beside this script.
 
 Environment: SITE_URL (default from GITHUB_REPOSITORY, else the project's Pages address).
@@ -209,15 +209,34 @@ def performance():
             "vs_native": f"{100 * current / native:.0f}", "coremark_rows": rows, "thread_rows": thread_rows, "bench_rows": bench_rows}
 
 
+def television(source, name, alt, caption, images, url):
+    """A gameplay clip playing inside the outline TV of Assets/Branding: the .webm beside the clip's animated picture. The drawing is
+    part of the page, so its lines follow the text color. Until the clip plays (or if the browser can't play it) a still from it shows."""
+    from PIL import Image
+    drawing = (ROOT / "Assets/Branding/gameplay-tv.svg").read_text()
+    width, height = map(int, re.search(r'viewBox="0 0 (\d+) (\d+)"', drawing).groups())
+    x, y, w, h = map(int, re.search(r'data-screen="(\d+) (\d+) (\d+) (\d+)"', drawing).groups())
+    drawing = re.sub(r"\s*<!--.*?-->", "", drawing.strip(), flags=re.S).replace("<svg ", '<svg aria-hidden="true" ', 1)
+    shutil.copyfile(source.with_suffix(".webm"), images / f"{name}.webm")
+    with Image.open(source) as image:       # the picture has the TV drawn around the clip: keep the screen, inside its round corners
+        image.seek(image.n_frames * 2 // 5)      # past the start, which may be a dull moment
+        scale = image.width / width
+        screen = image.convert("RGB").crop([round(v * scale) for v in (x + 2, y + 2, x + w - 2, y + h - 2)])
+        screen.save(images / f"{name}-still.webp", quality=85, method=6)
+    place = f"left: {100 * x / width:.3f}%; top: {100 * y / height:.3f}%; width: {100 * w / width:.3f}%; height: {100 * h / height:.3f}%"
+    return (f'    <figure class="wide tv"><div>{drawing}<video style="{place}" src="{url}images/{name}.webm" '
+            f'poster="{url}images/{name}-still.webp" aria-label="{html.escape(alt)}" muted loop playsinline preload="none"></video></div>'
+            f'<figcaption><span>{html.escape(caption)}</span><button type="button" hidden>Pause</button></figcaption></figure>')
+
+
 def screenshots(output, url):
-    """The screenshots of Docs/Players/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page); an animated
-    one (a gameplay loop) is copied as it is. Each still tile links to its image, since the tile crops it. Also the home page's
-    figure for the first gameplay loop ("" without one)."""
+    """The screenshots of Docs/Players/SCREENSHOTS.md as WebP at most 960 px wide (twice their width on the page), each linking to its
+    image, since the tile crops it. An animated one is a gameplay clip, shown in a TV. Also the home page's figure for the first clip."""
     try:
         from PIL import Image
     except ImportError:
         raise SystemExit("build-site.py needs Pillow (python3 -m pip install pillow)")
-    shots, hero = [], ""
+    shots, clip = [], ""
     images = output / "images"
     images.mkdir(parents=True, exist_ok=True)
     catalog = ROOT / "Docs/Players/SCREENSHOTS.md"
@@ -226,34 +245,20 @@ def screenshots(output, url):
         source = catalog.parent / src
         stem = source.parent.name.lower() + "-" + source.stem
         with Image.open(source) as image:
-            animated = getattr(image, "is_animated", False)
-            if animated:
-                # A gameplay loop is already sized and encoded for the page: re-encoding would keep one frame.
-                width, height = image.size
-                shutil.copyfile(source, images / f"{stem}.webp")
-                image.seek(0)
-                image.convert("RGBA").save(images / f"{stem}-still.webp", quality=80, method=6)
-            else:
-                image = image.convert("RGB")
-                image.thumbnail((960, 960))
-                image.save(images / f"{stem}.webp", quality=80, method=6)
-                width, height = image.size
-        figure = '<figure class="wide">' if animated else "<figure>"
-        # People who ask for less motion get a still of the loop.
-        still = f'<picture><source media="(prefers-reduced-motion: reduce)" srcset="{url}images/{stem}-still.webp">'
-        if animated and not hero:  # shown at the top of the home page, so not lazy
-            hero = (f'    <figure class="wide hero-shot">{still}<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
-                    f'bifrost-emu" width="{width}" height="{height}" decoding="async"></picture><figcaption>{html.escape(caption)}</figcaption></figure>')
-        picture = (f'<img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on bifrost-emu" width="{width}" '
-                   f'height="{height}" loading="lazy" decoding="async">')
-        if animated:
-            picture = still + picture + "</picture>"
-        else:  # a tile is cropped to 16:9, so it links to the whole picture
-            picture = f'<a href="{url}images/{stem}.webp">{picture}</a>'
-        shots.append(f"    {figure}{picture}<figcaption>{html.escape(caption)}</figcaption></figure>")
+            if getattr(image, "is_animated", False):
+                shots.append(television(source, stem, alt, caption, images, url))
+                clip = clip or shots[-1]
+                continue
+            image = image.convert("RGB")
+            image.thumbnail((960, 960))
+            image.save(images / f"{stem}.webp", quality=80, method=6)
+            width, height = image.size
+        shots.append(f'    <figure><a href="{url}images/{stem}.webp"><img src="{url}images/{stem}.webp" alt="{html.escape(alt)} running on '
+                     f'bifrost-emu" width="{width}" height="{height}" loading="lazy" decoding="async"></a>'
+                     f'<figcaption>{html.escape(caption)}</figcaption></figure>')
     if not shots:
         raise SystemExit("Docs/Players/SCREENSHOTS.md has no screenshots")
-    return "\n".join(shots), hero
+    return "\n".join(shots), clip
 
 
 def library_picture(images):

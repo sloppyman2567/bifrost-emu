@@ -165,9 +165,16 @@ figure img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover;
   border: 1px solid var(--line); display: block; background: var(--code); }
 /* A tile is cropped to 16:9; it links to the whole picture. */
 figure > a { display: block; border-radius: 8px; }
-/* A gameplay loop: the monitor drawn around the clip is its own frame, so it spans the row at its own shape. */
+/* A gameplay clip in its TV spans the row. */
 .shots figure.wide { grid-column: 1 / -1; }
-.previews { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; margin-top: 28px; align-items: start; }
+.tv > div { position: relative; }
+.tv svg { display: block; width: 100%; height: auto; }
+.tv video { position: absolute; display: block; object-fit: cover; border-radius: 1.2% / 2.1%; background: var(--code); }
+.tv figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.tv button { flex: none; font: inherit; font-size: 13px; cursor: pointer; padding: 1px 10px; color: var(--muted);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.tv button:hover { color: var(--text); border-color: var(--accent); }
+.previews { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 28px; align-items: start; }
 .previews figure { margin: 0; min-width: 0; }
 .previews figure a img { border-radius: 8px; }
 [hidden] { display: none !important; }
@@ -336,6 +343,19 @@ $main</main>
         function () { copy.textContent = "Failed"; });
       setTimeout(function () { copy.textContent = "Copy"; }, 2000);
     });
+  });
+  // Gameplay clips load and play while they're on screen. People who ask for less motion press Play.
+  document.querySelectorAll(".tv video").forEach(function (video) {
+    var button = video.closest("figure").querySelector("button"), visible = false;
+    var wanted = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!video.canPlayType('video/webm; codecs="av01.0.05M.10"') || !window.IntersectionObserver) return;
+    function update() {
+      if (wanted && visible) video.play().catch(function () {}); else video.pause();
+      button.textContent = wanted ? "Pause" : "Play";
+    }
+    button.hidden = false;
+    button.addEventListener("click", function () { wanted = !wanted; update(); });
+    new IntersectionObserver(function (entries) { visible = entries[entries.length - 1].isIntersecting; update(); }).observe(video);
   });
   var root = document.documentElement;
   var menu = document.querySelector(".more");
