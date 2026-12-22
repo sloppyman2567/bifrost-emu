@@ -81,10 +81,10 @@
     "com.bilibili.trickcal": {
       "name": "TrickCal",
       "status": "blocked",
-      "checked": "2026-10-13",
-      "evidence": "The anti-cheat closes the game after about 17 seconds. It also fails on Waydroid.",
+      "checked": "2026-12-22",
+      "evidence": "Version 1.6.1 crashes a few seconds after it starts, inside a library that is probably its anti-cheat.",
       "notes": [
-        "Needs a real device."
+        "On Waydroid it gets further, then crashes after login."
       ]
     },
     "jp.co.ponos.battlecatsen": {

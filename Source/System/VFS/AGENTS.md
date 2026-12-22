@@ -15,7 +15,8 @@
   on the resolved file (stat, access, readlink, chmod, chown, utimens, truncate,
   statfs, inotify, followed linkat) use `path_confined` + `open_confined_path`
   and operate on the O_PATH fd (`AT_EMPTY_PATH`) or its `proc_fd_path`.
-  Unsandboxed paths keep their direct host call. `test_sandbox` and the
+  Unsandboxed paths keep their direct host call. A guest open confined with openat2 builds its request with `rooted_open_how`:
+  openat2 answers EINVAL to modes and flags that openat ignores. `test_sandbox` and the
   host-side canary check in `run_tests.sh` cover each call.
 - Read-only partitions (`BIFROST_ROOT_READONLY`, colon-separated guest directories; Asgard sets `/system`, `/system_ext`,
   `/product`, `/vendor`, `/apex`): in a sandbox nothing below them may change, as on Android's read-only mounts. Every

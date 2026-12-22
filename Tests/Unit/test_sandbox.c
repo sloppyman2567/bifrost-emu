@@ -109,6 +109,28 @@ int main(int argc, char **argv) {
         }
     }
     // 5. Relative path + bogus dirfd -> EBADF (Linux semantics; the old
+    // openat ignores a mode without a file to create and flags it doesn't know; openat2, which confines the opens on the
+    // host, refuses both. A guest's own openat2 is still refused.
+    {
+        int f = syscall(SYS_openat, AT_FDCWD, "/sub/real.txt", O_RDONLY, 0666);
+        CHECK(f >= 0, "openat with a mode opens an existing file");
+        if (f >= 0) close(f);
+        errno = 0;
+        f = syscall(SYS_openat, AT_FDCWD, "/sub/not-there", O_RDONLY, 0666);
+        CHECK(f == -1 && errno == ENOENT, "openat with a mode: a missing file is ENOENT");
+        f = syscall(SYS_openat, AT_FDCWD, "/sub/real.txt", O_RDONLY | 0x40000000, 0);
+        CHECK(f >= 0, "openat ignores an unknown flag");
+        if (f >= 0) close(f);
+        int dfd = open("/sub", O_RDONLY | O_DIRECTORY);
+        f = syscall(SYS_openat, dfd, "real.txt", O_RDONLY, 0666);
+        CHECK(f >= 0, "openat with a mode below a directory");
+        if (f >= 0) close(f);
+        close(dfd);
+        unsigned long long how[3] = {O_RDONLY, 0666, 0};
+        errno = 0;
+        f = syscall(437 /* openat2 */, AT_FDCWD, "/sub/real.txt", how, sizeof(how));
+        CHECK(f == -1 && errno == EINVAL, "openat2 refuses a mode without O_CREAT");
+    }
     // code silently resolved against the host cwd instead).
     {
         errno = 0;

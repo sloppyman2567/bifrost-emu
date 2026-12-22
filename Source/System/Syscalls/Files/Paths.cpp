@@ -139,6 +139,8 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             std::string path = Yggdrasil::read_path(mem_, a1);
             if (sys_dbg().xtrace)
                 fprintf(stderr, "[FDLIFE] t%d openat2-ish path=%.60s\n", cpu.tid, path.c_str());
+            // Unlike openat, it refuses a mode without a file to create.
+            if (mode != 0 && !(flags & (O_CREAT | (O_TMPFILE & ~O_DIRECTORY)))) { ret_err(EINVAL); return 0; }
             int err = 0;
             // Same resolution as openat: guest flag translation, umask,
             // dirfd and /proc/self/fd. struct open_how's resolve field is

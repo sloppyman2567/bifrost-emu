@@ -94,6 +94,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - When a picture drawn by a helper process or by the CPU changes size, it's drawn again at the new size. An app could close
   when you made its window bigger.
 - The last picture before an app goes quiet is no longer dropped when the desktop is busy.
+- Apps can read their files again when they open them with permission bits they don't need. Linux ignores those bits, but
+  Bifrost refused to open the file. TrickCal does this. It still doesn't run.
 
 ### Installing and using Asgard
 

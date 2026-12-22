@@ -147,6 +147,23 @@ static bool uses_sandbox(const std::string& root,
     if (xauth && xauth[0] == '/' && guest_path == xauth) return false;
     return true;
 }
+#ifdef SYS_openat2
+// openat's arguments as an openat2 request below a directory. openat ignores unknown flags, a mode without a file to
+// create, and most flags beside O_PATH; openat2 answers EINVAL to them (build_open_how and build_open_flags in Linux's
+// fs/open.c), so they are dropped here as the kernel does for openat.
+static struct open_how rooted_open_how(int flags, mode_t mode) {
+    constexpr int create = O_CREAT | (O_TMPFILE & ~O_DIRECTORY);
+    constexpr int known = O_ACCMODE | create | O_EXCL | O_NOCTTY | O_TRUNC | O_APPEND | O_NONBLOCK | O_SYNC | O_DSYNC |
+                          O_ASYNC | O_DIRECT | O_LARGEFILE | O_DIRECTORY | O_NOFOLLOW | O_NOATIME | O_CLOEXEC | O_PATH;
+    flags &= known;
+    if (flags & O_PATH) flags &= O_DIRECTORY | O_NOFOLLOW | O_PATH | O_CLOEXEC;
+    struct open_how how {};
+    how.flags = static_cast<__u64>(flags);
+    how.mode = (flags & create) ? static_cast<__u64>(mode & 07777) : 0;
+    how.resolve = RESOLVE_IN_ROOT;
+    return how;
+}
+#endif
 // Confined open of an already-remapped absolute host path that is known
 // to sit under `root` (the BIFROST_ROOT value the caller snapshotted).
 // Strips the root prefix and resolves the remainder under the cached
@@ -163,10 +180,7 @@ static int open_rooted(const std::string& root, const std::string& host_path,
     int rootfd = sandbox_root_fd(root);
     if (rootfd >= 0 && have_openat2()) {
 #ifdef SYS_openat2
-        struct open_how how {};
-        how.flags = static_cast<__u64>(static_cast<uint64_t>(flags));
-        how.mode = static_cast<__u64>(mode);
-        how.resolve = RESOLVE_IN_ROOT;
+        struct open_how how = rooted_open_how(flags, mode);
         int fd = static_cast<int>(
             syscall(SYS_openat2, rootfd, rel.c_str(), &how, sizeof(how)));
         if (fd >= 0 || errno != ENOSYS) return fd;
@@ -392,10 +406,7 @@ int Yggdrasil::open_host_at(int host_dirfd, const std::string& relpath,
     if (readonly_open(host_dirfd, relpath, flags)) { errno = EROFS; return -1; }
     if (dirfd_confined(host_dirfd) && have_openat2()) {
 #ifdef SYS_openat2
-        struct open_how how {};
-        how.flags = static_cast<__u64>(static_cast<uint64_t>(flags));
-        how.mode = static_cast<__u64>(mode);
-        how.resolve = RESOLVE_IN_ROOT;
+        struct open_how how = rooted_open_how(flags, mode);
         int fd = static_cast<int>(
             syscall(SYS_openat2, host_dirfd, relpath.c_str(), &how,
                     sizeof(how)));
