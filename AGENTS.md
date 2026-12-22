@@ -101,9 +101,15 @@ graphics/audio adapters.
 make -j8 USE_SDL2=1 USE_THUNK_GL=1 all lib
 make setup-tests
 make generated-check
+make verify
+bash Scripts/Testing/run_tests.sh --strict --filter 'NAMES'   # the tests for what changed, once
+```
+
+Before a release, or for a risky change (memory, signals, atomics), run the full suite in both modes:
+
+```sh
 bash Scripts/Testing/run_tests.sh --strict
 bash Scripts/Testing/run_tests.sh --no-jit --strict
-make verify
 ```
 
 `make check-fresh` runs all of that, and the provisioning it needs, on a new machine (`Docs/Development/TESTS.md`).
