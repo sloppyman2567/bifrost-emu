@@ -1246,7 +1246,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "state").mkdir()
         self.settings = QSettings(str(self.root / "library.ini"), QSettings.Format.IniFormat)
-        self.settings.setValue("layout", "desktop")      # the grid's tests; the gamepad layout (the default) has its own
+        self.settings.setValue("layout", "desktop")      # the grid's tests, in Game Mode too; the gamepad layout has its own
         self.windows, self.dialogs = [], []
         self.window = self.open_window()
 
@@ -1566,15 +1566,48 @@ class LauncherLibraryTests(unittest.TestCase):
             self.window.google_button.click(); self.settle(lambda: bool(shown))
         self.assertTrue(shown)
 
-    def test_the_library_opens_in_the_gamepad_layout_with_the_focused_app_shown_large(self):
+    def test_the_library_opens_as_a_desktop_window_and_in_game_mode_in_the_gamepad_layout(self):
+        """Without a choice the layout follows where the library runs; one made in the library menu holds in both places."""
+        import android_gamepad
+        for chosen, desktop, game_mode in ((None, False, True), ("auto", False, True), ("desktop", False, False), ("big", True, True)):
+            for playing, big in ((False, desktop), (True, game_mode)):
+                self.settings.remove("layout")
+                if chosen: self.settings.setValue("layout", chosen)
+                with patch.object(android_gamepad, "in_game_mode", return_value=playing):
+                    window = self.open_window()
+                self.assertEqual(window.big, big, (chosen, playing))
+                self.assertEqual(self.settings.value("layout"), chosen)          # opening it is not a choice
+                window.set_big(False); window.hide()
+
+    def test_the_gamepad_layouts_type_grows_with_the_window(self):
+        """The hints, menus and clock stayed one size while the name and the tiles grew: too small to read on a large screen."""
+        from qt_binding.QtGui import QFontInfo
+        window = self.pad_window(layout="big")
+        key, text = window.hint_parts[0]
+        pixels = lambda widget: QFontInfo(widget.font()).pixelSize()
+        sizes = []
+        for size in ((720, 480), (1920, 1080), (3440, 1440)):
+            window.resize(*size); self.settle()
+            sizes.append([pixels(widget) for widget in (text, window.summary, window.clock, window.heading)])
+            self.assertGreaterEqual(key.height(), key.fontMetrics().height())    # a cap is as tall as its letter
+            self.assertLessEqual(window.hints.layout().minimumSize().width(), window.centralWidget().width(), size)
+        for small, middle, large in zip(*sizes): self.assertTrue(small < middle < large, sizes)
+        window.launcher_menu(); self.settle()
+        self.assertEqual(pixels(window.sheet.rows[0].name), pixels(text))
+        window.sheet.close_sheet()
+        window.resize(720, 480); self.settle()
+        self.assertEqual([pixels(widget) for widget in (text, window.summary, window.clock, window.heading)], sizes[0])
+        window.set_big(False); self.settle()
+        self.assertEqual(self.qt.font().pointSizeF(), self.font.pointSizeF())    # the desktop's own size comes back
+
+    def test_the_gamepad_layout_shows_the_focused_app_large(self):
         import android_gamepad as pads
         from qt_binding.QtGui import QPalette
-        self.settings.remove("layout")                              # the default
-        window = self.pad_window()
+        window = self.pad_window(layout="big")
         self.assertTrue(window.big)
         self.assertEqual(window.pages.currentIndex(), 2)            # the hero and the row, not the grid
         self.assertFalse(window.search.isVisible() or window.install_button.isVisible() or window.google_button.isVisible()
-                         or window.developer_box.isVisible())
+                         or window.updates_button.isVisible() or window.developer_box.isVisible())
         self.assertTrue(window.hints.isVisible())
         self.assertLess(self.qt.palette().color(QPalette.ColorRole.Window).lightness(), 64)   # its own dark colors
         first, second = window.order[:2]
@@ -1648,6 +1681,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_DOWN)                              # the tile wakes and takes the focus
         settings_resting = window.hero_settings.grab().toImage()
         play_resting = window.hero_play.grab().toImage()
+        tile = window.cards[window.selected]; tile_focused = tile.grab().toImage()
         self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)   # Play, then Settings
         self.assertIs(self.qt.focusWidget(), window.hero_settings)
         self.settle()
@@ -1656,6 +1690,9 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIs(self.qt.focusWidget(), window.hero_play)
         self.settle()
         self.assertNotEqual(window.hero_play.grab().toImage(), play_resting)
+        self.assertNotEqual(tile.grab().toImage(), tile_focused)        # its ring is faint: one bright ring at a time
+        window.focus_card(); self.settle()
+        self.assertEqual(tile.grab().toImage(), tile_focused)
 
     def test_up_from_the_row_reaches_the_hero_buttons_and_chooses_them(self):
         """The large Play and Settings are buttons a pad can reach: Up from the row, A to press, Down back."""

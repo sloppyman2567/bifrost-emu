@@ -8,6 +8,7 @@ Move with the left stick or D-pad. Press **A** to choose the highlighted action 
 These names use the Xbox layout. On a PlayStation pad, the bottom button is **Cross**.
 
 - **Start** opens the library menu. Choose **Install APK…** to add a game or **Desktop layout** to search.
+  For the full-screen view on a desktop, choose **Gamepad layout** there.
 - **Y** opens the selected game's menu. **Select/View** opens its last session when one is available.
 - To change a setting in the gamepad layout, open **Settings**, move up or down to the row and use
   **Left/Right** to change a choice or **A** to flip a switch. **Start** saves. **B** cancels.

@@ -184,8 +184,8 @@ class Sdl3Backend:
 def in_game_mode(environment=None):
     """True when the launcher runs where a pad is the only input: Steam's Game Mode or a gamescope session.
     SteamGamepadUI is what one forum report found Steam setting in Game Mode, and GAMESCOPE_WAYLAND_DISPLAY is the
-    variable gamescope exports to its clients; neither is documented by Valve. The library then opens full screen in
-    either layout."""
+    variable gamescope exports to its clients; neither is documented by Valve. The library then opens full screen, in the
+    gamepad layout unless the desktop one was chosen in its menu."""
     environment = os.environ if environment is None else environment
     return environment.get("SteamGamepadUI") == "1" or bool(environment.get("GAMESCOPE_WAYLAND_DISPLAY"))
 

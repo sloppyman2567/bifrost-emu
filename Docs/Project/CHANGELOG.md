@@ -75,6 +75,16 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - Frame traces show how long Bifrost waited for the Android display deadline
   separately from the buffer swap.
 
+### Installing and using Asgard
+
+- On a desktop, the app library now opens in a normal window with the grid of games and the search box. In Steam's Game
+  Mode it opens full screen in the gamepad layout. If you already picked a layout in the **Library menu**, it stays. To
+  get the full-screen one back, choose **Library menu → Gamepad layout**.
+- In the gamepad layout, the button hints, menus, settings and clock grow with the screen. The compatibility icons sit on a
+  dark disc, so busy game art no longer hides them.
+- Only one thing looks selected at a time: the game's ring fades while you're on **Play** or **Settings**. The mouse-only
+  **Updates** button is gone from this layout; use **Check for updates** in the Library menu.
+
 ### Library
 
 - The CPU core now lives in `External/frostjit/`, with its own docs, tests and build. Run `make check` there to

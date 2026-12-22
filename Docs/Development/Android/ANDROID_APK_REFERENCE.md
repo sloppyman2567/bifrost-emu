@@ -465,8 +465,9 @@ the file's structure and page links.
 
 `python3 Scripts/Android/asgard.py launcher` opens the optional Qt app
 library using the same install and session supervisor as the CLI. An app it starts shows up in a system monitor as
-that app (with the name and icon of its menu entry), not under the library window. It opens full screen in the gamepad
-layout (see Gamepad below); the Start menu's "Desktop layout" entry switches to the grid of cards described here.
+that app (with the name and icon of its menu entry), not under the library window. On a desktop it opens in a window with the
+grid of cards described here; in Steam's Game Mode it opens full screen in the gamepad layout (see Gamepad below). The library
+menu switches between the two and remembers the choice.
 
 In the desktop layout each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
 the latest session ("Played Today 1:08 PM", "Running for 25 min", or in red what went wrong, such as "Crashed in native
@@ -527,25 +528,26 @@ device-property table keeps Up and Down until its cursor is on the first or last
 control that has the focus, since check boxes and combo boxes show none of their own under the library's stylesheet. Typing a
 property name or value needs a keyboard: on SteamOS, Steam's on-screen keyboard types into the focused cell.
 
-The library opens full screen in the **gamepad layout**. The focused app is shown large: its name, compatibility pill, one
-status line (which counts the playing time in seconds while it runs), and Play and Settings buttons, over its own icon blurred
-and darkened to fill the window. All apps sit in one row of
+In Steam's Game Mode, or once it is chosen in the library menu, the library opens full screen in the **gamepad layout**. The
+focused app is shown large: its name, compatibility pill, one status line (which counts the playing time in seconds while it
+runs), and Play and Settings buttons, over its own icon blurred and darkened to fill the window. All apps sit in one row of
 icon tiles along the bottom; Left and Right move along it, and the focused tile grows and gets a white ring with a dark edge,
-so it shows over a pale icon. A dot on a tile
-means the app is running (green) or starting (amber). A small icon in the corner says what the compatibility list records
+so it shows over a pale icon; the ring is faint while the pad is on Play or Settings. A dot on a tile
+means the app is running (green) or starting (amber). A small icon on a dark disc in the corner says what the compatibility list records
 about the app: the same icon the compatibility pill shows (a check for playable, a warning triangle for flaky, a struck-through circle for
 blocked, and so on). An app with no recorded
 status has no badge. The layout has its own dark colors whatever the desktop theme, a clock
 at the top right, and a bar of button hints at the bottom (A reads Play, Stop or Return to app). Tile and type sizes follow
-the window's height, so it also works in a window. Its caps for Start and Select show the three-line and two-screen symbols
+the window's height, the hints, menus, settings page and clock included, so it also works in a window. Its caps for Start and Select show the three-line and two-screen symbols
 the pads print on those buttons, not the words. Up from the row moves the pad to the focused app's Play button, Down to
 Settings and Down again back to the row, and A presses the one it is on (the A hint names it, and the button under the pad
 draws a ring in the desktop accent colour). A click on a hint does what its
 button does, which is how a mouse reaches the Start menu; nothing else here needs a keyboard or mouse (search, Install,
-Google account and Developer are left out; Start has the first two).
+Google account, Updates and Developer are left out; Start has Install, Google account and updates).
 
-The layout is the `layout` setting (Qt settings, `Asgard/Library`): `desktop` for the grid of cards, anything else for the
-gamepad layout (the default; earlier versions wrote `auto` or `big`). The Library menu remembers the selected layout.
+The layout is the `layout` setting (Qt settings, `Asgard/Library`): `desktop` for the grid of cards, `big` for the gamepad
+layout. The Library menu writes it, and the choice then holds everywhere. Without one (or with the `auto` of earlier versions)
+the library uses the desktop layout, and the gamepad layout in Game Mode.
 Open it with the **Library menu** button on desktop, the clickable hint in the gamepad layout, **Alt+L** in either layout,
 or controller **Start/Options**. Choose **Gamepad layout** or **Desktop layout**. Switching to gamepad layout also goes
 full screen. In Steam's Game Mode or a gamescope session the
