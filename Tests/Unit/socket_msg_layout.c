@@ -50,6 +50,18 @@ int main(void) {
     CHECK(batch[0].msg_hdr.msg_controllen == sizeof(small[0].bytes));
     CHECK(batch[1].msg_hdr.msg_controllen == sizeof(small[1].bytes));
     on = 0; CHECK(setsockopt(sockets[1], SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) == 0);
+    // Only the bytes received are written, over as many buffers as they fill.
+    unsigned char third[4];
+    memset(first, 0xa5, sizeof(first)); memset(second, 0xa5, sizeof(second)); memset(third, 0xa5, sizeof(third));
+    struct iovec spread[] = {{first, sizeof(first)}, {second, sizeof(second)}, {third, sizeof(third)}};
+    batch[0].msg_hdr = (struct msghdr){.msg_iov = spread, .msg_iovlen = 3};
+    CHECK(send(sockets[0], "abcde", 5, 0) == 5);
+    CHECK(recvmmsg(sockets[1], batch, 1, MSG_DONTWAIT, 0) == 1 && batch[0].msg_len == 5);
+    CHECK(!memcmp(first, "abcd", 4) && !memcmp(second, "e\xa5\xa5\xa5", 4) && !memcmp(third, "\xa5\xa5\xa5\xa5", 4));
+    batch[0].msg_hdr = (struct msghdr){.msg_iov = spread, .msg_iovlen = 1};
+    CHECK(send(sockets[0], "0123456789", 10, 0) == 10);
+    CHECK(recvmmsg(sockets[1], batch, 1, MSG_DONTWAIT | MSG_TRUNC, 0) == 1 && batch[0].msg_len == 10);
+    CHECK(!memcmp(first, "0123", 4) && second[0] == 'e');
     // SCM_RIGHTS contains descriptor numbers, not opaque bytes. Deliberately
     // separate the guest descriptor range from the emulator's host descriptors.
     int memory = memfd_create("socket-rights", MFD_ALLOW_SEALING);

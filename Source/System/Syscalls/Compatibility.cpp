@@ -674,12 +674,14 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             for (int i = 0; i < r; i++) {
                 uint64_t entry = a1 + static_cast<uint64_t>(i) * 64;
                 uint64_t msg_iov = mem_.load<uint64_t>(entry + 16);
-                uint64_t msg_iovlen = mem_.load<uint64_t>(entry + 24);
-                for (uint64_t j = 0; j < msg_iovlen; j++) {
+                // Only the bytes received: the rest of the guest's buffers keeps its contents. A cut-short message
+                // can report more than they hold (MSG_TRUNC in the flags argument).
+                uint64_t remaining = mmsg[i].msg_len;
+                for (size_t j = 0; j < bufs_per[i].size() && remaining; j++) {
                     uint64_t base = mem_.load<uint64_t>(msg_iov + j * 16);
-                    if (bufs_per[i][j].size() > 0) {
-                        mem_.write(base, bufs_per[i][j].data(), bufs_per[i][j].size());
-                    }
+                    const size_t received = std::min<uint64_t>(remaining, bufs_per[i][j].size());
+                    if (received) mem_.write(base, bufs_per[i][j].data(), received);
+                    remaining -= received;
                 }
                 // Write msg_name back.
                 uint32_t orig_namelen = mem_.load<uint32_t>(entry + 8);
