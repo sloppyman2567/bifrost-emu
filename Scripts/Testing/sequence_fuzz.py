@@ -28,6 +28,7 @@ then shrunk to the fewest instructions and simplest program that still mismatch,
 OUT/report.txt, grouped by the minimized sequence's shape. `--replay FILE` reruns one case and prints its
 differences. Exit status: 0 when nothing mismatched, 1 otherwise. QEMU is a reference, not the Arm specification:
 check a mismatch against the Arm pseudocode before calling it Bifrost's.
+Known: with --fpcr a result that rounds up to the smallest normal number stays under flush-to-zero, where Arm gives zero ("shared").
 Not covered: accesses that fault, code that changes itself, indirect branches, and guest threads that share memory.
 
 Usage:
@@ -62,9 +63,9 @@ GROUPS = {
 REGISTER_SHIFTS = (0, 5, 10, 16)
 BASE = 28  # holds the case's state block while the sequence runs
 
-# struct fz_state in the guest: v[32][16], x[31], sp, nzcv, fpcr, fpsr, padding to 16.
+# struct fz_state in the guest: v[32][16], x[31], sp, nzcv, fpcr, fpsr, the seed of the scratch buffer's contents.
 V_OFF, X_OFF = 0, 512
-SP_OFF, NZCV_OFF, FPCR_OFF, FPSR_OFF = 760, 768, 776, 784
+SP_OFF, NZCV_OFF, FPCR_OFF, FPSR_OFF, MEMORY_OFF = 760, 768, 776, 784, 792
 STATE_SIZE = 800
 FPSR_CUMULATIVE = 0x0800009F  # QC, IDC, IXC, UFC, OFC, DZC, IOC
 IEEE_FLAGS = 0x9F  # IDC, IXC, UFC, OFC, DZC, IOC
@@ -82,7 +83,7 @@ RUNNER = r"""
 #include <string.h>
 #include <sys/prctl.h>
 #include <unistd.h>
-struct fz_state { uint8_t v[32][16]; uint64_t x[31], sp, nzcv, fpcr, fpsr, pad; };
+struct fz_state { uint8_t v[32][16]; uint64_t x[31], sp, nzcv, fpcr, fpsr, memory; };
 struct fz_case { struct fz_state in, out; };
 extern struct fz_case fz_cases[];
 extern void (*const fz_entries[])(struct fz_case *);
@@ -96,8 +97,8 @@ static uint32_t fnv(uint32_t h, const void *data, size_t size) {
     for (size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 16777619u;
     return h;
 }
-static uint64_t fill(uint32_t word, uint32_t number) {  /* small values, edges and noise */
-    uint64_t z = (word + 1) * 0x9e3779b97f4a7c15ull + number * 0xd1342543de82ef95ull;
+static uint64_t fill(uint32_t word, uint64_t seed) {  /* small values, edges and noise */
+    uint64_t z = (word + 1) * 0x9e3779b97f4a7c15ull + seed * 0xd1342543de82ef95ull;
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
     z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
     z ^= z >> 31;
@@ -112,7 +113,7 @@ static struct result summarize(const struct fz_state *o) {
     r.hm = h ^ (h >> 32);
     return r;
 }
-static void print_state(const struct fz_state *o, uint32_t run, uint32_t number) {
+static void print_state(const struct fz_state *o, uint32_t run, uint64_t seed) {
     char at[16] = "";
     if (run) snprintf(at, sizeof(at), "@%u", run);
     for (int r = 0; r < 31; ++r) printf("x%d%s %016llx\n", r, at, (unsigned long long)o->x[r]);
@@ -124,7 +125,7 @@ static void print_state(const struct fz_state *o, uint32_t run, uint32_t number)
         printf("\n");
     }
     for (uint32_t w = 0; w < MEMORY / 8; ++w)
-        if (fz_memory[w] != fill(w, number)) printf("m%u%s %016llx\n", w * 8, at, (unsigned long long)fz_memory[w]);
+        if (fz_memory[w] != fill(w, seed)) printf("m%u%s %016llx\n", w * 8, at, (unsigned long long)fz_memory[w]);
 }
 int main(int argc, char **argv) {  /* [case to dump, or -1] [runs of each case] [idle thread] */
     static uint8_t alt[65536];
@@ -158,11 +159,11 @@ int main(int argc, char **argv) {  /* [case to dump, or -1] [runs of each case] 
         uint32_t changed = 0;  /* the first run that did not repeat run 0's result, or 0 */
         for (uint32_t run = 0; run < runs && !changed; ++run) {
             int look = run < 2 || run + 1 == runs || run % 512 == 0;
-            if (look) for (uint32_t w = 0; w < MEMORY / 8; ++w) fz_memory[w] = fill(w, i);
+            if (look) for (uint32_t w = 0; w < MEMORY / 8; ++w) fz_memory[w] = fill(w, c->in.memory);
             fz_entries[i](c);
             if (!look) continue;
             now = summarize(&c->out);
-            if (dump >= 0 && (!run || memcmp(&now, &first, sizeof(now)))) print_state(&c->out, run, i);
+            if (dump >= 0 && (!run || memcmp(&now, &first, sizeof(now)))) print_state(&c->out, run, c->in.memory);
             if (!run) first = now;
             else if (memcmp(&now, &first, sizeof(now))) changed = run;
         }
@@ -343,19 +344,20 @@ class Program:
 
     def access(self, fixed, counters):
         rng = self.rng
-        a, b, c = rng.sample([r for r in range(31) if r != BASE and r not in fixed], 3)
+        a, b, c, d = rng.sample([r for r in range(31) if r != BASE and r not in fixed], 4)
         still, moving = self.bases
         base = rng.choice(self.bases)
         roll = rng.random()
         if roll < 0.10:    # atomics, alone or as the usual retry loop
             size = rng.choice("xw")
-            a, b, c = ("%s%d" % (size, r) for r in (a, b, c))
+            a, b, c, d = ("%s%d" % (size, r) for r in (a, b, c, d))
             order = rng.choice(("", "a", "l", "al"))
             if rng.random() < 0.5:
                 load, store = rng.choice((("ldxr", "stxr"), ("ldaxr", "stlxr")))
-                change = rng.choice(("add {b}, {a}, #1", "orr {b}, {a}, #4", "and {b}, {a}, #0xff", "eor {b}, {a}, {a}, lsl #3", "mov {b}, {c}"))
+                change = rng.choice(("add {b}, {a}, #1", "orr {b}, {a}, #4", "and {b}, {a}, #0xff", "eor {b}, {a}, {a}, lsl #3", "mov {b}, {d}"))
+                # The new value must not depend on the status register: a real CPU may fail the store and go round again.
                 return "1: %s %s, [x%d]; %s; %s w%s, %s, [x%d]; cbnz w%s, 1b" % (
-                    load, a, still, change.format(a=a, b=b, c=c if change.startswith("mov") else ""), store, c[1:], b, still, c[1:])
+                    load, a, still, change.format(a=a, b=b, d=d), store, c[1:], b, still, c[1:])
             name = rng.choice(("ldadd", "ldclr", "ldset", "ldeor", "ldsmax", "ldumin", "swp", "cas"))
             return "%s%s %s, %s, [x%d]" % (name, order, a, b, still)
         if roll < 0.14:
@@ -431,9 +433,15 @@ def code_lines(items, prefix):
 
 
 def simpler(items, inside=False):
-    """Every variant of `items` one step smaller: an item gone, a structure replaced by its body, a shorter loop."""
+    """Smaller variants of `items`: half of them gone, a quarter and so on, one item gone, a structure replaced by its body, a
+    shorter loop."""
     def loose(body):   # a body moved out of its loop or leaf has nothing to exit from, unless this is `inside` another
         return body if inside else [["if", i[1], loose(i[2]), loose(i[3])] if i[0] == "if" else i for i in body if i[0] != "exit"]
+    size = len(items) // 2
+    while size > 1:
+        for at in range(0, len(items), size):
+            yield items[:at] + items[at + size:]
+        size //= 2
     for at, item in enumerate(items):
         before, after = items[:at], items[at + 1:]
         yield before + after
@@ -465,6 +473,7 @@ def state_bytes(state):
         struct.pack_into("<Q", data, X_OFF + 8 * r, value)
     for offset, key in ((SP_OFF, "sp"), (NZCV_OFF, "nzcv"), (FPCR_OFF, "fpcr"), (FPSR_OFF, "fpsr")):
         struct.pack_into("<Q", data, offset, state[key])
+    struct.pack_into("<Q", data, MEMORY_OFF, state.get("memory", 0))
     return bytes(data)
 
 
@@ -630,7 +639,7 @@ def make_case(rng, pool, groups, max_length, fpcr, programs, tagged):
     if not programs:
         return [["w", rng.choice(pool[rng.choice(groups)])] for _ in range(rng.randint(1, max_length))], state
     program = Program(rng, pool, groups, max_length)
-    state["tagged"] = tagged
+    state["tagged"], state["memory"] = tagged, rng.getrandbits(32)
     tags = (0, 0xb4, 0xff) if tagged else (0,)
     state["bases"] = [(program.bases[0], 16 * rng.randrange(4), rng.choice(tags)),
                       (program.bases[1], rng.choice((0, 8, rng.randrange(64))), rng.choice(tags))]
