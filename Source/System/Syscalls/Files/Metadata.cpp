@@ -49,6 +49,14 @@ static int stat_guest_path(int hfd, const std::string& raw_path, int flags,
     const int dir = !path.empty() && path[0] == '/' ? AT_FDCWD : hfd;
     return ::fstatat(dir, path.c_str(), st, flags) < 0 ? -errno : 0;
 }
+// procfs has no blocks or inodes to count.
+static struct statfs procfs_statfs() {
+    struct statfs sfs{};
+    sfs.f_type = 0x9fa0;
+    sfs.f_bsize = sfs.f_frsize = 4096;
+    sfs.f_namelen = 255;
+    return sfs;
+}
 // Procfs metadata uses the same virtual nodes as open, including dirfd and
 // AT_EMPTY_PATH queries. Never consult host /proc for a synthetic node's inode.
 static bool stat_proc_path(Yggdrasil& vfs, yggdrasil::FdTable& fds, uint64_t dirfd,
@@ -321,7 +329,10 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             int hfd = node->host_fd();
             struct statfs sfs{};
             int r = -1;
-            if (hfd >= 0) {
+            if (node->has_proc_identity()) {
+                sfs = procfs_statfs();
+                r = 0;
+            } else if (hfd >= 0) {
                 r = ::fstatfs(hfd, &sfs);
             }
             if (r < 0) {
@@ -348,7 +359,10 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             std::string guest = yggdrasil::Yggdrasil::read_path(mem_, a0);
             struct statfs sfs{};
             int r;
-            if (Yggdrasil::path_confined(AT_FDCWD, guest)) {
+            if (guest == "/proc" || guest.compare(0, 6, "/proc/") == 0) {
+                sfs = procfs_statfs();
+                r = 0;
+            } else if (Yggdrasil::path_confined(AT_FDCWD, guest)) {
                 ScopedHostFd target(Yggdrasil::open_confined_path(AT_FDCWD, guest, true));
                 r = target.fd < 0 ? -1 : ::fstatfs(target.fd, &sfs);
             } else {

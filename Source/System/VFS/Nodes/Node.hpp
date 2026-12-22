@@ -57,8 +57,17 @@ public:
         for (unsigned char c : path) { h ^= c; h *= 1099511628211ULL; }
         return h | 0x8000000000000000ULL;
     }
-    void set_proc_identity(const std::string& path) { proc_inode_ = synthetic_inode(path); }
+    void set_proc_identity(const std::string& path) {
+        proc_inode_ = synthetic_inode(path);
+        proc_mode_ = path == "/proc/self/auxv" || path == "/proc/self/environ" ? 0400
+                     : path == "/proc/sys/kernel/hostname"                     ? 0644
+                                                                               : 0444;
+        proc_root_owned_ = path.compare(0, 11, "/proc/self/") != 0;
+    }
     bool has_proc_identity() const { return proc_inode_ != 0; }
+    // What Linux reports for the procfs file, for nodes whose backing object has a mode and owner of its own.
+    mode_t proc_mode() const { return proc_mode_; }
+    bool proc_root_owned() const { return proc_root_owned_; }
     int guest_stat(struct stat* st) {
         int r = fstat(st);
         if (r == 0 && proc_inode_) {
@@ -131,5 +140,7 @@ public:
     std::atomic<int32_t> lease{2};
 private:
     uint64_t proc_inode_ = 0;
+    mode_t proc_mode_ = 0444;
+    bool proc_root_owned_ = false;
 };
 } // namespace arm64emu::yggdrasil

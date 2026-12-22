@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 static int failures;
@@ -18,7 +19,7 @@ static void check(int ok, const char *path, const char *what) {
     if (!ok) ++failures;
 }
 
-static void proc_identity(const char *directory, const char *name) {
+static void proc_identity(const char *directory, const char *name, unsigned mode) {
     char path[256];
     snprintf(path, sizeof(path), "%s/%s", directory, name);
     DIR *dir = opendir(directory);
@@ -30,6 +31,11 @@ static void proc_identity(const char *directory, const char *name) {
           a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
           a.st_dev == c.st_dev && a.st_ino == c.st_ino,
           path, "path stat and independent descriptors share identity");
+    check(a.st_mode == (S_IFREG | mode) && a.st_nlink == 1 && a.st_size == 0 && a.st_blocks == 0 &&
+          b.st_mode == a.st_mode && b.st_nlink == 1 && b.st_size == 0, path, "mode, link count and size of a procfs file");
+    struct statfs by_name = {0}, by_fd = {0};
+    check(statfs(path, &by_name) == 0 && fstatfs(fd, &by_fd) == 0 &&
+          by_name.f_type == 0x9fa0 && by_fd.f_type == 0x9fa0, path, "lives on procfs");
     int found = 0;
     struct dirent *entry;
     while ((entry = readdir(dir))) {
@@ -90,12 +96,12 @@ static void rewind_file(const char *path) {
 }
 
 int main(void) {
-    proc_identity("/proc", "filesystems");
-    proc_identity("/proc", "cpuinfo");
-    proc_identity("/proc/self", "maps");
+    proc_identity("/proc", "filesystems", 0444);
+    proc_identity("/proc", "cpuinfo", 0444);
+    proc_identity("/proc/self", "maps", 0444);
     char own[64];
     snprintf(own, sizeof(own), "/proc/%d", getpid());
-    proc_identity(own, "environ");
+    proc_identity(own, "environ", 0400);
     rewind_file("/proc/cpuinfo");
     rewind_file("/sys/devices/system/cpu/online");
     rewind_file("/proc/self/maps");

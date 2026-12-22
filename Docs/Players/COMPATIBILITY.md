@@ -31,7 +31,7 @@ The app library and `asgard compat` read the Android statuses from
 | Solar Smash 2.7.5 | Android | User-reported playable at about 60 FPS. The maintainer reports fewer early crashes after recent fixes. Maximizing while pressing Play can still freeze the game. Memory use can grow as banner ads refresh. Returning to the menu stopped the growth in ad buffers but left earlier buffers in memory. |
 | Goat Simulator Free 2.21.2 | Android, Unreal Engine 4, OpenGL ES | User-confirmed play: the picture fills the window and touch works. It can't be resized, so it plays in a 2.1:1 panel in a wide window. |
 | Uptodown | Android | Shows its home list, then asks for all-files access, which Bifrost can't grant. |
-| Roblox, TrickCal | Android | Blocked: Roblox joins a game, then the server disconnects it after about 3 minutes (error 304). TrickCal 1.6.1 crashes a few seconds after it starts, inside a library that is probably its anti-cheat; we don't know why. It gets further on Waydroid, then crashes after login. |
+| Roblox, TrickCal | Android | Blocked: Roblox joins a game, then the server disconnects it after about 3 minutes (error 304). TrickCal 1.7.0 logged in, then closed about 10 seconds later. Other starts crash within seconds, inside a library that is probably its anti-cheat; we don't know why. On Waydroid it also crashes after login. |
 | [Neverball 1.6.0](../Apps/neverball.md) | Linux, SDL2/GL | User-confirmed stable gameplay, replays, menus and fonts. |
 | [Minecraft Weekend](../Apps/minecraft-weekend.md) | Linux, SDL2/GL voxel game | User-confirmed stable gameplay; chunk rendering can lag. |
 | [vkQuake 1.33.1](../Apps/vkquake.md) | Linux, Vulkan | User-confirmed gameplay and menus. |

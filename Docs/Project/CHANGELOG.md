@@ -95,7 +95,9 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   when you made its window bigger.
 - The last picture before an app goes quiet is no longer dropped when the desktop is busy.
 - Apps can read their files again when they open them with permission bits they don't need. Linux ignores those bits, but
-  Bifrost refused to open the file. TrickCal does this. It still doesn't run.
+  Bifrost refused to open the file. TrickCal does this. It gets further now, but still crashes.
+- Files in `/proc` look like they do on Linux: read-only, on the `proc` file system and with a size of 0. Bifrost said anyone
+  could change them.
 
 ### Installing and using Asgard
 

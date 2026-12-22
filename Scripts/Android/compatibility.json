@@ -82,9 +82,9 @@
       "name": "TrickCal",
       "status": "blocked",
       "checked": "2026-12-22",
-      "evidence": "Version 1.6.1 crashes a few seconds after it starts, inside a library that is probably its anti-cheat.",
+      "evidence": "Version 1.7.0 logged in, then closed about 10 seconds later. Other starts crash within seconds, inside a library that is probably its anti-cheat.",
       "notes": [
-        "On Waydroid it gets further, then crashes after login."
+        "On Waydroid it also crashes after login."
       ]
     },
     "jp.co.ponos.battlecatsen": {

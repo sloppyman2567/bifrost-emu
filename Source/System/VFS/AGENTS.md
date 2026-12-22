@@ -63,6 +63,8 @@
   address space, never the host's: mem reads and writes guest memory (EIO where unmapped); pagemap reports present, file-backed
   and exclusive-anonymous flags from the guest mappings with the frame number 0. Pagemap asks `Memory::page_kinds` for the
   pages a read covers (`set_pagemap_provider`), never the maps list: scanners read one entry at a time. Other pids' `/proc/<pid>/mem` stay denied.
+- A served `/proc` file reports what Linux does, not its backing memfd: `Node::set_proc_identity` gives it the inode, mode and
+  owner, `MemfdNode::fstat` one link, size 0 and no blocks, and statfs/fstatfs the procfs magic. `test_proc_rewind` covers it.
 - A task's `/proc/<pid>/status` is the complete status text with the debugger's name, state, ids, tracer and credentials filled
   in; `/proc/self/stat` takes state, times, nice, threads, start time and RSS from the host process and `vsize` from the
   guest mappings. An orphan (its starting parent died) sees parent 1.

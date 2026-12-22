@@ -88,6 +88,15 @@ ssize_t MemfdNode::lseek(int64_t off, int whence) {
 int MemfdNode::fstat(struct stat* st) {
     int r = ::fstat(fd_, st);
     if (r < 0) return -errno;
+    if (has_proc_identity()) {
+        // The memfd is a detail of Bifrost's: a guest sees a procfs file, which has a link, no size and no blocks.
+        st->st_mode = S_IFREG | proc_mode();
+        st->st_nlink = 1;
+        st->st_size = 0;
+        st->st_blocks = 0;
+        st->st_blksize = 1024;
+        if (proc_root_owned()) st->st_uid = st->st_gid = 0;
+    }
     if (root_owned_) {
         st->st_uid = 0;
         st->st_gid = 0;
