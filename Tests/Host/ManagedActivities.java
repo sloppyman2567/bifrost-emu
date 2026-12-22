@@ -83,7 +83,9 @@ public final class ManagedActivities extends Activity {
         }
         if (returned == 3) {
             System.out.println("MANAGED_ACTIVITIES_SENDER_RETURNED");
-            // The photo picker without a recent touch: cancelled. No app expects a device without one.
+            // The photo picker without a recent touch: cancelled. No app expects a device without one. The pointer crossing
+            // the window is not a touch; a file window opening here would wait for a choice.
+            hover();
             startActivityForResult(new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES), 46);
             return;
         }
@@ -157,6 +159,23 @@ public final class ManagedActivities extends Activity {
     @Override public void onRestart() {
         super.onRestart();
         System.out.println("MANAGED_ACTIVITIES_ROOT_RESTARTED");
+    }
+
+    /** One op-3 event record of the launcher: the mouse at (100, 100), no button down. */
+    private void hover() {
+        long[] event = new long[64];
+        event[0] = 2;
+        event[4] = android.view.MotionEvent.ACTION_HOVER_MOVE;
+        event[5] = android.view.InputDevice.SOURCE_MOUSE;
+        event[11] = event[12] = android.os.SystemClock.uptimeMillis() * 1000000;
+        event[13] = 1;
+        event[14] = event[15] = Float.floatToIntBits(100);
+        try {
+            java.lang.reflect.Method dispatch = ClassLoader.getSystemClassLoader().loadClass("ManagedLauncher")
+                    .getDeclaredMethod("dispatch", Activity.class, long[].class);
+            dispatch.setAccessible(true);
+            dispatch.invoke(null, this, event);
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

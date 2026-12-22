@@ -1855,12 +1855,24 @@ public final class ManagedLauncher {
         if (error != 0 && wanted) System.out.println("APP_TEXT_INPUT_UNAVAILABLE " + error);
     }
 
+    // A press, a key or typed text. A pointer that only crosses the window, or a stick that drifts, is not the user asking for
+    // something: it must not let the app open the desktop's file window or browser.
+    private static boolean deliberate(long[] e) {
+        if (e[0] == 1 || e[0] == 0x100) return true;
+        if (e[0] != 2 || (e[5] & InputDevice.SOURCE_CLASS_POINTER) == 0) return false;
+        switch ((int) e[4] & MotionEvent.ACTION_MASK) {
+            case MotionEvent.ACTION_DOWN: case MotionEvent.ACTION_MOVE: case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_DOWN: case MotionEvent.ACTION_POINTER_UP: return true;
+            default: return false;  // hovering, the wheel
+        }
+    }
+
     // Converts one op-3 event record (activity_window.c) into a framework input event and hands it to the
     // window InputDispatcher would choose (FrameworkWindows), whose ViewRootImpl runs its input stages; the
     // Activity gets it directly only when no window takes it.
     private static void dispatch(Activity activity, long[] e) throws Exception {
         final long ms = 1000000;
-        if (e[0] == 1 || e[0] == 2 || e[0] == 0x100) activities.userInput();
+        if (deliberate(e)) activities.userInput();
         if (e[0] == 0x100) {  // host text input: committed text or the composition in progress
             byte[] bytes = new byte[(int) Math.max(0, Math.min(e[13], 255))];
             for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) (e[14 + i / 8] >>> (8 * (i % 8)));

@@ -3729,8 +3729,8 @@ to the host: a `market://details?id=` link, or a Play URL addressed to
 session supervisor (`open_url` operation) to `xdg-open`, which starts the user's
 default browser.
 
-- **Only after input.** The launcher records the last key, touch or text event
-  (`FrameworkActivities.userInput`); a link opens only within 5 s of one, the way
+- **Only after input.** The launcher records the last key, press or text event
+  (`FrameworkActivities.userInput`; hovering, the wheel and gamepad sticks don't count, `ManagedLauncher.deliberate`); a link opens only within 5 s of one, the way
   Android allows a foreground start in response to input. An ad or SDK that
   fires a link on its own gets the old result, `START_INTENT_NOT_RESOLVED`.
   So does a refusal by the host, which is also what an app sees on a device with no browser.

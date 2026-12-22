@@ -93,6 +93,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - Selecting text on a page, or choosing a download from the long-press menu, no longer closes Firefox.
 - When a picture drawn by a helper process or by the CPU changes size, it's drawn again at the new size. An app could close
   when you made its window bigger.
+- An app can only open your browser or a file window right after you click, tap or type. Moving the mouse over its window used
+  to be enough.
 - The last picture before an app goes quiet is no longer dropped when the desktop is busy.
 - Apps can read their files again when they open them with permission bits they don't need. Linux ignores those bits, but
   Bifrost refused to open the file. TrickCal does this. It gets further now, but still crashes.

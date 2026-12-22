@@ -239,7 +239,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   that kind cheap and rate-limited rather than spamming the log.
 - Web links an app starts open in the host browser only through
   `FrameworkActivities.browserLink` and `android_processes.open_url`: http(s)
-  only, within 5 s of host input, one per second, never a shell. Anything else
+  only, within 5 s of a press, key or typed text (a hovering pointer is not one), one per second, never a shell. The file
+  pickers follow the same 5 s. Anything else
   stays `START_INTENT_NOT_RESOLVED`; keep apps' fallbacks working. Another app's
   package in the Intent is never mapped to the browser.
 - Settings defaults are generated from pinned AOSP inputs with
