@@ -155,13 +155,14 @@ public:
         // a directory, which callers whose syscall differs on that (unlink, rename,
         // symlink, link, mknod) enforce themselves.
         bool trailing_slash = false;
+        bool dotdot = false;  // the path ended in ".."; base is then "." in the directory it names
         std::string base;
         ~ParentDir() { if (owned && fd >= 0) ::close(fd); }
         ParentDir() = default;
         ParentDir(const ParentDir&) = delete;
         ParentDir& operator=(const ParentDir&) = delete;
         ParentDir(ParentDir&& o) noexcept
-            : fd(o.fd), owned(o.owned), trailing_slash(o.trailing_slash), base(std::move(o.base)) {
+            : fd(o.fd), owned(o.owned), trailing_slash(o.trailing_slash), dotdot(o.dotdot), base(std::move(o.base)) {
             o.fd = -1;
             o.owned = false;
         }

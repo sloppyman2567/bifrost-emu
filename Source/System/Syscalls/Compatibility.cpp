@@ -930,8 +930,11 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             // The off_in/off_out pointers are guest addresses; if non-
             // NULL, we read the offset, call the syscall, write back the
             // new offset.
-            int fd_in = static_cast<int>(a0);
-            int fd_out = static_cast<int>(a2);
+            auto in = emu.fds().get(static_cast<int>(a0));
+            auto out = emu.fds().get(static_cast<int>(a2));
+            if (!in || !out) { ret_host(static_cast<int64_t>(-EBADF)); return 0; }
+            const int fd_in = in->host_fd(), fd_out = out->host_fd();
+            if (fd_in < 0 || fd_out < 0) { ret_host(static_cast<int64_t>(-EINVAL)); return 0; }
             size_t len = a4;
             if (len > 64 * 1024 * 1024) len = 64 * 1024 * 1024;
             loff_t off_in_val = 0, off_out_val = 0;
@@ -951,16 +954,17 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         // ── preadv2 (286) / pwritev2 (287) ────────────────────────────
         // Same as preadv/pwritev but with flags. We forward to the host.
         case 286: { // preadv2(fd, iov, iovcnt, offset_l, offset_h, flags)
-            int fd = static_cast<int>(a0);
+            auto node = emu.fds().get(static_cast<int>(a0));
+            if (!node) { ret_host(static_cast<int64_t>(-EBADF)); return 0; }
+            const int fd = node->host_fd();
+            if (fd < 0) { ret_host(static_cast<int64_t>(-EINVAL)); return 0; }
             uint64_t iov_addr = a1;
             int iovcnt = static_cast<int>(a2);
-            // AArch64 preadv2 takes the offset as a 64-bit value in two
-            // registers (a3 = low, a4 = high), but the kernel ABI merges
-            // them into a single off_t. We use the host's preadv2 which
-            // takes off_t as a single arg.
-            off_t offset = static_cast<off_t>(a3 | (a4 << 32));
+            // A 64-bit kernel takes the whole offset from pos_l and ignores pos_h (pos_from_hilo in fs/read_write.c).
+            // -1 is the current position, as on the host.
+            off_t offset = static_cast<off_t>(a3);
             int flags = static_cast<int>(a5);
-            if (iovcnt <= 0 || iovcnt > 1024) {
+            if (iovcnt < 0 || iovcnt > 1024) {
                 ret_host(static_cast<int64_t>(-EINVAL));
                 return 0;
             }
@@ -968,6 +972,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             for (int i = 0; i < iovcnt; i++) {
                 uint64_t base = mem_.load<uint64_t>(iov_addr + i * 16);
                 uint64_t len  = mem_.load<uint64_t>(iov_addr + i * 16 + 8);
+                if (static_cast<int64_t>(len) < 0) { ret_host(static_cast<int64_t>(-EINVAL)); return 0; }
                 iovs[i].iov_base = reinterpret_cast<void*>(base);
                 iovs[i].iov_len = len;
             }
@@ -994,12 +999,15 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 287: { // pwritev2(fd, iov, iovcnt, offset_l, offset_h, flags)
-            int fd = static_cast<int>(a0);
+            auto node = emu.fds().get(static_cast<int>(a0));
+            if (!node) { ret_host(static_cast<int64_t>(-EBADF)); return 0; }
+            const int fd = node->host_fd();
+            if (fd < 0) { ret_host(static_cast<int64_t>(-EINVAL)); return 0; }
             uint64_t iov_addr = a1;
             int iovcnt = static_cast<int>(a2);
-            off_t offset = static_cast<off_t>(a3 | (a4 << 32));
+            off_t offset = static_cast<off_t>(a3);
             int flags = static_cast<int>(a5);
-            if (iovcnt <= 0 || iovcnt > 1024) {
+            if (iovcnt < 0 || iovcnt > 1024) {
                 ret_host(static_cast<int64_t>(-EINVAL));
                 return 0;
             }
@@ -1008,6 +1016,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             for (int i = 0; i < iovcnt; i++) {
                 uint64_t base = mem_.load<uint64_t>(iov_addr + i * 16);
                 uint64_t len  = mem_.load<uint64_t>(iov_addr + i * 16 + 8);
+                if (static_cast<int64_t>(len) < 0) { ret_host(static_cast<int64_t>(-EINVAL)); return 0; }
                 iovs[i].iov_base = reinterpret_cast<void*>(base);
                 iovs[i].iov_len = len;
                 total += len;

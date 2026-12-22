@@ -349,6 +349,8 @@ int Yggdrasil::open_host_fd(const std::string& guest_path, int flags,
     std::string root = sandbox_root_str();
     std::string host_path = map_guest_path(guest_path, root.c_str());
     if (host_path.empty()) { errno = ENOENT; return -1; }  // denied proc path
+    // Mapping also drops a trailing slash, which makes the name a directory's.
+    if (guest_path.size() > 1 && guest_path.back() == '/' && host_path.back() != '/') host_path += '/';
     if ((flags & O_ACCMODE) == O_RDONLY && !(flags & O_CREAT) && !(flags & O_TRUNC) &&
             (flags & O_TMPFILE) != O_TMPFILE) {
         std::string overlay_root, overlay_host;
@@ -460,7 +462,13 @@ Yggdrasil::ParentDir Yggdrasil::open_parent(int host_dirfd,
     std::string path = guest_path;
     bool trailing = false;
     while (path.size() > 1 && path.back() == '/') { path.pop_back(); trailing = true; }
-    ParentDir pd = open_parent_stripped(host_dirfd, path);
+    // Mapping a path drops "." and "..", so "dir/." would name dir itself in its parent and rmdir would remove it. Name "." in
+    // the directory instead: the kernel then refuses as Linux does, and ".." can't lead out of the root.
+    const std::string last = path.substr(path.rfind('/') + 1);
+    const bool dots = last == "." || last == "..";
+    ParentDir pd = open_parent_stripped(host_dirfd, dots ? path + "/_" : path);
+    if (dots) pd.base = ".";
+    pd.dotdot = last == "..";
     pd.trailing_slash = trailing;
     return pd;
 }

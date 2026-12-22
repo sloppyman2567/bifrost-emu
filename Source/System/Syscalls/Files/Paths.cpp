@@ -229,6 +229,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!pd.valid()) { ret_errno(); return 0; }
             if (!(a2 & AT_REMOVEDIR) && slash_names_non_directory(pd)) { ret_err(ENOTDIR); return 0; }
             if (Yggdrasil::readonly_entry(pd)) { ret_err(EROFS); return 0; }
+            if (pd.dotdot && (a2 & AT_REMOVEDIR)) { ret_err(ENOTEMPTY); return 0; }
             int r = ::unlinkat(pd.fd, pd.base.c_str(), static_cast<int>(a2));
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0);

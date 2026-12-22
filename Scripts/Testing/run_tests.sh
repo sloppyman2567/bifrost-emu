@@ -518,6 +518,7 @@ UNIT_TESTS=(
     "test_proc_fd_reopen|Tests/Unit/test_proc_fd_reopen.elf||10|ALL PASS"
     # Rewind static and lazy synthetic files, including after EOF.
     "test_proc_rewind|Tests/Unit/test_proc_rewind.elf||10|ALL PASS"
+    "test_fd_translation|Tests/Unit/test_fd_translation.elf||10|ALL PASS"
     # POSIX record locks marshal guest flock input and GETLK output.
     "test_fcntl_lock|Tests/Unit/test_fcntl_lock.elf||10|ALL PASS"
     # fcntl owner, signal and lease commands; owner and signal are shared through dup().

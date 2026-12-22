@@ -18,6 +18,8 @@
   Unsandboxed paths keep their direct host call. A guest open confined with openat2 builds its request with `rooted_open_how`:
   openat2 answers EINVAL to modes and flags that openat ignores. `test_sandbox` and the
   host-side canary check in `run_tests.sh` cover each call.
+- `open_parent` names a path ending in `.` or `..` as `.` inside that directory (`dotdot` marks the second): mapping would drop
+  it, and rmdir would remove the directory itself. `open_host_fd` keeps a trailing slash, so `file/` is ENOTDIR.
 - Read-only partitions (`BIFROST_ROOT_READONLY`, colon-separated guest directories; Asgard sets `/system`, `/system_ext`,
   `/product`, `/vendor`, `/apex`): in a sandbox nothing below them may change, as on Android's read-only mounts. Every
   mutating call checks the object it resolved, never the text of the path: `readonly_fd` on the resolved (O_PATH) fd or

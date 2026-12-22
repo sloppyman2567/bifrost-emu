@@ -109,6 +109,25 @@ int main(int argc, char **argv) {
         }
     }
     // 5. Relative path + bogus dirfd -> EBADF (Linux semantics; the old
+    // "dir/." names no entry that can be removed, renamed or created; a trailing slash names a directory.
+    {
+        struct stat st;
+        mkdir("/sub/dots", 0755);
+        errno = 0; CHECK(rmdir("/sub/dots/.") == -1 && errno == EINVAL, "rmdir dir/. is EINVAL");
+        errno = 0; CHECK(rmdir("/sub/dots/./") == -1 && errno == EINVAL, "rmdir dir/./ is EINVAL");
+        errno = 0; CHECK(rmdir("/sub/dots/..") == -1 && errno == ENOTEMPTY, "rmdir dir/.. is ENOTEMPTY");
+        errno = 0; CHECK(rmdir("/..") == -1, "rmdir /.. is refused");
+        errno = 0; CHECK(unlink("/sub/dots/.") == -1 && errno == EISDIR, "unlink dir/. is EISDIR");
+        errno = 0; CHECK(rename("/sub/dots/.", "/sub/moved") == -1 && errno == EBUSY, "rename dir/. is EBUSY");
+        errno = 0; CHECK(mkdir("/sub/dots/.", 0755) == -1 && errno == EEXIST, "mkdir dir/. is EEXIST");
+        errno = 0; CHECK(mkdir("/sub/dots/..", 0755) == -1 && errno == EEXIST, "mkdir dir/.. is EEXIST");
+        CHECK(stat("/sub/dots", &st) == 0 && S_ISDIR(st.st_mode), "the directory is still there");
+        CHECK(rmdir("/sub/dots/") == 0, "rmdir dir/ removes it");
+        errno = 0; CHECK(open("/sub/real.txt/", O_RDONLY) == -1 && errno == ENOTDIR, "open file/ is ENOTDIR");
+        int f = open("/sub/", O_RDONLY | O_DIRECTORY);
+        CHECK(f >= 0, "open dir/");
+        if (f >= 0) close(f);
+    }
     // openat ignores a mode without a file to create and flags it doesn't know; openat2, which confines the opens on the
     // host, refuses both. A guest's own openat2 is still refused.
     {

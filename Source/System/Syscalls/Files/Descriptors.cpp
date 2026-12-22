@@ -719,7 +719,10 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         // ── fadvise64 (syscall 223) ──────────────────────────────────
         case 223: { // fadvise64(fd, offset, len, advice)
-            int r = ::posix_fadvise(static_cast<int>(a0),
+            auto node = fds_.get(static_cast<int>(a0));
+            if (!node) { ret_err(EBADF); return 0; }
+            if (node->host_fd() < 0) { ret_host(0); return 0; }  // nothing to advise on
+            int r = ::posix_fadvise(node->host_fd(),
                                     static_cast<off_t>(a1),
                                     static_cast<off_t>(a2),
                                     static_cast<int>(a3));
@@ -763,7 +766,10 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(0); return 0;
         }
         case 84: { // sync_file_range(fd, offset, nbytes, flags) — AArch64 84
-            int r = ::sync_file_range(static_cast<int>(a0), static_cast<off_t>(a1), a2, static_cast<int>(a3));
+            auto node = fds_.get(static_cast<int>(a0));
+            if (!node) { ret_err(EBADF); return 0; }
+            if (node->host_fd() < 0) { ret_err(ESPIPE); return 0; }
+            int r = ::sync_file_range(node->host_fd(), static_cast<off_t>(a1), a2, static_cast<int>(a3));
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;
         }

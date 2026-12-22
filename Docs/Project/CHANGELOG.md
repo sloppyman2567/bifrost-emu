@@ -96,6 +96,9 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - The last picture before an app goes quiet is no longer dropped when the desktop is busy.
 - Apps can read their files again when they open them with permission bits they don't need. Linux ignores those bits, but
   Bifrost refused to open the file. TrickCal does this. It gets further now, but still crashes.
+- Removing `folder/.` no longer deletes the folder. Linux refuses it, and so does Bifrost now.
+- Six less common file calls (`preadv2`, `pwritev2`, `copy_file_range`, `sync_file_range`, `readahead` and `fadvise64`) work
+  on the program's own file. They used the wrong file number, so they failed, and could have hit a file Bifrost itself had open.
 - Files in `/proc` look like they do on Linux: read-only, on the `proc` file system and with a size of 0. Bifrost said anyone
   could change them.
 

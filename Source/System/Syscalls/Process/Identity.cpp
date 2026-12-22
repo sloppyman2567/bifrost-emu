@@ -463,12 +463,10 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 213: { // readahead(fd, offset, count) — AArch64 213
-            // readahead is syscall 213 (rt_sigpending is 136, handled elsewhere). Forward to host readahead;
-            // for non-host-fds, return 0 (pretend we read ahead).
-            int fd = static_cast<int>(a0);
-            (void)fd; (void)a1; (void)a2;
-            // Bypass FdTable (readahead is best-effort and harmless to skip).
-            ::readahead(fd, (off_t)a1, a2);
+            auto node = emu.fds().get(static_cast<int>(a0));
+            if (!node) { ret_err(EBADF); return 0; }
+            if (node->host_fd() < 0) { ret_err(EINVAL); return 0; }
+            if (::readahead(node->host_fd(), static_cast<off_t>(a1), a2) < 0) { ret_errno(); return 0; }
             ret_host(0);
             return 0;
         }
