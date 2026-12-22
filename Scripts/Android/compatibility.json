@@ -2,8 +2,7 @@
   "schema_version": 1,
   "statuses": {
     "playable": "Played and confirmed by a person.",
-    "title": "Reaches its title or main menu; gameplay isn't confirmed.",
-    "runs": "Starts and runs, but nothing past its first screen is confirmed.",
+    "starts": "Starts and runs, but nobody has confirmed it as fully playable.",
     "blocked": "The app itself ends the session, for example at an integrity check.",
     "flaky": "Played, but it crashes too often to count as playable."
   },
@@ -97,7 +96,7 @@
     },
     "com.uptodown": {
       "name": "Uptodown",
-      "status": "runs",
+      "status": "starts",
       "checked": "2026-10-21",
       "evidence": "The home screen loads, then the app asks for access to all files. Bifrost can’t grant that permission."
     },
@@ -164,7 +163,7 @@
     "org.mozilla.firefox": {
       "name": "Firefox",
       "tested_version": "159.0",
-      "status": "runs",
+      "status": "starts",
       "checked": "2026-12-22",
       "evidence": "Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. One restored tab stayed black once. Videos and signing in haven’t been tried.",
       "notes": [
@@ -174,7 +173,7 @@
     "com.google.android.youtube": {
       "name": "YouTube",
       "tested_version": "21.42.247",
-      "status": "title",
+      "status": "starts",
       "checked": "2026-10-28",
       "evidence": "The home screen, search and video playback worked. Full app support is unconfirmed."
     },

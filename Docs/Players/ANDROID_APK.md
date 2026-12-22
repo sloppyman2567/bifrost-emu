@@ -97,7 +97,7 @@ Asgard stores the sign-in unencrypted. Keep your Android data folder private.
 [Find your game](COMPATIBILITY.md) or run `asgard compat`. The badge describes the version someone tried.
 
 - **Playable** means someone played it. **Flaky** means it crashed often during play.
-- **Title screen** and **Starts** mean nobody has confirmed gameplay yet.
+- **Starts** means it opens, but nobody has confirmed it as fully playable yet.
 - **Blocked** means the app ended the session. **Unknown** means there's no report.
 
 <a name="setting-up-from-the-library-and-asgard-setup"></a>

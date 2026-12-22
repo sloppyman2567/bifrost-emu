@@ -169,8 +169,8 @@ def activity_line(app, now=None, live=False):
 # A card's compatibility pill for each status in compatibility.json: label, glyph and theme tone. An app with no entry (or a
 # status this launcher does not know) is untested, shown as Unknown.
 COMPAT_BADGES = {"playable": ("Playable", "check", "good"), "flaky": ("Flaky", "warn", "warn"),
-                 "blocked": ("Blocked", "block", "danger"), "title": ("Title screen", "info", "accent"),
-                 "runs": ("Starts", "info", "muted"), "untested": ("Unknown", "question", "muted")}
+                 "blocked": ("Blocked", "block", "danger"),
+                 "starts": ("Starts", "info", "muted"), "untested": ("Unknown", "question", "muted")}
 
 
 def compat_badge(entry):
@@ -183,7 +183,7 @@ def compat_badge(entry):
 
 # The statuses a tile draws an icon for, with the same glyph and tone its pill uses; an app without a recorded status keeps
 # a clean tile, since most apps have none.
-COMPAT_TILE_STATUSES = ("playable", "flaky", "blocked", "title", "runs")
+COMPAT_TILE_STATUSES = ("playable", "flaky", "blocked", "starts")
 
 
 def compat_mark(entry):

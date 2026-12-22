@@ -478,7 +478,7 @@ without an icon gets a tile in one of ten fixed colors with its initial. Cards s
 between 208 and 280 px to fill the row, and the column count follows the viewport width.
 A running or starting app carries a status chip and its Play button becomes a red Stop.
 The compatibility pill shows the app's status from `Scripts/Android/compatibility.json` with an icon and a color:
-Playable (green), Flaky (amber), Blocked (red), Title screen (blue), Starts or Unknown (gray, for an app with no
+Playable (green), Flaky (amber), Blocked (red), Starts or Unknown (gray, for an app with no
 entry). Hovering it shows the recorded notes.
 
 Double-click, Enter or Space plays (or stops) the focused card, arrow keys move between
