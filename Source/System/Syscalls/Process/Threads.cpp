@@ -486,9 +486,11 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // No signal can wake a condition variable. The kernel gives a signal for the process to its first thread
                     // if it can, so that one looks up now and then: main() in pthread_join must still end on SIGTERM.
                     // Returns 0 when woken, ETIMEDOUT, EAGAIN if the word changed meanwhile, or -1 with a handler set up.
+                    // Only the slot's count says that a wake came: it can arrive just as a look or the deadline is due.
                     const bool first_thread = cpu.tid == emu.vfs().self_pid();
                     using Clock = std::chrono::steady_clock;
                     auto wait_until = [&](std::optional<Clock::time_point> deadline) {
+                        const uint64_t wakes = slot->wakes;
                         for (;;) {
                             if (first_thread && signal_since_check()) {
                                 lk.unlock();
@@ -496,6 +498,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                 const bool delivered = emu.handle_eintr(cpu);
                                 lk.lock();
                                 if (delivered) return -1;
+                                if (slot->wakes != wakes) return 0;
                                 if (mem_.load<uint32_t>(uaddr) != val) return EAGAIN;
                                 if (interrupted()) return 0;
                             }
@@ -504,8 +507,9 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                 const auto look = Clock::now() + std::chrono::milliseconds(100);
                                 if (!until || look < *until) until = look;
                             }
-                            if (!until) { slot->cv.wait(lk); return 0; }
-                            if (slot->cv.wait_until(lk, *until) == std::cv_status::no_timeout) return 0;
+                            if (until) slot->cv.wait_until(lk, *until);
+                            else slot->cv.wait(lk);
+                            if (slot->wakes != wakes) return 0;
                             if (deadline && Clock::now() >= *deadline) return ETIMEDOUT;
                         }
                     };
@@ -696,11 +700,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         return 0;
                     }
                     int woken = std::min(to_wake - static_cast<int>(host_woken), slot->waiters);
-                    if (woken >= slot->waiters) {
-                        slot->cv.notify_all();
-                    } else {
-                        for (int i = 0; i < woken; i++) slot->cv.notify_one();
-                    }
+                    slot->wake(woken);
                     ret_host(woken + host_woken);
                     return 0;
                 }
@@ -798,11 +798,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // Wake up to nr_wake waiters on uaddr.
                     int woken = std::min(nr_wake, slot1->waiters);
                     if (woken > 0) {
-                        if (woken >= slot1->waiters) {
-                            slot1->cv.notify_all();
-                        } else {
-                            for (int i = 0; i < woken; i++) slot1->cv.notify_one();
-                        }
+                        slot1->wake(woken);
                         // NOTE: do NOT decrement slot1->waiters here — the
                         // woken threads each decrement it themselves when
                         // they return from cv.wait() (see the FUTEX_WAIT
@@ -824,7 +820,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     if (slot2 && nr_requeue > 0) {
                         int to_move = std::min(nr_requeue, slot1->waiters);
                         if (to_move > 0) {
-                            // Wake the requeued waiters with notify_all.
+                            // Wake the requeued waiters.
                             // They'll return from cv.wait() on slot1, do
                             // slot1->waiters--, then re-check *uaddr via
                             // the guest's futex loop and re-block on slot2
@@ -834,7 +830,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             // own decrement/increment handles it. Setting
                             // slot1->waiters=0 would make their decrement
                             // go negative; bumping slot2 would double-count.
-                            slot1->cv.notify_all();
+                            slot1->wake_all();
                             requeued = to_move;
                         }
                     }

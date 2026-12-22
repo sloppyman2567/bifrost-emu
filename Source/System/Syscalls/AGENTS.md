@@ -30,6 +30,9 @@
   gives to a helper thread (the debugger's, a driver's) is passed on by kicking the main guest thread. A private futex wait is a
   condition variable, which no signal wakes: the process's first thread looks for one every 100 ms (`signal_since_check`). FIFO `open`, Binder and
   `rt_sigsuspend` still have the gap. `test_process_groups` covers it with 180 unsynchronized kills.
+- Whether a private futex wait was woken is `FutexSlot::wakes`, never the result of `cv.wait_until`: that says timeout for a wake that arrives
+  once the time is up, and the wake is lost (`pthread_join` slept forever at a 100 ms look). Wake through `FutexSlot::wake` or `wake_all`,
+  under the slot's lock, not through `cv`. The last two checks of `test_futex_timed` aim wakes at the look and at a deadline.
 - An EINTR with no guest handler is not the guest's to see: Linux waits on. The dispatcher issues reads, writes, socket calls and
   locks again (`restart_unless_signalled`); child waits loop; calls with a timeout loop for the rest of it (`ppoll`,
   `pselect6`, `epoll_pwait`, the sleeps). Such a loop must leave when `Emulator::handle_eintr` returns true, which it also

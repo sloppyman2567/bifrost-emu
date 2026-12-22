@@ -261,7 +261,7 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
                 auto* slot = emu->get_futex(futex_addr);
                 {
                     std::lock_guard<std::mutex> lk(slot->mu);
-                    slot->cv.notify_all();
+                    slot->wake_all();
                 }
             }
             try { node = mem.load<uint64_t>(node); }
@@ -301,7 +301,7 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
             auto* slot = emu->get_futex(cpu.clear_child_tid);
             {
                 std::lock_guard<std::mutex> lk(slot->mu);
-                slot->cv.notify_all();
+                slot->wake_all();
             }
         } catch (...) {
             // Guest tore down the ctid page before exit — nothing to wake.
@@ -630,7 +630,7 @@ void Emulator::wake_all_futexes() {
         std::lock_guard<std::mutex> g(futex_shards_[i].mu);
         for (auto& kv : futex_shards_[i].slots) {
             std::lock_guard<std::mutex> lk(kv.second->mu);
-            if (kv.second->waiters > 0) kv.second->cv.notify_all();
+            if (kv.second->waiters > 0) kv.second->wake_all();
         }
     }
 }
@@ -771,7 +771,7 @@ void Emulator::kick_cpu_wait(CPU& target) {
     if (address != UINT64_MAX) {
         auto* slot = get_futex(address);
         std::lock_guard<std::mutex> lock(slot->mu);
-        slot->cv.notify_all();
+        slot->wake_all();
     }
 }
 
@@ -1264,7 +1264,7 @@ void sdl_thread_entry(Emulator* emu, Emulator::SdlThread* st) {
         auto* slot = emu->get_futex(st->handle_addr);
         {
             std::lock_guard<std::mutex> lk(slot->mu);
-            slot->cv.notify_all();
+            slot->wake_all();
         }
     }
     emu->decrement_alive_threads();

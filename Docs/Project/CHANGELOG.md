@@ -91,6 +91,8 @@ collection. Most of these fixes help Android apps too.
 
 - A program that is waiting now stops when you ask it to. A normal `kill` or closing its terminal could do nothing, and only
   a forced kill worked. Signals that arrive just before a program goes to sleep are no longer lost.
+- A program that waits with a time limit is no longer told that time ran out when another part of it woke it at the last
+  moment. It could miss that wake-up and stall.
 - File locks work between programs. Databases such as SQLite use them so that two programs can't write at once. A lock could
   vanish when a program stopped using shared memory on the file, stay after the file was closed, or not be supported at all.
 - Shells can manage jobs: process groups are real, `kill` reaches a whole group, and Ctrl+C goes to the job in front.

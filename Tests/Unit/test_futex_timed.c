@@ -1,8 +1,11 @@
-// test_futex_timed.c — timed futex waits with no other thread to wake them.
+// test_futex_timed.c — timed futex waits with no other thread to wake them, and wakes that arrive as a wait's time runs out.
 //
 // Bifrost returned 0 at once from a futex wait while no other thread was
 // alive, so a lone thread's timed wait never slept, and glibc's sem_timedwait
 // on an empty semaphore spun forever: only the kernel's ETIMEDOUT ends it.
+//
+// Its first thread also interrupts an untimed wait every 100 ms to look for signals. A wake at that moment was taken for the
+// end of the 100 ms and lost, so pthread_join could sleep forever. The same mistake made a woken thread report ETIMEDOUT.
 //
 // Runs under both JIT and --no-jit, and on a native arm64 kernel;
 // "checks passed" is the pass marker.
@@ -65,6 +68,91 @@ static int relative_times_out(void) {
 
 static void* nothing(void* arg) { return arg; }
 
+static long long now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000000ll + t.tv_nsec;
+}
+
+// Sleeps until shortly before `when` and spins for the rest: a sleep alone is not exact enough to hit the race.
+static void until_ns(long long when) {
+    const long long left = when - now_ns() - 1000000;
+    if (left > 0) nanosleep(&(struct timespec){left / 1000000000, left % 1000000000}, NULL);
+    while (now_ns() < when) {}
+}
+
+static unsigned raced;                        // 1 while the waiter should sleep
+static long long wait_start;                  // when the wait in progress began, 0 between waits
+static int answers;                           // waits that ended
+static int lost;
+enum { LOOKS = 30, DEADLINES = 200 };
+
+// Wakes the first thread once, 100 ms and a little after each wait began. A wait that has not ended half a second later lost
+// its wake; it is woken again so that the test can go on.
+static void* wake_at_the_look(void* arg) {
+    for (int i = 0; i < LOOKS; ++i) {
+        long long start;
+        while (!(start = __atomic_exchange_n(&wait_start, 0, __ATOMIC_ACQ_REL))) usleep(100);
+        until_ns(start + 100000000 + i * 5000);
+        __atomic_store_n(&raced, 0, __ATOMIC_RELEASE);
+        syscall(SYS_futex, &raced, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
+        for (int ms = 0; __atomic_load_n(&answers, __ATOMIC_ACQUIRE) <= i; ++ms) {
+            if (ms == 500) ++lost;
+            if (ms >= 500) syscall(SYS_futex, &raced, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
+            usleep(1000);
+        }
+    }
+    return arg;
+}
+
+static int no_wake_is_lost(void) {
+    pthread_t waker;
+    pthread_create(&waker, NULL, wake_at_the_look, NULL);
+    for (int i = 0; i < LOOKS; ++i) {
+        __atomic_store_n(&raced, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&wait_start, now_ns(), __ATOMIC_RELEASE);
+        while (__atomic_load_n(&raced, __ATOMIC_ACQUIRE)) syscall(SYS_futex, &raced, FUTEX_WAIT_PRIVATE, 1, NULL, NULL, 0);
+        __atomic_store_n(&answers, i + 1, __ATOMIC_RELEASE);
+    }
+    pthread_join(waker, NULL);
+    if (lost) printf("      %d of %d wakes were lost\n", lost, LOOKS);
+    return lost == 0;
+}
+
+static int timed_out[DEADLINES];
+
+static void* wait_five_ms(void* arg) {
+    const struct timespec limit = {0, 5000000};
+    for (int i = 0; i < DEADLINES; ++i) {
+        __atomic_store_n(&wait_start, now_ns(), __ATOMIC_RELEASE);
+        errno = 0;
+        timed_out[i] = syscall(SYS_futex, &word, FUTEX_WAIT_PRIVATE, 1, &limit, NULL, 0) == -1 && errno == ETIMEDOUT;
+        __atomic_store_n(&answers, i + 1, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&answers, __ATOMIC_ACQUIRE)) usleep(50);
+    }
+    return arg;
+}
+
+// FUTEX_WAKE says how many waiters it woke. A waiter it counted must not say that its time ran out.
+static int a_woken_wait_has_no_timeout(void) {
+    pthread_t waiter;
+    int wrong = 0;
+    __atomic_store_n(&answers, 0, __ATOMIC_RELEASE);
+    pthread_create(&waiter, NULL, wait_five_ms, NULL);
+    for (int i = 0; i < DEADLINES; ++i) {
+        long long start;
+        while (!(start = __atomic_exchange_n(&wait_start, 0, __ATOMIC_ACQ_REL))) {}
+        until_ns(start + 5000000 + i % 40 * 3000);
+        const long woken = syscall(SYS_futex, &word, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
+        while (!__atomic_load_n(&answers, __ATOMIC_ACQUIRE)) usleep(50);
+        wrong += woken == 1 && timed_out[i];
+        __atomic_store_n(&answers, 0, __ATOMIC_RELEASE);
+    }
+    pthread_join(waiter, NULL);
+    if (wrong) printf("      %d of %d waits were woken and reported ETIMEDOUT\n", wrong, DEADLINES);
+    return wrong == 0;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     check(relative_times_out(), "relative timeout sleeps, then ETIMEDOUT");
@@ -101,6 +189,9 @@ int main(void) {
     int status = -1;
     waitpid(child, &status, 0);
     check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "in a fork child");
+
+    check(no_wake_is_lost(), "a wake 100 ms into the first thread's wait is not lost");
+    check(a_woken_wait_has_no_timeout(), "a wait that was woken at its deadline returns 0");
 
     printf("%d/%d checks passed\n", checks - failures, checks);
     return failures != 0;

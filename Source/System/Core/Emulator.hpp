@@ -469,6 +469,17 @@ public:
         std::mutex mu;
         std::condition_variable cv;
         int waiters = 0;
+        // Wakes so far. A waiter was woken if this moved since its wait began: a timed wait on `cv` reports a timeout even
+        // when a wake ended it, if the time had run out by then.
+        uint64_t wakes = 0;
+        // Both need `mu`. Every wake goes through them, never straight to `cv`.
+        void wake(int count) {
+            if (count <= 0) return;
+            if (count >= waiters) { wake_all(); return; }
+            ++wakes;
+            while (count-- > 0) cv.notify_one();
+        }
+        void wake_all() { ++wakes; cv.notify_all(); }
     };
     static constexpr size_t FUTEX_SHARDS = 64;
     struct FutexShard {
