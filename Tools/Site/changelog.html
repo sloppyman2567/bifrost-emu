@@ -5,11 +5,11 @@
       <a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <article id="v2-2-0" aria-labelledby="version-2-2-0-title">
-    <header class="release-version">
+  <details class="release" id="v2-2-0" open>
+    <summary>
       <h2 id="version-2-2-0-title">Bifrost 2.2.0</h2>
       <time datetime="2026-12-21">Dec 21, 2026</time>
-    </header>
+    </summary>
     <p>Firefox opens web pages, and everything your Android apps save is in one folder on your PC. Games that load ETC2 textures on AMD cards, such as Umamusume, stutter less. We also compared Bifrost with real Linux and fixed over 100 wrong answers.</p>
     <h3 id="v2-2-0-android">Android apps</h3>
     <ul>
@@ -61,12 +61,12 @@
       <li>Bifrost no longer crashes when another program shortens a file that the guest has mapped.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>. <a href="${url}games/">Check your game’s compatibility</a>.</p>
-  </article>
-  <article id="v2-1-0" aria-labelledby="version-2-1-0-title">
-    <header class="release-version">
+  </details>
+  <details class="release" id="v2-1-0">
+    <summary>
       <h2 id="version-2-1-0-title">Bifrost 2.1.0</h2>
       <time datetime="2026-12-18">Dec 18, 2026</time>
-    </header>
+    </summary>
     <p>Bifrost 2.1.0 makes common FrostJIT loops do less work and fixes stale code and wrong loop results. It also adds a standalone CPU library for C and C++ programs, and brings Android signals, restarts and <code>execve</code> closer to Linux.</p>
     <h3 id="frostjit">FrostJIT</h3>
     <ul>
@@ -91,21 +91,21 @@
       <li>Source checkouts can set <code>BIFROST_ANDROID_URI=1</code> to use an optional Android 15 boot image with fast ASCII URI decoding. The stock framework stays the default, and online input latency is not measured yet.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>. <a href="${url}games/">Check your game’s compatibility</a>.</p>
-  </article>
-  <article id="v2-0-1" aria-labelledby="version-2-0-1-title">
-    <header class="release-version">
+  </details>
+  <details class="release" id="v2-0-1">
+    <summary>
       <h2 id="version-2-0-1-title">Bifrost 2.0.1</h2>
-    </header>
+    </summary>
     <ul>
       <li>Asgard’s desktop layout has a <strong>Library menu</strong> button so you can switch back to the gamepad layout without a controller. Press <strong>Alt+L</strong> to open the menu in either layout.</li>
       <li>The developer guides and roadmap are up to date, and the <a href="${url}jit/">FrostJIT page</a> has refreshed benchmark results.</li>
     </ul>
-  </article>
-  <article id="v2-0-0" aria-labelledby="version-title">
-    <header class="release-version">
+  </details>
+  <details class="release" id="v2-0-0">
+    <summary>
       <h2 id="version-title">Bifrost 2.0.0 — Major Release</h2>
       <time datetime="2026-12-16">Dec 16, 2026</time>
-    </header>
+    </summary>
     <p>A redesigned Asgard library, faster emulation, improved game compatibility, GPU-accelerated texture conversion, and more control over app permissions.</p>
     <h3 id="asgard">Asgard library and controls</h3>
     <ul>
@@ -155,7 +155,7 @@
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.
     <a id="compatibility" href="${url}games/">Check your game’s compatibility</a>.</p>
-  </article>
+  </details>
   <section id="release-candidates" aria-labelledby="release-candidates-title">
     <h2 id="release-candidates-title">Earlier release candidates</h2>
     <details>
@@ -185,4 +185,19 @@
     </details>
     <p><a href="$repo/blob/main/Docs/Project/CHANGELOG.md">Full changelog, including betas and older versions, on GitHub</a></p>
   </section>
+  <script>
+  // A link to a closed release, or to something in one, opens it.
+  (function () {
+    function reveal() {
+      const target = document.getElementById(location.hash.slice(1));
+      const fold = target && target.closest("details");
+      if (!fold || fold.open) return;
+      fold.open = true;
+      target.scrollIntoView();
+    }
+    window.addEventListener("hashchange", reveal);
+    document.querySelector(".jump").addEventListener("click", () => setTimeout(reveal, 0));  // also the link of the current address
+    reveal();
+  })();
+  </script>
 </div>

@@ -287,18 +287,20 @@ code { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, 
 /* The bench tables keep a value and its unit on one line only where all four columns still fit; below that they wrap. */
 @media (min-width: 440px) and (max-width: 760px) { .table.bench td + td { white-space: nowrap; } }
 .release-page { max-width: 44rem; padding-bottom: 44px; }
-.release-page article + article { margin-top: 36px; padding-top: 32px; border-top: 1px solid var(--line); }
 .release-page .page-head { padding-bottom: 32px; }
 .release-page h3 { font-size: 17px; margin: 24px 0 8px; }
 .release-page ul { margin: 0; padding-left: 20px; }
 .release-page li + li { margin-top: 6px; }
-.release-version { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
-.release-version h2, .release-version h3 { margin: 0; }
-.release-version time, .release-page summary time { color: var(--muted); font-size: .875rem; }
-.release-page #release-candidates { padding: 12px 0 16px; }
+.release { border-bottom: 1px solid var(--line); }
+.release[open] { padding-bottom: 28px; }
+.release summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 18px 0; color: var(--text); }
+.release summary h2 { margin: 0; }
+.release summary::after { margin-left: auto; color: var(--accent); font-size: 20px; line-height: 1; }
+.release summary:hover h2 { color: var(--accent); }
+.release-page summary time { color: var(--muted); font-size: .875rem; font-weight: 400; }
+.release-page #release-candidates { padding: 28px 0 16px; }
 .release-page #release-candidates details { margin: 8px 0; }
-.release-page summary { cursor: pointer; }
-.release-page summary time { margin-left: 8px; }
+.release-page #release-candidates time { margin-left: 8px; }
 </style>
 </head>
 <body>

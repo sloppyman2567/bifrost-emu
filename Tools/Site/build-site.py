@@ -340,6 +340,9 @@ def main():
                            "Also covers Debian, Ubuntu and Bazzite.")
     render("install.html", "Install bifrost-emu: Android APK Emulator for Linux", "install/", install_description,
            page_ld("WebPage", "Install bifrost-emu", "install/", install_description))
+    releases = re.findall(r'<details class="release" id="[^"]+"( open)?>', Path(__file__).with_name("changelog.html").read_text())
+    if not releases or not releases[0] or any(releases[1:]):
+        raise SystemExit("Tools/Site/changelog.html: the newest release, and only that one, has to be open")
     changelog_description = "What changed in bifrost-emu: short release notes for Asgard, FrostJIT, and ARM64 Linux apps."
     render("changelog.html", "Bifrost Release Notes | bifrost-emu", "changelog/", changelog_description,
            page_ld("CollectionPage", "bifrost-emu release notes", "changelog/", changelog_description))
