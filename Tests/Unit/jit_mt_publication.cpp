@@ -34,6 +34,16 @@ struct PublishedCode {
         return true;
     }
 };
+// Runs `cpu` until it reaches `stop`; false after 5 seconds. The limit is time, not dispatches: while another thread
+// changes the code, run_block may return without a step, thousands of times within a few milliseconds.
+static bool run_to(FrostJIT* jit, Emulator& emu, CPU& cpu, uint64_t stop) {
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (cpu.pc != stop) {
+        cpu.pc = jit->run_block(cpu, emu);
+        if (cpu.pc != stop && std::chrono::steady_clock::now() > limit) return false;
+    }
+    return true;
+}
 // The BL, continuation and callee are on three separate pages. Promoting
 // just the caller must record both new ranges and leave real stop PCs
 // reachable even if a chain could otherwise skip the dispatcher.
@@ -165,9 +175,7 @@ static bool check_entry_order_loops(bool mt) {
             CPU cpu;
             cpu.pc = head; cpu.regs[0] = kind == 2 ? 1 : kind == 3 ? 0 : kind == 4 ? 511 : 5;
             cpu.regs[30] = stop; cpu.jit_stop_pc = stop;
-            unsigned dispatches = 0;
-            while (cpu.pc != stop && ++dispatches < 10000)
-                cpu.pc = j->run_block(cpu, *e);
+            run_to(j, *e, cpu, stop);
             return cpu.pc == stop && cpu.regs[1] == want &&
                    cpu.regs[2] == (kind == 2 ? 2 : kind == 3 || kind == 4 ? 256 : 5);
         };
@@ -344,9 +352,7 @@ static bool check_selfloops(uint64_t head) {
         std::atomic<unsigned> failures{0};
         auto run = [&] {
             CPU cpu; initialize(cpu);
-            unsigned dispatches = 0;
-            while (cpu.pc != stop && ++dispatches < 10000)
-                cpu.pc = j->run_block(cpu, *e);
+            run_to(j, *e, cpu, stop);
             const uint64_t n = kind == 2 ? 256 : 5000;
             const uint32_t nzcv = kind == 0 || kind == 4 ? 0x60000000 : 0xa0000000;
             double lo, hi;
@@ -443,9 +449,7 @@ static bool check_selfloops(uint64_t head) {
         e->mem().write(head + (kind == 3 ? 4 : 0), &add_three, 4);
         j->invalidate_range(head, 4);
         CPU rewritten; initialize(rewritten);
-        unsigned dispatches = 0;
-        while (rewritten.pc != stop && ++dispatches < 10000)
-            rewritten.pc = j->run_block(rewritten, *e);
+        run_to(j, *e, rewritten, stop);
         const uint64_t count = kind == 2 ? 256 : 5000;
         if (rewritten.pc != stop || rewritten.regs[1] != 3 * count + 7) ++failures;
         if (failures) {
@@ -473,7 +477,7 @@ static bool check_forward_chains() {
     j->enter_multithreaded();
     for (unsigned pass = 0; pass < blocks + 4; ++pass) {  // translate and link one more block per pass
         CPU cpu; cpu.pc = base; cpu.regs[30] = stop; cpu.jit_stop_pc = stop;
-        for (unsigned steps = 0; cpu.pc != stop && steps < 10000; ++steps) cpu.pc = j->run_block(cpu, *e);
+        run_to(j, *e, cpu, stop);
     }
     auto fn = j->lookup_or_translate(*e, base);
     CPU cpu; cpu.pc = base; cpu.regs[30] = stop; cpu.jit_stop_pc = stop;
@@ -659,12 +663,10 @@ int main(int argc, char** argv) {
         CPU cpu;
         cpu.pc = entry; cpu.regs[0] = 20000;
         cpu.regs[30] = stop; cpu.jit_stop_pc = stop;
-        unsigned dispatches = 0;
-        while (cpu.pc != stop && ++dispatches < 10000)
-            cpu.pc = j->run_block(cpu, *e);
+        run_to(j, *e, cpu, stop);
         if (cpu.pc != stop || cpu.regs[0] != 20000ull * 19999 / 2 + 3 * 20000) {
-            std::fprintf(stderr, "worker run: pc=0x%llx x0=%llu after %u dispatches\n", (unsigned long long)cpu.pc,
-                         (unsigned long long)cpu.regs[0], dispatches);
+            std::fprintf(stderr, "worker run: pc=0x%llx x0=%llu x2=%llu\n", (unsigned long long)cpu.pc,
+                         (unsigned long long)cpu.regs[0], (unsigned long long)cpu.regs[2]);
             ++failures;
         }
     };
