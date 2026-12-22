@@ -59,8 +59,8 @@
       "name": "Hungry Shark World",
       "tested_version": "8.2.6",
       "status": "playable",
-      "checked": "2026-11-25",
-      "evidence": "Gameplay was stable at about 60 FPS. Google Play Games sign-in worked."
+      "checked": "2026-12-22",
+      "evidence": "Gameplay was stable at about 60 FPS. Google Play Games sign-in worked. Progress was saved, and ads were mostly stable."
     },
     "com.fgol.HungrySharkEvolution": {
       "name": "Hungry Shark Evolution",

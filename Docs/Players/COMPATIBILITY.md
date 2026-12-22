@@ -22,7 +22,7 @@ The app library and `asgard compat` read the Android statuses from
 | Melon Sandbox 38.666.2 | Android, Unity/IL2CPP | User-reported playable and stable at about 60 FPS. Startup can be slow. In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one. |
 | Zenless Zone Zero 3.3.0 | Android, Unity/IL2CPP, Vulkan | Flaky: played into the city with Google sign-in, but slowly (about 4 to 30 FPS) and with very low-resolution textures; some sessions crash at login. |
 | Doki Doki Literature Club 1.3.11.1 | Android, Ren'Py (SDL2, GLES) | User-confirmed play into the story, with clean sound. It keeps the shape it opened at, because resizing turns images black (the game's own resize code). |
-| Hungry Shark Evolution 14.5.0, Hungry Shark World 8.2.6 | Android | User-reported stable gameplay in both. Hungry Shark World runs at about 60 FPS and signs in to Google Play Games. |
+| Hungry Shark Evolution 14.5.0, Hungry Shark World 8.2.6 | Android | User-reported stable gameplay in both. Hungry Shark World runs at about 60 FPS, signs in to Google Play Games, keeps its progress and mostly gets through ads without trouble. |
 | Firefox 159.0 | Android | Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. One restored tab stayed black once. Videos and signing in haven’t been tried. |
 | YouTube 21.42.247 | Android | Shows the home screen, searches and plays video; not confirmed as fully working. |
 | [Oddmar](../Apps/oddmar.md) | Android, Unity/IL2CPP | User-confirmed gameplay, very stable; a level ran at about 160 FPS. |
