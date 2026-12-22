@@ -407,7 +407,7 @@ UNIT_TESTS=(
     "simd_base_forms|External/frostjit/Tests/Unit/jit_simd_base_forms.elf||10|169 checks passed"
     # msr nzcv reads its source vreg, not a cpu.regs slot the optimizer
     # skipped storing because the block overwrites the register next.
-    "msr_nzcv|External/frostjit/Tests/Unit/jit_msr_nzcv.elf||10|64000/64000 checks passed"
+    "msr_nzcv|External/frostjit/Tests/Unit/jit_msr_nzcv.elf||10|64001/64001 checks passed"
     "simd_addlv|External/frostjit/Tests/Unit/jit_simd_addlv.elf||5|checks passed"
     "simd_pairlong|External/frostjit/Tests/Unit/jit_simd_pairlong.elf||5|3072 checks passed"
     "simd_minmax|External/frostjit/Tests/Unit/jit_simd_minmax.elf||40|432000 checks passed"
