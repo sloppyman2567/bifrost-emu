@@ -279,6 +279,24 @@ public final class Managed extends Activity {
         System.out.println("MANAGED_FIXTURE_NETWORK_INTERFACES_OK");
     }
 
+    // queryIntentActivityOptions: a browser's text selection toolbar asks for ACTION_PROCESS_TEXT handlers (none here), and
+    // the call ended Firefox when text was selected. Then the asked-for activity first and once, and never the caller.
+    private void checkActivityOptions(android.content.pm.PackageManager pm) {
+        android.content.Intent text = new android.content.Intent(android.content.Intent.ACTION_PROCESS_TEXT).setType("text/plain");
+        android.content.Intent own = new android.content.Intent(android.content.Intent.ACTION_MAIN).setPackage(getPackageName());
+        android.content.Intent[] specifics = {null, new android.content.Intent(this, Managed.class)};
+        java.util.List<android.content.pm.ResolveInfo> plain = pm.queryIntentActivityOptions(null, null, own, 0);
+        java.util.List<android.content.pm.ResolveInfo> specific = pm.queryIntentActivityOptions(null, specifics, own,
+                android.content.pm.PackageManager.GET_RESOLVED_FILTER);
+        if (!pm.queryIntentActivityOptions(getComponentName(), null, text, 0).isEmpty()
+                || plain.size() != 1 || plain.get(0).filter != null || plain.get(0).specificIndex != -1
+                || specific.size() != 1 || specific.get(0).specificIndex != 1 || specific.get(0).filter == null
+                || !Managed.class.getName().equals(specific.get(0).activityInfo.name)
+                || !pm.queryIntentActivityOptions(getComponentName(), null, own, 0).isEmpty())
+            throw new AssertionError("queryIntentActivityOptions incorrect: " + plain + " " + specific);
+        System.out.println("MANAGED_FIXTURE_ACTIVITY_OPTIONS_OK");
+    }
+
     // PackageManager queries ad SDKs make: queryIntentActivities,
     // getApplicationEnabledSetting and requestChecksums (whole-file SHA-256,
     // fs-verity root and 1 MiB partial root of the base APK).
@@ -289,6 +307,7 @@ public final class Managed extends Activity {
                 android.content.pm.PackageManager.GET_SIGNATURES);
         if (main.size() != 1 || !Managed.class.getName().equals(main.get(0).activityInfo.name))
             throw new AssertionError("queryIntentActivities incorrect: " + main);
+        checkActivityOptions(pm);
         if (pm.getApplicationEnabledSetting(getPackageName())
                 != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
             throw new AssertionError("application enabled setting incorrect");

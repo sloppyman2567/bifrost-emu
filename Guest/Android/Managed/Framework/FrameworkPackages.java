@@ -495,6 +495,11 @@ final class FrameworkPackages {
                     return Class.forName("android.content.pm.ParceledListSlice").getConstructor(List.class)
                             .newInstance(queryActivityComponents((Intent) a[0], (String) a[1],
                                     ((Number) a[2]).longValue(), (Integer) a[3], false));
+                // (caller, specifics, specificTypes, intent, resolvedType, flags, userId)
+                case "queryIntentActivityOptions":
+                    return Class.forName("android.content.pm.ParceledListSlice").getConstructor(List.class)
+                            .newInstance(queryActivityOptions((ComponentName) a[0], (Intent[]) a[1], (String[]) a[2],
+                                    (Intent) a[3], (String) a[4], ((Number) a[5]).longValue(), (Integer) a[6]));
                 case "queryIntentReceivers":
                     return Class.forName("android.content.pm.ParceledListSlice").getConstructor(List.class)
                             .newInstance(queryActivityComponents((Intent) a[0], (String) a[1],
@@ -1095,6 +1100,56 @@ final class FrameworkPackages {
     private List<android.content.pm.ResolveInfo> queryActivities(Intent original, String type, long flags, int userId)
             throws Exception {
         return queryActivityComponents(original, type, flags, userId, false);
+    }
+
+    private static ComponentName activityComponent(android.content.pm.ResolveInfo result) {
+        return new ComponentName(result.activityInfo.packageName, result.activityInfo.name);
+    }
+
+    // ResolveIntentHelper.queryIntentActivityOptionsInternal (android-15.0.0_r1): the activities for `intent`, with those
+    // of `specifics` first (specificIndex says which), later ones that offer an action already listed left out, and never
+    // the caller. A browser asks it for the text actions (ACTION_PROCESS_TEXT) of its selection toolbar.
+    private List<android.content.pm.ResolveInfo> queryActivityOptions(ComponentName caller, Intent[] specifics,
+            String[] specificTypes, Intent intent, String type, long flags, int userId) throws Exception {
+        String asked = intent.getAction();
+        List<android.content.pm.ResolveInfo> results =
+                queryActivities(intent, type, flags | PackageManager.GET_RESOLVED_FILTER, userId);
+        int position = 0;
+        for (int i = 0; specifics != null && i < specifics.length; i++) {
+            if (specifics[i] == null) continue;
+            android.content.pm.ResolveInfo found = null;
+            ComponentName component = specifics[i].getComponent();
+            if (component == null) {
+                found = resolveActivity(specifics[i], specificTypes == null ? null : specificTypes[i], flags, userId);
+                if (found == null) continue;
+                component = activityComponent(found);
+            } else if (queryActivities(specifics[i], null, flags, userId).isEmpty()) continue;
+            String action = specifics[i].getAction();
+            for (int j = position; j < results.size(); j++) {
+                android.content.pm.ResolveInfo generic = results.get(j);
+                if (!activityComponent(generic).equals(component) && (action == null || action.equals(asked)
+                        || generic.filter == null || !generic.filter.matchAction(action))) continue;
+                results.remove(j--);
+                if (found == null) found = generic;
+            }
+            if (found == null) found = queryActivities(specifics[i], null, flags, userId).get(0);
+            found.specificIndex = i;
+            results.add(position++, found);
+        }
+        for (int i = position; i < results.size(); i++) {
+            IntentFilter filter = results.get(i).filter;
+            for (int k = 0; filter != null && k < filter.countActions(); k++) {
+                String action = filter.getAction(k);
+                if (action.equals(asked)) continue;
+                for (int j = results.size() - 1; j > i; j--)
+                    if (results.get(j).filter != null && results.get(j).filter.hasAction(action)) results.remove(j);
+            }
+        }
+        for (int i = 0; caller != null && i < results.size(); i++)
+            if (activityComponent(results.get(i)).equals(caller)) { results.remove(i); break; }
+        if ((flags & PackageManager.GET_RESOLVED_FILTER) == 0)
+            for (android.content.pm.ResolveInfo result : results) result.filter = null;
+        return results;
     }
 
     // ComputerEngine.queryIntentActivitiesInternal: an explicit component, or

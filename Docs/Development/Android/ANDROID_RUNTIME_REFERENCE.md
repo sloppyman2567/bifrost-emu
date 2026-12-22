@@ -280,6 +280,8 @@ processes, under its own UIDs:
   matching, `MATCH_DEFAULT_ONLY` and ordering (modelled on it, not read from `ComputerEngine`). Receiver
   filters share the one parse the broadcast path uses; only the installed package and the packages already
   loaded as system or peer packages are searched.
+- `queryIntentActivityOptions` follows `ResolveIntentHelper.queryIntentActivityOptionsInternal` (android-15.0.0_r1): the
+  asked-for activities first, repeated actions and the caller left out. Browsers ask it when text is selected.
 - A child hosting another package receives the session app as a peer
   package (`FrameworkPackages.installPeer`): microG checks its callers by uid,
   name, requested permissions and grants.

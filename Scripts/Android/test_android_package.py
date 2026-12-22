@@ -6177,6 +6177,7 @@ class PackageTests(unittest.TestCase):
             # PackageManager.resolveActivity, a SharedPreferences commit from
             # another thread (listener on main) and TelephonyRegistry.
             self.assertIn("MANAGED_FIXTURE_RESOLVE_ACTIVITY_OK", text)
+            self.assertIn("MANAGED_FIXTURE_ACTIVITY_OPTIONS_OK", text)
             self.assertIn("MANAGED_FIXTURE_PREFS_LISTENER background main=true", text)
             self.assertIn("MANAGED_FIXTURE_TELEPHONY_REGISTRY_OK", text)
             self.assertIn("MANAGED_FIXTURE_NETWORK_INTERFACES_OK", text)
