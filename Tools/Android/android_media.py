@@ -223,6 +223,32 @@ def extract_system(archive, temporary):
     return disk, NOTICE
 
 
+class SystemImage:
+    """The pinned Android image for one setup: downloaded, checked and unpacked when a part of it is first needed, and only
+    once, however many parts are taken from it. The unpacked copy is gigabytes: it is kept in `directory`, beside the tree
+    it is for, and removed when the `with` block ends."""
+
+    def __init__(self, archive, directory):
+        self.archive, self.directory = archive, Path(directory)
+        self.work = self.unpacked = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.work is not None:
+            self.work.cleanup()
+
+    def unpack(self):
+        """The ext4 system image, for debugfs, and the image's notice."""
+        if self.unpacked is None:
+            archive = image_archive(self.archive)
+            self.directory.mkdir(parents=True, exist_ok=True)
+            self.work = tempfile.TemporaryDirectory(prefix=".android-image-", dir=self.directory)
+            self.unpacked = extract_system(archive, Path(self.work.name))
+        return self.unpacked
+
+
 def install(destination, archive=None):
     if destination.exists():
         return verify(destination)

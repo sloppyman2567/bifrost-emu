@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from android_media import (ROOT, IMAGE_SHA256, image_archive, extract_system, dump,
+from android_media import (ROOT, IMAGE_SHA256, SystemImage, image_archive, extract_system, dump,
                            without_bionic_links, install_bionic_links, BIONIC_LINKS,
                            update_inventory, digest)
 import android_art
@@ -38,7 +38,7 @@ def platform_compat_inventory():
     return {"sha256": PLATFORM_COMPAT_SHA256, "executable": False}
 
 
-def install_platform_compat(root, archive=None, system=None):
+def install_platform_compat(root, image):
     target = root / PLATFORM_COMPAT
     if target.exists() or target.is_symlink():
         if target.is_symlink() or not target.is_file() or digest(target) != PLATFORM_COMPAT_SHA256:
@@ -46,7 +46,7 @@ def install_platform_compat(root, archive=None, system=None):
         return
     with tempfile.TemporaryDirectory(prefix=".android-platform-compat-") as directory:
         work = Path(directory)
-        if system is None: system, _ = extract_system(image_archive(archive), work)
+        system, _ = image.unpack()
         metadata = work / "framework.xml"
         dump(system, "/system/etc/compatconfig/framework-platform-compat-config.xml", metadata)
         if digest(metadata) != PLATFORM_COMPAT_SHA256:
@@ -151,7 +151,7 @@ def without_media_extractor(files):
     return result
 
 
-def install_media_extractor(root, archive=None, system=None):
+def install_media_extractor(root, image):
     """Add the daemon to a runtime, verified against the pins, in place like the shell and shared libraries."""
     missing = []
     for name, (_, pin, _executable) in MEDIA_EXTRACTOR.items():
@@ -165,7 +165,7 @@ def install_media_extractor(root, archive=None, system=None):
         return
     with tempfile.TemporaryDirectory(prefix=".android-extractor-") as directory:
         work = Path(directory)
-        if system is None: system, _ = extract_system(image_archive(archive), work)
+        system, _ = image.unpack()
         for name in missing:
             image_path, pin, executable = MEDIA_EXTRACTOR[name]
             staged = work / Path(name).name
@@ -207,7 +207,7 @@ def without_shell(files):
     return files
 
 
-def install_shell(root, archive=None, system=None):
+def install_shell(root, image):
     target = root / "system/bin/sh"
     if target.exists() or target.is_symlink():
         if target.is_symlink() or not target.is_file() or digest(target) != SHELL_SHA256:
@@ -215,7 +215,7 @@ def install_shell(root, archive=None, system=None):
         return
     with tempfile.TemporaryDirectory(prefix=".android-shell-") as directory:
         work = Path(directory)
-        if system is None: system, _ = extract_system(image_archive(archive), work)
+        system, _ = image.unpack()
         shell = work / "sh"
         dump(system, "/system/bin/sh", shell)
         if digest(shell) != SHELL_SHA256: raise ValueError("Android shell differs from pinned image")
@@ -230,7 +230,7 @@ def protect_shared_libraries(root):
             path.chmod(0o444)
 
 
-def install_shared_libraries(root, archive=None, system=None):
+def install_shared_libraries(root, image):
     """Add the image's shared library declarations and jars to a runtime, verified against the pins."""
     wanted = shared_library_files()
     missing = []
@@ -246,7 +246,7 @@ def install_shared_libraries(root, archive=None, system=None):
         return
     with tempfile.TemporaryDirectory(prefix=".android-libraries-") as directory:
         work = Path(directory)
-        if system is None: system, _ = extract_system(image_archive(archive), work)
+        system, _ = image.unpack()
         for name in missing:
             image_path, pin = wanted[name]
             staged = work / Path(name).name
@@ -255,6 +255,14 @@ def install_shared_libraries(root, archive=None, system=None):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(staged, root / name)
     protect_shared_libraries(root)
+
+
+def install_additions(root, image):
+    """The files a tree may lack because it is older than they are: verified, or taken from `image` (SystemImage)."""
+    install_shell(root, image)
+    install_shared_libraries(root, image)
+    install_media_extractor(root, image)
+    install_platform_compat(root, image)
 
 
 def image_has(system, path):
@@ -490,27 +498,22 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         if read_only:
             return metadata
         install_bionic_links(destination)
-        install_shell(destination, archive)
-        install_shared_libraries(destination, archive)
-        install_media_extractor(destination, archive)
-        install_platform_compat(destination, archive)
+        with SystemImage(archive, destination.parent) as image:
+            install_additions(destination, image)
         return update_inventory(metadata, manifest, {**metadata["files"], **in_place_inventory()})
     if read_only:
         raise stale_install_error("it has no framework runtime")
-    android_art.install(art_root, replace_obsolete=replace_obsolete)  # verifies the pinned ART layer
-    archive = image_archive(archive)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".android-framework-", dir=destination.parent) as directory:
+    with SystemImage(archive, destination.parent) as image, \
+            tempfile.TemporaryDirectory(prefix=".android-framework-", dir=destination.parent) as directory:
+        android_art.install(art_root, replace_obsolete=replace_obsolete, image=image)  # verifies the pinned ART layer
         work = Path(directory)
         root = work / "rootfs"
         shutil.copytree(art_root.resolve(), root, symlinks=True)
         (root / "bifrost-art.json").unlink()
-        system, _ = extract_system(archive, work)
+        system, _ = image.unpack()
         download_progress.announce("Copying Android's app files, fonts and libraries")
-        install_shell(root, system=system)
-        install_shared_libraries(root, system=system)
-        install_media_extractor(root, system=system)
-        install_platform_compat(root, system=system)
+        install_additions(root, image)
         for name, target in boot_image_entries(system):
             path = root / f"system/framework/arm64/{name}"
             if target is None:

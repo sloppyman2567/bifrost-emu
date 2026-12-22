@@ -23,7 +23,7 @@ from contextlib import ExitStack
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import urllib.request
 import zipfile
 
@@ -81,30 +81,28 @@ class SharedLibraryProvisioningTests(unittest.TestCase):
             target.write_bytes(files[remote])
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(android_framework.SHARED_LIBRARIES, pins, clear=True), \
-                patch("android_framework.dump", side_effect=dump), \
-                patch("android_framework.image_archive"), \
-                patch("android_framework.extract_system", return_value=(Path("image"), None)) as extract:
-            root = Path(directory)
-            android_framework.install_shared_libraries(root)
+                patch("android_framework.dump", side_effect=dump):
+            root, image = Path(directory), Mock(**{"unpack.return_value": (Path("image"), None)})
+            android_framework.install_shared_libraries(root, image)
             self.assertEqual((root / "system/framework/fixture.lib.jar").read_bytes(), b"jar bytes")
             self.assertEqual((root / "system/etc/permissions/fixture.lib.xml").read_bytes(), b"<permissions/>")
             self.assertEqual(android_framework.shared_library_inventory().keys(),
                              {"system/etc/permissions/fixture.lib.xml", "system/framework/fixture.lib.jar"})
             self.assertEqual((root / "system/framework/fixture.lib.jar").stat().st_mode & 0o777, 0o444)  # ART rejects writable dex
             (root / "system/framework/fixture.lib.jar").chmod(0o644)
-            android_framework.install_shared_libraries(root)       # verified and made read-only again, not extracted again
+            android_framework.install_shared_libraries(root, image)  # verified and made read-only again, not extracted again
             self.assertEqual((root / "system/framework/fixture.lib.jar").stat().st_mode & 0o777, 0o444)
-            self.assertEqual(extract.call_count, 1)
+            self.assertEqual(image.unpack.call_count, 1)
             (root / "system/framework/fixture.lib.jar").chmod(0o644)
             (root / "system/framework/fixture.lib.jar").write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "Modified shared library file"):
-                android_framework.install_shared_libraries(root)
+                android_framework.install_shared_libraries(root, image)
             with self.assertRaisesRegex(ValueError, "Modified shared library file"):
                 android_framework.without_shared_libraries({"system/framework/fixture.lib.jar": {"sha256": "x", "executable": False}})
             files["/system/framework/fixture.lib.jar"] = b"other image"
             (root / "system/framework/fixture.lib.jar").unlink()
             with self.assertRaisesRegex(ValueError, "differs from the pinned image"):
-                android_framework.install_shared_libraries(root)
+                android_framework.install_shared_libraries(root, image)
 
 
 class UriFrameworkTests(unittest.TestCase):
@@ -136,7 +134,7 @@ class BionicCompatibilityTests(unittest.TestCase):
     def setUp(self):
         shell = b'fixture shell'
         import android_framework
-        def install(root, archive=None, system=None):
+        def install(root, image):
             target = root / 'system/bin/sh'; target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(shell); target.chmod(0o755)
         for setting in (patch('android_framework.SHELL_SHA256', hashlib.sha256(shell).hexdigest()),

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_provisioning as provisioning  # noqa: E402
@@ -399,6 +400,24 @@ class DriftTests(unittest.TestCase):
                 script = command[1]
                 self.assertIn(script, recipe, f"{script} is not part of make android-provision")
                 self.assertTrue((ROOT / script).is_file(), script)
+
+
+class SystemImageTests(unittest.TestCase):
+    def test_one_unpacked_image_serves_a_whole_setup(self):
+        import android_media
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(android_media, "image_archive", return_value="archive") as archive, \
+                patch.object(android_media, "extract_system", side_effect=lambda _, work: (work / "system.img", b"notice")) as extract:
+            beside = Path(directory) / "build"
+            with android_media.SystemImage(None, beside):
+                pass
+            self.assertFalse(archive.called or beside.exists(), "a setup that takes nothing from the image touched it")
+            with android_media.SystemImage(None, beside) as image:
+                system, notice = image.unpack()
+                self.assertEqual((image.unpack(), notice), ((system, b"notice"), b"notice"))
+                self.assertEqual(system.parent.parent, beside)
+            self.assertEqual((archive.call_count, extract.call_count), (1, 1))
+            self.assertEqual(list(beside.iterdir()), [], "the unpacked image was left behind")
 
 
 if __name__ == "__main__":

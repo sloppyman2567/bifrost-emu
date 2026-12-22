@@ -1,6 +1,7 @@
 """Provision a separate, same-image ARM64 ART bootstrap (not an Android framework)."""
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ import tempfile
 import zipfile
 
 from download_progress import announce
-from android_media import (ROOT, URL, IMAGE_SHA256, image_archive, extract_system, dump, needed,
+from android_media import (ROOT, URL, IMAGE_SHA256, SystemImage, dump, needed,
                            arm64_elf, digest, LIBRARY, without_bionic_links, install_bionic_links,
                            update_bionic_inventory)
 
@@ -187,7 +188,8 @@ def discard(destination):
     shutil.rmtree(destination)
 
 
-def install(destination, archive=None, replace_obsolete=False):
+def install(destination, archive=None, replace_obsolete=False, image=None):
+    """Verify the ART tree, or make it from `image` (android_media.SystemImage), which a larger setup shares with it."""
     if destination.is_symlink():
         raise ValueError("Refusing redirected ART runtime")
     destination = destination.resolve()
@@ -215,13 +217,13 @@ def install(destination, archive=None, replace_obsolete=False):
     for tool in ("debugfs", "readelf"):
         if not shutil.which(tool):
             raise ValueError(f"Required ART extraction tool: {tool}")
-    archive = image_archive(archive)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".android-art-", dir=destination.parent) as directory:
+    with contextlib.nullcontext(image) if image else SystemImage(archive, destination.parent) as image, \
+            tempfile.TemporaryDirectory(prefix=".android-art-", dir=destination.parent) as directory:
         work = Path(directory)
         root = work / "rootfs"
         root.mkdir()
-        system, notice = extract_system(archive, work)
+        system, notice = image.unpack()
         announce("Copying Android's Java runtime")
         for name, suffix in APEXES.items():
             unpack_apex(system, name, suffix, work, root)

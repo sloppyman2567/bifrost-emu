@@ -273,7 +273,7 @@ class Installer:
 
     def step(self, title):
         """Start a phase: what happens from here on, in plain words. Name only work that is done: an update that keeps its
-        Android files says nothing about Android. The setup scripts name their own ("== " lines, download_progress.announce)."""
+        Android files lists no Android step. The setup scripts name their own ("== " lines, download_progress.announce)."""
         self.phase(title)
         self.status("")
         self.log("")
@@ -352,7 +352,8 @@ class Installer:
     def install_asgard(self):
         stage, installed = stage_dir(), self.prefix / "share/bifrost/asgard"
         update = (installed / ".asgard-install").is_file()
-        self.step("Updating Asgard" if update else "Copying Asgard's setup files")
+        name = "Asgard (Android app library)"
+        self.step(f"Updating {name}" if update else "Copying Asgard's setup files")
         self.log(f"Staging files in {stage}")
         stage.mkdir(parents=True, exist_ok=True)
         # The scripts, tools and prebuilt parts come from this AppImage every time; what the steps below download or
@@ -383,7 +384,7 @@ class Installer:
             self.run(python, "Tools/Android/android_art.py", "--replace-obsolete", cwd=stage)
         self.run(python, "Tools/Android/android_microg.py", cwd=stage)
         self.run(python, "Scripts/Setup/install-asgard.py", "--prefix", self.prefix, "--no-build", cwd=stage,
-                 title="Updating Asgard" if update else "Installing Asgard")
+                 title=f"Updating {name}" if update else f"Installing {name}")
         self.check_stopped()
         self.write_entry()
         self.log(f"Removing the staging copy in {stage}")

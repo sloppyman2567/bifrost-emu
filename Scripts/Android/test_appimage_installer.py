@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The installer AppImage names the steps it takes, and only those: an update that keeps its Android files says nothing about
-Android. These run Tools/AppImage/installer.py's install over a small stand-in payload whose setup scripts say, through the
+"""The installer AppImage names the steps it takes, and only those: an update that keeps its Android files lists no Android
+step. These run Tools/AppImage/installer.py's install over a small stand-in payload whose setup scripts say, through the
 real download_progress.announce, what the stand-in "does"."""
 import importlib.util
 import os
@@ -16,6 +16,7 @@ spec = importlib.util.spec_from_file_location("appimage_installer", ROOT / "Tool
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
+ASGARD = "Asgard (Android app library)"
 ANDROID = ["Downloading Android (1.1 GB)", "Unpacking Android"]
 FRAMEWORK = f"""import pathlib, sys
 from download_progress import announce
@@ -64,16 +65,14 @@ class InstallerStepTests(unittest.TestCase):
 
     def test_a_first_install_lists_what_it_does(self):
         self.assertEqual(self.install(), ["Installing Bifrost", "Copying Python, Java and the setup tools",
-                                          "Copying Asgard's setup files", *ANDROID, "Installing Asgard"])
+                                          "Copying Asgard's setup files", *ANDROID, f"Installing {ASGARD}"])
         self.assertIn("a detail for the log", self.log)
 
     def test_an_update_names_android_only_when_its_files_change(self):
         self.install()
-        self.assertEqual(self.install(), ["Updating Bifrost", "Updating Asgard"])
-        self.assertNotIn("android", " ".join(line for line in self.log if not line.startswith("  $")
-                                             and "Starting from" not in line).lower())
+        self.assertEqual(self.install(), ["Updating Bifrost", f"Updating {ASGARD}"])
         (self.prefix / "share/bifrost/asgard/build/android-framework/rootfs/obsolete").touch()
-        self.assertEqual(self.install(), ["Updating Bifrost", *ANDROID, "Updating Asgard"])
+        self.assertEqual(self.install(), ["Updating Bifrost", *ANDROID, f"Updating {ASGARD}"])
 
     def test_the_list_marks_what_is_done_and_where_it_stopped(self):
         steps = installer.StepList()
