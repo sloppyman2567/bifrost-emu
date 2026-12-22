@@ -137,6 +137,9 @@ static std::vector<DirNode::Entry> proc_self_entries() {
         {"cmdline", 0x1 /*DT_REG*/},
         {"comm",    0x1 /*DT_REG*/},
         {"maps",    0x1 /*DT_REG*/},
+        {"smaps",   0x1 /*DT_REG*/},
+        {"smaps_rollup", 0x1 /*DT_REG*/},
+        {"statm",   0x1 /*DT_REG*/},
         {"stat",    0x1 /*DT_REG*/},
         {"status",  0x1 /*DT_REG*/},
         {"auxv",    0x1 /*DT_REG*/},
@@ -472,6 +475,23 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
     if (path == "/proc/self/stat") {
         return serve_lazy([this]() -> std::string { return proc_stat_text(); }, flags);
     }
+    if (path == "/proc/self/smaps" || path == "/proc/self/smaps_rollup") {
+        const bool rollup = path == "/proc/self/smaps_rollup";
+        return serve_lazy([this, rollup]() -> std::string { return proc_smaps_text(rollup); }, flags);
+    }
+    if (path == "/proc/self/statm") return serve_lazy([this]() -> std::string { return proc_statm_text(); }, flags);
+    // The host's own would show the emulator: its addresses, registers and name. A kernel can be built without them.
+    if (path == "/proc/self/numa_maps" || path == "/proc/self/syscall" || path == "/proc/self/stack" || path == "/proc/self/sched" ||
+        path.compare(0, 20, "/proc/self/map_files") == 0) {
+        *err_out = -ENOENT;
+        return nullptr;
+    }
+    // Threads share their process's memory and limits.
+    for (const char* shared : {"/maps", "/smaps", "/smaps_rollup", "/statm", "/limits", "/numa_maps", "/syscall", "/stack", "/sched"}) {
+        const size_t n = strlen(shared);
+        if (path.compare(0, 16, "/proc/self/task/") == 0 && path.size() > 16 + n && path.compare(path.size() - n, n, shared) == 0 &&
+            path.find('/', 16) == path.size() - n) return resolve_procfs(std::string("/proc/self") + shared, flags, 0, err_out);
+    }
     // ── /proc/self/maps → real memory layout (LAZY) ─────────────────
     // The maps provider may return different results each time (memory
     // is allocated/freed during execution). Use lazy regeneration so
@@ -480,9 +500,6 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
         return serve_lazy([this]() -> std::string {
             std::string maps;
             if (maps_provider_) {
-                // fs/proc/task_mmu.c show_map_vma: the header ends with a
-                // space; a name is padded to column 73 (64-bit seq_setwidth).
-                constexpr size_t NAME_COLUMN = 25 + sizeof(uint64_t) * 6 - 1;
                 const MapList list = maps_provider_();
                 {
                     // Only try-locked: `fork_guest` does not hold this lock, so a child forked while another thread
@@ -490,25 +507,7 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
                     std::unique_lock<std::mutex> cache(maps_text_mu_, std::try_to_lock);
                     if (cache.owns_lock() && list.same_list(maps_text_list_)) return maps_text_;
                 }
-                for (const auto& e : list) {
-                    char line[160];
-                    int n = snprintf(line, sizeof(line),
-                        "%08llx-%08llx %s %08llx %02x:%02x %llu ",
-                        static_cast<unsigned long long>(e.start),
-                        static_cast<unsigned long long>(e.end),
-                        e.perms, static_cast<unsigned long long>(e.offset),
-                        major(static_cast<dev_t>(e.dev)), minor(static_cast<dev_t>(e.dev)),
-                        static_cast<unsigned long long>(e.inode));
-                    if (n < 0 || static_cast<size_t>(n) >= sizeof(line)) continue;
-                    maps.append(line, static_cast<size_t>(n));
-                    if (!e.label.empty()) {
-                        if (static_cast<size_t>(n) < NAME_COLUMN)
-                            maps.append(NAME_COLUMN - static_cast<size_t>(n), ' ');
-                        maps += ' ';
-                        maps += e.label;
-                    }
-                    maps += '\n';
-                }
+                for (const auto& e : list) append_maps_line(maps, e);
                 if (!maps.empty()) {
                     std::unique_lock<std::mutex> cache(maps_text_mu_, std::try_to_lock);
                     if (cache.owns_lock()) {
@@ -642,17 +641,26 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
         return serve_static(std::string(GUEST_NODENAME) + "\n", flags);
     }
     if (path == "/proc/self/limits") {
-        std::string s;
-        s += "Limit                     Soft Limit           Hard Limit           Units     \n";
-        s += "Max cpu time              unlimited            unlimited            seconds   \n";
-        s += "Max file size             unlimited            unlimited            bytes     \n";
-        s += "Max data size             unlimited            unlimited            bytes     \n";
-        s += "Max stack size            8388608              unlimited            bytes     \n";
-        s += "Max core file size        0                    unlimited            bytes     \n";
-        s += "Max resident set          unlimited            unlimited            bytes     \n";
-        s += "Max processes             unlimited            unlimited            processes \n";
-        s += "Max open files            1024                 4096                 files     \n";
-        return serve_static(s, flags);
+        // fs/proc/base.c proc_pid_limits, in RLIMIT_* order.
+        static constexpr const char* rows[][2] = {
+            {"cpu time", "seconds"}, {"file size", "bytes"}, {"data size", "bytes"}, {"stack size", "bytes"},
+            {"core file size", "bytes"}, {"resident set", "bytes"}, {"processes", "processes"}, {"open files", "files"},
+            {"locked memory", "bytes"}, {"address space", "bytes"}, {"file locks", "locks"}, {"pending signals", "signals"},
+            {"msgqueue size", "bytes"}, {"nice priority", ""}, {"realtime priority", ""}, {"realtime timeout", "us"}};
+        return serve_lazy([this]() -> std::string {
+            char line[128];
+            snprintf(line, sizeof(line), "%-25s %-20s %-20s %-10s\n", "Limit", "Soft Limit", "Hard Limit", "Units");
+            std::string s = line;
+            const auto text = [](uint64_t v) { return v == UINT64_MAX ? std::string("unlimited") : std::to_string(v); };
+            for (int i = 0; i < static_cast<int>(std::size(rows)); ++i) {
+                uint64_t soft = UINT64_MAX, hard = UINT64_MAX;
+                if (limits_provider_) limits_provider_(i, soft, hard);
+                snprintf(line, sizeof(line), "%-25s %-20s %-20s %-10s\n", (std::string("Max ") + rows[i][0]).c_str(),
+                         text(soft).c_str(), text(hard).c_str(), rows[i][1]);
+                s += line;
+            }
+            return s;
+        }, flags);
     }
     // ── /proc/mounts + /proc/self/mounts ──────────────────
     // Many programs (df, mount, findmnt) read /proc/mounts. On real

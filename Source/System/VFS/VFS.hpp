@@ -238,6 +238,13 @@ public:
     void set_environ_provider(std::function<std::string()> cb) {
         environ_provider_ = std::move(cb);
     }
+    // Where guest memory lies in the host's address space, for the host's account of it.
+    void set_guest_window(const void* base, uint64_t size) {
+        guest_window_ = reinterpret_cast<uint64_t>(base);
+        guest_window_size_ = size;
+    }
+    // The guest's soft and hard limit for RLIMIT_* `resource`.
+    void set_limits_provider(std::function<void(int, uint64_t&, uint64_t&)> cb) { limits_provider_ = std::move(cb); }
     void set_debug_status_provider(std::function<bool(int, std::string&)> cb) {
         debug_status_provider_ = std::move(cb);
     }
@@ -257,6 +264,9 @@ public:
     ProcessIds process_ids() const;
     // Full /proc/<pid>/status text; `task_fields` (the debugger's "Key:\tvalue" lines) overrides what it knows.
     std::string proc_status_text(const std::string& task_fields = {}) const;
+    // /proc/self/smaps or smaps_rollup, and statm (ProcMemoryUsage.cpp).
+    std::string proc_smaps_text(bool rollup) const;
+    std::string proc_statm_text() const;
     // /proc/self/stat (`tid` < 0) or /proc/self/task/<tid>/stat: the guest's identity, name and task count over the
     // host's own state, times and sizes.
     std::string proc_stat_text(int tid = -1) const;
@@ -372,6 +382,9 @@ private:
     std::mutex maps_text_mu_;  // try-locked only: `Emulator::fork_guest` does not hold it
     MapList maps_text_list_;
     std::string maps_text_;
+    static void append_maps_line(std::string& out, const MapEntry& e);
+    uint64_t guest_window_ = 0, guest_window_size_ = 0;
+    std::function<void(int, uint64_t&, uint64_t&)> limits_provider_;
     std::function<bool(uint64_t, void*, size_t)> memory_read_;
     std::function<bool(uint64_t, const void*, size_t)> memory_write_;
     std::function<void(uint64_t, size_t, uint8_t*)> pagemap_provider_;

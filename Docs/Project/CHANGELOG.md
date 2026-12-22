@@ -122,6 +122,7 @@ collection. Most of these fixes help Android apps too.
 - Changing a file's permissions with the newest call for it (`fchmodat2`) no longer reaches outside the app's own folder.
 - Using a file or network connection after closing it is always an error. It could reach one that Bifrost itself had open.
 - A program in its own root folder can create sockets there, which D-Bus and similar services need.
+- A program that looks up its own memory use in `/proc` sees its own numbers. It saw Bifrost's memory, and a size of 65 TB.
 
 ### Installing and using Asgard
 

@@ -53,6 +53,11 @@ Emulator::Emulator(uint64_t guest_window_max) : mem_(true, guest_window_max),
     mem_.set_file_close_hook([this](int fd) { fds_.close_mapped_file(fd); });
     Rlimit64 limit;
     (void)get_rlimit(RLIMIT_NOFILE, limit);  // the first use also tells fds_
+    vfs_.set_guest_window(mem_.direct_window(), mem_.window_size());
+    vfs_.set_limits_provider([this](int resource, uint64_t& soft, uint64_t& hard) {
+        Rlimit64 value;
+        if (get_rlimit(resource, value)) { soft = value.cur; hard = value.max; }
+    });
 }
 Emulator::~Emulator() {
     mem_.set_file_close_hook({});  // fds_ goes before mem_

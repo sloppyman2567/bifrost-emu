@@ -518,6 +518,7 @@ UNIT_TESTS=(
     "test_proc_fd_reopen|Tests/Unit/test_proc_fd_reopen.elf||10|ALL PASS"
     # Rewind static and lazy synthetic files, including after EOF.
     "test_proc_rewind|Tests/Unit/test_proc_rewind.elf||10|ALL PASS"
+    "test_proc_memory_usage|Tests/Unit/test_proc_memory_usage.elf||10|ALL PASS"
     "test_fd_translation|Tests/Unit/test_fd_translation.elf||10|ALL PASS"
     "test_close_range|Tests/Unit/test_close_range.elf||10|ALL PASS"
     "test_shared_anonymous|Tests/Unit/test_shared_anonymous.elf||20|ALL PASS"

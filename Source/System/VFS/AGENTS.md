@@ -67,6 +67,10 @@
   pages a read covers (`set_pagemap_provider`), never the maps list: scanners read one entry at a time. Other pids' `/proc/<pid>/mem` stay denied.
 - A served `/proc` file reports what Linux does, not its backing memfd: `Node::set_proc_identity` gives it the inode, mode and
   owner, `MemfdNode::fstat` one link, size 0 and no blocks, and statfs/fstatfs the procfs magic. `test_proc_rewind` covers it.
+- `/proc/self/{maps,smaps,smaps_rollup,statm}` come from the guest's mappings (`Pseudo/ProcMemoryUsage.cpp`), with the use of each
+  taken from the host's smaps of the guest window; a host mapping that spans several guest ones is shared out by size. `limits` is the
+  guest's own table. `numa_maps`, `map_files`, `syscall`, `stack` and `sched` are ENOENT: the host's show the emulator. Check a
+  new `/proc/self` name for that before letting it fall through to the host. `test_proc_memory_usage` covers it.
 - A task's `/proc/<pid>/status` is the complete status text with the debugger's name, state, ids, tracer and credentials filled
   in; `/proc/self/stat` takes state, times, nice, threads, start time and RSS from the host process and `vsize` from the
   guest mappings. An orphan (its starting parent died) sees parent 1.
