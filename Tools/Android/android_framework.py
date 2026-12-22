@@ -19,6 +19,7 @@ from android_media import (ROOT, IMAGE_SHA256, image_archive, extract_system, du
                            without_bionic_links, install_bionic_links, BIONIC_LINKS,
                            update_inventory, digest)
 import android_art
+import download_progress
 import android_codecs
 
 # Classpath order comes from the image's own boot image files (see
@@ -504,9 +505,8 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         root = work / "rootfs"
         shutil.copytree(art_root.resolve(), root, symlinks=True)
         (root / "bifrost-art.json").unlink()
-        print("Unpacking the Android system image")
         system, _ = extract_system(archive, work)
-        print("Collecting the framework files and libraries from it")
+        download_progress.announce("Copying Android's app files, fonts and libraries")
         install_shell(root, system=system)
         install_shared_libraries(root, system=system)
         install_media_extractor(root, system=system)
@@ -582,6 +582,7 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         # it; use the real library from the same verified framework image.
         dump(system, "/system/lib64/libmedia_jni.so", root / "system/lib64/libmedia_jni.so")
         graph, preloads = android_art.native_dependencies(root, system, limit=1024)
+        download_progress.announce("Adding video and sound support")
         codecs = android_codecs.install(root, system, work)
         # app_process64 lives in /system/bin; give it the same linker section.
         config = root / "linkerconfig/ld.config.txt"
@@ -599,6 +600,7 @@ def install(destination, art_root, archive=None, replace_obsolete=False):
         config.write_text("dir.codec2 = /apex/com.android.media.swcodec/bin\n" +
                           framework_linker_configuration(apexes, paths) +
                           android_codecs.linker_section(codec_paths, paths[1:], codec_links, bionic))
+        download_progress.announce("Checking the copied Android files")
         files = android_art.inventory(root)
         metadata = {"schema_version": SCHEMA,
                     "purpose": "Android framework on guest ART; system services and Activity display not implemented",
@@ -651,7 +653,6 @@ def managed_framework(stock):
 
 
 def build_uri_jar(work, root):
-    import download_progress
     source = work.parent.parent / (URI_SHA256 + ".java")
     check = download_progress.sha256_check(URI_SHA256, "Android UriCodec")
     if not source.exists():

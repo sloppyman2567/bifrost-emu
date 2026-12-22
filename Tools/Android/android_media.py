@@ -189,10 +189,12 @@ def image_archive(archive):
         cache.mkdir(parents=True, exist_ok=True)
         archive = cache / f"{SOURCE}.img.gz"
         if not archive.exists():
+            download_progress.announce(f"Downloading Android ({IMAGE_SIZE / 1e9:.1f} GB)")
             # An interrupted download keeps its ranges in .img.gz.part.N and is resumed by the next run.
             download_progress.fetch_ranges(MIRRORS, archive, "LineageOS 22.2 system image", IMAGE_SIZE,
                                            check=download_progress.sha256_check(IMAGE_SHA256, "Android image"),
                                            fallback=URL)
+    download_progress.announce("Checking the Android download")
     if archive.stat().st_size != IMAGE_SIZE or digest(archive) != IMAGE_SHA256:
         raise ValueError("Pinned LineageOS image SHA-256 mismatch")
     return archive
@@ -205,6 +207,7 @@ def extract_system(archive, temporary):
     system_ext as directories under /system (and links at the root), so the partitions the framework installs
     are read from this same image.
     """
+    download_progress.announce("Unpacking Android")
     disk = temporary / "system.img"
     with gzip.open(archive, "rb") as source, disk.open("wb") as output:
         written = 0

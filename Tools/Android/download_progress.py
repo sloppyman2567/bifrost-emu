@@ -41,6 +41,12 @@ PROBE_TIMEOUT = 10  # seconds; a mirror that cannot answer a probe in this time 
 PROBE_SLOWDOWN = 2.0  # a mirror slower than the fastest by more than this gets no range of its own
 
 
+def announce(title):
+    """Say in a few plain words what the setup does from here on. The installer's window and the app library's setup show
+    the title of a "== " line as the current step, so call this where the work starts, never for work that is skipped."""
+    print("== " + title, flush=True)
+
+
 def format_size(count):
     for unit, factor in (("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)):
         if count >= factor:

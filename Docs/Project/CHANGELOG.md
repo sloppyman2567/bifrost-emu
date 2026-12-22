@@ -105,6 +105,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - The gamepad layout now starts with the game you played last. It remembers its own sort order, so the one you picked
   for the grid doesn't change. The row of games fades out where there's more to see.
 - An empty library in that layout only shows the buttons that do something there.
+- The AppImage installer lists what it's really doing. A plain update only says it's updating Bifrost and Asgard; it
+  mentions Android only on a first install or when the Android image changes.
 - An app that opens but isn't confirmed as playable is now marked **Starts** everywhere. The **Title screen** label is gone.
 - The **Bifrost updates** window now fits its whole message. It used to cut off the top and bottom lines.
 

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
+from download_progress import announce
 from android_media import (ROOT, URL, IMAGE_SHA256, image_archive, extract_system, dump, needed,
                            arm64_elf, digest, LIBRARY, without_bionic_links, install_bionic_links,
                            update_bionic_inventory)
@@ -221,6 +222,7 @@ def install(destination, archive=None, replace_obsolete=False):
         root = work / "rootfs"
         root.mkdir()
         system, notice = extract_system(archive, work)
+        announce("Copying Android's Java runtime")
         for name, suffix in APEXES.items():
             unpack_apex(system, name, suffix, work, root)
         (root / "NOTICE.txt").write_bytes(notice)

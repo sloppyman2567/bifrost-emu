@@ -191,6 +191,26 @@ def replace_file(source, destination, mode=None):
     os.replace(temporary, destination)
 
 
+class StepList:
+    """The steps the window lists: the finished ones, each once, and the current one."""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.finished, self.current = [], ""
+
+    def begin(self, title):
+        if self.current and self.current not in self.finished:
+            self.finished.append(self.current)
+        if title in self.finished:  # it goes on: Asgard's update continues after the Android files it needed
+            self.finished.remove(title)
+        self.current = title
+
+    def text(self, failed=False):
+        return "\n".join([f"✓  {title}" for title in self.finished] + ([f"✕  {self.current}"] if failed and self.current else []))
+
+
 class Installer:
     """The window and terminal share these steps. Report a phase title, complete log lines and live download status."""
 
@@ -252,7 +272,8 @@ class Installer:
                     return
 
     def step(self, title):
-        """Start a phase: a line in plain words, so the log says what is happening and not only which script runs."""
+        """Start a phase: what happens from here on, in plain words. Name only work that is done: an update that keeps its
+        Android files says nothing about Android. The setup scripts name their own ("== " lines, download_progress.announce)."""
         self.phase(title)
         self.status("")
         self.log("")
@@ -281,6 +302,8 @@ class Installer:
                                              pending[cut + 1:])
                     if ending == b"\r":
                         self.status(line.strip())
+                    elif line.startswith("== "):
+                        self.step(line[3:])
                     elif line.strip():
                         self.log(line)
             if pending.strip():
@@ -291,6 +314,7 @@ class Installer:
             self._terminate(process)
             raise
         finally:
+            process.stdout.close()
             with self.lock:
                 self.process = None
         self.check_stopped()  # killed by cancel(): that is not a failure of the step
@@ -320,15 +344,16 @@ class Installer:
         if complete and BUILD.get("runtime") and record.get("runtime") == BUILD.get("runtime"):
             self.log("The bundled Python, Java and tools are unchanged")
             return
-        self.log(f"Installing the bundled Python, Java and tools in {self.runtime}")
+        self.step("Copying Python, Java and the setup tools")
+        self.log(f"Installing them in {self.runtime}")
         for part in ("python", "java", "tools"):
             replace_tree(RUNTIME / part, self.runtime / part)
 
     def install_asgard(self):
-        stage = stage_dir()
-        self.step("Preparing Asgard")
+        stage, installed = stage_dir(), self.prefix / "share/bifrost/asgard"
+        update = (installed / ".asgard-install").is_file()
+        self.step("Updating Asgard" if update else "Copying Asgard's setup files")
         self.log(f"Staging files in {stage}")
-        self.log(f"  The LineageOS system image is downloaded once and kept in {cache_home() / 'bifrost/android-media'}.")
         stage.mkdir(parents=True, exist_ok=True)
         # The scripts, tools and prebuilt parts come from this AppImage every time; what the steps below download or
         # build (the framework and ART trees, microG) stays, so a rerun resumes. The Android image itself is kept in
@@ -346,23 +371,19 @@ class Installer:
         replace_file(PAYLOAD / "bin/bifrost-emu", stage / "bifrost-emu", 0o755)  # the emulator this Asgard pairs with
         # An update starts from what is installed: the framework step keeps a tree its scripts still accept, so the image
         # is downloaded again only when they pin another one.
-        installed = self.prefix / "share/bifrost/asgard"
-        if (installed / ".asgard-install").is_file():
+        if update:
             for part in REUSED:
                 if (installed / part).is_dir() and not (stage / part).exists():
                     self.log(f"Starting from the installed {part}")
                     (stage / part).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copytree(installed / part, stage / part, symlinks=True)
         python = RUNTIME / "python/bin/python3"
-        self.run(python, "Tools/Android/android_framework.py", "--replace-obsolete", cwd=stage,
-                 title="Setting up the Android system image")
+        self.run(python, "Tools/Android/android_framework.py", "--replace-obsolete", cwd=stage)
         if not (stage / "build/android-art/rootfs/bifrost-art.json").is_file():
-            self.run(python, "Tools/Android/android_art.py", "--replace-obsolete", cwd=stage,
-                     title="Preparing the Android runtime")
-        self.run(python, "Tools/Android/android_microg.py", cwd=stage,
-                 title="Setting up microG")
+            self.run(python, "Tools/Android/android_art.py", "--replace-obsolete", cwd=stage)
+        self.run(python, "Tools/Android/android_microg.py", cwd=stage)
         self.run(python, "Scripts/Setup/install-asgard.py", "--prefix", self.prefix, "--no-build", cwd=stage,
-                 title="Installing Asgard")
+                 title="Updating Asgard" if update else "Installing Asgard")
         self.check_stopped()
         self.write_entry()
         self.log(f"Removing the staging copy in {stage}")
@@ -390,16 +411,14 @@ class Installer:
 
     def install(self):
         self.check_stopped()
-        self.step("Installing Bifrost")
+        self.step("Updating Bifrost" if (self.prefix / "bin/bifrost-emu").is_file() else "Installing Bifrost")
         self.check_prefix()
         self.install_emulator()
         self.check_stopped()
-        self.step("Copying bundled tools")
         self.install_runtime()
         if self.asgard:
             self.install_asgard()
         self.check_stopped()
-        self.step("Finishing setup")
         self.write_record()
         for note in other_installs(self.prefix):
             self.log("Note: " + note)
@@ -601,13 +620,14 @@ def window(args):
     options.addWidget(space)
     layout.addWidget(setup)
 
+    steps, finished_steps = StepList(), text(secondary=True)
     stage = text(scale=1.12, bold=True)
     bar = QProgressBar()
     bar.setTextVisible(False)
     bar.setFixedHeight(9)
     status = text(secondary=True)
     elapsed = text(secondary=True)
-    for widget in (stage, bar, status, elapsed):
+    for widget in (finished_steps, stage, bar, status, elapsed):
         layout.addWidget(widget)
         widget.hide()
     layout.addStretch()
@@ -646,7 +666,7 @@ def window(args):
             description.setText("Setup reuses your existing Android files when possible." if android.isChecked() else
                                 "Your existing Asgard installation won’t be updated.")
         else:
-            description.setText("Asgard adds a game library. First setup downloads a 1.1 GB Android image."
+            description.setText("Asgard adds a game library. The first setup downloads Android (1.1 GB) and unpacks it."
                                 if android.isChecked() else "Skip the Android download and run ARM64 Linux apps from a terminal.")
         try:
             summary, low = space_estimate(folder.text(), android.isChecked())
@@ -707,6 +727,17 @@ def window(args):
         status.setText(line)
         status.setVisible(bool(line))
 
+    def show_steps(failed=False):
+        finished_steps.setText(steps.text(failed))
+        finished_steps.setVisible(bool(finished_steps.text()))
+        layout.activate()  # the labels' new heights, before the window follows them
+        root.resize(root.width(), max(root.height(), root.sizeHint().height()))
+
+    def begin_step(title):
+        steps.begin(title)
+        stage.setText(title)
+        show_steps()
+
     clock = QTimer(root)
     clock.setInterval(1000)
 
@@ -735,16 +766,19 @@ def window(args):
             return
         worker = root.worker = Worker(folder.text(), android.isChecked(), uninstall, root.has_asgard)
         worker.line.connect(log.appendPlainText)
-        worker.phase.connect(stage.setText)
+        worker.phase.connect(begin_step)
         worker.progress.connect(show_progress)
         worker.finished.connect(done)
         for widget in (setup, install, remove, close):
             widget.hide()
         for widget in (stage, bar, elapsed, stop):
             widget.show()
-        title.setText("Removing Bifrost" if uninstall else "Setting up Bifrost")
+        title.setText("Removing Bifrost" if uninstall else
+                      "Installing Bifrost" if found["state"] == "new" else "Updating Bifrost")
         version.setText(str(worker.installer.prefix))
-        stage.setText("Preparing…")
+        steps.clear()
+        stage.setText("Starting…")
+        show_steps()
         show_progress("")
         started = time.monotonic()
         tick()
@@ -782,6 +816,7 @@ def window(args):
         if worker.stopped or worker.error:
             title.setText("Setup stopped" if worker.stopped else "Setup interrupted")
             stage.setText(worker.error or "You can resume setup later.")
+            show_steps(failed=True)
             status.setText("Open details for the full log." if worker.removing else
                            "Start again to resume downloads. Open details for the full log.")
             setup.show()
@@ -791,11 +826,11 @@ def window(args):
                 log.appendPlainText(worker.error)
         elif worker.removing:
             title.setText("Bifrost removed")
-            stage.hide()
+            finished_steps.hide(); stage.hide()
             status.setText("Your Android games and saves are still on this PC.")
         else:
             title.setText("Bifrost is ready")
-            stage.hide()
+            finished_steps.hide(); stage.hide()
             if worker.installer.asgard and worker.updating:
                 status.setText("Your games and saves are in place. Close and reopen Asgard to use this version.")
             elif worker.installer.asgard:

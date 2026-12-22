@@ -76,6 +76,9 @@ graphics/audio adapters.
   takes `SRC`, `OUT` and `INPUT`, and installs packages only as root). It installs its Python, Java and image tools in
   `<prefix>/share/bifrost/runtime`, where the `asgard` wrapper and `android_paths.java()` find them; a new host program
   that provisioning or an app install runs must be bundled there too, or the AppImage install breaks on a bare system.
+- Setup tells people only what it really does. A script names long work with `download_progress.announce` where that work
+  starts, in a few plain words; the installer's window and the library's setup show it. An update that keeps its Android
+  files must not mention Android.
 - Asgard's Qt code imports through `Scripts/Android/qt_binding.py` (`from qt_binding.QtCore import ...`), never `PyQt6` or
   `PySide6` directly: distributions package PyQt6, the AppImage bundles PySide6 (LGPL), and both must work. Run the
   library's offscreen tests under each binding after a Qt change.

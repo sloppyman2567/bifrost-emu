@@ -38,6 +38,7 @@ def archive(package, cache=ROOT / "build/microg"):
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / name
     if not path.is_file() or path.stat().st_size != size:
+        download_progress.announce("Downloading microG, which stands in for Google services")
         download_progress.fetch(URL + name, path, f"microG {name}", size,
                                 check=download_progress.sha256_check(sha256, f"microG {name}"))
         path.chmod(0o644)  # installs share this file
