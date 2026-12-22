@@ -16,13 +16,14 @@ One place per kind of fact, so a later change has one place to correct:
 
 A new history section can make an older "not measured" or "next section" line wrong: recheck them.
 
-- `Compiler/BlockAnalysis.*` owns fallback prediction, leaf eligibility and the
+- `Compiler/BlockAnalysis.*` owns the interpreter-fallback question, leaf eligibility and the
   dead-NZCV scan (`nzcv_dead_prefix` for a successor snapshot, `nzcv_dead_in` for a loop);
   `BlockCompiler.cpp` orchestrates Lean compilation. `BlockFrame.cpp` must see the final IR
   after cache reset and before the prologue. Size the frame even with chain-skip and
   try scalar FP caching only if the vector cache stays inactive. `VerificationStores.cpp`
-  records differential replay footprints. Prediction must track actual fallback
-  support, but final fallback counts come from optimized IR.
+  records differential replay footprints. The translator alone decides what the interpreter steps:
+  `instr_will_call_interp` translates the word into a scratch block and looks for `CALL_INTERP`. Never list instructions there. A form
+  that no host can emit natively gets its `CALL_INTERP` in the translator, not a refusal in the emitter, which the question can't see.
 - `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses
   `Runtime/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
   `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. The context-only bridge
@@ -452,8 +453,8 @@ A new history section can make an older "not measured" or "next section" line wr
   lo-only scalar FP cache stores 8 bytes: its XMM does not hold `v_hi`.
 - Saturating narrowing shifts (`SIMD_SHRN_SAT`) add the rounding bit after the shift, `(x >> s) + ((x >> (s-1)) & 1)`, never `x + 2^(s-1)`
   in the source lane (that wraps). The translator takes the shift from `immh:immb` (source bits minus the field) and the
-  source lane size from `immh` (twice the destination's); 64-bit sources stay interpreted in the emitter and in
-  `BlockAnalysis` alike. `jit_shrn_sat` (matches QEMU) covers every subop, shift and half.
+  source lane size from `immh` (twice the destination's); 64-bit sources are left to the interpreter by
+  the translator. `jit_shrn_sat` (matches QEMU) covers every subop, shift and half.
 - Native saturating integer SIMD must set FPSR.QC like the interpreter
   (`emit_simd_qc_unless_equal`, or `emit_simd_qc_if_nonzero` with a mask of the
   saturated lanes; with Q=0 the unused lanes must not reach either); differential

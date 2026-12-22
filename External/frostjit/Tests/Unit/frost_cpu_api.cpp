@@ -4,6 +4,8 @@
 // interpreter execution, memory mapping, exit reasons and the C API.
 #include "FrostJIT/FrostCPU.hpp"
 #include "FrostJIT/frost_cpu.h"
+#include "FrostJIT/Compiler/BlockAnalysis.hpp"
+#include "FrostJIT/IR/Builder.hpp"
 #include <atomic>
 #include <barrier>
 #include <cfenv>
@@ -705,6 +707,26 @@ static void test_c_api() {
     }
 }
 
+// The loop scans and the block splitter ask the translator which instructions the interpreter steps.
+static void test_interpreter_fallback() {
+    using namespace arm64emu;
+    auto steps = [](uint32_t word) {
+        DecodedInst d;
+        CHECK(decode(d, word));
+        const uint16_t next = g_alloc.next;
+        const bool interpreted = jit_analysis::instr_will_call_interp(d);
+        CHECK(g_alloc.next == next);  // the block being translated keeps its numbers
+        return interpreted;
+    };
+    CHECK(!steps(0x7EA1D402));  // fabd s2, s0, s1
+    CHECK(!steps(0x7EE1D402));  // fabd d2, d0, d1
+    CHECK(!steps(0x5EA1B800));  // fcvtzs s0, s0
+    CHECK(!steps(0x1E212800));  // fadd s0, s0, s1
+    CHECK(!steps(0x0F1C9400));  // sqshrn v0.4h, v0.4s, #4
+    CHECK(steps(0x0F3C9400));   // sqshrn v0.2s, v0.2d, #4
+    CHECK(steps(0xC87F0440));   // ldxp x0, x1, [x2]
+}
+
 int main() {
     test_memory();
     test_guest_abi();
@@ -718,6 +740,7 @@ int main() {
     test_zero_block();
     test_system_instructions();
     test_rounding_modes();
+    test_interpreter_fallback();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

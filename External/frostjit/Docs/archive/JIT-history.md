@@ -2,6 +2,25 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Asking the translator what the interpreter steps (2026-12-22)
+
+`instr_will_call_interp` tells the block splitter and the two loop scans which instructions end up as an interpreter step. It was a
+hand-written copy of the translator's rules, and the copy was wrong. Over 100 million random words it called scalar `FABD` and the
+scalar `FCVTZS`/`FCVTZU` with a float register as destination fallbacks: its half-precision test looked at bit 23, which these forms always
+set, and came before their own tests. A block with three of them was split, and a loop with one was not kept in one block.
+
+It now translates the word into a scratch block and looks for `CALL_INTERP`, so there is no second list. The splitter counts what it
+has translated and asks ahead only for a block that already has two fallbacks. The loop scans ask only once they have found a loop, because the
+answer takes a translation of every word and most scans find none. Whole short runs (CoreMark, zstd, BusyBox) take about 0.1% more instructions.
+
+- The narrowing shifts with 64-bit source lanes (`SQSHRN` and its family) were refused in the emitter, where the question can't see it. The
+  translator gives them to the interpreter now.
+- `BIFROST_FP_NATIVE_GATE` is gone. It only changed the old list, never what was translated.
+
+Two hand-written loops on the frost-run build (Ryzen 7 5800X3D): a search that stops at the first pair of floats too far apart went from
+0.34 s to 0.28 s, and a sum with four `fabd` per pass from 0.35 s to 0.22 s. `FABD` is rare in the one large library that was counted (411 of 1.65 million
+instructions in Android's `libhwui.so`), and no game was measured.
+
 ## One table for what each IR op does (2026-12-22)
 
 A field of an IR instruction holds a value, a guest register's number or a vector register's number, depending on the op, and

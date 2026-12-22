@@ -947,7 +947,7 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         default: {
             // BIFROST_CLASS_PROF companion: which classes hit the
             // translate-time CALL_INTERP fallback (translation counts,
-            // not dynamic). Printed at exit via ir_dump_callinterp.
+            // not dynamic, and instr_will_call_interp's trials count too).
             if (dbg().class_prof) {
                 static uint64_t ci_cls[128] = {0};
                 int ci = (int)d.cls;

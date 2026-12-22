@@ -16,8 +16,7 @@ see Tools/CodeGen/native_simd.txt for the fields.
 
 Outputs:
   HEADER  NativeSimdKind, BIFROST_NATIVE_SIMD_KINDS(X) and
-          classify_native_simd() for the translator, fallback prediction and
-          helper dispatch.
+          classify_native_simd() for the translator and helper dispatch.
   TEST    a guest fixture that runs every enumerated candidate the classifier
           accepts (as `insn; ret` stubs in .text) over special FP inputs and
           integer corners with FPCR.DN clear and set, hashing v2 and FPSR.QC.

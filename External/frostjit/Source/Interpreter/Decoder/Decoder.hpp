@@ -310,8 +310,7 @@ constexpr bool is_reciprocal_fp16(uint32_t op) {
 // Scalar FMUL/FMULX/FMLA/FMLS (by element), single or double: "Advanced SIMD
 // scalar x indexed element" with size<1> = 1. Vm is M:Rm (bits 20:16); the
 // element index is H:L for S and H for D, where L=1 is unallocated. FP16
-// (size 00) is not matched. The JIT translator and its fallback predictor
-// both use this, so they agree on what runs natively.
+// (size 00) is not matched. Used by the JIT translator.
 enum class ScalarFpElem : uint8_t { None, Mul, MulX, Mla, Mls };
 struct ScalarFpElemForm { ScalarFpElem kind; bool dbl; uint8_t lane; };
 constexpr ScalarFpElemForm scalar_fp_by_element(uint32_t op) {
@@ -330,7 +329,7 @@ constexpr ScalarFpElemForm scalar_fp_by_element(uint32_t op) {
 // Vector FMLA/FMLS (by element), 2S/4S or 2D: "Advanced SIMD vector x
 // indexed element" with size<1> = 1. Vm is M:Rm; the index is H:L for S and
 // H for D. D needs Q=1 and L=0 (the others are reserved/unallocated); FP16
-// is not matched. Shared by the JIT translator and its fallback predictor.
+// is not matched. Used by the JIT translator.
 struct VectorFpFmaElem { bool ok, sub, dbl; uint8_t lane; };
 constexpr VectorFpFmaElem vector_fp_fma_by_element(uint32_t op) {
     const uint32_t form = op & 0xBF80F400;

@@ -566,8 +566,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
                 continue;
             }
         }
-        bool will_call_interp = jit_analysis::instr_will_call_interp(d);
-        if (will_call_interp && call_interp_count >= MAX_CALL_INTERP_PER_BLOCK && instr_count > 0) {
+        if (call_interp_count >= MAX_CALL_INTERP_PER_BLOCK && instr_count > 0 && jit_analysis::instr_will_call_interp(d)) {
             // Split here — the next instruction starts a new block.
             core_->block_profile.call_interp_cap++;
             chain_target_pc_ = cur_pc;
@@ -661,7 +660,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
             for (size_t i = before; i < ir_block.insts.size(); ++i)
                 if (!carry_preserves_lr(ir_block.insts[i])) { return_pc = 0; break; }
         }
-        if (will_call_interp) call_interp_count++;
+        if (jit_analysis::has_call_interp(ir_block, before)) call_interp_count++;
         // Track BL_CALL count for block splitting (BLR_CALL too — both
         // keep the block alive past the call and grow register pressure).
         if (d.cls == InstClass::BL || d.cls == InstClass::BLR) bl_call_count++;
@@ -758,14 +757,9 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     // ── interp_only decision ────────────────────────────────────────
     // Blocks whose instructions are mostly CALL_INTERP fallbacks
     // run entirely via the interpreter — cached, so the
-    // decode cost is skipped on hits. The heuristic call_interp_count
-    // OVER-predicts (it fires for FP_SCALAR/SIMD_DP ops that the IR
-    // translator actually handles natively, e.g. FMOV/FCVT/FADD), which
-    // demoted tiny native FP blocks to the interpreter (~2x slower) and
-    // split FP-heavy blocks every 2 instructions. base the
-    // decision on the ACTUAL number of CALL_INTERP ops in the generated
-    // IR instead — only blocks that genuinely run the interpreter get
-    // demoted. Native FP blocks now stay in the JIT.
+    // decode cost is skipped on hits. This counts the whole block's
+    // CALL_INTERP ops; call_interp_count, which splits blocks, leaves out
+    // an inlined leaf's.
     int actual_call_interp = 0;
     for (auto& ir_inst : ir_block.insts) {
         if (ir_inst.op == IROp::CALL_INTERP) actual_call_interp++;
@@ -800,9 +794,9 @@ if (demote_interp) {
                         cls_list += " X";
                     }
                 }
-                fprintf(stderr, "[interp_only] pc=0x%llx n=%d aci=%d heur=%d%s\n",
+                fprintf(stderr, "[interp_only] pc=0x%llx n=%d aci=%d%s\n",
                         (unsigned long long)start_pc, instr_count, actual_call_interp,
-                        call_interp_count, cls_list.c_str());
+                        cls_list.c_str());
             }
         }
         BlockEntry entry;

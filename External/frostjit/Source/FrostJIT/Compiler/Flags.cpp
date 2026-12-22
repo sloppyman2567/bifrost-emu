@@ -341,6 +341,7 @@ bool FrostJIT::exit_flags_dead(uint64_t pc) {
 // prediction never populates a missing page or raises a fault.
 int FrostJIT::selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int limit) {
     if (!window_base_ || !guest_memory_ || count >= limit) return 0;
+    scan_words_.clear();
     const uint64_t window = guest_memory_->window_size();
     const auto* flags = guest_memory_->direct_page_flags();
     constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
@@ -352,11 +353,12 @@ int FrostJIT::selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int lim
         uint32_t word;
         if (!read_code(at, &word, sizeof word)) return 0;
         DecodedInst d;
-        if (!decode(d, word) || jit_analysis::instr_will_call_interp(d)) return 0;
+        if (!decode(d, word)) return 0;
+        scan_words_.push_back(word);
         switch (d.cls) {
             case InstClass::B: case InstClass::Bcond: case InstClass::CBZ: case InstClass::CBNZ:
             case InstClass::TBZ: case InstClass::TBNZ:
-                return pc + static_cast<uint64_t>(d.imm) == start_pc ? n + 1 : 0;
+                return pc + static_cast<uint64_t>(d.imm) == start_pc && jit_analysis::runs_natively(scan_words_) ? n + 1 : 0;
             case InstClass::BL: case InstClass::BLR: case InstClass::BR: case InstClass::RET:
             case InstClass::SVC: case InstClass::BRK: case InstClass::UNKNOWN:
                 return 0;
@@ -410,19 +412,4 @@ int FrostJIT::jump_tail_length(uint64_t from, uint64_t start, int limit) {
 // to `jmp rel32` → target_fn. x86 is icache-coherent, so no explicit
 // cache flush is needed, but we emit a memory barrier to ensure the
 // patched bytes are visible to any in-flight execution on the same core.
-// single source of truth for "will this instruction route
-// to CALL_INTERP in the IR translator?" Used by the block splitter to
-// pre-scan before translating. If this list gets out of sync with
-// Integer.cpp's default case, the splitter would misclassify
-// instructions.
-//
-// Note: SIMD_LD1, SIMD_ST1, SIMD_DUP, and SIMD_LOGICAL have native IR
-// paths (IROp::SIMD_LDST / SIMD_DUP / SIMD_LOGICAL) and do NOT route to
-// CALL_INTERP for the common cases — they are deliberately NOT listed
-// here so the block splitter doesn't fragment blocks around them.
-// SIMD_LOGICAL falls back to CALL_INTERP only for unrecognized opcodes
-// (its `default:` case), but that's rare enough to accept the risk.
-//
-// instr_will_call_interp() was moved to
-// BlockCompiler.cpp (it's only used by translate_block).
 } // namespace arm64emu

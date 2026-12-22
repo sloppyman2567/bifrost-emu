@@ -129,7 +129,7 @@ then does the same inside a called function. Without the single-threaded epoch p
 passes in about two seconds with and without the JIT. `External/frostjit/Tests/Unit/frost_cpu_api.cpp` (`make test-frost-cpu`, part of `make verify`
 and run in both chain layouts) calls `frost::CPU::stop()` from a second thread while `run()` spins in four loop shapes (an
 unconditional loop, a `cbz` to itself, a loop in a called function and a loop across two blocks) and expects `Stopped` within
-five seconds. Neither covers a signal that arrives while a guest callback runs above live generated frames.
+five seconds. It also checks that `instr_will_call_interp` gives the translator's answer for a few float and narrowing forms. Neither covers a signal that arrives while a guest callback runs above live generated frames.
 
 ### The CPU core's own runner (2026-12-18)
 
@@ -170,9 +170,9 @@ thread names, GL symbol zones, frames, and the fork program with a viewer connec
 
 `External/frostjit/Tests/Unit/jit_side_exit.c` and `Scripts/Testing/test_jit_side_exit.sh` (`run_tests.sh` entry `jit_side_exit`, also a threaded oracle in
 `make verify`) run hand-written loops (a list walk, a byte scan with four carried registers, two exits in one loop, a loop faulting
-mid-iteration, one loop per ARM condition for `b.cond` on edge values, and `tbz`/`tbnz` on bits 0 and 63) against C, check that a fault shows the finished iterations' registers in the signal frame, and repeat the loops on five threads, with
+mid-iteration, one loop per ARM condition for `b.cond` on edge values, `tbz`/`tbnz` on bits 0 and 63, and a search with `fabd`, `fcmp`, `b.gt` and `fcvtzs`) against C, check that a fault shows the finished iterations' registers in the signal frame, and repeat the loops on five threads, with
 exits on and off, chaining off, the ordinary frame layout and IR validation. With exits on, `-v` must report at least forty blocks formed with a
-mid-block exit. `carried_flags` and `carried_flags_bit` read NZCV after an exit that comes before the loop's first flag setter (30 failures on the build before the fix of 2026-11-25). It does not cover a `b.cond` after an `FP_CMP`, loops with an inner branch, a game, or the persistent cache (such blocks are not recorded).
+mid-block exit. `carried_flags` and `carried_flags_bit` read NZCV after an exit that comes before the loop's first flag setter (30 failures on the build before the fix of 2026-11-25). It does not cover other conditions after an `FP_CMP`, loops with an inner branch, a game, or the persistent cache (such blocks are not recorded).
 
 ### Several threads translating at once (2026-11-25)
 

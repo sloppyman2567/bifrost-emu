@@ -22,6 +22,8 @@ extern void scan(const uint8_t *, uint64_t *);
 extern uint64_t first_zero(uint64_t n, const uint64_t *, uint64_t *taken);
 // x0 = u64 array, x2 = n: sum of n elements (a fault inside the loop shows the sum so far).
 extern uint64_t sum_n(const uint64_t *, uint64_t, uint64_t);
+// x0 = n, x1 and x2 = float arrays: how many pairs come before the first that is more than s0 apart; x3 gets the sum of their whole distances.
+extern uint64_t far_apart(uint64_t n, const float *, const float *, int64_t *sum, float limit);
 // Loops that stop on a b.<cond>, tbz or tbnz exit: sum of the elements before the first one for which `element <cond> key` holds (cmp element, key).
 extern uint64_t loop_eq(uint64_t n, const uint64_t *, uint64_t key, uint64_t *taken);
 extern uint64_t loop_ne(uint64_t n, const uint64_t *, uint64_t key, uint64_t *taken);
@@ -115,6 +117,21 @@ __asm__(".text\n.align 4\n.global walk\n.type walk,%function\nwalk:\n"
         " b 1b\n"
         "3: mov x0, x4\n ret\n"
         ".size sum_n,.-sum_n\n"
+        ".global far_apart\n.type far_apart,%function\nfar_apart:\n"
+        " mov x4, #0\n mov x5, x0\n"
+        "1: cbz x0, 3f\n"
+        " ldr s1, [x1], #4\n"
+        " ldr s2, [x2], #4\n"
+        " fabd s3, s1, s2\n"
+        " fcmp s3, s0\n"
+        " b.gt 3f\n"
+        " fcvtzs s4, s3\n"
+        " fmov w6, s4\n"
+        " add x4, x4, w6, sxtw\n"
+        " sub x0, x0, #1\n"
+        " b 1b\n"
+        "3: str x4, [x3]\n sub x0, x5, x0\n ret\n"
+        ".size far_apart,.-far_apart\n"
         ".global loop_eq\n.type loop_eq,%function\nloop_eq:\n"
         " mov x4, #0\n mov x5, x0\n"
         "1: cbz x0, 3f\n"
@@ -425,6 +442,19 @@ static void run_all(unsigned rounds) {
         CHECK(walk(NULL, 1) == -1, "walk of an empty list");
         if (round == 0) cond_cases();
         flag_cases();
+        // far_apart: the far pair at every position and nowhere; a pair with a NaN is not far and adds nothing
+        for (int hit = -1; hit < N; ++hit) {
+            float a[N], b[N];
+            int64_t want = 0, got = -1;
+            for (int i = 0; i < N; ++i) { a[i] = (float)i * 1.75f; b[i] = i & 1 ? a[i] + 3.5f : a[i] - 9.25f; }
+            a[7] = __builtin_nanf("");
+            if (hit >= 0) { a[hit] = -60.0f; b[hit] = 60.0f; }
+            const int count = hit < 0 ? N : hit;
+            for (int i = 0; i < count; ++i) want += i == 7 ? 0 : i & 1 ? 3 : 9;
+            const uint64_t before = far_apart(N, a, b, &got, 100.0f);
+            CHECK(before == (uint64_t)count && got == want, "far_apart hit %d: %llu pairs, sum %lld want %lld", hit,
+                  (unsigned long long)before, (long long)got, (long long)want);
+        }
         // scan: strings of every length, so the exit is taken at the first test and at the last
         for (int len = 0; len < 40; ++len) {
             for (int i = 0; i < len; ++i) text[i] = (uint8_t)(1 + (i * 37 + round) % 250);

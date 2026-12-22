@@ -2873,6 +2873,7 @@ private:
     // ends with a branch back to start_pc when the first control transfer at
     // or after `pc` is one within `limit` instructions of the start, else 0.
     int selfloop_extent(uint64_t start_pc, uint64_t pc, int count, int limit);
+    std::vector<uint32_t> scan_words_;  // what the loop scan running now has read
     // A formation hint, like selfloop_extent: how many instructions the path a Carry translation would take from `from` runs
     // before it ends (a return, call, indirect branch, trap, backward conditional branch or code that can't be read), or -1 if
     // `from` can't be read, the path holds a forward conditional branch, branches back to `from` (a loop head) or to `start`

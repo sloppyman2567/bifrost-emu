@@ -365,7 +365,8 @@ outside the check. Use fault tests and differential runs for memory
 effects and guest behavior. Normal builds have no Capstone dependency.
 
 Check the shared decoder and interpreter before changing native lowering. Use the typed IR
-factories and keep fallback prediction in `BlockAnalysis.cpp` in step with the emitted path.
+factories. What the interpreter steps is the translator's decision: the block splitter and the loop scans ask it
+(`instr_will_call_interp`) and keep no list of their own.
 For encoding changes, update the specs in [Tools/CodeGen](../Tools/CodeGen/), not the generated headers.
 
 In this folder (the fixtures need an AArch64 musl cross compiler as `MUSL_CC`):

@@ -823,11 +823,10 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                         block.start_pc, i, subop, inst.arm_pc);
                     ok = false;
                 }
-                if (inst.width != 1 && inst.width != 2 &&
-                    inst.width != 4 && inst.width != 8) {
+                if (inst.width != 2 && inst.width != 4) {
                     std::fprintf(out,
                         "[ir-validate] block pc=0x%lx inst %zu: SIMD_SHRN_SAT "
-                        "esize=%u invalid (want 1/2/4/8, arm_pc=0x%lx)\n",
+                        "esize=%u invalid (want 2/4, arm_pc=0x%lx)\n",
                         block.start_pc, i, inst.width, inst.arm_pc);
                     ok = false;
                 } else if (shift < 1 || shift > inst.width * 4) {

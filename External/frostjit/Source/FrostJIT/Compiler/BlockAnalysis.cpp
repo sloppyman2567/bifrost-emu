@@ -1,189 +1,32 @@
-// Instruction fallback prediction and bounded leaf-inlining eligibility.
+// Interpreter fallbacks, the dead-NZCV scan and bounded leaf-inlining eligibility.
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
-#include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
+#include "FrostJIT/IR/Builder.hpp"
 #include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "System/Core/CoreDebugFlags.hpp"
-#include "Generated/SIMDTable.hpp"
-#include "Generated/FixedPointTable.hpp"
+#include <algorithm>
+#include <cstddef>
 #include <iterator>
 namespace arm64emu {
 namespace jit_analysis {
-// ── instr_will_call_interp — heuristic for block splitting ─────────────
-// Returns true if the given ARM64 instruction is likely to generate a
-// CALL_INTERP IR op (i.e. the JIT can't codegen it natively). Used by
-// translate_block to decide where to split blocks — too many
-// CALL_INTERP fallbacks in one block causes register pressure issues.
-//
-// moved here from Flags.cpp (where it was
-// extracted by accident — it's only used by translate_block).
+// ── Interpreter fallback ──────────────────────────────────────────────
+bool has_call_interp(const IRBlock& block, size_t begin) {
+    return std::any_of(block.insts.begin() + static_cast<std::ptrdiff_t>(begin), block.insts.end(),
+                       [](const IRInst& inst) { return inst.op == IROp::CALL_INTERP; });
+}
+// The translator decides what the interpreter steps, so this translates d into a scratch block and looks. Do not list
+// instructions here: such a list called scalar FABD a fallback long after the translator handled it.
 bool instr_will_call_interp(const DecodedInst& d) {
-    if (d.cls == InstClass::SIMD_DP && fp_decode::vector_fp_fma_by_element(d.raw).ok) return false;
-    if ((d.cls == InstClass::SIMD_DP || d.cls == InstClass::FP_SCALAR) &&
-        classify_native_simd(d.raw) != NativeSimdKind::None) return false;
-    switch (d.cls) {
-        case InstClass::MRS_SYS:
-            return d.sys != SystemOp::CONSTANT && !is_native_mrs(d.sys);
-        case InstClass::MSR_SYS:
-            return d.sys != SystemOp::ZERO_BLOCK && !is_native_msr(d.sys);  // Integer.cpp
-        case InstClass::SIMD_DP: {
-            // Native SIMD_DP ops are classified by the generated table
-            // (arm64emu::simd::classify, from Tools/CodeGen/simd_dp.txt).
-            // Anything the table doesn't recognize falls back to the
-            // interpreter. Previously this was a hand-written set of
-            // sub3_noq/fp_key/sm masks mirroring FloatSIMD.cpp (and
-            // silently drifting — AND/ORR/EOR/DUP native paths were missing,
-            // forcing those blocks down the interpreter).
-            const auto family = simd::classify(d.raw).family;
-            // SHRN_SAT is native except for 64-bit source lanes (immh >= 4: a 32-bit destination).
-            return family == simd::Family::UNKNOWN ||
-                   (family == simd::Family::SHRN_SAT && ((d.raw >> 19) & 0xF) >= 4);
-        }
-        case InstClass::FP_SCALAR: {
-            uint32_t op = d.raw;
-            if (fp_decode::is_reciprocal(op)) return true;
-            uint8_t ftype = (op >> 22) & 3;
-            // Mirror FloatSIMD.cpp's FP_SCALAR handling: nearly all
-            // scalar FP ops translate to native IR (FP_BINOP/FP_UNOP/FP_CMP/
-            // FCVT/FP_F2I/FP_I2F/FMADD/FCSEL/FRINT/FP_MOVI/FMOV). Only
-            // half-precision (ftype==3) and unmatchable encodings fall back
-            // to CALL_INTERP. Previously this returned true for EVERY
-            // FP_SCALAR, so FP-heavy blocks (e.g. the voxel game's
-            // transform/render math) tripped the interp_only heuristic and
-            // ran the interpreter — ~92% of dispatches never hit JIT code.
-            //
-            // BIFROST_FP_NATIVE_GATE=<bitmask> (debug/bisect): when set,
-            // only FP groups whose bit is set are treated as native; all
-            // others fall back to CALL_INTERP. Bitmap:
-            //   0x01 FMOV GPR<->FP / FMOV FP<->FP / FMOV imm
-            //   0x02 FCMP/FCMPE
-            //   0x04 FP 2-source (FADD/FSUB/FMUL/FDIV/FMAX/FMIN/FMAXNM/FMINNM/FNMUL) + FABD
-            //   0x08 FP 1-source (FABS/FNEG/FSQRT/FRINT*)
-            //   0x10 FCVTZS/FCVTZU (FP->int)
-            //   0x20 FCVT D<->S + SCVTF/UCVTF (int->FP)
-            //   0x40 FMA family
-            //   0x80 FCSEL
-            //   0x100 Scalar 64-bit shift-by-immediate (SHL/USHR/SSHR Dd,Dn,#imm)
-            static const int fp_gate = dbg().fp_native_gate;  // -1 = all native
-            // NOTE on polarity: `native` means "the IR translator handles
-            // this op natively" so we must predict NO interp call. The
-            // return is therefore `fp_gate >= 0 && !(fp_gate & bit)`:
-            //   gate unset (-1)      → all native → false
-            //   gate set + bit set   → native     → false
-            //   gate set + bit clear → fallback   → true
-            // (Previously this was `fp_gate < 0 || (fp_gate & bit)`, which
-            // under the default unset gate returned TRUE for every native
-            // FP op — splitting FP-heavy blocks every 2 instructions and,
-            // via the old interp_only heuristic, demoting tiny FP blocks
-            // to the interpreter.)
-            // Scalar FMUL/FMULX (2-source group) and FMLA/FMLS (FMA group) by
-            // element; S/D only, so before the half-precision bail-out below.
-            if (const auto el = fp_decode::scalar_fp_by_element(op); el.kind != fp_decode::ScalarFpElem::None) {
-                const bool fused = el.kind == fp_decode::ScalarFpElem::Mla || el.kind == fp_decode::ScalarFpElem::Mls;
-                return fp_gate >= 0 && !(fp_gate & (fused ? 0x40 : 0x04));
-            }
-            if ((op & 0xFF200C00) == 0x1E200400 && ftype <= 1)
-                return fp_gate >= 0 && !(fp_gate & 0x02);
-            // FMOV GPR↔FP (32/64-bit) — ftype-agnostic in the translator.
-            if ((op & 0xFFE0FC00) == 0x9E600000 && (op & (1u << 18)) && (op & (1u << 17)))
-                return fp_gate >= 0 && !(fp_gate & 0x01);
-            if ((op & 0xFFE0FC00) == 0x1E200000 && (op & (1u << 18)) && (op & (1u << 17)))
-                return fp_gate >= 0 && !(fp_gate & 0x01);
-            if ((op & 0xFF20FC00) == 0x5E000400) {
-                unsigned imm5 = (op >> 16) & 31;
-                if (imm5 && imm5 != 16) return fp_gate >= 0 && !(fp_gate & 0x100);
-            }
-            if (ftype > 1)
-                return true;  // half-precision → interpreter
-            // FMOV FP↔FP (double 0x1E604000 / single 0x1E204000).
-            if ((op & 0xFFFFFC00) == 0x1E604000 || (op & 0xFFFFFC00) == 0x1E204000)
-                return fp_gate >= 0 && !(fp_gate & 0x01);
-            // FMOV (scalar, immediate).
-            if (fp_decode::is_fmov_imm(op))
-                return fp_gate >= 0 && !(fp_gate & 0x01);
-            // FCMP/FCMPE (register or #0.0 form).
-            if (fp_decode::is_fcmp(op))
-                return fp_gate >= 0 && !(fp_gate & 0x02);
-            // FP 2-source (FADD/FSUB/FMUL/FDIV/FMAX/FMIN/FMAXNM/FMINNM/FNMUL).
-            // All native; NaN operands/results (min/max: NaN operands) take a
-            // cold interpreter step that is not a block fallback.
-            if (((op >> 21) & 1) == 1 && ((op >> 10) & 0x3) == 0b10
-                && (op & 0xFF000000) == 0x1E000000 && ((op >> 12) & 0xF) <= 8)
-                return fp_gate >= 0 && !(fp_gate & 0x04);
-            // FABD (scalar/vector, S/D via bit22).
-            if ((op & 0xFF00FC00) == 0x7E00D400)
-                return fp_gate >= 0 && !(fp_gate & 0x04);
-            // FP 1-source: FABS/FNEG/FSQRT (1..3) and FRINT* (0x08..0x0F).
-            // FRINTA uses the native truncate/fractional-adjustment sequence.
-            if (fp_decode::is_fp_1source(op)) {
-                uint8_t fp1 = fp_decode::fp_1source_opcode(op);
-                if ((fp1 >= 1 && fp1 <= 3) || (fp1 >= 0x08 && fp1 <= 0x0F))
-                    return fp_gate >= 0 && !(fp_gate & 0x08);
-            }
-            // FCVT{N,P,M,Z,A}{S,U} — FP→int with explicit rounding mode.
-            // rmode = bits[20:19] (0=N,1=P,2=M,3=Z); bit[18]=A (ties-away,
-            // rmode 00 only). Mirror of FloatSIMD.cpp's FP_SCALAR block.
-            if ((op & 0x7F220000) == 0x1E200000 && ((op >> 10) & 0x3F) == 0) {
-                const bool away = (op >> 18) & 1;
-                if (away && ((op >> 19) & 3) != 0)
-                    return true;
-                return fp_gate >= 0 && !(fp_gate & 0x10);
-            }
-            // FCVT D↔S (0x1E624000 double→single, 0x1E22C000 single→double).
-            if ((op & 0xFFFFFC00) == 0x1E624000 || (op & 0xFFFFFC00) == 0x1E22C000)
-                return fp_gate >= 0 && !(fp_gate & 0x20);
-            // SCVTF/UCVTF (int→FP).
-            if ((op & 0x7F3EFC00) == 0x1E220000)
-                return fp_gate >= 0 && !(fp_gate & 0x20);
-            // Fixed-point int↔FP converts (SCVTF/UCVTF/FCVTZS/FCVTZU #fbits).
-            // Classified via the generated table (Tools/CodeGen/fp_fixconv.txt)
-            // so this gate can't drift from interp/IR. Covers the FPDataProc1
-            // forms (GPR source/dest) AND the AdvSIMD-scalar forms with FP
-            // register source/dest (e.g. GCC's `scvtf s0, s0, #1`).
-            if (fpfixed::classify(op).family == fpfixed::Family::FIXCONV)
-                return fp_gate >= 0 && !(fp_gate & 0x20);
-            // SIMD-scalar int↔FP conversions, FP source/dest (0x5E200800
-            // group: SCVTF/UCVTF opcode 0x1D, FCVTZS/FCVTZU opcode 0x1B).
-            // Mirror of FloatSIMD.cpp's FP_SCALAR block — only those
-            // two opcodes translate natively; any other opcode in the group
-            // (FRINTN etc.) falls back to CALL_INTERP, so predict interp.
-            if ((op & 0xDF3E0C00) == 0x5E200800) {
-                uint8_t gopc = (op >> 12) & 0x1F;
-                bool o2 = (op >> 23) & 1;  // FRECPE / FCVTZS select
-                if ((gopc == 0x1D && !o2) || (gopc == 0x1B && o2))
-                    return fp_gate >= 0 && !(fp_gate & 0x20);
-                return true;
-            }
-            // FMA family (FMADD/FMSUB/FNMADD/FNMSUB).
-            if ((op & 0xFF000000) == 0x1F000000)
-                return fp_gate >= 0 && !(fp_gate & 0x40);
-            // FCSEL.
-            if ((op & 0xFF200C00) == 0x1E200C00)
-                return fp_gate >= 0 && !(fp_gate & 0x80);
-            // Scalar 64-bit shift-by-immediate (SHL/USHR/SSHR Dd, Dn, #imm).
-            // Mirror of FloatSIMD.cpp's FP_SCALAR block — native
-            // except shift==64 (all bits shifted out), which still
-            // CALL_INTERPs to the interpreter's exact clear/sign-fill.
-            if ((op & 0xFF00FC00) == 0x5F005400 ||
-                (op & 0xFF00FC00) == 0x7F000400 ||
-                (op & 0xFF00FC00) == 0x5F000400)
-                return fp_gate >= 0 && !(fp_gate & 0x100);
-            return true;  // rare/unsupported scalar FP → interpreter
-        }
-        case InstClass::LDXR: case InstClass::STXR:
-        case InstClass::LDAXR: case InstClass::STLXR:
-        case InstClass::LDAR: case InstClass::STLR:
-            return false;
-        case InstClass::LDXP: case InstClass::STXP: case InstClass::CASP:
-            return true;  // exclusive pairs and CASP run in the interpreter (shared monitor)
-        default:
-            break;
-    }
-    // SIMD&FP LDR/STR (B/H/S/D/Q) and SIMD LDP/STP are all
-    // natively translated (Memory.cpp) — the old is_vec gate
-    // here forced every one of them to CALL_INTERP, splitting FP-heavy
-    // blocks every 1-2 instructions and killing the pinned-XMM vec cache
-    // (each FP load/store cost ~18 interpreter steps in the voxel game).
-    return false;
+    static thread_local IRBlock trial;  // keeps its memory from one question to the next
+    const VregAlloc in_use = g_alloc;   // the block being translated goes on with its own numbers
+    trial.insts.clear();
+    translate_to_ir(trial, d, 0);
+    g_alloc = in_use;
+    return has_call_interp(trial, 0);
+}
+bool runs_natively(const std::vector<uint32_t>& words) {
+    return std::all_of(words.begin(), words.end(), [](uint32_t word) {
+        DecodedInst d;
+        return decode(d, word) && !instr_will_call_interp(d);
+    });
 }
 // ── Dead NZCV at a block exit ─────────────────────────────────────────
 // A block that exits with host flags still live must store them to

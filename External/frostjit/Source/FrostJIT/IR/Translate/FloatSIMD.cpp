@@ -1324,8 +1324,10 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 // source lanes are twice as wide and all of them are read (Q only picks
                 // the destination half). shift = source bits - immh:immb, 1..dest bits.
                 // width = SOURCE esize; imm = subop | (shift << 8); flags_op = Q.
+                // 64-bit source lanes (immh 4..7) have no packed arithmetic shift: the interpreter steps those.
                 const uint32_t immh = (op >> 19) & 0xF, immb = (op >> 16) & 7;
-                const int dst_bytes = immh >= 4 ? 4 : immh >= 2 ? 2 : 1;
+                if (immh >= 4) break;
+                const int dst_bytes = immh >= 2 ? 2 : 1;
                 SimdShrnSatParams sp;
                 sp.subop = ct.subop;
                 sp.esize = static_cast<uint8_t>(dst_bytes * 2);

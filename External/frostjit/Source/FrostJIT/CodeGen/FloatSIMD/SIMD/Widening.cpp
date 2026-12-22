@@ -362,7 +362,7 @@ bool FrostJIT::compile_simd_widening_(const IRInst& inst) {
             return true;
         }
         // ── SIMD SHRN_SAT (SQSHRN/UQSHRN/SQRSHRN/UQRSHRN/SQSHRUN/SQRSHRUN) ──
-        // width = SOURCE esize (2/4/8), imm = subop | (shift << 8), flags_op = Q: all
+        // width = SOURCE esize (2/4), imm = subop | (shift << 8), flags_op = Q: all
         // lanes of the full 128-bit source are used, Q picks the destination half
         // (0 = v_lo + zeroed v_hi, 1 = v_hi, v_lo kept). subop 0 SQSHRN, 1 UQSHRN, 2 SQRSHRN,
         // 3 UQRSHRN, 4 SQSHRUN, 5 SQRSHRUN.
@@ -370,9 +370,8 @@ bool FrostJIT::compile_simd_widening_(const IRInst& inst) {
         // so the rounding must not wrap in the source width: with an arithmetic (signed
         // source) or logical (unsigned source) shift, (x + 2^(s-1)) >> s equals
         // (x >> s) + ((x >> (s-1)) & 1), which cannot overflow. FPSR.QC is set when any lane
-        // saturates, found by comparing the shifted value with its saturated form. 64-bit
-        // sources (no packed 64-bit arithmetic shift) and, without SSE4.1, the forms that need
-        // unsigned min or packusdw stay on the interpreter.
+        // saturates, found by comparing the shifted value with its saturated form. Without
+        // SSE4.1 the forms that need unsigned min or packusdw stay on the interpreter.
         case IROp::SIMD_SHRN_SAT: {
             const SimdShrnSatParams sp = inst.shrn_sat_params();
             const int esize = static_cast<int>(sp.esize);

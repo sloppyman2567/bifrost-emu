@@ -85,7 +85,6 @@ struct CoreDebugFlags {
     bool dbg_pc_set = false;  // BIFROST_DBG_PC=addr: print the entry and exit state of the block at addr
     uint64_t dbg_pc = 0;
     uint64_t dump_pc = 0;  // BIFROST_DUMP_PC=addr: BIFROST_JIT_DUMP only dumps the block at addr (0 = all)
-    int fp_native_gate = -1;  // BIFROST_FP_NATIVE_GATE=mask: FP op classes the translator handles natively (-1 = all)
     bool ir_validate = false;  // BIFROST_IR_VALIDATE — per-op IR param contract checks after translate
     using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;  // [lo, hi) guest pcs
     Ranges fwd_ranges;   // BIFROST_FWD_RANGES=lo-hi,...  — FWD only for blocks starting here
@@ -267,7 +266,6 @@ struct CoreDebugFlags {
         f.no_wex = env("BIFROST_NO_WEX");
         if (const char* pc = std::getenv("BIFROST_DBG_PC")) { f.dbg_pc_set = true; f.dbg_pc = std::strtoull(pc, nullptr, 0); }
         if (const char* pc = std::getenv("BIFROST_DUMP_PC")) f.dump_pc = std::strtoull(pc, nullptr, 0);
-        if (const char* gate = std::getenv("BIFROST_FP_NATIVE_GATE")) f.fp_native_gate = static_cast<int>(std::strtol(gate, nullptr, 0));
         if (const char* period = std::getenv("BIFROST_STATS_PERIOD")) {
             char* end = nullptr;
             const double seconds = std::strtod(period, &end);

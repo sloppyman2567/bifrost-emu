@@ -26,6 +26,7 @@ namespace arm64emu {
 // hint: the words are translated (and recorded) by translate_block itself.
 int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<uint64_t>& exits) {
     exits.clear();
+    scan_words_.clear();
     if (!window_base_ || !guest_memory_ || start_pc >= (1ull << 48)) return 0;
     const uint64_t window = guest_memory_->window_size();
     const auto* flags = guest_memory_->direct_page_flags();
@@ -40,7 +41,8 @@ int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<ui
         uint32_t word;
         if (!read_code(at, &word, sizeof word)) return 0;
         DecodedInst d;
-        if (!decode(d, word) || jit_analysis::instr_will_call_interp(d)) return 0;
+        if (!decode(d, word)) return 0;
+        scan_words_.push_back(word);
         const uint64_t target = pc + static_cast<uint64_t>(d.imm);
         switch (d.cls) {
             case InstClass::B: case InstClass::Bcond: case InstClass::CBZ: case InstClass::CBNZ:
@@ -50,12 +52,12 @@ int FrostJIT::side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<ui
                     const uint64_t last = pc;
                     for (const auto& [exit_pc, exit_target] : candidates)
                         if (exit_target >= start_pc && exit_target <= last) return 0;
+                    if (candidates.empty() || !jit_analysis::runs_natively(scan_words_)) return 0;
                     for (const auto& c : candidates) exits.push_back(c.first);
                     // A short filter can have several conditional continues to
                     // the same loop head. Keep looking, but only on this
                     // executable page and only through scalar scan steps.
                     int extent = n + 1;
-                    if (exits.empty()) return 0;
                     if (d.cls != InstClass::Bcond || d.cond >= 14 || !mt_active() || !data_tbi() ||
                         dbg().no_pin || block_stats_ || candidates.size() > 4) return extent;
                     const int cap = std::min(limit, extent + 12);
