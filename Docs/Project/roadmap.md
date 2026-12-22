@@ -93,7 +93,8 @@ no follow-up run has confirmed it.
 ### 6. More games
 
 - Zenless Zone Zero's models are very low resolution.
-- Firefox opens but loads no pages. It hasn't been tried since the Binder fix of November 1.
+- Firefox opens web pages, but it has only been tried in short sessions. One restored tab stayed black once, and we don't know
+  why yet. Try videos, downloads, signing in and resizing the window.
 - Try more engines, with sound, saves, resizing and pausing.
 
 ## Everything else

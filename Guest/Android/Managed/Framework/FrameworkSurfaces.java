@@ -4,7 +4,8 @@
 // attached, its window is visible and not stopped, the view is shown and its
 // frame is non-empty (SurfaceView.mRequestedVisible and mHaveFrame). The
 // surface is created when that becomes true, reported again when its size or
-// format changes, and destroyed when it becomes false or its window goes.
+// format changes, and destroyed when it becomes false or its window goes, or created anew when a producer still draws at
+// the size it had before (queueSized).
 // Callbacks run in SurfaceView's order: surfaceCreated, then surfaceChanged.
 // A size the app fixed with SurfaceHolder.setFixedSize is the buffer's size, reported to surfaceChanged and in
 // mSurfaceFrame; the host scales that buffer to the view's frame, as SurfaceView.updateSurface does with its
@@ -68,6 +69,10 @@ final class FrameworkSurfaces {
         boolean oversizeLogged;  // the region has been too large to present since the last frame that was shown
         boolean unplaced;  // the host answered -EAGAIN: the layer is not at x, y with its visible part yet
         int placeRetries;  // retries posted since the layer was last placed
+        Image held;  // the last frame, answered with -EAGAIN: offered again until it shows or a newer one arrives
+        int showRetries;
+        boolean outdated;  // its queue still has the size the view had before: update() makes the surface again
+        Runnable showAgain;  // posted to the frame thread while a frame is held
         boolean closed;
         Entry(SurfaceView view, SurfaceHolder holder, Handler thread, Object owner, long window, ImageReader reader) {
             this.view = view; this.holder = holder; this.thread = thread; this.owner = owner; this.window = window;
@@ -216,7 +221,8 @@ final class FrameworkSurfaces {
         synchronized (this) {
             if (stopped) visible.clear();
             for (Entry entry : entries.values())
-                if (entry.owner == owner && entry.view != null && !visible.contains(entry.view)) gone.add(entry);
+                if (entry.owner == owner && entry.view != null && (entry.outdated || !visible.contains(entry.view)))
+                    gone.add(entry);
         }
         for (Entry entry : gone) destroy(entry, true);
         for (SurfaceView view : visible) {
@@ -426,6 +432,7 @@ final class FrameworkSurfaces {
 
     private static final int EAGAIN = -11;  // both of the layer's buffers are held by the compositor
     private static final int PLACE_RETRIES = 8, PLACE_RETRY_MS = 16;
+    private static final int SHOW_RETRY_MS = 8;  // doubled up to 256 ms: a hidden window's buffers can stay held
 
     // The layer at its last position, size and visible part: a video layer's pixels, else the window geometry (scaled when
     // the buffer is not the view's size; a taken surface has no buffer size of its own). The caller holds the lock.
@@ -532,14 +539,35 @@ final class FrameworkSurfaces {
         }
     }
 
+    // Whether an RGBA frame has the size of a queue that no longer matches its view's buffer size. A codec's YUV frames have
+    // their own size and are stretched.
+    private static boolean queueSized(Entry entry, Image image) {
+        int width = entry.reader.getWidth(), height = entry.reader.getHeight();
+        if (width == entry.bufferWidth && height == entry.bufferHeight) return false;
+        if (image.getWidth() != width || image.getHeight() != height) return false;
+        try (HardwareBuffer buffer = image.getHardwareBuffer()) { return buffer.getFormat() == HardwareBuffer.RGBA_8888; }
+    }
+
     // The frame thread. The view's position comes from its last update, made on
     // the window's own thread.
     private synchronized void consume(Entry entry) {
         if (entry.closed) return;
         long start = System.nanoTime();
-        try (Image image = entry.reader.acquireLatestImage()) {
-            if (image == null) return;
+        Image image = entry.reader.acquireLatestImage();
+        if (image == null) image = entry.held;
+        else if (entry.held != null) entry.held.close();
+        entry.held = null;
+        if (image == null) return;
+        try {
             entry.cpu = true;
+            // A producer that asks the queue for its size (EGL in another process, lockCanvas) keeps drawing at the size
+            // the view had when the queue was made, which an ImageReader cannot change. Android resizes the queue; here the
+            // next update destroys the surface and creates it at the new size, as apps already have to handle.
+            if (entry.view != null && queueSized(entry, image)) {
+                entry.outdated = true;
+                entry.view.postInvalidate();  // updates follow the window's traversals, and an idle one makes none
+                return;
+            }
             int w = entry.clipRight - entry.clipLeft, h = entry.clipBottom - entry.clipTop;
             if (w <= 0 || h <= 0) return;  // scrolled out: the layer shows nothing
             if (!presentable(w, h)) {
@@ -555,7 +583,17 @@ final class FrameworkSurfaces {
             int result = present(entry, entry.x + entry.clipLeft, entry.y + entry.clipTop, image, entry.width,
                     entry.height, entry.clipLeft, entry.clipTop, entry.clipRight, entry.clipBottom);
             long presented = System.nanoTime();
-            if (result != 0 && result != -11) throw new IllegalStateException("Surface presentation: " + result);
+            if (result == EAGAIN) {
+                // Both of the layer's buffers are on screen. A video's next frame would follow, but a producer that draws
+                // only on changes (a browser's page) sends none, and its last frame would never show.
+                entry.held = image;
+                if (entry.showAgain == null) entry.showAgain = () -> consume(entry);
+                frames().removeCallbacks(entry.showAgain);
+                frames().postDelayed(entry.showAgain, SHOW_RETRY_MS << Math.min(entry.showRetries++, 5));
+                return;
+            }
+            if (result != 0) throw new IllegalStateException("Surface presentation: " + result);
+            entry.showRetries = 0;
             entry.oversizeLogged = false;
             entry.unplaced = false;  // the frame placed the layer
             entry.placeRetries = 0;
@@ -570,6 +608,8 @@ final class FrameworkSurfaces {
                 entry.reader.setOnImageAvailableListener(null, frames());
             }
             System.out.println("APP_SURFACE_UNREADABLE " + error.getMessage());
+        } finally {
+            if (entry.held != image) image.close();
         }
     }
 
@@ -673,6 +713,8 @@ final class FrameworkSurfaces {
             synchronized (this) {
                 entry.closed = true;
                 entry.reader.setOnImageAvailableListener(null, null);
+                if (entry.held != null) entry.held.close();
+                entry.held = null;
                 entry.reader.close();
                 host.release(entry.window);
             }

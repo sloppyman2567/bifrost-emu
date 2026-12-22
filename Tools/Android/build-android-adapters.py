@@ -604,8 +604,8 @@ def build(runtime, output):
             assembly.write_text(shim(table, exports, hidden))
             wrapper = [str(ROOT / "Guest/Android/Adapters/surface.c"), str(bionic / "libc.so")] if hidden else []
             if soname == "libEGL.so":
-                wrapper = [str(ROOT / "Guest/Android/Adapters/egl.c"), str(bionic / "libc.so"),
-                           str(bionic / "libdl.so")]
+                wrapper = [str(ROOT / "Guest/Android/Adapters/egl.c"), str(ROOT / "Guest/Android/Adapters/egl_queue.c"),
+                           str(bionic / "libc.so"), str(bionic / "libdl.so")]
             if soname == "libGLESv1_CM.so":
                 # The OES names of ES 1 apps forward to libGLESv2's functions (built just before, above). The
                 # fixed-function commands only an ES 1 context can run get stubs that say so on the first call.

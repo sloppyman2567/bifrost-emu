@@ -5,31 +5,8 @@
 // the user size). Crop and scaling mode are not mirrored: apps cannot set crop through the NDK, and without a crop
 // the scaling mode changes nothing the host shows (BLASTBufferQueue::computeCrop, rejectBuffer).
 #include <pthread.h>
-#include <stddef.h>
 #include <stdint.h>
-
-// ANativeWindow up to perform (system/window.h and nativebase/nativebase.h, android15-release).
-struct native_window_head {
-    int magic, version;
-    void *reserved[4];
-    void (*inc_ref)(void *);
-    void (*dec_ref)(void *);
-    uint32_t flags;
-    int min_swap_interval, max_swap_interval;
-    float xdpi, ydpi;
-    intptr_t oem[4];
-    void *set_swap_interval, *dequeue_buffer_deprecated, *lock_buffer_deprecated, *queue_buffer_deprecated;
-    int (*query)(const void *window, int what, int *value);
-    int (*perform)(void *window, int operation, ...);
-};
-_Static_assert(offsetof(struct native_window_head, query) == 144, "ANativeWindow::query offset");
-_Static_assert(offsetof(struct native_window_head, perform) == 152, "ANativeWindow::perform offset");
-
-enum {
-    WINDOW_MAGIC = ('_' << 24) | ('w' << 16) | ('n' << 8) | 'd',  // ANDROID_NATIVE_WINDOW_MAGIC
-    QUERY_WIDTH = 0, QUERY_HEIGHT = 1, QUERY_DEFAULT_WIDTH = 6, QUERY_DEFAULT_HEIGHT = 7,
-    SET_BUFFERS_TRANSFORM = 6, SET_BUFFERS_DIMENSIONS = 8, API_DISCONNECT = 14, SET_BUFFERS_USER_DIMENSIONS = 15,
-};
+#include "native_window.h"
 
 // Tells the window's host surface about a perform call that succeeded (surface.c; a test double in tests).
 __attribute__((visibility("hidden"))) void bifrost_window_perform_notify(void *window, int operation, int a, int b);

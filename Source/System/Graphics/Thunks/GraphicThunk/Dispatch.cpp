@@ -287,12 +287,13 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // ── Android surface interception (eglGetDisplay) ─────────────────
     // On a Wayland host, EGL_DEFAULT_DISPLAY must wrap SDL's wl_display —
     // the SAME connection the ANativeWindow's wl_surface lives on — or
-    // Mesa rejects eglCreateWindowSurface cross-connection.
+    // Mesa rejects eglCreateWindowSurface cross-connection. An Android process
+    // without a window gets its own connection (native_display).
     static const bool no_disp_subst =
         (getenv("BIFROST_NO_DISPLAY_SUBST") != nullptr);
     if (entry.sym == Sym::eglGetDisplay && !no_disp_subst) {
         auto& mgr = frost::AndroidSurfaceManager::instance();
-        if (cpu.regs[0] == 0 && mgr.ready()) {
+        if (cpu.regs[0] == 0) {
             if (void* display = mgr.native_display())
                 cpu.regs[0] = reinterpret_cast<uint64_t>(display);
         }

@@ -37,6 +37,9 @@ public:
   // Additional independently backed layers on the same native display.
   // Unsupported backends fail closed rather than aliasing the primary window.
   virtual std::unique_ptr<AndroidWindowBackend> create_surface(int32_t, int32_t) { return {}; }
+  // A window on the same native display that is never shown, for EGL surfaces whose frames leave through an Android
+  // BufferQueue (OffscreenWindow.hpp).
+  virtual std::unique_ptr<AndroidWindowBackend> create_offscreen(int32_t, int32_t) { return {}; }
   // Pixels for this surface's own backing, below framework window layers.
   virtual int present_pixels(int32_t, int32_t, int32_t, int32_t, const uint32_t*) { return -ENOTSUP; }
   // This surface's frame and buffer: EGL renders buffer_w x buffer_h, turned by the transform and shown scaled to the

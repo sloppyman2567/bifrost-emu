@@ -23,7 +23,7 @@ The app library and `asgard compat` read the Android statuses from
 | Zenless Zone Zero 3.3.0 | Android, Unity/IL2CPP, Vulkan | Flaky: played into the city with Google sign-in, but slowly (about 4 to 30 FPS) and with very low-resolution textures; some sessions crash at login. |
 | Doki Doki Literature Club 1.3.11.1 | Android, Ren'Py (SDL2, GLES) | User-confirmed play into the story, with clean sound. It keeps the shape it opened at, because resizing turns images black (the game's own resize code). |
 | Hungry Shark Evolution 14.5.0, Hungry Shark World 8.2.6 | Android | User-reported stable gameplay in both. Hungry Shark World runs at about 60 FPS and signs in to Google Play Games. |
-| Firefox 159.0 | Android | Setup opens, but web pages don’t load. |
+| Firefox 159.0 | Android | Web pages open and scroll in short sessions. One restored tab stayed black once. Videos, downloads and signing in haven’t been tried. |
 | YouTube 21.42.247 | Android | Shows the home screen, searches and plays video; not confirmed as fully working. |
 | [Oddmar](../Apps/oddmar.md) | Android, Unity/IL2CPP | User-confirmed gameplay, very stable; a level ran at about 160 FPS. |
 | Family Island 2026370.1.94765 | Android, Defold | User-reported stable play at about 27 to 47 FPS. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |

@@ -1,9 +1,11 @@
 #include "System/Android/Window/WindowBackend.hpp"
 #include "System/Android/Window/BufferTransform.hpp"
+#include "System/Android/Window/OffscreenWindow.hpp"
 #include "System/Android/Window/PadCursor.hpp"
 #include "System/Android/Window/PanelResolution.hpp"
 #include "System/Android/Window/PixelBox.hpp"
 #include "System/Android/Window/RememberedSize.hpp"
+#include "System/Android/Window/WaylandEgl.hpp"
 #include "System/Android/Window/WheelGestures.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <atomic>
@@ -113,23 +115,6 @@ struct Sdl3 {
   void *module = nullptr;
 };
 #undef SDL3_FUNCTIONS
-struct WlEglFns {
-  WlEglFns() {
-    handle = dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (!handle) return;
-    create = reinterpret_cast<decltype(create)>(dlsym(handle, "wl_egl_window_create"));
-    destroy = reinterpret_cast<decltype(destroy)>(dlsym(handle, "wl_egl_window_destroy"));
-    resize = reinterpret_cast<decltype(resize)>(dlsym(handle, "wl_egl_window_resize"));
-    if (!create || !destroy || !resize) {
-      dlclose(handle); handle = nullptr; create = nullptr;
-    }
-  }
-  ~WlEglFns() { if (handle) dlclose(handle); }
-  void *handle = nullptr;
-  void *(*create)(void *, int, int) = nullptr;
-  void (*destroy)(void *) = nullptr;
-  void (*resize)(void *, int, int, int, int) = nullptr;
-};
 // Host pixels per desktop unit of the SDL window, shared with its layers.
 using PixelRatio = std::shared_ptr<std::atomic<double>>;
 // How a fixed-size app (set_fixed_size) maps onto the window: app pixels are
@@ -1238,6 +1223,19 @@ public:
     }
 #endif
     return {};
+  }
+  std::unique_ptr<AndroidWindowBackend> create_offscreen(int32_t width, int32_t height) override {
+#if defined(BIFROST_USE_SDL3)
+    if (!window_) return {};
+    auto props = sdl_.GetWindowProperties(window_);
+    if (void *wayland = sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr))
+      return make_offscreen_window({NativeDisplay::Kind::Wayland, wayland}, width, height);
+    return make_offscreen_window({NativeDisplay::Kind::X11,
+                                  sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)}, width, height);
+#else
+    (void)width; (void)height;
+    return {};
+#endif
   }
   int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h,
                  const uint32_t *argb) override {

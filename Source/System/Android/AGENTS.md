@@ -290,6 +290,15 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `AndroidSurfaceManager::present_rgba`, which ignores alpha on an opaque layer; `test-android-window-backend`); a new producer
   format is a case there, not a new reader. `FrameworkSurfaceBuffersProbe` and
   `test_managed_surface_view_takes_every_producer_format` cover it (the second fails on a reader that is rebuilt).
+  The one exception to never replacing it: an RGBA frame at the size of a queue the view has outgrown (`queueSized`)
+  destroys and recreates the surface, with the holder's callbacks. A frame answered with `-EAGAIN` is held and retried, never
+  dropped: a producer that draws only on changes sends no other.
+- An `ANativeWindow` without a host surface (another process's Surface, an ImageReader's) never reaches host EGL: the
+  adapter's `egl_queue.c` renders into a hidden window (`Window/OffscreenWindow.cpp`, op 35) and each swap copies the frame
+  into a queue buffer (op 36). Never swap the hidden window, never put it in `native_windows_` (the app's window queries must
+  keep the queue's answer), and give the queue back on `eglDestroySurface` and the last `eglTerminate`. Everything a hidden
+  window holds on the display connection is freed in `close()`, since the owner of the connection may close first.
+  `test_managed_surface_takes_egl_frames_from_another_process` covers it; run it with `WAYLAND_DISPLAY` unset for X11.
   A visible region over `FrameworkSurfaces.MAX_PRESENT_EDGE` (4096 on an edge) is never presented: `consume` skips the frame
   and logs `APP_SURFACE_TOO_LARGE` once, because `present` throws for it and an exception on the frame thread closes the
   app. Any new caller of `present` checks `presentable` first; the probe checks the rule, not the 5K path.

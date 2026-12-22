@@ -633,7 +633,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                 uint64_t msg_iov = mem_.load<uint64_t>(entry + 16);
                 uint64_t msg_iovlen = mem_.load<uint64_t>(entry + 24);
                 uint64_t msg_control = mem_.load<uint64_t>(entry + 32);
-                uint32_t msg_controllen = mem_.load<uint32_t>(entry + 40);
+                uint64_t msg_controllen = mem_.load<uint64_t>(entry + 40);
                 if (msg_iovlen > 1024) msg_iovlen = 1024;
                 iovs_per[i].resize(msg_iovlen);
                 bufs_per[i].resize(msg_iovlen);
@@ -690,17 +690,17 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                     mem_.write(msg_name, name_per[i].data(), actual_name);
                 }
                 mem_.store<uint32_t>(entry + 8, actual_name);
-                // Write msg_controllen back.
-                uint32_t orig_ctrllen = mem_.load<uint32_t>(entry + 40);
-                socklen_t actual_ctrl = static_cast<socklen_t>(mmsg[i].msg_hdr.msg_controllen);
+                // Write msg_controllen back: a size_t, so the flags follow at 48.
+                uint64_t orig_ctrllen = mem_.load<uint64_t>(entry + 40);
+                uint64_t actual_ctrl = mmsg[i].msg_hdr.msg_controllen;
                 if (actual_ctrl > orig_ctrllen) actual_ctrl = orig_ctrllen;
                 uint64_t msg_control = mem_.load<uint64_t>(entry + 32);
                 if (msg_control && actual_ctrl > 0) {
                     mem_.write(msg_control, ctrl_per[i].data(), actual_ctrl);
                 }
-                mem_.store<uint32_t>(entry + 40, actual_ctrl);
+                mem_.store<uint64_t>(entry + 40, actual_ctrl);
                 // Write msg_flags.
-                mem_.store<uint32_t>(entry + 44, static_cast<uint32_t>(mmsg[i].msg_hdr.msg_flags));
+                mem_.store<uint32_t>(entry + 48, static_cast<uint32_t>(mmsg[i].msg_hdr.msg_flags));
                 // Write msg_len.
                 mem_.store<uint32_t>(entry + 56, mmsg[i].msg_len);
             }
@@ -740,7 +740,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                 uint64_t msg_iov = mem_.load<uint64_t>(entry + 16);
                 uint64_t msg_iovlen = mem_.load<uint64_t>(entry + 24);
                 uint64_t msg_control = mem_.load<uint64_t>(entry + 32);
-                uint32_t msg_controllen = mem_.load<uint32_t>(entry + 40);
+                uint64_t msg_controllen = mem_.load<uint64_t>(entry + 40);
                 if (msg_iovlen > 1024) msg_iovlen = 1024;
                 iovs_per[i].resize(msg_iovlen);
                 bufs_per[i].resize(msg_iovlen);

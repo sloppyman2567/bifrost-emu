@@ -187,6 +187,7 @@ void Emulator::wire_thunk_android_runner_() {
     if (!dthunk || !dthunk->enabled()) return;
     auto& mgr = frost::AndroidSurfaceManager::instance();
     mgr.set_memory(&mem_);
+    mgr.set_android_runtime(android_runtime_);
     mgr.set_fd_resolver([this](int gfd) -> int {
         auto n = fds_.get(gfd);
         if (!n) return -1;

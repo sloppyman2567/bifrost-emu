@@ -1181,6 +1181,21 @@ emulated CPU instead of the host: video stays available, and is slower.
   host; crop and scaling mode do not. The user confirmed clean game-window resizing on 2026-10-14;
   automated backend checks cover dimension seeding, validation and geometry
   updates. Full recreation and callback sequences remain unverified.
+  **EGL on a queue without a host surface.** `bifrost_surface_prepare` binds a host surface in the process that owns the
+  window only. A Surface another process received over Binder (Firefox's `:gpu` process draws every page into its
+  Activity's SurfaceView), or an ImageReader's, is just a producer's end of a BufferQueue. The EGL adapter
+  (`Guest/Android/Adapters/egl_queue.c`) gives such a window a hidden host window (`OffscreenWindow.cpp`, window op 35:
+  a Wayland surface without a role, or an unmapped X11 window) so host EGL has a default framebuffer. Each
+  `eglSwapBuffers` locks a buffer of the queue, copies the frame into it (op 36, `SurfaceReadback.cpp`) and posts it, paced
+  to the display as a windowed swap is. The consumer sees an ordinary RGBA producer. A process without a window opens its
+  own display connection for this. The copy goes through the CPU, about 14 MB per frame at 2460×1384.
+  An ImageReader cannot change its queue's default size, as SurfaceView's own queue does on Android. When an RGBA frame
+  arrives at a size the view no longer has, `FrameworkSurfaces` destroys the surface and creates it again at the new size.
+  A frame the host answers with `-EAGAIN` (both of the layer's buffers are on screen) is held and offered again, because a
+  producer that draws only on changes sends no other.
+  `test_managed_surface_takes_egl_frames_from_another_process` covers both processes, every pixel, orientation, the kept
+  GL state, a second producer, `eglTerminate` and a growing view, on Wayland and X11. Not covered: the `-EAGAIN` retry,
+  and a window plugin's backend, which has no hidden windows (`create_offscreen`).
   `FrameworkSurfaces` owns each SurfaceView's lifecycle: it detaches
   SurfaceView's pre-draw listener and keeps `mHaveFrame` false. Otherwise
   [`SurfaceView.updateSurface`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/core/java/android/view/SurfaceView.java)

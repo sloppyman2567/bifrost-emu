@@ -7,9 +7,8 @@
 #include <pthread.h>
 #include <time.h>
 #include <dlfcn.h>
+#include "egl_queue.h"
 
-typedef void *Display;
-typedef void *Surface;
 typedef void *Image;
 typedef void (*Proc)(void);
 extern const char *thunk_eglQueryString(Display, int);
@@ -20,7 +19,6 @@ extern unsigned thunk_eglTerminate(Display);
 extern Image thunk_eglCreateImage(Display, void *, unsigned, void *, const intptr_t *);
 extern Image thunk_eglCreateImageKHR(Display, void *, unsigned, void *, const int *);
 extern Display eglGetDisplay(void *);
-extern Surface eglCreateWindowSurface(Display, void *, void *, const int *);
 extern unsigned eglQuerySurface(Display, Surface, int, int *);
 
 enum { SUCCESS = 0x3000, BAD_ALLOC = 0x3003, BAD_ATTRIBUTE = 0x3004, BAD_CONTEXT = 0x3006,
@@ -39,6 +37,7 @@ struct display_state {
 static struct display_state *displays;
 
 static void fail(int value) { (void)thunk_eglGetError(); error = value; }
+void egl_fail(int value) { fail(value); }
 int eglGetError(void) {
     int host = thunk_eglGetError(), result = error ? error : host;
     error = 0;
@@ -133,6 +132,7 @@ unsigned eglTerminate(Display display) {
         free(s->extensions); free(s);
     }
     pthread_mutex_unlock(&mutex);
+    if (result) egl_queue_terminated(display);
     return result;
 }
 void eglSetBlobCacheFuncsANDROID(Display display, Proc set, Proc get) {
@@ -323,6 +323,11 @@ Proc eglGetProcAddress(const char *name) {
     EGL_WRAPPER(eglSetBlobCacheFuncsANDROID)
     EGL_WRAPPER(eglGetPlatformDisplay)
     EGL_WRAPPER(eglCreatePlatformWindowSurface)
+    EGL_WRAPPER(eglCreateWindowSurface)
+    EGL_WRAPPER(eglDestroySurface)
+    EGL_WRAPPER(eglSwapBuffers)
+    EGL_WRAPPER(eglSwapBuffersWithDamageKHR)
+    EGL_WRAPPER(eglSwapInterval)
     EGL_WRAPPER(eglCreatePlatformPixmapSurface)
     EGL_WRAPPER(eglCopyBuffers)
     EGL_WRAPPER(eglCreatePixmapSurface)

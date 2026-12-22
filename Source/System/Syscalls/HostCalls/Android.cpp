@@ -12,11 +12,13 @@
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Surface/Yuv420.hpp"
 #include "System/Android/Window/PixelBox.hpp"
+#include "System/Graphics/Thunks/GraphicThunk/SurfaceReadback.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 namespace arm64emu {
@@ -337,6 +339,44 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 // x3 its two integer arguments (first << 32 | second).
                 ret_host(manager.native_window_perform(cpu.regs[1], static_cast<int32_t>(cpu.regs[2]),
                          static_cast<int32_t>(cpu.regs[3] >> 32), static_cast<int32_t>(cpu.regs[3])));
+            }
+            else if (cpu.regs[0] == 35) {
+                // EGL on a window with no host surface (egl_queue.c): a window that is never shown, x1 width << 32 | height.
+                // x2 0 makes one and returns its handle (released with op 17), else resizes that handle.
+                const int32_t width = static_cast<int32_t>(cpu.regs[1] >> 32), height = static_cast<int32_t>(cpu.regs[1]);
+                if (width <= 0 || width > 16384 || height <= 0 || height > 16384) { ret_host(-EINVAL); return 0; }
+                if (cpu.regs[2]) { ret_host(manager.set_buffers_geometry(width, height, 0, cpu.regs[2])); return 0; }
+                const uint64_t handle = manager.create_offscreen_surface(width, height);
+                ret_host(handle ? static_cast<int64_t>(handle) : -ENODEV);
+            }
+            else if (cpu.regs[0] == 36) {
+                // Its frame, from the calling thread's current EGL surface to a locked RGBA_8888 buffer: the buffer's
+                // address, row stride in bytes, width and height, the frame's width and height, the EGL surface and the
+                // swap interval. Returns when the frame is due, as eglSwapBuffers does for a surface in the window.
+                try {
+                    int64_t r[8]; emu.mem().read(cpu.regs[1], r, sizeof(r));
+                    if (r[2] <= 0 || r[2] > 16384 || r[3] <= 0 || r[3] > 16384 || r[4] <= 0 || r[4] > 16384 ||
+                            r[5] <= 0 || r[5] > 16384 || r[1] < r[2] * 4 || r[1] > 16384 * 16) {
+                        ret_host(-EINVAL); return 0;
+                    }
+                    const size_t bytes = static_cast<size_t>(r[1] * (r[3] - 1) + r[2] * 4);
+                    uint8_t* out = emu.mem().guest_to_host_ptr(static_cast<uint64_t>(r[0]), Memory::GUEST_PROT_WRITE, bytes);
+                    if (!out) { ret_host(-EFAULT); return 0; }
+                    const int columns = static_cast<int>(std::min(r[2], r[4])), rows = static_cast<int>(std::min(r[3], r[5]));
+                    const int result = read_surface_frame(out, r[1], columns, rows, static_cast<int>(r[5]));
+                    if (result) { ret_host(result); return 0; }
+                    // A buffer larger than the frame (the queue's size changed since): nothing was drawn there.
+                    for (int64_t row = 0; row < r[3]; ++row) {
+                        const int64_t from = row < rows ? columns : 0;
+                        if (from < r[2]) std::memset(out + row * r[1] + from * 4, 0, static_cast<size_t>(r[2] - from) * 4);
+                    }
+                    const int64_t due = manager.present_deadline(static_cast<uint64_t>(r[6]), static_cast<int>(r[7]));
+                    if (due) {
+                        const timespec at{static_cast<time_t>(due / 1000000000LL), static_cast<long>(due % 1000000000LL)};
+                        while (::clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, nullptr) == EINTR) {}
+                    }
+                    ret_host(0);
+                } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 19) { // Managed window order: surface x1 directly below surface x2.
                 ret_host(manager.surface_place_below(manager.surface_handle(cpu.regs[1]),

@@ -32,6 +32,24 @@ int main(void) {
     CHECK(recvmsg(sockets[1], &msg, 0) == 8);
     CHECK((msg.msg_flags & MSG_TRUNC) && msg.msg_controllen == 0);
     CHECK(!memcmp(first, "0123", 4) && !memcmp(second, "4567", 4));
+    // recvmmsg fills an array of the same headers. The flags of a cut-short message must not reach the length before them:
+    // a reader that walks the control data by that length runs off its buffer (Firefox's HTTP/3 sockets).
+    int on = 1; CHECK(setsockopt(sockets[1], SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) == 0);
+    CHECK(send(sockets[0], "abcde", 5, 0) == 5 && send(sockets[0], "xyz", 3, 0) == 3);
+    struct { _Alignas(struct cmsghdr) unsigned char bytes[24]; } small[2];  // the credentials need more
+    struct iovec parts[2] = {{first, sizeof(first)}, {second, sizeof(second)}};
+    struct mmsghdr batch[2];
+    memset(batch, 0, sizeof(batch));
+    for (int i = 0; i < 2; i++)
+        batch[i].msg_hdr = (struct msghdr){.msg_iov = &parts[i], .msg_iovlen = 1,
+                                           .msg_control = small[i].bytes, .msg_controllen = sizeof(small[i].bytes)};
+    CHECK(recvmmsg(sockets[1], batch, 2, MSG_DONTWAIT, 0) == 2);
+    CHECK(batch[0].msg_len == 4 && !memcmp(first, "abcd", 4) && batch[1].msg_len == 3 && !memcmp(second, "xyz", 3));
+    CHECK((batch[0].msg_hdr.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) == (MSG_TRUNC | MSG_CTRUNC));
+    CHECK((batch[1].msg_hdr.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) == MSG_CTRUNC);
+    CHECK(batch[0].msg_hdr.msg_controllen == sizeof(small[0].bytes));
+    CHECK(batch[1].msg_hdr.msg_controllen == sizeof(small[1].bytes));
+    on = 0; CHECK(setsockopt(sockets[1], SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) == 0);
     // SCM_RIGHTS contains descriptor numbers, not opaque bytes. Deliberately
     // separate the guest descriptor range from the emulator's host descriptors.
     int memory = memfd_create("socket-rights", MFD_ALLOW_SEALING);

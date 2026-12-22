@@ -4539,7 +4539,7 @@ class SurfaceIdentityTests(unittest.TestCase):
                             "-ffunction-sections", "-Wl,--gc-sections", "-Wl,-z,max-page-size=16384",
                             "-Wl,--dynamic-linker=/system/bin/linker64",
                             "-Wl,-rpath,/apex/com.android.runtime/lib64/bionic",
-                            "-Wl,--allow-shlib-undefined", *headers,
+                            "-Wl,--allow-shlib-undefined", *headers, "-I" + str(ROOT / "Guest/Android/Include"),
                             str(ROOT / "Tests/Unit/android_bionic_start.S"),
                             *(str(ROOT / source) for source in sources),
                             str(bionic / "libc.so"), "-o", str(root / name)],
@@ -5551,6 +5551,8 @@ class PackageTests(unittest.TestCase):
             component += f'<service android:name="{activity}$Sender" android:process=":sender" android:exported="false"/>'
             component += f'<service android:name="{activity}$Late" android:process=":late" android:exported="false"/>'
             component += f'<activity android:name="{activity}$Other" android:exported="false"/>'
+        if managed == "ManagedRemoteSurface" and not split:
+            component += f'<service android:name="{activity}$Renderer" android:process=":gpu" android:exported="false"/>'
         if managed == "ManagedGeometry" and not split:
             # As a game declares it, so a window size change is not an Activity restart.
             activity_attributes = ' android:screenOrientation="landscape" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|uiMode"'
@@ -6409,6 +6411,35 @@ class PackageTests(unittest.TestCase):
         # The view has a fixed even size, so the YUV writer works on any host window (its planes need an even size).
         self.assertIn("APP_SURFACE android.view.SurfaceView 640x360", text)
         self.assertIn("APP_SURFACE_FRAME_FORMAT 0x23 640x360", text)
+
+    def test_managed_surface_takes_egl_frames_from_another_process(self):
+        # A browser renders in a GPU process of its own, into a Surface the app sent over Binder. That process has no window,
+        # so host EGL had no native window for it and every eglCreateWindowSurface failed with EGL_BAD_ALLOC (Firefox).
+        state = self.work / "remote-surface-state"
+        bundle = self.work / "remote-surface.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("remote-surface", managed="ManagedRemoteSurface"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError|REMOTE_SURFACE_FAILED", text[-30000:])
+        # Every pixel of every frame, the top row first, from a process that is not the app's.
+        reader = re.search(r"REMOTE_SURFACE_READER frames=4 rendered 96x64 frames=4 pid=(\d+) app=(\d+)", text)
+        self.assertTrue(reader, text[-30000:])
+        self.assertNotEqual(reader[1], reader[2])
+        # The same in the app's own process, which has a window and shares EGL with HWUI.
+        self.assertIn("REMOTE_SURFACE_LOCAL frames=4 rendered 96x64 frames=4", text)
+        # A SurfaceView shows them like any producer's, at the display's rate and no faster (60 frames).
+        shown = re.search(r"REMOTE_SURFACE_VIEW rendered 320x240 frames=60 pid=\d+ ms=(\d+)", text)
+        self.assertTrue(shown, text[-30000:])
+        self.assertGreater(int(shown[1]), 900)
+        self.assertIn("APP_SURFACE_FRAME_FORMAT 0x1 320x240", text)
+        # The view grew: a frame of the old size closed the app before, and the new surface has the new size.
+        self.assertRegex(text, r"REMOTE_SURFACE_RESIZED rendered 480x360 frames=4")
+        self.assertIn("APP_SURFACE_FRAME_FORMAT 0x1 480x360", text)
+        self.assertIn("REMOTE_SURFACE_DONE", text)
 
     def launch_relaunch_fixture(self, name):
         state = self.work / (name + "-state")

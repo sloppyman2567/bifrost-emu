@@ -25,6 +25,12 @@
       <li>Bifrost decodes ETC2 textures on the graphics card for OpenGL ES games on AMD. A 2048x2048 texture used to block the game for about 54 ms and now takes under 1 ms of its time. You can turn this off with <strong>Decode ETC2 textures on the GPU</strong> in the app’s settings.</li>
       <li>Common OpenGL calls do less CPU work, and apps can map buffers separately in each EGL context.</li>
     </ul>
+    <h3 id="v2-2-0-android">Android apps</h3>
+    <ul>
+      <li>Firefox opens web pages. It used to close itself soon after starting, because Bifrost couldn’t show what an app’s helper process draws.</li>
+      <li>Fixed a crash when an app received several network packets in one call, which Firefox hit on sites that use HTTP/3.</li>
+      <li>An app that draws from a helper process or with the CPU no longer closes when you make its window bigger.</li>
+    </ul>
     <h3 id="v2-2-0-asgard">Asgard library</h3>
     <ul>
       <li>On a desktop, the library now opens in a normal window with the grid of games and the search box. In Steam’s Game Mode it opens full screen in the gamepad layout. If you already picked a layout, it stays. To switch, choose <strong>Gamepad layout</strong> or <strong>Desktop layout</strong> in the library menu.</li>

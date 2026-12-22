@@ -223,8 +223,15 @@ public:
     uint64_t host_native_window(uint64_t handle = 0);
     // The native display the guest's eglGetDisplay(EGL_DEFAULT_DISPLAY)
     // should wrap so it lands on the SAME connection as the surface:
-    // wl_display* on Wayland, Display* on X11.
+    // wl_display* on Wayland, Display* on X11. An Android process without a
+    // window (an app's helper process) gets a connection of its own, which its
+    // offscreen surfaces use too. Null when EGL is to choose.
     void* native_display() const;
+    // A host window that is never shown, for an EGL surface on an ANativeWindow with no host surface: its frames leave
+    // through the window's BufferQueue (window ops 35 and 36). A surface handle with one reference, 0 on failure;
+    // set_buffers_geometry resizes it.
+    uint64_t create_offscreen_surface(int32_t width, int32_t height);
+    void set_android_runtime(bool android) { android_runtime_ = android; }
     // Install at startup, before a host window or guest surface exists.
     bool install_window_backend(std::unique_ptr<AndroidWindowBackend> backend);
     const char* window_backend_name() const { return window_backend_->name(); }
@@ -524,6 +531,7 @@ public:
         int32_t holder_w = 0, holder_h = 0, user_w = 0, user_h = 0, request_w = 0, request_h = 0;
         uint32_t transform = 0;
         bool opaque = false;
+        bool offscreen = false;  // create_offscreen_surface: presents without a host window of this process
         std::unique_ptr<AndroidWindowBackend> backend;
     };
     int apply_frame_locked(Surface& surface);
@@ -534,6 +542,7 @@ public:
     std::map<uint64_t, uint64_t> native_windows_;
     uint64_t surface_handle_ = 0;
     uint64_t next_surface_ = 0;
+    bool android_runtime_ = false;
     int32_t width_ = kBaseWidth;
     int32_t height_ = kBaseHeight;
     // The host window's own pixel size, which zero buffer geometry restores

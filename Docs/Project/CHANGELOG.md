@@ -75,6 +75,16 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - Frame traces show how long Bifrost waited for the Android display deadline
   separately from the buffer swap.
 
+### Android apps
+
+- Firefox opens web pages. It used to close itself soon after starting, because Bifrost couldn't show what an app's
+  helper process draws, and Firefox draws every page that way.
+- Fixed a crash when an app received several network packets in one call and the system had to cut off some of their details.
+  Firefox hit this on sites that use HTTP/3.
+- When a picture drawn by a helper process or by the CPU changes size, it's drawn again at the new size. An app could close
+  when you made its window bigger.
+- The last picture before an app goes quiet is no longer dropped when the desktop is busy.
+
 ### Installing and using Asgard
 
 - On a desktop, the app library now opens in a normal window with the grid of games and the search box. In Steam's Game

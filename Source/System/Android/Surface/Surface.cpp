@@ -20,6 +20,7 @@
 //     slot table and the AMotionEvent_*/AKeyEvent_* getters read back.
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Window/DisplayRefresh.hpp"
+#include "System/Android/Window/OffscreenWindow.hpp"
 
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -335,7 +336,10 @@ int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_i
     ::clock_gettime(CLOCK_MONOTONIC, &ts);
     const int64_t now = static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
     std::lock_guard<std::mutex> lock(surface_mu_);
-    if (!window_open_ || !egl_surfaces_.count(egl_surface)) return 0;
+    auto egl = egl_surfaces_.find(egl_surface);
+    if (egl == egl_surfaces_.end()) return 0;
+    auto found = surfaces_.find(egl->second);
+    if (!window_open_ && (found == surfaces_.end() || !found->second.offscreen)) return 0;
     const int64_t slot = present_slot(now, vsync_period_ns(), swap_interval, egl_present_slots_[egl_surface]);
     return slot > now ? slot : 0;
 }
@@ -520,7 +524,24 @@ uint64_t AndroidSurfaceManager::host_native_window(uint64_t handle) {
     return it->second.backend ? it->second.backend->binding().window : window_backend_->binding().window;
 }
 void* AndroidSurfaceManager::native_display() const {
+    if (!window_open_) return android_runtime_ ? offscreen_display().handle : nullptr;
     return window_backend_->binding().display;
+}
+uint64_t AndroidSurfaceManager::create_offscreen_surface(int32_t width, int32_t height) {
+    if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return 0;
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    if (next_surface_ >= 0xFFFF) return 0;
+    Surface surface;
+    surface.backend = window_open_ ? window_backend_->create_offscreen(width, height)
+                                   : make_offscreen_window(offscreen_display(), width, height);
+    if (!surface.backend) return 0;
+    surface.width = surface.holder_w = surface.frame_w = width;
+    surface.height = surface.holder_h = surface.frame_h = height;
+    surface.identity = ~next_surface_;  // no Java Surface's identity (those count up from 1)
+    surface.offscreen = true;
+    const uint64_t handle = kHandleBase + ++next_surface_;
+    surfaces_.emplace(handle, std::move(surface));
+    return handle;
 }
 AndroidSurfaceManager::AndroidSurfaceManager()
     : AndroidSurfaceManager(make_sdl_android_window_backend()) {}
