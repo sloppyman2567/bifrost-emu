@@ -15,6 +15,9 @@
       <li>The experimental disk cache no longer slows down the run that fills it. A long Java test took 3% longer while filling, down from 52%, and 7% less time once the cache was full. The cache is still off by default.</li>
       <li>Some work that Unity games do constantly costs less: setting bits that are already set, changing one lane of a vector, and adding neighbouring lanes.</li>
       <li>More values stay in registers around vector code, conversions and short calls.</li>
+      <li>Fixed ARM instructions that gave wrong results without an error. Floating-point math now follows the rounding mode a program picks, programs that read the CPU’s timer directly get the time instead of 0, and <code>dc zva</code> clears memory.</li>
+      <li>Instructions that FrostJIT doesn’t support now stop the program with an illegal instruction error, as on a real CPU, instead of being skipped.</li>
+      <li>Bifrost no longer crashes when another program shortens a file that the guest has mapped.</li>
     </ul>
     <h3 id="v2-2-0-graphics">Graphics</h3>
     <ul>
