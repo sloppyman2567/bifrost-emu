@@ -57,7 +57,7 @@
       <li>More values stay in registers around vector code, conversions and short calls.</li>
       <li>Fixed ARM instructions that gave wrong results without an error. Floating-point math now follows the rounding mode a program picks, programs that read the CPU’s timer directly get the time instead of 0, and <code>dc zva</code> clears memory.</li>
       <li>Fixed a rare mix of instructions that made a loop read or write the wrong address. It could affect Android apps and Linux programs.</li>
-      <li>Instructions that FrostJIT doesn’t support now stop the program with an illegal instruction error, as on a real CPU, instead of being skipped.</li>
+      <li>Instructions that FrostJIT doesn’t support now stop the program with an illegal instruction error, as on a real CPU, instead of being skipped. So do invalid ones, which used to run as a similar instruction.</li>
       <li>Bifrost no longer crashes when another program shortens a file that the guest has mapped.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>. <a href="${url}games/">Check your game’s compatibility</a>.</p>

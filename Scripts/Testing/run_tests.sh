@@ -301,6 +301,7 @@ UNIT_TESTS=(
     "jit_fcmp_flags|External/frostjit/Tests/Unit/jit_fcmp_flags.elf||10|jit_fcmp_flags: ALL PASS"
     "jit_addsub_sp_operand|External/frostjit/Tests/Unit/jit_addsub_sp_operand.elf||10|jit_addsub_sp_operand: ALL PASS"
     "jit_unallocated_dp_register|External/frostjit/Tests/Unit/jit_unallocated_dp_register.elf||10|jit_unallocated_dp_register: ALL PASS"
+    "jit_unallocated_encodings|External/frostjit/Tests/Unit/jit_unallocated_encodings.elf||10|jit_unallocated_encodings: ALL PASS"
     "round_away|External/frostjit/Tests/Unit/jit_round_away.elf||5|round_away: ALL PASS"
     "jit_fcvt_unsigned|External/frostjit/Tests/Unit/jit_fcvt_unsigned.elf||20|jit_fcvt_unsigned: 120000 cases, ALL PASS"
     "jit_fcvt_fixed|External/frostjit/Tests/Unit/jit_fcvt_fixed.elf||20|jit_fcvt_fixed: ALL PASS"

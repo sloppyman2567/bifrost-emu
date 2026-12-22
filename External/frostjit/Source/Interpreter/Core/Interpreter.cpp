@@ -370,10 +370,6 @@ void interp_execute(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU
                 uint8_t immr = (d.raw >> 16) & 0x3F;
                 uint8_t imms = (d.raw >> 10) & 0x3F;
                 int width = d.sf ? 64 : 32;
-                if (!d.sf && (immr & 0x20 || imms & 0x20)) {
-                    dump_decode_error(cpu, mem, inst);
-                    throw DecodeError(cpu.pc, inst);
-                }
                 uint64_t src = cpu.regs[d.rn];
                 if (!d.sf) src &= 0xFFFFFFFF;
                 int datasize = width;

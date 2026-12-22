@@ -168,9 +168,9 @@ enum class IROp : uint8_t {
                    // ORR/BIC (vector, immediate) read the DESTINATION as their
                    // source, like the interpreter). imm = lane pattern;
                    // cond = 0=ORR, 1=BIC; flags_op = Q.
-    SIMD_LDST,     // Load/store 128-bit from memory
-                   // dest = vreg index, src1 = addr vreg, imm = offset
-                   // width = 0 (store), 1 (load)
+    SIMD_LDST,     // Both halves of a V register to or from two vregs; no memory access (the 64-bit LD1/ST1
+                   // forms pair it with LOAD_MEM/STORE_MEM). dest = V register, src1 = low, src2 = high.
+                   // width = 1: v[dest] = src1, src2; width = 0: src1, src2 = v[dest] (it DEFINES both)
     SIMD_LD16,     // 16-byte vector load: v[dest].lo&v[dest].hi = mem[src1+imm]
                    // single bounds-check + one 16-byte load (unlike two
                    // 8-byte LOAD_MEM). src2 ignored.
@@ -369,24 +369,12 @@ enum class IROp : uint8_t {
     // Native FP round to integer (via x86 roundss/roundsd)
     FRINT,         // v[dest].lo = round(v[src1].lo); imm = rounding mode
                    // 0=N(nearest), 1=P(+inf), 2=M(-inf), 3=Z(0), 4=I(current), 5=X(exact)
-    // Native FP fused multiply-add (via x86 vfmadd or decomposition)
-    // FMADD:  v[dest].lo =  v[src2].lo * v[src1].lo + v[acc].lo; width=ftype
-    // FMSUB:  v[dest].lo =  v[acc].lo - v[src2].lo * v[src1].lo; width=ftype
-    // FNMADD: v[dest].lo = -(v[src2].lo * v[src1].lo + v[acc].lo); width=ftype
-    // FNMSUB: v[dest].lo =  v[src2].lo * v[src1].lo - v[acc].lo; width=ftype
-    //
-    // On x86 with FMA3 (Haswell+, 2013+): emit vfmadd231ss/sd (FMADD),
-    // vfmsub231ss/sd (FMSUB), vfnmadd231ss/sd (FNMADD), vfnmsub231ss/sd
-    // (FNMSUB) — single-rounded, IEEE 754-correct fused mul-add.
-    //
-    // Without FMA3: decompose into mulsd+addsd (double-rounded, NOT
-    // IEEE 754-correct for edge cases — a known limitation).
-    // The decomposition path produces the same numerical result as the
-    // interpreter (which also decomposes), so JIT/interpreter agree.
-    FMADD,         // v[dest].lo = v[src2].lo * v[src1].lo + v[acc].lo; width=ftype
-    FMSUB,         // v[dest].lo = -v[src2].lo * v[src1].lo + v[acc].lo; width=ftype
-    FNMADD,        // v[dest].lo = -v[src2].lo * v[src1].lo + v[acc].lo; width=ftype (negated product)
-    FNMSUB,        // v[dest].lo = -v[src2].lo * v[src1].lo - v[acc].lo; width=ftype
+    // Native FP fused multiply-add, rounded once; width = 32 or 64. One FMA3
+    // instruction, or an interpreter step on a host without FMA3.
+    FMADD,         // v[dest].lo =  v[acc].lo + v[src1].lo * v[src2].lo   (vfmadd231)
+    FMSUB,         // v[dest].lo =  v[acc].lo - v[src1].lo * v[src2].lo   (vfnmadd231)
+    FNMADD,        // v[dest].lo = -v[acc].lo - v[src1].lo * v[src2].lo   (vfnmsub231)
+    FNMSUB,        // v[dest].lo = -v[acc].lo + v[src1].lo * v[src2].lo   (vfmsub231)
     // System register access (TPIDR_EL0, NZCV, FPCR, FPSR)
     MRS,           // dest = system_reg[imm]  (imm = reg index)
     MSR,           // system_reg[imm] = src1, or CFINV/AXFLAG/XAFLAG on NZCV (src1 unused)

@@ -21,6 +21,10 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   (add/subtract immediate and extended register read SP, flag-setting forms included; shifted register reads XZR).
   A word with a reserved or unadvertised field (ADDG/SUBG, RMIF/SETF, PAC, FP16, FP8) must fail to decode, not run as its
   neighbour. `Scripts/Testing/sequence_fuzz.py` compares both engines with QEMU, which `make verify` cannot do.
+- `decode()` holds the allocation rules both engines rely on. AdvSIMD opcodes that no handler knows still reach the
+  interpreter, which raises the error. A new instruction needs its reserved sizes, lanes, shifts and `sf`/`N`
+  combinations refused with it, and a pair in `Tests/Unit/jit_unallocated_encodings.c`. Two groups of words that Arm
+  leaves to the CPU still run: fields marked should-be-one (LDAR, LDXR) and a pair load with `Rt == Rt2`.
 - `decode_system` lists every system instruction EL0 may use, and in which direction, as a `SystemOp`. Anything else is
   undefined: never add a catch-all that reads zero or drops a write. The translator folds constants, runs
   what `is_native_mrs` and `is_native_msr` accept in place (registers, and CFINV/AXFLAG/XAFLAG as `is_flag_op`) and

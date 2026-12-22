@@ -158,9 +158,8 @@ static bool decode_system(DecodedInst& d, uint32_t inst) {
     return false;
 }
 // ── Decode logical immediate bitmask ────────────────────────────────────
-// Returns false for UNALLOCATED encodings (width > esize, or combined==0 with N==0). Real hardware raises an
-// UNALLOCATED instruction exception for these; returning a bitmask of 0 would turn invalid instructions into silent
-// no-ops (AND x, x, #0 → x = 0), which a corrupt binary or JIT-spray attacker could exploit.
+// Returns false for UNALLOCATED encodings: N set in a W form, no element size (N:NOT(imms) = 0), or an element of all
+// ones. Real hardware raises an UNALLOCATED instruction exception for these.
 //
 // The caller checks the return value: if false, the instruction is UNALLOCATED and decode() returns false
 // (InstClass::UNKNOWN).
@@ -168,6 +167,7 @@ static bool decode_bitmask_imm(bool N, uint8_t immr, uint8_t imms, bool sf,
                                 uint64_t* out) {
     int len = 0;
     if (N) {
+        if (!sf) return false;  // UNALLOCATED
         len = 6;
     } else {
         uint8_t combined = (~imms) & 0x3F;
@@ -180,9 +180,8 @@ static bool decode_bitmask_imm(bool N, uint8_t immr, uint8_t imms, bool sf,
     int levels = esize - 1;
     int S = imms & levels;
     int R = immr & levels;
-    int width = S + 1;
-    if (width > esize) return false;  // UNALLOCATED
-    uint64_t elem = (width >= 64) ? ~0ULL : ((1ULL << width) - 1);
+    if (S == levels) return false;  // UNALLOCATED
+    uint64_t elem = (1ULL << (S + 1)) - 1;
     // ROR by R within an esize-wide field. When R == 0 there's nothing
     // to do; otherwise the right-shift is `>> R` (safe, R < esize ≤ 64)
     // and the left-shift is `<< (esize - R)` (safe, esize-R ≤ 64).
@@ -199,6 +198,15 @@ static bool decode_bitmask_imm(bool N, uint8_t immr, uint8_t imms, bool sf,
     if (!sf) result &= 0xFFFFFFFF;
     *out = result;
     return true;
+}
+// ── Allocated load/store forms ──────────────────────────────────────────
+// opc of a pair: S, D and Q, or W, LDPSW (a load, never LDNP) and X. STGP is FEAT_MTE.
+static bool pair_allocated(uint8_t opc, bool vec, bool load, bool non_temporal) {
+    return opc != 3 && (vec || opc != 1 || (load && !non_temporal));
+}
+// size:opc of a single register. The caller has taken PRFM (size 3, opc 2) out.
+static bool single_allocated(const DecodedInst& d) {
+    return d.is_vec ? !(d.opc_ls & 2) || d.size == 0 : d.opc_ls != 3 || d.size < 2;
 }
 // ── Main decode function ────────────────────────────────────────────────
 bool decode(DecodedInst& d, uint32_t inst) {
@@ -241,9 +249,9 @@ bool decode(DecodedInst& d, uint32_t inst) {
             const uint8_t pair_mode = (inst >> 23) & 7;
             if (pair_mode > 1) return false;
             uint8_t opc = (inst >> 30) & 3;
-            if (pair_mode == 0 && (opc & 1)) return false;  // no LDNPSW
             d.is_vec    = false;
             d.is_load   = (inst >> 22) & 1;
+            if (!pair_allocated(opc, false, d.is_load, pair_mode == 0)) return false;
             d.mode      = pair_mode == 0 ? 2 : 1;
             d.writeback = pair_mode == 1;
             int16_t imm7 = static_cast<int16_t>(arm64emu::sign_extend((inst >> 15) & 0x7F, 7));
@@ -267,6 +275,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
         // bit[21]=1) are LDXP/STXP below.
         bool is_cas = ((inst >> 21) & 1) && ((inst >> 23) & 1);
         if (is_cas) {
+            if (d.rt2 != 0x1F) return false;
             d.size    = (inst >> 30) & 3;
             // Bit 23 is L (ordered); the field is named `acquire` for
             // "ordered" semantics. Bit 22 is o0/is_load (see below).
@@ -340,9 +349,8 @@ bool decode(DecodedInst& d, uint32_t inst) {
     case 0x09: {
         // GPR LDP/STP (signed offset, pre-index).
         // Encoding: opc[31:30] 0 1 0 0 1 0/1 [22]=L ...
-        // bit[29] is 0 for GPR STP/LDP (it's part of the fixed pattern).
-        // causing 32-bit STP W to be silently dropped.
-        // Now: check bits[27:23] = 00100 (signed offset) or 00110 (pre-index).
+        // bit[29] is 1 for every pair; bits[25:23] = 010 (signed offset) or 011 (pre-index).
+        if (!((inst >> 29) & 1)) return false;
         uint8_t mode_check = (inst >> 23) & 7;
         if (mode_check != 2 && mode_check != 3) return false;
         // Also check that bit[26]=0 (GPR, not SIMD/FP).
@@ -350,6 +358,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
         uint8_t opc = (inst >> 30) & 3;
         d.is_vec    = false;
         d.is_load   = (inst >> 22) & 1;
+        if (!pair_allocated(opc, false, d.is_load, false)) return false;
         d.mode      = mode_check;
         d.writeback = (mode_check == 3);
         int16_t imm7 = static_cast<int16_t>(arm64emu::sign_extend((inst >> 15) & 0x7F, 7));
@@ -365,6 +374,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
         d.shift_type = (inst >> 22) & 3;
         d.N          = (inst >> 21) & 1;
         d.shift      = (inst >> 10) & 0x3F;
+        if (!d.sf && d.shift >= 32) return false;
         d.rm         = (inst >> 16) & 0x1F;
         d.rn         = (inst >> 5) & 0x1F;
         d.rd         = inst & 0x1F;
@@ -392,11 +402,13 @@ bool decode(DecodedInst& d, uint32_t inst) {
         if (bit21) {
             d.extend    = (inst >> 13) & 7;
             d.shift     = (inst >> 10) & 7;
+            if (d.shift > 4) return false;
             d.reads_sp  = (d.rn == 31);
             d.writes_sp = (d.rd == 31 && !S);
         } else {
             d.shift_type = (inst >> 22) & 3;
             d.shift      = (inst >> 10) & 0x3F;
+            if (d.shift_type == 3 || (!d.sf && d.shift >= 32)) return false;  // no ROR
         }
         if (d.is_sub) d.cls = S ? InstClass::SUBS_REG : InstClass::SUB_REG;
         else          d.cls = S ? InstClass::ADDS_REG : InstClass::ADD_REG;
@@ -418,6 +430,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
             // bit[23]=0 → plain [Xn] (no writeback). d.rm already holds the
             // Rm field from bits[21:16].
             d.post_indexed = (inst >> 23) & 1;
+            if (!d.post_indexed && d.rm) return false;
             // multi-structure LD1/ST1.
             // The two families are distinguished by the base opcode in
             // bits[27:24]:
@@ -461,6 +474,14 @@ bool decode(DecodedInst& d, uint32_t inst) {
                 // scale=='11' selects the replicate family; the same count
                 // field distinguishes LD1R through LD4R.
                 d.is_ld1r = ((inst >> 14) & 3) == 3;
+                // S (bit 12) and size extend the lane index of an H or S lane; a D lane and the replicate loads leave no such bits.
+                const bool S = (inst >> 12) & 1;
+                switch ((inst >> 14) & 3) {
+                    case 0: break;
+                    case 1: if (d.size & 1) return false; break;
+                    case 2: if (d.size > 1 || (d.size == 1 && S)) return false; break;
+                    case 3: if (!d.is_load || S) return false; break;
+                }
             } else {
                 // Multi-structure LD1/ST1.
                 // Register count comes from the opcode field bits[15:12]
@@ -471,6 +492,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
                 // Structure type + register count from the opcode field
                 // bits[15:12]: 0x7=LD1(1), 0xA=LD1(2), 0x6=LD1(3), 0x2=LD1(4),
                 // 0x8=LD2(2), 0x4=LD3(3), 0x0=LD4(4).
+                if ((inst >> 21) & 1) return false;
                 switch ((inst >> 12) & 0xF) {
                     case 0xA: d.simd_count = 2; d.simd_struct = 1; break;
                     case 0x8: d.simd_count = 2; d.simd_struct = 2; break;
@@ -478,9 +500,11 @@ bool decode(DecodedInst& d, uint32_t inst) {
                     case 0x4: d.simd_count = 3; d.simd_struct = 3; break;
                     case 0x2: d.simd_count = 4; d.simd_struct = 1; break;
                     case 0x0: d.simd_count = 4; d.simd_struct = 4; break;
-                    default:  d.simd_count = 1; d.simd_struct = 1; break;  // 0x7
+                    case 0x7: d.simd_count = 1; d.simd_struct = 1; break;
+                    default:  return false;
                 }
                 d.Q = (inst >> 30) & 1;  // Q applies to multi-struct forms too
+                if (d.size == 3 && !d.Q && d.simd_struct > 1) return false;  // .1d is LD1/ST1 only
             }
             d.cls = d.is_load ? InstClass::SIMD_LD1 : InstClass::SIMD_ST1;
             return true;
@@ -497,6 +521,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
         bool is_v = (inst >> 26) & 1;
         d.is_vec    = is_v;
         d.is_load   = is_v ? ((inst >> 22) & 1) : ((inst >> 22) & 1);
+        if (!pair_allocated(opc, is_v, d.is_load, false)) return false;
         d.mode      = mode_check;
         d.writeback = (mode_check == 1 || mode_check == 3);
         int16_t imm7 = static_cast<int16_t>(arm64emu::sign_extend((inst >> 15) & 0x7F, 7));
@@ -526,7 +551,8 @@ bool decode(DecodedInst& d, uint32_t inst) {
     case 0x4E: case 0x6E: case 0x4F: {
         if ((inst >> 31) & 1) return false;
         if (fp_decode::is_unallocated_advsimd_imm(inst) ||
-            fp_decode::is_unallocated_advsimd_three(inst)) {
+            fp_decode::is_unallocated_advsimd_three(inst) ||
+            fp_decode::is_unallocated_advsimd_misc(inst)) {
             d.cls = InstClass::UNKNOWN;
             return false;
         }
@@ -583,6 +609,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
             }
             d.imm16 = (inst >> 5) & 0xFFFF;
             d.hw    = (inst >> 21) & 3;
+            if (!d.sf && d.hw > 1) return false;
             d.shift = d.hw * 16;
             d.rd    = inst & 0x1F;
             return true;
@@ -597,8 +624,6 @@ bool decode(DecodedInst& d, uint32_t inst) {
         d.set_flags  = (opc == 3);
         // AND/ORR/EOR immediate can write SP; ANDS writes XZR instead.
         d.writes_sp  = (d.rd == 31 && !d.set_flags);
-        // encoding is UNALLOCATED — return UNKNOWN instead of treating it
-        // as a valid immediate of 0.
         if (!decode_bitmask_imm(d.N, d.immr, d.imms, d.sf, &d.imm_u)) {
             d.cls = InstClass::UNKNOWN;
             return false;
@@ -622,8 +647,11 @@ bool decode(DecodedInst& d, uint32_t inst) {
         d.imms = (inst >> 10) & 0x3F;
         d.rn   = (inst >> 5) & 0x1F;
         d.rd   = inst & 0x1F;
+        // N equals sf throughout the group, and a W form has no bit position above 31.
+        if (d.N != d.sf || (!d.sf && ((d.immr | d.imms) & 0x20))) return false;
         if ((inst >> 23) & 1) {
-            // EXTR. Rm shares bits[20:16] with immr.
+            // EXTR. Rm shares bits[20:16] with immr; op21 and o0 (bit 21) are 0.
+            if ((inst >> 29) & 3 || (inst >> 21) & 1) return false;
             d.rm  = (inst >> 16) & 0x1F;
             d.cls = InstClass::EXTR;
             return true;
@@ -798,9 +826,11 @@ bool decode(DecodedInst& d, uint32_t inst) {
             // number (e.g. `prfm pstl1keep,[x0,#8]` clobbered x16) and could
             // fault on an address the guest only intended to hint.
             if (!d.is_vec && d.size == 3 && d.opc_ls == 0x2) {
+                if (mode_b != 0) return false;  // a prefetch has no writeback form
                 d.cls = InstClass::HINT;
                 return true;
             }
+            if (!single_allocated(d)) return false;
             int16_t imm9 = static_cast<int16_t>(arm64emu::sign_extend((inst >> 12) & 0x1FF, 9));
             d.rn        = (inst >> 5) & 0x1F;
             d.rt        = inst & 0x1F;
@@ -837,7 +867,10 @@ bool decode(DecodedInst& d, uint32_t inst) {
                 d.acquire = (inst >> 23) & 1;
                 d.is_load = (inst >> 22) & 1;
                 d.rs      = (inst >> 16) & 0x1F;
+                // o3:opc: LDADD to LDUMIN are 0-7 and SWP is 8. The rest belong to other features (FEAT_THE's RCWCLR
+                // is 9, kAtomExclusiveOr in the IR).
                 d.atom_op = (inst >> 12) & 0xF;
+                if (d.atom_op > 8) return false;
                 d.rn      = (inst >> 5) & 0x1F;
                 d.rt      = inst & 0x1F;
                 d.cls     = InstClass::LSE_ATOMIC;
@@ -847,12 +880,14 @@ bool decode(DecodedInst& d, uint32_t inst) {
                 d.size    = (inst >> 30) & 3;
                 d.opc_ls  = (inst >> 22) & 3;
                 d.is_vec  = (inst >> 26) & 1;
+                if (!((inst >> 14) & 1)) return false;  // option: UXTW, LSL, SXTW and SXTX only
                 // PRFM (register): size==11, opc_ls==0b10, non-vector —
                 // prefetch hint, must be a NOP (see the unscaled form).
                 if (!d.is_vec && d.size == 3 && d.opc_ls == 0x2) {
                     d.cls = InstClass::HINT;
                     return true;
                 }
+                if (!single_allocated(d)) return false;
                 d.rm      = (inst >> 16) & 0x1F;
                 d.extend  = (inst >> 13) & 7;
                 d.shift   = (inst >> 12) & 1;
@@ -882,6 +917,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
             d.cls = InstClass::HINT;
             return true;
         }
+        if (!single_allocated(d)) return false;
         uint16_t imm12 = (inst >> 10) & 0xFFF;
         d.rn      = (inst >> 5) & 0x1F;
         d.rt      = inst & 0x1F;
@@ -1011,12 +1047,13 @@ bool decode(DecodedInst& d, uint32_t inst) {
                         // REV32 reverses bytes within each 32-bit word of a 64-bit reg.
                         case 2:  d.cls = d.sf ? InstClass::REV32 : InstClass::REV; return true;
                         // opcode=3: REV (64-bit only). UNALLOCATED when sf=0.
-                        case 3:  d.cls = InstClass::REV;   return true;
+                        case 3:  d.cls = InstClass::REV;   return d.sf;
                         case 4:  d.cls = InstClass::CLZ;   return true;
                         case 5:  d.cls = InstClass::CLS;   return true;
                         default: d.cls = InstClass::UNKNOWN; return false;
                     }
                 }
+                if (bit29) return false;
                 d.dp_opcode = (inst >> 10) & 0x3F;
                 d.rm        = (inst >> 16) & 0x1F;
                 d.rn        = (inst >> 5) & 0x1F;
@@ -1025,7 +1062,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
                 // X forms use sf=1; the accumulator/result remain W registers.
                 if (d.dp_opcode >= 0x10 && d.dp_opcode <= 0x17) {
                     d.imm = d.dp_opcode & 3;
-                    if (bit29 || d.sf != (d.imm == 3)) return false;
+                    if (d.sf != (d.imm == 3)) return false;
                     d.cls = InstClass::CRC32;
                     d.is_sub = (d.dp_opcode >> 2) & 1;
                     return true;
@@ -1051,6 +1088,8 @@ bool decode(DecodedInst& d, uint32_t inst) {
         d.ra     = (inst >> 10) & 0x1F;
         d.rn     = (inst >> 5) & 0x1F;
         d.rd     = inst & 0x1F;
+        // op54 (bits 30:29) is 0; the widening and high multiplies are X forms, and SMULH/UMULH have no o0.
+        if ((inst >> 29) & 3 || (d.sub_op != 0 && !d.sf) || ((d.sub_op & 3) == 2 && d.o0)) return false;
         switch (d.sub_op) {
             case 0: d.cls = d.o0 ? InstClass::MSUB   : InstClass::MADD;   break;
             case 1: d.cls = d.o0 ? InstClass::SMSUBL : InstClass::SMADDL; break;
@@ -1065,7 +1104,8 @@ bool decode(DecodedInst& d, uint32_t inst) {
     case 0x1E: {
         // Scalar FP (bit 30 clear): reject unallocated and unadvertised
         // forms here so neither engine executes them.
-        if (!(inst & (1u << 30)) && !fp_decode::is_allocated_fp_scalar(inst)) {
+        if ((!(inst & (1u << 30)) && !fp_decode::is_allocated_fp_scalar(inst)) ||
+            fp_decode::is_unallocated_advsimd_misc(inst)) {
             d.cls = InstClass::UNKNOWN;
             return false;
         }

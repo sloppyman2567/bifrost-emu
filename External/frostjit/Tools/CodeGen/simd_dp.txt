@@ -179,9 +179,8 @@ INS     0xFFE08400   0x6E000400   INS        0   ((op >> 16) & 0x0F) != 0
 # TRN1=0x0A, ZIP1=0x0E, UZP2=0x16, TRN2=0x1A, ZIP2=0x1E. Mask strips
 # Q/size/Rm/Rn/Rd and keeps U(29), bits[28:24]=01110, bit21 and opc6
 # (bits[15:10]) so each op is a distinct row — IRSUB = opc6 verbatim.
-# Guard `Q || size != 3` keeps the degenerate Q=0 1D forms (size==3) on
-# the interpreter (its `pairs < 1 -> 1` clamp reads past the 8-byte Q=0
-# operand — only the well-defined forms are mirrored natively).
+# Guard `Q || size != 3` leaves out the reserved .1D form, which decode()
+# refuses already.
 UZP1    0x3F20FC00   0x0E001800   PERMUTE    0x06   Q || size != 3
 TRN1    0x3F20FC00   0x0E002800   PERMUTE    0x0A   Q || size != 3
 ZIP1    0x3F20FC00   0x0E003800   PERMUTE    0x0E   Q || size != 3

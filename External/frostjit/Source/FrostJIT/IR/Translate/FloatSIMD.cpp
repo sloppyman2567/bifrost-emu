@@ -110,7 +110,7 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 // LD2-LD4 / ST2-ST4 multiple structures stay in the block: one guard over the whole
                 // span (any failure steps the guest instruction), a native de-interleave or
                 // interleave, then the post-index base update as ordinary IR. A register list that
-                // wraps past V31 and the .1D arrangement (undefined) keep the helper.
+                // wraps past V31 keeps the helper; decode() refuses the .1D arrangement.
                 if(!p.single && p.structure>=2 && p.structure<=4 && p.count==p.structure &&
                    unsigned(p.first)+p.count<=32 && (p.q || p.size<8)) {
                     const uint16_t base=load_arm_reg(block,d.rn,true);
@@ -350,9 +350,9 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 // to the FRINT IR op — do NOT use load_arm_reg/store_arm_reg.
                 // Those helpers allocate vregs (indices >= 33) and emit
                 // LOAD_REG/STORE_REG which access cpu.regs[] (GPR array),
-                // not cpu.v[].lo (FP array). The JIT codegen and IR executor
-                // both treat inst.dest/inst.src1 as ARM FP reg indices
-                // (0-31) and access vlo_off(idx) — same convention as
+                // not cpu.v[].lo (FP array). The JIT codegen
+                // treats inst.dest/inst.src1 as ARM FP reg indices
+                // (0-31) and accesses vlo_off(idx) — same convention as
                 // FP_BINOP/FP_UNOP. Passing vregs caused out-of-bounds
                 // writes to v[33+].lo and broke floor/ceil/round/trunc
                 // under JIT. The masked this by falling back
@@ -1252,11 +1252,9 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             case simd::Family::PERMUTE: {
                 // ZIP1/ZIP2/UZP1/UZP2/TRN1/TRN2 (permute pairs). src1 = rn,
                 // src2 = rm; imm = ct.subop = opc6 (0x06/0x0A/0x0E/0x16/
-                // 0x1A/0x1E); width = esize; flags_op = Q. The table guard
-                // `Q || size != 3` keeps the degenerate Q=0 1D forms
-                // (size==3) on the interpreter — its `pairs < 1 -> 1` clamp
-                // reads past the 8-byte Q=0 operand, so only the well-defined
-                // forms are mirrored natively.
+                // 0x1A/0x1E); width = esize; flags_op = Q. decode() refuses
+                // the reserved .1D form, and the table guard `Q || size != 3`
+                // leaves it out as well.
                 SimdBinopParams p;
                 p.subop = ct.subop;
                 p.esize = static_cast<uint8_t>(esize);

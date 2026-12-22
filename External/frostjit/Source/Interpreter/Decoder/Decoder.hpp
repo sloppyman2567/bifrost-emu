@@ -434,6 +434,38 @@ constexpr bool is_unallocated_advsimd_three(uint32_t op) {
     }
     return false;
 }
+// Reserved sizes, lanes and .1d forms in the other AdvSIMD groups, from Arm's encoding index: only those a handler
+// would run as a neighbour. Words outside these groups, and opcodes no handler knows, are left to the handlers.
+constexpr bool is_unallocated_advsimd_misc(uint32_t op) {
+    const uint32_t U = (op >> 29) & 1, Q = (op >> 30) & 1, size = (op >> 22) & 3;
+    const uint32_t imm5 = (op >> 16) & 0x1F, opcode = (op >> 12) & 0x1F;
+    const bool d1 = size == 3 && !Q;
+    if ((op & 0x9FE08400) == 0x0E000400) {            // copy; the lowest set bit of imm5 is the lane size
+        if (!(imm5 & 0xF)) return true;
+        const uint32_t lane = __builtin_ctz(imm5);
+        if (U) return !Q;                             // INS (element)
+        switch ((op >> 11) & 0xF) {
+            case 0: case 1: return lane == 3 && !Q;   // DUP
+            case 3: return !Q;                        // INS (general)
+            case 5: return lane > 1 + Q;              // SMOV
+            case 7: return Q != (lane == 3);          // UMOV
+            default: return true;
+        }
+    }
+    if ((op & 0xBF208C00) == 0x0E000800) return d1;   // UZP, TRN, ZIP
+    if ((op & 0x9F3E0C00) == 0x0E300800)              // across lanes: ADDLV, MAXV, MINV, ADDV
+        return (opcode == 0x03 || opcode == 0x0A || opcode == 0x1A || opcode == 0x1B) && size >= 2 + Q;
+    if ((op & 0x9F3E0C00) == 0x0E200800) {            // two-register miscellaneous
+        if (opcode == 0x00) return size > (U ? 1u : 2u);           // REV32, REV64
+        if (opcode == 0x01) return U || size;                      // REV16
+        return (opcode == 0x0F || opcode == 0x1F) && d1;           // FABS, FNEG, FSQRT
+    }
+    if ((op & 0x9F000400) == 0x0F000000 && size == 3 && (opcode & 3) == 1 && (opcode & 0xF) != 0xD)
+        return !Q || ((op >> 21) & 1);                // FMLA, FMLS, FMUL, FMULX by D element: no .1d, L = 0
+    if ((op & 0xDF20FC00) == 0x5E000400) return U || size || !(imm5 & 0xF);    // scalar DUP
+    if ((op & 0xFF00FC00) == 0x7E00D400) return (op & 0x00A00000) != 0x00A00000;  // scalar FABD
+    return false;
+}
 // True iff `op` is an FCMP/FCMPE encoding.
 //   bits[31:24]=0x1E, bits[23:22]=ftype, bit[21]=1, bits[15:10]=0b001000
 inline bool is_fcmp(uint32_t op) {

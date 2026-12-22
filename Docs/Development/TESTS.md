@@ -135,7 +135,7 @@ five seconds. Neither covers a signal that arrives while a guest callback runs a
 
 `make test-frost-run` runs the JIT fixtures on `frost-run` (`External/frostjit/Tests/FrostRun/`), which links only `libfrostjit.a` and uses
 only `External/frostjit/Include/FrostJIT/FrostCPU.hpp`. Each fixture runs once with the JIT and once with `--no-jit`, and passes when it exits
-0. 109 of the 134 fixtures run there. The other 25, listed in `External/frostjit/Scripts/Testing/test_frost_run.sh`, need a signal delivered
+0. 109 of the 135 fixtures run there. The other 26, listed in `External/frostjit/Scripts/Testing/test_frost_run.sh`, need a signal delivered
 to their own handler, fork, interval timers, userfaultfd or a cache directory, so they still run only under `bifrost-emu`.
 frost-run stops every thread for `mmap`, `munmap`, `mprotect` and thread creation, so the threaded fixtures there never
 change memory while other threads run translated code. `bifrost-emu` still covers that race.

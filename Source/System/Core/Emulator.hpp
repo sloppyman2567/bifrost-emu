@@ -199,10 +199,10 @@ public:
         return vdso_base_ != 0 && pc >= vdso_base_ && pc < vdso_base_ + vdso_size_;
     }
     // Execute one instruction on the given CPU. Used by the interpreter,
-    // JIT CALL_INTERP fallback, IR executor, and thread manager.
+    // JIT CALL_INTERP fallback and thread manager.
     void step(CPU& cpu) override;
     // Execute a syscall on the given CPU (reads x8 for number, x0-x5 for
-    // args, writes return to x0). Used by the IR executor for SVC.
+    // args, writes return to x0).
     void syscall(CPU& cpu) override;
     // SVC hook: invoked at the top of syscall() for EVERY guest syscall
     // (interpreter + JIT native svc both funnel through Emulator::syscall;

@@ -146,7 +146,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   - Programs that read the CPU's timer directly get the time instead of 0.
   - `dc zva` clears memory and the flag instructions (`cfinv`, `axflag`, `xaflag`) change the flags. Both did nothing before.
 - Instructions and system registers that FrostJIT doesn't support now stop the program with an illegal instruction error, as on
-  a real CPU, instead of being skipped.
+  a real CPU, instead of being skipped. The same goes for invalid ones: FrostJIT used to run many of them as a similar
+  instruction, and one kind of invalid atomic closed Bifrost itself.
 - If another program shortens a file that the guest has mapped, the guest gets the error. Bifrost used to crash.
 
 ### Library

@@ -1,8 +1,8 @@
 // Integer.cpp — ARM64 → IR translator.
 //
 // Translates each ARM64 instruction (DecodedInst) into 1+ IR micro-ops.
-// The IR is then optimized (Optimize.cpp) and either executed by
-// ops.cpp (debug) or compiled to native x86-64 code by FrostJIT.cpp.
+// The IR is then optimized (Optimize.cpp) and compiled to native x86-64
+// code by FrostJIT.cpp.
 //
 // Vreg mapping:
 //   0-30  = ARM64 X0-X30
@@ -20,9 +20,8 @@
 //     emits LOAD_REG / STORE_REG ops. This is what lets the optimizer
 //     cache values across instructions.
 //   - 32-bit ARM64 ops (sf=0) emit an explicit ZEXT after the ALU op
-//     so the high 32 bits are zeroed. The ZEXT-removal peephole is
-//     currently DISABLED (Optimize.cpp Pass 3: codegen uses 64-bit
-//     ops that don't zero-extend), so ZEXTs are kept.
+//     so the high 32 bits are zeroed. Optimize.cpp (Pass 0b) drops the
+//     ones whose input already fits.
 #include "FrostJIT/IR/Builder.hpp"        // emit/load_imm/swar helpers + g_alloc
 #include "FrostJIT/IR/IR.hpp"      // public IR types
 #include "FrostJIT/Runtime/ExecutionContext.hpp"

@@ -412,7 +412,7 @@ void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,
         // intact for later readers.
         //
         // If src1 is cached in a reg OTHER than RAX, RAX's occupant (possibly a dirty vreg) must be spilled BEFORE
-        // `emit_mov_reg(RAX, s)` overwrites it: losing it printed printf("%f", 3.14) as "2.000000" under BIFROST_ENABLE_FWD=1
+        // `emit_mov_reg(RAX, s)` overwrites it: losing it printed printf("%f", 3.14) as "2.000000"
         // (the bfxil result holding x1's low 48 bits sat in RAX and was clobbered by the FMOV_G2F that copies x9 to v[0].lo).
         int s = ensure_vreg(src1, RAX);
         // ── FP-cache path (FMOV_G2F only — lo half): ────────────────

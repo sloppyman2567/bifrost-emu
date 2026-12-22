@@ -691,10 +691,10 @@ bool FrostJIT::fp_cache_may_enable(const IRBlock& block) {
                 fp_touch(inst.src1, fp_use);
                 break;
             case IROp::LOAD_REG:
-                if (inst.is_fp_load()) fp_touch(inst.src1, fp_use);  // sf=1: load_fp_reg
+                if (inst.is_fp_load()) fp_touch(inst.src1, fp_use);
                 break;
             case IROp::STORE_REG:
-                if (inst.is_fp_store()) fp_touch(inst.dest, fp_use);  // sf=1: store_fp_reg
+                if (inst.is_fp_store()) fp_touch(inst.dest, fp_use);
                 break;
             default:
                 break;  // GPR-only / call — no FP regs

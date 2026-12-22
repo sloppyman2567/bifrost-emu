@@ -11,10 +11,8 @@
 //   4. Store-load forwarding — if a STORE_REG writes a vreg that is
 //                           immediately read back by the next LOAD_REG,
 //                           reuse the vreg.
-//   5. Peephole           — DISABLED: ZEXT after an op that already
-//                           zero-extends would be removed, but codegen
-//                           uses 64-bit ops that DON'T zero-extend, so
-//                           removing it would be incorrect (see Pass 3).
+//   5. Zero extension     — a ZEXT whose input provably fits becomes a
+//                           copy (Pass 0b).
 //
 // sink_flag_setters() runs after it and moves a compare or test next to the
 // op that reads its flags.
@@ -287,8 +285,6 @@ void optimize_ir(IRBlock& block) {
     // (they clear the caches and the pending dead stores), so those blocks
     // keep forwarding on both sides of the op.
     static bool fwd_off_ = dbg().no_fwd;
-    // (legacy BIFROST_ENABLE_FWD=1 is accepted and means on, which is now
-    // the default — it only matters if some script still exports it.)
     bool fwd_requested = !fwd_off_;
     // BIFROST_FWD_RANGES bisects FWD bugs by block start address.
     const auto& fwd_ranges = dbg().fwd_ranges;
@@ -861,7 +857,7 @@ void optimize_ir(IRBlock& block) {
                 // STORE_REG — mirroring FP_F2I. The arm_reg_cache MUST be
                 // updated or a subsequent LOAD_REG of `dest` substitutes a
                 // stale cached vreg holding the pre-UMOV value. This broke
-                // `jit_neon`'s umov tests under BIFROST_ENABLE_FWD=1.
+                // `jit_neon`'s umov tests.
                 invalidate_vreg_in_cache(inst.dest);
                 if (inst.dest <= 31) arm_reg_cache.set(inst.dest, inst.dest);
                 consts.clear(inst.dest);
@@ -913,10 +909,9 @@ void optimize_ir(IRBlock& block) {
     // exists with NO intervening LOAD_REG of R or CALL_INTERP/SVC (either
     // of which could observe the first store). The first store is NOP'd.
     //
-    // Most effective when combined with arm_reg_cache load-forwarding
-    // (BIFROST_ENABLE_FWD=1): without it, the intervening LOAD_REGs are
-    // still present and this pass is mostly a no-op. It's still correct
-    // to run, just less impactful. Disable with BIFROST_NO_DSE=1.
+    // It needs the load-forwarding above: with BIFROST_NO_FWD=1 the
+    // intervening LOAD_REGs are still present and it finds little.
+    // Disable with BIFROST_NO_DSE=1.
     static bool no_dse_ = dbg().no_dse;
     if (repeated_store && !no_dse_) {
         dse_pass();
@@ -999,14 +994,6 @@ void optimize_ir(IRBlock& block) {
         ++out;
     }
     block.insts.resize(out);
-    // Pass 3: peephole — (disabled for now).
-    // The original idea was to drop redundant ZEXT after ALU ops in
-    // 32-bit mode, since x86 32-bit ops zero-extend. But our codegen
-    // currently uses 64-bit ops, which DON'T zero-extend. So removing
-    // the ZEXT would be incorrect. We leave ZEXT in place and let the
-    // codegen emit an explicit AND mask.
-    // TODO: re-enable this peephole once the codegen uses 32-bit ops
-    // for sf=0 ARM64 instructions.
 }
 // ── Compare and test next to their reader ──────────────────────────────
 void sink_flag_setters(IRBlock& block) {

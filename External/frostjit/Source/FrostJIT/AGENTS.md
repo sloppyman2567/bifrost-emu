@@ -308,7 +308,7 @@ A new history section can make an older "not measured" or "next section" line wr
   conversion. Reserve both U64 scratch registers before the split. `BodyFlow::U64Conversion` checks
   that JNS targets the small conversion after JMP and JMP skips just that conversion.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`
-  helper that still serves the replicate loads (`LD2R`-`LD4R`), `.1D` and register lists that wrap past V31. The translator emits the
+  helper that still serves the replicate loads (`LD2R`-`LD4R` and `LD1R` `.1d`) and register lists that wrap past V31. The translator emits the
   post-index base update as separate IR after it, so the op itself never writes a GPR. Its guard covers the whole span with
   software checks and steps the guest instruction on any failure, and `compile_ir_inst` emits it before the vector cache is
   switched off (`struct_guard_emitted_`): the fault exit publishes dirty pinned vectors only while the cache is active.

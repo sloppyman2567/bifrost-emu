@@ -2,6 +2,32 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## The decoder refuses what Arm leaves unallocated (2026-12-22)
+
+An audit of the IR layer found no wrong result in its passes, but the decoder in front of them ran many invalid words as the
+instruction next to them. The worst were atomics, whose `o3:opc` field was never checked:
+
+- 9 (FEAT_THE's `RCWCLR`) equals `kAtomExclusiveOr`, the IR's own fused loop, so the JIT set bits in guest memory.
+- 11 indexed past a table of x86 opcodes in the emitter. The JIT ran an invalid instruction and the host process died.
+- A `W` bitfield with a bit position above 31 trapped in the interpreter and ran in the JIT.
+
+`decode()` now holds the allocation rules of the data processing, load/store and atomic groups, and the interpreter's own bitfield
+check is gone. Every word with `Rd = 1`, `Rn = 2` was tried, and again with registers 0/31 and 30/5:
+
+| `Rd = 1`, `Rn = 2` | Accepted before | Accepted now | Newly refused |
+|---|---:|---:|---:|
+| Data processing | 764,194 | 513,399 | 250,795 |
+| Loads, stores and atomics | 721,920 | 457,918 | 264,002 |
+
+A Galaxy S24 FE (Exynos 2400e, Linux 6.1) raised SIGILL on every newly refused word but 12,288. Those are `STGP`, which is part of
+FEAT_MTE; Bifrost doesn't advertise that. It ran every word still accepted but 3,072 per register choice: pair loads with
+`Rt == Rt2`, which Arm leaves to the CPU. Branches and system instructions were not part of this sweep.
+
+In 251 million words from 1,863 ARM64 files (15.2 million different ones), nothing in real code was newly refused. The words that
+were sit in data inside code sections or in fixtures that test for the trap.
+
+The IR validator no longer rejects `FCVTAU`: ties-away rounding is valid for the unsigned form too.
+
 ## Shorter access to guest state and a smaller return lookup (2026-12-21)
 
 In Umamusume the main thread waited for code 26% to 31% of its cycles, with 34 to 39 L1 instruction cache misses per 1,000
