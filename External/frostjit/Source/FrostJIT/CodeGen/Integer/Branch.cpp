@@ -64,11 +64,14 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
         spent = emit_jcc_rel32_placeholder(0xE);            // jle
     }
     if (!mt_active()) {
-        // Nothing else returns an ST self-loop to the dispatcher, so it polls the epoch like MT code: a stop request,
-        // a queued host signal or, once the process is multithreaded, the ticker advances it (Preemption.hpp). The
-        // slot is the poll's `je rel32`: make_block_entry points it at the body, and a moved epoch falls into the
-        // caller's exit. Unpatched (rel32 0, or zeroed by differential replay) it falls into that exit either way.
-        emit_preempt_compare(CPU_REG, RAX);
+        // Nothing else returns an ST self-loop to the dispatcher: a stop request or a queued host signal has to
+        // (Preemption.hpp). The back edge reads the poll page and jumps, and a protected page takes the read to the caller's
+        // exit, right after the jump. Without a page it polls the epoch like MT code, and a moved epoch falls into that
+        // exit. The slot is the jump, or the poll's `je`: make_block_entry points its rel32 at the body. Unpatched (rel32 0,
+        // or zeroed by differential replay) it falls into the exit either way.
+        const bool page = can_read_poll_page();
+        if (page) emit_poll_page_read(RAX);
+        else emit_preempt_compare(CPU_REG, RAX);
         // The loop-layout reconcile belongs only to the patched edge: the
         // caller's exit assumes the layout at the branch.
         // emit_selfloop_reconcile_stub() places the reconcile after that exit
@@ -76,7 +79,9 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
         selfloop_patch_off_ = code_buf_used_;
         selfloop_target_off_ = block_body_start_off_;
         selfloop_reconcile_after_ = true;
-        emit_byte(0x0F); emit_byte(0x84); emit_u32(0);  // je rel32
+        if (page) { emit_byte(0x48); emit_byte(0xE9); }  // jmp rel32 with an idle prefix, so its rel32 is where the je has it
+        else { emit_byte(0x0F); emit_byte(0x84); }       // je rel32
+        emit_u32(0);
         if (spent != SIZE_MAX) patch_jcc_rel32(spent, static_cast<int32_t>(code_buf_used_ - (spent + 6)));
         return true;
     }
@@ -379,8 +384,8 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             }
             // ── Self-loop chaining (mirrors BRCOND) ──
             // A CBZ/CBNZ while-loop (bench_mips's counter loop, GCC
-            // vectorized memchr/strchr) gets the self-loop slot (ST: the epoch
-            // poll's je) patched to the block body start, skipping the dispatcher and
+            // vectorized memchr/strchr) gets the self-loop slot (ST: the
+            // back edge's jump) patched to the block body start, skipping the dispatcher and
             // prologue every iteration. This is ALSO required for loop-
             // carried pinning: deferred pins only persist when the back-edge
             // jumps to the body — a taken path returning to the dispatcher
@@ -615,8 +620,8 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
 
             }
             // ── Self-loop chaining ──
-            // If the taken target is the block's own start PC, emit the epoch
-            // poll and its `je rel32` placeholder. After the block is fully compiled,
+            // If the taken target is the block's own start PC, emit the back
+            // edge and its patchable rel32 (emit_selfloop_backedge). After the block is fully compiled,
             // make_block_entry patches this slot to jump directly to the block
             // body start, creating a tight loop that skips the epilogue,
             // dispatcher, and prologue. This is the single biggest win for

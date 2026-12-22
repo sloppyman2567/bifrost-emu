@@ -41,9 +41,9 @@ to switch register contexts, including the guest thread pointers. Restoring
 registers leaves the guest mappings intact.
 
 FrostJIT normally installs process-wide SIGSEGV and SIGBUS handlers to recover
-guest memory faults. If your host needs to own those handlers, set
+guest memory faults and to end a loop when you call `stop()`. If your host needs to own those handlers, set
 `BIFROST_JIT_SOFTWARE_GUARD=1` before the first CPU is created. This selects
-explicit memory checks. See the [JIT guide](JIT.md#standalone-cpu-library)
+explicit memory checks and a check on every pass of a loop. See the [JIT guide](JIT.md#standalone-cpu-library)
 for event and instruction budget details. Run `make test-frost-cpu` to test both
 chain layouts.
 

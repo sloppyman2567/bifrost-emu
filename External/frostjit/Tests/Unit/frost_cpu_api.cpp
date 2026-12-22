@@ -6,6 +6,7 @@
 #include "FrostJIT/frost_cpu.h"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/IR/Builder.hpp"
+#include "FrostJIT/Runtime/PollPage.hpp"
 #include <atomic>
 #include <barrier>
 #include <cfenv>
@@ -597,16 +598,13 @@ static void test_jit_and_events() {
 }
 
 // stop() from another thread must end run() in a translated loop that never
-// leaves on its own: the cycle's only way back to the dispatcher is the epoch
-// poll on its backward edge (a self-loop back edge, a chained fall-through or
-// taken slot), and a loop inside a BL callee also has generated frames to unwind.
-static void test_stop_from_thread() {
+// leaves on its own: the cycle's only way back to the dispatcher is its backward
+// edge (a self-loop back edge, a chained fall-through or taken slot), and a loop
+// inside a BL callee also has generated frames to unwind. The loops:
+static constexpr uint64_t kStopLoops[] = {0x10000, 0x10010, 0x10020, 0x10040};
+static void map_stop_loops(CPU& cpu) {
     const uint32_t cbz_x2_self = 0xB4000002u;    // cbz x2, . (x2 stays 0)
     const uint32_t cbz_x2_back20 = 0xB4FFFF62u;  // cbz x2, .-0x14
-    struct Case { const char* name; uint64_t entry; } cases[] = {
-        {"unconditional loop", 0x10000}, {"cbz to itself", 0x10010}, {"loop in a BL callee", 0x10020},
-        {"jump, then backward cbz", 0x10040}};
-    CPU cpu;
     CHECK(cpu.map(0x10000, 0x1000, ReadWrite));
     const uint32_t loop[] = {add_x_imm(0, 0, 1), b_rel(-4)};
     const uint32_t call[] = {bl_rel(0x10), svc()};
@@ -620,6 +618,14 @@ static void test_stop_from_thread() {
     CHECK(cpu.write(0x10040, head, sizeof(head)));
     CHECK(cpu.write(0x10050, tail, sizeof(tail)));
     CHECK(cpu.protect(0x10000, 0x1000, ReadExec));
+}
+
+static void test_stop_from_thread() {
+    struct Case { const char* name; uint64_t entry; } cases[] = {
+        {"unconditional loop", kStopLoops[0]}, {"cbz to itself", kStopLoops[1]}, {"loop in a BL callee", kStopLoops[2]},
+        {"jump, then backward cbz", kStopLoops[3]}};
+    CPU cpu;
+    map_stop_loops(cpu);
     for (const Case& c : cases) {
         cpu.reset();
         cpu.set_pc(c.entry);
@@ -640,6 +646,105 @@ static void test_stop_from_thread() {
         if (r != ExitReason::Stopped) std::fprintf(stderr, "FAIL: %s: reason %d\n", c.name, int(r));
         CHECK(r == ExitReason::Stopped);
     }
+}
+
+// Many stops at random moments of a run, from its first instruction on, so that they meet every step of the dispatcher's own
+// request handling.
+static void test_stop_races() {
+    constexpr uint64_t kStops = 20000;
+    const uint32_t stub[] = {0xF9000083, 0xD61F00A0};  // str x3, [x4] (the guest runs from here on); br x5
+    CPU cpu;
+    map_stop_loops(cpu);
+    CHECK(cpu.map(0x20000, 0x2000, ReadWrite));
+    CHECK(cpu.write(0x20000, stub, sizeof(stub)));
+    CHECK(cpu.protect(0x20000, 0x1000, ReadExec));
+    auto* const running = static_cast<std::atomic<uint64_t>*>(cpu.host_write_ptr(0x21000, 8));
+    CHECK(running);
+    if (!running) return;
+    std::atomic<uint64_t> stopped{0};
+    std::thread stopper([&] {
+        uint32_t random = 1;
+        for (uint64_t run = 1; run <= kStops; ++run) {
+            while (running->load(std::memory_order_acquire) != run) std::this_thread::yield();
+            random = random * 1664525 + 1013904223;
+            for (uint32_t n = (random >> 16) % (run % 2 ? 64 : 8192); n; --n) std::atomic_signal_fence(std::memory_order_seq_cst);
+            cpu.stop();
+            for (int i = 0; i < 5000 && stopped.load() < run; ++i) {
+                if (i < 1000) std::this_thread::yield();
+                else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (stopped.load() < run) {
+                std::fprintf(stderr, "FAIL: run() did not return after stop() number %llu\n", (unsigned long long)run);
+                std::_Exit(1);
+            }
+        }
+    });
+    // Protecting the poll page waits behind other changes of the address space, which makes the gaps that a stop can fall into wider.
+    std::thread mapper([&] {
+        while (stopped.load() < kStops) {
+            constexpr size_t kBytes = 256 << 10;
+            void* p = ::mmap(nullptr, kBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
+            if (p != MAP_FAILED) ::munmap(p, kBytes);
+            std::this_thread::sleep_for(std::chrono::microseconds(20));  // or the others hardly get a turn
+        }
+    });
+    for (uint64_t run = 1; run <= kStops; ++run) {
+        cpu.reset();
+        cpu.set_x(3, run);
+        cpu.set_x(4, 0x21000);
+        cpu.set_x(5, kStopLoops[run % 4]);
+        cpu.set_pc(0x20000);
+        const ExitReason r = cpu.run();
+        stopped = run;
+        if (r != ExitReason::Stopped) { CHECK(r == ExitReason::Stopped); break; }
+    }
+    if (stopped.load() < kStops) std::_Exit(1);  // the threads still wait
+    stopper.join();
+    mapper.join();
+}
+
+// The page itself: a request protects an attached page and leaves a detached one alone, also one it was about to protect. By then
+// the memory belongs to something else.
+static void test_poll_page() {
+    using arm64emu::PollPage;
+    int fds[2];
+    CHECK(::pipe(fds) == 0);
+    void* const memory = ::mmap(nullptr, PollPage::kBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(memory != MAP_FAILED);
+    auto* const page = static_cast<uint8_t*>(memory);
+    const auto readable = [&] {  // the kernel reads it, so a protected page is an error here and not a fault
+        char byte;
+        return ::write(fds[1], page, 1) == 1 && ::read(fds[0], &byte, 1) == 1;
+    };
+    {
+        PollPage poll;
+        CHECK(poll.attach(page));
+        CHECK(readable() && !poll.armed());
+        PollPage::arm_all();
+        CHECK(!readable() && poll.armed());
+        poll.disarm();
+        CHECK(readable() && !poll.armed());
+        poll.hold();
+        CHECK(!readable());
+    }
+    std::atomic<bool> done{false};
+    std::vector<std::thread> requests;
+    for (int i = 0; i < 3; ++i) requests.emplace_back([&] { while (!done.load()) PollPage::arm_all(); });
+    int touched = 0;
+    for (int i = 0; i < 20000; ++i) {
+        {
+            PollPage poll;
+            CHECK(poll.attach(page));
+        }
+        CHECK(::mprotect(page, PollPage::kBytes, PROT_READ | PROT_WRITE) == 0);
+        for (int look = 0; look < 3; ++look) touched += !readable();
+    }
+    done = true;
+    for (auto& t : requests) t.join();
+    CHECK(touched == 0);
+    ::munmap(memory, PollPage::kBytes);
+    ::close(fds[0]);
+    ::close(fds[1]);
 }
 
 static void test_state() {
@@ -732,6 +837,8 @@ int main() {
     test_guest_abi();
     test_jit_and_events();
     test_stop_from_thread();
+    test_stop_races();
+    test_poll_page();
     test_state();
     test_shared_vcpus();
     test_host_mapping();

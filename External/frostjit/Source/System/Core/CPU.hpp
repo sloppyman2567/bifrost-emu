@@ -83,7 +83,8 @@ public:
     void* jit_ibl_table = jit_no_targets();
     // Host-only: the preemption epoch this CPU last observed at a dispatch
     // boundary (jit_grant_lease). Polled read-only by backward edges and
-    // self-loops; a bumped global epoch returns the thread to the dispatcher.
+    // self-loops (single-thread ones only without a poll page, PollPage.hpp);
+    // a bumped global epoch returns the thread to the dispatcher.
     uint32_t jit_epoch_seen = 0;
     // NZCV in the image x86 `lahf; seto al` leaves in AX, so generated code
     // stores it in three instructions and reloads it with `add al, 0x7f; sahf`:

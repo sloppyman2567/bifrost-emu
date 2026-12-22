@@ -237,9 +237,11 @@ A single-threaded JIT can patch jumps to chain blocks. On the first transition t
 execution it retires those translations. From then on published instructions aren't patched;
 an edge reads its target from an atomic data cell. Retirement unlinks edges, and backward edges
 and indirect dispatch poll for interruption so guest threads can return to the runtime.
-Single-threaded code polls the same counter on patched backward edges and self-loops. A queued
-host signal or `frost::CPU::stop()` advances it, so a spinning loop returns to the runtime even
-without the ticker that multithreaded code uses.
+Single-threaded code reads a page next to the code on patched backward edges and self-loops, and
+ignores the value. A queued host signal or `frost::CPU::stop()` takes away the page's read
+permission; the next read faults, and the fault handler sends the loop to its normal exit. Where
+no fault handler is installed, single-threaded code polls the counter too.
+See [PollPage.hpp](../Source/FrostJIT/Runtime/PollPage.hpp).
 An indirect branch looks up its target in the current thread's table. It uses
 masked PC bits as a scaled index and compares the full guest address before chaining.
 Inside a nested call the CPU points at an empty table instead, so the return reaches its caller.

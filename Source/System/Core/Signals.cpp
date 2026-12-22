@@ -1031,7 +1031,7 @@ void Emulator::queue_host_signal(const CPU::PendingSig& signal) {
         return;
     }
     // A single-thread guest may be spinning in a JIT self-loop, which leaves
-    // only when the epoch moves; the run loop drains the queue on that tick.
+    // only on such a request; the run loop drains the queue then.
     jit_request_preemption();
 }
 // ── Guard-page fault reporter (BIFROST_GUARD_ALLOCS=1) ─────────────────

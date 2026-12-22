@@ -2,8 +2,8 @@
 // spins in a translated loop.
 //
 // The loop `while (!flag) {}` is one block that branches to itself. Under the
-// JIT it returns to the dispatcher only when the preemption epoch moves, which
-// the host signal handler does after queueing the signal; without that the
+// JIT it returns to the dispatcher only on a preemption request, which the
+// host signal handler makes after queueing the signal; without that the
 // alarm never runs its handler and the program hangs. The second spin sits in
 // a function called through a pointer, so the loop also runs below a call.
 //

@@ -7,15 +7,17 @@
 // once the process runs a second vCPU, so signals, group exits and other
 // dispatcher work are never starved by a native loop.
 //
-// ST code polls the same epoch on backward chain edges and self-loop back
-// edges (indirect-branch probes keep a 256-edge budget). Without a ticker the
-// epoch moves when code is retired or replaced and on jit_request_preemption
-// (a queued host signal, frost::CPU::stop). A request also bumps its own
+// ST code leaves its backward chain edges and self-loop back edges through a
+// protected page (PollPage.hpp), or polls the same epoch where it has none
+// (indirect-branch probes keep a 256-edge budget). Without a ticker the
+// epoch moves, and the page is protected, when code is retired or replaced
+// and on jit_request_preemption (a queued host signal, frost::CPU::stop). A request also bumps its own
 // counter. run_block checks it after taking its lease, so a request that lands
 // outside generated code is not absorbed by that lease; jit_call_helper checks
 // it before re-entering a callee and unwinds the generated frames above it, so
 // the depth-0 dispatcher handles the request.
 #pragma once
+#include "FrostJIT/Runtime/PollPage.hpp"
 #include "System/Core/CPU.hpp"
 #include <atomic>
 #include <cstdint>
@@ -41,11 +43,12 @@ inline void jit_grant_lease(CPU& cpu) {
 // Start the process-wide ticker (idempotent).
 void jit_start_preempt_ticker();
 // Make every vCPU's generated code return to its dispatcher at its next poll.
-// Async-signal-safe (lock-free atomic adds). Callers publish what they want
+// Async-signal-safe (lock-free atomics and mprotect). Callers publish what they want
 // handled (a queued signal or an atomic stop request) before calling it.
 inline void jit_request_preemption() {
     g_jit_preempt_requests.fetch_add(1, std::memory_order_relaxed);
     g_jit_preempt_epoch.fetch_add(1, std::memory_order_release);
+    PollPage::arm_all();
 }
 // After jit_grant_lease: true once for each new request since this CPU last
 // looked, so the dispatcher hands it to its caller before running code.

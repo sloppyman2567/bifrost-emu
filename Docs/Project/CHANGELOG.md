@@ -132,6 +132,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
   fast. Umamusume does this constantly.
 - Setting one lane of a vector and adding neighbouring lanes, which Unity uses for 3D math, run directly instead of
   through a slower helper. They're 7 to 15 times faster.
+- Loops in single-threaded programs run faster again. Since 2.1.0 every pass checked for signals such as Ctrl-C; now a signal
+  stops the loop by itself. CoreMark uses about 3% fewer CPU cycles, as fast as in 2.0.1.
 - Code that compares something, does a little math and then branches needs less bookkeeping. Copies of one Umamusume loop ran
   1% to 17% faster.
 - More values stay in registers around vector code, conversions, conditional selects, shifts, loop counters and short calls,

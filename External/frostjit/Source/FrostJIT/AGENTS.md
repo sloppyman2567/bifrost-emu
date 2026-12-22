@@ -533,9 +533,9 @@ A new history section can make an older "not measured" or "next section" line wr
   Changes of PC/stop state must return to the dispatcher through the proper exit.
 - Native BL/BLR calls honor exit-group, callback stop sentinels and bounded host
   call depth; unwind without restoring stale caller state.
-- A single-thread self-loop back-edge is the epoch poll's patchable `je rel32` slot, patched to the body
-  or, when the demand-slot layout needs reconciling, to `emit_selfloop_reconcile_stub`'s
-  out-of-line stub. Reconcile code must never precede the slot: a moved epoch, an unpatched
+- A single-thread self-loop back-edge is a patchable `jmp rel32` slot behind the poll-page read (the epoch poll's `je rel32`
+  without a page), patched to the body or, when the demand-slot layout needs reconciling, to `emit_selfloop_reconcile_stub`'s
+  out-of-line stub. Reconcile code must never precede the slot: a protected page, a moved epoch, an unpatched
   slot and differential replay (which zeroes the rel32) all fall into the exit emitted for the
   layout at the branch. The MT edge orders its checks before the reconcile for the same reason.
 - Use actual reservation bounds via the shared window-limit helpers
@@ -579,17 +579,22 @@ A new history section can make an older "not measured" or "next section" line wr
   Forward static edges carry no poll. MT `BL` calls through a revocable cell.
   A test that expects an MT indirect branch to chain must allow for the ticker ending the lease between the grant and
   the probe, which exits to the dispatcher with correct state (`jit_mt_publication` retries when the epoch moved).
-- ST code polls the same epoch on backward chain slots (`emit_st_slot_poll`, R11 scratch, in front of the slot) and on
-  self-loop back edges (RAX scratch, loaded with one `mov eax,[moffs64]`); ST IBL probes keep the 256-edge budget.
+- ST code reads the poll page (`Runtime/PollPage.hpp`) on backward chain slots (`emit_st_slot_poll`, R11, in front of the slot) and on
+  self-loop back edges (RAX). A request protects the page, and the fault handler goes on `kPollExit` (12) bytes after the read, so keep
+  the read plus the slot that long and the exit right behind them. `run_block` and `jit_call_helper` unprotect it before
+  `jit_take_request`, never after: a request in between would be lost. `detach` it before unmapping the code: a request may be running on
+  another thread. `invalidate_dispatch_cache` protects it too while ST code is on the stack (`StCodeScope`), and `enter_multithreaded`
+  for good. Recordings, a JIT without fault sites, the slots under `BIFROST_NO_CHAIN_SKIP=1` and `BIFROST_NO_POLL_PAGE=1` compare the
+  epoch instead (one `mov eax,[moffs64]` with RAX). ST IBL probes keep the 256-edge budget.
   ST self-loops keep the normal branch layout: the MT inverted one measured 4.6% more CoreMark cycles there (JIT history,
   2026-12-18).
-  `enter_multithreaded` leaves ST self-loop slots patched, so the ticker bounds those loops too. Without a ticker the epoch
+  `enter_multithreaded` leaves ST self-loop slots patched; the held page (or the ticker) ends those loops. Without a ticker the epoch
   moves on retirement and on `jit_request_preemption` (`queue_host_signal`, `frost::CPU::stop`), which also counts the request
   in `g_jit_preempt_requests`: `run_block` takes it right after the lease (`jit_take_request`) and returns before running code,
   and `jit_call_helper` takes it before re-entering a callee and sets `jit_dispatch_requested`, so nested generated frames
   unwind to the depth-0 dispatcher. A dispatch loop that can run above live generated frames (the SDL callback loop in
   `call_guest_function_impl`) clears `jit_dispatch_requested` on every pass. `frost_cpu_api` (stop from another thread, four
-  loop shapes, both chain layouts, part of `make verify`) and `alarm_spin` (a signal ending a spin in `main` and in a called
+  loop shapes, also at random moments, the page itself, both chain layouts, part of `make verify`) and `alarm_spin` (a signal ending a spin in `main` and in a called
   function) cover it.
 - `IblTable::resize` sets `pc_mask = mask << 2`. Only the table index may use a 32-bit
   PC. The probe compares the full target and keeps the same scaled address through the

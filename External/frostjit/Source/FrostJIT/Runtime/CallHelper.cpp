@@ -93,6 +93,7 @@ extern "C" uint64_t jit_call_helper(CPU* cpu, ExecutionContext* emu, uint64_t ta
             int ic = 0;
             auto fn = jit->lookup_call_target(*emu, cpu->pc, ic);
             if (fn) {
+                if (__builtin_expect(jit->poll_page_.armed(), 0) && !jit->mt_active()) jit->poll_page_.disarm();
                 jit_grant_lease(*cpu);
                 // A request (Preemption.hpp) is handled by the depth-0 dispatcher: unwind the generated frames that
                 // called this helper, as a debugger stop does, instead of running the callee again.
@@ -111,6 +112,7 @@ extern "C" uint64_t jit_call_helper(CPU* cpu, ExecutionContext* emu, uint64_t ta
                 if (__builtin_expect((++FrostJIT::tls_stat_exec_ & 0xFFFF) == 0, 0)) jit->flush_stat_tls(cpu);
                 {
                     const GuestFloatScope float_scope(*cpu);
+                    const FrostJIT::StCodeScope st_scope(*jit);
                     cpu->pc = fn(cpu, emu);
                 }
                 if (dbg_call_trace_) {

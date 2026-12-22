@@ -224,6 +224,7 @@ void FrostJIT::release_resources() {
     jit_disabled_.store(true, std::memory_order_relaxed);
     code_budget_exhausted_ = true;
     // The fault handler tests fault_sites_ before it reads anything else.
+    poll_page_.detach();
     destroy_fault_recovery();
     fault_sites_ = nullptr;
     fault_chunks_ = nullptr;
@@ -231,7 +232,7 @@ void FrostJIT::release_resources() {
     for (auto& compiler : compilers_) compiler.reset();
     free_compilers_.clear();
     if (code_buf_) {
-        munmap(code_buf_, code_buf_limit_);
+        munmap(code_buf_, code_buf_limit_ + PollPage::kBytes);
         code_buf_ = nullptr;
         code_buf_used_ = 0;
         code_next_lease_ = 0;

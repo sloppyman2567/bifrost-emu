@@ -125,11 +125,13 @@ Bifrost leaves Android signal restart behavior unchanged.
 ### Signals and `stop()` during a JIT loop (2026-12-18)
 
 `Tests/Apps/test_alarm_spin.c` (`run_tests.sh` entry `alarm_spin`) sets an alarm and spins in `main` until its handler runs,
-then does the same inside a called function. Without the single-threaded epoch poll the JIT run never got the signal; it now
+then does the same inside a called function. A JIT without a way to stop single-threaded loops never gets the signal; the test
 passes in about two seconds with and without the JIT. `External/frostjit/Tests/Unit/frost_cpu_api.cpp` (`make test-frost-cpu`, part of `make verify`
-and run in both chain layouts) calls `frost::CPU::stop()` from a second thread while `run()` spins in four loop shapes (an
+run in both chain layouts and with `BIFROST_NO_POLL_PAGE=1`) calls `frost::CPU::stop()` from a second thread while `run()` spins in four loop shapes (an
 unconditional loop, a `cbz` to itself, a loop in a called function and a loop across two blocks) and expects `Stopped` within
-five seconds. It also checks that `instr_will_call_interp` gives the translator's answer for a few float and narrowing forms. Neither covers a signal that arrives while a guest callback runs above live generated frames.
+five seconds. It then stops the same loops 20,000 times at random moments, which catches most runs of a dispatcher that unlocks the
+poll page after it looked for requests, and checks the page itself: requests from three threads must leave a detached page alone.
+It also checks that `instr_will_call_interp` gives the translator's answer for a few float and narrowing forms. Neither covers a signal that arrives while a guest callback runs above live generated frames.
 
 ### The CPU core's own runner (2026-12-18)
 

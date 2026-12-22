@@ -145,7 +145,7 @@ struct BlockEntry {
     uint32_t reg_pass = 0;          // 1 + index into reg_pass_ (register passing, RegisterPassing.cpp); 0: none
     uint32_t chain_patch_off = 0;   // offset of the 5-byte chain slot in code_buf_
     uint32_t taken_chain_patch_off = 0;   // offset of the taken-path slot
-    uint32_t selfloop_patch_off = 0;  // ST `je rel32` slot or MT guarded body edge
+    uint32_t selfloop_patch_off = 0;  // ST `jmp`/`je rel32` slot or MT guarded body edge
     uint32_t emitted_bytes = 0;    // actual host code size
     int     instr_count = 0;      // number of ARM64 instructions in this block
     int     interp_only_count = 0; // number of ARM instructions to step for interp_only blocks

@@ -46,6 +46,7 @@ struct CoreDebugFlags {
     uint32_t carry_after = 2048;  // BIFROST_CARRY_AFTER=N: with Carry, a new block is translated the Lean way and again with Carry after N entries (0: with Carry at once)
     bool no_reg_pass_partial = false;  // BIFROST_NO_REG_PASS_PARTIAL: an edge that covers only some entry registers enters the plain entry
     bool no_side_exit = false;  // BIFROST_NO_SIDE_EXIT: a loop whose only inner branches are CBZ/CBNZ exits stays split into blocks
+    bool no_poll_page = false;  // BIFROST_NO_POLL_PAGE: single-thread loops compare the preemption epoch instead of reading the poll page
     bool no_selfloop = false;  // BIFROST_NO_SELFLOOP: keep self-loop blocks as ordinary blocks (no pinned loop body)
     bool no_native_libc = false;  // BIFROST_NO_NATIVE_LIBC: run the guest's own memcpy/memmove/memset (no host-native path)
     bool no_vec_cache = false;  // BIFROST_NO_VEC_CACHE: no cached vector registers across instructions (A/B control)
@@ -224,6 +225,7 @@ struct CoreDebugFlags {
         f.no_carry_follow = env("BIFROST_NO_CARRY_FOLLOW");
         if (const char* after = std::getenv("BIFROST_CARRY_AFTER")) f.carry_after = static_cast<uint32_t>(std::min<unsigned long>(std::strtoul(after, nullptr, 10), 1u << 30));
         f.no_side_exit = env("BIFROST_NO_SIDE_EXIT");
+        f.no_poll_page = env("BIFROST_NO_POLL_PAGE");
         f.no_selfloop = env("BIFROST_NO_SELFLOOP");
         f.no_native_libc = env("BIFROST_NO_NATIVE_LIBC");
         f.no_vec_cache = env("BIFROST_NO_VEC_CACHE");

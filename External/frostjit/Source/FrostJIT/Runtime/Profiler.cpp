@@ -60,7 +60,7 @@ FrostJIT::FrostJIT() {
     int initial_prot = disable_wex
         ? (PROT_READ | PROT_WRITE | PROT_EXEC)
         : (PROT_READ | PROT_WRITE);
-    void* p = mmap(nullptr, code_buf_limit_, initial_prot,
+    void* p = mmap(nullptr, code_buf_limit_ + PollPage::kBytes, initial_prot,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) {
         fprintf(stderr, "[frostjit] mmap code buffer failed (%zu bytes): %s\n",
@@ -113,14 +113,16 @@ FrostJIT::FrostJIT() {
     no_fma3_ = dbg().no_fma3;
     no_avx2_ = dbg().no_avx2;
     init_fault_recovery();
+    if (fault_sites_ && !dbg().no_poll_page) poll_page_.attach(code_buf_ + code_buf_limit_);
 }
 FrostJIT::~FrostJIT() {
     if (core_ != this) return;  // a compiler borrows everything below
     if (!is_recorder_) CacheRecorder::detach(guest_memory_);
     stop_recycler();
+    poll_page_.detach();
     destroy_fault_recovery();
     if (code_buf_ && dbg().cpu_profile) prof_release_code(code_buf_, code_buf_limit_);
-    if (code_buf_) munmap(code_buf_, code_buf_limit_);
+    if (code_buf_) munmap(code_buf_, code_buf_limit_ + (is_recorder_ ? 0 : PollPage::kBytes));
 }
 // ── W^X protection toggle (reference-counted) ──────────────────────────
 // make_writable: increment the write depth. If this is the first writer

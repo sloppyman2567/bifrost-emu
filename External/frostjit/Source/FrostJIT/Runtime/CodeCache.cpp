@@ -352,7 +352,7 @@ void FrostJIT::dump_code_cache_stats() {
 }
 // Poll the preemption epoch with loads only: scratch = global epoch; compare
 // with the epoch this CPU was granted; the returned jne leaves on a mismatch.
-// MT code and ST back edges poll instead of spending the edge budget, whose
+// MT code, and ST back edges without a poll page, poll instead of spending the edge budget, whose
 // read-modify-write serializes every back-edge through the store buffer.
 // Overwrites RFLAGS.
 size_t FrostJIT::emit_preempt_poll(int cpu_reg, int scratch) {
@@ -374,11 +374,21 @@ void FrostJIT::emit_preempt_compare(int cpu_reg, int scratch) {
     if (scratch >= 8) emit_byte(0x44);
     emit_byte(0x3B); emit_modrm_disp(scratch, cpu_reg, offsetof(CPU, jit_epoch_seen));  // cmp s32,[cpu+seen]
 }
+void FrostJIT::emit_poll_page_read(int reg) {
+    if (!code_buf_overflow_) append_fault_site(code_buf_used_, code_buf_used_ + kPollExit);
+    if (reg >= 8) emit_byte(0x44);
+    emit_byte(0x8B); emit_byte(static_cast<uint8_t>(((reg & 7) << 3) | 5));  // mov r32,[rip+page]
+    emit_u32(static_cast<uint32_t>(poll_page_.address() - (code_buf_ + code_buf_used_ + 4)));
+}
 // An ST slot is patched into a direct jmp with no budget, so a cycle of chained blocks would never return to the
 // dispatcher. As in emit_mt_chain_slot, only a backward edge can close a cycle, so only it polls, in front of the slot.
 // R11 is free at every slot (register passing never uses it, and the MT slot overwrites it at the same point).
 size_t FrostJIT::emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_layout) {
     if (!target_pc || target_pc > current_start_pc_ || dbg().no_chain) return SIZE_MAX;
+    if (!ret_layout && can_read_poll_page()) {
+        emit_poll_page_read(R11);  // 7 bytes, then the 5 of the slot
+        return SIZE_MAX;
+    }
     emit_preempt_compare(cpu_reg, R11);
     if (ret_layout) {
         // The original layout's unpatched slot is a ret; a moved epoch takes one of its own.
@@ -1159,6 +1169,7 @@ void FrostJIT::enter_multithreaded() {
     bool expected = false;
     if (!mt_active_.compare_exchange_strong(expected, true)) return;
     jit_start_preempt_ticker();
+    poll_page_.hold();  // frames retained below may still loop in single-thread code
     if (dbg().jit_verify)
         fprintf(stderr, "[VERIFY] suspended: concurrent guest execution requires oracle tests; shared-memory replay is unsafe\n");
     // No second vCPU exists yet. Retire legacy ST instruction patches once,

@@ -240,8 +240,10 @@ bool FrostJIT::redirect_memory_fault(int signo, void* raw_info, void* context) {
     const uintptr_t base = reinterpret_cast<uintptr_t>(jit->code_buf_);
     const uintptr_t win = reinterpret_cast<uintptr_t>(jit->window_base_);
     const uintptr_t addr = reinterpret_cast<uintptr_t>(info->si_addr);
-    if (rip < base || rip - base >= jit->code_buf_limit_ ||
-        static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_R10]) != win) return false;
+    if (rip < base || rip - base >= jit->code_buf_limit_) return false;
+    // A loop's read of the protected poll page. Its site leads to the exit of the loop's own backward edge.
+    const bool poll = jit->poll_page_.contains(addr);
+    if (!poll && static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_R10]) != win) return false;
     // An unguarded access (access_unguarded) can fault past the window, or on a non-canonical address (si_addr 0). At a registered
     // site that is still the guest's access: the interpreter replays it and raises the guest's SIGSEGV with the guest address.
     // SIGBUS is delivered with the address below, so it keeps the window test.
@@ -257,9 +259,13 @@ bool FrostJIT::redirect_memory_fault(int signo, void* raw_info, void* context) {
         if (site < offset) lo = mid + 1;
         else if (site > offset) hi = mid;
         else {
-            pending_address.store(addr - win, std::memory_order_relaxed);
-            pending_code.store(info->si_code, std::memory_order_relaxed);
-            pending_signo.store(signo, std::memory_order_relaxed);
+            if (poll) {
+                jit->poll_page_.note_fault();
+            } else {
+                pending_address.store(addr - win, std::memory_order_relaxed);
+                pending_code.store(info->si_code, std::memory_order_relaxed);
+                pending_signo.store(signo, std::memory_order_relaxed);
+            }
             uc->uc_mcontext.gregs[REG_RIP] = base + static_cast<uint32_t>(entry);
             return true;
         }

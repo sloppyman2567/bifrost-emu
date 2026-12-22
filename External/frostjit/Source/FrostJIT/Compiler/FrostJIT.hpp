@@ -356,6 +356,11 @@ public:
     // ST slot of a backward edge: the same poll in front of the slot. Returns the jne to patch past the
     // slot (chain-skip), or SIZE_MAX (forward edge, or the original layout, which returns by its own ret).
     size_t emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_layout);
+    // The poll page (Runtime/PollPage.hpp): the load of a backward edge, whose own exit starts kPollExit bytes after it, past the
+    // edge's jump or slot. A recording can't name this process's page, and without a fault handler nothing would catch the read.
+    static constexpr size_t kPollExit = 12;
+    bool can_read_poll_page() const { return poll_page_.address() && fault_sites_ && !recording_ && !mt_active(); }
+    void emit_poll_page_read(int reg);
     // Chain-skip BR/BLR/RET exit: jump through the IBL table on a hit.
     void emit_indirect_branch_probe();
     bool emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch = false);
@@ -452,6 +457,12 @@ public:
     // the first call (sticky) and in per-thread-JIT mode.
     void enter_multithreaded();
     bool mt_active() const { return mt_active_.load(std::memory_order_relaxed); }
+    struct StCodeScope {  // around a call into generated code
+        FrostJIT& jit;
+        const bool st, outer;
+        explicit StCodeScope(FrostJIT& j) : jit(j), st(!j.mt_active()), outer(st && j.st_code_running_) { if (st) jit.st_code_running_ = true; }
+        ~StCodeScope() { if (st) jit.st_code_running_ = outer; }
+    };
     // Emulator::fork_guest keeps the JIT in a fork child (a Zygote child starts with its parent's translations):
     // it takes every lock a translation, publication or invalidation holds, all or none, and forks only with
     // them held; the child re-creates them, since their owner's peers do not exist there, and restarts the
@@ -716,6 +727,7 @@ private:
     void patch_guard_jumps(const std::vector<GuardJump>& jumps, size_t target);
     void flush_deferred_fp_steps();
     static thread_local std::atomic<FrostJIT*> fault_jit_;
+    uint64_t run_generated(uint64_t (*fn)(CPU*, ExecutionContext*), CPU& cpu, ExecutionContext& emu);
     void init_fault_recovery();
     void destroy_fault_recovery();
     void register_memory_fault_site();
@@ -1653,15 +1665,15 @@ private:
     // chain-skip epilogue emits the IBL probe before its cold exit.
     bool indirect_exit_ = false;
     // Self-loop chaining state (reset_block_state).
-    // When a BRCOND's taken target == block start PC, an epoch poll and a
-    // `je rel32` slot are emitted on the taken path (ST). make_block_entry patches it to jump directly
+    // When a BRCOND's taken target == block start PC, a read of the poll page (or an epoch poll) and a
+    // `jmp rel32` (or `je rel32`) slot are emitted on the taken path (ST). make_block_entry patches it to jump directly
     // to the block body start (block_body_start_off_), creating a tight loop
     // that skips the epilogue/dispatcher/prologue.
     bool    has_selfloop_slot_ = false;
     // The callback-sentinel compare of a published MT self-loop runs once on entry, not on every iteration
     // (emit_selfloop_stop_entry_check); the back edge then emits no compare of its own.
     bool    selfloop_stop_hoisted_ = false;
-    size_t  selfloop_patch_off_ = 0;     // ST: offset of the epoch poll's 6-byte `je rel32` slot
+    size_t  selfloop_patch_off_ = 0;     // ST: offset of the back edge's 6-byte `jmp` or `je rel32` slot
     size_t  selfloop_target_off_ = 0;    // where the patched slot jumps: the body, or the reconcile stub
     bool    selfloop_reconcile_after_ = false;  // an ST back-edge still owes its reconcile stub
     size_t  block_body_start_off_ = 0;   // offset of block body (after prologue)

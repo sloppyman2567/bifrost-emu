@@ -290,7 +290,7 @@ BlockEntry FrostJIT::make_block_entry(const BlockBuild& b) {
         // data cell in timed sampling code). Never patch their instructions
         // or redirect them to a different prologue.
         if (!mt_active()) {
-            // Patch the selfloop slot, the epoch poll's `je rel32`: → block body
+            // Patch the selfloop slot, the back edge's `jmp` or `je rel32`: → block body
             // start, or the reconcile stub that precedes it when the loop layout needs one.
             patch_jcc_rel32(selfloop_patch_off_, static_cast<int32_t>(selfloop_target_off_ - (selfloop_patch_off_ + 6)));
         }

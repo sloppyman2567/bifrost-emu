@@ -35,8 +35,9 @@ struct ProfRunGuard {
     }
     ~ProfRunGuard() { if (active_) prof_in_run_block = saved_; }
 };
-static inline uint64_t run_generated(uint64_t (*fn)(CPU*, ExecutionContext*), CPU& cpu, ExecutionContext& emu) {
+inline uint64_t FrostJIT::run_generated(uint64_t (*fn)(CPU*, ExecutionContext*), CPU& cpu, ExecutionContext& emu) {
     const GuestFloatScope float_scope(cpu);
+    const StCodeScope st_scope(*this);
     return fn(&cpu, &emu);
 }
 void FrostJIT::bind_ibl(CPU& cpu) {
@@ -67,6 +68,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
     // A block that reached a (non-thunk) SVC left it unrun: run it here, with no generated frame
     // on this thread's stack (see emit_call_native_svc).
     if (__builtin_expect(cpu.jit_svc_pc != 0, 0) && run_pending_svc(cpu, emu)) return cpu.pc;
+    if (__builtin_expect(poll_page_.armed(), 0) && !mt_active()) poll_page_.disarm();
     jit_grant_lease(cpu);
     // A request (Preemption.hpp) that arrived outside generated code moved the epoch before this lease read it, so no
     // poll would see it. Hand it to the caller first: ST code has no ticker to move the epoch again.
@@ -486,7 +488,7 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
         bool had_selfloop = entry.has_selfloop_slot;
         if (had_selfloop) {
             make_writable();
-            // The slot is the epoch poll's `je rel32`; rel32 0 falls through past
+            // The slot is the back edge's `jmp` or `je rel32`; rel32 0 goes on past
             // it either way, to the exit that returns the branch target as next PC.
             memcpy(saved_selfloop, code_buf_ + entry.selfloop_patch_off + 2, 4);
             std::memset(code_buf_ + entry.selfloop_patch_off + 2, 0, 4);

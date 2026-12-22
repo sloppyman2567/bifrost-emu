@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Single-threaded loops read a page that a request locks (2026-12-22)
+
+The epoch poll of 2026-12-18 cost CoreMark about 5% (measured by removing it: -4.9% cycles) and was what 2.1.0 lost against 2.0.1. A backward
+edge of single-thread code now loads from a page behind the code buffer and jumps. A request (`jit_request_preemption`) protects the page, the load
+faults, and `redirect_memory_fault` goes on at the edge's own exit (`Runtime/PollPage.hpp`). HotSpot stops its loops this way, and ART's implicit suspend check
+is a load that faults. The alternatives measured: comparing a flag near the code gave -1.5%. Rewriting the back edges on a request was not tried;
+QEMU gave up unlinking its blocks from signal handlers in 2013 (378df4b2) because it raced.
+
+Cycles, one thread, Ryzen 7 5800X3D, random placement of every block, against the epoch poll:
+
+- CoreMark `-O2`: -3.3% (27 rounds, 95% -3.9% to -2.7%), instructions -5.6%. 2.0.1 in the same rounds: -3.0%.
+- A mix of integer, float, byte and carry loops: -3.5%; with a timer set to 1 ms -2.5%, to 100 us -1.8%.
+- Four larger programs (objects, containers, parser, a script interpreter): between -0.9% and +1.6%, 20 runs each, no clear change.
+- A stop costs about 7 us more (two `mprotect` calls and a fault).
+
+What still compares the epoch: a recording for the disk cache, a JIT without fault sites (`BIFROST_JIT_SOFTWARE_GUARD`), the chain slots under
+`BIFROST_NO_CHAIN_SKIP=1`, more than 64 JITs in a process, and `BIFROST_NO_POLL_PAGE=1`.
+
+The first `PollPage::detach` waited until no request was running anywhere, which three threads that never stop requesting kept from ever happening. It now waits only
+for requests that were already at its slot. `frost_cpu_api` found that, and it fails when a request does not protect the page, when `detach` does not
+unregister it or does not wait (every run), and when the dispatcher unprotects the page after looking for requests (9 of 10 runs).
+
+Passed: `make verify` (121 differential, 19 threaded, `frost_cpu_api` also with `BIFROST_NO_POLL_PAGE=1`); the full suite on a display build without a display, 462 with the
+JIT and 414 with `--no-jit`, 5 skipped for want of a window; a loop mix under a 20 us to 100 us timer, with forks, against QEMU; 10 million stops at random moments;
+SIGINT and SIGTERM on a spinning program; the disk cache on and in `verify` mode. Not run: games and Android apps, another kernel or CPU, a signal while a
+guest callback runs above live generated frames.
+
 ## FrostJIT.hpp in parts (2026-12-22)
 
 The header still held everything (2,925 lines), three weeks after the first split (2026-11-29). Its state is now in one struct per subject, which

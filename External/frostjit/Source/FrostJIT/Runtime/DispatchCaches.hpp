@@ -86,7 +86,12 @@ struct DispatchCaches {
         // Running MT loops and probes poll this epoch: they leave the retired
         // translation at their next back-edge rather than at the next tick.
         g_jit_preempt_epoch.fetch_add(1, std::memory_order_release);
+        // So does a single-thread loop, if this is a helper that it called.
+        if (st_code_running_) poll_page_.arm();
     }
+    PollPage poll_page_;
+    // Single-thread code is on the stack. Its thread is the only one that uses this.
+    bool st_code_running_ = false;
     // Every retired pc, with the table lock held, so one producer at a time.
     void note_retired_pc(uint64_t pc) {
         const uint64_t head = retire_head_.load(std::memory_order_relaxed);
