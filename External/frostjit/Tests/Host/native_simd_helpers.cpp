@@ -15,6 +15,9 @@
 #include <cstring>
 #include <memory>
 
+// A CPU starts with the JIT's empty branch table (CPU.hpp). This test runs no generated code and links no JIT.
+void* arm64emu::jit_no_targets() { return nullptr; }
+
 using namespace arm64emu;
 
 namespace {
