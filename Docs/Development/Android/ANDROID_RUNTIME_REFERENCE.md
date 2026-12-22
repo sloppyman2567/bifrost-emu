@@ -1057,7 +1057,7 @@ Rows live as long as the process: a later launch does not see earlier items (the
 expire, and other apps' items are not visible. `ManagedServiceBatch` (`MANAGED_MEDIA_STORE_OK`, both engines) drives
 the whole path through `ContentResolver`, and `test_android_framework.py` checks the published files;
 `Scripts/Android/test_media_publish.py` covers the host side, its copy fallback and its refusals. A user's Firefox saved a
-picture this way on 2026-12-21, before the hard links. Not yet run in Umamusume.
+picture this way on 2026-12-22, as a hard link. Not yet run in Umamusume.
 
 ### Picking photos and files (2026-12-22)
 
@@ -1081,7 +1081,8 @@ and a gallery's `ACTION_PICK`, also inside `ACTION_CHOOSER`. Before, `startActiv
 
 `ManagedServiceBatch` (`MANAGED_DESKTOP_FILES_OK`) drives the pickers through `ContentResolver` with a stand-in for the
 window, `test_android_document_import.py` covers the host side and the window (offscreen), and `ManagedActivities` the
-refused request. Not checked: a pick by hand in a real app, and Steam's Game Mode.
+refused request. A user picked a picture for a site in Firefox (2026-12-22, one file). Not checked by hand: several files at
+once, other apps, and Steam's Game Mode.
 
 ### MediaPlayer and SoundPool (2026-11-04)
 
@@ -2868,9 +2869,9 @@ two settings pages (offscreen). A one-off headless run (JIT) also drove the laun
 both ways through the plugin fixture. `SDL_ClipboardEvent.owner` is in SDL's headers since 3.2.0. A user reported the
 clipboard working in Azur Lane on their desktop (2026-12-05); which directions they used was not recorded. For pictures the
 same tests cover the rules, the plugin callbacks, the SDL calls and the service, and a one-off run (JIT and interpreter)
-drove host calls 37 and 38 through the launcher's natives and the plugin fixture. Not checked: a picture through a real
-desktop clipboard,
-other compositors, X11 by itself, and `ManagedServiceBatch` in the interpreter with these checks.
+drove host calls 37 and 38 through the launcher's natives and the plugin fixture. A user reported pictures working both ways
+between Firefox and their desktop (2026-12-22, Wayland, SDL 3.4.20). Not checked: other compositors, X11 by itself, and `ManagedServiceBatch` in the interpreter
+with these checks.
 
 ### Notification permission question (2026-12-09)
 
