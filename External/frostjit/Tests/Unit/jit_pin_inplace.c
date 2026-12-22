@@ -12,7 +12,9 @@
  *     sign-extending load into a pin skips its SEXT, so every load path must extend (run_tests.sh also runs this file with
  *     BIFROST_JIT_SOFTWARE_GUARD=1, where the guarded load declines).
  *  G. A full-width register copy hands the value to another pin while its original pin is rewritten. Both the address
- *     and value of a later store can use the pins they were copied into. */
+ *     and value of a later store can use the pins they were copied into.
+ *  H. A helper call in the body drops the pins: an update after it must still give its new value to a later Q store, which
+ *     reads a copy (found by sequence_fuzz.py --programs). */
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -199,6 +201,15 @@ __attribute__((noinline)) static void walk_two(uint64_t p, uint64_t q, uint64_t 
         : : "r"(p), "r"(q), "r"(n) : "x0", "x1", "x2", "x3", "x5", "x6", "memory", "cc");
 }
 
+/* H: a pointer moves forward, a vector helper runs, the pointer moves back, and a Q store goes through it. */
+static void update_after_helper(uint64_t *words, uint64_t n) {
+    __asm__ volatile(
+        "mov x16, %0\n mov x1, %1\n movi v1.4s, #3\n movi v27.16b, #0x5a\n"
+        "1: str x1, [x16, #8]!\n smaxv s0, v1.4s\n sub x16, x16, #8\n str q27, [x16]\n add x16, x16, #32\n"
+        "subs x1, x1, #1\n b.ne 1b\n"
+        : : "r"(words), "r"(n) : "x1", "x16", "v0", "v1", "v27", "cc", "memory");
+}
+
 int main(void) {
     check_reverse_links();
     for (uint32_t n = 3; n < 3000; n = n * 3 + 1) {
@@ -344,6 +355,13 @@ int main(void) {
                   (unsigned long long)k, second, (unsigned long long)fault_x2, (unsigned long long)fault_x5,
                   (unsigned long long)want2, (unsigned long long)want5);
         }
+    enum { TRIPS = 40 };
+    static uint64_t trail[TRIPS * 4 + 4];
+    update_after_helper(trail, TRIPS);
+    for (int i = 0; i < TRIPS * 4; ++i) {
+        const uint64_t want = i % 4 < 2 ? 0x5a5a5a5a5a5a5a5aull : 0;
+        CHECK(trail[i] == want, "H word %d: %llx, expected %llx", i, (unsigned long long)trail[i], (unsigned long long)want);
+    }
     if (failures) {
         printf("jit_pin_inplace: %d failures\n", failures);
         return 1;

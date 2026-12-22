@@ -1663,11 +1663,13 @@ emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
         pin_dest_active_ = false;
         rp_dest_hint_ = -1;
         if (compile_ended) break;
-        if (pin_dest >= 0) finish_pin_dest(pin_dest);
-        if ((pin_in_place || pin_dest >= 0) && pin_result_[i]) {
+        const int pin_written = pin_in_place ? pin_inplace_[i] - 1 : pin_dest;
+        // An in-place update leaves its pin too when a helper call before it dropped the pin: the op then reloaded the register.
+        if (pin_written >= 0) finish_pin_dest(pin_written);
+        if (pin_written >= 0 && pin_result_[i]) {
             // The new value is read after the STORE_REG: those readers get a copy, off the loop-carried chain.
             const int copy = alloc_reg();
-            emit_mov_reg(copy, arch_pin_[pin_in_place ? pin_inplace_[i] - 1 : pin_dest]);
+            emit_mov_reg(copy, arch_pin_[pin_written]);
             set_vreg_reg(pin_result_[i], copy);
         }
         // A non-IMM op defining a vreg invalidates any const entry for it

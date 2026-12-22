@@ -632,6 +632,8 @@ A new history section can make an older "not measured" or "next section" line wr
   frame. Code that stays inside the block may not use either as an unannounced scratch. The default order reaches them
   only when the other ten are taken, so after a change here also build once with them first in `ALLOC_REGS` and run
   `make verify`, the `jit` tests and `sequence_fuzz.py`.
+- After a change to loop pins, block exits, chaining, Carry or guarded accesses run `sequence_fuzz.py --programs`: only that mode
+  has loops, branches, calls and memory, and runs a block often enough to promote it.
 - A bare `0x40` REX selects SIL/DIL over DH/BH: `emit_rex_if_needed` is only for operations
   with no byte register.
 - An instruction past the SSE4.1/FMA3 floor is chosen from `CpuFeatures` at emit time (`has_bmi2()`, `has_lzcnt()`, ...), and the old
@@ -752,6 +754,8 @@ A new history section can make an older "not measured" or "next section" line wr
   path's dead-`src2` reuse is skipped for `dest == src1`. Widen the shape (an op between, a later write) only with the fault and
   exit argument: the pin must not change before the end of the guest instruction. Never alias a vreg to a pin's register: the
   allocator keeps `reg_vreg_[vreg_home_[v]] == v`. `jit_pin_inplace` covers it; `BIFROST_NO_PIN_INPLACE=1` turns it off.
+- A helper or interpreter call can drop a pin, and the next op on that register works in another host register. Read a register through
+  its mapping, or call `finish_pin_dest` first; `arch_pin_[a]` alone does not say where its value is.
 - Readers name a pinned register instead of a copy (`scan_pin_reads`) only when its emitter never moves the operand to a fixed register and reuses
   its register only for a dead scratch vreg (`> 32`) or `dest == src1`. The BMI2 variable-shift form can read a pinned count without moving it; the CL
   fallback and variable rotates still need their copy. No write of the register may sit between the producer and the last reader.

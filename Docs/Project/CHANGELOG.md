@@ -50,6 +50,8 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - Loops over tagged Android pointers keep the tag-stripping count in a spare register, and a load
   and store to the same address strip the tag once. CoreMark's list-reversal loop runs 12 x86
   instructions per pass instead of 15. Timings didn't change measurably.
+- Fixed a loop that could write to or read from the wrong address. It took a rare mix: a pointer that moves inside the loop, a
+  vector instruction that needs a helper, and a 16-byte load or store after it. It could affect Android apps and Linux programs.
 - Fixed memory that a program had never touched reading as zero, instead of raising a fault, after it was registered
   with `userfaultfd`.
 - Fixed ARM instructions that ran without an error but gave wrong results:

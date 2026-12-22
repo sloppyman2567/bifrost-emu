@@ -236,7 +236,7 @@ void FrostJIT::scan_pin_dests(const std::vector<IRInst>& insts) {
         i = k;
     }
 }
-// Put the result of a pin_dest_ op in its pin, wherever the emitter left it.
+// Put the result of a pin_dest_ or pin_inplace_ op in its pin, wherever the emitter left it.
 void FrostJIT::finish_pin_dest(int a) {
     const int pin = arch_pin_[a], home = vreg_home_[a];
     if (home != pin) {
