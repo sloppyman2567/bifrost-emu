@@ -429,6 +429,7 @@ make test-android-window-size                  # the remembered window size file
 ./Scripts/Testing/test_exec_jit.sh          # programs started by execve run under the JIT (exit 77 without the busybox fixture)
 ./Scripts/Testing/test_apk_launch.sh        # bifrost-emu app.apk hands the package to Asgard (stub)
 ./Scripts/Testing/test_host_cpu_models.sh   # JIT fixtures on older x86-64 CPUs under qemu-x86_64; exit 77 if it cannot run
+python3 Scripts/Testing/sequence_fuzz.py --programs --seed 1 --batches 10  # the same as small random programs: nested loops, branches, early exits, calls, loads, stores and atomics, run 3,000 times by the JIT so hot blocks are recompiled, alone and beside a second thread; every second batch uses tagged addresses as Android apps do; needs what the next line needs
 python3 Scripts/Testing/sequence_fuzz.py --seed 1 --batches 5  # random A64 sequences (immediate, register, FP/SIMD groups) under qemu-aarch64, the JIT and the interpreter, every register compared; mismatches are classified (jit, shared, split, signal), shrunk and written to build/sequence-fuzz; needs qemu-aarch64 and the musl cross compiler; QEMU is a reference, not the Arm manual
 make test-audio-declick                     # a stream leaving or rejoining the mix never steps the output (no sound device needed)
 make test-audio-frame-counters              # the mixer: fixed 48 kHz stereo output, channel and rate conversion, frame counts, delay and drain (dummy SDL driver)
