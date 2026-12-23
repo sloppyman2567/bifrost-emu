@@ -8,6 +8,35 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.2.4] — Add to Steam, a smaller cache and safer system calls (2026-12-23)
+
+### Steam Deck
+
+- The app library can add itself or a game to Steam. Choose **Steam shortcut…** in the Library menu or in a game's menu, then
+  **Add to Steam**. You no longer have to look for a file in a hidden folder. We haven't tried the button on a Deck yet; if it
+  doesn't work, **Show the launch file** takes you to the file.
+- The library no longer shows a red message about `gameoverlayrenderer.so` when you open it from Steam. It was harmless.
+- The Deck's controls are listed as "Controller" and no longer as `#SettingsController_SteamController`.
+- Subway Surfers works in Game Mode.
+
+### Android games
+
+- The disk cache for translated code now cleans up after itself. All apps together keep to about 4 GB, and what an older version of
+  Bifrost stored goes after a week without use. It used to keep everything. The cache is still off unless you turn it on in
+  an app's settings.
+- Games that keep checking how much memory they use, such as Subway Surfers, lose less time to it.
+- Solar Smash no longer crashes, and Animal Revolt Battle Simulator starts. See [Compatibility](../Players/COMPATIBILITY.md).
+
+### Fixes
+
+- A program that asked for the full size of a network message could crash Bifrost, or have its own memory overwritten, when the
+  message was longer than the room it had. The same went for asking how long a file's extra attributes are.
+- Reading from a pipe or a connection into several buffers at once no longer waits forever or loses data.
+- The interpreter (`--no-jit`) no longer crashes when a program reads past the end of a file that got shorter.
+- We now run thousands of random system calls on Bifrost and on Linux and compare the answers. That turned up many small
+  differences in files, memory and signals, and we fixed most of them.
+- Updated the CPU core to FrostJIT 1.1.1.
+
 ## [2.2.3] — Subway Surfers runs smoothly again (2026-12-22)
 
 - Fixed a slowdown that came with 2.2.0. Subway Surfers checks how much memory it uses about 60 times a second, and each check

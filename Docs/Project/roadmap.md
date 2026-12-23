@@ -1,6 +1,6 @@
 # Roadmap
 
-Source version: **2.2.3**.
+Source version: **2.2.4**.
 
 This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
@@ -15,7 +15,7 @@ with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
 ### What's missing
 
 - Android is still experimental. Some media and system services are missing, and Google services come from microG.
-- Most gameplay testing has been on one AMD desktop. CI covers Ubuntu 24.04 without a display; Steam Deck Game Mode still needs verification.
+- Most gameplay testing has been on one AMD desktop. CI covers Ubuntu 24.04 without a display; only Subway Surfers has been tried in Steam Deck Game Mode.
 - Test more games through longer sessions, including a restart with saves intact.
 
 ## Next release priorities
@@ -65,16 +65,13 @@ Existing named rootfs profiles and Android are unchanged.
 
 ### 4. Setup and the app library
 
-- Asgard can [prepare a Steam shortcut](../Players/ANDROID_APK.md#steam-shortcuts) on SteamOS for the library
-  or an individual game. Players still add it in Steam Desktop.
+- On SteamOS, Asgard can [add itself or a game to Steam](../Players/ANDROID_APK.md#steam-shortcuts).
 - Asgard [checks published releases](../Players/INSTALL.md#update). A per-user AppImage install can verify the download
   and open the installer on request; system and source installs get manual update steps.
 - The source installer warns when a reused build is stale or when the terminal would run a different copy.
 - Still open: try the whole setup on a fresh machine, including Debian 13. Verify that a headless test build
   can't replace the emulator Asgard launches.
-- Try 2.2.2 in Steam Deck [Game Mode](../Players/SUPPORT.md). Games stayed black there after their opening screen. We fixed that
-  on a desktop PC using X11, but haven't tried it on a Deck yet. If it still happens, save the log. Check that games launched
-  from Steam can still access the Android library.
+- Try more games in Steam Deck [Game Mode](../Players/SUPPORT.md). Subway Surfers works there.
 - Test install, play, settings, stop and start again, with longer sessions and several apps at once.
 
 ### 5. Web pages and windows
@@ -88,6 +85,8 @@ found that the ad SDK holds on to web views it no longer shows.
 - Check scrolling and text input in web pages inside apps.
 - On a live KDE Wayland desktop, change the display scale and check that game layers still line up.
   Check that games pause when minimised, rotate correctly and open maximised without shifting.
+- Make windows resize smoothly on X11, as they do on Wayland. When you drag an edge now, the picture follows late, because the desktop
+  doesn't wait for Bifrost to draw the new size. X11 has a way to ask it to wait (`_NET_WM_SYNC_REQUEST`), which Bifrost doesn't use yet.
 - Check software Canvas redraws after a resize separately from GPU-rendered games.
 - Retest narrow YouTube windows and paused videos scrolled partly or fully out of view.
 - Check video layers above the 4096-pixel limit on a 5K display. Bifrost currently skips those layers.

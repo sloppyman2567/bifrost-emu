@@ -267,6 +267,8 @@ namespace arm64emu {
 // 2.2.2 (2026-12-22): OpenGL ES 1 apps draw, and games show their picture on X11.
 // 2.2.3 (2026-12-22): a game that checks its memory use, such as Subway Surfers, is no longer held up by it, and reserving a
 //   huge range of memory is instant.
-constexpr const char* VERSION  = "2.2.3";
+// 2.2.4 (2026-12-23): Asgard adds itself and games to Steam, the disk cache cleans up after itself, and system calls that
+//   differed from Linux are fixed.
+constexpr const char* VERSION  = "2.2.4";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

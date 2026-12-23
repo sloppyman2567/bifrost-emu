@@ -2,10 +2,38 @@
   <header class="page-head">
     <h1>Changelog</h1>
     <nav class="jump" aria-label="Versions">
-      <a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+      <a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <details class="release" id="v2-2-3" open>
+  <details class="release" id="v2-2-4" open>
+    <summary>
+      <h2 id="version-2-2-4-title">Bifrost 2.2.4</h2>
+      <time datetime="2026-12-23">Dec 23, 2026</time>
+    </summary>
+    <h3>Steam Deck</h3>
+    <ul>
+      <li>The app library can add itself or a game to Steam. Choose <strong>Steam shortcut…</strong> in the Library menu or in a game’s menu, then <strong>Add to Steam</strong>. You no longer have to look for a file in a hidden folder. We haven’t tried the button on a Deck yet; if it doesn’t work, <strong>Show the launch file</strong> takes you to the file.</li>
+      <li>The library no longer shows a red message about <code>gameoverlayrenderer.so</code> when you open it from Steam. It was harmless.</li>
+      <li>The Deck’s controls are listed as "Controller" and no longer as <code>#SettingsController_SteamController</code>.</li>
+      <li>Subway Surfers works in Game Mode.</li>
+    </ul>
+    <h3>Android games</h3>
+    <ul>
+      <li>The disk cache for translated code now cleans up after itself. All apps together keep to about 4 GB, and what an older version of Bifrost stored goes after a week without use. It used to keep everything. The cache is still off unless you turn it on in an app’s settings.</li>
+      <li>Games that keep checking how much memory they use, such as Subway Surfers, lose less time to it.</li>
+      <li>Solar Smash no longer crashes, and Animal Revolt Battle Simulator starts. See <a href="$repo/blob/main/Docs/Players/COMPATIBILITY.md">Compatibility</a>.</li>
+    </ul>
+    <h3>Fixes</h3>
+    <ul>
+      <li>A program that asked for the full size of a network message could crash Bifrost, or have its own memory overwritten, when the message was longer than the room it had. The same went for asking how long a file’s extra attributes are.</li>
+      <li>Reading from a pipe or a connection into several buffers at once no longer waits forever or loses data.</li>
+      <li>The interpreter (<code>--no-jit</code>) no longer crashes when a program reads past the end of a file that got shorter.</li>
+      <li>We now run thousands of random system calls on Bifrost and on Linux and compare the answers. That turned up many small differences in files, memory and signals, and we fixed most of them.</li>
+      <li>Updated the CPU core to FrostJIT 1.1.1.</li>
+    </ul>
+    <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.</p>
+  </details>
+  <details class="release" id="v2-2-3">
     <summary>
       <h2 id="version-2-2-3-title">Bifrost 2.2.3</h2>
       <time datetime="2026-12-22">Dec 22, 2026</time>
