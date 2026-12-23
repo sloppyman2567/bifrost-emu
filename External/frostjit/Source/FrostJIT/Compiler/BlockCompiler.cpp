@@ -13,7 +13,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockBuild.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "FrostJIT/IR/IR.hpp"

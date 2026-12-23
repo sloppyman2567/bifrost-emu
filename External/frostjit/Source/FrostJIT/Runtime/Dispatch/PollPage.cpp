@@ -1,5 +1,5 @@
 // PollPage.cpp — the attached poll pages of this process (PollPage.hpp).
-#include "FrostJIT/Runtime/PollPage.hpp"
+#include "FrostJIT/Runtime/Dispatch/PollPage.hpp"
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>

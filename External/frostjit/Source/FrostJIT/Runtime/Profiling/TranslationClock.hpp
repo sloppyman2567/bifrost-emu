@@ -4,7 +4,7 @@
 #pragma once
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include <chrono>
 #include <cstdint>
 

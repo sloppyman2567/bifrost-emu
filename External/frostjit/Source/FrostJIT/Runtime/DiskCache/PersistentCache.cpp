@@ -20,8 +20,8 @@
 // checksums are checked when a record is used (valid) and when it is merged.
 // The cache stays off unless its directories belong to the user, are
 // writable by nobody else and support flock.
-#include "FrostJIT/Runtime/PersistentCache.hpp"
-#include "FrostJIT/Runtime/CacheRecorder.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
+#include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
 #include <algorithm>
 #include <array>
 #include <nmmintrin.h>

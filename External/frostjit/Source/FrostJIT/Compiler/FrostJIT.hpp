@@ -1,17 +1,17 @@
 // FrostJIT.hpp — IR → x86-64 JIT for bifrost-emu.
-// Private to Source/FrostJIT: the rest of the emulator uses Runtime/EmulatorBridge.hpp.
+// Private to Source/FrostJIT: the rest of the emulator uses Runtime/Host/EmulatorBridge.hpp.
 //
 // The class is made of parts it inherits, one header each, so that a member keeps its plain name in every file:
 //   Backend/HostRegisters.hpp            x86 registers, their roles, and the offsets of guest state in CPU
-//   Runtime/DispatchCaches.hpp           each thread's way to a block without the table lock
+//   Runtime/Dispatch/DispatchCaches.hpp           each thread's way to a block without the table lock
 //   RegisterAlloc/RegisterState.hpp      where the block being compiled keeps its values
 //   Compiler/LeanPrescan.hpp             the per-op plan made before it compiles
 //   Compiler/RegisterPassing.hpp         what its edges pass in registers
 //   Compiler/DeferredExits.hpp           the cold code it still owes
 //   CodeGen/FloatSIMD/VectorCache.hpp    the vectors it keeps in XMM registers
-//   Runtime/CacheRecording.hpp           what a recording for the disk cache notes
-//   Runtime/CodeRecycling.hpp            the code chunks and the worker that reuses them
-// Runtime/BlockEntry.hpp and Carry/CarryProfile.hpp are the records in its tables, Compiler/BlockBuild.hpp what the stages of one
+//   Runtime/DiskCache/CacheRecording.hpp           what a recording for the disk cache notes
+//   Runtime/CodeCache/CodeRecycling.hpp            the code chunks and the worker that reuses them
+// Runtime/CodeCache/BlockEntry.hpp and Carry/CarryProfile.hpp are the records in its tables, Compiler/BlockBuild.hpp what the stages of one
 // compile share. This file keeps the tables, their locks and the declarations of the methods.
 //
 // ── Pipeline (Lean) ─────────────────────────────────────────────────────
@@ -46,15 +46,15 @@
 #include "FrostJIT/Compiler/DeferredExits.hpp"
 #include "FrostJIT/Compiler/RegisterPassing.hpp"
 #include "FrostJIT/RegisterAlloc/RegisterState.hpp"
-#include "FrostJIT/Runtime/BlockEntry.hpp"
-#include "FrostJIT/Runtime/CacheRecording.hpp"
-#include "FrostJIT/Runtime/CodeInvalidation.hpp"
-#include "FrostJIT/Runtime/CodeIndex.hpp"
-#include "FrostJIT/Runtime/CodeRecycling.hpp"
-#include "FrostJIT/Runtime/DispatchCaches.hpp"
-#include "FrostJIT/Runtime/GrowingTables.hpp"
-#include "FrostJIT/Runtime/PcFilter.hpp"
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/CodeCache/BlockEntry.hpp"
+#include "FrostJIT/Runtime/DiskCache/CacheRecording.hpp"
+#include "FrostJIT/Runtime/CodeCache/CodeInvalidation.hpp"
+#include "FrostJIT/Runtime/CodeCache/CodeIndex.hpp"
+#include "FrostJIT/Runtime/CodeCache/CodeRecycling.hpp"
+#include "FrostJIT/Runtime/Dispatch/DispatchCaches.hpp"
+#include "FrostJIT/Runtime/CodeCache/GrowingTables.hpp"
+#include "FrostJIT/Runtime/CodeCache/PcFilter.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include "FrostJIT/Compiler/LeanPrescan.hpp"
 #include <algorithm>
 #include <atomic>
@@ -356,7 +356,7 @@ public:
     // ST slot of a backward edge: the same poll in front of the slot. Returns the jne to patch past the
     // slot (chain-skip), or SIZE_MAX (forward edge, or the original layout, which returns by its own ret).
     size_t emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_layout);
-    // The poll page (Runtime/PollPage.hpp): the load of a backward edge, whose own exit starts kPollExit bytes after it, past the
+    // The poll page (Runtime/Dispatch/PollPage.hpp): the load of a backward edge, whose own exit starts kPollExit bytes after it, past the
     // edge's jump or slot. A recording can't name this process's page, and without a fault handler nothing would catch the read.
     static constexpr size_t kPollExit = 12;
     bool can_read_poll_page() const { return poll_page_.address() && fault_sites_ && !recording_ && !mt_active(); }
@@ -381,12 +381,12 @@ public:
     void flush_cache();
     std::atomic<uint64_t> code_cache_growths{0};
     std::atomic<uint64_t> code_cache_overflows{0};
-    // Chunk recycling (Runtime/CodeRecycling.cpp): batches retired, chunks reused, blocks retired, side-table compactions.
+    // Chunk recycling (Runtime/CodeCache/CodeRecycling.cpp): batches retired, chunks reused, blocks retired, side-table compactions.
     std::atomic<uint64_t> recycle_rounds{0}, recycle_chunks{0}, recycle_blocks{0}, recycle_compactions{0}, recycle_waits{0};
     std::atomic<uint64_t> recycle_records_swept{0};  // mt_targets_ records erased by compactions
     std::atomic<uint64_t> code_cache_budget_fallbacks{0};
     void dump_code_cache_stats();
-    // Host heap held by per-block bookkeeping (Runtime/MemoryStats.cpp).
+    // Host heap held by per-block bookkeeping (Runtime/Profiling/MemoryStats.cpp).
     void dump_memory_stats();
     // BIFROST_PROF with BIFROST_PC_HIST: the cycles among the hottest blocks (Carry/LoopReport.cpp). Prints; changes no code.
     void dump_carry_candidates(const ProfReport& report);
@@ -423,8 +423,8 @@ public:
     // slot-unpatch/TLS-drop discipline as invalidate_range, applied to
     // every block. Rare — full O(N) scan.
     void invalidate_all();
-    // ── Generations (Runtime/Generations.{hpp,cpp}) ─────────────────
-    // A full code cache that cannot recycle its chunks (Runtime/CodeRecycling.cpp) is replaced
+    // ── Generations (Runtime/CodeCache/Generations.{hpp,cpp}) ─────────────────
+    // A full code cache that cannot recycle its chunks (Runtime/CodeCache/CodeRecycling.cpp) is replaced
     // as a whole: Emulator::renew_jit publishes a fresh FrostJIT and calls retire() on this one. Its code stays valid until the reaper finds
     // every thread past it; release_resources() then frees the code mapping and the
     // per-block metadata and leaves the object (generated code addresses its members).
@@ -530,7 +530,7 @@ private:
     size_t   code_lease_end_ = CODE_BUF_SIZE;   // and where it must stop: the buffer's end, or its lease's
     bool     code_buf_overflow_ = false;
     std::atomic<bool> code_budget_exhausted_{false};
-    // Several compilers emit into one buffer: each leases a chunk at a time (Runtime/Compilers.cpp). 0 until the first lease.
+    // Several compilers emit into one buffer: each leases a chunk at a time (Runtime/CodeCache/Compilers.cpp). 0 until the first lease.
     static constexpr size_t kCodeChunk = 256 * 1024;
     std::atomic<size_t> code_next_lease_{0};
     std::mutex lease_mutex_;
@@ -579,17 +579,17 @@ private:
     void emit_cold_stubs();
     bool use_cold_stubs() const { return cold_stubs_ready_ && defer_guards_ && !recording_; }
     static constexpr bool cold_stub_register(int r);
-    // ── Compilers (Runtime/Compilers.cpp) ───────────────────────────
+    // ── Compilers (Runtime/CodeCache/Compilers.cpp) ───────────────────────────
     // The core is the JIT everything else knows: it owns the code buffer and the tables. A compiler is another object of this
     // class that borrows them, so several threads translate at once: what a compile scribbles on and what it creates stay in
     // the compiler until the core adopts the result under the exclusive table lock. The core is its own compiler for
     // single-thread code and wherever compiles are serialized.
     FrostJIT* core_ = this;
     bool guest_svc_exits_ = false;
-    class TranslationClock;    // Runtime/TranslationClock.hpp
+    class TranslationClock;    // Runtime/Profiling/TranslationClock.hpp
     static constexpr size_t kMaxCompilers = 16;
     explicit FrostJIT(FrostJIT& core);        // a compiler of `core`
-    // The persistent cache's recorder (Runtime/CacheRecorder.cpp): a core of its own with a small buffer that nothing
+    // The persistent cache's recorder (Runtime/DiskCache/CacheRecorder.cpp): a core of its own with a small buffer that nothing
     // runs, set up like `core`. It publishes nothing.
     struct RecorderTag {};
     FrostJIT(const FrostJIT& core, RecorderTag);
@@ -665,7 +665,7 @@ private:
     int32_t* lean_budget_ = nullptr;           // this compile
     CarryProfile* new_carry_profile();         // reused from a recycled chunk when one is free
     int32_t* new_lean_budget();
-    // ── Code chunk recycling (Runtime/CodeRecycling.cpp; state in CodeRecycling.hpp) ──
+    // ── Code chunk recycling (Runtime/CodeCache/CodeRecycling.cpp; state in CodeRecycling.hpp) ──
     void run_recycler();
     void run_recycle_round();
     void yield_to_table_waiters();
@@ -892,7 +892,7 @@ private:
     void drop_out_back_refs(uint64_t src_pc, const BlockEntry& entry);
     // Put back the predecessors saved before a retirement, minus any it retired.
     void restore_back_refs(uint64_t target_pc, std::vector<uint64_t> predecessors);
-    // ── Persistent-cache recording (Runtime/CacheRecording.cpp) ─────
+    // ── Persistent-cache recording (Runtime/DiskCache/CacheRecording.cpp) ─────
     // Only the recorder's instance does this. A recording compile logs every 64-bit immediate it emits; the sites
     // that embed host addresses name what they point at (note_host_reloc),
     // and constants a 32-bit form could hold take imm64 (wide_guest_pc), so the

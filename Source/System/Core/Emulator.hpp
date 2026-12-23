@@ -17,14 +17,14 @@
 #include "System/Core/CPU.hpp"
 #include "System/Core/GuestDebugger.hpp"
 #include "System/Core/NativeLibc.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/Emulator/GuestTimers.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Graphics/Display/Graphics.hpp"
 #include "System/Audio/Audio.hpp"
 #include "System/VFS/VFS.hpp"
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 // Bring Yggdrasil and FdTable into the arm64emu namespace so existing
 // callers (Emulator::vfs(), Emulator::fds(), syscall handlers) can refer
 // to them unqualified. The yggdrasil:: prefix is still required in the
@@ -48,7 +48,7 @@ namespace arm64emu {
 #include <unordered_set>
 #include <vector>
 // Forward-declare FrostJIT: code outside the CPU core holds it by pointer and uses it
-// through FrostJIT/Runtime/EmulatorBridge.hpp, never FrostJIT.hpp.
+// through FrostJIT/Runtime/Host/EmulatorBridge.hpp, never FrostJIT.hpp.
 namespace arm64emu { class FrostJIT; }
 // Forward-declare syscall handlers (defined in Source/System/Syscalls/*.cpp) so
 // they can be declared as friends of Emulator below.
@@ -103,7 +103,7 @@ void dump_decode_error(const CPU& cpu, const Memory& mem, uint32_t inst);
 struct SimdDpFields;
 // Every FrostJIT an emulator has created. The last one added is current; earlier ones were
 // retired by Emulator::renew_jit (their code cache filled up and could not recycle) and live as long as the process,
-// because generated code still addresses their members (see FrostJIT/Runtime/Generations.hpp).
+// because generated code still addresses their members (see FrostJIT/Runtime/CodeCache/Generations.hpp).
 bool jit_released(const FrostJIT* jit);  // FrostJIT::released(), for JitSet's templates
 class JitSet {
 public:

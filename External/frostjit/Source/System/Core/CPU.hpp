@@ -64,7 +64,7 @@ constexpr uint32_t arm_from_host_nzcv(uint32_t host) {
     return (host & kHostN ? 1u << 31 : 0) | (host & kHostZ ? 1u << 30 : 0) |
            (host & kHostC ? 0 : 1u << 29) | (host & kHostV ? 1u << 28 : 0);
 }
-void* jit_no_targets();  // FrostJIT::no_targets_ (Runtime/CodeCache.cpp)
+void* jit_no_targets();  // FrostJIT::no_targets_ (Runtime/CodeCache/CodeCache.cpp)
 
 class CPU {
 public:

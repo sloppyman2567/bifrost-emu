@@ -17,10 +17,10 @@
 // Verify mode (BIFROST_JIT_VERIFY env var) is implemented inline in
 // run_block (FrostJIT.cpp) because it needs tight coupling with the
 // block dispatch path.
-#include "FrostJIT/Runtime/CacheRecorder.hpp"
+#include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
-#include "FrostJIT/Runtime/SampleProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/SampleProfile.hpp"
 #include <sys/mman.h>
 #include <cerrno>
 #include <atomic>

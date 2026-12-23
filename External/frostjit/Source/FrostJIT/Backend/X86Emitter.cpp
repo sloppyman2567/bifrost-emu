@@ -21,7 +21,7 @@
 // offsets. The regalloc and IR compiler layer on top.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Memory/Memory.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"  // host services for slow-path helpers
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"  // host services for slow-path helpers
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
 #include <algorithm>

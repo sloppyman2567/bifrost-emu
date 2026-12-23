@@ -5,7 +5,7 @@
 // and libstdc++'s node layouts, so they track what malloc holds for each
 // container without walking the heap.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/PersistentCache.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

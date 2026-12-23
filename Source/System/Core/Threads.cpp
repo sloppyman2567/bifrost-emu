@@ -13,7 +13,7 @@
 // access private state: threads_, threads_mu_, next_tid_, alive_threads_.
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Memory/Memory.hpp"
@@ -21,9 +21,9 @@
 #include "System/Core/ExclusiveMonitor.hpp"
 #include "System/Loader/DynamicLinker.hpp"  // allocate_thread_tls (SDL threads)
 #include "System/Loader/GuestLibcSymbol.hpp"
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
-#include "FrostJIT/Runtime/PersistentCache.hpp"
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"    // GraphicThunk::wake_sdl_semaphores (stop_sdl_threads)
 #include "System/Audio/AudioThunk.hpp"
 #include "Bifrost/Version.hpp"

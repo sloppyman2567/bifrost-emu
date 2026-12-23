@@ -8,7 +8,7 @@
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Syscalls/Syscalls.hpp"
-#include "FrostJIT/Runtime/PersistentCache.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include <mutex>
 #include <unistd.h>
 namespace arm64emu {

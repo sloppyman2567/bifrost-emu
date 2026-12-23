@@ -20,7 +20,7 @@
 #include "System/Core/DebugFlags.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/VFS/VFS.hpp"
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 #include "System/Loader/DynamicLinker.hpp"
 #include <errno.h>
 #include <fcntl.h>

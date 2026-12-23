@@ -14,12 +14,12 @@
 #include "System/Core/CPU.hpp"
 #include "System/Core/HostFloat.hpp"
 #include "System/Core/SignalAbi.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "FrostJIT/Runtime/FallbackProfile.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Profiling/FallbackProfile.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/Generations.hpp"
+#include "FrostJIT/Runtime/CodeCache/Generations.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

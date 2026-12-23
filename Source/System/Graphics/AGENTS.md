@@ -157,8 +157,8 @@
   them, skipping only commands whose pointer has a computed bulk size (a `const GLchar *` with `COMPSIZE()` is a
   string, not a bulk buffer). `Scripts/Android/test_android_adapter_exports.py` checks the built library.
 - `GraphicThunk::dispatch`, `DisplayThunk::dispatch` and `AudioThunk::dispatch` mark the symbol
-  they run (`host_call::Scope`, `FrostJIT/Runtime/HostCallRecord.hpp`); the host-fault report in
-  `FrostJIT/Runtime/FaultHandler.cpp` ends with `thunk=<name>` when the fault happened inside a
+  they run (`host_call::Scope`, `FrostJIT/Runtime/Host/HostCallRecord.hpp`); the host-fault report in
+  `FrostJIT/Runtime/Host/FaultHandler.cpp` ends with `thunk=<name>` when the fault happened inside a
   thunk call, i.e. in the driver or libc acting on that call's arguments. The marker holds a name
   pointer only (the handler allocates and locks nothing). A new host-API dispatcher marks its
   calls the same way.

@@ -16,7 +16,7 @@
 // design rules (vreg mapping, ZEXT-after-32-bit-ops, etc.).
 #include "FrostJIT/IR/Builder.hpp"        // emit/load_imm/swar helpers + g_alloc
 #include "FrostJIT/IR/IR.hpp"      // public IR types
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 namespace arm64emu {
 // Returns `true` if `d.cls` was one of the memory load/store cases
 // handled here (in which case translate_to_ir() returns `false` — none

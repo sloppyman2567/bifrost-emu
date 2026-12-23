@@ -2,7 +2,7 @@
 //
 // Only the recorder's instance records (CacheRecording.cpp); in every other one recording_ stays false.
 #pragma once
-#include "FrostJIT/Runtime/BlockEntry.hpp"
+#include "FrostJIT/Runtime/CodeCache/BlockEntry.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <utility>

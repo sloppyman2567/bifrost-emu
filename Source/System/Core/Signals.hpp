@@ -50,7 +50,7 @@
 // include it. The public surface is the SignalTable class itself.
 #pragma once
 #include "Bifrost/Types.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/SignalAbi.hpp"
 #include <cstddef>
@@ -239,7 +239,7 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
 // and is unblocked before delivery, so it terminates instead of re-trapping.
 bool force_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
                   int si_code, uint64_t fault_addr);
-// fault_trace_block_pc() is a core host hook (FrostJIT/Runtime/HostHooks.hpp), defined in Signals.cpp.
+// fault_trace_block_pc() is a core host hook (FrostJIT/Runtime/Host/HostHooks.hpp), defined in Signals.cpp.
 // BIFROST_FAULT_TRACE: log a returning fault frame's resume pc and every
 // general register the handler (or ucontext) changed. `restored` is the CPU
 // after restore_ucontext; `frame` is the delivery-time snapshot.

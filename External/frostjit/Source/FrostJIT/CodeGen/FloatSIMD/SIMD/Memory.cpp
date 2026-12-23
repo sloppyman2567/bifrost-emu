@@ -1,6 +1,6 @@
 // SIMD vector load/store codegen (LD1/ST1 single-register, 16-byte LD/ST).
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include <cstddef>

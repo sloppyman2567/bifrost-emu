@@ -1,5 +1,5 @@
 // Preemption.cpp — epoch ticker behind Preemption.hpp.
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include <pthread.h>
 #include <time.h>
 #include <mutex>

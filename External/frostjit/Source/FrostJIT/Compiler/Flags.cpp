@@ -8,7 +8,7 @@
 // RFLAGS or at block exits.
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include <cstdint>
 #include <cstring>
 namespace arm64emu {

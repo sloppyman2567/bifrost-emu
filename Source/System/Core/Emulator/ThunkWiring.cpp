@@ -3,7 +3,7 @@
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Bifrost/Version.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"        // GraphicThunk full definition (for init/resolve)
@@ -16,7 +16,7 @@
 #include <fstream>
 #include <fcntl.h>
 #include <unistd.h>
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

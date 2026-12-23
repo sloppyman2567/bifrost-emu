@@ -11,7 +11,7 @@
 // hand-written and independent of the JIT tables (Tools/CodeGen/), so
 // interp-vs-JIT divergence remains detectable.
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 namespace arm64emu {
 // The SIMD_DP groups in their fixed order; also run by AdvSIMD scalar forms
 // that execute as element 0 of their vector operation.

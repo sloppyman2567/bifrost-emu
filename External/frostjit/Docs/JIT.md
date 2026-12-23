@@ -2,7 +2,7 @@
 
 FrostJIT translates AArch64 code to x86-64 as it runs. It is on by default and requires SSE4.1
 and FMA3 (with AVX enabled by the host OS). Use `--no-jit` to run only the reference interpreter.
-The JIT and the reference interpreter reach the host only through `Runtime/ExecutionContext.hpp`.
+The JIT and the reference interpreter reach the host only through `Runtime/Host/ExecutionContext.hpp`.
 Bifrost's `Emulator` implements it with Linux and Android behaviour; the standalone CPU library's
 `frost::CPU` implements it with an address space and per-vCPU exits (see
 [Standalone CPU library](#standalone-cpu-library)).
@@ -30,7 +30,11 @@ the source directory and the files to start with.
 | Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp` |
 | Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
 | Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
-| Dispatch, publish and retire code | `FrostJIT/Runtime/`: `Dispatch.cpp`, `DispatchCaches.hpp`, `CodeCache.cpp`, `BlockEntry.hpp`, `Compilers.cpp`, `CodeRecycling.cpp` |
+| Find and run the next block | `FrostJIT/Runtime/Dispatch/`: `Dispatch.cpp`, `DispatchCaches.hpp`, `Preemption.hpp`, `PollPage.hpp` |
+| Publish, link, recycle and retire code | `FrostJIT/Runtime/CodeCache/`: `CodeCache.cpp`, `BlockEntry.hpp`, `Compilers.cpp`, `CodeRecycling.cpp` |
+| Keep code between launches | `FrostJIT/Runtime/DiskCache/`: `CacheRecorder.cpp`, `CacheRecording.cpp`, `PersistentCache.cpp` |
+| Measure | `FrostJIT/Runtime/Profiling/`: `SampleProfile.cpp`, `RuntimeSampler.cpp`, `MemoryStats.cpp` |
+| Reach the host, recover from faults, fork | `FrostJIT/Runtime/Host/`: `ExecutionContext.hpp`, `HostHooks.hpp`, `EmulatorBridge.hpp`, `FaultHandler.cpp`, `Fork.cpp` |
 
 A translation can call the interpreter for a supported instruction without native lowering.
 Blocks with too many fallbacks can run wholly in the interpreter. Unsupported encodings
@@ -139,7 +143,7 @@ straight to memory without staging the bits in a general-purpose register. The g
 access width and registered recovery site stay the same.
 See [Memory.cpp](../Source/FrostJIT/CodeGen/Integer/Memory.cpp).
 
-[FaultHandler.cpp](../Source/FrostJIT/Runtime/FaultHandler.cpp) uses registered fault
+[FaultHandler.cpp](../Source/FrostJIT/Runtime/Host/FaultHandler.cpp) uses registered fault
 sites to reach recovery code for the exact instruction. Recovery restores guest state and
 steps that instruction in the interpreter. A faster guard or addressing form must not
 change which access faults or which state the guest sees.
@@ -241,7 +245,7 @@ Single-threaded code reads a page next to the code on patched backward edges and
 ignores the value. A queued host signal or `frost::CPU::stop()` takes away the page's read
 permission; the next read faults, and the fault handler sends the loop to its normal exit. Where
 no fault handler is installed, single-threaded code polls the counter too.
-See [PollPage.hpp](../Source/FrostJIT/Runtime/PollPage.hpp).
+See [PollPage.hpp](../Source/FrostJIT/Runtime/Dispatch/PollPage.hpp).
 An indirect branch looks up its target in the current thread's table. It uses
 masked PC bits as a scaled index and compares the full guest address before chaining.
 Inside a nested call the CPU points at an empty table instead, so the return reaches its caller.
@@ -254,7 +258,7 @@ that blocks use most sit in the first 256 bytes, where x86 needs a 1-byte offset
 Guest threads can translate in separate compiler instances and code chunks, then publish
 through the core's shared tables. Threads requesting the same block wait for the in-flight translation.
 Verification serializes translation, as does `BIFROST_JIT_COMPILERS=1`.
-See [Compilers.cpp](../Source/FrostJIT/Runtime/Compilers.cpp).
+See [Compilers.cpp](../Source/FrostJIT/Runtime/CodeCache/Compilers.cpp).
 
 ## The code cache
 
@@ -265,8 +269,8 @@ changes invalidate affected blocks; recording a retirement doesn't immediately f
 The shared JIT recycles old sealed 256 KiB chunks only after threads are clear of generated
 frames that could still use them. If recycling can't proceed, it can replace the JIT and
 reap the old instance later. Each retirement uses the same locked lookup to inspect
-and remove a block. See [CodeCache.cpp](../Source/FrostJIT/Runtime/CodeCache.cpp)
-and [CodeRecycling.cpp](../Source/FrostJIT/Runtime/CodeRecycling.cpp).
+and remove a block. See [CodeCache.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeCache.cpp)
+and [CodeRecycling.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeRecycling.cpp).
 
 ### Code published through shared mappings
 
@@ -284,7 +288,7 @@ The separate disk cache is experimental and off by default (`--jit-disk-cache` o
 It saves file-backed **Lean** translations, not Carry code, and no block that loops to itself.
 
 A thread that finds no record compiles the block as if there were no cache and leaves its address for the recorder.
-The [recorder](../Source/FrostJIT/Runtime/CacheRecorder.cpp) is one thread at the lowest priority with a small FrostJIT of
+The [recorder](../Source/FrostJIT/Runtime/DiskCache/CacheRecorder.cpp) is one thread at the lowest priority with a small FrostJIT of
 its own whose code never runs. It compiles the block again in a form that can move, proves that every address field can be
 relocated, and appends the record. What is still queued when the program exits is left for the next run.
 
@@ -297,7 +301,7 @@ Every process that opens the cache cleans up for all of them: what another build
 then the longest unused go until the rest fits. A cache that a process has open is left alone.
 
 `--jit-disk-cache=verify` checks records against another compile at a shifted address; it is not the interpreter replay
-switch. See [CacheRecording.cpp](../Source/FrostJIT/Runtime/CacheRecording.cpp) and Bifrost's cold and warm procedure
+switch. See [CacheRecording.cpp](../Source/FrostJIT/Runtime/DiskCache/CacheRecording.cpp) and Bifrost's cold and warm procedure
 (`Docs/Development/PROFILING.md`).
 
 ## Planned codegen: retaining guest state across regions
@@ -318,7 +322,7 @@ also copies it to `./libfrostjit.a`. Link it with `-pthread -ldl`. The API test 
 
 The library includes no host header: `make core-include-check` compiles its sources with only this folder's `Include/`
 and `Source/` on the include path. It reaches its host through `ExecutionContext` and
-three link-time hooks in `Runtime/HostHooks.hpp`, which `Source/FrostCPU/` defines for the standalone build. Its switches
+three link-time hooks in `Runtime/Host/HostHooks.hpp`, which `Source/FrostCPU/` defines for the standalone build. Its switches
 are in `Source/System/Core/CoreDebugFlags.hpp`.
 
 `frost-run` (`Tests/FrostRun/`, `make frost-run`) runs a static AArch64 Linux program on the library alone, using only the

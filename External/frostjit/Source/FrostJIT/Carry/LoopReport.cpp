@@ -5,7 +5,7 @@
 // sampled hotness of the hottest blocks with each block's static successors (the chain targets) and prints the cycles
 // among them: the hot loops that a register-resident second JIT could keep in host registers. No code is emitted or changed.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/SampleProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/SampleProfile.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

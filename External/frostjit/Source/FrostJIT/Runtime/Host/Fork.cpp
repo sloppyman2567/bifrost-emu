@@ -6,7 +6,7 @@
 // (Memory::reset_mutex_in_fork_child does the same). The code buffer is a private mapping, so parent and child
 // each patch and extend only their own copy.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <new>
 namespace arm64emu {

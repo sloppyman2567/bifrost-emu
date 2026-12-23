@@ -6,7 +6,7 @@
 //     (used when the JIT can't codegen an op and falls back to the
 //     interpreter for one instruction)
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <cstdint>
 #include <cstdio>

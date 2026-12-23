@@ -1,6 +1,6 @@
 // AudioThunk::dispatch — resolves the symbol and runs the per-API stages.
 #include "System/Audio/AudioThunk/AudioThunkInternal.hpp"
-#include "FrostJIT/Runtime/HostCallRecord.hpp"
+#include "FrostJIT/Runtime/Host/HostCallRecord.hpp"
 namespace arm64emu {
 int64_t AudioThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     if (!impl_ || !impl_->enabled || !impl_->initialized) return -ENOSYS;

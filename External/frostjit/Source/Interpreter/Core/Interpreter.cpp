@@ -10,12 +10,12 @@
 //   3. Add IR translate in Source/FrostJIT/IR/Translate/*.cpp + codegen in
 //      Source/FrostJIT/CodeGen/
 #include "Interpreter/Core/Interpreter.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
-#include "FrostJIT/Runtime/FallbackProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/FallbackProfile.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

@@ -17,7 +17,7 @@
 // All memory ops in this file return 0 (handled, does not end block).
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/CodeGen/Native/NativeStructure.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <cstddef>

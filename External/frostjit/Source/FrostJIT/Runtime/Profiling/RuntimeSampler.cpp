@@ -8,9 +8,9 @@
 //   other      — syscalls handlers, memcpy, host libs, anything else
 // Thread-local flags are toggled by RAII guards in run_block /
 // translate_block / step; the handler only does atomic increments.
-#include "FrostJIT/Runtime/RuntimeSampler.hpp"
+#include "FrostJIT/Runtime/Profiling/RuntimeSampler.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/SampleProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/SampleProfile.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <atomic>
 #include <csignal>

@@ -4,7 +4,7 @@
 // code, the host heap, glibc malloc arenas, host thread stacks, other anonymous memory and file mappings. The
 // guest figure is what the game really uses; everything else is the emulator's.
 #include "System/Core/Emulator.hpp"
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 #include <cstdio>
 #include <cstring>
 #include <utility>

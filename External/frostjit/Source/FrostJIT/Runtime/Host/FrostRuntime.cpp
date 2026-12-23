@@ -2,9 +2,9 @@
 //
 // Bifrost's Emulator and the standalone frost::CPU both use these; the
 // Emulator-specific ones are Bifrost's (System/Core/Emulator/JitBridge.cpp).
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include <cstdint>
 namespace arm64emu {
 void FrostJITDelete::operator()(FrostJIT* jit) const { delete jit; }

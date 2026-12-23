@@ -32,12 +32,12 @@ A new history section can make an older "not measured" or "next section" line wr
   anything that points into one (the edge slabs and the compilers stay members for that reason). `DispatchCaches` knows nothing of
   `FrostJIT` and must stay that way.
 - `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses
-  `Runtime/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
+  `Runtime/Host/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
   `Emulator.hpp`'s owners (`JitSet`, `GuestThread::jit`) can be destroyed without the class. The context-only bridge
-  functions live in `Runtime/FrostRuntime.cpp`, `jit_call_helper` in `Runtime/CallHelper.cpp`, the BIFROST_PROF sampler
-  in `Runtime/RuntimeSampler.cpp`, and Emulator-specific methods are Bifrost's (`Source/System/Core/Emulator/JitBridge.cpp` there). A new need is
+  functions live in `Runtime/Host/FrostRuntime.cpp`, `jit_call_helper` in `Runtime/Dispatch/CallHelper.cpp`, the BIFROST_PROF sampler
+  in `Runtime/Profiling/RuntimeSampler.cpp`, and Emulator-specific methods are Bifrost's (`Source/System/Core/Emulator/JitBridge.cpp` there). A new need is
   a new bridge function, not an include; the build fails if a non-JIT file uses a member without one.
-- FrostJIT reaches its host only through `Runtime/ExecutionContext.hpp`: guest memory, one interpreter step, syscalls
+- FrostJIT reaches its host only through `Runtime/Host/ExecutionContext.hpp`: guest memory, one interpreter step, syscalls
   (including the thunk path), signals, halt and cache invalidation, native libc, vDSO clocks, debugger polling, umask,
   ELF path and JIT renewal. Bifrost's `Emulator` implements it, and the standalone `frost::CPU`
   (`Source/FrostCPU/FrostCPU.cpp`) shares memory and translations across siblings and keeps exits per vCPU. Files in `Source/FrostJIT/` must
@@ -162,14 +162,15 @@ A new history section can make an older "not measured" or "next section" line wr
   `loop_allows_extra_pins`, `hot_carry_loop`, `sink_flag_setters`, the deferred pc store). Rows that contradict themselves do not compile, and
   `BIFROST_IR_VALIDATE=1` reports a field that can't hold what its row says.
 - `CodeGen/` owns operation emission; `Backend/` owns host instruction encoding;
-  `RegisterAlloc/` owns scalar mappings and spills; `Runtime/` owns dispatch,
-  caching, fault recovery and profiling. Sparse host-side tables (fault sites,
+  `RegisterAlloc/` owns scalar mappings and spills; `Runtime/` owns `Dispatch/`, translated code
+  in memory (`CodeCache/`) and on disk (`DiskCache/`), `Profiling/`, and `Host/`: what FrostJIT and its host ask of each other, with
+  fault recovery and forks. Put a new file in one of the five. Sparse host-side tables (fault sites,
   `PcFilter` bits) call `host_pages_no_huge()` (`System/Core/HostPagePolicy.hpp`)
   right after mapping; the code buffer and guest storage keep the host's THP setting.
 - JIT lifetime across fork/exec: a fork child keeps the parent's JIT and translations (a Zygote child
   starts warm). `fork_guest` takes every live instance's locks with its own, all or none
   (`FrostJIT::try_lock_for_fork`), and the child re-creates them and restarts the preemption ticker
-  (`reset_after_fork_child`, `Runtime/Fork.cpp`); the private code buffer gives each process its own
+  (`reset_after_fork_child`, `Runtime/Host/Fork.cpp`); the private code buffer gives each process its own
   copy. A new JIT lock that a translation, publication or invalidation holds goes into that set. `BIFROST_PERF_MAP` notes
   its map's length there (every publication holds `blocks_mutex_`) and the child copies that prefix into its own map. `BIFROST_REGALLOC_PROFILE` reopens its file in a child under the child's `%p`. When
   the locks cannot be taken, or per-thread JITs exist, the child runs interpreted as before. `execve`
@@ -564,7 +565,7 @@ A new history section can make an older "not measured" or "next section" line wr
   prologue ran before the MT decision (`selfloop_stop_hoisted_` false) compares in the back edge instead. For a pc above imm32 the
   compare covers the low 32 bits only (a false hit leaves early, never the reverse); do not load the pc into a register for it, and
   do not drop the check for targets that look unreachable.
-- MT code stays bounded through `g_jit_preempt_epoch` (`Runtime/Preemption.hpp`), polled with loads only by
+- MT code stays bounded through `g_jit_preempt_epoch` (`Runtime/Dispatch/Preemption.hpp`), polled with loads only by
   backward edges and IBL probes; new native entries must call `jit_grant_lease(cpu)`, and before `bind_ibl`: MT
   probes have no generation check, so a lease taken after the table sync could accept a stale entry. Anything that retires or
   replaces code advances the epoch (`invalidate_dispatch_cache`). A retirement passes reason 0: it advances the epoch only, publishes
@@ -579,7 +580,7 @@ A new history section can make an older "not measured" or "next section" line wr
   Forward static edges carry no poll. MT `BL` calls through a revocable cell.
   A test that expects an MT indirect branch to chain must allow for the ticker ending the lease between the grant and
   the probe, which exits to the dispatcher with correct state (`jit_mt_publication` retries when the epoch moved).
-- ST code reads the poll page (`Runtime/PollPage.hpp`) on backward chain slots (`emit_st_slot_poll`, R11, in front of the slot) and on
+- ST code reads the poll page (`Runtime/Dispatch/PollPage.hpp`) on backward chain slots (`emit_st_slot_poll`, R11, in front of the slot) and on
   self-loop back edges (RAX). A request protects the page, and the fault handler goes on `kPollExit` (12) bytes after the read, so keep
   the read plus the slot that long and the exit right behind them. `run_block` and `jit_call_helper` unprotect it before
   `jit_take_request`, never after: a request in between would be lost. `detach` it before unmapping the code: a request may be running on
@@ -680,14 +681,14 @@ A new history section can make an older "not measured" or "next section" line wr
 - Restore the complete ST chain-skip slot through `write_unpatched_slot`;
   its unpatched form is `kSlotNop5`. MT revokes data cells, never instructions.
 - Per-block bookkeeping is the JIT's largest heap cost (~700k blocks per Android app;
-  `[JIT] metadata MiB:` in `Runtime/MemoryStats.cpp`). Keep `BlockEntry` grouped by
+  `[JIT] metadata MiB:` in `Runtime/Profiling/MemoryStats.cpp`). Keep `BlockEntry` grouped by
   field size, with 32-bit code offsets. Single-thread `back_refs_` is exact and has no size cap or rebuild: `retire_blocks_locked` takes each
   victim out of its targets' lists, and `publish_block` and `register_side_exit_stubs` drop a replaced entry's references (`drop_out_back_refs`).
   Any new path that removes or replaces a `blocks_` entry must do the same, or the index grows for the life of the JIT. MT keeps no `back_refs_`: a block's edges hang on its
   `BlockEntry::edges`, the edges to a pc on its `mt_targets_` record, and only `link_mt_block`, `refresh_mt_edges` and the retire paths write their cells.
   Add a container to `dump_memory_stats` when you add per-block state, and to
-  `release_resources` (`Runtime/Generations.cpp`) when it is per-block or generated code addresses it.
-- The shared instance recycles its code chunks oldest first (`Runtime/CodeRecycling.cpp`, [guide](../../Docs/JIT.md#a-full-cache)).
+  `release_resources` (`Runtime/CodeCache/Generations.cpp`) when it is per-block or generated code addresses it.
+- The shared instance recycles its code chunks oldest first (`Runtime/CodeCache/CodeRecycling.cpp`, [guide](../../Docs/JIT.md#a-full-cache)).
   Code bytes are reused only after `jit_generations::fence` and `passed`: every thread acked a dispatch boundary with no generated frames
   (`cpu.jit_call_depth == 0` in `run_block`) or is parked in a syscall that C++ runs. So:
   - Every publication goes through `publish_block` or `adopt_staged`, which record the block's pc in its chunk (`note_chunk_publication`). A block
@@ -730,7 +731,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `--filter jit` set with `BIFROST_JIT_CACHE_MB=1`.
 - When recycling is blocked (a thread stays in generated frames past `kDrainPatience`, or nothing is sealed) or the instance does not
   recycle, a full code cache is replaced as a whole: `Emulator::renew_jit` makes a fresh `FrostJIT` current and retires the old one, which
-  the reaper releases under the same rule (`Runtime/Generations.hpp` has the protocol). The object outlives its release because generated
+  the reaper releases under the same rule (`Runtime/CodeCache/Generations.hpp` has the protocol). The object outlives its release because generated
   code addresses its members. A helper that generated code calls finds its instance with
   `FrostJIT::running(emu)`, never `emu.current_jit()`, and a loop that dispatches blocks must follow the current
   instance (`jit_call_helper` retargets). Never block for long inside generated frames: that holds up recycling and pins a generation.
@@ -742,7 +743,7 @@ A new history section can make an older "not measured" or "next section" line wr
   prologue stores it (`emit_store_emu`) and a chain edge keeps it because the CPU is the same. Do not
   put it back in a frame slot: the 32 KiB chain-skip frame made that a page away from the rest of
   each native call's stack.
-- The persistent cache (`Runtime/CacheRecording.cpp`) reuses Lean bytes in later processes. An emitter
+- The persistent cache (`Runtime/DiskCache/CacheRecording.cpp`) reuses Lean bytes in later processes. An emitter
   that embeds a host address emits it as imm64 and calls `note_host_reloc` right after; a guest PC goes
   through the imm64 form when `wide_guest_pc` says so. Every relocated field is eight bytes; self-loop blocks are not recorded.
   Replay may substitute only the block's own low PC bits. Compile-time guest reads use
@@ -761,7 +762,7 @@ A new history section can make an older "not measured" or "next section" line wr
   exclusively. A process holds its directory shared (`dir_fd_`) for life. A new kind of cache file must be added to `is_cache_file`, or
   directories with one are never cleaned up or counted. Opening sets the directory's time, which is its last use. The file header names
   the build, since one build has several fingerprints.
-- Only the recorder thread (`Runtime/CacheRecorder.cpp`) compiles with `recording_`, with its own FrostJIT and beside running guest
+- Only the recorder thread (`Runtime/DiskCache/CacheRecorder.cpp`) compiles with `recording_`, with its own FrostJIT and beside running guest
   threads. While it does it must take no Memory lock (a forking thread may hold it and waits for the recorder) and must read guest code
   through `fetch_code`/`read_code`, never in place: another thread may unmap it. It asks the `ExecutionContext` questions, so
   a context's owner calls `CacheRecorder::detach(*this)` before any of its members goes away (`~Emulator`, `CPU::Impl`);

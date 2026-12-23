@@ -30,11 +30,11 @@
 //   - Profiler.cpp      — lifecycle + stats counters
 //   - FrostRuntime.cpp      — host-independent bridge functions (Emulator glue is the host's)
 //   - CpuFeatures.cpp      — host CPU feature detection
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include <atomic>
 #include <cstddef>

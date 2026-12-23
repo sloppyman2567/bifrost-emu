@@ -9,7 +9,7 @@
 // Compiles stay serialized (compile_entry's compile_mutex_ path) with one compiler, without the shared JIT and under
 // differential verification.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/TranslationClock.hpp"
+#include "FrostJIT/Runtime/Profiling/TranslationClock.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
 #include <atomic>
@@ -92,7 +92,7 @@ FrostJIT::FrostJIT(const FrostJIT& core, RecorderTag) {
 }
 
 // A chunk of the code buffer for one compiler: the next unused one, or, once the budget is used up, one that recycling
-// freed (Runtime/CodeRecycling.cpp). The caller's previous chunk is sealed: nothing more is written there.
+// freed (Runtime/CodeCache/CodeRecycling.cpp). The caller's previous chunk is sealed: nothing more is written there.
 bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end, bool* waiting) {
     if (waiting) *waiting = false;
     std::lock_guard<std::mutex> lock(lease_mutex_);

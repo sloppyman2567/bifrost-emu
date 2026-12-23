@@ -2,7 +2,7 @@
 //
 // Code bytes are reused only once no thread can run them: a stale function
 // pointer or a live native frame may still point into them. The shared instance
-// reuses its oldest chunks after an epoch fence (Runtime/CodeRecycling.cpp);
+// reuses its oldest chunks after an epoch fence (Runtime/CodeCache/CodeRecycling.cpp);
 // when that is blocked, or for any other instance, a full code cache is handled
 // by replacing the whole instance (Emulator::renew_jit): a fresh FrostJIT
 // becomes current, and the full one is retired. A retired instance stays mapped while any thread
@@ -69,7 +69,7 @@ inline void park() {
 
 // Retirement: advance the epoch and queue `retired` for release.
 uint64_t retire(FrostJIT* retired);
-// Code-chunk recycling (Runtime/CodeRecycling.cpp): advance the epoch after blocks were retired, and later ask whether
+// Code-chunk recycling (Runtime/CodeCache/CodeRecycling.cpp): advance the epoch after blocks were retired, and later ask whether
 // every thread has passed it, i.e. none can still run the retired code.
 uint64_t fence();
 bool passed(uint64_t epoch);

@@ -74,7 +74,7 @@ is released and when a new thread finds every ring taken; a thread that ends lea
 sorts only the blocks and operation ranges registered since the last time and merges them in. A thread that outlives 164 s of samples between two reports overwrites its oldest ones; those
 are counted as *lost*, not folded into a bucket, so `BIFROST_STATS_PERIOD` keeps a long run complete. The numbers are time, not
 instruction counts: a 10 ms sample says where the host was, not how often a block ran. Sampling and section registration
-(`Runtime/SampleProfile.cpp`) run only when the variable is set; otherwise the translator tests one flag per compiled
+(`Runtime/Profiling/SampleProfile.cpp`) run only when the variable is set; otherwise the translator tests one flag per compiled
 instruction (its cost was not measured). `Tests/Unit/jit_profiler.cpp` checks the classification at
 each section boundary, across threads and after a code buffer is released, with synthetic samples and no timing.
 

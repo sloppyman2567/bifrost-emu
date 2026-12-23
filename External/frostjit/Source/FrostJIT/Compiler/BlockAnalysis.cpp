@@ -1,7 +1,7 @@
 // Interpreter fallbacks, the dead-NZCV scan and bounded leaf-inlining eligibility.
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/IR/Builder.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <iterator>

@@ -20,13 +20,13 @@
 //   try_chain_block       — try to chain `entry` to its translated target
 //   chain_back_references — patch all blocks whose target is `target_pc`
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/Generations.hpp"
-#include "FrostJIT/Runtime/SpinWait.hpp"
-#include "FrostJIT/Runtime/TranslationClock.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/CodeCache/Generations.hpp"
+#include "FrostJIT/Runtime/CodeCache/SpinWait.hpp"
+#include "FrostJIT/Runtime/Profiling/TranslationClock.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include <stdexcept>

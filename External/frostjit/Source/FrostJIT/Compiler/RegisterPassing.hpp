@@ -1,6 +1,6 @@
 // RegisterPassing.hpp — guest registers a chain edge passes in host registers: the layouts, and this compile's part in them.
 //
-// Reset per block (reset_block_state). What a published block passes is RegPass and RegStub in Runtime/BlockEntry.hpp.
+// Reset per block (reset_block_state). What a published block passes is RegPass and RegStub in Runtime/CodeCache/BlockEntry.hpp.
 #pragma once
 #include "FrostJIT/Backend/HostRegisters.hpp"
 #include <cstddef>

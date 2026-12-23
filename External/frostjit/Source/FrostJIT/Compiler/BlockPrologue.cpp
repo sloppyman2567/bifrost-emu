@@ -4,7 +4,7 @@
 // (block_body_start_off_), which a loop's back edge jumps to.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockBuild.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <cstdint>
 namespace arm64emu {

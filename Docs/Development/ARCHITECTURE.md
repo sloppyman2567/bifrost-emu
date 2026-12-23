@@ -78,15 +78,15 @@ hold and what the passes may assume about it; `IR/OpInfo.hpp` makes the `IROp` e
 declares `IRInst` and includes the typed parameter structs
 (`IR/Parameters.hpp`) and their inline factories/readers (`IR/Factories.hpp`).
 
-FrostJIT calls its host only through `Runtime/ExecutionContext.hpp` (guest memory, one
+FrostJIT calls its host only through `Runtime/Host/ExecutionContext.hpp` (guest memory, one
 interpreter step, syscalls, signals, halt and cache invalidation, native helpers and JIT
 lifetime). Bifrost's `Emulator` implements that interface with Linux and Android behaviour;
 the standalone `frost::CPU` uses a shared address space and per-vCPU exits. Three process-wide
-hooks (`Runtime/HostHooks.hpp`: crash report, fault-trace slot, translation timing) are defined at
+hooks (`Runtime/Host/HostHooks.hpp`: crash report, fault-trace slot, translation timing) are defined at
 link time by Bifrost and by `External/frostjit/Source/FrostCPU/`. Files under `External/frostjit/Source/FrostJIT/` do not include
 `System/Core/Emulator.hpp`, and the core as a whole includes only its own headers
-(`make core-include-check`). `Runtime/FrostRuntime.cpp` holds the context-only bridge functions,
-`Runtime/CallHelper.cpp` owns `jit_call_helper` and `Runtime/RuntimeSampler.cpp` the BIFROST_PROF sampler;
+(`make core-include-check`). `Runtime/Host/FrostRuntime.cpp` holds the context-only bridge functions,
+`Runtime/Dispatch/CallHelper.cpp` owns `jit_call_helper` and `Runtime/Profiling/RuntimeSampler.cpp` the BIFROST_PROF sampler;
 Bifrost's `Source/System/Core/Emulator/JitBridge.cpp` keeps only Emulator-specific methods. The interpreter entry points in `Interpreter/Core/Interpreter.hpp`
 also take an `ExecutionContext`, and `CPU.hpp` includes neither `Memory.hpp` nor the debugger
 header.
@@ -94,18 +94,19 @@ header.
 `CodeGen/Integer/` and `CodeGen/FloatSIMD/` emit operation families, including
 the `FloatSIMD/SIMD/` subdirectory. `Backend/X86Emitter.cpp` encodes host
 instructions; `RegisterAlloc/RegisterAllocator.cpp` manages scalar homes and
-spills. Runtime dispatch, fault recovery, code caching, profiling and emulator
-bridges live in `Runtime/`. Code outside `External/frostjit/Source/FrostJIT/` uses a JIT only through
-`Runtime/EmulatorBridge.hpp` (free functions and an owning pointer); `Compiler/FrostJIT.hpp`
+spills. `Runtime/` has a folder each for finding and running blocks (`Dispatch/`), translated code in memory
+(`CodeCache/`) and on disk (`DiskCache/`), measuring (`Profiling/`), and what FrostJIT and its host ask of each other,
+with fault recovery and forks (`Host/`). Code outside `External/frostjit/Source/FrostJIT/` uses a JIT only through
+`Runtime/Host/EmulatorBridge.hpp` (free functions and an owning pointer); `Compiler/FrostJIT.hpp`
 is private to the JIT, so changing it rebuilds only the JIT. The class inherits its state in parts, one header per subject; the list is
-at the top of that file. `Runtime/Compilers.cpp` lets several threads
-translate at once, `Runtime/GrowingTables.hpp`, `Runtime/CodeIndex.hpp` and `Runtime/PcFilter.hpp`
-hold the containers of the block tables and `Runtime/SpinWait.hpp` the short
-waits, `Runtime/CodeRecycling.cpp` reuses the oldest code chunks when the cache fills,
-`Runtime/Generations.*` holds the epoch that says when no thread can run retired code and replaces
-a cache that cannot recycle, and `Runtime/CacheRecorder.*` (the background thread that records), `Runtime/CacheRecording.cpp`
-(recording, proof compile, install) and `Runtime/PersistentCache.*` (on-disk store) form the
-experimental cross-launch translation cache. `Runtime/SampleProfile.*` is the `BIFROST_PROF` sampler's report:
+at the top of that file. `Runtime/CodeCache/Compilers.cpp` lets several threads
+translate at once, `Runtime/CodeCache/GrowingTables.hpp`, `Runtime/CodeCache/CodeIndex.hpp` and `Runtime/CodeCache/PcFilter.hpp`
+hold the containers of the block tables and `Runtime/CodeCache/SpinWait.hpp` the short
+waits, `Runtime/CodeCache/CodeRecycling.cpp` reuses the oldest code chunks when the cache fills,
+`Runtime/CodeCache/Generations.*` holds the epoch that says when no thread can run retired code and replaces
+a cache that cannot recycle, and `Runtime/DiskCache/CacheRecorder.*` (the background thread that records), `Runtime/DiskCache/CacheRecording.cpp`
+(recording, proof compile, install) and `Runtime/DiskCache/PersistentCache.*` (on-disk store) form the
+experimental cross-launch translation cache. `Runtime/Profiling/SampleProfile.*` is the `BIFROST_PROF` sampler's report:
 per-thread sample rings and a registry of each block's entry, body, exit and cold code. `System/Core/WaitProfile.*` is its
 other half: per-thread time inside guest syscalls by kind. `System/Core/TracyProfile.*` is the optional Tracy timeline
 (`make USE_TRACY=1`): zone macros that expand to nothing in a normal build, and the rule for when Tracy starts.

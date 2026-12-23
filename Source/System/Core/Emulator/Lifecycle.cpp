@@ -1,12 +1,12 @@
 // Emulator construction/teardown, the main run loop and single-stepping.
-#include "FrostJIT/Runtime/CacheRecorder.hpp"
-#include "FrostJIT/Runtime/PersistentCache.hpp"
+#include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include "System/Core/Emulator.hpp"
 #include "Interpreter/Core/Interpreter.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "Bifrost/Version.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"        // GraphicThunk full definition (for init/resolve)
@@ -17,8 +17,8 @@
 #include <sys/resource.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

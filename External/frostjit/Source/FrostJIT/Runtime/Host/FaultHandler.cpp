@@ -1,12 +1,12 @@
 // Registered native access faults resume in generated recovery code. No
 // allocation, locks, interpreter work or guest signal delivery in the handler.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/SignalAbi.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/HostPagePolicy.hpp"
-#include "FrostJIT/Runtime/HostCallRecord.hpp"
+#include "FrostJIT/Runtime/Host/HostCallRecord.hpp"
 #include <csignal>
 #include <cerrno>
 #include <cstdio>

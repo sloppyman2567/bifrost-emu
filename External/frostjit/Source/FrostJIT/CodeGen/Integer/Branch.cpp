@@ -16,7 +16,7 @@
 //    1 = op handled AND ends the block
 // Mid-block exits and followed direct edges continue in the same frame.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeStructure.hpp"
 #include "System/Core/CoreDebugFlags.hpp"

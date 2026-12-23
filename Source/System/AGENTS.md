@@ -50,7 +50,7 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   `tracy_fork_child`, since the profiler's threads exist only in the parent. The sources are fetched and pinned by
   `Tools/Fetch/fetch-tracy.sh` (never committed); a new version needs the script, `Docs/Development/PROFILING.md` and a re-check with Tracy's `capture`
   and `csvexport`, and the viewer must match it. `test_tracy_profile` covers the option, not the timeline's content.
-- Use a JIT through `FrostJIT/Runtime/EmulatorBridge.hpp`, never `FrostJIT/Compiler/FrostJIT.hpp` (private to the JIT; see the
+- Use a JIT through `FrostJIT/Runtime/Host/EmulatorBridge.hpp`, never `FrostJIT/Compiler/FrostJIT.hpp` (private to the JIT; see the
   FrostJIT guide).
 - Private `*Internal.hpp` headers stay within their subsystem. Public embedding
   interfaces are under `Include/Bifrost/` and `Source/System/API/`.

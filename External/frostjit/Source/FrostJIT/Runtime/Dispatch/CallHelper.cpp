@@ -4,7 +4,7 @@
 // FrostJIT so a call keeps the JIT fast path. Uses only ExecutionContext, so
 // both Bifrost and the standalone frost::CPU library link it.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/HostFloat.hpp"
 #include <cstdint>

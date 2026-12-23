@@ -15,8 +15,8 @@
 // passing) are rebuilt from the live blocks when they have doubled since the last rebuild, and the per-pc tables (code index,
 // retired pcs, edge records) forget the pcs whose code is gone.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/Generations.hpp"
-#include "FrostJIT/Runtime/SpinWait.hpp"
+#include "FrostJIT/Runtime/CodeCache/Generations.hpp"
+#include "FrostJIT/Runtime/CodeCache/SpinWait.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include <algorithm>

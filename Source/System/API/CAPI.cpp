@@ -13,7 +13,7 @@
 #include "System/Core/CPU.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/DynamicLinker.hpp"
-#include "FrostJIT/Runtime/EmulatorBridge.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>

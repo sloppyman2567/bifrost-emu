@@ -7,7 +7,7 @@
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Compiler/BlockBuild.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/IR/Builder.hpp"
 #include <algorithm>

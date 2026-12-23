@@ -1,6 +1,6 @@
 // DisplayThunk::dispatch — the SVC entry for every display-API symbol.
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
-#include "FrostJIT/Runtime/HostCallRecord.hpp"
+#include "FrostJIT/Runtime/Host/HostCallRecord.hpp"
 // The vendored Vulkan header gives VkRenderPassBeginInfo's layout, so the
 // fail-closed check below reads the members by offsetof() instead of numbers
 // copied from a document. (VulkanAstc.cpp already builds against it.)

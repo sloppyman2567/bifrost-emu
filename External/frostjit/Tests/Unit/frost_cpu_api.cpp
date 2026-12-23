@@ -6,7 +6,7 @@
 #include "FrostJIT/frost_cpu.h"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/IR/Builder.hpp"
-#include "FrostJIT/Runtime/PollPage.hpp"
+#include "FrostJIT/Runtime/Dispatch/PollPage.hpp"
 #include <atomic>
 #include <barrier>
 #include <cfenv>

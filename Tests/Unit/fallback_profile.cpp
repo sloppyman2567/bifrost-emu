@@ -1,6 +1,6 @@
 // Concurrent full-inventory snapshots retain every entry, including more
 // than twelve opcodes, different PCs, and threads that have already exited.
-#include "FrostJIT/Runtime/FallbackProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/FallbackProfile.hpp"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>

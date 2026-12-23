@@ -7,7 +7,7 @@
 // jit_call_helper in CallHelper.cpp, and Emulator-specific methods in
 // Bifrost's System/Core/Emulator/JitBridge.cpp.
 #pragma once
-#include "FrostJIT/Runtime/CodeInvalidation.hpp"
+#include "FrostJIT/Runtime/CodeCache/CodeInvalidation.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <memory>

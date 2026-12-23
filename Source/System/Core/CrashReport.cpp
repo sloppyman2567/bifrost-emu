@@ -1,5 +1,5 @@
 // CrashReport.cpp — shared guest-crash reporter impl.
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/DebugFlags.hpp"

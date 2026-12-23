@@ -21,7 +21,7 @@
 //   NOT, NEG, SEXT, ZEXT, CLZ, REV64, CSEL,
 //   SBFM, UBFM, CCMP, UDIV, SDIV, CRC32, GUEST_PC_IMM
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <cstddef>

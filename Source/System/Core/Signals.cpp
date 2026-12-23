@@ -36,9 +36,9 @@
 #include "System/Core/Signals.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/DebugFlags.hpp"
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include <sys/syscall.h>
 #include <algorithm>
 #include <atomic>

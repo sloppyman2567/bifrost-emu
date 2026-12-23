@@ -3,7 +3,7 @@
 #include <algorithm>
 #include "System/Graphics/Thunks/GraphicThunk/Gles1Contexts.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
-#include "FrostJIT/Runtime/HostCallRecord.hpp"
+#include "FrostJIT/Runtime/Host/HostCallRecord.hpp"
 #include "System/Graphics/Display/LinuxDesktopEvent.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ExtensionFilter.hpp"

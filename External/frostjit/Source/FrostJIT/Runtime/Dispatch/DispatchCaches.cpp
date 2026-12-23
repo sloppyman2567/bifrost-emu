@@ -1,5 +1,5 @@
 // DispatchCaches.cpp — storage and growth of the per-thread dispatch caches (DispatchCaches.hpp).
-#include "FrostJIT/Runtime/DispatchCaches.hpp"
+#include "FrostJIT/Runtime/Dispatch/DispatchCaches.hpp"
 #include <pthread.h>
 namespace arm64emu {
 std::atomic<uint64_t> DispatchCaches::next_cache_generation_{1};

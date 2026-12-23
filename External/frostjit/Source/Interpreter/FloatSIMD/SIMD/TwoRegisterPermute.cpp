@@ -1,7 +1,7 @@
 // TwoRegisterPermute.cpp — SIMD_DP group 2: the two-register misc
 // switch (sub2), EXT/INS, TBL/TBX and the other permutes that follow it.
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 namespace arm64emu {
 bool interp_exec_simd_misc(ExecutionContext& ctx, const SimdDpFields& f, CPU& cpu) {
     Memory& mem = ctx.mem();

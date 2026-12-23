@@ -22,11 +22,11 @@
 // the file is mapped at now and publishes it like a fresh compile. A recorded block is slower than an
 // ordinary one, so with Carry on it counts its entries and is compiled again once it is hot.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/CacheRecorder.hpp"
-#include "FrostJIT/Runtime/PersistentCache.hpp"
+#include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Memory/Memory.hpp"
 #include <algorithm>
 #include <cerrno>

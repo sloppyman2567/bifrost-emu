@@ -35,7 +35,7 @@ $(FROST_LIB): $(FROST_LIB_OBJECTS)
 	@echo "Built $@ (standalone FrostJIT CPU library; link with -pthread -ldl)"
 
 # The persistent JIT cache fingerprints the value of every BIFROST_* switch the JIT and the debug flags read
-# (Source/FrostJIT/Runtime/CacheRecording.cpp): the quoted names in CoreDebugFlags.hpp and FROST_SWITCH_HEADERS, and
+# (Source/FrostJIT/Runtime/DiskCache/CacheRecording.cpp): the quoted names in CoreDebugFlags.hpp and FROST_SWITCH_HEADERS, and
 # any getenv("BIFROST_...") in Source/FrostJIT. Listed on every build, replaced only when the list changes.
 FROST_SWITCH_HEADERS += $(FROST_PREFIX)Source/System/Core/CoreDebugFlags.hpp
 JIT_SWITCHES := $(OBJDIR)/generated/JitCodegenSwitches.inc
@@ -46,8 +46,8 @@ $(JIT_SWITCHES): FORCE
 	  grep -oE 'BIFROST_[A-Z0-9_]+' | grep -vE '^BIFROST_JIT_(DISK_CACHE.*|CACHE_APP)$$|^BIFROST_WINDOW_STATS' | \
 	  LC_ALL=C sort -u | sed 's/.*/"&",/' > $@.tmp
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
-$(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/CacheRecording.o: $(JIT_SWITCHES)
-$(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/CacheRecording.o: private CXXFLAGS += -I$(OBJDIR)/generated
+$(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/DiskCache/CacheRecording.o: $(JIT_SWITCHES)
+$(OBJDIR)/$(FROST_PREFIX)Source/FrostJIT/Runtime/DiskCache/CacheRecording.o: private CXXFLAGS += -I$(OBJDIR)/generated
 
 # The C++ FP helpers run in the guest's rounding mode (Source/System/Core/HostFloat.hpp), so the compiler must not
 # assume round-to-nearest in them.

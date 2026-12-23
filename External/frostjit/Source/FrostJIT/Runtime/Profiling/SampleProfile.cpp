@@ -4,7 +4,7 @@
 // under one mutex: rings are drained into running totals (so a long run is not limited by the ring), and the blocks
 // registered by the translator are searched by address. The state is never destroyed, because a JIT can be destroyed
 // during process exit, after other statics are gone.
-#include "FrostJIT/Runtime/SampleProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/SampleProfile.hpp"
 #include <algorithm>
 #include <atomic>
 #include <mutex>

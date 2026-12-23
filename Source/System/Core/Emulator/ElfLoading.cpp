@@ -11,7 +11,7 @@
 #include "System/Core/Emulator.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "Bifrost/Version.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/Signals.hpp"

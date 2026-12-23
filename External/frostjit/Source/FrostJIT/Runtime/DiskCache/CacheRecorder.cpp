@@ -1,8 +1,8 @@
 // CacheRecorder.cpp — the thread that fills the persistent cache; see CacheRecorder.hpp.
-#include "FrostJIT/Runtime/CacheRecorder.hpp"
+#include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "FrostJIT/Runtime/PersistentCache.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include "System/Memory/Memory.hpp"
 #include <algorithm>
 #include <atomic>

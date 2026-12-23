@@ -10,8 +10,8 @@
 // No behavior change — pure file split. Host access goes through the
 // ExecutionContext (guest memory, syscall, signal delivery and halt).
 #include "Interpreter/Core/Interpreter.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
-#include "FrostJIT/Runtime/HostHooks.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/SignalAbi.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Core/CoreDebugFlags.hpp"

@@ -17,7 +17,7 @@
 // it before re-entering a callee and unwinds the generated frames above it, so
 // the depth-0 dispatcher handles the request.
 #pragma once
-#include "FrostJIT/Runtime/PollPage.hpp"
+#include "FrostJIT/Runtime/Dispatch/PollPage.hpp"
 #include "System/Core/CPU.hpp"
 #include <atomic>
 #include <cstdint>

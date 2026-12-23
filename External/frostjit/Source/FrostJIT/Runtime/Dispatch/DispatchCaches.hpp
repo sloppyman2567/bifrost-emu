@@ -4,7 +4,7 @@
 // generated code reads itself. A JIT revokes entries by publishing each retired pc in a ring, or everything by a new generation; a
 // thread catches up at its next dispatch (sync_local_caches).
 #pragma once
-#include "FrostJIT/Runtime/Preemption.hpp"
+#include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>

@@ -1,7 +1,7 @@
 // Deterministic checks of the sampler's actual per-thread range predicate.
 // No statistical sample thresholds or wall-clock timing assertions.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/SampleProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/SampleProfile.hpp"
 #include "System/Core/Emulator.hpp"
 #include <atomic>
 #include <cstdio>

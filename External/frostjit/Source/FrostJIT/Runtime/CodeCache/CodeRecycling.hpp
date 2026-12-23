@@ -1,7 +1,7 @@
 // CodeRecycling.hpp — the code chunks of the shared instance and the worker that reuses the oldest ones (CodeRecycling.cpp).
 #pragma once
 #include "FrostJIT/Carry/CarryProfile.hpp"
-#include "FrostJIT/Runtime/BlockEntry.hpp"
+#include "FrostJIT/Runtime/CodeCache/BlockEntry.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -14,7 +14,7 @@
 #include <vector>
 namespace arm64emu {
 struct CodeRecyclingState {
-    // ── Code chunk recycling (Runtime/CodeRecycling.cpp) ─────────────────────────────────────────────────────────────────
+    // ── Code chunk recycling (Runtime/CodeCache/CodeRecycling.cpp) ─────────────────────────────────────────────────────────────────
     // The shared instance reuses its oldest chunks instead of being replaced when its budget runs out. A batch of sealed chunks
     // has its blocks retired (retire_blocks_locked) and its bytes are leased again once every thread has passed the epoch of
     // that retirement (jit_generations::fence). The core leases chunks like any compiler, so no block spans two of them.

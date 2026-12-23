@@ -1,6 +1,6 @@
 // Generations.cpp — retiring a full FrostJIT and releasing it once no thread can run its code.
 // See Generations.hpp for the protocol.
-#include "FrostJIT/Runtime/Generations.hpp"
+#include "FrostJIT/Runtime/CodeCache/Generations.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include <algorithm>
 #include <chrono>

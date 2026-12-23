@@ -7,8 +7,8 @@
 // via translate_block() (BlockCompiler.cpp) and cache it. Also handles
 // verify mode (BIFROST_JIT_VERIFY=1) and block chaining.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "FrostJIT/Runtime/Generations.hpp"
-#include "FrostJIT/Runtime/ExecutionContext.hpp"
+#include "FrostJIT/Runtime/CodeCache/Generations.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"

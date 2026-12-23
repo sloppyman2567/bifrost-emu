@@ -1,6 +1,6 @@
 // CodeIndex.hpp — which translations were made from which guest code: the candidates of a range invalidation.
 #pragma once
-#include "FrostJIT/Runtime/GrowingTables.hpp"
+#include "FrostJIT/Runtime/CodeCache/GrowingTables.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>

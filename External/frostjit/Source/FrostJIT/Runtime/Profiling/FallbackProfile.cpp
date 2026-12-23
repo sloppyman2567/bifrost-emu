@@ -1,4 +1,4 @@
-#include "FrostJIT/Runtime/FallbackProfile.hpp"
+#include "FrostJIT/Runtime/Profiling/FallbackProfile.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <atomic>
 #include <cstdio>

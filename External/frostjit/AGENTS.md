@@ -25,8 +25,8 @@ is written relative to this folder.
   `libfrostjit.a`. A rule that names a path in this folder uses `$(FROST_PREFIX)`, and generators run from this folder
   so the paths they write into generated files stay the same in every checkout.
 - The core includes only its own headers: `make core-include-check` compiles every source with only `Include/`,
-  `Source/` and the generated switch list on the path. It reaches its host through `Runtime/ExecutionContext.hpp` and
-  three link-time hooks in `Runtime/HostHooks.hpp` (`report_crash`, `fault_trace_block_pc`,
+  `Source/` and the generated switch list on the path. It reaches its host through `Runtime/Host/ExecutionContext.hpp` and
+  three link-time hooks in `Runtime/Host/HostHooks.hpp` (`report_crash`, `fault_trace_block_pc`,
   `wait_prof_note_translation`), which a host defines and `Source/FrostCPU/` defines for the standalone library; a new
   hook needs both. Core messages print `[frostjit]`.
 - Diagnostic switches the core reads go in `Source/System/Core/CoreDebugFlags.hpp` (`dbg()`), not repeated `getenv`
