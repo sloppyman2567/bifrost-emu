@@ -12,8 +12,8 @@ extern "C" {
 /* The CPU core's own version (FrostJIT, the interpreter and this API), separate from Bifrost's. */
 #define FROST_VERSION_MAJOR 1
 #define FROST_VERSION_MINOR 1
-#define FROST_VERSION_PATCH 0
-#define FROST_VERSION_STRING "1.1.0"
+#define FROST_VERSION_PATCH 1
+#define FROST_VERSION_STRING "1.1.1"
 
 /* The linked library's FROST_VERSION_STRING, to compare with the header a program was built with. */
 const char* frost_cpu_version(void);
