@@ -17,15 +17,15 @@ For packed FADD, FSUB, FMUL and FDIV, `emit_packed_nan_fix` clears the sign of a
 or two NaN operands with a signalling second one, still take the step. FMLA/FMLS, min/max, FABD, FMULX, square roots, scalar operations and hosts without
 the vector cache are unchanged.
 
-Ryzen 7 5800X3D, three to six runs each, the installed 2.2.5-based build against this one:
+Ryzen 7 5800X3D on the performance power profile, six alternating runs each, the commit before against this one:
 
 | Loop | Before | After |
 |---|---:|---:|
-| LDAXP, two ADDs, STLXP, CBNZ on one thread | 94 to 116 ns | 11 to 13 ns |
-| 16 vector instructions modelled on the bone loop, NaN in one lane | 328 to 399 ns | 15 to 17 ns |
-| The same without a NaN | 7.0 to 7.9 ns | 7.0 to 8.0 ns |
+| LDAXP, two ADDs, STLXP, CBNZ on one thread | 71 to 83 ns | 8 to 9 ns |
+| 16 vector instructions modelled on the bone loop, NaN in one lane | 239 to 292 ns | 11 to 16 ns |
+| The same without a NaN | 5.4 to 6.0 ns | 5.3 to 6.0 ns |
 
-Both are loops on their own. The game has not been run on it, and 4% of its main thread is the most it could gain there.
+The commit message gives higher numbers for all three, measured on a power-saving profile. Both are loops on their own. The gain in the game has not been measured, and 4% of its main thread is the most it could gain there.
 
 `jit_llsc_native` gained pairs (values, aliases, XZR, four threads, faults) and `jit_simd_fp_nan` every pair of 11 special values with FPCR.DN clear and
 set. Both agree with QEMU. Six of seven deliberately broken builds fail them. The seventh drops the alignment test, and there the host fault is
