@@ -1,4 +1,4 @@
-// Atomics.cpp — native LDXR/LDAXR/STXR/STLXR/STLR sequences.
+// Atomics.cpp — native LDXR/LDAXR/STXR/STLXR/STLR sequences, and LDXP/STXP of X registers (width 16).
 //
 // The exclusive monitor is a table of bucket words (System/Core/
 // ExclusiveMonitor.hpp: lock bit + version). These sequences inline its
@@ -11,6 +11,10 @@
 //           the store at once); `lock cmpxchg` of the loaded value; unlock,
 //           with a version bump (`add [bucket], 1`) when the write happened.
 //   STLR  : lock the bucket (waiting for it), store, unlock with a bump.
+//   Pairs : the load reads two words (the architecture promises one 16-byte read only once the store succeeds) and the store
+//           is one `lock cmpxchg16b`. That needs RBX, our CPU pointer: RSI keeps it, and the fault stub puts it back. A
+//           misaligned pair would make CMPXCHG16B fault as a non-canonical address does, so it is stepped instead, as
+//           is every pair store on a CPU without the instruction.
 // The access sits at a registered fault site whose stub first releases the
 // bucket (the lock is held there) and then continues to the generic recovery
 // stub, which steps the interpreter over the instruction under the same
@@ -33,6 +37,8 @@ constexpr int32_t kTagValid = offsetof(CPU, excl_tag_valid);
 constexpr int32_t kTagAddr  = offsetof(CPU, excl_tag_addr);
 constexpr int32_t kTagSize  = offsetof(CPU, excl_tag_size);
 constexpr int32_t kValue    = offsetof(CPU, excl_value);
+constexpr int32_t kValueHi  = offsetof(CPU, excl_value_hi);
+constexpr int32_t kStoreHi  = offsetof(CPU, excl_store_hi);
 constexpr int32_t kVersion  = offsetof(CPU, excl_ver);
 // Only the straight-line tail can consume this spill. Both addresses must
 // already be the same immutable scratch vreg after IR forwarding. An entry
@@ -59,7 +65,8 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
     // permission-checked the access and left the cold exit to resume at.
     if (!memory_fault_stub_ || !window_base_ || !inst.arm_pc) return false;
     const int w = inst.llsc_width();
-    if (w != 1 && w != 2 && w != 4 && w != 8) return false;
+    const bool pair = w == 16;
+    if (w != 1 && w != 2 && w != 4 && w != 8 && !pair) return false;
     const bool exclusive = inst.llsc_exclusive();
     constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
     const size_t generic_stub = memory_fault_stub_;
@@ -159,7 +166,11 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
             emit_alu_imm(RDX, 4, -2);                                // without the lock bit
             emit_store(CPU_REG, kVersion, RDX);
         }
-        emit_load_mem(RCX, RAX, 0, w, false);                        // then the value (fault site)
+        emit_load_mem(RCX, RAX, 0, pair ? 8 : w, false);             // then the value (fault site)
+        if (pair) {
+            emit_load_mem(R8, RAX, 8, 8, false);                     // and its second word (fault site)
+            emit_store(CPU_REG, kValueHi, R8);
+        }
         if (exclusive) {
             mov_byte_cpu(kTagValid, 1);
             emit_store(CPU_REG, kTagAddr, RAX);
@@ -176,7 +187,7 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         memory_fault_stub_ = generic_stub;
         unlock_bump();
     } else {  // STXR_FAST
-        load_vreg_to_reg(RCX, inst.src2);
+        load_vreg_to_reg(pair ? R8 : RCX, inst.src2);
         std::vector<size_t> fail, fail_unlock;
         emit_byte(0x80); emit_modrm_disp(7, CPU_REG, kTagValid); emit_byte(0);       // cmp byte [tag_valid], 0
         fail.push_back(emit_jcc_rel32_placeholder(4));                                // je fail
@@ -185,6 +196,15 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         fail.push_back(emit_jcc_rel32_placeholder(5));                                // jne fail
         emit_byte(0x83); emit_modrm_disp(7, CPU_REG, kTagSize); emit_byte(w);        // cmp dword [tag_size], w
         fail.push_back(emit_jcc_rel32_placeholder(5));
+        if (pair) {
+            emit_byte(0xA8); emit_byte(15);                                           // test al, 15
+            const size_t misaligned = emit_jcc_rel32_placeholder(5);
+            patch_jcc_rel32(misaligned, static_cast<int32_t>(generic_stub) - static_cast<int32_t>(misaligned + 6));
+            if (!cpu_features_.cx16) {                                                // never returns here
+                const size_t step = emit_jmp_rel32_placeholder();
+                patch_jmp_rel32(step, static_cast<int32_t>(generic_stub) - static_cast<int32_t>(step + 5));
+            }
+        }
         // Cache only the address of the process-global bucket, never its
         // contents or a guest memory mapping. Both guards still run.
         if (llsc_bucket_slot_ && cur_insts_ && cur_op_index_ + 3 == cur_insts_->size())
@@ -216,19 +236,32 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         // The fault stub of the access below releases the bucket, then recovers as any access does.
         const size_t over_stub = emit_jmp_rel32_placeholder();
         fault_stub = code_buf_used_;
+        if (pair) emit_mov_reg(CPU_REG, RSI);
         unlock_keep();
         const size_t to_generic = emit_jmp_rel32_placeholder();
         patch_jmp_rel32(to_generic, static_cast<int32_t>(generic_stub) - static_cast<int32_t>(to_generic + 5));
         patch_jmp_rel32(over_stub, static_cast<int32_t>(code_buf_used_ - (over_stub + 5)));
         emit_load(RAX, CPU_REG, kValue);                                              // expected = loaded value
+        if (pair) {
+            emit_load(RDX, CPU_REG, kValueHi);
+            emit_load(RCX, CPU_REG, kStoreHi);
+            emit_mov_reg(RSI, CPU_REG);
+            emit_mov_reg(RBX, R8);
+        }
         memory_fault_stub_ = fault_stub;
         register_memory_fault_site();
         memory_fault_stub_ = generic_stub;
-        emit_byte(0xF0);                                                              // lock cmpxchg [r10+r11], rcx
-        if (w == 2) emit_byte(0x66);
-        emit_byte(w == 8 ? 0x4B : 0x43);
-        emit_byte(0x0F); emit_byte(w == 1 ? 0xB0 : 0xB1);
-        emit_byte(0x0C); emit_byte(0x1A);
+        if (pair) {
+            emit_byte(0xF0); emit_byte(0x4B); emit_byte(0x0F); emit_byte(0xC7);      // lock cmpxchg16b [r10+r11]
+            emit_byte(0x0C); emit_byte(0x1A);
+            emit_mov_reg(CPU_REG, RSI);                                               // keeps the flags
+        } else {
+            emit_byte(0xF0);                                                          // lock cmpxchg [r10+r11], rcx
+            if (w == 2) emit_byte(0x66);
+            emit_byte(w == 8 ? 0x4B : 0x43);
+            emit_byte(0x0F); emit_byte(w == 1 ? 0xB0 : 0xB1);
+            emit_byte(0x0C); emit_byte(0x1A);
+        }
         fail_unlock.push_back(emit_jcc_rel32_placeholder(5));                         // jne fail_unlock
         unlock_bump();
         emit_mov_imm32_zext(RDX, 0);

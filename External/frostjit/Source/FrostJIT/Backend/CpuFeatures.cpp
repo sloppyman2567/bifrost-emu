@@ -65,6 +65,7 @@ CpuFeatures detect_cpu_features() {
         //   bit 29: F16C (half-precision conversion)
         //   bit 12: FMA3 (Fused Multiply-Add, three-operand VEX form)
         const uint32_t ecx_ssse3   = 1u << 9;
+        const uint32_t ecx_cx16    = 1u << 13;
         const uint32_t ecx_sse41   = 1u << 19;
         const uint32_t ecx_sse42   = 1u << 20;
         const uint32_t ecx_popcnt  = 1u << 23;
@@ -74,6 +75,7 @@ CpuFeatures detect_cpu_features() {
         const uint32_t ecx_aesni   = 1u << 25;  // AES-NI (Westmere+)
         const uint32_t ecx_pclmulqdq = 1u << 1; // PCLMULQDQ (Westmere+)
         f.ssse3  = (c & ecx_ssse3)  != 0;
+        f.cx16   = (c & ecx_cx16)   != 0;
         f.sse41  = (c & ecx_sse41)  != 0;
         f.sse42  = (c & ecx_sse42)  != 0;
         f.popcnt = (c & ecx_popcnt) != 0;

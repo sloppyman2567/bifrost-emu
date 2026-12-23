@@ -160,6 +160,10 @@ A loop that sets bits with LDXR, ORR, STXR and CBNZ is compiled as one operation
 word first and takes no lock when the bits are already set. It always checks that the page is
 writable, because the guest's store would fault there. Loops with STLXR keep the full sequence.
 
+LDXP and STXP follow the same protocol. A pair of W registers is one 8-byte access. A pair of X registers is
+stored with one `lock cmpxchg16b`. The interpreter steps a store to a misaligned address, and every such store
+on a CPU without that instruction.
+
 ### Integer arithmetic
 
 When BMI2 is available, a nonzero immediate rotate that writes a different host
@@ -211,6 +215,9 @@ a value written later in the body can still be pending from the previous pass.
 While guest code runs, the host's MXCSR holds the guest's rounding mode and flush-to-zero bit
 ([HostFloat.hpp](../Source/System/Core/HostFloat.hpp)); host code gets the default back.
 Native arithmetic does not set the FPSR exception flags or raise FP traps.
+When a cached packed FADD, FSUB, FMUL or FDIV gives a NaN, a cold path corrects the sign x86 puts on a new NaN
+and carries on. With FPCR.DN set, or two NaN operands of which the second is signalling, the interpreter steps the
+instruction. It also does for a NaN in the other packed operations, such as FMLA.
 The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and tests.
 Scalar lane moves can extract an element in XMM registers and clear all remaining
 bits. Single-register LD1 and ST1 handle either 64-bit lane inline, preserving the

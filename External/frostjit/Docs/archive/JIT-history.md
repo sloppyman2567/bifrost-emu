@@ -2,6 +2,35 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Exclusive pairs are translated, and most vector NaNs stay out of the interpreter (2026-12-23)
+
+A profile of Umamusume's lobby (IBS on the running game, 144,818 main-thread samples) put about 4% of the main thread in the interpreter, from two
+places: the LDXP/STXP loops of `libunity.so`, which were never translated, and a bone loop whose unused fourth lane holds a NaN, so that its
+packed FMUL took the interpreter step on every pass.
+
+LDXP and STXP now use `LDXR_FAST` and `STXR_FAST`: width 8 for W registers, width 16 for X registers with `LOAD_PAIR_HI` and `STORE_PAIR_HI` for the
+upper word. The 16-byte store is one `lock cmpxchg16b`, which needs RBX, so RSI holds the CPU pointer across it. Without CMPXCHG16B, or misaligned,
+the store is stepped in the interpreter as before. The C helper `jit_stxr` was the first choice there. It doesn't leave the block when its access
+faults, and `jit_llsc_native` crashed on it. Single exclusives have the same weakness, but no translated one gets there: they always have the native form.
+
+For packed FADD, FSUB, FMUL and FDIV, `emit_packed_nan_fix` clears the sign of a NaN made from two numbers and commits the native result. Only FPCR.DN,
+or two NaN operands with a signalling second one, still take the step. FMLA/FMLS, min/max, FABD, FMULX, square roots, scalar operations and hosts without
+the vector cache are unchanged.
+
+Ryzen 7 5800X3D, three to six runs each, the installed 2.2.5-based build against this one:
+
+| Loop | Before | After |
+|---|---:|---:|
+| LDAXP, two ADDs, STLXP, CBNZ on one thread | 94 to 116 ns | 11 to 13 ns |
+| 16 vector instructions modelled on the bone loop, NaN in one lane | 328 to 399 ns | 15 to 17 ns |
+| The same without a NaN | 7.0 to 7.9 ns | 7.0 to 8.0 ns |
+
+Both are loops on their own. The game has not been run on it, and 4% of its main thread is the most it could gain there.
+
+`jit_llsc_native` gained pairs (values, aliases, XZR, four threads, faults) and `jit_simd_fp_nan` every pair of 11 special values with FPCR.DN clear and
+set. Both agree with QEMU. Six of seven deliberately broken builds fail them. The seventh drops the alignment test, and there the host fault is
+recovered with the same result. `sequence_fuzz.py --programs` now generates LDXP/STXP loops.
+
 ## Loops add up in one float register (2026-12-23)
 
 A loop like `s += a[i] * b[i]` computed each sum in XMM0 and moved it back (`xorps; movss`, or `movq` for a double). That move waits for the sum and

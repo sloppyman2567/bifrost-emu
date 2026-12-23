@@ -367,6 +367,45 @@ bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             }
             return true;
         }
+        // One exclusive access covers both registers. A W pair is a doubleword with Rt in its lower half; an X pair is an
+        // access of width 16 whose upper word passes through the CPU state (LOAD_PAIR_HI, STORE_PAIR_HI). Both registers of a
+        // load are written after it, so a fault restarts it with its base intact.
+        case InstClass::LDXP: case InstClass::STXP: {
+            const bool x_pair = d.size & 1;
+            const uint8_t bytes = x_pair ? 16 : 8;
+            const uint16_t address = load_arm_reg(block, d.rn, true);
+            if (d.is_load) {
+                const uint16_t value = g_alloc.alloc();
+                block.insts.push_back(IRInst::make_llsc(IROp::LDXR_FAST, value, address, 0, bytes, true, cur_pc));
+                const uint16_t second = g_alloc.alloc();
+                if (x_pair) {
+                    block.insts.push_back(IRInst::make(IROp::LOAD_PAIR_HI, second));
+                    store_arm_reg(block, d.rt, value);
+                } else {
+                    const uint16_t first = g_alloc.alloc();
+                    emit_zext(block, first, value, 32);
+                    block.insts.push_back(IRInst::make(IROp::SHR, second, value, load_imm(block, 32)));
+                    store_arm_reg(block, d.rt, first);
+                }
+                store_arm_reg(block, d.rt2, second);
+            } else {
+                uint16_t value = load_arm_reg(block, d.rt);
+                const uint16_t second = load_arm_reg(block, d.rt2);
+                if (x_pair) {
+                    block.insts.push_back(IRInst::make(IROp::STORE_PAIR_HI, 0, second));
+                } else {
+                    const uint16_t low = g_alloc.alloc(), high = g_alloc.alloc(), both = g_alloc.alloc();
+                    emit_zext(block, low, value, 32);
+                    block.insts.push_back(IRInst::make(IROp::SHL, high, second, load_imm(block, 32)));
+                    block.insts.push_back(IRInst::make(IROp::OR, both, low, high));
+                    value = both;
+                }
+                const uint16_t status = g_alloc.alloc();
+                block.insts.push_back(IRInst::make_llsc(IROp::STXR_FAST, status, address, value, bytes, true, cur_pc));
+                store_arm_reg(block, d.rs, status);
+            }
+            return true;
+        }
         case InstClass::LSE_ATOMIC: {
             // LSE atomics: native x86 lock-prefixed instructions.
             // Fields:

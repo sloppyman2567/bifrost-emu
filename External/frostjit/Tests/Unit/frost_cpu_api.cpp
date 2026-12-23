@@ -829,7 +829,9 @@ static void test_interpreter_fallback() {
     CHECK(!steps(0x1E212800));  // fadd s0, s0, s1
     CHECK(!steps(0x0F1C9400));  // sqshrn v0.4h, v0.4s, #4
     CHECK(steps(0x0F3C9400));   // sqshrn v0.2s, v0.2d, #4
-    CHECK(steps(0xC87F0440));   // ldxp x0, x1, [x2]
+    CHECK(!steps(0xC87F0440));  // ldxp x0, x1, [x2]
+    CHECK(!steps(0x882A0480));  // stxp w10, w0, w1, [x4]
+    CHECK(steps(0x48207C82));   // casp x0, x1, x2, x3, [x4]
 }
 
 int main() {

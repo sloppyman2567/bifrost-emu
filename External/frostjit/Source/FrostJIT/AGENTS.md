@@ -256,6 +256,10 @@ A new history section can make an older "not measured" or "next section" line wr
   write without the lock (that loses ABA protection under real parallelism; only
   `jit_llsc_native`'s four-CPU LIFO shows it). The access is a registered fault site
   whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX.
+- LDXP/STXP of W registers are `LDXR_FAST`/`STXR_FAST` of width 8, of X registers width 16: `LOAD_PAIR_HI` must directly follow
+  the load and `STORE_PAIR_HI` directly precede the store, since the upper word passes through `excl_value_hi`/`excl_store_hi`.
+  The native store holds the CPU pointer in RSI while `cmpxchg16b` uses RBX. Nothing between the two moves may use `CPU_REG`,
+  and the fault stub restores it before anything else. `jit_llsc_native` covers pairs.
 - `translate_exclusive_or` turns an LDXR/ORR/STXR/CBNZ loop into one `ATOMIC` (`kAtomExclusiveOr`) that skips the write when the
   bits are set. Keep four things: STLXR stays out (a skipped release orders nothing), its guard never takes the software-checks bypass
   (a read-only page must fault even when nothing changes), a write holds and bumps the bucket, and both paths clear the
@@ -538,6 +542,8 @@ A new history section can make an older "not measured" or "next section" line wr
   uses it writes Vd only after its guard. Lean emits it after the block
   with the layout captured at `emit_fp_cold_tail` (as for vector guards), so the hot
   path falls through; at most two branch sites share one step.
+  Cached packed FADD/FSUB/FMUL/FDIV try `emit_packed_nan_fix` first. It relies on x86 returning the first NaN operand, so the
+  operands it gets must be in the order of the instruction it follows. When it gives up, every register must be as it was.
   Changes of PC/stop state must return to the dispatcher through the proper exit.
 - Native BL/BLR calls honor exit-group, callback stop sentinels and bounded host
   call depth; unwind without restoring stale caller state.

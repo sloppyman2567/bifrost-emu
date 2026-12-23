@@ -695,21 +695,25 @@ extern "C" {
     // Args: RDI=emu, RSI=cpu, RDX=addr, RCX=width
     // Returns (LDXR): the loaded value in RAX.
     // Returns (STXR): 0=success, 1=failure in RAX.
+    // Width 16 is an X pair: the second word goes through excl_value_hi (load) and excl_store_hi (store).
     uint64_t jit_ldxr(ExecutionContext* emu, CPU* cpu, uint64_t addr, int width) {
         bool exclusive = !(width & 0x100);
         width &= 0xFF;
         // The version is read before the value it pairs with.
         const uint64_t ver = exclusive ? g_exclusive_monitor.version(addr) : 0;
-        uint64_t v = 0;
+        uint64_t v[2] = {0, 0};
         try {
-            emu->mem().read(addr, &v, width);
+            emu->mem().read(addr, v, width);
         } catch (UnmappedMemory& e) {
             int si_code = e.segv_code();
             emu->raise_signal(*cpu, e.signo(), si_code, e.addr);
             return 0;
         }
-        if (exclusive) cpu->excl_mark(addr, width, v, ver);
-        return v;
+        if (exclusive) {
+            cpu->excl_mark(addr, width, v[0], ver);
+            cpu->excl_value_hi = v[1];
+        }
+        return v[0];
     }
     // STXR: returns 0=success, 1=failure. val is in R8 (passed as 5th arg).
     uint64_t jit_stxr(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width) {
@@ -729,7 +733,8 @@ extern "C" {
                 // (the JIT normally bypasses Memory::write; forced-slow stores
                 // should still carry a pc).
                 Memory::note_interp_pc(cpu->pc);
-                ok = emu->mem().compare_exchange(addr, cpu->excl_value, val, width);
+                ok = width == 16 ? emu->mem().compare_exchange_16(addr, cpu->excl_value, cpu->excl_value_hi, val, cpu->excl_store_hi)
+                                 : emu->mem().compare_exchange(addr, cpu->excl_value, val, width);
                 if (ok) hold.commit();
             } catch (UnmappedMemory& e) {
                 int si_code = e.segv_code();

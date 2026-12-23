@@ -406,6 +406,7 @@ public:
     uint32_t excl_tag_size  = 0;
     uint64_t excl_value = 0;
     uint64_t excl_value_hi = 0;  // second word of an LDXP/LDAXP X pair
+    uint64_t excl_store_hi = 0;  // host-only: second word a translated STXP/STLXP X pair is about to store
     uint64_t excl_ver = 0;       // ExclusiveMonitor bucket version at LDXR time (no lock bit)
     void excl_mark(uint64_t addr, uint32_t size, uint64_t value, uint64_t ver) {
         excl_tag_valid = true;

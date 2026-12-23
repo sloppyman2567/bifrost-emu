@@ -134,9 +134,14 @@ IR_OP(MSR,                None,       Value,  None,  Varies,      Other,  kKeeps
 IR_OP(ATOMIC,             Value,      Value,  Value, Keeps,       Memory, kAnyGpr | kFaults)
 // Exclusives and store-release on mem[src1]; width = 1/2/4/8. LDXR: dest = the value, and marks the reservation (a load-acquire
 // without `exclusive`). STXR: stores src2, dest = status (0 = ok, 1 = fail). STLR: stores src2; its dest is allocated, never written.
+// Width 16 is an X pair (LDXP/STXP): dest and src2 are the lower word, and the two ops below carry the upper one.
 IR_OP(LDXR_FAST,          Value,      Value,  None,  Keeps,       Memory, kFaults)
 IR_OP(STXR_FAST,          Value,      Value,  Value, Keeps,       Memory, kFaults)
 IR_OP(STLR_FAST,          Value,      Value,  Value, Keeps,       Memory, kFaults)
+// dest = the upper word the LDXR_FAST of width 16 right before it loaded
+IR_OP(LOAD_PAIR_HI,       Value,      None,   None,  Keeps,       Memory, kInline)
+// src1 = the upper word for the STXR_FAST of width 16 right after it
+IR_OP(STORE_PAIR_HI,      None,       Value,  None,  Keeps,       Memory, kInline)
 
 // ── Moves between general and vector registers ──────────────────────────
 // v[dest].lo = src1, v[dest].hi = 0

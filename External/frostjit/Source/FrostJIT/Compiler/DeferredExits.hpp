@@ -59,6 +59,11 @@ struct DeferredExits {
         size_t site = 0;
         bool deferred = false;
     };
+    // The operands of a packed FADD, FSUB, FMUL or FDIV whose result is in XMM0, for emit_packed_nan_fix; none when a < 0.
+    struct PackedNanFix {
+        int a = -1, b = -1;
+        bool is_double = false, q = false;
+    };
     struct DeferredFpStep {
         IRInst inst;
         size_t branch, resume;
@@ -66,6 +71,7 @@ struct DeferredExits {
         size_t extra = 0;  // a second branch to the same step (scalar min/max), 0 when unused
         int restore_acc = -1; // an accumulator updated in place: its old value is in XMM0 (finish_accumulator)
         unsigned replay_count = 0; // replay the original guarded sequence on an exceptional result
+        PackedNanFix nan_fix = {}; // tried before the step
     };
     std::vector<DeferredFpStep> deferred_fp_steps_;
     // A conditional exit out of the middle of a block (CBZ/CBNZ whose IR `aux` is 1): the test and a jcc stay in the hot path, and the

@@ -1777,7 +1777,8 @@ private:
     void vec_emit_load_lo_hi(int xmm, int vreg);
     void emit_vec_sign_mask(int esize, bool clear_sign);
     void emit_vec_zero_upper(int xmm);
-    SimdFpGuard emit_simd_fp_nan_guard(const IRInst& inst, int esize, bool q, bool mask_ready = false);
+    SimdFpGuard emit_simd_fp_nan_guard(const IRInst& inst, int esize, bool q, bool mask_ready = false, const PackedNanFix& fix = {});
+    size_t emit_packed_nan_fix(const PackedNanFix& fix);
     void finish_simd_fp_guard(SimdFpGuard guard);
     // Scalar FP exceptional results: JCC sites (emit_fp_nan_check or other
     // tests, taken before the commit) reach an interpreter step that

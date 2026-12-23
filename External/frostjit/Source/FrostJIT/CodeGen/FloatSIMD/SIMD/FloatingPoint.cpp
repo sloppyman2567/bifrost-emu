@@ -412,7 +412,9 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
                 }
                 emit_fp_minmax_flush(is_double);
             } else {
-                special_done = emit_simd_fp_nan_guard(inst, esize, Q, false);
+                PackedNanFix fix;
+                if (cached && fp.subop <= 3) fix = {a, b, is_double, Q};
+                special_done = emit_simd_fp_nan_guard(inst, esize, Q, false, fix);
             }
             if (abd) {
                 // The guard sees the subtraction's NaN before clearing its sign.

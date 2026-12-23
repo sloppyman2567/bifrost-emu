@@ -8,6 +8,7 @@
 // The interpreter used host C++ arithmetic, so the NaN it returned depended
 // on how GCC ordered the operands. Expected values match qemu-aarch64.
 // Native JIT exceptional paths must preserve operands, aliases and loop state.
+// FADD, FSUB, FMUL and FDIV correct most NaN lanes natively (emit_packed_nan_fix); nan_pairs checks every kind of pair.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -51,6 +52,47 @@ static void expect_d(const char* what, const uint64_t* got, const uint64_t* want
 #define NZ  0x80000000u
 #define DN  0x7FC00000u   // ARM default NaN
 
+// Every pair of special values through FADD, FSUB, FMUL and FDIV, with either source as the destination, by element, on
+// .4s and .2s, and with FPCR.DN clear and set. The expected lanes come from FPProcessNaNs on the bits; where neither operand
+// is a NaN only the kind of result is known here: +qNaN, or the scalar instruction's number.
+static uint32_t arm_lane(char op, uint32_t a, uint32_t b, int dn) {
+    const uint32_t quiet = 0x00400000u;
+    #define IS_NAN(v) (((v) & 0x7fffffffu) > INF)
+    if (IS_NAN(a) || IS_NAN(b)) {
+        if (dn) return DN;
+        if (IS_NAN(a) && !(a & quiet)) return a | quiet;
+        if (IS_NAN(b) && !(b & quiet)) return b | quiet;
+        return IS_NAN(a) ? a : b;
+    }
+    uint32_t r;
+    #define SCALAR(insn) __asm__ volatile("fmov s0,%w1\n fmov s1,%w2\n " insn " s0,s0,s1\n fmov %w0,s0" : "=r"(r) : "r"(a), "r"(b) : "v0", "v1")
+    if (op == '+') SCALAR("fadd"); else if (op == '-') SCALAR("fsub"); else if (op == '*') SCALAR("fmul"); else SCALAR("fdiv");
+    #undef SCALAR
+    return IS_NAN(r) ? DN : r;
+    #undef IS_NAN
+}
+static void nan_pairs(void) {
+    static const uint32_t v[] = {0, NZ, ONE, 0xC0000000u, INF, 0xFF800000u, QN1, 0xFFC00002u, SN3, 0xFF800004u, DN};
+    enum { N = sizeof v / sizeof *v };
+    for (int i = 0; i < 2 * N * N; ++i) {
+        const int dn = i >= N * N;
+        const uint64_t fpcr = (uint64_t)dn << 25, zero = 0;
+        uint32_t a[4], b[4], first[4], second[4], element[4], half[4], w[4];
+        for (int l = 0; l < 4; ++l) { const int k = (i + l * 37) % (N * N); a[l] = v[k % N]; b[l] = v[k / N]; }
+        #define PAIRS(insn, op, lane) do { \
+            __asm__ volatile("msr fpcr,%6\n ldr q0,[%0]\n ldr q31,[%1]\n b 1f\n 1: mov v1.16b,v0.16b\n mov v2.16b,v31.16b\n" \
+                             insn " v1.4s,v1.4s,v31.4s\n " insn " v2.4s,v0.4s,v2.4s\n " insn " v3.4s,v0.4s,v31." lane "\n" \
+                             insn " v4.2s,v0.2s,v31.2s\n str q1,[%2]\n str q2,[%3]\n str q3,[%4]\n str q4,[%5]\n msr fpcr,%7" \
+                             :: "r"(a), "r"(b), "r"(first), "r"(second), "r"(element), "r"(half), "r"(fpcr), "r"(zero) \
+                             : "v0", "v1", "v2", "v3", "v4", "v31", "memory"); \
+            for (int l = 0; l < 4; ++l) w[l] = arm_lane(op, a[l], b[l], dn); \
+            expect_s(insn " pair, Vd = Vn", first, w); expect_s(insn " pair, Vd = Vm", second, w); \
+            if (lane[0] == 's') { uint32_t e[4]; for (int l = 0; l < 4; ++l) e[l] = arm_lane(op, a[l], b[2], dn); expect_s(insn " pair by element", element, e); } \
+            w[2] = w[3] = 0; expect_s(insn " pair .2s", half, w); } while (0)
+        PAIRS("fadd", '+', "4s"); PAIRS("fsub", '-', "4s"); PAIRS("fmul", '*', "s[2]"); PAIRS("fdiv", '/', "4s");
+        #undef PAIRS
+    }
+}
 static void *worker(void *arg) { return arg; }
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--mt")) {
@@ -286,6 +328,8 @@ int main(int argc, char **argv) {
         ++checks;
         if (bad) { ++failures; printf("FAIL FMA live GPRs at %lu\n", (unsigned long)i); break; }
     }
+
+    nan_pairs();
 
     if (failures) {
         printf("%d/%d checks failed\n", failures, checks);

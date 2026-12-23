@@ -39,6 +39,7 @@ namespace arm64emu {
 // is nice-to-have but rarely worth the code-size cost in the JIT).
 struct CpuFeatures {
     uint32_t bits = 0;
+    bool cx16         : 1;  // CMPXCHG16B — the first x86-64 CPUs lack it
     bool ssse3        : 1;  // SSSE3 — pshufb, phaddw, pabsd, ... (Core 2+)
     bool sse41        : 1;  // SSE4.1 — paddq, pblendw, roundss/roundsd, pmaxsb, ...
     bool sse42        : 1;  // SSE4.2 — pcmpestri, popcnt on XMM

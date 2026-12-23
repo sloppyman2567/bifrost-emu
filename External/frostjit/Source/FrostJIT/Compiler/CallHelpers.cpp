@@ -273,7 +273,8 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
 // The caller finishes the guard after committing the native result. Lean
 // defers the step with its captured register layout; outside a block's
 // deferred guards an inline cold step is patched. Neither path changes compiler mappings or dirty flags.
-FrostJIT::SimdFpGuard FrostJIT::emit_simd_fp_nan_guard(const IRInst& inst, int esize, bool q, bool mask_ready) {
+// With `fix`, both first try to correct XMM0 and then commit it like any result.
+FrostJIT::SimdFpGuard FrostJIT::emit_simd_fp_nan_guard(const IRInst& inst, int esize, bool q, bool mask_ready, const PackedNanFix& fix) {
     if (!mask_ready) {
         if (has_fma3()) {
             emit_vex_fp_binop(1, 0, 0, 0xC2, esize == 8);
@@ -301,13 +302,60 @@ FrostJIT::SimdFpGuard FrostJIT::emit_simd_fp_nan_guard(const IRInst& inst, int e
         const size_t branch = emit_jcc_rel32_placeholder(5); // JNE: exceptional lanes
         const size_t index = deferred_fp_steps_.size();
         deferred_fp_steps_.push_back({inst, branch, 0, capture_guard_state()});
+        deferred_fp_steps_.back().nan_fix = fix;
         return {index, true};
     }
     const size_t hot = emit_jcc_rel32_placeholder(4); // JE: no exceptional lanes
+    const size_t fixed = fix.a >= 0 ? emit_packed_nan_fix(fix) : 0;
     emit_fp_interp_step(inst);
     const size_t done = emit_jmp_rel32_placeholder();
     patch_jcc_rel32(hot, static_cast<int32_t>(code_buf_used_ - (hot + 6)));
+    if (fixed) patch_jmp_rel32(fixed, static_cast<int32_t>(code_buf_used_ - (fixed + 5)));
     return {done, false};
+}
+// XMM0 = a op b (FADD, FSUB, FMUL or FDIV) has NaN lanes; makes them Arm's and returns the jump to patch to the commit.
+// x86 differs from FPProcessNaNs in two ways. A NaN made from two numbers gets a sign that Arm's default NaN lacks: it is
+// cleared here. Of two NaNs x86 returns the first, Arm a signalling second one before a quiet first: that, and FPCR.DN,
+// falls through to the interpreter step with every register as it was.
+size_t FrostJIT::emit_packed_nan_fix(const PackedNanFix& fix) {
+    const bool dbl = fix.is_double;
+    int t = VEC_XMM_START;  // a second scratch next to XMM1, kept on the stack
+    while (t == fix.a || t == fix.b) ++t;
+    auto unordered = [&](int dst, int x, int y) { emit_vex_fp_binop(dst, x, y, 0xC2, dbl); emit_byte(3); };
+    auto shift_left = [&](int dst, int src, int bits) {               // vpslld/q dst,src,bits
+        emit_vex3(1, false, dst, 1, 6, src, true, dbl ? 0x73 : 0x72); emit_byte(static_cast<uint8_t>(bits));
+    };
+    auto spill = [&](uint8_t opcode) {                                // vmovups [rsp],t (0x11) or t,[rsp] (0x10)
+        emit_byte(0xC5); emit_byte(t < 8 ? 0xF8 : 0x78); emit_byte(opcode); emit_byte(modrm(0, t & 7, 4)); emit_byte(0x24);
+    };
+    auto move_stack = [&](int8_t by) {                                // lea rsp,[rsp+by]
+        emit_byte(0x48); emit_byte(0x8D); emit_byte(0x64); emit_byte(0x24); emit_byte(static_cast<uint8_t>(by));
+    };
+    emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, FPCR_OFF); emit_u32(1u << 25);  // test dword [cpu.fpcr], DN
+    const size_t default_nan = emit_jcc_rel32_placeholder(5);
+    move_stack(-16);
+    spill(0x11);
+    unordered(1, fix.a, fix.a);
+    unordered(t, fix.b, fix.b);
+    emit_vex_fp_binop(1, 1, t, 0x54, false);                          // both operands are NaNs
+    shift_left(t, fix.b, dbl ? 12 : 9);                               // b's quiet bit is the sign now
+    emit_vex_fp_binop(1, t, 1, 0x55, false);                          // ... and b's is clear: a signalling NaN
+    if (!fix.q) emit_vec_zero_upper(1);
+    emit_vex3(2, false, 0, 1, 1, 1, true, dbl ? 0x0F : 0x0E);         // vtestps/pd xmm1,xmm1: the signs
+    const size_t signalling = emit_jcc_rel32_placeholder(5);
+    unordered(1, fix.a, fix.b);
+    unordered(t, 0, 0);
+    emit_vex_fp_binop(1, 1, t, 0x55, false);                          // a NaN result of two numbers
+    shift_left(1, 1, dbl ? 63 : 31);
+    emit_vex_fp_binop(0, 1, 0, 0x55, false);                          // clear its sign
+    spill(0x10);
+    move_stack(16);
+    const size_t fixed = emit_jmp_rel32_placeholder();
+    patch_jcc_rel32(signalling, static_cast<int32_t>(code_buf_used_ - (signalling + 6)));
+    spill(0x10);
+    move_stack(16);
+    patch_jcc_rel32(default_nan, static_cast<int32_t>(code_buf_used_ - (default_nan + 6)));
+    return fixed;
 }
 void FrostJIT::finish_simd_fp_guard(SimdFpGuard guard) {
     if (guard.deferred) deferred_fp_steps_[guard.site].resume = code_buf_used_;
@@ -330,7 +378,13 @@ void FrostJIT::flush_deferred_fp_steps() {
             for (unsigned j = 0; j < step.replay_count; ++j)
                 compile_simd_floating_point_((*cur_insts_)[first + j]);
             defer_guards_ = true;
-        } else emit_fp_interp_step(step.inst);
+        } else {
+            if (step.nan_fix.a >= 0) {
+                const size_t fixed = emit_packed_nan_fix(step.nan_fix);
+                patch_jmp_rel32(fixed, static_cast<int32_t>(step.branch + 6) - static_cast<int32_t>(fixed + 5));
+            }
+            emit_fp_interp_step(step.inst);
+        }
         const size_t back = emit_jmp_rel32_placeholder();
         patch_jmp_rel32(back, static_cast<int32_t>(step.resume - (back + 5)));
         swap_guard_state(step.state);

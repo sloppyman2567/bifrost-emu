@@ -372,7 +372,8 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                 break;
             }
             case IROp::LDXR_FAST: case IROp::STXR_FAST: case IROp::STLR_FAST:
-                if ((inst.width != 1 && inst.width != 2 && inst.width != 4 && inst.width != 8) || inst.flags_op > 1) {
+                if ((inst.width != 1 && inst.width != 2 && inst.width != 4 && inst.width != 8 &&
+                     !(inst.width == 16 && inst.flags_op && inst.op != IROp::STLR_FAST)) || inst.flags_op > 1) {
                     std::fprintf(out, "[ir-validate] invalid exclusive access width/monitor\n");
                     ok = false;
                 }

@@ -15,6 +15,8 @@
 // 5. The LDXR/ORR/STXR/CBNZ loop, which the JIT compiles as one operation: results and registers with the bits set and
 //    clear, both widths and operand orders, no reservation left behind, no lost update between four CPUs, and the
 //    fault of its STXR on a read-only page, also when the bits are already set and nothing would change.
+// 6. Pairs (LDXP/LDAXP/STXP/STLXP) of X and W registers: element order, XZR and repeated registers, a base that is also
+//    loaded, a store to either half in between, a 16-byte counter and whole reads of it between four CPUs, and faults.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <signal.h>
@@ -107,7 +109,7 @@ static void single_cpu(void) {
         stlrw(a + 4, (uint32_t)seeds[s]); mix(ldarw(a + 4)); mix(mem_at(a, 8));
         stlrx(a + 8, seeds[s]); mix(ldarx(a + 8)); mix(mem_at(a + 8, 8));
     }
-    // A pair reservation (LDXP/STXP run in the interpreter) and its failures.
+    // A pair reservation and its failures.
     static volatile uint64_t pair[2] __attribute__((aligned(16)));
     for (int i = 0; i < 4; ++i) {
         pair[0] = 11 + i; pair[1] = 22 + i;
@@ -386,6 +388,78 @@ static void registers_across_exclusives(void) {
     }
 }
 
+// ── pairs ────────────────────────────────────────────────────────────────
+static volatile uint64_t cell[2] __attribute__((aligned(16)));
+static volatile uint32_t wcell[2] __attribute__((aligned(8)));
+static void pair_values(void) {
+    for (uint64_t i = 1; i < 200; ++i) {
+        const uint64_t lo = i * 0x9e3779b97f4a7c15ull, hi = ~lo * 3, nlo = lo ^ 0xffff0000ffffull, nhi = hi + i;
+        uint64_t a, b; uint32_t st;
+        cell[0] = lo; cell[1] = hi;
+        __asm__ volatile("ldaxp %0, %1, [%3]\n stlxp %w2, %4, %5, [%3]" : "=&r"(a), "=&r"(b), "=&r"(st) : "r"(cell), "r"(nlo), "r"(nhi) : "memory");
+        CHECK(a == lo && b == hi && !st && cell[0] == nlo && cell[1] == nhi, "X pair", a, cell[1]);
+        // the base is loaded too, one register is stored twice, and the second result is dropped
+        __asm__ volatile("mov x9, %2\n ldxp x9, %0, [x9]\n stxp %w1, %3, %3, [%2]\n eor %0, %0, x9" : "=&r"(a), "=&r"(st) : "r"(cell), "r"(lo) : "x9", "memory");
+        CHECK(a == (nlo ^ nhi) && !st && cell[0] == lo && cell[1] == lo, "X pair that loads its base", a, cell[0]);
+        __asm__ volatile("ldxp xzr, %0, [%2]\n stxp %w1, %3, xzr, [%2]" : "=&r"(b), "=&r"(st) : "r"(cell), "r"(hi) : "memory");
+        CHECK(b == lo && !st && cell[0] == hi && cell[1] == 0, "X pair with XZR", b, cell[1]);
+        // a store to either half in between makes the store-exclusive fail and leaves memory alone
+        for (int half = 0; half < 2; ++half) {
+            cell[0] = lo; cell[1] = hi;
+            __asm__ volatile("ldxp %0, %1, [%3]\n str %4, [%3, %5]\n stxp %w2, %4, %4, [%3]" : "=&r"(a), "=&r"(b), "=&r"(st) : "r"(cell), "r"(nlo), "r"((uint64_t)half * 8) : "memory");
+            CHECK(st == 1 && cell[half] == nlo && cell[1 - half] == (half ? lo : hi), "store between an X pair", st, half);
+        }
+        wcell[0] = (uint32_t)lo; wcell[1] = (uint32_t)hi;
+        a = b = ~0ull;
+        __asm__ volatile("ldxp %w0, %w1, [%3]\n stlxp %w2, %w4, %w5, [%3]" : "=&r"(a), "=&r"(b), "=&r"(st) : "r"(wcell), "r"(nlo), "r"(nhi) : "memory");
+        CHECK(a == (uint32_t)lo && b == (uint32_t)hi && !st && wcell[0] == (uint32_t)nlo && wcell[1] == (uint32_t)nhi, "W pair", a, b);
+        __asm__ volatile("ldaxp %w0, %w1, [%3]\n str %w4, [%3, #4]\n stxp %w2, %w4, %w4, [%3]" : "=&r"(a), "=&r"(b), "=&r"(st) : "r"(wcell), "r"((uint32_t)~nhi) : "memory");
+        CHECK(st == 1 && wcell[0] == (uint32_t)nlo && wcell[1] == (uint32_t)~nhi, "store between a W pair", st, wcell[0]);
+    }
+}
+static volatile uint64_t pair_torn;
+static void* pair_worker(void* unused) {
+    (void)unused;
+    barrier();
+    for (int i = 0; i < 60000; ++i) {
+        uint64_t a, b; uint32_t st;
+        do { __asm__ volatile("ldaxp %0, %1, [%3]\n add %0, %0, #1\n sub %1, %1, #3\n stlxp %w2, %0, %1, [%3]" : "=&r"(a), "=&r"(b), "=&r"(st) : "r"(cell) : "memory"); } while (st);
+        do { __asm__ volatile("ldxp %0, %1, [%3]\n stxp %w2, %0, %1, [%3]" : "=&r"(a), "=&r"(b), "=&r"(st) : "r"(cell) : "memory"); } while (st);  // a 16-byte read
+        if (b != 0 - 3 * a) __atomic_add_fetch(&pair_torn, 1, __ATOMIC_RELAXED);
+        do { __asm__ volatile("ldxp %w0, %w1, [%3]\n add %w0, %w0, #1\n add %w1, %w1, #2\n stxp %w2, %w0, %w1, [%3]" : "=&r"(a), "=&r"(b), "=&r"(st) : "r"(wcell) : "memory"); } while (st);
+    }
+    return 0;
+}
+static void pair_contention(void) {
+    pthread_t t[THREADS];
+    cell[0] = cell[1] = 0; wcell[0] = wcell[1] = 0; arrive = 0;
+    for (int i = 0; i < THREADS; ++i) pthread_create(&t[i], 0, pair_worker, 0);
+    for (int i = 0; i < THREADS; ++i) pthread_join(t[i], 0);
+    CHECK(cell[0] == 240000 && cell[1] == 0ull - 720000, "X pair counter", cell[0], cell[1]);
+    CHECK(wcell[0] == 240000 && wcell[1] == 480000, "W pair counter", wcell[0], wcell[1]);
+    CHECK(pair_torn == 0, "torn X pair", pair_torn, 0);
+}
+static void pair_faults(void) {
+    uint64_t* q = (uint64_t*)(page + 256);
+    for (int i = 0; i < 3; ++i) {
+        const int prot = i == 1 ? PROT_NONE : PROT_READ;  // the load faults, or the store
+        mprotect(page, 4096, PROT_READ | PROT_WRITE);
+        q[0] = 10 + i; q[1] = 20 + i;
+        mprotect(page, 4096, prot);
+        segv_count = 0;
+        uint64_t base = (uint64_t)q, a, b, keep; uint32_t st;
+        __asm__ volatile("mov %3, #77\n 1: ldaxp %0, %1, [%4]\n add %0, %0, #1\n add %1, %1, %3\n stlxp %w2, %0, %1, [%4]\n cbnz %w2, 1b\n add %3, %3, #1"
+                         : "=&r"(a), "=&r"(b), "=&r"(st), "=&r"(keep) : "r"(base) : "memory");
+        CHECK(segv_count == 1 && segv_addr == base, "pair fault", segv_count, segv_addr);
+        CHECK(q[0] == 11u + i && q[1] == 97u + i && a == q[0] && b == q[1] && keep == 78, "pair after a fault", q[0], q[1]);
+    }
+    mprotect(page, 4096, PROT_NONE);
+    segv_count = 0;
+    uint64_t a = (uint64_t)q, b;
+    __asm__ volatile("ldxp %0, %1, [%0]\n clrex" : "+&r"(a), "=&r"(b) : : "memory");
+    CHECK(segv_count == 1 && a == 13 && b == 99, "faulting pair that loads its base", a, b);
+}
+
 int main(void) {
     h = 1469598103934665603ull;
     single_cpu();
@@ -397,6 +471,9 @@ int main(void) {
     bit_set_values();
     bit_set_contention();
     bit_set_faults();
+    pair_values();
+    pair_contention();
+    pair_faults();
     printf("jit_llsc_native: %s\n", fails ? "FAILED" : "ALL PASS");
     return fails != 0;
 }

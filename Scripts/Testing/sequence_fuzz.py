@@ -354,6 +354,9 @@ class Program:
             order = rng.choice(("", "a", "l", "al"))
             if rng.random() < 0.5:
                 load, store = rng.choice((("ldxr", "stxr"), ("ldaxr", "stlxr")))
+                if rng.random() < 0.3:
+                    return "1: %s %s, %s, [x%d]; add %s, %s, #1; %s w%s, %s, %s, [x%d]; cbnz w%s, 1b" % (
+                        load[:-1] + "p", a, b, still, d, a, store[:-1] + "p", c[1:], *rng.sample((d, b), 2), still, c[1:])
                 change = rng.choice(("add {b}, {a}, #1", "orr {b}, {a}, #4", "and {b}, {a}, #0xff", "eor {b}, {a}, {a}, lsl #3", "mov {b}, {d}"))
                 # The new value must not depend on the status register: a real CPU may fail the store and go round again.
                 return "1: %s %s, [x%d]; %s; %s w%s, %s, [x%d]; cbnz w%s, 1b" % (

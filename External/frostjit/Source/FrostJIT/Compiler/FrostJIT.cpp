@@ -251,6 +251,15 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // mov byte [cpu.excl_tag_valid], 0: no register, flag or XMM effect.
             emit_byte(0xC6); emit_modrm_disp(0, CPU_REG, offsetof(CPU, excl_tag_valid)); emit_byte(0);
             return false;
+        case IROp::LOAD_PAIR_HI: {
+            const int hi = alloc_reg();
+            emit_load(hi, CPU_REG, offsetof(CPU, excl_value_hi));
+            set_vreg_reg(inst.dest, hi);
+            return false;
+        }
+        case IROp::STORE_PAIR_HI:
+            emit_store(CPU_REG, offsetof(CPU, excl_store_hi), ensure_vreg(inst.src1));
+            return false;
         case IROp::MEMORY_BARRIER:
             // x86 TSO never reorders load/load, load/store or store/store, so
             // DMB LD and DMB ST need no host instruction; the IR op still keeps
