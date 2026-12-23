@@ -1,10 +1,27 @@
-# Source layout
+# Architecture
 
-Bifrost is an AArch64 Linux user-mode emulator for x86_64 Linux hosts. Guest
-instructions run through FrostJIT or the reference interpreter; both share
-the emulator's memory, signal, syscall, loader and host-service implementations.
+Bifrost runs AArch64 Linux programs and Android apps on x86_64 Linux. This page explains how the parts work together,
+then lists where each part lives in the source. You don't need to read all of it: pick the section you're about to change.
 
-## Overview
+- [The whole picture](#the-whole-picture)
+- [How a program runs](#how-a-program-runs): start-up, system calls, signals, threads, graphics and sound
+- [Guest memory](#guest-memory)
+- [How FrostJIT works](#how-frostjit-works): blocks, registers, threads, code changes, a full cache, bad memory accesses
+- [Source map](#source-map): which folder holds what
+
+The [JIT guide](../../External/frostjit/Docs/JIT.md) has the rules for changing the compiler. Read it before you do.
+
+A few words come up all the time:
+
+| Word | Meaning |
+|---|---|
+| Guest, host | The ARM64 program being run, and the x86_64 machine it runs on |
+| Block | A short run of guest instructions that FrostJIT translates and runs as one piece |
+| Dispatcher | The C++ code that finds the block for the current guest address and runs it (`FrostJIT::run_block`) |
+| Publish, retire | Put a finished block in the shared tables so threads can run it, and take it out again |
+| Chain | Jump from one block straight to the next without going back to the dispatcher |
+
+## The whole picture
 
 ```mermaid
 flowchart LR
@@ -24,134 +41,373 @@ flowchart LR
     Thunks --> Host
 ```
 
-Asgard installs APKs and prepares the Android runtime before the emulator
-loads the Android guest executable. A Linux ELF can launch directly, without Asgard.
-The JIT and interpreter can both dispatch guest syscalls and call host thunks.
+There are two layers:
+
+- **The CPU core** in `External/frostjit/` runs ARM64 code. It holds FrostJIT, the reference interpreter and guest
+  memory. It knows nothing about Linux or Android, and it also builds on its own as a library (`libfrostjit.a`).
+- **Bifrost** in `Source/` is everything around it: the loader, system calls, files, signals, graphics, sound and the
+  Android runtime.
+
+The core calls Bifrost through one interface, `ExecutionContext`, plus three small functions in `HostHooks.hpp`.
+Bifrost's `Emulator` class implements that interface. The standalone library implements it too, in `Source/FrostCPU/`.
+
+The interpreter is the reference. It runs one instruction at a time and is slow, but it's simple enough to trust.
+FrostJIT hands it any instruction it can't translate, and tests compare the two.
+
 A guest rootfs is not a security sandbox; see [guest trust](../Project/SECURITY.md#guest-trust).
 
-FrostJIT and the reference interpreter also form a standalone ARM64 CPU library
-(`libfrostjit.a`, `frost::CPU` in `External/frostjit/Include/FrostJIT/FrostCPU.hpp`). It needs no
-Bifrost OS layer. Sibling vCPUs share guest memory and report their own exits for
-supervisor calls, breakpoints, faults and halts. See the [JIT guide](../../External/frostjit/Docs/JIT.md#standalone-cpu-library).
+## How a program runs
 
-## Where to start
+### Start-up
+
+`Source/Main.cpp` reads the options and creates an `Emulator`. The emulator reserves the guest's address space, loads the
+program and its dynamic linker, and builds the first stack. Then `Emulator::run()` starts the main thread.
+
+- An Android app goes through Asgard first, which installs the APK and prepares the runtime files. The emulator itself
+  then starts an Android launcher program like any other guest program, and Bionic's `linker64` loads the libraries.
+- A Linux program runs the `ld.so` from its rootfs.
+
+### The run loop
+
+Every guest thread is one host thread with its own `CPU` object, which holds that thread's guest registers. The main
+thread loops in `Emulator::run()`, the others in `thread_entry()` (`Source/System/Core/Threads.cpp`). Each round does
+the same things:
+
+1. Run guest code with `FrostJIT::run_block()`, or one instruction with `Emulator::step()` when the JIT is off.
+2. Turn a bad memory access into the guest's SIGSEGV or SIGBUS, and an invalid instruction into SIGILL.
+3. Now and then, deliver signals that are waiting.
+
+One call to `run_block()` can run millions of instructions, since blocks chain to each other. It comes back when a
+block has no known next block, at a system call, or when something asks the thread to stop.
+
+### System calls
+
+Translated code doesn't call the kernel. A block that reaches `SVC` saves the guest state, notes the address in
+`cpu.jit_svc_pc` and returns. The next `run_block()` call then runs `Emulator::syscall()`.
+
+It works that way because a system call can wait for a long time. A thread that sleeps in one has no translated code on
+its stack, so old code can be freed while it sleeps.
+
+Two kinds of call skip that and run straight from translated code, because they're short and very frequent: calls into
+host libraries (number `0x1000`) and clock reads through the vDSO.
+
+`Syscalls.cpp` delivers waiting signals first, then passes the call to the [family](#syscall-families) that owns it. Paths
+go through the Yggdrasil VFS, which decides what the guest sees at `/proc`, `/dev` and in its rootfs. A bad pointer in an
+argument gives the guest `EFAULT`.
+
+### Signals
+
+A host signal handler can interrupt any code, so it never touches guest state. It puts the signal in a queue and asks
+translated code to stop. The run loop, or the start of the next system call, builds the signal frame on the guest's
+stack and moves the guest to its handler. A thread that's waiting in the kernel is woken up so it can do the same.
+
+### Threads, fork and exec
+
+- **New thread:** a new host thread that shares guest memory and FrostJIT. The first one switches FrostJIT to its
+  [multithreaded mode](#one-thread-or-many).
+- **Fork:** a real host `fork()`. It takes every lock the child will need first, so the child can keep all the
+  translations its parent made. Android apps start faster because of this. If the locks can't be taken within 3 seconds,
+  the child runs in the interpreter until it calls exec.
+- **Exec:** stops the other threads, loads the new program into the same process and starts with an empty FrostJIT.
+
+### Graphics and sound
+
+OpenGL, Vulkan, SDL and window-system calls run in the host's own libraries. The guest links against small stub functions,
+called thunks. Each one makes call `0x1000` with the number of the function it stands for. The host side converts the
+arguments, calls the real library and copies results back into guest memory.
+
+Sound isn't passed on like that. Bifrost mixes all guest streams itself and plays one stereo stream.
+[Host integration](HOST_INTEGRATION.md) has the details of both.
+
+## Guest memory
+
+The guest's whole address space is one big host reservation, called the window: 64 TiB if the host allows it, and at least
+512 GiB. Guest address `x` is host address `window + x`, so an ordinary load or store is one x86 instruction.
+
+- The host kernel does the real work. Guest `mmap`, `mprotect` and file mappings become host mappings inside the window,
+  with matching permissions.
+- `Memory` keeps its own list of mappings for things like `/proc/self/maps`, and one byte of flags per page that can be
+  read without a lock.
+- Just below the window is a 1 GiB gap that can't be accessed. A guest address slightly below zero lands there and faults,
+  instead of reaching other host memory. A page before the gap holds the limits that translated code compares addresses with.
+- The program, its heap and the main stack normally live in the first 4 GiB.
+
+ARM hardware ignores the top byte of a data address, and Android's allocator keeps a tag there. Bifrost does the same for
+Android apps, and for a Linux program once it turns on tagged addresses. The
+[JIT guide](../../External/frostjit/Docs/JIT.md#registered-native-memory-faults) says where FrostJIT removes the tag.
+
+Exclusive loads and stores (`LDXR`, `STXR`) share one monitor, `ExclusiveMonitor.hpp`. The interpreter and FrostJIT both
+use it, so change them together.
+
+## How FrostJIT works
+
+FrostJIT translates a block the first time the guest reaches it, keeps the result and runs that from then on.
+
+### From guest code to x86 code
+
+```mermaid
+flowchart TB
+    Miss["No block for this address"] --> Form["1. Form the block<br/>decode, build IR"]
+    Form --> Mostly{"Mostly instructions<br/>it can't translate?"}
+    Mostly -->|yes| Interp["Mark it: always interpret"]
+    Mostly -->|no| Opt["2. Optimize the IR"]
+    Opt --> Plan["3. Plan frame, registers<br/>and each operation"]
+    Plan --> Emit["4. Emit entry, body,<br/>exits and cold code"]
+    Emit --> Pub["5. Publish and chain"]
+    Pub --> Run["Run"]
+    Run -->|"entered 2,048 times"| Carry["Translate again with Carry"]
+    Carry --> Form
+```
+
+`translate_block()` in `BlockCompiler.cpp` runs these stages, and `BlockBuild` is the struct they share. The entry code is
+written before the plan for each operation is made, since that plan depends on which registers a loop keeps.
+
+| Stage | What happens | Files |
+|---|---|---|
+| Form | Read guest instructions, decide where the block ends, turn each one into a few IR operations | `BlockFormation.cpp`, `IR/Translate/` |
+| Optimize | Fold constants, reuse values already loaded, drop writes and results nobody reads, move a compare next to whatever reads its result | `IR/Passes/Optimize.cpp` |
+| Plan | Pick which registers stay loaded, and which operations can be merged into one x86 instruction | `BlockFrame.cpp`, `LeanPrescan.cpp`, `RegisterPassing.cpp` |
+| Emit | Write x86 code for each operation, then the exits, then the rarely used code after them | `BlockPrologue.cpp`, `CodeGen/`, `BlockEpilogue.cpp`, `SideExit.cpp` |
+| Publish | Put the block in the tables and link it with its neighbours | `CodeCache.cpp`, `Compilers.cpp` |
+
+The IR is a flat list of small operations such as "load guest register", "add" and "store to memory". `IR/Ops.def` has
+one row for each, saying what it reads, what it writes and what the optimizer may assume. The passes ask that table
+instead of keeping their own lists.
+
+### Lean and Carry
+
+A lot of code runs only a few times, so the first translation is quick and later ones try harder. Both use the same compiler.
+
+- **Lean** comes first. A block ends at a branch or a system call, where another block already starts, or when it gets too
+  long (32 instructions, or two that need the interpreter). A short loop back to its own start may be twice as long. It
+  stays one block, so repeating it is one jump.
+- **Carry** is for hot blocks. After 2,048 entries, a block that would come out differently is translated again, now with
+  up to 64 instructions. It goes on past up to six conditional branches, whose other sides become exits from the middle of
+  the block. It can also follow a short jump, or one call and its return.
+- A Carry block with such exits counts how often each one is taken during its first 1,024 passes. If an exit turns out to
+  be the common path, the block is translated again to follow that side. This happens at most three times.
+
+Longer blocks help because guest registers can stay in x86 registers across what used to be a block edge.
+
+### Registers
+
+| x86 register | Holds |
+|---|---|
+| `RBX` | The guest's `CPU` object (plus 128, so that the common fields need shorter instructions) |
+| `R10` | The start of the guest memory window |
+| `RBP`, `RSP` | The stack frame. Chained blocks share one 32 KiB frame, so a jump between blocks doesn't set one up |
+| The other 12 | Guest registers and temporary values, as the allocator decides |
+| `XMM3`–`XMM15` | Guest vector and floating-point registers |
+| `XMM0`–`XMM2` | Scratch inside one operation |
+
+Inside a block, the newest value of a guest register may exist only in an x86 register. At every exit it's written back to
+the `CPU` object, so the next block, the interpreter or the guest's signal handler finds it there. Two shortcuts bend
+that rule:
+
+- A chained jump doesn't store the guest address. A block that needs it stores it on entry.
+- Guest flags aren't stored when the code that runs next overwrites them first. The block remembers which instructions
+  that was based on, and goes away if they change.
+
+A loop keeps its busiest guest registers in fixed x86 registers from one pass to the next. A block can also leave copies
+of guest registers in x86 registers for the block it chains to, which then skips loading them.
+
+### Getting to the next block
+
+From cheapest to most expensive:
+
+1. **The block's own loop.** A jump back inside the block, past its entry code.
+2. **A chained jump.** The next address is known, so the exit jumps straight there.
+3. **An indirect branch** (`RET`, `BR`, `BLR`). Translated code looks the target up in a small table that belongs to the
+   thread.
+4. **The dispatcher.** It tries the last block it ran, then a per-thread cache, then the shared table under a read lock.
+5. **A translation**, if there's no block yet.
+
+A block has several entry points for this: the full one for the dispatcher, one past the frame set-up for chained jumps,
+one past the register loads for a neighbour that passes them, and the loop's own.
+
+### One thread or many
+
+FrostJIT starts out in single-thread mode and switches when the guest is about to start its second thread. The switch
+throws away every translation and can't be undone.
+
+| | One thread | Many threads |
+|---|---|---|
+| Chaining | Patches the jump into the code | Published code never changes; an exit reads its target from a data cell |
+| Translating | With the table lock held | Up to 16 threads at once, each writing to its own 256 KiB piece of the cache |
+| Stopping a loop | The loop reads a page next to the code; making that page unreadable stops it | The loop compares a counter, which a timer moves every millisecond |
+
+When many threads run, a translation goes like this:
+
+1. The thread claims a compiler from a pool. If another thread is already translating the same address, it waits for that
+   result instead.
+2. It translates without holding a lock. Everything it makes stays in its compiler.
+3. It takes the table lock and checks that the guest code didn't change meanwhile. If it did, it translates again with the
+   lock held.
+4. It moves the result into the shared tables and fills the cells of exits that lead to it.
+
+The object everyone shares is called the core. The compilers are `FrostJIT` objects too, but they only borrow its buffer
+and tables.
+
+### Locks
+
+| Lock | Protects |
+|---|---|
+| `blocks_mutex_` | The block table and the tables beside it. Shared to look up, exclusive to publish or retire. Never held while guest code runs |
+| One mutex per shard of `mt_targets_` | The lists of exits that lead to an address |
+| `pool_mutex_` | Which compilers are busy, and with what. Never held while translating |
+| `lease_mutex_` | Which pieces of the code cache are in use |
+| `compile_mutex_` | Translation itself, where only one thread may translate at a time |
+| `compile_invalidations_mu_` | Each compiler's list of guest code that changed while it was working |
+| `recycler_mutex_` | The worker that clears out old code |
+
+A fork copies only the thread that called it, so a lock another thread holds would stay locked in the child forever.
+`Runtime/Host/Fork.cpp` waits until nobody is using these, and the child makes new ones. A new lock belongs there too.
+
+### When guest code changes
+
+On ARM, a program that writes new code must also run cache instructions before it jumps there. FrostJIT relies on that and
+doesn't watch ordinary stores. It hears about changes from those instructions and from `mmap`, `munmap`, `mprotect`,
+`mremap` and `madvise`.
+
+`invalidate_range()` finds the blocks made from that range and retires them. After a cache instruction or `mprotect`, it
+keeps a block whose guest instructions are still the same.
+
+Retiring a block takes it out of the tables and undoes the jumps that led to it. Its address also goes on a list that
+each thread reads at its next dispatch, to clean its own caches. The x86 code itself stays where it is, because another
+thread may still be running it.
+
+### When the code cache is full
+
+The cache holds 512 MiB by default. When a sixteenth is left, FrostJIT retires the oldest pieces, up to an eighth of the
+cache at a time. With many threads, a worker thread does this. A piece is used again only after every thread has been back
+in the dispatcher or is waiting in a system call, so nobody can still be inside it.
+
+If a thread stays in translated code too long for that, new blocks run in the interpreter for a while. As a last resort
+`Emulator::renew_jit()` starts a fresh FrostJIT, and the old one is freed once no thread uses it.
+
+### When a memory access is bad
+
+Most loads and stores have no check in front of them. The host's own memory protection catches bad ones:
+
+1. The host raises SIGSEGV or SIGBUS inside translated code.
+2. The signal handler looks up the x86 address. FrostJIT recorded each such access together with its recovery code.
+3. The thread continues in the recovery code, which writes the guest registers back as they were at that instruction.
+4. The interpreter runs that one instruction again. It either works this time or raises the guest's own signal.
+
+That's why the order of guest writes around a memory access matters in the compiler: recovery must see exactly the state
+the guest would have had.
+
+### Between launches
+
+`--jit-disk-cache` saves Lean translations of code that came from files, so the next launch can load them. It's
+experimental and off by default. See the [JIT guide](../../External/frostjit/Docs/JIT.md#persistent-translation-cache).
+
+### Adding an instruction
+
+1. Teach the shared decoder (`Interpreter/Decoder/`) and the interpreter. The program now works, because FrostJIT calls
+   the interpreter for instructions it has no translation for.
+2. If it's worth translating, build it from existing IR operations in `IR/Translate/`.
+3. If those can't express it, add a row to `Ops.def`, a factory in `Factories.hpp`, a check in `Validate.cpp` and the x86
+   code in `CodeGen/`.
+4. Add a guest test and run `make verify`, which compares FrostJIT with the interpreter.
+
+### FrostJIT's folders
+
+Everything here is under `External/frostjit/Source/FrostJIT/`. Other code runs a JIT through
+`Runtime/Host/EmulatorBridge.hpp`. `Compiler/FrostJIT.hpp` is private: outside the JIT only Bifrost's `JitBridge.cpp` and a
+few tests include it, so changing it doesn't rebuild everything else. The core includes only its own headers
+(`make core-include-check`).
+
+| Folder | What it holds |
+|---|---|
+| `IR/` | `Ops.def` (every operation), `OpInfo.hpp` (the lookup table made from it), `IR.hpp`, the typed parameters (`Parameters.hpp`, `Factories.hpp`), `Translate/` and `Passes/` |
+| `Compiler/` | The stages of a translation, side exits, flags and calls to C++ helpers. `BlockAnalysis.cpp` predicts interpreter steps and finds flag writes nobody reads. `VerificationStores.cpp` serves only `BIFROST_JIT_VERIFY` |
+| `CodeGen/` | x86 code for each operation: `Integer/` (arithmetic, memory, branches, atomics), `FloatSIMD/`, and `Native/` for vector instructions and structure loads that pass through the IR whole |
+| `RegisterAlloc/`, `Backend/` | The register allocator, the x86 encoder, CPU feature detection and the list of register roles |
+| `Carry/` | Hot-block profiles and the switch to Carry (`HotSide.cpp`), and a report of hot loops (`LoopReport.cpp`) |
+| `Runtime/Dispatch/` | The dispatcher, per-thread caches, calls from translated code into the interpreter, and stopping loops |
+| `Runtime/CodeCache/` | The code buffer, the block tables and their containers (`GrowingTables.hpp`, `CodeIndex.hpp`, `PcFilter.hpp`), compiling on several threads, retiring, and reusing old code (`CodeRecycling.cpp`, `Generations.cpp`) |
+| `Runtime/DiskCache/` | The cache between launches: recording, relocation and the files |
+| `Runtime/Host/` | The interface to the host, fault recovery and fork |
+| `Runtime/Profiling/` | Counters, memory statistics and the `BIFROST_PROF` sampler |
+
+The `FrostJIT` class inherits its state in parts, one header per subject. The list is at the top of `Compiler/FrostJIT.hpp`.
+
+Bifrost's half of the boundary is `Source/System/Core/Emulator/JitBridge.cpp`. `WaitProfile.cpp` in `Source/System/Core/`
+adds the time threads spend waiting to the `BIFROST_PROF` report, and `TracyProfile.cpp` beside it is the optional Tracy
+timeline (`make USE_TRACY=1`). [Profiling](PROFILING.md) explains how to use them.
+
+## Source map
+
+Paths are relative to the repository root.
 
 | Responsibility | Directory and entry points |
 |---|---|
 | CLI and configuration | `Source/Main.cpp`, `Source/System/Core/Config.cpp` |
-| Emulator startup and lifetime | `Source/System/Core/Emulator/`: `Lifecycle.cpp`, `ElfLoading.cpp`, `GuestStartup.cpp`, `Android.cpp`, `ThunkWiring.cpp`, `GuestTimers.cpp` (POSIX timers) |
+| Emulator startup and lifetime | `Source/System/Core/Emulator/`: `Lifecycle.cpp` (the run loop), `ElfLoading.cpp`, `GuestStartup.cpp` (environment, vDSO, first stack), `Android.cpp`, `ThunkWiring.cpp`, `GuestTimers.cpp` (POSIX timers), `GuestChildren.cpp`, `ResourceLimits.cpp`, `MemoryBreakdown.cpp` (memory report) |
+| Guest threads and fork | `Source/System/Core/Threads.cpp`; the clone and futex calls are in `Source/System/Syscalls/Process/Threads.cpp`, exec in `Exec.cpp` beside it |
 | Guest signals and waiting | `Source/System/Core/Signals.cpp`, `BlockingSyscall.*` (host calls that wait, without losing a signal that arrives just before) |
 | Decode and reference execution | `External/frostjit/Source/Interpreter/Decoder/`, `Core/` (`Interpreter.hpp` entry points), `FloatSIMD/` |
 | Host-native `memcpy`/`memmove`/`memset` | `Source/System/Core/NativeLibc.cpp` (registry and host routines; the header `NativeLibc.hpp` is the core's), `Source/System/Loader/DynamicLinker/Symbols.cpp` (symbols), `External/frostjit/Source/FrostJIT/Compiler/CallHelpers.cpp` (`emit_native_libc_entry`); see the [JIT guide](../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-and-memset) |
 | LL/SC exclusive monitor | `External/frostjit/Source/System/Core/ExclusiveMonitor.hpp` (shared by the interpreter, the JIT helpers and `External/frostjit/Source/FrostJIT/CodeGen/Integer/Atomics.cpp`) |
-| JIT pipeline | `External/frostjit/Source/FrostJIT/`: `IR/`, `Compiler/`, `CodeGen/`, `RegisterAlloc/`, `Backend/`, `Runtime/`, `Carry/` ([hot-block promotion](../../External/frostjit/Docs/JIT.md#lean-first-carry-when-hot), branch profiles and loop reports); `Compiler/SideExit.cpp` is the mid-block CBZ/CBNZ exit, `Compiler/RegisterPassing.cpp` the guest registers handed along chain edges in host registers |
+| FrostJIT | `External/frostjit/Source/FrostJIT/`; see [its folders](#frostjits-folders) |
 | Guest address space and mappings | `External/frostjit/Source/System/Memory/`: `Memory.cpp` (mapping index, access, file backing), `Allocation.cpp`, `Discard.cpp` (madvise, userfaultfd), `HostUserfault.cpp` (the host kernel's userfaultfd behind it) |
 | ELF and dynamic linking | `Source/System/Loader/ElfLoader.cpp`, `DynamicLinker/` |
 | Linux syscall dispatch | `Source/System/Syscalls/Syscalls.cpp`; families in `Files/`, `Process/`, `Memory.cpp`, `Time.cpp`, `Compatibility.cpp`; Bifrost-private calls in `HostCalls/` |
 | Guest tracing | `Source/System/Core/GuestDebugger.*`: fork-family task ownership, cooperative ptrace stops, memory/regset commands, wait events and related-task procfs status |
 | Guest filesystem and devices | `Source/System/VFS/`: `VFS.cpp`, `HostPaths.cpp`, `Nodes/`, `Pseudo/` |
-| Android runtime integration | `Source/System/Android/`: `Binder/`, `Media/` (realm codec services, Goldfish media transport, host decoders), `Properties/`, `Services/`, `Surface/`, `Window/` (SDL3 window backend, `WheelGestures`, `PadCursor`); guest-side code lives in `Guest/Android/` |
-| Guest-side code | `Guest/Android/` Bionic adapters, launchers and managed framework; `Guest/VDSO/` vDSO source |
+| Android runtime integration | `Source/System/Android/`: `Binder/`, `Media/` (realm codec services, Goldfish media transport, host decoders), `Package/` (`bifrost-emu app.apk` hands the file to Asgard), `Properties/`, `Services/`, `Surface/`, `Window/` (SDL3 window backend, layers on X11, `WheelGestures`, `PadCursor`); guest-side code lives in `Guest/Android/` |
+| Guest-side code | `Guest/Android/` Bionic adapters, launchers and managed framework; `Guest/VDSO/` vDSO source; see [Guest code](#guest-code) |
 | Graphics and display | `Source/System/Graphics/`: `Display/`, `Input/`, `Thunks/`, `TextureCodec/` (ASTC to BC7, ETC2 to RGBA8) |
 | Host audio and API forwarding | `Source/System/Audio/Audio.cpp` (the mixer, with `StereoDownmix.hpp`, `StreamResampler.hpp` and `StreamDeclick.hpp`), `AudioThunk/` |
 | Embedding interfaces | `Include/Bifrost/` C++ API, `Source/System/API/` C API and native bridge |
 | Standalone CPU library | `External/frostjit/Source/FrostCPU/`, `External/frostjit/Include/FrostJIT/` (`FrostCPU.hpp`, `frost_cpu.h`): each `frost::CPU` has private registers and events, and siblings share guest memory and FrostJIT. `make frostlib` / `make lib-frost` builds `libfrostjit.a`, `make test-frost-cpu` runs its host test, and `make test-frost-run` runs the JIT fixtures on `frost-run` (`External/frostjit/Tests/FrostRun/`), a static-program runner on the public API |
 
-Paths in this table are relative to the repository root. Headers that describe
-an implementation live beside it under `Source/`; public C++ headers live in
+Headers that describe an implementation live beside it under `Source/`; public C++ headers live in
 `Include/Bifrost/`. C/C++ includes use paths relative to `Source/` or `Include/`,
 for example `FrostJIT/Compiler/FrostJIT.hpp` and `Bifrost/Emulator.hpp`.
 `Include/Generated/` contains committed generated tables, not hand-written APIs.
 
-## FrostJIT
-
-Read [the JIT guide](../../External/frostjit/Docs/JIT.md) before changing the compiler or JIT-facing decoder.
-`Compiler/BlockAnalysis.cpp` predicts fallback boundaries, scans candidate
-inline leaves and decides whether a successor overwrites NZCV first; `BlockCompiler.cpp` runs the stages of a translation and
-publishes the result. `BlockFormation.cpp` decides which guest instructions a block holds, `BlockPrologue.cpp` and `BlockEpilogue.cpp`
-emit its entries and exits, and `BlockBuild.hpp` is what the stages share. `BlockFrame.cpp` sizes the scratch frame and selects vector or scalar FP caching before the prologue.
-`LeanPrescan.hpp` holds the per-op plan Lean makes for a block before compiling it (fold requests, pin plan) and
-`LeanPrescan.cpp` the scans that fill it. `VerificationStores.cpp` collects store footprints for differential
-replay (only under `BIFROST_JIT_VERIFY`). IR construction and optimization are in `IR/Builder.*` and
-`IR/Passes/`; translation is in `IR/Translate/`. `IR/Ops.def` lists every IR operation, one row each, with what its fields
-hold and what the passes may assume about it; `IR/OpInfo.hpp` makes the `IROp` enum and a lookup table from it. `IR/IR.hpp`
-declares `IRInst` and includes the typed parameter structs
-(`IR/Parameters.hpp`) and their inline factories/readers (`IR/Factories.hpp`).
-
-FrostJIT calls its host only through `Runtime/Host/ExecutionContext.hpp` (guest memory, one
-interpreter step, syscalls, signals, halt and cache invalidation, native helpers and JIT
-lifetime). Bifrost's `Emulator` implements that interface with Linux and Android behaviour;
-the standalone `frost::CPU` uses a shared address space and per-vCPU exits. Three process-wide
-hooks (`Runtime/Host/HostHooks.hpp`: crash report, fault-trace slot, translation timing) are defined at
-link time by Bifrost and by `External/frostjit/Source/FrostCPU/`. Files under `External/frostjit/Source/FrostJIT/` do not include
-`System/Core/Emulator.hpp`, and the core as a whole includes only its own headers
-(`make core-include-check`). `Runtime/Host/FrostRuntime.cpp` holds the context-only bridge functions,
-`Runtime/Dispatch/CallHelper.cpp` owns `jit_call_helper` and `Runtime/Profiling/RuntimeSampler.cpp` the BIFROST_PROF sampler;
-Bifrost's `Source/System/Core/Emulator/JitBridge.cpp` keeps only Emulator-specific methods. The interpreter entry points in `Interpreter/Core/Interpreter.hpp`
-also take an `ExecutionContext`, and `CPU.hpp` includes neither `Memory.hpp` nor the debugger
-header.
-
-`CodeGen/Integer/` and `CodeGen/FloatSIMD/` emit operation families, including
-the `FloatSIMD/SIMD/` subdirectory. `Backend/X86Emitter.cpp` encodes host
-instructions; `RegisterAlloc/RegisterAllocator.cpp` manages scalar homes and
-spills. `Runtime/` has a folder each for finding and running blocks (`Dispatch/`), translated code in memory
-(`CodeCache/`) and on disk (`DiskCache/`), measuring (`Profiling/`), and what FrostJIT and its host ask of each other,
-with fault recovery and forks (`Host/`). Code outside `External/frostjit/Source/FrostJIT/` uses a JIT only through
-`Runtime/Host/EmulatorBridge.hpp` (free functions and an owning pointer); `Compiler/FrostJIT.hpp`
-is private to the JIT, so changing it rebuilds only the JIT. The class inherits its state in parts, one header per subject; the list is
-at the top of that file. `Runtime/CodeCache/Compilers.cpp` lets several threads
-translate at once, `Runtime/CodeCache/GrowingTables.hpp`, `Runtime/CodeCache/CodeIndex.hpp` and `Runtime/CodeCache/PcFilter.hpp`
-hold the containers of the block tables and `Runtime/CodeCache/SpinWait.hpp` the short
-waits, `Runtime/CodeCache/CodeRecycling.cpp` reuses the oldest code chunks when the cache fills,
-`Runtime/CodeCache/Generations.*` holds the epoch that says when no thread can run retired code and replaces
-a cache that cannot recycle, and `Runtime/DiskCache/CacheRecorder.*` (the background thread that records), `Runtime/DiskCache/CacheRecording.cpp`
-(recording, proof compile, install) and `Runtime/DiskCache/PersistentCache.*` (on-disk store) form the
-experimental cross-launch translation cache. `Runtime/Profiling/SampleProfile.*` is the `BIFROST_PROF` sampler's report:
-per-thread sample rings and a registry of each block's entry, body, exit and cold code. `System/Core/WaitProfile.*` is its
-other half: per-thread time inside guest syscalls by kind. `System/Core/TracyProfile.*` is the optional Tracy timeline
-(`make USE_TRACY=1`): zone macros that expand to nothing in a normal build, and the rule for when Tracy starts.
-
 ## Host adapters and the dynamic linker
 
-Large host adapters are divided by the APIs or protocols they implement:
+Large host adapters are split by the APIs or protocols they implement. Paths here are relative to `Source/System/`.
 
-- `Audio/AudioThunk/`: lifecycle and export registration in `AudioThunk.cpp`,
-  dispatch, stream queue/callback helpers in `Streams.cpp`, then SDL, ALSA,
-  Pulse, OpenAL, OpenSL and AAudio backends.
-- `Graphics/Thunks/GraphicThunk/`: lifecycle and registration in
-  `GraphicThunk.cpp`, generic dispatch, special policies, floating-point ABI
-  handling, callback bridges, the guest-visible ES extension list
-  (`ExtensionFilter.cpp`) and Android gralloc-buffer EGL images
-  (`AndroidBufferImages.cpp`).
-- `Graphics/Thunks/DisplayThunk/`: lifecycle and registration in
-  `DisplayThunk.cpp`, generic dispatch, proxy calls, Wayland forwarding,
-  Vulkan dispatch and Vulkan staging, `VulkanAstc.cpp` (ASTC images kept as BC7 on hosts
-  without ASTC, transcoded by compute shaders or on the CPU; hooks chosen per symbol at registration) and `VulkanExtensionRoutes.cpp`
-  (core commands newer than the guest's instance, called through the device's enabled
-  extension).
-- `Graphics/TextureCodec/`: the ETC1/ETC2 decoder (CPU, and as an OpenGL ES compute shader that `GraphicThunk/EtcTextures.cpp` runs), the ASTC LDR decoder, the BC7 encoder and the strip transcoder
-  with its cache (see its `AGENTS.md`), and their GPU versions in `Shaders/` (compiled into
-  `Include/Generated/TextureCodecSpirv.hpp`); no Vulkan or guest types.
-- `Graphics/Display/DisplayProxy/`: SDL window/handle ownership in
-  `HostWindow.cpp`, X11 forwarding, Wayland object/lifecycle handling, Wayland
-  marshalling and Wayland event listeners. These files implement one
-  `DisplayProxy` class and share its state; splitting does not create separate
-  display instances.
-- `Core/Emulator/ElfLoading.cpp` selects the linker. Dynamic Android programs use Bionic's
-  `linker64`. Dynamic Linux programs [run their ELF interpreter by default](ROOTFS.md#choose-the-linux-dynamic-linker),
-  using the `PT_INTERP` path from the guest rootfs, including on guest `execve`
-  (`Syscalls/Process/Exec.cpp`). `--native-ld` opts into the deprecated built-in
-  linker for the initial Linux launch only. Static Linux ELFs without
-  `PT_INTERP` don't need a guest dynamic linker.
-- `Loader/DynamicLinker/`: parsing, library search/loading, symbol lookup,
-  relocations, linking, dlopen, stubs that name missing functions, glibc patches,
-  ld-linux shims and thread TLS.
-- `Loader/RootfsDiscovery.cpp`: the library root (`BIFROST_ROOT`, else the selected
-  rootfs profile, else a default rootfs next to the executable or in the user/system
-  data directories) and `--rootfs-list`.
+**Sound**
+
+- `Audio/AudioThunk/`: `AudioThunk.cpp` registers the functions, `Streams.cpp` holds queues and callbacks, and SDL, ALSA,
+  Pulse, OpenAL, OpenSL and AAudio have a file each.
+
+**Graphics**
+
+- `Graphics/Thunks/GraphicThunk/`: OpenGL, EGL and SDL. `GraphicThunk.cpp` registers the functions, `Dispatch.cpp` handles
+  ordinary calls and `SpecialPolicies.cpp` the ones that need more. Others by subject: floating-point arguments
+  (`FloatABI.cpp`), callbacks (`Callbacks.cpp`), the extension list the guest sees (`ExtensionFilter.cpp`), Android buffers
+  and fences (`AndroidBufferImages.cpp`, `AndroidNativeFences.cpp`), OpenGL ES 1 (`Gles1Contexts.cpp`) and ETC textures
+  (`EtcTextures.cpp`).
+- `Graphics/Thunks/DisplayThunk/`: Vulkan and Wayland. `Vulkan.cpp` handles creating, submitting, presenting and mapping,
+  `VulkanStaging.cpp` converts nested guest structures and `VulkanPlacedMemory.cpp` maps Vulkan memory straight into the
+  guest window. `VulkanAstc.cpp` keeps ASTC
+  images as BC7 on hosts without ASTC, and `VulkanExtensionRoutes.cpp` sends core commands newer than the guest's instance
+  through the matching extension.
+- `Graphics/TextureCodec/`: the ETC1/ETC2 and ASTC decoders and the BC7 encoder, on the CPU and as shaders in `Shaders/`
+  (compiled into `Include/Generated/TextureCodecSpirv.hpp`). It uses no Vulkan or guest types; see its `AGENTS.md`.
+- `Graphics/Display/DisplayProxy/`: SDL windows (`HostWindow.cpp`), X11 and Wayland forwarding. The files implement one
+  `DisplayProxy` class and share its state.
+
+**Loading programs**
+
+- `Core/Emulator/ElfLoading.cpp` picks the linker. Android programs use Bionic's `linker64`. Linux programs
+  [run their own `ld.so` by default](ROOTFS.md#choose-the-linux-dynamic-linker), the one `PT_INTERP` names in the guest
+  rootfs, after a guest `execve` too (`Syscalls/Process/Exec.cpp`). Static programs need none. `--native-ld` picks the
+  deprecated built-in linker, for the first program only.
+- `Loader/ThunkStub.cpp`: builds the small guest library a guest `ld.so` opens in place of libGL, libSDL2 or libvulkan.
+- `Loader/DynamicLinker/`: the built-in linker. Parsing, library search, symbols, relocations, dlopen, stubs that name
+  missing functions, glibc patches, ld-linux shims and thread TLS.
+- `Loader/RootfsDiscovery.cpp`: finds the library root (`BIFROST_ROOT`, else the selected rootfs profile, else a default
+  rootfs next to the executable or in the user or system data folders) and prints `--rootfs-list`.
 - `Loader/RootfsSetup.cpp`: `--setup-rootfs`, which runs the checkout's `install-rootfs.sh`.
-- `Loader/GuestLibcSymbol.cpp`: finds symbols in the libc and `ld.so` a guest `ld.so`
-  mapped (`--guest-ld`), for the thread flag and TLS of emulator-created threads.
+- `Loader/GuestLibcSymbol.cpp`: finds symbols in the libc and `ld.so` that a guest `ld.so` mapped, for the thread flag
+  and TLS of threads the emulator creates.
 
 ## Syscall families
 
@@ -177,13 +433,14 @@ and thread identity queries, go straight to their family after the common signal
 Code under `Guest/` is compiled for, or runs inside, the guest:
 
 - `Guest/Android/Include/`: freestanding Bionic and NativeActivity headers.
-- `Guest/Android/Adapters/`: Bionic adapter libraries (EGL, surface, AAudio,
-  OpenSL ES, assets, log, Activity window, managed looper, the preloaded Java Binder attach) built by
+- `Guest/Android/Adapters/`: Bionic libraries that stand in for Android's own (EGL, OpenGL ES 1, Vulkan, surfaces,
+  gralloc, AAudio, OpenSL ES, assets, log, the Activity window, the looper and the preloaded Java Binder attach), built by
   `Tools/Android/build-android-adapters.py`.
-- `Guest/Android/Launchers/`: native and ART launch executables.
-- `Guest/Android/Managed/`: the managed launcher dex (`ManagedLauncher.java`,
-  `ActivityProbe.java`) and its in-process framework services in
-  `Framework/`, built by `Scripts/Android/android_managed.py build`.
+- `Guest/Android/Launchers/`: programs that start native apps, ART and the Zygote, the `am` command, and the helpers of the
+  realm's media services.
+- `Guest/Android/Managed/`: the Java side. `ManagedLauncher.java` starts an app, `ManagedZygote.java` forks its service
+  processes, and `Framework/` holds the framework services that run inside the app. `Stubs/` has classes to compile
+  against. Built by `Scripts/Android/android_managed.py build`.
 - `Guest/Android/Probes/`: standalone framework probe classes.
 - `Guest/VDSO/`: AArch64 vDSO source; its linked image is embedded as
   `Source/System/Loader/VdsoBytes.h`.
@@ -202,6 +459,7 @@ decoder or syscall dispatch table can reasonably remain large.
 | `Scripts/Setup/` | Rootfs and runtime setup, fixture download orchestration, host package and tool detection (`install-deps.sh`, `find-host-tools.sh`) |
 | `Scripts/Bench/` | Benchmark runner |
 | `Tools/Android/` | Android provisioning and adapter builders |
+| `Tools/AppImage/` | The installer AppImage and its build |
 | `Tools/CodeGen/` | Table specifications, generators and consistency checks |
 | `Tools/Fetch/` | Toolchain/header fetchers, and the SDL3 source build (`fetch-sdl3.py`) |
 | `Tools/Reference/` | Independent instruction and reference implementation utilities |

@@ -5,7 +5,7 @@
 ## Work on the code
 
 1. [Build from source](BUILDING.md#building). For a distributable installer, see [AppImage packaging](BUILDING.md#the-installer-appimage).
-2. [Find the subsystem](ARCHITECTURE.md) and check [the roadmap](../Project/roadmap.md).
+2. [See how it works and where each part lives](ARCHITECTURE.md), and check [the roadmap](../Project/roadmap.md).
 3. [Run the tests](TESTS.md#running-tests), [add a regression case](TESTS.md#adding-a-test) and [prepare a contribution](BUILDING.md#contributing).
 
 ## Find a reference

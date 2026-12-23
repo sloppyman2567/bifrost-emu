@@ -84,7 +84,7 @@ Zenless Zone Zero can crash at login. Roblox and TrickCal are blocked.
 
 ### For developers
 
-[Build and contribute](Docs/Development/BUILDING.md) · [Source layout](Docs/Development/ARCHITECTURE.md) · [Developer guides and references](Docs/Development/README.md)
+[Build and contribute](Docs/Development/BUILDING.md) · [Architecture](Docs/Development/ARCHITECTURE.md) · [Developer guides and references](Docs/Development/README.md)
 
 ## License
 

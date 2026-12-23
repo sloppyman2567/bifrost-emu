@@ -6,7 +6,8 @@ graphics/audio adapters.
 
 ## Where things are
 
-- [Docs/Development/ARCHITECTURE.md](Docs/Development/ARCHITECTURE.md): source layout, subsystem ownership and entry points. Start here.
+- [Docs/Development/ARCHITECTURE.md](Docs/Development/ARCHITECTURE.md): how a program runs, how FrostJIT works, and which folder holds what. Start here.
+  It states FrostJIT's stages, block limits, register roles, locks and cache sizes: a change to one of those updates it too.
 - `External/frostjit/`: the CPU core (FrostJIT, interpreter, guest memory, `libfrostjit.a`), a git subtree of its own
   repository, `https://github.com/sloppyman2567/FrostJIT` (`main`), on the remote `frostjit`. It has its own build file
   (`frostjit.mk`, which the Makefile includes), docs and rules. Write paths inside it relative to that folder in its docs,
