@@ -1014,7 +1014,8 @@ reads or edits Steam profiles. Without a `steam` command the launcher shows the 
 It is what SteamOS's `steamos-add-to-steam` does, the command behind **Add to Steam** in its file manager. 2.2.4 ran that command, which failed on
 a Deck (the maintainer, 2026-12-23): it only takes scripts of type `application/x-shellscript`, and shared-mime-info 2.5.1 calls them
 `text/x-shellscript`. Checked against that script: the link is the same. The Steam client
-on a desktop PC added the file as "Asgard Library.sh" and deleted `/tmp/addnonsteamgamefile` (2026-12-23); not tried on a Deck yet.
+on a desktop PC added the file as "Asgard Library.sh" and deleted `/tmp/addnonsteamgamefile`, and the button in 2.2.5 works on a Deck
+(the maintainer, both 2026-12-23).
 
 
 ### HOME and returning to a running app
