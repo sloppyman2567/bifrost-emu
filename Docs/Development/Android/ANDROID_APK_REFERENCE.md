@@ -857,6 +857,9 @@ through Bionic `abort` rather than reporting success.
 the pinned upstream release against the real Bionic library and AOSP headers.
 Compression/decompression executes in the guest; no host zlib pointer or
 callback ABI crosses this boundary. Its license accompanies the installed DSO.
+The managed image instead uses its own `libz.so` (Android's zlib 1.3.0.1). There
+the host does the unpacking (`Source/System/Core/Inflate/`), on the stream state
+that the guest's library allocated.
 Private syscalls `0x100D` (adapter resolution) and `0x100E` (event pump/input
 queue) require the Android runtime profile. They are not Android kernel APIs.
 

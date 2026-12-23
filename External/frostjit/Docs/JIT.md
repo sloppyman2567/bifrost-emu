@@ -184,12 +184,14 @@ for a nearby select or branch while saving a copy for fault recovery.
 See [the integer emitters](../Source/FrostJIT/CodeGen/Integer/) and the source contracts
 for the supported paths.
 
-### Host-native memcpy, memmove and memset
+### Host-native memcpy, memmove, memset and inflate
 
 For recognized guest routines, the runtime can use the host implementation for copies or
 fills of at least 1 KiB. It falls back to the guest routine when addresses fail validation
-or a `memcpy` overlaps. `BIFROST_NO_NATIVE_LIBC=1` disables this path. The host finds the routines
-(`Source/System/Core/NativeLibc.hpp` here, Bifrost's `NativeLibc.cpp`).
+or a `memcpy` overlaps. zlib's `inflate` can take the same way out, without a size check: the
+host does the whole call on the guest's stream or declines it. `BIFROST_NO_NATIVE_LIBC=1`
+disables both. The host finds the routines (`Source/System/Core/NativeLibc.hpp` here, Bifrost's
+`NativeLibc.cpp` and `Inflate/NativeInflate.cpp`).
 
 ## Floating point and SIMD
 

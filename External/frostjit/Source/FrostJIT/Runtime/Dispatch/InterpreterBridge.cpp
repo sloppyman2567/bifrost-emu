@@ -138,11 +138,13 @@ extern "C" void jit_vdso_clock_svc(arm64emu::ExecutionContext* emu, arm64emu::CP
         emu->syscall(*cpu);
     }
 }
-// ── jit_native_libc — host-native memcpy/memmove/memset ────────────────
-// Called from the top of the block that starts a registered guest routine, for a call of kNativeLibcMinBytes or more.
-// NativeLibcRoutines::run does the whole routine and sets cpu->pc to the return address, or declines (any byte of a
-// range not accessible, an overlapping memcpy) and leaves the CPU alone, and the guest routine runs.
+// ── jit_native_libc — host-native memcpy/memmove/memset/inflate ────────
+// Called from the top of the block that starts a registered guest routine, for a memory call of kNativeLibcMinBytes or more
+// and for every inflate(). The context does the whole routine and sets cpu->pc to the return address, or declines (any byte
+// of a range not accessible, an overlapping memcpy) and leaves the CPU alone, and the guest routine runs. inflate() may
+// call the guest's allocator on the way.
 extern "C" uint32_t jit_native_libc(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu, uint32_t kind) {
+    const arm64emu::HostFloatCall host_float(*cpu);
     return emu->run_native_libc(*cpu, static_cast<arm64emu::NativeLibcKind>(kind)) ? 1u : 0u;
 }
 // ── jit_native_svc — JIT native syscall dispatch ───────────────────────

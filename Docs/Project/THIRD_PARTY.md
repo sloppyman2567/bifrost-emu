@@ -97,6 +97,10 @@ fetched to exercise behavior beyond the synthetic tests:
   `Tests/Apps/test_vulkan_astc_spv.h` is a small compute shader compiled with glslc; its GLSL source is in the header.
 - **Vulkan headers:** upstream license information remains under
   `ThirdParty/VulkanHeaders/LICENSE.md` and `ThirdParty/VulkanHeaders/LICENSES/`.
+- **zlib:** `ThirdParty/zlib/` holds the unpacking half of Android's zlib 1.3.0.1 (AOSP `platform/external/zlib` at commit
+  `86ee64e75fa5f8bce2c8c356138035642429cd05`), compiled into the emulator. zlib is
+  Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler; the zlib license is in `ThirdParty/zlib/zlib.h` and
+  `ThirdParty/zlib/LICENSE`. The files are unchanged except `inffast.h`, which says how it was altered.
 - **OpenGL registry:** `ThirdParty/GLRegistry/gl.xml` is Apache-2.0 (header in the
   file), from [KhronosGroup/OpenGL-Registry](https://github.com/KhronosGroup/OpenGL-Registry)
   `xml/gl.xml` at commit `6af574a14089ccfee87efe230ebcdd8742859813`

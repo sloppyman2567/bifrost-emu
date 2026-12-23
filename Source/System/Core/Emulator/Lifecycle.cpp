@@ -46,9 +46,10 @@ void Emulator::set_verbose(bool v) {
 }
 Emulator::Emulator(uint64_t guest_window_max) : mem_(true, guest_window_max),
     debugger_(std::make_unique<GuestDebugger>(*this)) {
-    // A libc the guest's own linker maps (Android's Bionic) is invisible to the DynamicLinker: read its symbols here.
+    // A libc or libz the guest's own linker maps (Android's) is invisible to the DynamicLinker: read its symbols here.
     mem_.set_exec_map_hook([this](uint64_t addr, uint64_t size, int fd, uint64_t offset) {
         native_libc_.on_exec_mapping(mem_, addr, size, fd, offset);
+        native_inflate_.on_exec_mapping(mem_, native_libc_, addr, size, fd, offset);
     });
     mem_.set_file_close_hook([this](int fd) { fds_.close_mapped_file(fd); });
     Rlimit64 limit;

@@ -252,6 +252,10 @@ void Emulator::print_jit_stats() {
         fprintf(stderr, "[%s] native libc: %llu memcpy/memmove/memset calls, %llu bytes\n", CODENAME,
                 static_cast<unsigned long long>(native_libc_.calls()),
                 static_cast<unsigned long long>(native_libc_.bytes()));
+    if (native_inflate_.calls() > 0)
+        fprintf(stderr, "[%s] native inflate: %llu calls, %llu bytes\n", CODENAME,
+                static_cast<unsigned long long>(native_inflate_.calls()),
+                static_cast<unsigned long long>(native_inflate_.bytes()));
     if (all_jits.size() > 1) {
         size_t retired = 0, released = 0;
         jit_generations::counts(retired, released);

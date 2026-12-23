@@ -144,6 +144,7 @@ printf '{"version": "%s", "revision": "%s", "committed": %s, "runtime": "%s", "a
 cp -a "$out/licenses/." "$app/licenses/"
 cp LICENSE "$app/licenses/bifrost-emu-Unlicense.txt"
 cp -a LICENSES "$app/licenses/bifrost-emu"
+cp ThirdParty/zlib/LICENSE "$app/licenses/zlib-LICENSE.txt"
 cp "$app/runtime/python/lib/python3.12/LICENSE.txt" "$app/licenses/python-LICENSE.txt"
 for library in $PYTHON_LIBRARIES; do cp "$texts/$library.txt" "$app/licenses/python-$library-LICENSE.txt"; done
 cat > "$app/licenses/README.txt" <<EOF
@@ -163,6 +164,8 @@ libraries beside them. The full GPL and LGPL texts are in common-licenses/.
 - debugfs (e2fsprogs, GPLv2), readelf (binutils, GPLv3), and the libraries they, Qt and the emulator need, from Ubuntu 24.04:
   each package's license is in <package>.copyright, and ubuntu-24.04-sources.txt has the version and source of each
 - SDL2 and SDL3 (zlib license), built from their releases: https://github.com/libsdl-org/SDL/releases
+- the unpacking part of Android's zlib (zlib-LICENSE.txt), built into bifrost-emu with small changes:
+  https://android.googlesource.com/platform/external/zlib/
 - Android's build tools and libraries: asgard/Tools/android-tools/NOTICE and asgard/Tools/android-runtime/rootfs/NOTICE.html.gz
 EOF
 

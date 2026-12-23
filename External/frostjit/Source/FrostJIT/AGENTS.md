@@ -213,8 +213,9 @@ A new history section can make an older "not measured" or "next section" line wr
   must be refused by `native_simd_cache_compatible`: the byte and halfword `SatRoundShift` is the one YMM user, and its `.16b` form
   needs XMM3. `jit_native_simd_gen` covers each form; aliasing and exhaustive lane values were checked with a throwaway QEMU
   comparison (see the history).
-- A block that starts a registered guest `memcpy`/`memmove`/`memset` (`NativeLibcRoutines`, `Emulator::native_libc()`) begins
-  with `emit_native_libc_entry`, emitted at the chain entry before anything is cached. It leaves by the dynamic
+- A block that starts a registered guest `memcpy`/`memmove`/`memset` or `inflate` (`NativeLibcRoutines`, `Emulator::native_libc()`)
+  begins with `emit_native_libc_entry`, emitted at the chain entry before anything is cached. Only the memory routines get the size
+  check on `x2` (`native_libc_takes_size`). `inflate` may call the guest's allocator from the helper. The entry leaves by the dynamic
   `CALL_INTERP` exit, so it must stay where no register, flag or vector state is live, and `jit_native_libc` must leave `cpu.pc`
   at the routine's own entry when it declines. Keep it out of verify and slow-store compiles; a block
   compiled with it must not be reusable from the disk cache (`record_block` refuses such a pc).

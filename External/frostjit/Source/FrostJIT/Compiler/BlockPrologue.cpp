@@ -153,7 +153,8 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
         emit_call_aligned(&jit_trace_block_entry, 1);
         emit_pop(WIN_REG);
     }
-    // A guest memcpy/memmove/memset (recorded by the loader, NativeLibc.hpp): large calls leave for the host's routine.
+    // A guest memcpy/memmove/memset or inflate (recorded by the loader, NativeLibc.hpp): large memory calls and every
+    // inflate() leave for the host's routine.
     // Not under differential replay (the replay would re-run the guest routine for one block and diverge), store
     // tracing, or a recording compile (the recorder leaves such a block out).
     if (!dbg().no_native_libc && !dbg().jit_verify && !dbg().jit_slow_stores && !dbg().need_store_pc() &&

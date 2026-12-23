@@ -42,7 +42,7 @@ public:
     virtual bool in_vdso_range(uint64_t pc) const = 0;
     virtual bool vdso_clock(CPU& cpu, uint64_t num) = 0;
 
-    // Host-native memcpy/memmove/memset.
+    // Host-native memcpy/memmove/memset and inflate.
     virtual NativeLibcKind native_libc_kind(uint64_t pc) = 0;
     virtual bool run_native_libc(CPU& cpu, NativeLibcKind kind) = 0;
 

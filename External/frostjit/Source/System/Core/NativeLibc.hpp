@@ -1,4 +1,4 @@
-// NativeLibc.hpp — host-native versions of the guest libc's bulk memory routines.
+// NativeLibc.hpp — host-native versions of the guest libc's bulk memory routines, and the table of where they start.
 //
 // A guest memset or memcpy of tens of kilobytes is a loop of vector stores that the JIT guards one by one; the host's
 // own routine does the same work several times faster. The loader records where the guest's memcpy, memmove and memset
@@ -23,7 +23,10 @@ namespace arm64emu {
 class CPU;
 class Memory;
 
-enum class NativeLibcKind : uint8_t { None = 0, Memcpy = 1, Memmove = 2, Memset = 3 };
+// The memory routines take a size in x2. Inflate is libz's inflate(x0 = stream, w1 = flush): the host adds it to the table and
+// runs it itself (ExecutionContext::run_native_libc), and `NativeLibcRoutines::run` declines it.
+enum class NativeLibcKind : uint8_t { None = 0, Memcpy = 1, Memmove = 2, Memset = 3, Inflate = 4 };
+constexpr bool native_libc_takes_size(NativeLibcKind kind) { return kind != NativeLibcKind::Inflate; }
 
 // Below this the guest's own routine is as fast as leaving generated code for the host's: the exit and the call cost
 // about 33 ns, and the guest routine ties them at 512 bytes (memmove loses a little) and loses from 1 KiB up

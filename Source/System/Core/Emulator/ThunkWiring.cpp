@@ -383,6 +383,13 @@ void Emulator::ensure_thunk_linker_() {
 // architectural state, set x0..x7 and d0..d7 from the argument arrays,
 // pc = fn, LR = sentinel (0x1000), step() until the callee RETs (or a
 // 50M-instruction limit), restore, return x0.
+bool Emulator::run_native_libc(CPU& cpu, NativeLibcKind kind) {
+    if (kind != NativeLibcKind::Inflate) return native_libc_.run(mem_, cpu, kind);
+    return native_inflate_.run(mem_, cpu, [&](uint64_t zalloc, uint64_t opaque, uint32_t items, uint32_t size) {
+        const int64_t args[] = {static_cast<int64_t>(opaque), items, size};
+        return call_guest_function(cpu, zalloc, args, 3, nullptr, 0);
+    });
+}
 uint64_t Emulator::call_guest_function(CPU& cpu, uint64_t fn,
                                        const int64_t* iargs, size_t n_iargs,
                                        const double* fargs, size_t n_fargs,

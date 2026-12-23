@@ -5302,7 +5302,7 @@ points on this loop), the three invariant loads and the stores of `x5`/`x6` (not
 
 Chosen from the game profile of the same day: in Minecraft Weekend the hottest translated block was the guest's `memset`
 (a 64-byte `stp q0,q0` loop, about 19% of the translated-code samples, about 8% of the process). The mechanism and its
-contract are in [the guide](../JIT.md#host-native-memcpy-memmove-and-memset).
+contract are in [the guide](../JIT.md#host-native-memcpy-memmove-memset-and-inflate).
 
 Microbenchmark (a static musl guest calling the three routines through function pointers, one pinned core, Ryzen 7
 5800X3D, nanoseconds per call, native path off -> on; `BIFROST_NO_NATIVE_LIBC=1` is the off column):

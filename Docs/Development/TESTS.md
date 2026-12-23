@@ -316,6 +316,16 @@ under `BIFROST_JIT_VERIFY` (the last two must show none), and the glibc dynamic 
 runtime, about 7 s) builds `Tests/Unit/android_bionic_memory.c` against the actual Bionic `libc.so` and runs it through
 `linker64` with the native path on (410 checks, 414 native calls), off and under the interpreter.
 
+### Host-native inflate (2026-12-23)
+
+`Scripts/Android/test_android_native_inflate.sh` (by hand; needs the musl cross compiler and the system image's `libz.so`, or
+`BIFROST_LIBZ=FILE`; about half a minute) runs `Tests/Unit/android_native_inflate.c`. The fixture maps Android's `libz.so` itself,
+compresses random data with it and unpacks it in pieces of random size: raw, zlib and gzip streams, small windows, dictionaries,
+every flush mode, damaged and cut-off input, copied and reset streams, and the places where the native path has a rule of its own.
+It hashes everything a caller can see after each call. The hashes must be the same with the native path on, off and under the
+interpreter. The fixture also runs in `qemu-aarch64`, for a comparison with another emulator. `inflateMark` is left out for a
+stream that has already failed, the one answer that differs. A `bench` argument prints speeds.
+
 ### JIT emitter slow paths (2026-11-17)
 
 `Tests/Unit/jit_emitter_slow_paths.cpp` (`run_tests.sh` entry `jit_emitter_slow_paths`, a few seconds) emits the JIT's

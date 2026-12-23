@@ -375,7 +375,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     options.apply_relocations = !emu.android_runtime_;
     options.defer_relocations_to_interp = linux_dynamic;
     // The old image's routines are gone; the new one's (static, unstripped) are recorded for the host-native path.
-    emu.native_libc().clear();
+    emu.clear_native_routines();
     auto info = ElfLoader::load(mem_, elf_data, options);
     // Android guests use Bionic's linker as the guest linker, so this static-executable path does not apply to them.
     if (!emu.android_runtime_) register_symtab_routines(emu.native_libc(), elf_data, info.base_addr);

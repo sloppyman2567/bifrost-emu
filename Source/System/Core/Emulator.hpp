@@ -16,6 +16,7 @@
 #include "FrostJIT/FrostCPU.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/GuestDebugger.hpp"
+#include "System/Core/Inflate/NativeInflate.hpp"
 #include "System/Core/NativeLibc.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/Emulator/GuestTimers.hpp"
@@ -376,6 +377,8 @@ public:
     Memory&         mem()      override { return mem_; }
     DynamicLinker* dyn_linker(){ return dyn_linker_.get(); }
     NativeLibcRoutines& native_libc() { return native_libc_; }
+    // An execve replaces the image the native routines were found in.
+    void clear_native_routines() { native_libc_.clear(); native_inflate_.clear(); }
     FrostGraphics& graphics() { return graphics_; }
     Audio&          audio()    { return audio_; }
     SignalTable&    signals()  { return signals_; }
@@ -405,7 +408,7 @@ public:
     void            thunk_syscall(CPU& cpu, uint32_t sym_id) override;
     bool            vdso_clock(CPU& cpu, uint64_t num) override;
     NativeLibcKind  native_libc_kind(uint64_t pc) override { return native_libc_.find(pc); }
-    bool            run_native_libc(CPU& cpu, NativeLibcKind kind) override { return native_libc_.run(mem_, cpu, kind); }
+    bool            run_native_libc(CPU& cpu, NativeLibcKind kind) override;
     uint64_t        libc_object_relative_offset(uint64_t pc) override;
     void            enable_jit();
     // A JIT whose code budget ran out asks for a successor (FrostJIT::translate_entry). Makes a
@@ -908,8 +911,9 @@ private:
     // definition in this header. Created on first load_elf_file() if
     // the binary has a PT_INTERP.
     std::unique_ptr<DynamicLinker> dyn_linker_;
-    // Where the guest's memcpy/memmove/memset start (NativeLibc.hpp); cleared by execve, fed by the linker and loader.
+    // Where the guest's memcpy/memmove/memset and inflate start (NativeLibc.hpp); cleared by execve, fed by the linker and loader.
     NativeLibcRoutines native_libc_;
+    NativeInflate native_inflate_;  // the libz.so among them
     // Friend declaration must come AFTER GuestThread is defined.
     friend void thread_entry(Emulator* emu, GuestThread* gt);
     // SDL thunk threads (SDL_CreateThread): the entry trampoline that
