@@ -14,6 +14,8 @@
 #include <immintrin.h>
 #include <map>
 #include <memory>
+#include <span>
+#include <string>
 #include <thread>
 
 namespace arm64emu {
@@ -369,7 +371,8 @@ struct VulkanAstc::State {
     // ── source data ──────────────────────────────────────────────────────────────────────────────────────────────
     // Calls fn with the host address of `size` bytes at `offset` of the guest's buffer. They are read from whichever
     // mapping holds the memory; engines that map, copy and unmap their staging memory before submitting leave none,
-    // so the memory is mapped here for the length of the call. False when the bytes cannot be reached.
+    // so the memory is mapped here for the length of the call. Another guest thread may map, unmap or free that memory at
+    // the same time (a submit does not own it), so it waits until fn is done. False when the bytes cannot be reached.
     template <typename Fn>
     bool with_source(uint64_t buffer, uint64_t offset, uint64_t size, Fn fn) {
         Binding b;
@@ -379,6 +382,7 @@ struct VulkanAstc::State {
             if (it == buffers.end()) return false;
             b = it->second;
         }
+        std::lock_guard<std::mutex> calls(impl.vk_map_calls_mu);
         const uint64_t at = b.offset + offset;
         const uint8_t* ptr = nullptr;
         bool guest_has_it_mapped = false;
@@ -617,7 +621,6 @@ struct VulkanAstc::State {
         made->physical = di->second.physical;
         if (!build_gpu(*made, qi->second.family)) {
             destroy_gpu(*made);
-            note_once("ASTC transcoding cannot run on this GPU queue: the CPU transcodes instead");
             gpus[key] = nullptr;
             return nullptr;
         }
@@ -627,16 +630,17 @@ struct VulkanAstc::State {
 
     // Records the uploads' transcodes into a command buffer of our own and submits it to `queue`, where the guest's
     // submit follows. Its last barrier makes the BC7 writes visible to transfers submitted after it on the queue, which
-    // the guest's redirected copies are. False: nothing was submitted, the caller transcodes on the CPU.
-    bool run_gpu(uint64_t queue, const std::vector<Pending>& work) {
-        if (work.empty() || work.size() > kGpuMaxUploads) return false;
+    // the guest's redirected copies are. Takes 1 to kGpuMaxUploads uploads. Returns null, or why nothing was submitted
+    // and the caller has to transcode them on the CPU.
+    const char* run_gpu(uint64_t queue, std::span<const Pending> work) {
+        static constexpr const char* kCallFailed = "a Vulkan call failed";
         Gpu* gp = gpu_for(queue);
-        if (!gp) return false;
+        if (!gp) return "this queue cannot run the shaders";
         Gpu& g = *gp;
         std::lock_guard<std::mutex> lock(g.mu);
         VkDevice dev = handle_cast<VkDevice>(g.device);
         GpuSlot& slot = g.slots[g.next];
-        if (!settle(dev, slot, 5000)) return false;
+        if (!settle(dev, slot, 5000)) return "an earlier batch did not finish in 5 s";
         g.next = (g.next + 1) % kGpuSlots;
         // Each upload's ASTC rows go to the input buffer (16-byte aligned); one layer at a time is decoded to RGBA8.
         std::vector<size_t> at(work.size());
@@ -658,15 +662,10 @@ struct VulkanAstc::State {
         // Every binding is its exact range, and none may pass the device's limit (128 MiB on some drivers).
         bool fits = input <= g.max_range && rgba <= g.max_range;
         for (const Pending& p : work) fits = fits && p.scratch->offset + p.scratch->size <= g.max_range;
-        if (!fits) {
-            note_once("an ASTC upload is larger than a GPU storage binding may be: the CPU transcodes that batch");
-            return false;
-        }
+        if (!fits) return "the batch is larger than a GPU storage binding may be";
         if (!grow(slot.input, input, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT) ||
-            !grow(slot.rgba, rgba, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
-            note_once("no GPU memory for ASTC transcoding: the CPU transcodes instead");
-            return false;
-        }
+            !grow(slot.rgba, rgba, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+            return "there is no GPU memory for it";
         host.reset_descriptor_pool(dev, slot.sets, 0);
         std::vector<VkDescriptorSetLayout> layouts(1 + work.size(), g.encode_sets);
         layouts[0] = g.decode_sets;
@@ -676,7 +675,7 @@ struct VulkanAstc::State {
         si.descriptorPool = slot.sets;
         si.descriptorSetCount = static_cast<uint32_t>(layouts.size());
         si.pSetLayouts = layouts.data();
-        if (host.allocate_sets(dev, &si, sets.data()) != VK_SUCCESS) return false;
+        if (host.allocate_sets(dev, &si, sets.data()) != VK_SUCCESS) return kCallFailed;
         std::vector<VkDescriptorBufferInfo> infos;
         infos.reserve(3 + 2 * work.size());
         std::vector<VkWriteDescriptorSet> writes;
@@ -705,7 +704,7 @@ struct VulkanAstc::State {
         VkCommandBufferBeginInfo bi{};
         bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (host.begin(cmd, &bi) != VK_SUCCESS) return false;
+        if (host.begin(cmd, &bi) != VK_SUCCESS) return kCallFailed;
         auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags written, VkPipelineStageFlags to, VkAccessFlags read) {
             VkMemoryBarrier mb{};
             mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -748,18 +747,18 @@ struct VulkanAstc::State {
         }
         // Everything submitted after this on the queue (the guest's copies) sees the BC7 blocks.
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-        if (host.end(cmd) != VK_SUCCESS) return false;
+        if (host.end(cmd) != VK_SUCCESS) return kCallFailed;
         VkSubmitInfo submit{};
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &cmd;
-        if (host.queue_submit(handle_cast<VkQueue>(queue), 1, &submit, slot.fence) != VK_SUCCESS) return false;
+        if (host.queue_submit(handle_cast<VkQueue>(queue), 1, &submit, slot.fence) != VK_SUCCESS) return kCallFailed;
         slot.busy = true;
         const uint64_t before = gpu_uploads.fetch_add(work.size());
         if (sys_dbg().astc_stats && before / 64 != (before + work.size()) / 64)
             std::fprintf(stderr, "[vk-astc] %llu uploads on the GPU, %.1f MiB ASTC -> %.1f MiB BC7 (mode 6)\n",
                          static_cast<unsigned long long>(before + work.size()), source_bytes.load() / 1048576.0, output_bytes.load() / 1048576.0);
-        return true;
+        return nullptr;
     }
 
     void run_pending(uint64_t queue, const uint64_t* cmds, size_t n) {
@@ -772,9 +771,17 @@ struct VulkanAstc::State {
                 if (it != pending.end()) work.insert(work.end(), it->second.begin(), it->second.end());
             }
         }
-        if (work.empty()) return;
-        if (sys_dbg().vk_astc_gpu && run_gpu(queue, work)) return;
-        for (const Pending& p : work) transcode(p);
+        // An engine that streams textures may send hundreds of mip levels in one submit: one batch per kGpuMaxUploads.
+        for (std::span<const Pending> rest(work); !rest.empty();) {
+            const auto batch = rest.first(std::min<size_t>(rest.size(), kGpuMaxUploads));
+            rest = rest.subspan(batch.size());
+            if (sys_dbg().vk_astc_gpu) {
+                const char* why = run_gpu(queue, batch);
+                if (!why) continue;
+                note_once((std::string("the CPU transcodes a batch of ASTC uploads: ") + why).c_str());
+            }
+            for (const Pending& p : batch) transcode(p);
+        }
     }
 
     // Drops the pending transcodes of command buffers; scratch is returned when its last holder lets go.

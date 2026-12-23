@@ -99,6 +99,10 @@ struct DisplayThunkImpl {
     std::unordered_map<uint64_t, VkMapped> vk_maps_;    // memory handle → map
     std::unordered_map<uint64_t, VkAlloc> vk_allocs_;   // handle → allocation
     std::mutex vk_maps_mu;
+    // Held for the whole of every step that maps or unmaps guest memory objects on the host: the guest's map, unmap and
+    // free, and the ASTC transcoder's own map of staging memory. A driver keeps one mapping per memory object, so an
+    // unmap that crosses another thread's map takes that one away. Taken before vk_maps_mu, never inside it.
+    std::mutex vk_map_calls_mu;
     // ── Placed memory maps (VulkanPlacedMemory.cpp) ──────────────────
     // Devices created with VK_EXT_map_memory_placed + memoryUnmapReserve,
     // with their vkMapMemory2KHR/vkUnmapMemory2KHR. Guarded by vk_maps_mu.

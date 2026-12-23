@@ -18,6 +18,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Fixed several crashes in Vulkan. Long lists, big shaders and big shader caches are no longer cut off or refused.
 - Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does,
   please report it.
+- Android games that load many textures at once, such as Zenless Zone Zero, have them converted on the graphics card again. Big
+  loads were left to the processor, and in one session that took a third of its work. We haven't measured the gain yet.
+- Fixed a crash when a game used texture memory while Bifrost was still reading it. It could also overwrite the game's own
+  data.
 - On X11, the picture keeps up with the window when you drag its edge. We checked this with KDE's window manager only.
 
 ### Android games

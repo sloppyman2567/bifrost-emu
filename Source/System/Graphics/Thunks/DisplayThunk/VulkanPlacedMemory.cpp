@@ -229,6 +229,7 @@ void DisplayThunkImpl::vk_placed_unmap(uint64_t device, uint64_t memory, uint64_
 }
 
 void DisplayThunkImpl::vk_placed_release_device(uint64_t device) {
+    std::lock_guard<std::mutex> calls(vk_map_calls_mu);
     struct Release { uint64_t memory, base, size; };
     std::vector<Release> release;
     {

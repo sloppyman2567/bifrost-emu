@@ -168,6 +168,10 @@
   else (no extension, unaligned allocation size, unknown allocation) keeps the bounce below;
   `BIFROST_VK_NO_PLACED=1` forces it. Not handled: a guest munmap/MAP_FIXED over a placed range
   (the driver memory would be reused as plain memory) and a forked child inheriting the mapping.
+- Every host map, unmap or free of guest `VkDeviceMemory` holds `vk_map_calls_mu` from the look at `vk_maps_` to the driver
+  call (taken before `vk_maps_mu`, never inside it). A driver keeps one mapping per memory object, and RADV's plain unmap is a
+  `munmap` of wherever that mapping is: one that crosses a guest's placed map leaves a hole in the guest window, which other
+  guest memory then lands in. A new place that maps guest memory objects takes this lock too.
 - ETC1/ETC2 for OpenGL ES guests on a GPU that cannot sample them (`GraphicThunk/EtcTextures.cpp`): `glTexStorage2D/3D`(`EXT`) and
   `glCompressedTexImage2D/3D` make RGBA8 or SRGB8_ALPHA8 storage and `glCompressedTex(Sub)Image*` decode into it, by a compute shader in the
   guest's context (strips of at most 32 MiB of output) or on the CPU (up to 128x128 texels from client memory, transform feedback active, a
@@ -196,10 +200,12 @@
   The guest's submit info is not touched. Per device and queue family (`vkGetDeviceQueue`(2) record each queue's family,
   which must have compute) there are the two pipelines, a table buffer (`astc_unquantization_tables`) and a ring of three
   slots (command buffer, fence, descriptor pool, input and RGBA buffers); a slot is reused only after its fence, waited for
-  at most 5 s. Bindings are exact ranges within `maxStorageBufferRange`. Anything missing (no queue record, no compute,
-  setup or allocation failure, more than 256 uploads in one submit, a range over the limit) falls back to the CPU path
-  for that batch, never to nothing. The CPU path (`BIFROST_VK_ASTC_GPU=0`, and the fallback) transcodes from the staging
-  memory's host mapping (the memory is mapped briefly when the guest has already unmapped it). Each upload is first
+  at most 5 s. Bindings are exact ranges within `maxStorageBufferRange`. `run_pending` cuts a submit into batches of
+  `kGpuMaxUploads` (256), one slot each: a streaming engine sends more than that at once. Anything missing (no queue record,
+  no compute, setup or allocation failure, a range over the limit) falls back to the CPU path for that batch, never to
+  nothing, and `run_gpu`'s reason is logged once. The CPU path (`BIFROST_VK_ASTC_GPU=0`, and the fallback) transcodes from
+  the staging memory's host mapping (the memory is mapped briefly when the guest has already unmapped it, under
+  `vk_map_calls_mu`, see the placed maps above). Each upload is first
   copied into a per-thread cached buffer (`copy_from_mapping`, streaming loads): staging is usually an uncached
   host-visible type, and the codec reads every block at least twice, so never hand it the mapping itself. Scratch lives while the command buffer's pending list does: it ends at begin, reset,
   free, pool reset or destroy, device destroy; `vkCmdExecuteCommands` adopts a secondary's copies. Regions need
@@ -210,8 +216,9 @@
   `BIFROST_ASTC_THREADS` sets the CPU transcoder's threads, `BIFROST_ASTC_CACHE_MB` sizes its cache of finished
   transcodes (re-uploads skip the encoder) and `BIFROST_ASTC_STATS=1` logs volume, time (copy included) and hits, and
   on the GPU path the uploads and volume. The hand arm for `vkGetPhysicalDevice*Properties2/Features2` takes only the two-argument
-  shapes. Covered by `vulkan_astc` (guest, through the thunk; the default GPU path, and the CPU path with
-  `BIFROST_VK_ASTC_GPU=0`; padded rows, no array layers) and `test-astc-bc7-transcode` (host, CPU codec only).
+  shapes. Covered by `vulkan_astc` (guest, through the thunk; the default GPU path, and the CPU path as
+  `vulkan_astc_cpu`; padded rows, 1000 regions in one submit, no array layers), `vulkan_astc_map_race` (the CPU path against a
+  guest thread that maps the staging memory) and `test-astc-bc7-transcode` (host, CPU codec only).
 - GL/GLES and Vulkan mapping APIs return guest bounces, never raw host mapping
   pointers. Preserve mapping lifetime, explicit flush/invalidate, pre-submit
   writeback and post-wait readback. A GL bounce mirrors a real host mapping of

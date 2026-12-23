@@ -293,6 +293,7 @@ void DisplayThunk::vk_arm_(CPU& cpu, const SymbolEntry& entry, bool trace) {
 void DisplayThunk::vk_free_memory_(CPU& cpu, void* host_fn) {
     Memory* mem = impl_->mem;
     const uint64_t mem_handle = cpu.regs[1];
+    std::lock_guard<std::mutex> calls(impl_->vk_map_calls_mu);
     bool was_mapped = false;
     DisplayThunkImpl::VkMapped placed{};
     {
@@ -353,6 +354,7 @@ void DisplayThunk::vk_map_memory_(CPU& cpu, void* host_fn, bool map2, bool trace
         if (impl_->vk_unmap_host_)
             reinterpret_cast<PFN_vkUnmapMemory>(impl_->vk_unmap_host_)(device, reinterpret_cast<VkDeviceMemory>(mem_handle));
     };
+    std::lock_guard<std::mutex> calls(impl_->vk_map_calls_mu);
     // Resolve VK_WHOLE_SIZE from the recorded allocation size.
     uint64_t alloc_size = 0;
     uint64_t alloc_device = cpu.regs[0];
@@ -520,6 +522,7 @@ void DisplayThunk::vk_unmap_memory_(CPU& cpu, void* host_fn, bool unmap2) {
         }
         mem_handle = reinterpret_cast<uint64_t>(info.memory);
     }
+    std::lock_guard<std::mutex> calls(impl_->vk_map_calls_mu);
     DisplayThunkImpl::VkMapped placed{};
     {
         std::lock_guard<std::mutex> g(impl_->vk_maps_mu);
