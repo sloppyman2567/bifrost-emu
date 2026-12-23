@@ -10,8 +10,8 @@
 //      copies, and the GUEST chain links must survive (regression: the
 //      writeback once stamped host pointers over the guest's own
 //      pNext links).
-//   2. Unknown-sType truncation: a bogus node mid-chain truncates
-//      staging safely (no crash, no garbage into the driver).
+//   2. Unknown sType: a bogus node in the chain is left out (no crash,
+//      no garbage into the driver).
 //   3. Features2 + BufferDeviceAddressFeatures chain.
 //   4. Guard canaries around every struct catch over-staging writes.
 //
@@ -189,7 +189,7 @@ int main(void) {
            p2.properties.vendorID, p2.properties.deviceName,
            drv.driverName);
 
-    /* ── 2. unknown-sType truncation mid-chain ────────────────────── */
+    /* ── 2. unknown sType in the chain ────────────────────────────── */
     struct { VkStructureType sType; void* pNext; } bogus = {
         (VkStructureType)0xDEADBEEFu, NULL };
     VkPhysicalDeviceProperties2 p2b;
@@ -200,8 +200,8 @@ int main(void) {
     (void)r;
     vkGetPhysicalDeviceProperties2(pd, &p2b);
     CHECK(p2b.properties.vendorID != 0,
-          "truncation: core properties still filled");
-    CHECK(p2b.pNext == &bogus, "truncation: guest chain untouched");
+          "unknown sType: core properties still filled");
+    CHECK(p2b.pNext == &bogus, "unknown sType: guest chain untouched");
 
     /* ── 3. Features2 + BufferDeviceAddress chain ─────────────────── */
     VkPhysicalDeviceBufferDeviceAddressFeatures bda;

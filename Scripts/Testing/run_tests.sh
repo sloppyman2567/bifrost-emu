@@ -855,7 +855,7 @@ INTEGRATION_TESTS=(
     "sdl_gl_debugcb|Tests/Apps/test_sdl_gl_debugcb.elf||30|ALL PASS"
     # Vulkan host-path smoke test: dlopen(libvulkan.so.1) via the
     # internal dlopen syscall → vkGetInstanceProcAddr → create instance
-    # (deep-marshalled VkApplicationInfo + extension string array) →
+    # (VkApplicationInfo + extension string array) →
     # enumerate physical devices → create device (queue create-info array
     # + pQueuePriorities + features) → get queue → wait idle → destroy.
     # Exercises the THUNK_VULKAN dispatch. Exit 77 = skip when the host has
@@ -869,7 +869,7 @@ INTEGRATION_TESTS=(
     # pNext-chain query coverage (2026-08-24): Properties2 →
     # DriverProperties → IDProperties and Features2 → BDA guest chains —
     # driver must fill every staged node, guest chain links + guard
-    # canaries must survive, unknown sTypes truncate safely. Regression
+    # canaries must survive, unknown sTypes are left out. Regression
     # net for the enum-sized-array layout bug vkQuake exposed (no other
     # suite test touches this path). Headless-capable; 77 = no Vulkan.
     "vulkan_pnext|Tests/Apps/test_vulkan_pnext.elf||30|VK PNEXT TEST PASSED"
@@ -886,6 +886,12 @@ INTEGRATION_TESTS=(
     # the core names and reads its clear colour back; without the extension
     # vkCreateRenderPass2 stays refused. Headless; 77 = no Vulkan/extension.
     "vulkan_extension_alias|Tests/Apps/test_vulkan_extension_alias.elf||30|EXTENSION ALIAS TEST PASSED"
+    # Long lists (1025 regions, writes and command buffers, 65 ranges, 16 chained structs), pointers inside chained
+    # structs, ignored junk pointers and results that are neither success nor error. Headless; 77 = no Vulkan 1.3.
+    "vulkan_large_calls|Tests/Apps/test_vulkan_large_calls.elf||30|LARGE CALLS TEST PASSED"
+    # Acceleration structures, ray queries, a descriptor buffer and a ray tracing pipeline, checked by where the rays
+    # hit. Headless; 77 = no VK_KHR_ray_query.
+    "vulkan_raytracing|Tests/Apps/test_vulkan_raytracing.elf||30|RAY TRACING TEST PASSED"
     # GL state tracker regression: verifies GLStateTracker
     # mirrors guest GL state and answers queries (glIsEnabled,
     # glGetIntegerv, glGetFloatv, glGetBooleanv) consistently. Headless —

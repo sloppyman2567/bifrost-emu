@@ -93,6 +93,28 @@ for mode in jit interp; do
     if grep -qE 'Fatal signal|CANNOT LINK|\[crash\]' "$log"; then cat "$log" >&2; exit 1; fi
     echo "Bionic OpenSL ES player: $mode passed"
 done
+# The Vulkan driver module, called as Android's loader calls it.
+cp build/android-adapters/managed/vulkan.bifrost.so "$runtime/data/local/tmp/aaudio/"
+clang --target=aarch64-linux-android35 -fuse-ld=lld -nostdlib -ffreestanding -fPIE -pie -O2 -Wall -Wextra \
+    -IInclude -IThirdParty/VulkanHeaders/include \
+    -Wl,-z,max-page-size=16384 -Wl,--dynamic-linker=/system/bin/linker64 \
+    -Wl,-rpath,/data/local/tmp/aaudio:/apex/com.android.runtime/lib64/bionic -Wl,--allow-shlib-undefined \
+    -mno-outline-atomics Tests/Unit/android_bionic_start.S Tests/Unit/android_vulkan_hal.c \
+    "$runtime/data/local/tmp/aaudio/vulkan.bifrost.so" \
+    "$runtime/apex/com.android.runtime/lib64/bionic/libc.so" \
+    -o "$runtime/data/local/tmp/vulkan_hal"
+for mode in jit interp; do
+    args=()
+    [[ "$mode" != interp ]] || args=(--no-jit)
+    log="$task_tmp/vulkan-hal-$mode.log"
+    status=0
+    env -u BIFROST_ROOT timeout -s KILL 60 "$emu" "${args[@]}" --android-runtime --rootfs "$runtime" \
+        /data/local/tmp/vulkan_hal > "$log" 2>&1 || status=$?
+    if [[ "$status" == 77 ]]; then echo "Bionic Vulkan driver module: $mode SKIP (no Vulkan 1.3 driver)"; continue; fi
+    [[ "$status" == 0 ]] && grep -qE '^android_vulkan_hal: ALL PASS$' "$log" || { cat "$log" >&2; exit 1; }
+    if grep -qE 'Fatal signal|CANNOT LINK|\[crash\]' "$log"; then cat "$log" >&2; exit 1; fi
+    echo "Bionic Vulkan driver module: $mode passed"
+done
 # Images without a linker64 PT_INTERP run themselves with AT_BASE 0 (a static executable, or linker64
 # as the program), both as the bootstrap program and through execve from a Bionic process.
 clang --target=aarch64-linux-android35 -fuse-ld=lld -nostdlib -static -O2 -Wl,-z,max-page-size=16384 \

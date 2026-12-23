@@ -692,7 +692,6 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             case thunk::SizeKind::TEXSUBIMAGE3D:
             case thunk::SizeKind::DRAWPIXELS: case thunk::SizeKind::BITMAP:
             case thunk::SizeKind::QUEUEAUDIO: case thunk::SizeKind::PITCH_H:
-            case thunk::SizeKind::VK_REGIONS:
                 return true;
             default:
                 return false;
@@ -930,16 +929,6 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             // glPolygonStipple/glGetPolygonStipple(mask): fixed 32×32-bit
             // image = 128 bytes (rows of 4 bytes match default alignment).
             kBounce = 128;
-            break;
-        case thunk::SizeKind::VK_REGIONS:
-            // vkCmdBlitImage(cmd, src, srcLayout, dst, dstLayout,
-            // regionCount, pRegions): pRegions is an array of
-            // VkImageBlit2 (96 B each, no guest-pointer members — a
-            // byte-exact bounce copy is a faithful deep copy).
-            if (idx == 6) {
-                uint64_t sz = args[5] * 96;
-                if (sz > 0 && sz < (16ull << 20)) kBounce = static_cast<size_t>(sz);
-            }
             break;
         case thunk::SizeKind::PITCH_H:
             // SDL_UpdateTexture: pixels buffer = pitch (args[3]) * height.

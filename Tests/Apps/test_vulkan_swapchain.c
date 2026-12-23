@@ -272,9 +272,8 @@ int main(void) {
      * Records a command buffer that begins a render pass (clearing the
      * swapchain image to red), ends it, submits the buffer to the queue,
      * and presents. Exercises the whole command-recording + submission
-     * path through the DisplayThunk: vkCmd* family (new rows), the
-     * VK_SUBMIT / VK_BEGIN_RENDERPASS / VK_CREATE_RENDERPASS /
-     * VK_CREATE_FRAMEBUFFER deep-marshal arms, and the existing
+     * path through the DisplayThunk: the vkCmd* family, submits,
+     * render pass and framebuffer creation, and the
      * vkQueuePresentKHR arm. */
     PFN_vkCreateCommandPool vkCreateCommandPool =
         (PFN_vkCreateCommandPool)vkGetDeviceProcAddr(device, "vkCreateCommandPool");
@@ -456,7 +455,7 @@ int main(void) {
     CHECK(1, "destroy clear-frame objects");
 
     /* ── Graphics pipeline + real vkCmdDraw triangle (2026-08-21) ──────
-     * Exercises the new deep-marshal arms: vkCreateShaderModule (nested
+     * Exercises nested arguments: vkCreateShaderModule (nested
      * pCode), vkCreateGraphicsPipelines (the full state-struct tree),
      * vkCreatePipelineLayout, vkCreateDescriptorSetLayout / Pool /
      * Allocate / Update (UBO binding), plus per-image framebuffers,

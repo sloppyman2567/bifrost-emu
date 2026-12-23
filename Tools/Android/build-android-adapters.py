@@ -146,7 +146,7 @@ VULKAN_DISPATCHABLE = {"VkInstance", "VkPhysicalDevice", "VkDevice", "VkQueue",
 
 
 def vulkan_commands():
-    """(first parameter type, alias target) per command, from the vendored
+    """({command: indexes of its dispatchable arguments}, {alias: target}), from the vendored
     Khronos vk.xml.
 
     The alias map matters: Android's loader asks a driver for the KHR names
@@ -157,7 +157,7 @@ def vulkan_commands():
     import xml.etree.ElementTree as ElementTree
     registry = ElementTree.parse(
         ROOT / "ThirdParty/VulkanHeaders/registry/vk.xml").getroot()
-    first, aliases = {}, {}
+    dispatchable, aliases = {}, {}
     for command in registry.find("commands").iter("command"):
         # Only alias-only rows carry the name on the element; every other
         # command names itself in <proto>.
@@ -171,14 +171,15 @@ def vulkan_commands():
         params = [param for param in command.findall("param")
                   if param.get("api") is None
                   or "vulkan" in [a.strip() for a in param.get("api").split(",")]]
-        first[proto.findtext("name")] = (params[0].findtext("type")
-                                         if params else None)
+        dispatchable[proto.findtext("name")] = [
+            index for index, param in enumerate(params)
+            if param.findtext("type") in VULKAN_DISPATCHABLE and "*" not in "".join(param.itertext())]
     resolved = {}
     for name, target in aliases.items():
-        if target in first:
-            first[name] = first[target]
+        if target in dispatchable:
+            dispatchable[name] = dispatchable[target]
             resolved[name] = target
-    return first, resolved
+    return dispatchable, resolved
 
 
 def vulkan_allocator_arguments():
@@ -215,11 +216,11 @@ def vulkan_shims():
     """Assembly for one entry point per Vulkan command.
 
     Android's libvulkan loader hands a driver back the dispatchable objects it
-    created and expects the driver to call through them, so a command's first
-    argument is one of this module's two-word objects: the loader's dispatch
+    created and expects the driver to call through them, so a command's dispatchable
+    arguments (the first, and in one command the third) are this module's two-word objects: the loader's dispatch
     slot, then the host handle. The shim resolves the host loader symbol lazily
-    (0x100D, like the other adapters) and replaces that object with the host
-    handle before jumping to it. Written in assembly so no signature — SIMD,
+    (0x100D, like the other adapters) and replaces those objects with their host
+    handles before jumping to it. Written in assembly so no signature — SIMD,
     variadic or stack arguments — has to be spelled out. The table at the end
     lets the module hand these addresses out by command name.
     """
@@ -279,8 +280,8 @@ def vulkan_shims():
             # Guest/Android/Include/vulkan_dispatchable.h). A null dispatchable
             # is legal for vkGetInstanceProcAddr/vkGetDeviceProcAddr, so the
             # load has to be skipped rather than fault.
-            *(["cbz x0,.Lvnull_" + name, "ldr x0,[x0,#8]", f".Lvnull_{name}:"]
-              if commands[name] in VULKAN_DISPATCHABLE else []),
+            *(line for index in commands[name] for line in
+              (f"cbz x{index},.Lvnull{index}_{name}", f"ldr x{index},[x{index},#8]", f".Lvnull{index}_{name}:")),
             # Guest allocation callbacks must not reach the host driver: it
             # would call guest code from host context and fault.
             *([f"mov x{allocators[name]},xzr"]
@@ -301,55 +302,13 @@ def vulkan_shims():
     for name in sorted(commands):
         lines += [f".Lvptr_{name}: .quad 0"]
     lines += ['.section .data.rel.ro,"aw",%progbits', ".balign 8",
-              ".hidden bf_vk_shims", ".global bf_vk_shims", "bf_vk_shims:"]
+              ".hidden bf_vk_shims", ".global bf_vk_shims", "bf_vk_shims:"]  # sorted: bf_vk_shim searches it
     for name in sorted(commands):
         lines += [f".quad .Lvname_{name}", f".quad .Lvhost_{name}",
                   f".quad bf_vk_{name}"]
-    lines += [".quad 0", ".quad 0", ".quad 0",
+    lines += [".hidden bf_vk_shim_count", ".global bf_vk_shim_count", f"bf_vk_shim_count: .quad {len(commands)}",
               '.section .note.GNU-stack,"",%progbits']
     return "\n".join(lines) + "\n"
-
-
-def vulkan_extension_table():
-    """C source mapping each device extension to the commands it adds.
-
-    A driver that advertises an extension owes the app every command in it.
-    Where the host loader has no symbol for one of them the module refuses the
-    command, the loader leaves that dispatch slot NULL, and an app that
-    enabled the extension calls it (Unity 2.x + VK_KHR_fragment_shading_rate,
-    2026-11-06). The module checks this table before it forwards the host's
-    device extension list, so advertisement and entry points agree.
-    """
-    import xml.etree.ElementTree as ElementTree
-    registry = ElementTree.parse(
-        ROOT / "ThirdParty/VulkanHeaders/registry/vk.xml").getroot()
-    extensions = []
-    for extension in registry.find("extensions").iter("extension"):
-        if extension.get("type") != "device":
-            continue
-        commands = []
-        for require in extension.findall("require"):
-            for command in require.findall("command"):
-                name = command.get("name")
-                if name and name not in commands:
-                    commands.append(name)
-        if commands:
-            extensions.append((extension.get("name"), commands))
-    extensions.sort()
-    lines = [
-        "/* Generated from vk.xml by build-android-adapters.py: the commands each",
-        "   device extension adds, for bf_vk_extension_servable(). */",
-        '#include "vulkan_dispatchable.h"',
-        "",
-    ]
-    for index, (_, commands) in enumerate(extensions):
-        joined = ", ".join('"' + command + '"' for command in commands)
-        lines.append(f"static const char *const bf_ext_{index}[] = {{{joined}, 0}};")
-    lines += ["", "const struct bf_vk_extension bf_vk_extensions[] = {"]
-    for index, (name, commands) in enumerate(extensions):
-        lines.append(f'    {{"{name}", bf_ext_{index}, {len(commands)}}},')
-    lines += ["    {0, 0, 0},", "};", ""]
-    return "\n".join(lines)
 
 
 def input_digest(root=ROOT):
@@ -500,8 +459,6 @@ def build(runtime, output):
         # vulkan_dispatchable.h); the generated shims unwrap them per command.
         vulkan_shim_source = staging / "vulkan-shims.S"
         vulkan_shim_source.write_text(vulkan_shims())
-        vulkan_extension_source = staging / "vulkan-extensions.c"
-        vulkan_extension_source.write_text(vulkan_extension_table())
         subprocess.run(common + ["-std=c2x", "-mno-outline-atomics", "-fPIC", "-shared",
                                  "-Wl,-soname,vulkan.bifrost.so",
                                  "-I" + str(ROOT / "ThirdParty/VulkanHeaders/include"),
@@ -509,7 +466,6 @@ def build(runtime, output):
                                  str(ROOT / "Guest/Android/Adapters/vulkan_dispatchable.c"),
                                  str(ROOT / "Guest/Android/Adapters/vulkan_handles.c"),
                                  str(ROOT / "Guest/Android/Adapters/vulkan_native_buffer.c"),
-                                 str(vulkan_extension_source),
                                  str(vulkan_shim_source),
                                  str(bionic / "libc.so"),
                                  "-o", str(managed / "vulkan.bifrost.so")], check=True)

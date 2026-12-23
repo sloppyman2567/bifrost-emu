@@ -421,11 +421,12 @@ test, and exits 1 if a stage failed or a test skipped for a reason other than th
 `build/check-fresh/`. `--quick` runs only the host tests and the JIT runner. Run it a second time and it reuses what it
 fetched.
 
-Five tests skip on a machine without a window system, an input device or a GPU, because they cannot run there:
+Six tests skip on a machine without a window system, an input device or a GPU, because they cannot run there:
 `gles_native_fence` (needs an EGL extension that software rendering lacks), `android_surface` (needs SDL3 and a window),
-`vulkan_texture` (needs a window that can present Vulkan) and `wayland_bridge` and `wayland_input` (need a Wayland
-compositor; the second also needs an input seat). Run them on a desktop session. A sixth, `xwayland_wire`, is not run
-because it needs the real arm64 X11 libraries in the rootfs, which no setup script installs; CI treats it as optional too. The other GL tests run on any
+`vulkan_texture` (needs a window that can present Vulkan), `vulkan_raytracing` (needs a driver with ray queries), and
+`wayland_bridge` and `wayland_input` (need a Wayland compositor; the second also needs an input seat). Run them on a desktop
+session. A seventh, `xwayland_wire`, is not run because it needs the real arm64 X11 libraries in the rootfs, which no setup
+script installs; CI treats it as optional too. The other GL tests run on any
 machine: with no display the runner uses Mesa's display-less EGL, on the CPU if there is no GPU.
 
 The dnf, zypper and pacman package names in `install-deps.sh --tests` have not been run.
@@ -472,6 +473,8 @@ make test-audio-declick                     # a stream leaving or rejoining the 
 make test-audio-frame-counters              # the mixer: fixed 48 kHz stereo output, channel and rate conversion, frame counts, delay and drain (dummy SDL driver)
 bash Scripts/Testing/run_tests.sh --filter linux_audio # SDL callback buffers, lock and pause; also queue, ALSA, Pulse and OSS
 bash Scripts/Testing/run_tests.sh --filter gles_etc2    # ETC1/ETC2 textures decoded by Bifrost against the driver's own decoder, headless: every colour format, mips, edge blocks, sub-images, arrays, cube faces and unpack buffers, and the app's GL state after each upload; needs GLES 3.1
+bash Scripts/Testing/run_tests.sh --filter vulkan_large_calls  # long lists, chained structs with pointers, ignored junk pointers and unusual results through the Vulkan thunk, headless; needs Vulkan 1.3
+bash Scripts/Testing/run_tests.sh --filter vulkan_raytracing   # ray queries, a descriptor buffer and a ray tracing pipeline, checked by where the rays hit, headless; exit 77 without VK_KHR_ray_query
 bash Scripts/Testing/run_tests.sh --filter vulkan_astc  # ASTC textures through the Vulkan thunk, headless: queries, device creation, uploads of four footprints with mips, edge blocks and padded rows, sampled back; transcoded on the GPU (BIFROST_VK_ASTC_GPU=0 runs the CPU path) (needs a Vulkan driver; exit 77 without ASTC and BC7)
 make test-astc-bc7-transcode                # ASTC LDR decoder (hand-built blocks, unquantization tables, fuzz), BC7 encoder (every mode packed and decoded by an independent decoder) and the strip transcoder; not compared with ARM's decoder or a GPU
 ./Scripts/Testing/test_asgard_install.py    # install-asgard.py install, update, removal, provisioning checks and microG download (fake checkout, offline)

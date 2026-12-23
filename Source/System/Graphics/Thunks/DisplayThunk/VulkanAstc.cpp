@@ -1023,7 +1023,7 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
         s.impl.vk_sync_push_all();  // the host mappings must hold the guest's final bytes
         auto* infos = reinterpret_cast<const VkSubmitInfo*>(args[2]);
         std::vector<uint64_t> cmds;
-        for (uint64_t i = 0; infos && i < args[1]; i++)
+        for (uint32_t i = 0; infos && i < static_cast<uint32_t>(args[1]); i++)
             for (uint32_t k = 0; k < infos[i].commandBufferCount; k++) cmds.push_back(to_u64(infos[i].pCommandBuffers[k]));
         s.run_pending(args[0], cmds.data(), cmds.size());
         break;
@@ -1032,7 +1032,7 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
         s.impl.vk_sync_push_all();
         auto* infos = reinterpret_cast<const VkSubmitInfo2*>(args[2]);
         std::vector<uint64_t> cmds;
-        for (uint64_t i = 0; infos && i < args[1]; i++)
+        for (uint32_t i = 0; infos && i < static_cast<uint32_t>(args[1]); i++)
             for (uint32_t k = 0; k < infos[i].commandBufferInfoCount; k++)
                 cmds.push_back(to_u64(infos[i].pCommandBufferInfos[k].commandBuffer));
         s.run_pending(args[0], cmds.data(), cmds.size());
@@ -1040,7 +1040,7 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
     }
     case kFreeCommandBuffers: {  // (device, pool, count, pCommandBuffers)
         const uint64_t* list = reinterpret_cast<const uint64_t*>(args[3]);
-        std::vector<uint64_t> cmds(list, list ? list + std::min<uint64_t>(args[2], 1024) : list);
+        std::vector<uint64_t> cmds(list, list ? list + static_cast<uint32_t>(args[2]) : list);
         s.drop_cmds(cmds, true);
         break;
     }
@@ -1052,7 +1052,7 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
         std::lock_guard<std::mutex> g(s.mu);
         if (s.pending.empty()) break;
         std::vector<State::Pending> adopted;
-        for (uint64_t i = 0; list && i < std::min<uint64_t>(args[1], 1024); i++) {
+        for (uint32_t i = 0; list && i < static_cast<uint32_t>(args[1]); i++) {
             auto it = s.pending.find(list[i]);
             if (it != s.pending.end()) adopted.insert(adopted.end(), it->second.begin(), it->second.end());
         }
@@ -1094,7 +1094,7 @@ void VulkanAstc::after(uint8_t hook, const uint64_t* args, uint64_t ret, Call& c
         auto* infos = reinterpret_cast<const VkBindBufferMemoryInfo*>(args[2]);
         if (!ok || !infos) break;
         std::lock_guard<std::mutex> g(s.mu);
-        for (uint64_t i = 0; i < std::min<uint64_t>(args[1], 1024); i++)
+        for (uint32_t i = 0; i < static_cast<uint32_t>(args[1]); i++)
             s.buffers[to_u64(infos[i].buffer)] = {to_u64(infos[i].memory), infos[i].memoryOffset};
         break;
     }
@@ -1117,7 +1117,7 @@ void VulkanAstc::after(uint8_t hook, const uint64_t* args, uint64_t ret, Call& c
         auto* out = reinterpret_cast<const uint64_t*>(args[2]);
         if (!ok || !info || !out) break;
         std::lock_guard<std::mutex> g(s.mu);
-        for (uint32_t i = 0; i < std::min(info->commandBufferCount, 1024u); i++) s.cmd_pool[out[i]] = to_u64(info->commandPool);
+        for (uint32_t i = 0; i < info->commandBufferCount; i++) s.cmd_pool[out[i]] = to_u64(info->commandPool);
         break;
     }
     default: break;

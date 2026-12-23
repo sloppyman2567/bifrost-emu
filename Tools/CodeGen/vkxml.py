@@ -48,6 +48,7 @@ class Member:
     is_ptr: int = 0      # pointer level (* count)
     array_len: int = 0   # fixed C array length ([N]), 0 = none
     is_out: bool = False # non-const pointer (host may write)
+    ignorable: bool = False  # noautovalidity: valid only in some uses, else the driver ignores it
 
 
 # Types that pass as plain integer registers on AAPCS64.
@@ -325,9 +326,11 @@ def parse_registry(xml_path):
             # member stages as a scalar, which would UNDER-SIZE structs).
             arr = 0
             import re as _re
-            ma = _re.search(_re.escape(mname) + r'\[(\d+)\]', text)
+            ma = _re.search(_re.escape(mname) + r'((?:\[\d+\])+)', text)
             if ma:
-                arr = int(ma.group(1))
+                arr = 1                       # float matrix[3][4] is 12 elements
+                for n in _re.findall(r'\d+', ma.group(1)):
+                    arr *= int(n)
             else:
                 # NOTE: itertext() strips tags, so the suffix is
                 # "[NAME]", not "[<enum>NAME</enum>]"
@@ -352,6 +355,7 @@ def parse_registry(xml_path):
                 is_ptr=ptr,
                 array_len=arr,
                 is_out=(ptr > 0 and not text.strip().startswith('const')),
+                ignorable=m.get('noautovalidity') == 'true',
             ))
         structs[sname] = members
 
@@ -445,7 +449,7 @@ SCALAR_SIZES = {
     'float': 4, 'uint32_t': 4, 'int32_t': 4,
     'double': 8, 'uint64_t': 8, 'int64_t': 8,
     'size_t': 8, 'VkDeviceSize': 8, 'VkDeviceAddress': 8,
-    'VkBool32': 4, 'VkFlags': 4, 'VkFlags64': 8,
+    'VkBool32': 4, 'VkFlags': 4, 'VkFlags64': 8, 'VkSampleMask': 4,
     'int': 4,
 }
 
@@ -471,11 +475,16 @@ def type_size(tname, reg, cache):
 
 @dataclass
 class FieldPtr:
+    """One pointer member and what it points at."""
     offset: int          # byte offset of the pointer member
-    elem: str            # 'struct:Name' | 'handle' | 'scalar:N' | 'ptr' | 'char'
-    count: str           # 'fixed:N' | 'member:NAME' | 'nullterm'
-    writable: bool       # OUT array (host writes it back)
-    name: str = ''       # member name ('pNext' marks a chain-link field)
+    kind: str            # 'chain' (pNext) | 'struct' | 'structptrs' (array of pointers to one struct each)
+                         # | 'bytes' (elem_size each) | 'string' | 'strings' | 'address' (size known only to the driver)
+    elem: str            # pointee struct for 'struct' / 'structptrs'
+    elem_size: int
+    count: tuple         # ('fixed', N) | ('member', path) | ('bits32', path): ceil(member / 32)
+    writable: bool       # OUT array (the driver writes it)
+    ignorable: bool
+    name: str = ''
 
 
 @dataclass
@@ -484,38 +493,116 @@ class Layout:
     size: int
     align: int
     ptrs: list = field(default_factory=list)
+    problem: str = None  # why the struct cannot cross to the driver, or None
+
+
+# Unions of a device address and a host pointer. Only the device address crosses: the commands that read the host
+# pointer (acceleration structure work on the CPU) are not offered.
+ADDRESS_UNIONS = {'VkDeviceOrHostAddressKHR', 'VkDeviceOrHostAddressConstKHR'}
+
+
+def parse_len(ln):
+    """A member's or parameter's len= attribute as a FieldPtr count, or None when it is not understood."""
+    if not ln:
+        return ('fixed', 1)
+    first = ln.split(',')[0].strip()
+    if first.isdigit():
+        return ('fixed', int(first))
+    if 'latexmath' not in ln:
+        return ('member', first)
+    if 'UUID' in ln and '2 ' in ln:
+        return ('fixed', 32)                                   # 2 x VK_UUID_SIZE bytes
+    m = re.search(r'mathit\{(\w+)\} \\over 32', ln)
+    if m:
+        return ('bits32', m.group(1))
+    m = re.search(r'textrm\{(\w+)\} \\over 4', ln)
+    if m:
+        return ('bytes', m.group(1))                           # codeSize / 4 words: codeSize bytes
+    return None
+
+
+def pointer_target(m, reg, cache):
+    """(kind, struct name, element size, count) of a pointer member or parameter, or a string saying why not."""
+    ln = m.len_ or ''
+    if m.type.startswith('PFN_') or m.type in reg['funcptrs']:
+        return 'function pointer'
+    count = parse_len('' if 'null-terminated' in ln and ',' not in ln else ln)
+    if count is None:
+        return f'length {ln} not understood'
+    if m.type == 'char':
+        if m.is_ptr == 1 and 'null-terminated' in ln:
+            return ('string', '', 1, ('fixed', 1))
+        if m.is_ptr == 2 and count[0] == 'member':
+            return ('strings', '', 8, count)
+        return 'char buffer without a length'
+    if m.type == 'void':
+        if m.is_ptr != 1:
+            return 'pointer to an untyped pointer'
+        return ('bytes', '', 1, count) if ln else ('address', '', 1, ('fixed', 1))
+    if m.type in reg['structs']:
+        if m.is_ptr == 2:
+            return ('structptrs', m.type, 8, count)
+        return ('struct', m.type, 0, count)
+    if m.is_ptr != 1:
+        return 'pointer to a pointer'
+    size = 8 if m.type in reg['handles'] else type_size(m.type, reg, cache)
+    if not size:
+        return f'foreign type {m.type}'
+    if count[0] == 'bytes':
+        return ('bytes', '', 1, ('member', count[1]))
+    return ('bytes', '', size, count)
 
 
 def layout_struct(name, reg, cache=None):
-    """Natural-alignment layout + nested-pointer map for one struct.
-    Unions take max(member) sizing and expose NO pointer fields
-    (conservative: current registry unions used by marshalled commands
-    are scalar-only). cache guards recursion."""
+    """Natural-alignment layout and the pointer members of one struct, those of structs it embeds by value included.
+    A struct whose content the thunk cannot carry over (a function pointer, a union of pointers, a foreign type) says
+    so in `problem`. cache guards recursion."""
     if cache is None:
         cache = {}
     if name in cache:
-        return cache[name] if cache[name] is not None else None
+        return cache[name]
     members = reg['structs'].get(name)
     if members is None:
         return None
     info = Layout(name=name, size=0, align=1)
     cache[name] = info   # cycle guard
+    if name in reg.get('bitfield_structs', ()):
+        info.problem = 'bitfields'
+
+    def value_size(m):
+        if m.type.startswith('PFN_') or m.type in reg['funcptrs']:
+            info.problem = info.problem or f'{m.name} is a function pointer'
+            return 8, 8, None
+        if m.type in reg['structs']:
+            sub = layout_struct(m.type, reg, cache)
+            return sub.size, sub.align, sub
+        esz = type_size(m.type, reg, cache)
+        if esz is None:
+            raise ValueError(f'{name}.{m.name}: unknown size for {m.type}')
+        return esz, min(esz, 8), None
+
     if name in reg.get('union_names', set()):
-        mx = 0
-        ma = 1
+        pointers, chained = False, []
         for m in members:
-            if m.type in reg['structs']:
-                sub = layout_struct(m.type, reg, cache)
-                esz, eal = sub.size, sub.align
+            if m.is_ptr:
+                esz, eal, pointers = 8, 8, True
             else:
-                esz = type_size(m.type, reg, cache)
-                eal = min(esz, 8) if esz else 1
-            if esz is None:
-                raise ValueError(f'{name}.{m.name}: unknown size for {m.type}')
-            mx = max(mx, esz * (m.array_len if m.array_len else 1))
-            ma = max(ma, eal)
-        info.size = mx
-        info.align = ma
+                esz, eal, sub = value_size(m)
+                if sub and (sub.ptrs or sub.problem):
+                    chained.append(sub)
+                info.problem = info.problem or (sub.problem if sub else None)
+            info.size = max(info.size, esz * (m.array_len or 1))
+            info.align = max(info.align, eal)
+        info.size = (info.size + info.align - 1) & ~(info.align - 1)
+        if pointers and name not in ADDRESS_UNIONS:
+            info.problem = 'a union of pointers'
+        elif chained:
+            # Variants that all start with sType and pNext and point at nothing else share that one link.
+            if len(chained) == len(members) and all(
+                    [p.kind for p in sub.ptrs] == ['chain'] and sub.ptrs[0].offset == 8 for sub in chained):
+                info.ptrs = [chained[0].ptrs[0]]
+            else:
+                info.problem = info.problem or 'a union with pointers in some variants'
         return info
 
     def align_up(v, a):
@@ -524,87 +611,66 @@ def layout_struct(name, reg, cache=None):
     offset = 0
     max_align = 1
     for m in members:
-        cnt = m.array_len
+        cnt = m.array_len or 1
         if m.is_ptr:
             max_align = max(max_align, 8)
             offset = align_up(offset, 8)
-            base = m.type
-            ln = m.len_ or ''
-            if base == 'void':
-                # A counted void* is a byte buffer in Vulkan (pData/dataSize,
-                # pInitialData/initialDataSize, pValues/size); staging it as
-                # 8-byte elements read 8x past the guest's buffer.
-                elem = 'scalar:1' if ln and 'null-terminated' not in ln else 'ptr'
-            elif base == 'char':
-                elem = 'char'
-            elif base in reg['handles']:
-                elem = 'handle'
-            elif base in reg['structs']:
-                elem = 'struct:' + base
+            if m.name == 'pNext':
+                target = ('chain', '', 0, ('fixed', 1))
             else:
-                # Enums and flags too (VkPipelineStageFlags, VkFormat): their
-                # element size, not a pointer's.
-                sz = SCALAR_SIZES.get(base)
-                if not sz:
-                    try:
-                        sz = type_size(base, reg, cache)
-                    except (KeyError, ValueError):
-                        sz = None
-                elem = f'scalar:{sz}' if sz else 'ptr'
-            if 'null-terminated' in ln and ',' not in ln:
-                count = 'nullterm'
-            elif ln:
-                count = 'member:' + ln.split(',')[0]
+                target = pointer_target(m, reg, cache)
+                if m.array_len:
+                    target = 'array of pointers by value'
+            if isinstance(target, str):
+                info.problem = info.problem or f'{m.name}: {target}'
             else:
-                count = 'fixed:1'
-            info.ptrs.append(FieldPtr(offset=offset, elem=elem, count=count,
-                                      writable=m.is_out, name=m.name))
-            offset += 8 * (cnt if cnt else 1)
+                info.ptrs.append(FieldPtr(offset, *target, writable=m.is_out, ignorable=m.ignorable, name=m.name))
+            offset += 8 * cnt
             continue
-        # value member
-        if mtype_sub := reg['structs'].get(m.type):
-            sub = layout_struct(m.type, reg, cache)
-            esz, eal = sub.size, sub.align
-        else:
-            esz = type_size(m.type, reg, cache)
-            eal = min(esz, 8) if esz else 1
-        if esz is None:
-            raise ValueError(f'{name}.{m.name}: unknown size for {m.type}')
+        esz, eal, sub = value_size(m)
         max_align = max(max_align, eal)
         offset = align_up(offset, eal)
-        offset += esz * (cnt if cnt else 1)
-        m._offset = offset - esz * (cnt if cnt else 1)
-        # Flatten the interior pointer fields of a SINGLE by-value
-        # struct member into this layout's ptrs (offset-adjusted,
-        # dotted count-member paths). Without this, structs embedding
-        # another struct BY VALUE (VkComputePipelineCreateInfo.stage…)
-        # expose no pointer rows at all and the runtime hands raw
-        # guest interior pointers (pName/pSpecializationInfo) to the
-        # host driver. Arrays of structs by value are NOT flattened —
-        # per-element staging isn't expressible in one descriptor row.
-        if mtype_sub:
-            if not cnt:
-                base = m._offset
+        # The pointers of a struct embedded by value become this struct's, at their offset (VkComputePipelineCreateInfo
+        # carries its stage's pName that way). An array of such structs has no descriptor form.
+        if sub:
+            info.problem = info.problem or sub.problem
+            if m.array_len and sub.ptrs:
+                info.problem = info.problem or f'{m.name}: an array by value of structs with pointers'
+            else:
                 for sp in sub.ptrs:
-                    if sp.count.startswith('member:'):
-                        cntname = '%s.%s' % (
-                            m.name, sp.count.split(':', 1)[1])
-                        ncount = 'member:' + cntname
-                    else:
-                        ncount = sp.count   # fixed:N / nullterm
-                    info.ptrs.append(FieldPtr(
-                        offset=base + sp.offset,
-                        elem=sp.elem,
-                        count=ncount,
-                        writable=sp.writable,
-                        name=sp.name))
-            elif sub.ptrs:
-                print(f'{name}.{m.name}: array-of-struct by value '
-                      f'carries pointer fields — not flattened',
-                      file=sys.stderr)
+                    count = sp.count if sp.count[0] == 'fixed' else (sp.count[0], f'{m.name}.{sp.count[1]}')
+                    info.ptrs.append(FieldPtr(offset + sp.offset, sp.kind, sp.elem, sp.elem_size, count, sp.writable,
+                                              sp.ignorable or m.ignorable, sp.name))
+        offset += esz * cnt
     info.align = max_align
     info.size = align_up(offset, max_align)
     return info
+
+
+def member_offset(name, path, reg, cache):
+    """(byte offset, size) of the scalar member at a dotted path (`stage.pSpecializationInfo` form)."""
+    first, _, rest = path.partition('.')
+    offset = 0
+    for m in reg['structs'][name]:
+        cnt = m.array_len or 1
+        if m.is_ptr:
+            size = align = 8
+        elif m.type in reg['structs']:
+            sub = layout_struct(m.type, reg, cache)
+            size, align = sub.size, sub.align
+        elif m.type.startswith('PFN_') or m.type in reg['funcptrs']:
+            size = align = 8
+        else:
+            size = type_size(m.type, reg, cache)
+            align = min(size, 8)
+        offset = (offset + align - 1) & ~(align - 1)
+        if m.name == first:
+            if not rest:
+                return offset, size
+            inner = member_offset(m.type, rest, reg, cache)
+            return None if inner is None else (offset + inner[0], inner[1])
+        offset += size * cnt
+    return None
 
 
 def layout_all(reg):

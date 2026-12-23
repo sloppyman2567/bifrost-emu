@@ -1,9 +1,8 @@
 // The command entry points that cannot be a generated shim: they create or
-// destroy dispatchable objects, or carry them inside an array, so the module
-// has to wrap/unwrap more than the first argument.
+// destroy dispatchable objects, carry them inside an array or a struct, or use a queue the swapchain bridge also uses.
 //
 // Everything else (see the generated shims in build-android-adapters.py) is a
-// straight forward to the host loader with x0 replaced by the host handle.
+// straight forward to the host loader with its dispatchable arguments replaced by the host handles.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,38 +11,34 @@
 #include "vulkan_native_buffer.h"
 
 #define EXPORT __attribute__((visibility("default")))
-#define HOST(name) ((PFN_##name)bifrost_host_vk(#name))
 
 EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(
         VkInstance instance, const VkAllocationCallbacks *allocator) {
     PFN_vkDestroyInstance destroy = HOST(vkDestroyInstance);
     const uint64_t host = bf_vk_unwrap(instance);
-    if (destroy && host) destroy((VkInstance)(uintptr_t)host, allocator);
+    if (!host) return;
+    if (destroy) destroy((VkInstance)(uintptr_t)host, allocator);
+    bf_vk_drop_shared(host);
     bf_vk_drop((void *)instance);
 }
 
-// Never returns NULL on success; a NULL result means the guest is out of
-// memory, which fails the whole call rather than handing the loader a handle
-// it cannot dispatch.
-static int wrap_physical_devices(VkPhysicalDevice *devices, uint32_t count) {
+// False when the guest is out of memory: that fails the whole call rather than handing the loader a handle it cannot
+// dispatch.
+static int wrap_physical_devices(VkPhysicalDevice *devices, uint32_t count, VkInstance instance) {
     for (uint32_t i = 0; i < count; ++i) {
-        void *object = bf_vk_wrap((uint64_t)(uintptr_t)devices[i]);
-        if (!object) {
-            for (uint32_t j = 0; j < i; ++j) bf_vk_drop(devices[j]);
-            return 0;
-        }
-        devices[i] = (VkPhysicalDevice)object;
+        devices[i] = (VkPhysicalDevice)bf_vk_shared((uint64_t)(uintptr_t)devices[i], bf_vk_unwrap(instance));
+        if (!devices[i]) return 0;
     }
     return 1;
 }
 
+// Both enumerations fill what fits and answer VK_INCOMPLETE when there is more: those handles need wrapping as well.
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDevices(
         VkInstance instance, uint32_t *count, VkPhysicalDevice *devices) {
     PFN_vkEnumeratePhysicalDevices enumerate = HOST(vkEnumeratePhysicalDevices);
     if (!enumerate) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult result = enumerate(HOST_HANDLE(VkInstance, instance), count, devices);
-    if (result == VK_SUCCESS && devices && count && *count &&
-        !wrap_physical_devices(devices, *count))
+    if (result >= 0 && devices && count && !wrap_physical_devices(devices, *count, instance))
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     return result;
 }
@@ -55,31 +50,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDeviceGroups(
         HOST(vkEnumeratePhysicalDeviceGroups);
     if (!enumerate) return VK_ERROR_FEATURE_NOT_PRESENT;
     VkResult result = enumerate(HOST_HANDLE(VkInstance, instance), count, groups);
-    if (result != VK_SUCCESS || !groups || !count) return result;
-    for (uint32_t i = 0; i < *count; ++i) {
-        if (!groups[i].physicalDeviceCount) continue;
-        if (!wrap_physical_devices(groups[i].physicalDevices,
-                                   groups[i].physicalDeviceCount))
+    if (result < 0 || !groups || !count) return result;
+    for (uint32_t i = 0; i < *count; ++i)
+        if (!wrap_physical_devices(groups[i].physicalDevices, groups[i].physicalDeviceCount, instance))
             return VK_ERROR_OUT_OF_HOST_MEMORY;
-    }
-    return result;
-}
-
-EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDeviceGroupsKHR(
-        VkInstance instance, uint32_t *count,
-        VkPhysicalDeviceGroupProperties *groups) {
-    // The host loader exports the alias too, but the wrapping is ours.
-    PFN_vkEnumeratePhysicalDeviceGroupsKHR enumerate =
-        HOST(vkEnumeratePhysicalDeviceGroupsKHR);
-    if (!enumerate) return VK_ERROR_FEATURE_NOT_PRESENT;
-    VkResult result = enumerate(HOST_HANDLE(VkInstance, instance), count, groups);
-    if (result != VK_SUCCESS || !groups || !count) return result;
-    for (uint32_t i = 0; i < *count; ++i) {
-        if (!groups[i].physicalDeviceCount) continue;
-        if (!wrap_physical_devices(groups[i].physicalDevices,
-                                   groups[i].physicalDeviceCount))
-            return VK_ERROR_OUT_OF_HOST_MEMORY;
-    }
     return result;
 }
 
@@ -89,8 +63,7 @@ EXPORT VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue(
     if (!get_queue || !queue) return;
     VkQueue host = VK_NULL_HANDLE;
     get_queue(HOST_HANDLE(VkDevice, device), family, index, &host);
-    void *object = host ? bf_vk_wrap((uint64_t)(uintptr_t)host) : NULL;
-    *queue = (VkQueue)object;  // NULL stays NULL when the queue is absent
+    *queue = (VkQueue)bf_vk_shared((uint64_t)(uintptr_t)host, bf_vk_unwrap(device));
 }
 
 EXPORT VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue2(
@@ -99,8 +72,7 @@ EXPORT VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue2(
     if (!get_queue || !info || !queue) return;
     VkQueue host = VK_NULL_HANDLE;
     get_queue(HOST_HANDLE(VkDevice, device), info, &host);
-    void *object = host ? bf_vk_wrap((uint64_t)(uintptr_t)host) : NULL;
-    *queue = (VkQueue)object;
+    *queue = (VkQueue)bf_vk_shared((uint64_t)(uintptr_t)host, bf_vk_unwrap(device));
 }
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(
@@ -115,7 +87,11 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(
         void *object = bf_vk_wrap((uint64_t)(uintptr_t)buffers[i]);
         if (!object) {
             PFN_vkFreeCommandBuffers free_buffers = HOST(vkFreeCommandBuffers);
-            for (uint32_t j = 0; j < i; ++j) bf_vk_drop(buffers[j]);
+            for (uint32_t j = 0; j < i; ++j) {  // back to host handles, which the free takes
+                object = (void *)buffers[j];
+                buffers[j] = HOST_HANDLE(VkCommandBuffer, object);
+                bf_vk_drop(object);
+            }
             if (free_buffers)
                 free_buffers(host_device, info->commandPool, info->commandBufferCount,
                              buffers);
@@ -164,7 +140,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(
         }
         translated = copy;
     }
-    return submit(HOST_HANDLE(VkQueue, queue), submit_count, translated, fence);
+    bf_vk_lock_queue(queue);
+    const VkResult result = submit(HOST_HANDLE(VkQueue, queue), submit_count, translated, fence);
+    bf_vk_unlock_queue(queue);
+    return result;
 }
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(
@@ -191,7 +170,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(
         }
         translated = copy;
     }
-    return submit(HOST_HANDLE(VkQueue, queue), submit_count, translated, fence);
+    bf_vk_lock_queue(queue);
+    const VkResult result = submit(HOST_HANDLE(VkQueue, queue), submit_count, translated, fence);
+    bf_vk_unlock_queue(queue);
+    return result;
 }
 
 EXPORT VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(
@@ -210,29 +192,80 @@ EXPORT VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(
     execute(HOST_HANDLE(VkCommandBuffer, command_buffer), count, translated);
 }
 
+EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueueBindSparse(
+        VkQueue queue, uint32_t count, const VkBindSparseInfo *infos, VkFence fence) {
+    PFN_vkQueueBindSparse bind_sparse = HOST(vkQueueBindSparse);
+    if (!bind_sparse) return VK_ERROR_INITIALIZATION_FAILED;
+    bf_vk_lock_queue(queue);
+    const VkResult result = bind_sparse(HOST_HANDLE(VkQueue, queue), count, infos, fence);
+    bf_vk_unlock_queue(queue);
+    return result;
+}
+
+EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue queue) {
+    PFN_vkQueueWaitIdle wait = HOST(vkQueueWaitIdle);
+    if (!wait) return VK_ERROR_INITIALIZATION_FAILED;
+    bf_vk_lock_queue(queue);
+    const VkResult result = wait(HOST_HANDLE(VkQueue, queue));
+    bf_vk_unlock_queue(queue);
+    return result;
+}
+
+// ── Objects named by type and 64-bit handle ──────────────────────────────
+// Names, tags and private data can belong to a dispatchable object. The driver stores them in the object itself: given
+// this module's object it would write into guest memory. VkObjectType and the older VkDebugReportObjectTypeEXT number
+// these five the same.
+static uint64_t host_object(uint32_t type, uint64_t handle) {
+    switch (type) {
+    case VK_OBJECT_TYPE_INSTANCE:
+    case VK_OBJECT_TYPE_PHYSICAL_DEVICE:
+    case VK_OBJECT_TYPE_DEVICE:
+    case VK_OBJECT_TYPE_QUEUE:
+    case VK_OBJECT_TYPE_COMMAND_BUFFER:
+        return bf_vk_unwrap((const void *)(uintptr_t)handle);
+    default:
+        return handle;
+    }
+}
+
+#define FORWARD_OBJECT_INFO(name, info_type, object_type, object) \
+    EXPORT VKAPI_ATTR VkResult VKAPI_CALL name(VkDevice device, const info_type *info) { \
+        PFN_##name forward = HOST(name); \
+        if (!forward || !info) return VK_ERROR_INITIALIZATION_FAILED; \
+        info_type host = *info; \
+        host.object = host_object(host.object_type, host.object); \
+        return forward(HOST_HANDLE(VkDevice, device), &host); \
+    }
+FORWARD_OBJECT_INFO(vkSetDebugUtilsObjectNameEXT, VkDebugUtilsObjectNameInfoEXT, objectType, objectHandle)
+FORWARD_OBJECT_INFO(vkSetDebugUtilsObjectTagEXT, VkDebugUtilsObjectTagInfoEXT, objectType, objectHandle)
+FORWARD_OBJECT_INFO(vkDebugMarkerSetObjectNameEXT, VkDebugMarkerObjectNameInfoEXT, objectType, object)
+FORWARD_OBJECT_INFO(vkDebugMarkerSetObjectTagEXT, VkDebugMarkerObjectTagInfoEXT, objectType, object)
+
+EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkSetPrivateData(
+        VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot, uint64_t data) {
+    PFN_vkSetPrivateData set = HOST(vkSetPrivateData);
+    if (!set) return VK_ERROR_FEATURE_NOT_PRESENT;
+    return set(HOST_HANDLE(VkDevice, device), type, host_object(type, object), slot, data);
+}
+
+EXPORT VKAPI_ATTR void VKAPI_CALL vkGetPrivateData(
+        VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot, uint64_t *data) {
+    PFN_vkGetPrivateData get = HOST(vkGetPrivateData);
+    if (get) get(HOST_HANDLE(VkDevice, device), type, host_object(type, object), slot, data);
+}
+
 PFN_vkVoidFunction vulkan_handles_symbol(const char *name) {
-    if (!name) return NULL;
-    if (!strcmp(name, "vkDestroyInstance"))
-        return (PFN_vkVoidFunction)vkDestroyInstance;
-    if (!strcmp(name, "vkEnumeratePhysicalDevices"))
-        return (PFN_vkVoidFunction)vkEnumeratePhysicalDevices;
-    if (!strcmp(name, "vkEnumeratePhysicalDeviceGroups"))
-        return (PFN_vkVoidFunction)vkEnumeratePhysicalDeviceGroups;
-    if (!strcmp(name, "vkEnumeratePhysicalDeviceGroupsKHR"))
-        return (PFN_vkVoidFunction)vkEnumeratePhysicalDeviceGroupsKHR;
-    if (!strcmp(name, "vkGetDeviceQueue"))
-        return (PFN_vkVoidFunction)vkGetDeviceQueue;
-    if (!strcmp(name, "vkGetDeviceQueue2"))
-        return (PFN_vkVoidFunction)vkGetDeviceQueue2;
-    if (!strcmp(name, "vkAllocateCommandBuffers"))
-        return (PFN_vkVoidFunction)vkAllocateCommandBuffers;
-    if (!strcmp(name, "vkFreeCommandBuffers"))
-        return (PFN_vkVoidFunction)vkFreeCommandBuffers;
-    if (!strcmp(name, "vkQueueSubmit"))
-        return (PFN_vkVoidFunction)vkQueueSubmit;
-    if (!strcmp(name, "vkQueueSubmit2"))
-        return (PFN_vkVoidFunction)vkQueueSubmit2;
-    if (!strcmp(name, "vkCmdExecuteCommands"))
-        return (PFN_vkVoidFunction)vkCmdExecuteCommands;
+#define ENTRY(command) {#command, (PFN_vkVoidFunction)command}
+    static const struct { const char *name; PFN_vkVoidFunction function; } entries[] = {
+        ENTRY(vkDestroyInstance), ENTRY(vkEnumeratePhysicalDevices), ENTRY(vkEnumeratePhysicalDeviceGroups),
+        ENTRY(vkGetDeviceQueue), ENTRY(vkGetDeviceQueue2), ENTRY(vkAllocateCommandBuffers), ENTRY(vkFreeCommandBuffers),
+        ENTRY(vkQueueSubmit), ENTRY(vkQueueSubmit2), ENTRY(vkQueueBindSparse), ENTRY(vkQueueWaitIdle),
+        ENTRY(vkCmdExecuteCommands), ENTRY(vkSetDebugUtilsObjectNameEXT), ENTRY(vkSetDebugUtilsObjectTagEXT),
+        ENTRY(vkDebugMarkerSetObjectNameEXT), ENTRY(vkDebugMarkerSetObjectTagEXT), ENTRY(vkSetPrivateData),
+        ENTRY(vkGetPrivateData),
+    };
+#undef ENTRY
+    for (size_t i = 0; name && i < sizeof entries / sizeof entries[0]; ++i)
+        if (!strcmp(entries[i].name, name)) return entries[i].function;
     return NULL;
 }

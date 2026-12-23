@@ -62,7 +62,7 @@ struct ThunkSymbolEntry {
 // out-of-line vector methods, and a 64-byte instantiation then corrupts
 // a 72-byte element buffer (mismatched stride → garbage size(), crash
 // in the idempotency scan).
-namespace thunk { struct Spec; }
+namespace thunk { struct Spec; struct VkCommandInfo; }
 struct SymbolEntry {
     std::string name;       // e.g. "glClear"
     void*       host_fn;    // host function pointer (or null if stub)
@@ -89,7 +89,10 @@ struct SymbolEntry {
     // tracked-state set? dispatch() tests this bool instead of hashing
     // the name string on every one of the ~1.5M thunk calls/s.
     bool        tracks_state = false;
-    // Vulkan only: which ASTC-emulation hook (VulkanAstc::Hook) this command takes, 0 for none.
+    // Vulkan only: the command's generated description (its VkCmd and argument plan), whether a hand arm serves it
+    // instead of the plan, and which ASTC-emulation hook (VulkanAstc::Hook) it takes, 0 for none.
+    const thunk::VkCommandInfo* vk = nullptr;
+    bool        vk_arm = false;
     uint8_t     vk_hook = 0;
     // GraphicThunk only (SymbolIds.hpp): the id of the names its dispatcher tests, and the pixel-transfer bits, both
     // computed at registration so a call compares integers, not strings. Left at the defaults by the other thunks.

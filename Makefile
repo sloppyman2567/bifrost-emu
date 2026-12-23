@@ -246,10 +246,10 @@ spirvgen:
 spirvgen-check:
 	@python3 Tools/CodeGen/spirvgen.py --check
 
-# Vulkan deep-marshal descriptor table (same pattern as the SIMD_DP decode
+# Vulkan command and struct tables (same pattern as the SIMD_DP decode
 # tables): ThirdParty/VulkanHeaders/registry/vk.xml is the source of truth for
-# struct layouts + per-command staging plans consumed by DisplayThunk's
-# VK_CMD_DEEP policy. Generated into Include/Generated/VulkanMarshal.hpp.
+# what every pointer argument and struct member is, which DisplayThunk/VulkanCall.cpp
+# follows. Generated into Include/Generated/VulkanMarshal.hpp.
 VKMARSHAL_XML := ThirdParty/VulkanHeaders/registry/vk.xml
 VKMARSHAL_GEN := Tools/CodeGen/vkmarshalgen.py Tools/CodeGen/vkxml.py
 VKMARSHAL_OUT := Include/Generated/VulkanMarshal.hpp
@@ -262,18 +262,14 @@ $(VKMARSHAL_OUT): $(VKMARSHAL_XML) $(VKMARSHAL_GEN)
 vkmarshal-check:
 	python3 Tools/CodeGen/vkmarshalgen.py --check $(VKMARSHAL_XML) $(VKMARSHAL_OUT)
 
-# Audit every VK row in the spec against the vendored Khronos vk.xml:
-# arity + pointer-position agreement (catches shifted-pointer-mask bugs
-# mechanically). Warnings list dynamically-sized params dispatched as
-# plain 'p' — the deep-marshal roadmap.
+# Audit the hand-written VK rows of the spec against the vendored Khronos vk.xml:
+# arity + pointer-position agreement, and one row for each command in vkmarshalgen.HAND_ARMS.
 vkxml-check:
 	python3 Tools/CodeGen/vkxmlcheck.py $(THUNK_SPECS) ThirdParty/VulkanHeaders/registry/vk.xml
 
-# Generate the core-Vulkan rows thunk_dp.txt is missing (inside marked
-# BEGIN/END comments in the spec, like the GL coverage block):
-# VK_CMD_DEEP/_OUT when vkmarshalgen.py has a plan, plain VULKAN when every
-# pointer pointee is pointer-free. Commands that need a hand arm (OUT struct
-# writeback, template payloads, uncounted void*) are printed with the reason.
+# Generate the VULKAN rows of thunk_dp.txt (inside marked BEGIN/END comments in the
+# spec, like the GL coverage block), one for each command vkmarshalgen.py has a plan
+# for. Commands without one are printed with the reason.
 vkcoverage:
 	python3 Tools/CodeGen/vkcoverage.py $(THUNK_SPECS) $(VKMARSHAL_XML)
 
@@ -691,6 +687,7 @@ setup-tests:
 			Tests/Unit/test_lse_inline.c) extra="-march=armv8.1-a+lse";; \
 			Tests/Apps/test_sha256_full.c|Tests/Apps/test_sha256_crypto.c) extra="-march=armv8-a+crypto";; \
 			Tests/Apps/test_*vulkan*.c) extra="-ITests/Apps/vulkan_headers/include";; \
+			Tests/Apps/test_wayland_bridge.c) extra="-IThirdParty/VulkanHeaders/include";; \
 		esac; \
 		if $$CC -static -O2 $$extra -o "$$elf" "$$src" 2>/dev/null; then \
 			count=$$((count + 1)); \
@@ -963,5 +960,4 @@ test-nb: lib $(TARGET) $(NB_TESTLIB)
 
 # Hardware telemetry uses the vendored Vulkan ABI without a host SDK dependency.
 $(OBJDIR)/Source/System/Graphics/Display/WindowStats.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
-$(OBJDIR)/Source/System/Graphics/Thunks/DisplayThunk/VulkanAstc.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
-$(OBJDIR)/Source/System/Graphics/Thunks/DisplayThunk/Dispatch.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
+$(OBJDIR)/Source/System/Graphics/Thunks/DisplayThunk/%.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include

@@ -15,6 +15,7 @@
 #   gles_native_fence  needs the EGL native-fence extension, which software rendering lacks
 #   android_surface    needs SDL3 and a window system
 #   vulkan_texture     needs a window system that can present Vulkan
+#   vulkan_raytracing  needs a Vulkan driver with ray queries
 #   wayland_bridge, wayland_input   need a Wayland compositor (the second also an input seat)
 # Also not run: xwayland_wire, which needs the real arm64 X11 libraries in the rootfs. No setup script installs them, and
 # CI treats the test as optional too.
@@ -22,7 +23,7 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT" || exit 1
-KNOWN_SKIPS='^(gles_native_fence|android_surface|vulkan_texture|wayland_bridge|wayland_input|xwayland_wire)$'
+KNOWN_SKIPS='^(gles_native_fence|android_surface|vulkan_texture|vulkan_raytracing|wayland_bridge|wayland_input|xwayland_wire)$'
 
 EMU=./bifrost-emu
 QUICK=0

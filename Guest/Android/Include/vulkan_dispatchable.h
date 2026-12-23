@@ -11,7 +11,10 @@
 //   [0] loader dispatch slot (starts as BF_VK_ICD_LOADER_MAGIC)
 //   [1] the host handle the DisplayThunk calls take
 //
-// Commands whose first argument is dispatchable are handled by generated shims
+// Physical devices and queues are fetched, not created: the same host handle gives the same object every time, until the
+// instance or device they came from is destroyed.
+//
+// Commands with a dispatchable argument are handled by generated shims
 // (Tools/Android/build-android-adapters.py) that swap the object for word 1
 // before the thunk marshals the call. The functions here cover the commands
 // that create, destroy or carry handles, where a shim cannot decide alone.
@@ -27,6 +30,16 @@ void *bf_vk_wrap(uint64_t host_handle);
 uint64_t bf_vk_unwrap(const void *object);
 void bf_vk_drop(void *object);
 
+// The object of a physical device or queue; `owner` is the host handle of its instance or device. NULL for a null handle
+// or when memory is out.
+void *bf_vk_shared(uint64_t host_handle, uint64_t owner);
+void bf_vk_drop_shared(uint64_t owner);
+
+// Vulkan leaves it to the app to use a queue from one thread at a time. The swapchain bridge submits to the app's queue
+// from vkAcquireImageANDROID, which the app may call from any thread, so every use of a queue here takes its lock.
+void bf_vk_lock_queue(VkQueue queue);
+void bf_vk_unlock_queue(VkQueue queue);
+
 // A dispatchable object's host handle, typed for the host call.
 #define HOST_HANDLE(type, object) ((type)(uintptr_t)bf_vk_unwrap(object))
 
@@ -38,21 +51,6 @@ void *bf_vk_shim(const char *name, const char **host_name);
 
 // Never returns. A shim was entered for a name the host loader does not export.
 __attribute__((noreturn)) void bf_vk_missing(const char *name);
-
-// Commands each device extension adds, generated from vk.xml by
-// build-android-adapters.py. A driver that advertises an extension owes the
-// app every command in it: where it cannot answer, the loader installs a NULL
-// dispatch slot and an app that enabled the extension calls it.
-struct bf_vk_extension {
-    const char *name;
-    const char *const *commands;  // NULL-terminated
-    uint32_t command_count;
-};
-extern const struct bf_vk_extension bf_vk_extensions[];  // NULL name sentinel
-
-// 1 when every command of `extension_name` has a shim and a host symbol.
-// Extensions the registry does not know are left to the host's own answers.
-int bf_vk_extension_servable(const char *extension_name);
 
 // Command name -> the handle-creating/destroying entry points of
 // vulkan_handles.c, or NULL.

@@ -46,7 +46,6 @@
 #include "vulkan_native_buffer.h"
 
 #define EXPORT __attribute__((visibility("default")))
-#define HOST(name) ((PFN_##name)bifrost_host_vk(#name))
 
 enum {
     VK_STRUCTURE_TYPE_NATIVE_BUFFER_ANDROID = 1000010000u,
@@ -80,7 +79,7 @@ struct device_state {
     VkPhysicalDeviceMemoryProperties memory;
     uint32_t queue_family;
     bool queue_family_valid;
-    VkQueue queue;
+    VkQueue queue;  // this module's object, for its lock
     VkCommandPool pool;
     VkCommandBuffer commands;
     VkFence fence;
@@ -113,15 +112,28 @@ static pthread_mutex_t registry = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t copy_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static struct device_state *find_device(VkDevice device) {
-    for (struct device_state *d = devices; d; d = d->next)
-        if (d->device == device) return d;
-    return NULL;
+    pthread_mutex_lock(&registry);
+    struct device_state *d = devices;
+    while (d && d->device != device) d = d->next;
+    pthread_mutex_unlock(&registry);
+    return d;
 }
 
 static struct image_binding *find_image(VkImage image) {
-    for (struct image_binding *b = images; b; b = b->next)
-        if (b->image == image) return b;
-    return NULL;
+    pthread_mutex_lock(&registry);
+    struct image_binding *b = images;
+    while (b && b->image != image) b = b->next;
+    pthread_mutex_unlock(&registry);
+    return b;
+}
+
+static VkResult submit_locked(struct device_state *d, const VkSubmitInfo *info, VkFence fence) {
+    PFN_vkQueueSubmit submit = HOST(vkQueueSubmit);
+    if (!submit) return VK_ERROR_INITIALIZATION_FAILED;
+    bf_vk_lock_queue(d->queue);
+    const VkResult result = submit(HOST_HANDLE(VkQueue, d->queue), 1, info, fence);
+    bf_vk_unlock_queue(d->queue);
+    return result;
 }
 
 static int memory_type(const VkPhysicalDeviceMemoryProperties *memory,
@@ -166,7 +178,10 @@ static VkResult prepare_device(struct device_state *d) {
     PFN_vkCreateFence create_fence = HOST(vkCreateFence);
     if (!get_queue || !create_pool || !allocate || !create_fence)
         return VK_ERROR_INITIALIZATION_FAILED;
-    get_queue(d->device, d->queue_family, 0, &d->queue);
+    VkQueue host_queue = VK_NULL_HANDLE;
+    get_queue(d->device, d->queue_family, 0, &host_queue);
+    d->queue = (VkQueue)bf_vk_shared((uint64_t)(uintptr_t)host_queue, (uint64_t)(uintptr_t)d->device);
+    if (!d->queue) return VK_ERROR_INITIALIZATION_FAILED;
     VkCommandPoolCreateInfo pool_info = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
@@ -267,10 +282,9 @@ static VkResult stage_copy(struct device_state *d, struct image_binding *b,
     PFN_vkCmdPipelineBarrier barrier = HOST(vkCmdPipelineBarrier);
     PFN_vkCmdCopyBufferToImage fn_copy_to_image = HOST(vkCmdCopyBufferToImage);
     PFN_vkCmdCopyImageToBuffer fn_copy_to_buffer = HOST(vkCmdCopyImageToBuffer);
-    PFN_vkQueueSubmit submit = HOST(vkQueueSubmit);
     PFN_vkWaitForFences wait_fence = HOST(vkWaitForFences);
     if (!reset || !reset_commands || !begin || !end || !barrier ||
-        !fn_copy_to_image || !fn_copy_to_buffer || !submit || !wait_fence)
+        !fn_copy_to_image || !fn_copy_to_buffer || !wait_fence)
         return VK_ERROR_INITIALIZATION_FAILED;
 
     VkCommandBufferBeginInfo begin_info = {
@@ -332,12 +346,14 @@ static VkResult stage_copy(struct device_state *d, struct image_binding *b,
     result = end(d->commands);
     if (result != VK_SUCCESS) return result;
 
+    VkPipelineStageFlags *stages = (VkPipelineStageFlags *)__builtin_alloca(
+        sizeof(VkPipelineStageFlags) * (wait_count + 1));
+    for (uint32_t i = 0; i < wait_count; ++i) stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo submit_info = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .waitSemaphoreCount = wait_count,
         .pWaitSemaphores = wait_count ? wait : NULL,
-        .pWaitDstStageMask = wait_count ? &(VkPipelineStageFlags){
-            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT} : NULL,
+        .pWaitDstStageMask = wait_count ? stages : NULL,
         .commandBufferCount = 1,
         .pCommandBuffers = &d->commands,
         .signalSemaphoreCount = signal ? 1u : 0u,
@@ -345,7 +361,7 @@ static VkResult stage_copy(struct device_state *d, struct image_binding *b,
     };
     VkFence fence = loader_fence ? loader_fence : d->fence;
     if (!loader_fence) reset(d->device, 1, &fence);
-    result = submit(d->queue, 1, &submit_info, fence);
+    result = submit_locked(d, &submit_info, fence);
     if (result != VK_SUCCESS) return result;
     // Always wait: the staging buffer is reused by the next acquire, so the
     // previous copy has to be finished before its contents are overwritten.
@@ -359,14 +375,12 @@ static VkResult stage_copy(struct device_state *d, struct image_binding *b,
 
 // Signals the loader's semaphore and fence in queue order, with no copy.
 static VkResult signal_only(struct device_state *d, VkSemaphore signal, VkFence loader_fence) {
-    PFN_vkQueueSubmit submit = HOST(vkQueueSubmit);
-    if (!submit) return VK_ERROR_INITIALIZATION_FAILED;
     VkSubmitInfo submit_info = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .signalSemaphoreCount = signal ? 1u : 0u,
         .pSignalSemaphores = signal ? &signal : NULL,
     };
-    return submit(d->queue, 1, &submit_info, loader_fence);
+    return submit_locked(d, &submit_info, loader_fence);
 }
 
 // ── Entry points ─────────────────────────────────────────────────────────
@@ -387,10 +401,11 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
             return VK_ERROR_FEATURE_NOT_PRESENT;
     // The host does not know the private extension; passing it through fails
     // the whole device creation.
-    const char *names[64];
+    const char **names = (const char **)__builtin_alloca(
+        sizeof(char *) * (create_info->enabledExtensionCount + 1));
     uint32_t kept = 0;
     VkDeviceCreateInfo filtered = *create_info;
-    for (uint32_t i = 0; i < create_info->enabledExtensionCount && kept < 64; ++i) {
+    for (uint32_t i = 0; i < create_info->enabledExtensionCount; ++i) {
         const char *name = create_info->ppEnabledExtensionNames[i];
         if (!name || strcmp(name, "VK_ANDROID_native_buffer")) names[kept++] = name;
     }
@@ -463,7 +478,19 @@ EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(
         free(state);
     }
     if (destroy) destroy(host_device, allocator);
+    bf_vk_drop_shared((uint64_t)(uintptr_t)host_device);
     bf_vk_drop((void *)device);
+}
+
+// Waits on every queue of the device, so no other thread may use one meanwhile. The app sees to its own threads; the
+// bridge's submits run under copy_mutex.
+EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice device) {
+    PFN_vkDeviceWaitIdle wait = HOST(vkDeviceWaitIdle);
+    if (!wait) return VK_ERROR_INITIALIZATION_FAILED;
+    pthread_mutex_lock(&copy_mutex);
+    const VkResult result = wait(HOST_HANDLE(VkDevice, device));
+    pthread_mutex_unlock(&copy_mutex);
+    return result;
 }
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(
@@ -477,41 +504,17 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(
     uint32_t host_count = 0;
     VkResult result = enumerate(host_physical, layer_name, &host_count, NULL);
     if (result != VK_SUCCESS) return result;
-    VkExtensionProperties *host_list = NULL;
-    if (host_count) {
-        host_list = (VkExtensionProperties *)malloc(
-            (size_t)host_count * sizeof *host_list);
-        if (!host_list) return VK_ERROR_OUT_OF_HOST_MEMORY;
-        result = enumerate(host_physical, layer_name, &host_count, host_list);
-        if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
-            free(host_list);
-            return result;
-        }
-    }
-    // Advertise only what this driver can answer for. An extension whose
-    // command has no host symbol gets no entry point from the loader, so an
-    // app that enabled it calls a NULL dispatch slot (Unity does exactly that
-    // for VK_KHR_fragment_shading_rate once the host stops exporting it).
-    uint32_t servable = 0;
-    for (uint32_t i = 0; i < host_count; ++i)
-        if (bf_vk_extension_servable(host_list[i].extensionName)) ++servable;
-    const uint32_t total = servable + 1u;  // plus VK_ANDROID_native_buffer
+    const uint32_t total = host_count + 1u;  // plus VK_ANDROID_native_buffer
+    if (!count) return VK_ERROR_INITIALIZATION_FAILED;
     if (!properties) {
-        if (count) *count = total;
-        free(host_list);
+        *count = total;
         return VK_SUCCESS;
     }
-    if (!count) {
-        free(host_list);
-        return VK_ERROR_INITIALIZATION_FAILED;
-    }
     const uint32_t capacity = *count;
-    uint32_t written = 0;
-    for (uint32_t i = 0; i < host_count && written < capacity; ++i)
-        if (bf_vk_extension_servable(host_list[i].extensionName))
-            properties[written++] = host_list[i];
+    uint32_t written = capacity;
+    result = enumerate(host_physical, layer_name, &written, properties);
+    if (result < 0) return result;
     if (written < capacity) properties[written++] = extra;
-    free(host_list);
     *count = written;
     // No room in the caller's array: the app re-queries with the larger count.
     return written < total ? VK_INCOMPLETE : VK_SUCCESS;
@@ -698,7 +701,7 @@ static VkResult release_image(VkQueue queue, uint32_t wait_count,
     const VkDeviceSize bytes = (VkDeviceSize)stride * height * bf_gralloc_bpp(info[BF_FORMAT]);
     VkResult result = prepare_staging(state, bytes);
     if (result != VK_SUCCESS) return result;
-    if (queue) state->queue = queue;  // the loader's queue is the one in use
+    if (queue) state->queue = queue;  // the one in use
     VkExtent3D extent = {width, height, 1};
     result = stage_copy(state, binding, false, wait_semaphores, wait_count,
                         VK_NULL_HANDLE, VK_NULL_HANDLE, extent, stride);
@@ -726,8 +729,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueueSignalReleaseImageANDROID(
         VkQueue queue, uint32_t wait_count, const VkSemaphore *wait_semaphores,
         VkImage image, int *native_fence_fd) {
     pthread_mutex_lock(&copy_mutex);
-    VkResult result = release_image(HOST_HANDLE(VkQueue, queue), wait_count,
-                                    wait_semaphores, image, native_fence_fd);
+    VkResult result = release_image(queue, wait_count, wait_semaphores, image, native_fence_fd);
     pthread_mutex_unlock(&copy_mutex);
     return result;
 }
@@ -829,27 +831,15 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2(
     return VK_SUCCESS;
 }
 
-EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2KHR(
-        VkPhysicalDevice physical, const VkPhysicalDeviceImageFormatInfo2 *info,
-        VkImageFormatProperties2 *properties) {
-    return vkGetPhysicalDeviceImageFormatProperties2(physical, info, properties);
-}
-
 PFN_vkVoidFunction vulkan_native_buffer_symbol(const char *name) {
-    if (!name) return NULL;
-    if (!strcmp(name, "vkGetPhysicalDeviceImageFormatProperties2"))
-        return (PFN_vkVoidFunction)vkGetPhysicalDeviceImageFormatProperties2;
-    if (!strcmp(name, "vkGetPhysicalDeviceImageFormatProperties2KHR"))
-        return (PFN_vkVoidFunction)vkGetPhysicalDeviceImageFormatProperties2KHR;
-    if (!strcmp(name, "vkCreateDevice")) return (PFN_vkVoidFunction)vkCreateDevice;
-    if (!strcmp(name, "vkDestroyDevice")) return (PFN_vkVoidFunction)vkDestroyDevice;
-    if (!strcmp(name, "vkEnumerateDeviceExtensionProperties"))
-        return (PFN_vkVoidFunction)vkEnumerateDeviceExtensionProperties;
-    if (!strcmp(name, "vkCreateImage")) return (PFN_vkVoidFunction)vkCreateImage;
-    if (!strcmp(name, "vkDestroyImage")) return (PFN_vkVoidFunction)vkDestroyImage;
-    if (!strcmp(name, "vkAcquireImageANDROID"))
-        return (PFN_vkVoidFunction)vkAcquireImageANDROID;
-    if (!strcmp(name, "vkQueueSignalReleaseImageANDROID"))
-        return (PFN_vkVoidFunction)vkQueueSignalReleaseImageANDROID;
+#define ENTRY(command) {#command, (PFN_vkVoidFunction)command}
+    static const struct { const char *name; PFN_vkVoidFunction function; } entries[] = {
+        ENTRY(vkGetPhysicalDeviceImageFormatProperties2), ENTRY(vkCreateDevice), ENTRY(vkDestroyDevice),
+        ENTRY(vkDeviceWaitIdle), ENTRY(vkEnumerateDeviceExtensionProperties), ENTRY(vkCreateImage), ENTRY(vkDestroyImage),
+        ENTRY(vkAcquireImageANDROID), ENTRY(vkQueueSignalReleaseImageANDROID),
+    };
+#undef ENTRY
+    for (size_t i = 0; name && i < sizeof entries / sizeof entries[0]; ++i)
+        if (!strcmp(entries[i].name, name)) return entries[i].function;
     return NULL;
 }

@@ -12,8 +12,8 @@
 //
 // This program asks for the core names the way the Android loader hands them
 // over, and checks:
-//   * without the extension, vkCreateRenderPass2 is still refused
-//     (VK_ERROR_FEATURE_NOT_PRESENT): the gate stays;
+//   * without the extension, vkGetDeviceProcAddr answers NULL for vkCreateRenderPass2, and the library's own symbol,
+//     which always exists, refuses the call (VK_ERROR_FEATURE_NOT_PRESENT): the gate stays;
 //   * with it, vkCreateRenderPass2 (device command), vkCmdBeginRenderPass2 /
 //     vkCmdEndRenderPass2 (command-buffer commands) and, when the device has
 //     VK_KHR_synchronization2, vkQueueSubmit2 (queue command) run, and the
@@ -103,9 +103,8 @@ static uint32_t memory_type(VkPhysicalDevice phys, uint32_t bits, VkMemoryProper
     return UINT32_MAX;
 }
 
-// A one-subpass colour pass through the core name of vkCreateRenderPass2.
-static VkResult create_pass2(VkDevice device, VkRenderPass* pass) {
-    DPROC(device, vkCreateRenderPass2);
+// A one-subpass colour pass through `vkCreateRenderPass2`, by default the device's entry for the core name.
+static VkResult create_pass2_with(PFN_vkCreateRenderPass2 vkCreateRenderPass2, VkDevice device, VkRenderPass* pass) {
     if (!vkCreateRenderPass2) return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkAttachmentDescription2 att = {0};
     att.sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
@@ -146,6 +145,10 @@ static VkResult create_pass2(VkDevice device, VkRenderPass* pass) {
     *pass = VK_NULL_HANDLE;
     return vkCreateRenderPass2(device, &rpci, NULL, pass);
 }
+static VkResult create_pass2(VkDevice device, VkRenderPass* pass) {
+    DPROC(device, vkCreateRenderPass2);
+    return create_pass2_with(vkCreateRenderPass2, device, pass);
+}
 
 int main(void) {
     void* vk = dlopen_bf("libvulkan.so.1", 1 /* RTLD_LAZY */);
@@ -184,7 +187,8 @@ int main(void) {
     CHECK(plain != VK_NULL_HANDLE, "vkCreateDevice without extensions");
     if (!plain) return 1;
     VkRenderPass refused = VK_NULL_HANDLE;
-    r = create_pass2(plain, &refused);
+    CHECK(!gdpa(plain, "vkCreateRenderPass2"), "vkGetDeviceProcAddr has no vkCreateRenderPass2 without the extension");
+    r = create_pass2_with((PFN_vkCreateRenderPass2)dlsym_bf(vk, "vkCreateRenderPass2"), plain, &refused);
     CHECK(r == VK_ERROR_FEATURE_NOT_PRESENT && refused == VK_NULL_HANDLE,
           "vkCreateRenderPass2 refused without VK_KHR_create_renderpass2");
     {

@@ -87,27 +87,24 @@ public:
     // These mirror GraphicThunk's flags so the same dispatch logic works.
     static constexpr uint8_t THUNK_RET_STRING    = 1u << 0;
     static constexpr uint8_t THUNK_SHADER_SOURCE = 1u << 1;
-    static constexpr uint8_t THUNK_MIXED_FP      = 1u << 2;
     static constexpr uint8_t THUNK_GET_PROC      = 1u << 3;
     static constexpr uint8_t THUNK_PROXY         = 1u << 4;
     static constexpr uint8_t THUNK_VULKAN        = 1u << 5;
-    static constexpr uint8_t THUNK_DOUBLE        = 1u << 6;
     static constexpr uint8_t THUNK_ANDROID_WINDOW = 1u << 7;
  private:
     std::unique_ptr<DisplayThunkImpl> impl_;
-    void register_function_(const std::string& lib,
-                            const std::string& sym,
-                            void* host_fn,
-                            uint16_t pointer_args = 0,
-                            uint8_t n_stack = 0,
-                            uint8_t n_float = 0,
-                            uint8_t flags = 0,
-                            const thunk::Spec* spec = nullptr);
+    void register_function_(const char* const* sonames, uint32_t n_sonames, const thunk::Spec& spec, void* host_fn,
+                            uint16_t pointer_args, uint8_t n_stack, uint8_t flags);
     void write_trampoline_(Memory& mem, uint64_t addr, uint32_t sym_id);
     void register_known_symbols_();
     uint64_t proxy_dispatch_(CPU& cpu, const std::string& sym_name);
     void deliver_wl_events_(CPU& cpu);
-    bool vk_dispatch_(CPU& cpu, const SymbolEntry& entry, bool trace);
+    int64_t display_call_(CPU& cpu, const SymbolEntry& entry, bool trace);
+    void vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace);  // VulkanCall.cpp
+    void vk_arm_(CPU& cpu, const SymbolEntry& entry, bool trace);   // Vulkan.cpp, with these three
+    void vk_free_memory_(CPU& cpu, void* host_fn);
+    void vk_map_memory_(CPU& cpu, void* host_fn, bool map2, bool trace);
+    void vk_unmap_memory_(CPU& cpu, void* host_fn, bool unmap2);
     DisplayProxy* proxy();
 };
 } // namespace arm64emu

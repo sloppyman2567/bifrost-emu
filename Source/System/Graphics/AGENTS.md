@@ -20,26 +20,31 @@
   `make opgen-thunk`; host symbols fall back from `dlsym` to `eglGetProcAddress`. `dlsym(RTLD_DEFAULT)` finds GL only because
   `register_known_symbols_` loads libGL `RTLD_GLOBAL`: nothing names GL at link time, so a toolchain that defaults to
   `--as-needed` (Ubuntu's) drops `-lGL`, and raw lookups then miss (`glMapBuffer` returned NULL).
-- `vkcoverage.py` generates the core-Vulkan rows `thunk_dp.txt` is missing from
-  `vk.xml`: `VK_CMD_DEEP`/`_OUT` when `vkmarshalgen.py` has a plan (nested guest
-  pointers staged), plain `VULKAN` when every pointer pointee is pointer-free
-  (recursively, function pointers and `pNext` included), and `f` args only for
-  the mixed shapes `Dispatch.cpp` forwards verbatim. Fixed C array parameters
-  (`const float blendConstants[4]`) decay to pointers and must be `p`. Commands
-  that need a hand arm (OUT struct writeback, template payloads, uncounted
-  `void*`) are printed with the reason; `vkxmlcheck.py` fails a DEEP row whose
-  command has no generated plan. Regenerate with `make vkcoverage`, then `make
-  vkmarshal opgen-thunk`. The same rule binds hand rows: `vkxmlcheck.py` fails a `VULKAN` row
-  whose pointees carry pointers (`vkcoverage.plain_safe`: `pNext`, arrays, function pointers)
-  unless `HAND_ARMS` names the arm that marshals it. Such a command gets a plan in
-  `vkmarshalgen.py` (`CMD_CREATE_PLANS`, `CMD_STRUCT_IO_PLANS`, or `CMD_NULLIFY_PLANS` for an
-  allocator-only destroy) and `VK_CMD_DEEP`/`VK_CMD_DEEP_OUT`. Plain `VULKAN` copies only the top
-  struct, so a `pNext` chain reached RADV as a guest pointer (`vkCreateImageView`). The rule covers `-`
-  rows as well. Struct descriptors size each pointer member's elements from vk.xml (`vkxml.py`): a
-  counted `void*` is a byte buffer and enums/flags use their own size, never a pointer's 8.
-- `vkAllocateMemory` stages its `pNext` chain but keeps only structs whose meaning survives the bridge
+- Vulkan commands come from `vk.xml`, not from hand lists. `vkmarshalgen.py` derives for each one what every pointer
+  argument is (`VkPlanRef`), and for each struct where its pointers are (`VkFieldDesc`, with 8,089 of the registry's sizes
+  and offsets once checked against `vulkan_core.h`); it also emits the alias, `sType` and hidden-extension tables.
+  `vkcoverage.py` writes the matching `VULKAN` rows of `thunk_dp.txt`. A command the plans cannot express goes into
+  `vkmarshalgen.HAND_ARMS` with the reason, gets a `VK_ARM` row written by hand and a case in `DisplayThunk/Vulkan.cpp`.
+  After a registry update run `make vkmarshal`, `make vkcoverage`, then `make opgen-thunk` (one after the other: each reads
+  what the one before wrote), and `vkmarshalgen.py --verbose` for what is not served and why.
+- A device extension is announced only when all its commands and chained structs can cross: an app calls what an announced
+  extension adds without checking for NULL. `kVkHiddenExtensions` is generated from that rule plus
+  `vkmarshalgen.HIDDEN_EXTENSIONS`, and `vkEnumerateDeviceExtensionProperties` leaves them out of the count and the list
+  alike. Hidden today for a reason worth removing: the `*_fd` extensions (guest descriptors are not host descriptors), video
+  codecs (struct layouts from another registry), `VK_EXT_device_generated_commands` (a union of pointers).
+- `DisplayThunk/VulkanCall.cpp` runs every planned command: device and host function, arguments through `VkMarshal`, the
+  bridge's own work before and after, chosen by `VkCmd`. A recording thread makes thousands of these calls per frame, so no
+  string is compared and no lock taken there, and ordinary calls allocate nothing; `VulkanHandleMap` is the lookup for it.
+- `VkMarshal` (`VulkanStaging.*`) gives the driver guest memory where it is and copies only a struct with a non-null pointer
+  in it. There are no length limits, only bounds that catch corrupt input. A chained struct with an unknown `sType` is left
+  out and the rest of the chain goes on. `VkMarshal(..., rewrite=true)` copies everything, for a caller that changes the
+  arguments (ASTC, `vkAllocateMemory`): without it a change would land in the app's own memory. After the call `publish()`
+  copies results back around the pointers, on every result code: `VK_INCOMPLETE` and `VK_PIPELINE_COMPILE_REQUIRED` write
+  outputs too.
+- `vkAllocateMemory` keeps only chained structs whose meaning survives the bridge
   (dedicated, allocate flags, priority, capture address); import/export structs carry guest fds or
-  pointers and are dropped.
+  pointers and are dropped. Acceleration structure and micromap work on the CPU is refused, and the features that announce it
+  read as missing: its unions hold host pointers.
 - The Android guest's Vulkan *driver* is `Guest/Android/Adapters/vulkan_hal.c`,
   built as `managed/vulkan.bifrost.so` and installed at
   `/vendor/lib64/hw/vulkan.bifrost.so` with `ro.hardware.vulkan=bifrost`. It is
@@ -55,46 +60,25 @@
   memfd the host driver cannot import, so it copies through a host-visible
   staging buffer (cached memory first: the CPU reads it back every frame)
   inside the loader's acquire/release fences and semaphores.
+  Every dispatchable handle the guest holds is an object of this module, so a command that carries one anywhere but in
+  a plain argument (array, struct, object number of a debug name or private data) needs a function in `vulkan_handles.c`;
+  the generated shims unwrap plain arguments and send an alias to the core command's function. Physical devices and queues
+  keep one object per host handle. The bridge submits to the app's queue from `vkAcquireImageANDROID`, which the app may
+  call from any thread, so every use of a queue takes its lock (`bf_vk_lock_queue`). `test_android_bionic.sh` runs
+  `android_vulkan_hal`, which plays the loader and takes a window's buffer through the bridge.
   `vkCreateImage` strips `VkNativeBufferANDROID`, creates an ordinary host image
   with its own memory and remembers the gralloc layout; destroy the image
   before freeing that memory. Keep the copy serialized (`copy_mutex`). After an image's first release the acquire
   upload is skipped (`host_current`): the host image already holds what the release wrote into the gralloc buffer and
   the compositor only reads it, so an empty submission signals the loader's semaphore and fence. Anything that starts
   writing a swapchain buffer from outside must clear that flag.
-- The instance `apiVersion` the guest requested (`VkApplicationInfo.apiVersion`,
-  offset 44, read at `vkCreateInstance` before pointer translation) bounds the core
-  device commands the host may call by their core names: for a newer one
-  `vkGetDeviceProcAddr` may answer NULL and the loader slot is null, so the host dies at
-  `pc=0` (seen with `vkGetBufferMemoryRequirements2` on a 1.0 instance and `vkMapMemory2`,
-  1.4 core, on a 1.1 one). Android's loader hands the guest the core name for an alias
-  (`vkCreateRenderPass2KHR` arrives as `vkCreateRenderPass2`), so such a call is legal
-  when the device enabled the extension that adds it. `DisplayThunkImpl::vk_version_allows`
-  (`DisplayThunk/VulkanExtensionRoutes.cpp`) decides, from the generated `vk_core_version`
-  and `kVkExtensionAliases` tables: a covered command keeps its entry; a newer one goes to
-  `vkGetDeviceProcAddr(device, alias)`, resolved at `vkCreateDevice` for each enabled
-  extension; without a route a `VkDevice` command is refused with
-  `VK_ERROR_FEATURE_NOT_PRESENT` and a command-buffer or queue command keeps its core entry
-  (they were never gated). The device of a command buffer or queue is recorded at
-  `vkAllocateCommandBuffers` / `vkGetDeviceQueue(2)`. `Dispatch::dispatch` and the
-  `vkMapMemory2`/`vkUnmapMemory2` arms (which run before it) both ask. Instance commands
-  are not gated. The bound is the version of the instance the device was created from, not the
-  latest `vkCreateInstance`'s: it is kept from the instance's handle and the physical devices
-  `vkEnumeratePhysicalDevices` returned (`vk_instance_versions_`, `vk_physical_owner_`) when the
-  device is created, and dropped at `vkDestroyDevice` / `vkDestroyInstance`. A probe instance that
-  asks for 1.3 and is destroyed (Umamusume JP) once made a 1.1 device's `vkCreateRenderPass2` go by
-  its core name, to a null loader slot (`pc=0`). A device whose instance is not known (a physical
-  device from `vkEnumeratePhysicalDeviceGroups`) takes the latest create's version. The version
-  bound is a prediction, so the driver's own answer decides last: for a device the thunk made, a core
-  command is called by its core name only when `vkGetDeviceProcAddr(device, name)` is non-NULL (asked
-  once per device and command, `vk_driver_has_`). If it is NULL the call goes to the extension's
-  entry (`vk_driver_alias`) or is refused with `VK_ERROR_FEATURE_NOT_PRESENT`, which includes a
-  command-buffer or queue command that used to keep its core entry; a miss of the bound is an error
-  code, not a game dead at `pc=0`. `test_vulkan`
-  covers the 1.4 path and the rejection on a 1.0 instance; `vulkan_extension_alias` covers routed
-  device, command-buffer and queue commands on a 1.1 instance, the rejection without the
-  extension, a 1.3 probe instance made and destroyed while the 1.1 device lives, and a device from a
-  device group (bound by the latest create, 1.3, with no core entry from the driver) that still
-  reaches the command through the extension.
+- `DisplayThunk/VulkanHostFunctions.cpp` decides which host function a command reaches; its header has the rules. A 1.0
+  command uses the loader's export. Any other is asked of the driver once per device (`VulkanDevice::functions`): its core
+  name when the device's instance covers it, else the alias of an extension the device enabled, else it is refused
+  (`VK_ERROR_FEATURE_NOT_PRESENT`, or 0), and `vkGetDeviceProcAddr` answers NULL for it. A core name beyond the instance's
+  version may be a null loader slot, a host death at `pc=0`. The version is that of the instance the device was made from,
+  not of the latest `vkCreateInstance`: a 1.3 probe instance (Umamusume JP) must not change a 1.1 device. Covered by
+  `test_vulkan` (1.4 commands, a 1.0 instance) and `vulkan_extension_alias`.
 - GL binding state is per context. `GraphicThunkImpl::tracker()` returns the
   calling thread's current EGL context's `GLStateTracker` (switched after a
   successful `eglMakeCurrent`), else the default tracker for SDL/GLFW GL.
@@ -163,20 +147,16 @@
   pointer only (the handler allocates and locks nothing). A new host-API dispatcher marks its
   calls the same way.
   Guest callback pointers require guest runners, not host function invocation.
-  Stage Vulkan storage before taking pointers into it; reallocation invalidates
-  those pointers. Preserve deep-marshalling bounds and layout checks.
-- The driver validates nothing before it dereferences a handle, so `DisplayThunk/Dispatch.cpp` vets
-  the ones a null or stale value makes fatal. Descriptor sets, command buffers, render passes and
-  framebuffers are registered where their create writes the handle back to the guest (they are
-  OUT-handle refs) and dropped again by their destroy, so a dead handle reads as dead. A descriptor
-  set or command buffer the guest never received is dropped with a warn; a `VkRenderPassBeginInfo`
+- The driver validates nothing before it dereferences a handle, so `DisplayThunk/VulkanCall.cpp` vets
+  the ones a stale value makes fatal. Descriptor sets, command buffers, render passes and
+  framebuffers are registered after the call that makes them and dropped by their destroy, so a dead
+  handle reads as dead. A command on an unknown command buffer, and a bind of an unknown descriptor set (a null one
+  is legal), is dropped with a warning; a `VkRenderPassBeginInfo`
   whose `renderPass` or `framebuffer` is null or unregistered skips
   `vkCmdBeginRenderPass`/`vkCmdBeginRenderPass2` and stops recording on that command buffer until
   `vkBeginCommandBuffer`, a reset or a free — RADV faults at `renderPass+0x48` and then at `+0x60` in
   `vkCmdEndRenderPass`, so skipping only the begin moves the crash instead of removing it. The
-  registry is complete because `vkGetDeviceProcAddr` answers registered rows only, on the desktop path
-  and through the Android ICD shim alike. Covered by `vulkan_null_renderpass`; a handle created on a
-  path that skips the thunk would read as stale, and the warn says so.
+  registry is complete because the guest can only call the thunk's own commands. Covered by `vulkan_null_renderpass`.
 - Vulkan maps are placed when the device allows it (`DisplayThunk/VulkanPlacedMemory.cpp`):
   `vkCreateDevice` adds `VK_EXT_map_memory_placed` + `VK_KHR_map_memory2` when the host has
   `memoryMapPlaced` and `memoryUnmapReserve` (alignment at most a page; a refused create is

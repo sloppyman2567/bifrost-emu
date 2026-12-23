@@ -30,6 +30,11 @@ public:
         kResetCommandPool, kDestroyCommandPool, kExecuteCommands, kGetDeviceQueue, kGetDeviceQueue2,
     };
     static uint8_t hook_for(const std::string& name);
+    // Whether before() changes the arguments' structs, which must then be copies of the guest's.
+    static constexpr bool rewrites(uint8_t hook) {
+        return hook == kCreateDevice || hook == kImageFormatProperties2 || hook == kCreateImage || hook == kCreateImageView ||
+               hook == kCopyBufferToImage || hook == kCopyBufferToImage2;
+    }
 
     // The ASTC image a vkCreateImage call is making, carried from before() to after().
     struct ImageInfo {
@@ -48,7 +53,7 @@ public:
     explicit VulkanAstc(DisplayThunkImpl& impl);
     ~VulkanAstc();
 
-    // Runs before the host call, on staged (host-memory) arguments. False: do not call the host; reply with
+    // Runs before the host call, on host-memory arguments. False: do not call the host; reply with
     // call.result.
     bool before(uint8_t hook, uint64_t* args, Call& call);
     // Runs after the host call.

@@ -461,7 +461,9 @@ void Emulator::thunk_syscall(CPU& cpu, uint32_t sym_id) {
     cpu.last_svc_pc = cpu.pc;
     cpu.last_thunk_sym = sym_id;
     cpu.has_last_svc = true;
-    auto* gthunk = graphics_.thunk();
+    // The id's bank is the display thunk's (Vulkan records thousands of commands per frame): the others need not be asked.
+    const bool display = (sym_id & DisplayThunk::ID_MASK) == DisplayThunk::ID_BASE;
+    auto* gthunk = display ? nullptr : graphics_.thunk();
     if (gthunk && gthunk->enabled()) {
         int64_t r = gthunk->dispatch(cpu, sym_id);
         if (r == 0) return;                 // handled
@@ -470,7 +472,7 @@ void Emulator::thunk_syscall(CPU& cpu, uint32_t sym_id) {
             return;
         }
     }
-    auto* athunk = graphics_.audio_thunk();
+    auto* athunk = display ? nullptr : graphics_.audio_thunk();
     if (athunk && athunk->enabled()) {
         int64_t r = athunk->dispatch(cpu, sym_id);
         // AudioThunk arms return the REAL guest x0 value (0 is a

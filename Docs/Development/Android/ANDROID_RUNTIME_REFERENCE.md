@@ -4227,14 +4227,15 @@ guest object — word 0 is the loader's dispatch slot, word 1 the host handle
 (`Guest/Android/Include/vulkan_dispatchable.h`).
 
 `vulkan_handles.c` owns the commands that create, destroy or carry those
-handles (instance/device/queue/command-buffer creation and destruction, the
-physical-device enumerations and `vkQueueSubmit`/`vkQueueSubmit2`/
-`vkCmdExecuteCommands`, whose command-buffer arrays are translated). Every other
-command is a generated entry point: the adapter builder derives one per `vk.xml`
-command and, where the first parameter is dispatchable, replaces it with word 1
-before jumping to the host thunk; `bf_vk_shim` hands those addresses out by name.
-No marshalling lives in the guest — the existing Vulkan rows still stage guest
-structures. The module negotiates ICD interface version 4; version 5 would
+handles: instance, device, queue and command-buffer creation and destruction, the
+physical-device enumerations, `vkQueueSubmit`/`vkQueueSubmit2`/
+`vkCmdExecuteCommands`, whose command-buffer arrays are translated, and the commands that
+name an object by number (debug names and tags, private data). Physical devices and queues keep one object per host
+handle. Every other command is a generated entry point: the adapter builder derives one per `vk.xml`
+command, replaces its dispatchable arguments with word 1 and
+jumps to the host thunk; `bf_vk_shim` hands those addresses out by name. An alias (`vkQueueSubmit2KHR`) reaches the same
+function as its core name. `vkGetDeviceProcAddr` answers NULL for a command the host device does not have.
+No marshalling lives in the guest. The module negotiates ICD interface version 4; version 5 would
 require `vk_icdEnumerateAdapterPhysicalDevices`. Device groups that list their
 members explicitly are rejected with `VK_ERROR_FEATURE_NOT_PRESENT` rather than
 forwarded untranslated.

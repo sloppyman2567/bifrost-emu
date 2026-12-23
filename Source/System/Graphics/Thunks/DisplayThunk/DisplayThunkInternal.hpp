@@ -5,13 +5,15 @@
 #include "System/Graphics/Thunks/DisplayThunk.hpp"
 #include "System/Graphics/Thunks/VulkanMappedSync.hpp"
 #include "System/Graphics/Thunks/DisplayThunk/VulkanAstc.hpp"
+#include <vulkan/vulkan_core.h>
 #include "System/Graphics/Thunks/GraphicThunk.hpp"  // for SYSCALL_NUMBER
 #include "System/Graphics/Display/DisplayProxy.hpp"
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Graphics/Thunks/ThunkCommon.hpp" // shared SymbolEntry (single definition — see header)
 #include "Generated/ThunkTable.hpp"  // symbol signature table (single source of truth)
 #include "Generated/WaylandTable.hpp"     // wayland protocol message signatures (wlgen)
-#include "Generated/VulkanMarshal.hpp" // VK_CMD_DEEP: generated deep-marshal descriptors
+#include "System/Graphics/Thunks/DisplayThunk/VulkanHandleMap.hpp"
+#include "System/Graphics/Thunks/DisplayThunk/VulkanStaging.hpp"
 #include "System/Core/DebugFlags.hpp"    // dbg() — cached trace gates (BIFROST_THUNK_TRACE)
 #include "System/Core/CPU.hpp"
 #include "System/Memory/Memory.hpp"
@@ -28,6 +30,13 @@
 #include <unordered_set>
 #include <vector>
 namespace arm64emu {
+// A host VkDevice the guest created.
+struct VulkanDevice {
+    uint64_t handle = 0;
+    uint32_t version = 0x0100;                  // of the instance it was created from, (major << 8) | minor
+    std::unordered_set<std::string> extensions; // enabled
+    std::atomic<void*> functions[thunk::kVkCommandCount] = {};  // vk_host_function's answers, by VkCmd
+};
 struct DisplayThunkImpl {
     bool   enabled = false;
     Memory* mem    = nullptr;
@@ -38,6 +47,11 @@ struct DisplayThunkImpl {
     struct LibTable {
         std::string lib;
         std::vector<SymbolEntry> entries;
+        std::unordered_map<std::string, uint32_t> by_name;  // index into entries
+        const SymbolEntry* find(const std::string& name) const {
+            const auto it = by_name.find(name);
+            return it == by_name.end() ? nullptr : &entries[it->second];
+        }
     };
     std::vector<LibTable> libs_;
     std::vector<std::pair<uint32_t, uint32_t>> id_to_idx_;
@@ -119,83 +133,69 @@ struct DisplayThunkImpl {
     void vk_placed_release_device(uint64_t device);
     // Says once per distinct reason why a map keeps its bounce.
     static void vk_placed_note(const char* reason);
-    // Handle registry for stale-handle fail-closed validation (vkquake:
-    // single corrupt bind/cmd per ~10k good calls after 30+ good frames).
-    // Every guest-visible descriptor set / command buffer is born in our
-    // dispatch (alloc OUT writeback), so the registry is complete; a use
-    // of an unknown handle is a stale/UAF handle → skip/empty the call
-    // with a loud warn instead of segfaulting the host driver.
-    std::unordered_set<uint64_t> vk_desc_sets_;
-    std::unordered_set<uint64_t> vk_cmd_bufs_;
-    // Render passes and framebuffers, the two handles a begin-render-pass
-    // hands to the driver without any validation of its own. Created in
-    // vkCreateRenderPass(2) / vkCreateFramebuffer (OUT-handle refs) and
-    // removed again by their destroy, so a handle that is gone reads as
-    // stale instead of looking like a live one.
-    std::unordered_set<uint64_t> vk_render_passes_;
-    std::unordered_set<uint64_t> vk_framebuffers_;
-    // Command buffers whose vkCmdBeginRenderPass was refused (null render
-    // pass or framebuffer): they have no pass to end or draw into, and the
-    // driver faults on the matching end/draw. Every later record call on
-    // them is skipped until vkBeginCommandBuffer (or a reset/free) clears
-    // the entry.
+    // Handles a driver dereferences without a check: a null, destroyed or corrupt one would end the host process, so the
+    // calls that use them look here first (VulkanCall.cpp). Every such handle is made by a command the thunk serves.
+    VulkanHandleMap vk_desc_sets_;
+    VulkanHandleMap vk_render_passes_;
+    VulkanHandleMap vk_framebuffers_;
+    // The objects a command's device is found from; the value is the VulkanDevice.
+    VulkanHandleMap vk_device_handles_;
+    VulkanHandleMap vk_queues_;
+    VulkanHandleMap vk_command_buffers_;
+    // Command buffers whose vkCmdBeginRenderPass was refused (null render pass or framebuffer): they have no pass to end
+    // or draw into, and the driver faults on the matching end or draw. Nothing more is recorded on them until
+    // vkBeginCommandBuffer, a reset or a free. The count spares the common case the lock.
     std::unordered_set<uint64_t> vk_cmd_no_pass_;
-    std::mutex vk_handles_mu;
+    std::atomic<size_t> vk_no_pass_count_{0};
+    std::mutex vk_no_pass_mu;
+    void vk_no_pass_set(uint64_t command_buffer) {
+        std::lock_guard<std::mutex> g(vk_no_pass_mu);
+        vk_cmd_no_pass_.insert(command_buffer);
+        vk_no_pass_count_.store(vk_cmd_no_pass_.size(), std::memory_order_relaxed);
+    }
+    void vk_no_pass_clear(const uint64_t* command_buffers, size_t count) {
+        if (!vk_no_pass_count_.load(std::memory_order_relaxed)) return;
+        std::lock_guard<std::mutex> g(vk_no_pass_mu);
+        for (size_t i = 0; i < count; i++) vk_cmd_no_pass_.erase(command_buffers[i]);
+        vk_no_pass_count_.store(vk_cmd_no_pass_.size(), std::memory_order_relaxed);
+    }
+    bool vk_no_pass(uint64_t command_buffer) {
+        if (!vk_no_pass_count_.load(std::memory_order_relaxed)) return false;
+        std::lock_guard<std::mutex> g(vk_no_pass_mu);
+        return vk_cmd_no_pass_.count(command_buffer) != 0;
+    }
     // Cached host vkUnmapMemory (resolved in register_known_symbols_ from
     // the VK family handle). The map/unmap/free arms need it directly:
     // calling the MAP arm's own entry.host_fn as a 2-arg unmap invokes
     // vkMapMemory with garbage regs (ppData write through a garbage
     // pointer). Written once before initialized=true; never rewritten.
     void* vk_unmap_host_ = nullptr;
-    // Guest instance API version, requested through VkApplicationInfo at
-    // vkCreateInstance, encoded (major << 8) | minor. A device-level core
-    // command newer than its device's instance must not be called by its core
-    // name (the driver may give the loader a null slot for it, and the host
-    // dies at pc=0); vk_version_allows decides what such a call reaches.
-    // This is the most recent create's: the bound of a device whose own
-    // instance is not known (see below).
-    uint32_t vk_instance_api_version_ = 0x0100u;   // 1.0
-    // The bound of a device is the version of the instance it was created
-    // from, kept from vkCreateDevice to vkDestroyDevice. An engine may create
-    // a second instance to probe (Umamusume JP asks for 1.3 and destroys it)
-    // while a device of its 1.1 instance lives on. All under vk_routes_mu.
-    std::unordered_map<uint64_t, uint32_t> vk_instance_versions_;  // instance → encoded apiVersion
-    std::unordered_map<uint64_t, uint64_t> vk_physical_owner_;     // physical device → the instance that enumerated it
-    std::unordered_map<uint64_t, uint32_t> vk_device_versions_;    // device → its instance's version
-    // What the driver itself says: vkGetDeviceProcAddr(device, core name) is NULL when the loader's slot for the command
-    // is null, and calling the core entry then dies at pc=0. The version bound above predicts that; this is the check that
-    // cannot be wrong. Asked once per device and command, under vk_routes_mu, and dropped with the device.
-    std::unordered_map<uint64_t, std::unordered_map<std::string, bool>> vk_driver_has_;  // device → command → has a core entry
-    // Extension routes (VulkanExtensionRoutes.cpp). A core command newer than
-    // the instance reaches the host through an extension the device enabled,
-    // by that extension's name (vkCreateRenderPass2 on a 1.1 instance with
-    // VK_KHR_create_renderpass2 → vkGetDeviceProcAddr(device,
-    // "vkCreateRenderPass2KHR")). Android's loader hands the guest the core
-    // name for the alias, so the host sees only the core name.
-    std::unordered_map<uint64_t, std::unordered_map<std::string, void*>> vk_routes_;  // device → command → entry
-    std::unordered_map<uint64_t, uint64_t> vk_route_owner_;  // command buffer / queue → device
-    std::mutex vk_routes_mu;
-    // After a successful vkCreateDevice: `info` is the host VkDeviceCreateInfo
-    // the device was created with, on `physical_device`.
-    void vk_routes_register(uint64_t device, uint64_t physical_device, const uint8_t* info);
-    // vkCreateInstance's handle with the version it asked for; the physical
-    // devices vkEnumeratePhysicalDevices gave for an instance; vkDestroyInstance.
+    // Instances, physical devices and devices (VulkanHostFunctions.cpp), under vk_objects_mu.
+    std::mutex vk_objects_mu;
+    std::atomic<uint32_t> vk_instance_api_version_{0x0100};        // what the latest vkCreateInstance asked for
+    std::unordered_map<uint64_t, uint32_t> vk_instance_versions_;  // instance -> what it asked for
+    std::unordered_map<uint64_t, uint64_t> vk_physical_owner_;     // physical device -> the instance that enumerated it
+    std::unordered_map<uint64_t, std::unique_ptr<VulkanDevice>> vk_devices_;
     void vk_instance_created(uint64_t instance, uint32_t version);
     void vk_physical_devices_noted(uint64_t instance, const uint64_t* devices, uint32_t count);
     void vk_instance_released(uint64_t instance);
-    // Whether the driver gave `device` a core entry for `command` (true when it cannot be asked), and the entry of the
-    // extension that adds the command, found by asking when the core entry is missing (nullptr: none).
-    bool vk_driver_has(uint64_t device, const std::string& command);
-    void* vk_driver_alias(uint64_t device, const std::string& command);
-    void vk_routes_release(uint64_t device);
-    void vk_routes_note_owned(uint64_t device, const uint64_t* objects, uint32_t count);
-    void vk_routes_forget_owned(const uint64_t* objects, uint32_t count);
-    // False when the call must be refused (VK_ERROR_FEATURE_NOT_PRESENT): a
-    // VkDevice command newer than the instance that no enabled extension
-    // adds. Otherwise `host_fn` is what to call: unchanged, or the extension
-    // entry. A command-buffer or queue command without a route keeps its
-    // core entry, as before these were routed.
-    bool vk_version_allows(const std::string& command, uint64_t object, void** host_fn, bool trace);
+    void vk_device_created(uint64_t device, uint64_t physical_device, const VkDeviceCreateInfo& info);
+    void vk_device_released(uint64_t device);
+    // The device of a VkDevice, VkQueue or VkCommandBuffer; nullptr when the thunk did not see it made.
+    VulkanDevice* vk_device_of(thunk::VkObject kind, uint64_t object) const;
+    // The host function for a command on `object`, its first argument; `device` is that object's when already known.
+    // nullptr: the command must be refused.
+    void* vk_host_function(const SymbolEntry& entry, uint64_t object, VulkanDevice* device = nullptr);
+    void* vk_ask_device(const SymbolEntry& entry, const VulkanDevice& device) const;
+    void* vk_ask_instance(const char* command, uint64_t instance) const;
+    // The row that serves a command or one of its aliases; nullptr for neither.
+    size_t vk_table_ = 0;  // libvulkan's place in libs_
+    const SymbolEntry* vk_symbol(const char* name) const {
+        const LibTable& table = libs_[vk_table_];
+        if (const SymbolEntry* entry = table.find(name)) return entry;
+        const char* target = thunk::vk_alias_target(name);
+        return target ? table.find(target) : nullptr;
+    }
     // Live bytes available at guest addr inside a tracked allocation.
     // Untracked bases (stack/brk/elf via map_range) are allowed up to the
     // next tracked neighbor so a write never sprays into tracked heap.
@@ -267,79 +267,6 @@ struct DisplayThunkImpl {
     }
 };
 
-struct VkStage {
-    std::vector<uint8_t> buf;
-    // Reserve once up front: `alloc`/`bytes`/`guest_str*` hand out pointers
-    // into `buf.data()`, and `resize` would REALLOCATE (dangling every
-    // earlier pointer) once a later string/array grows the buffer. Every
-    // size below is capped (guest_str 511 chars, string arrays/queue
-    // arrays <= 1024/16 entries), so total staging stays well under this.
-    explicit VkStage() { buf.reserve(65536); }
-    size_t put(size_t sz, size_t align) {
-        size_t off = (buf.size() + align - 1u) & ~(align - 1u);
-        buf.resize(off + sz);
-        return off;
-    }
-    template <typename T> T* alloc() {
-        return reinterpret_cast<T*>(buf.data() + put(sizeof(T), alignof(T)));
-    }
-    void* bytes(size_t sz, size_t align) {
-        return buf.data() + put(sz, align);
-    }
-    // Copy a guest string into staging. Returns the host pointer (or
-    // nullptr when the guest pointer is 0). Short strings only — a cap of
-    // 511 chars is fine for extension / app names.
-    const char* guest_str(Memory* mem, uint64_t g) {
-        if (!g) return nullptr;
-        char tmp[512];
-        size_t n = 0;
-        try {
-            while (n + 1 < sizeof(tmp)) {
-                uint8_t c = 0;
-                mem->read(g + n, &c, 1);
-                tmp[n++] = static_cast<char>(c);
-                if (c == 0) break;
-            }
-        } catch (...) { /* unmapped — truncate */ }
-        tmp[n] = 0;
-        size_t off = put(n + 1, 1);
-        std::memcpy(buf.data() + off, tmp, n + 1);
-        return reinterpret_cast<const char*>(buf.data() + off);
-    }
-    // Copy a guest array of `count` char* into staging, re-pointing each
-    // string into the staging buffer. Returns the host array pointer (or
-    // nullptr when the guest array / count is 0).
-    const char** guest_str_array(Memory* mem, uint64_t arr, uint32_t count) {
-        if (!arr || count == 0 || count > 1024) return nullptr;
-        const char** out = reinterpret_cast<const char**>(
-            bytes(static_cast<size_t>(count) * sizeof(const char*), 8));
-        for (uint32_t i = 0; i < count; i++) {
-            uint64_t p = 0;
-            try { mem->read(arr + static_cast<uint64_t>(i) * 8u, &p, 8); }
-            catch (...) { p = 0; }
-            out[i] = guest_str(mem, p);
-        }
-        return out;
-    }
-};
-
-// VK_CMD_DEEP staging limits (VulkanStaging.cpp).
-constexpr size_t kVkDeepMaxElems = 1024;
-constexpr size_t kVkDeepMaxBytes = 4u << 20;   // 4 MiB staging cap
-constexpr int kVkDeepMaxPnextNodes = 8;        // chain-node cap (hand-arm parity)
-const void* vk_deep_read(Memory* mem, uint64_t g, size_t size, void* buf, size_t bufsz);
-const void* vk_deep_ptr_field(const void* elem, const thunk::VkFieldDesc& f);
-uint32_t vk_deep_count(const void* elem, const thunk::VkFieldDesc& f);
-void vk_deep_unknown_stype_once(int32_t s);
-void vk_deep_oversize_count_once(const char* name, uint8_t arg, uint64_t raw64, uint32_t masked);
-void vk_deep_misaligned_once(const char* name, uint8_t arg, uint64_t ptr);
-size_t vk_deep_guest_strlen(Memory* mem, uint64_t g);
-size_t vk_deep_size_one(Memory* mem, uint64_t guest, const thunk::VkStructDesc* d,
-                        uint32_t count, int depth, bool* ok, bool skip_pnext = false);
-void vk_deep_fill_elem(Memory* mem, VkStage& st, uint64_t guest, const thunk::VkStructDesc* d,
-                       uint8_t* out, int depth, bool skip_pnext = false);
-size_t vk_deep_chain_size(Memory* mem, uint64_t head, bool* ok, int depth = 0);
-void vk_deep_fill_chain(Memory* mem, VkStage& st, uint64_t head, void** slot, int depth = 0);
 // Proxy symbols that need an SDL window (Proxy.cpp).
 bool proxy_symbol_needs_sdl(const std::string& sym_name);
 }  // namespace arm64emu

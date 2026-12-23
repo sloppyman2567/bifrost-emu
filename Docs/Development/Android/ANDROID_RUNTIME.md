@@ -176,7 +176,8 @@ bash Scripts/Android/test_android_bionic.sh
 ```
 
 The script also rebuilds the Android adapters and runs the managed AAudio
-callback-thread test against them (`SDL_AUDIODRIVER=dummy`, no sound device).
+callback-thread test against them (`SDL_AUDIODRIVER=dummy`, no sound device), and drives the Vulkan driver module the way
+Android's loader does (skipped without a Vulkan 1.3 driver).
 `bash Scripts/Android/test_android_native_libc.sh` checks that Bionic's `memcpy`, `memmove` and `memset` run the
 host-native path ([JIT guide](../../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-memset-and-inflate)); it takes seconds.
 `bash Scripts/Android/test_android_native_inflate.sh` does the same for `inflate` in the system image's `libz.so`; it takes about

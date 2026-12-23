@@ -3,7 +3,7 @@
 // Exercises the instance/device/queue lifecycle end-to-end through the
 // thunk: dlopen(libvulkan.so.1) → vkGetInstanceProcAddr → create instance
 // (with a VkApplicationInfo + an enabled extension name, which exercises
-// the deep struct/string-array marshalling) → enumerate physical devices
+// the struct and string-array marshalling) → enumerate physical devices
 // → query properties/memory/queue families → create device (VkDeviceQueue-
 // CreateInfo array + pQueuePriorities) → get queue → wait idle → destroy.
 //
@@ -76,7 +76,7 @@ int main(void) {
 
     // ── Instance ──────────────────────────────────────────────────────
     // VkApplicationInfo with strings + an enabled extension name exercise
-    // the deep struct/string-array marshalling in the thunk.
+    // the struct and string-array marshalling in the thunk.
     // Vulkan 1.1 entry points may only be called on an instance created
     // with apiVersion >= 1.1; a 1.0 instance can leave those dispatch-table
     // slots null in the loader/driver and the call lands on address 0.
@@ -183,8 +183,7 @@ int main(void) {
     CHECK(queue != VK_NULL_HANDLE, "vkGetDeviceQueue");
 
     // ── Vulkan 1.1 struct-out queries ─────────────────────────────────
-    // These exercise the VK_CMD_DEEP_OUT plans that stage a const struct
-    // (and its pNext chain) and publish the driver's result field-wise.
+    // A const struct (with its pNext chain) goes in and the driver fills another.
     // A broken writeback shows up here as zeroed/garbage fields, and a
     // leaked host pointer would crash on the next use.
     if (props.apiVersion >= VK_API_VERSION_1_1) {

@@ -5,6 +5,10 @@
  * disconnect. Pre-bridge these were stub return-0s; now a live
  * compositor yields a real fd and clean roundtrip.
  *
+ * With a Vulkan driver it also makes a VkSurfaceKHR of the surface and asks
+ * about it: the ids the bridge hands out have to become the host's
+ * wl_display and wl_surface. Nothing is presented, so no window appears.
+ *
  * No compositor (headless CI): connect still returns a stub handle but
  * get_fd fails -> exit 77 (skip) instead of failing.
  *
@@ -15,6 +19,10 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <vulkan/vulkan_core.h>
+struct wl_display;
+struct wl_surface;
+#include <vulkan/vulkan_wayland.h>
 
 typedef uint64_t (*wl_display_connect_t)(const char*);
 typedef int      (*wl_display_fd_t)(uint64_t);
@@ -98,6 +106,52 @@ static uint64_t bifrost_dlsym(uint64_t handle, const char* name) {
     name = (T)(uintptr_t)bifrost_dlsym(h, #name); \
     if (!name) { printf("FAIL: dlsym %s\n", #name); return 1; } \
 } while (0)
+
+static int vulkan_surface(uint64_t display, uint64_t surface) {
+    const uint64_t vk = bifrost_dlopen("libvulkan.so.1", 1);
+    PFN_vkGetInstanceProcAddr gipa =
+        vk ? (PFN_vkGetInstanceProcAddr)bifrost_dlsym(vk, "vkGetInstanceProcAddr") : NULL;
+    if (!gipa) { printf("test_wayland_bridge: SKIP vulkan (no loader)\n"); return 1; }
+    VkInstance instance = VK_NULL_HANDLE;
+#define VK(name) PFN_##name name = (PFN_##name)gipa(instance, #name)
+    VK(vkCreateInstance);
+    const char* extensions[] = {"VK_KHR_surface", "VK_KHR_wayland_surface"};
+    VkInstanceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                                 .enabledExtensionCount = 2, .ppEnabledExtensionNames = extensions};
+    uint32_t n = 1;
+    VkPhysicalDevice gpu = VK_NULL_HANDLE;
+    if (vkCreateInstance(&info, NULL, &instance)) {
+        printf("test_wayland_bridge: SKIP vulkan (no Wayland driver)\n");
+        return 1;
+    }
+    VK(vkEnumeratePhysicalDevices); VK(vkCreateWaylandSurfaceKHR); VK(vkDestroySurfaceKHR); VK(vkDestroyInstance);
+    VK(vkGetPhysicalDeviceWaylandPresentationSupportKHR); VK(vkGetPhysicalDeviceSurfaceFormatsKHR);
+    VK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
+#undef VK
+    if (!vkCreateWaylandSurfaceKHR || !vkGetPhysicalDeviceWaylandPresentationSupportKHR) {
+        printf("FAIL: VK_KHR_wayland_surface has no functions\n");
+        return 0;
+    }
+    if (vkEnumeratePhysicalDevices(instance, &n, &gpu) < 0 || !gpu) return 1;
+    VkWaylandSurfaceCreateInfoKHR create = {.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+                                            .display = (struct wl_display*)display,
+                                            .surface = (struct wl_surface*)surface};
+    VkSurfaceKHR made = VK_NULL_HANDLE;
+    const VkResult r = vkCreateWaylandSurfaceKHR(instance, &create, NULL, &made);
+    if (r || !made) { printf("FAIL: vkCreateWaylandSurfaceKHR %d\n", r); return 0; }
+    uint32_t formats = 0;
+    VkSurfaceCapabilitiesKHR caps = {0};
+    const VkBool32 support =
+        vkGetPhysicalDeviceWaylandPresentationSupportKHR(gpu, 0, (struct wl_display*)display);
+    const VkResult rf = vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, made, &formats, NULL);
+    const VkResult rc = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, made, &caps);
+    printf("test_wayland_bridge: vulkan surface: support %u, %u formats, at least %u images\n",
+           support, formats, caps.minImageCount);
+    vkDestroySurfaceKHR(instance, made, NULL);
+    vkDestroyInstance(instance, NULL);
+    if (rf || rc || !formats || !caps.minImageCount) { printf("FAIL: surface queries %d %d\n", rf, rc); return 0; }
+    return 1;
+}
 
 int main(void) {
     printf("test_wayland_bridge: start\n");
@@ -292,6 +346,7 @@ int main(void) {
         }
         wl_proxy_destroy(cb);
     }
+    if (!vulkan_surface(disp, surf)) return 1;
     wl_proxy_destroy(surf);
     wl_proxy_destroy(comp);
     wl_proxy_destroy(reg);

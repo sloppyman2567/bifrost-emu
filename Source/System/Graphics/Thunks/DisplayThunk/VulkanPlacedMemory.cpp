@@ -18,7 +18,7 @@
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
 namespace arm64emu {
 namespace {
-// Vulkan values (vulkan_core.h); the host side has no Vulkan headers.
+// Vulkan values and layouts (vulkan_core.h).
 constexpr int32_t kStypeFeatures2 = 1000059000;
 constexpr int32_t kStypeProperties2 = 1000059001;
 constexpr int32_t kStypeMemoryMapInfo = 1000271000;
