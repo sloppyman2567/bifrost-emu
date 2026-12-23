@@ -2,10 +2,23 @@
   <header class="page-head">
     <h1>Changelog</h1>
     <nav class="jump" aria-label="Versions">
-      <a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+      <a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <details class="release" id="v2-2-1" open>
+  <details class="release" id="v2-2-2" open>
+    <summary>
+      <h2 id="version-2-2-2-title">Bifrost 2.2.2</h2>
+      <time datetime="2026-12-22">Dec 22, 2026</time>
+    </summary>
+    <ul>
+      <li>Games that use OpenGL ES 1, the oldest kind of Android graphics, now draw. World of Tanks Blitz used to close at its opening screen because of this, and is now playable.</li>
+      <li>Android games no longer turn black after their opening screen on X11 while the sound keeps playing. They also sit in the middle of the window at the right size, so taps land where you see them. A Steam Deck in Game Mode showed the same black screen. We haven’t tried this fix on one yet.</li>
+      <li>On X11, a see-through dialog no longer turns the game behind it black.</li>
+      <li>The text in the app library’s menus no longer gets squashed on a small screen. The menu scrolls instead.</li>
+    </ul>
+    <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.</p>
+  </details>
+  <details class="release" id="v2-2-1">
     <summary>
       <h2 id="version-2-2-1-title">Bifrost 2.2.1</h2>
       <time datetime="2026-12-22">Dec 22, 2026</time>

@@ -1,3 +1,10 @@
+bifrost-emu (2.2.2) UNRELEASED; urgency=medium
+
+  * Draw OpenGL ES 1 apps, show Android games on X11 at the right place and
+    size, and keep the text of the Asgard library's menus on small screens.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Tue, 22 Dec 2026 20:15:00 -0500
+
 bifrost-emu (2.2.1) UNRELEASED; urgency=medium
 
   * Fit the Asgard library and its app settings on small screens such as the

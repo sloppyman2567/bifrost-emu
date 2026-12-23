@@ -8,6 +8,16 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.2.2] — OpenGL ES 1 games, and a picture on X11 (2026-12-22)
+
+- Games that use OpenGL ES 1, the oldest kind of Android graphics, now draw. They used to close with `EGL_BAD_ALLOC` or
+  show nothing. World of Tanks Blitz closed at its opening screen because of this, and is now playable.
+- Android games no longer turn black after their opening screen on X11 while the sound keeps playing. They also sit in the middle of the
+  window at the right size, so taps land where you see them. A Steam Deck in Game Mode showed the same black screen. We haven't
+  tried this fix on one yet.
+- On X11, a see-through dialog no longer turns the game behind it black.
+- The text in the app library's menus no longer gets squashed on a small screen. The menu scrolls instead.
+
 ## [2.2.1] — the app library fits the Steam Deck's screen (2026-12-22)
 
 - The app library no longer cuts off or squeezes its title and buttons on a small screen, such as a Steam Deck's in Desktop
