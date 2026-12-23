@@ -372,6 +372,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             if (device_error) { ret_host(static_cast<uint64_t>(device_error)); return 0; }
             int error = ENOMEM;
             if (!mem_.mprotect_guest(a0, a1, static_cast<uint8_t>(a2), &error)) {
+                if (error == ENOMEM && a1 <= UINT64_MAX - a0) emu.invalidate_jit_range(a0, a1, CodeInvalidation::Protect);  // the part before a hole did change
                 ret_host(static_cast<uint64_t>(-static_cast<int64_t>(error)));
                 return 0;
             }
@@ -453,7 +454,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             uint64_t result = mem_.mremap_grow(old_addr, old_size, new_size,
                 (a3 & MAYMOVE) != 0, fixed ? a4 : 0);
             if (result == 0) {
-                ret_host(static_cast<uint64_t>(static_cast<int64_t>(-ENOMEM)));
+                ret_host(static_cast<uint64_t>(static_cast<int64_t>(mem_.is_mapped(old_addr, old_len) ? -ENOMEM : -EFAULT)));
                 return 0;
             }
             // A move leaves stale bytes at the old range and fresh copies

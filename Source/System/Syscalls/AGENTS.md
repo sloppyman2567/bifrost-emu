@@ -35,6 +35,10 @@
 - Whether a private futex wait was woken is `FutexSlot::wakes`, never the result of `cv.wait_until`: that says timeout for a wake that arrives
   once the time is up, and the wake is lost (`pthread_join` slept forever at a 100 ms look). Wake through `FutexSlot::wake` or `wake_all`,
   under the slot's lock, not through `cv`. The last two checks of `test_futex_timed` aim wakes at the look and at a deadline.
+- A host call's answer can be larger than the guest's buffer (`MSG_TRUNC`, an attribute's size asked with size 0). Copy the smaller of
+  the two. A `readv` is one host read, scattered afterwards: one read per buffer waits, or fails, with data already in hand.
+- `test_syscall_sequences.sh` compares random call sequences with the host kernel in the JIT, the interpreter and a `BIFROST_ROOT`. After
+  changing a file, memory, event or signal call, run it with other seeds too: `test_syscall_sequences.sh 1000 1100 500`. Leave crash dumps off.
 - An EINTR with no guest handler is not the guest's to see: Linux waits on. The dispatcher issues reads, writes, socket calls and
   locks again (`restart_unless_signalled`); child waits loop; calls with a timeout loop for the rest of it (`ppoll`,
   `pselect6`, `epoll_pwait`, the sleeps). Such a loop must leave when `Emulator::handle_eintr` returns true, which it also
@@ -166,6 +170,8 @@
   does. Returning early left the temporary mask in place and `sigsuspend_active` set, so the next frame saved that stale
   mask; with SIGSEGV in it, the thread's next fault took the forced default and ended the app. `test_signal_semantics`
   (`test_sigsuspend_ignored`) covers it.
+- A signal that a sigaction makes ignored is dropped from every queue (`discard_pending_signal`), and queues hand out the lowest
+  number first (`CPU::pop_pending`). Several at once still run one handler after the other; Linux stacks their frames, so the last runs first.
 - POSIX timers (107-111) are `GuestTimers` (`Core/Emulator/`): one host timerfd per timer, so arming, absolute times,
   intervals and expiry counts are the kernel's, and a service thread queues each expiry (`Emulator::send_timer_signal`).
   A timer keeps one signal queued; later expiries raise its overrun. A forked child inherits none and `execve` destroys

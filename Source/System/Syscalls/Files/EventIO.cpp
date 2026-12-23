@@ -359,14 +359,17 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 86: { // timerfd_settime(fd, flags, new, old) — aarch64 syscall 86
             if (!a2) { ret_err(EFAULT); return 0; }
-            int hfd = resolve_sock_fd(emu, a0);
-            if (hfd < 0) { ret_err(EBADF); return 0; }
             struct itimerspec newv;
             struct itimerspec oldv;
             newv.it_interval.tv_sec  = static_cast<time_t>(mem_.load<uint64_t>(a2));
             newv.it_interval.tv_nsec = static_cast<long>(mem_.load<uint64_t>(a2 + 8));
             newv.it_value.tv_sec     = static_cast<time_t>(mem_.load<uint64_t>(a2 + 16));
             newv.it_value.tv_nsec    = static_cast<long>(mem_.load<uint64_t>(a2 + 24));
+            const auto valid = [](const struct timespec& t) { return t.tv_sec >= 0 && t.tv_nsec >= 0 && t.tv_nsec < 1000000000; };
+            if ((static_cast<uint32_t>(a1) & ~(TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET)) || !valid(newv.it_value) ||
+                !valid(newv.it_interval)) { ret_err(EINVAL); return 0; }  // before the descriptor, as Linux does
+            int hfd = resolve_sock_fd(emu, a0);
+            if (hfd < 0) { ret_err(EBADF); return 0; }
             int r = ::timerfd_settime(hfd, static_cast<int>(a1), &newv, a3 ? &oldv : nullptr);
             if (r < 0) { ret_errno(); return 0; }
             if (a3) {

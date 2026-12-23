@@ -61,13 +61,12 @@ int MemfdNode::regenerate_() {
     return 0;
 }
 ssize_t MemfdNode::read(uint64_t off, void* buf, size_t n) {
-    if (off != UINT64_MAX) ::lseek(fd_, off, SEEK_SET);
-    ssize_t r = ::read(fd_, buf, n);
+    // A positioned read or write leaves the file position alone.
+    ssize_t r = off == UINT64_MAX ? ::read(fd_, buf, n) : ::pread(fd_, buf, n, static_cast<off_t>(off));
     return r < 0 ? -errno : r;
 }
 ssize_t MemfdNode::write(uint64_t off, const void* buf, size_t n) {
-    if (off != UINT64_MAX) ::lseek(fd_, off, SEEK_SET);
-    ssize_t r = ::write(fd_, buf, n);
+    ssize_t r = off == UINT64_MAX ? ::write(fd_, buf, n) : ::pwrite(fd_, buf, n, static_cast<off_t>(off));
     return r < 0 ? -errno : r;
 }
 ssize_t MemfdNode::lseek(int64_t off, int whence) {

@@ -56,6 +56,9 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 76: { // splice(fd_in, off_in, fd_out, off_out, len, flags)
+            // Linux checks the flags and an empty length before the descriptors.
+            if (static_cast<uint32_t>(a5) & ~0xFu) { ret_err(EINVAL); return 0; }
+            if (!a4) { ret_host(0); return 0; }
             // Resolve guest fds to host fds via FdTable.
             auto node_in = fds_.get(static_cast<int>(a0));
             int hfd_in = node_in ? node_in->host_fd() : -1;
@@ -87,6 +90,9 @@ int64_t syscall_fs_transfer(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 77: { // tee(fd_in, fd_out, len, flags)
+            // Linux checks the flags and an empty length before the descriptors.
+            if (static_cast<uint32_t>(a3) & ~0xFu) { ret_err(EINVAL); return 0; }
+            if (!a2) { ret_host(0); return 0; }
             // Both fds must be pipes. Resolve via FdTable.
             auto node_in = fds_.get(static_cast<int>(a0));
             int hfd_in = node_in ? node_in->host_fd() : -1;

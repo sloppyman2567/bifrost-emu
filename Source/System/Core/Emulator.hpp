@@ -260,6 +260,7 @@ public:
     // Claims `signo` from the process-wide set; false if another thread did. `info` receives the siginfo a
     // rt_sigqueueinfo left with it (caller_siginfo set), or SI_USER without details.
     bool take_shared_signal(int signo, CPU::PendingSig* info = nullptr);
+    void discard_pending_signal(int signo);
     bool has_linux_signalfds() const { return linux_signalfds_active_.load(std::memory_order_acquire); }
     void register_signalfd(const std::shared_ptr<yggdrasil::SignalFdNode>& node);
     void refresh_signalfds();

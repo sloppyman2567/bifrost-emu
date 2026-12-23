@@ -28,6 +28,7 @@ ssize_t ProcMemoryNode::read(uint64_t off, void* buf, size_t n) {
         }
         if (done == 0 && n > 0) return -EIO;
     } else {
+        if (at % 8 || n % 8) return -EINVAL;  // whole entries only (pagemap_read)
         if (at >= (ADDRESS_LIMIT / PAGE) * 8 || n == 0) return 0;
         // Classify the pages the read covers in one call: a scan reads one entry at a time.
         const uint64_t limit = std::min<uint64_t>(at + n, (ADDRESS_LIMIT / PAGE) * 8);
@@ -35,12 +36,10 @@ ssize_t ProcMemoryNode::read(uint64_t off, void* buf, size_t n) {
         std::vector<uint8_t> kinds(pages, 0);
         if (page_kinds_) page_kinds_(first, pages, kinds.data());
         while (static_cast<size_t>(done) < n && at + done < (ADDRESS_LIMIT / PAGE) * 8) {
-            const uint64_t byte = at + done;
-            const uint8_t kind = kinds[byte / 8 - first];
+            const uint8_t kind = kinds[(at + done) / 8 - first];
             const uint64_t entry = kind == 0 ? 0 : PM_PRESENT | (kind == 2 ? PM_FILE : PM_EXCLUSIVE);
-            const size_t skip = byte % 8, take = std::min<size_t>(8 - skip, n - done);
-            std::memcpy(static_cast<uint8_t*>(buf) + done, reinterpret_cast<const uint8_t*>(&entry) + skip, take);
-            done += static_cast<ssize_t>(take);
+            std::memcpy(static_cast<uint8_t*>(buf) + done, &entry, sizeof entry);
+            done += sizeof entry;
         }
     }
     if (sequential) pos_ += static_cast<uint64_t>(done);

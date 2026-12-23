@@ -17,7 +17,6 @@
 #include "System/VFS/VFS.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/Nodes/Node.hpp"
-#include "System/VFS/Nodes/StdioNode.hpp"
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -50,6 +49,12 @@ static int iovec_error(Memory& mem, uint64_t iov, uint64_t count) {
             if (static_cast<int64_t>(mem.load<uint64_t>(iov + i * 16 + 8)) < 0) return EINVAL;
     } catch (...) { return EFAULT; }
     return 0;
+}
+// Whether a host descriptor was opened without the access a call needs: O_RDONLY to read, O_WRONLY to write.
+static bool lacks_access(const yggdrasil::Node& node, int wanted) {
+    const int hfd = node.host_fd();
+    const int flags = hfd < 0 ? -1 : ::fcntl(hfd, F_GETFL);
+    return flags >= 0 && ((flags & O_PATH) || (flags & O_ACCMODE) == (wanted == O_WRONLY ? O_RDONLY : O_WRONLY));
 }
 int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
@@ -227,7 +232,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             // IOV_MAX (1024) so a corrupted count cannot exhaust memory.
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            if (const int error = iovec_error(mem_, a1, a2)) { ret_err(error); return 0; }
+            if (const int error = iovec_error(mem_, a1, a2)) { ret_err(lacks_access(*node, O_WRONLY) ? EBADF : error); return 0; }
             if (node->host_fd() >= 0 && a2 > 0) {
                 uint64_t iov0 = a1;
                 uint64_t base0 = mem_.load<uint64_t>(iov0);
@@ -328,6 +333,8 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
                 if (n < 0) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(n)); return 0; }
                 total = n;
+            } else if (lacks_access(*node, O_WRONLY)) {  // nothing is written, not even an empty datagram
+                ret_err(EBADF); return 0;
             }
             if (xprobe && static_cast<int>(a0) == 3 && node->host_fd() >= 0 && total > 0) {
                 uint8_t rb[2000] = {0};
@@ -350,7 +357,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             // Resolved via FdTable. iovcnt is capped at IOV_MAX (1024).
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            if (const int error = iovec_error(mem_, a1, a2)) { ret_err(error); return 0; }
+            if (const int error = iovec_error(mem_, a1, a2)) { ret_err(lacks_access(*node, O_RDONLY) ? EBADF : error); return 0; }
             if (emu.has_linux_signalfds()) {
                 if (auto* signal = dynamic_cast<yggdrasil::SignalFdNode*>(node.get())) {
                     signal->readv_guest(emu, cpu, a1, a2);
@@ -359,41 +366,40 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             uint64_t iov = a1;
             uint64_t cnt = std::min<uint64_t>(a2, 1024);  // IOV_MAX
-            ssize_t total = 0;
-            for (uint64_t i = 0; i < cnt; i++) {
-                uint64_t base = mem_.load<uint64_t>(iov + i * 16);
-                uint64_t len  = mem_.load<uint64_t>(iov + i * 16 + 8);
-                if (len == 0) continue;
-                // Defensive cap (same as writev).
-                if (len > 64 * 1024 * 1024) len = 64 * 1024 * 1024;
-                std::vector<uint8_t> tmp(len);
-                ssize_t n;
-                while (true) {
-                    n = node->read(UINT64_MAX, tmp.data(), len);
-                    if (n != -EINTR) break;
-                    cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-                    if (emu.handle_eintr(cpu)) return 0;
-                    break;
-                }
-                if (n < 0) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(n)); return 0; }
-                if (n > 0) {
-                    mem_.write(base, tmp.data(), static_cast<size_t>(n));
-                    if (static_cast<int>(a0) == 3) xseq_append('R', tmp.data(), n);
-                    if (sys_dbg().xtrace && static_cast<int>(a0) == 3) {
-                        fprintf(stderr, "[XREADV] fd=%d ret=%d first=%02x%02x%02x%02x\n",
-                                static_cast<int>(a0), (int)n, tmp[0], tmp[1], tmp[2], tmp[3]);
-                    }
-                    if (!sys_dbg().xcap.empty() && static_cast<int>(a0) == 3) {
-                        char path[512];
-                        snprintf(path, sizeof(path), "%s.readv", sys_dbg().xcap.c_str());
-                        FILE* f = fopen(path, "ab");
-                        if (f) { fwrite(tmp.data(), 1, n, f); fclose(f); }
-                    }
-                }
-                total += n;
-                if (static_cast<size_t>(n) < len) break;
+            // One read for the whole vector. A second one could wait for more, or fail, with the first one's data in hand,
+            // and would take the next message of a datagram socket. Same cap as writev.
+            constexpr uint64_t kReadvCap = 64 * 1024 * 1024;
+            uint64_t want = 0;
+            for (uint64_t i = 0; i < cnt; i++)
+                want += std::min<uint64_t>(mem_.load<uint64_t>(iov + i * 16 + 8), kReadvCap - want);
+            if (!want) {
+                if (lacks_access(*node, O_RDONLY)) ret_err(EBADF); else ret_host(0);
+                return 0;
             }
-            ret_host(total);
+            std::vector<uint8_t> tmp(want);
+            const ssize_t n = node->read(UINT64_MAX, tmp.data(), want);
+            if (n < 0) {
+                cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(n));
+                if (n == -EINTR) emu.handle_eintr(cpu);
+                return 0;
+            }
+            uint64_t done = 0;
+            for (uint64_t i = 0; i < cnt && done < static_cast<uint64_t>(n); i++) {
+                const uint64_t base = mem_.load<uint64_t>(iov + i * 16);
+                const uint64_t len = std::min<uint64_t>(mem_.load<uint64_t>(iov + i * 16 + 8), static_cast<uint64_t>(n) - done);
+                if (len) mem_.write(base, tmp.data() + done, len);
+                done += len;
+            }
+            if (n > 0 && static_cast<int>(a0) == 3) {
+                xseq_append('R', tmp.data(), n);
+                if (sys_dbg().xtrace)
+                    fprintf(stderr, "[XREADV] fd=3 ret=%zd first=%02x%02x%02x%02x\n", n, tmp[0], n > 1 ? tmp[1] : 0,
+                            n > 2 ? tmp[2] : 0, n > 3 ? tmp[3] : 0);
+                if (!sys_dbg().xcap.empty()) {
+                    if (FILE* f = fopen((sys_dbg().xcap + ".readv").c_str(), "ab")) { fwrite(tmp.data(), 1, n, f); fclose(f); }
+                }
+            }
+            ret_host(n);
             return 0;
         }
         case 67: { // pread64(fd, buf, count, offset) — AArch64 67
@@ -403,8 +409,8 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             if (static_cast<int64_t>(a3) < 0) { ret_err(EINVAL); return 0; }
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            // Check the inherited fd even for a zero-length call; preserve the no-op on other VFS nodes.
-            if (a2 == 0 && !dynamic_cast<const yggdrasil::StdioNode*>(node.get())) { ret_host(0); return 0; }
+            // The host refuses a descriptor without the access even for no bytes. A node without a host file has nobody to ask.
+            if (a2 == 0 && node->host_fd() < 0) { ret_host(0); return 0; }
             // Sanity-check the buffer size (same as read/write).
             if (a2 > static_cast<uint64_t>(SSIZE_MAX)) {
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EFAULT));
@@ -521,8 +527,8 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             if (static_cast<int64_t>(a3) < 0) { ret_err(EINVAL); return 0; }
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
-            // Check the inherited fd even for a zero-length call; preserve the no-op on other VFS nodes.
-            if (a2 == 0 && !dynamic_cast<const yggdrasil::StdioNode*>(node.get())) { ret_host(0); return 0; }
+            // The host refuses a descriptor without the access even for no bytes. A node without a host file has nobody to ask.
+            if (a2 == 0 && node->host_fd() < 0) { ret_host(0); return 0; }
             std::vector<uint8_t> buf(a2);
             try { if (a2) mem_.read(a1, buf.data(), a2); } catch (...) {
                 ret_err(EFAULT); return 0;
@@ -739,6 +745,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
         }
         case 46: { // ftruncate(fd, length) — AArch64 46
             // Resolved via FdTable so virtual fds work.
+            if (static_cast<int64_t>(a1) < 0) { ret_err(EINVAL); return 0; }
             auto node = fds_.get(static_cast<int>(a0));
             if (!node) { ret_err(EBADF); return 0; }
             int hfd = node->host_fd();

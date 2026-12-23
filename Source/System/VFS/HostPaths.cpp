@@ -24,6 +24,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sched.h>
 #include <termios.h>
 #include <unistd.h>
 #include <vector>
@@ -164,6 +165,17 @@ static struct open_how rooted_open_how(int flags, mode_t mode) {
     how.resolve = RESOLVE_IN_ROOT;
     return how;
 }
+// EAGAIN: while the kernel followed a "..", a rename or mount anywhere on the machine kept it from being sure that the
+// path stayed inside. openat2(2) says to try again.
+static int open_in_root(int dirfd, const char* path, const struct open_how& how) {
+    int fd = -1;
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        fd = static_cast<int>(::syscall(SYS_openat2, dirfd, path, &how, sizeof(how)));
+        if (fd >= 0 || errno != EAGAIN) break;
+        if (attempt >= 10) ::sched_yield();
+    }
+    return fd;
+}
 #endif
 // Confined open of an already-remapped absolute host path that is known
 // to sit under `root` (the BIFROST_ROOT value the caller snapshotted).
@@ -182,8 +194,7 @@ static int open_rooted(const std::string& root, const std::string& host_path,
     if (rootfd >= 0 && have_openat2()) {
 #ifdef SYS_openat2
         struct open_how how = rooted_open_how(flags, mode);
-        int fd = static_cast<int>(
-            syscall(SYS_openat2, rootfd, rel.c_str(), &how, sizeof(how)));
+        int fd = open_in_root(rootfd, rel.c_str(), how);
         if (fd >= 0 || errno != ENOSYS) return fd;
 #endif
     }
@@ -410,9 +421,7 @@ int Yggdrasil::open_host_at(int host_dirfd, const std::string& relpath,
     if (dirfd_confined(host_dirfd) && have_openat2()) {
 #ifdef SYS_openat2
         struct open_how how = rooted_open_how(flags, mode);
-        int fd = static_cast<int>(
-            syscall(SYS_openat2, host_dirfd, relpath.c_str(), &how,
-                    sizeof(how)));
+        int fd = open_in_root(host_dirfd, relpath.c_str(), how);
         if (fd >= 0 || errno != ENOSYS) return fd;
 #endif
     }
@@ -524,8 +533,7 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
                 struct open_how how {};
                 how.flags = O_RDONLY | O_DIRECTORY;
                 how.resolve = RESOLVE_IN_ROOT;
-                pfd = static_cast<int>(syscall(SYS_openat2, rootfd,
-                                               rel.c_str(), &how, sizeof(how)));
+                pfd = open_in_root(rootfd, rel.c_str(), how);
                 if (pfd < 0 && errno != ENOSYS) return pd;  // errno set
 #endif
             }
@@ -579,8 +587,7 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
             struct open_how how {};
             how.flags = O_RDONLY | O_DIRECTORY;
             how.resolve = RESOLVE_IN_ROOT;
-            pfd = static_cast<int>(syscall(SYS_openat2, host_dirfd,
-                                           reldir.c_str(), &how, sizeof(how)));
+            pfd = open_in_root(host_dirfd, reldir.c_str(), how);
             if (pfd < 0 && errno != ENOSYS) return pd;  // errno set
 #endif
         }

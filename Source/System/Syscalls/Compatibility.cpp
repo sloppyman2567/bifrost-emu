@@ -114,7 +114,8 @@ static ssize_t xattr_on_path(const std::string& guest, bool follow, bool mutates
     if (!follow && ::fstat(fd, &st) == 0 && S_ISLNK(st.st_mode)) {
         Yggdrasil::ParentDir pd = Yggdrasil::open_parent(AT_FDCWD, guest);
         if (!pd.valid()) return -1;
-        const std::string path = Yggdrasil::proc_fd_path(pd.fd) + "/" + pd.base;
+        // A bare name's parent is the current directory, which has no descriptor of its own.
+        const std::string path = pd.fd == AT_FDCWD ? pd.base : Yggdrasil::proc_fd_path(pd.fd) + "/" + pd.base;
         return call(path.c_str(), false);
     }
     return call(Yggdrasil::proc_fd_path(fd).c_str(), true);
@@ -150,7 +151,7 @@ static int64_t do_getxattr(Emulator& emu, CPU& cpu, int kind) {
         });
     }
     if (r < 0) { ret_errno(); return 0; }
-    if (r > 0 && a2) mem.write(a2, value.data(), static_cast<size_t>(r));
+    if (r > 0 && a3) mem.write(a2, value.data(), static_cast<size_t>(r));  // size 0 only asks for the length
     ret_host(static_cast<uint64_t>(r));
     return 0;
 }
@@ -196,7 +197,7 @@ static int64_t do_listxattr(Emulator& emu, CPU& cpu, int kind) {
         });
     }
     if (r < 0) { ret_errno(); return 0; }
-    if (r > 0 && a1) mem.write(a1, list.data(), static_cast<size_t>(r));
+    if (r > 0 && a2) mem.write(a1, list.data(), static_cast<size_t>(r));  // size 0 only asks for the length
     ret_host(static_cast<uint64_t>(r));
     return 0;
 }

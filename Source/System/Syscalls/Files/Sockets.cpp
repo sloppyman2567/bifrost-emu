@@ -393,22 +393,16 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                                    &srclen);
             if (r < 0) { ret_errno(); return 0; }
             if (static_cast<int>(a0) == 3) {
-                xseq_append(sys_dbg().xseqlog.c_str(), 'R', buf.data(), static_cast<size_t>(r));
-                if (sys_dbg().xtrace) {
+                xseq_append(sys_dbg().xseqlog.c_str(), 'R', buf.data(), std::min(static_cast<size_t>(r), len));
+                if (sys_dbg().xtrace && buf.size() > 3) {
                     fprintf(stderr, "[XRECVF] fd=%d hfd=%d ret=%zd first=%02x%02x%02x%02x %02x%02x%02x%02x\n",
                             static_cast<int>(a0), hfd, r, buf[0], buf[1], buf[2], buf[3],
                             buf.size()>4?buf[4]:0, buf.size()>5?buf[5]:0, buf.size()>6?buf[6]:0, buf.size()>7?buf[7]:0);
                 }
             }
-            // Write received data back to guest buffer.
-            if (r > 0) mem_.write(a1, buf.data(), static_cast<size_t>(r));
-            // Write source address back to guest memory if requested.
-            if (a4 && a5) {
-                socklen_t guest_len = static_cast<socklen_t>(mem_.load<uint32_t>(a5));
-                if (guest_len > srclen) guest_len = srclen;
-                mem_.write(a4, &src_ss, guest_len);
-                mem_.store<uint32_t>(a5, guest_len);
-            }
+            // With MSG_TRUNC the answer is the message's whole length, which can be more than the buffer holds.
+            if (const size_t copied = std::min(static_cast<size_t>(r), len)) mem_.write(a1, buf.data(), copied);
+            marshal_sockaddr_out(mem_, a4, a5, &src_ss, srclen);
             ret_host(static_cast<uint64_t>(r));
             return 0;
         }

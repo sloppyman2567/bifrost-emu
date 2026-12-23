@@ -149,6 +149,27 @@ change memory while other threads run translated code. `bifrost-emu` still cover
 the build before the fix (the hostname file said `bifrost`, `/proc/version` lacked the version string). The Android DNS test
 `test_guest_hostname_matches_the_emulators_uname_nodename` ties the DNS service's copy of the nodename to the same header.
 
+### System calls compared with Linux (2026-12-23)
+
+`Scripts/Testing/test_syscall_sequences.sh` (`run_tests.sh` entry `syscall_sequences`) builds `Tests/Unit/syscall_sequences.c` for the host and for
+the guest and compares what the two print. From a seed, the program makes a random but repeatable sequence of calls on files, memory,
+pipes and sockets, or signals, and prints every answer. Each seed runs in the JIT, in the interpreter and inside a `BIFROST_ROOT`. To look for
+new differences, give it other seeds:
+
+```sh
+bash Scripts/Testing/test_syscall_sequences.sh 1000 1100 500    # first seed, last seed, steps
+```
+
+A failure names the area, seed and call. The program works in an empty directory that its links can't lead out of. It leaves out answers
+that depend on the machine, calls that wait, threads, and calls with two mistakes at once, where only the order of the checks differs.
+2.2.3 differed from Linux in 129 of the 144 runs. `test_receive_bounds` holds the serious findings as a direct test.
+
+### Calls that games make every frame (2026-12-23)
+
+`Tests/Unit/test_call_cost.c` times 30 calls in a small process and again with 6,000 mappings, 1,500 shared files, 400 descriptors,
+60 threads and 20,000 translated functions. A call may take three times as long plus 20 microseconds. It compares the two with each other,
+so it works on slow and busy machines. It fails on 2.2.2 (`/proc/self/statm`: 1,470 microseconds) and on 2.2.3 (155), and takes 26 now.
+
 ### Syscall names (2026-11-19)
 
 `Scripts/Testing/test_syscall_names.sh` (`run_tests.sh` entry `syscall_names`) compares every entry of the syscall name table with

@@ -16,7 +16,8 @@
   statfs, inotify, followed linkat) use `path_confined` + `open_confined_path`
   and operate on the O_PATH fd (`AT_EMPTY_PATH`) or its `proc_fd_path`.
   Unsandboxed paths keep their direct host call. A guest open confined with openat2 builds its request with `rooted_open_how`:
-  openat2 answers EINVAL to modes and flags that openat ignores. `test_sandbox` and the
+  openat2 answers EINVAL to modes and flags that openat ignores. Every confined lookup goes through `open_in_root`, which tries
+  again on EAGAIN: the kernel gives that for a path with `..` while anything on the machine is renamed. `test_sandbox` and the
   host-side canary check in `run_tests.sh` cover each call.
 - `open_parent` names a path ending in `.` or `..` as `.` inside that directory (`dotdot` marks the second): mapping would drop
   it, and rmdir would remove the directory itself. `open_host_fd` keeps a trailing slash, so `file/` is ENOTDIR.

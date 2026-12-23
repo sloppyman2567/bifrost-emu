@@ -45,12 +45,23 @@ void Emulator::sweep_linux_children_locked(bool autoreap) {
 }
 
 int Emulator::install_guest_sigaction(int signo, uint64_t action, uint64_t old_action) {
-    if (signo != BIFROST_SIGCHLD || !action)
-        return signals_.install(mem_, signo, action, old_action);
-
-    std::lock_guard<std::mutex> lk(linux_children_mu_);
-    sweep_linux_children_locked(linux_autoreaps_children());
-    return signals_.install(mem_, signo, action, old_action);
+    int result;
+    {
+        std::unique_lock<std::mutex> lk(linux_children_mu_, std::defer_lock);
+        if (signo == BIFROST_SIGCHLD && action) {
+            lk.lock();
+            sweep_linux_children_locked(linux_autoreaps_children());
+        }
+        result = signals_.install(mem_, signo, action, old_action);
+    }
+    if (result == 0 && action) {
+        const auto now = signals_.lookup(signo);
+        const uint64_t handler = now ? now->handler : 0;
+        if (handler == 1 || (handler == 0 && (signo == BIFROST_SIGCHLD || signo == BIFROST_SIGCONT ||
+                                              signo == BIFROST_SIGURG || signo == BIFROST_SIGWINCH)))
+            discard_pending_signal(signo);
+    }
+    return result;
 }
 
 bool Emulator::finish_linux_child_wait(pid_t pid, bool reaped) {

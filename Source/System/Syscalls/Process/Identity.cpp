@@ -13,7 +13,7 @@
 //   - swapon (case 224)
 //   - mincore (case 232)
 //   - prlimit64 (case 261)
-//   - process_vm_readv (case 270)
+//   - process_vm_readv/writev (cases 270/271)
 //   - kcmp (case 272)
 //   - getrandom (case 278)
 //   - execveat (case 281)
@@ -44,6 +44,32 @@
 #include <unistd.h>
 #include <vector>
 namespace arm64emu {
+// Copies between two iovec arrays as one stream of bytes, for process_vm_readv/writev. Page by page: at a page that can't
+// be accessed the answer is what was copied until then, or -EFAULT if that is nothing.
+static int64_t copy_vectors(Memory& mem, uint64_t to, uint64_t to_count, uint64_t from, uint64_t from_count) {
+    to_count = std::min<uint64_t>(to_count, 1024);  // IOV_MAX
+    from_count = std::min<uint64_t>(from_count, 1024);
+    uint8_t page[Memory::PAGE_SIZE];
+    int64_t total = 0;
+    try {
+        for (uint64_t t = 0, f = 0, t_done = 0, f_done = 0; t < to_count && f < from_count;) {
+            const uint64_t t_at = mem.load<uint64_t>(to + t * 16) + t_done, t_left = mem.load<uint64_t>(to + t * 16 + 8) - t_done;
+            const uint64_t f_at = mem.load<uint64_t>(from + f * 16) + f_done, f_left = mem.load<uint64_t>(from + f * 16 + 8) - f_done;
+            const uint64_t n = std::min({t_left, f_left, Memory::PAGE_SIZE - (t_at & Memory::PAGE_MASK),
+                                         Memory::PAGE_SIZE - (f_at & Memory::PAGE_MASK)});
+            if (n) {
+                mem.read(f_at, page, n);
+                mem.write(t_at, page, n);
+                total += static_cast<int64_t>(n);
+            }
+            if (n == t_left) { ++t; t_done = 0; } else t_done += n;
+            if (n == f_left) { ++f; f_done = 0; } else f_done += n;
+        }
+    } catch (...) {
+        if (!total) return -EFAULT;
+    }
+    return total;
+}
 int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
     uint64_t a3 = cpu.regs[3], a4 = cpu.regs[4], a5 = cpu.regs[5];
@@ -528,152 +554,12 @@ int64_t syscall_identity(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(0);
             return 0;
         }
-        case 270: { // process_vm_readv(pid, lvec, liovcnt, rvec, riovcnt, flags)
-            // process_vm_readv reads from another process's address space.
-            // In the emulator, there is only one guest process, so all
-            // reads are effectively same-process. We accept any pid and
-            // copy from rvec (remote iovecs) to lvec (local iovecs).
-            // Cross-process reads to other guest processes (forked
-            // children) are treated as same-process too — the forked
-            // child shares the same memory map until exec, so reading
-            // "remote" addresses works the same.
-            //
-            // Args (AArch64 LP64):
-            //   x0 = pid (ignored — always same-process)
-            //   x1 = lvec (array of struct iovec: { void* base; size_t len; })
-            //   x2 = liovcnt
-            //   x3 = rvec
-            //   x4 = riovcnt
-            //   x5 = flags (currently 0; reserved for future use)
-            //
-            // The algorithm: walk lvec and rvec in parallel, copying
-            // min(lvec[i].len, rvec[j].len) bytes at a time, advancing
-            // to the next iovec when one is exhausted. This matches the
-            // kernel's behavior (the data is a byte stream, not
-            // per-iovec chunks).
-            (void)a0;  // pid — ignored (always same-process in emulator)
-            uint64_t lvec = a1;
-            uint64_t liovcnt = std::min<uint64_t>(a2, 1024);  // IOV_MAX
-            uint64_t rvec = a3;
-            uint64_t riovcnt = std::min<uint64_t>(a4, 1024);
-            if (liovcnt == 0 || riovcnt == 0) {
-                ret_host(0);
-                return 0;
-            }
-            if (lvec == 0 || rvec == 0) {
-                ret_err(EFAULT);
-                return 0;
-            }
-            // Walk the iovec arrays in parallel.
-            ssize_t total = 0;
-            uint64_t li = 0, ri = 0;          // current iovec indices
-            uint64_t l_off = 0, r_off = 0;    // byte offset within current iovec
-            while (li < liovcnt && ri < riovcnt) {
-                // Read the current local and remote iovec entries.
-                uint64_t l_base, l_len, r_base, r_len;
-                try {
-                    l_base = mem_.load<uint64_t>(lvec + li * 16);
-                    l_len  = mem_.load<uint64_t>(lvec + li * 16 + 8);
-                    r_base = mem_.load<uint64_t>(rvec + ri * 16);
-                    r_len  = mem_.load<uint64_t>(rvec + ri * 16 + 8);
-                } catch (...) {
-                    ret_err(EFAULT);
-                    return 0;
-                }
-                // Defensive cap: prevent OOM from corrupted iovec lengths.
-                if (l_len > 64 * 1024 * 1024) l_len = 64 * 1024 * 1024;
-                if (r_len > 64 * 1024 * 1024) r_len = 64 * 1024 * 1024;
-                // Compute the remaining bytes in each current iovec.
-                uint64_t l_remain = l_len - l_off;
-                uint64_t r_remain = r_len - r_off;
-                uint64_t chunk = std::min(l_remain, r_remain);
-                if (chunk > 0) {
-                    // Copy chunk bytes from r_base+r_off to l_base+l_off.
-                    // Since this is same-process, both are guest addresses
-                    // in our own memory. We read from r and write to l.
-                    std::vector<uint8_t> tmp(chunk);
-                    try {
-                        mem_.read(r_base + r_off, tmp.data(), chunk);
-                        mem_.write(l_base + l_off, tmp.data(), chunk);
-                    } catch (...) {
-                        ret_err(EFAULT);
-                        return 0;
-                    }
-                    total += static_cast<ssize_t>(chunk);
-                    l_off += chunk;
-                    r_off += chunk;
-                }
-                // Advance to the next iovec if the current one is exhausted.
-                if (l_off >= l_len) { li++; l_off = 0; }
-                if (r_off >= r_len) { ri++; r_off = 0; }
-            }
-            ret_host(total);
-            return 0;
-        }
-        case 271: { // process_vm_writev(pid, lvec, liovcnt, rvec, riovcnt, flags)
-            // process_vm_writev writes to another process's address space.
-            // Same-process semantics as process_vm_readv (case 270): we
-            // accept any pid and copy from lvec (local iovecs) to rvec
-            // (remote iovecs). The direction is reversed compared to
-            // readv: lvec is the SOURCE, rvec is the DESTINATION.
-            //
-            // Args (AArch64 LP64):
-            //   x0 = pid (ignored — always same-process)
-            //   x1 = lvec (source iovec array)
-            //   x2 = liovcnt
-            //   x3 = rvec (destination iovec array)
-            //   x4 = riovcnt
-            //   x5 = flags
-            (void)a0;  // pid — ignored
-            uint64_t lvec = a1;
-            uint64_t liovcnt = std::min<uint64_t>(a2, 1024);
-            uint64_t rvec = a3;
-            uint64_t riovcnt = std::min<uint64_t>(a4, 1024);
-            if (liovcnt == 0 || riovcnt == 0) {
-                ret_host(0);
-                return 0;
-            }
-            if (lvec == 0 || rvec == 0) {
-                ret_err(EFAULT);
-                return 0;
-            }
-            ssize_t total = 0;
-            uint64_t li = 0, ri = 0;
-            uint64_t l_off = 0, r_off = 0;
-            while (li < liovcnt && ri < riovcnt) {
-                uint64_t l_base, l_len, r_base, r_len;
-                try {
-                    l_base = mem_.load<uint64_t>(lvec + li * 16);
-                    l_len  = mem_.load<uint64_t>(lvec + li * 16 + 8);
-                    r_base = mem_.load<uint64_t>(rvec + ri * 16);
-                    r_len  = mem_.load<uint64_t>(rvec + ri * 16 + 8);
-                } catch (...) {
-                    ret_err(EFAULT);
-                    return 0;
-                }
-                if (l_len > 64 * 1024 * 1024) l_len = 64 * 1024 * 1024;
-                if (r_len > 64 * 1024 * 1024) r_len = 64 * 1024 * 1024;
-                uint64_t l_remain = l_len - l_off;
-                uint64_t r_remain = r_len - r_off;
-                uint64_t chunk = std::min(l_remain, r_remain);
-                if (chunk > 0) {
-                    // Copy chunk bytes from l_base+l_off to r_base+r_off.
-                    std::vector<uint8_t> tmp(chunk);
-                    try {
-                        mem_.read(l_base + l_off, tmp.data(), chunk);
-                        mem_.write(r_base + r_off, tmp.data(), chunk);
-                    } catch (...) {
-                        ret_err(EFAULT);
-                        return 0;
-                    }
-                    total += static_cast<ssize_t>(chunk);
-                    l_off += chunk;
-                    r_off += chunk;
-                }
-                if (l_off >= l_len) { li++; l_off = 0; }
-                if (r_off >= r_len) { ri++; r_off = 0; }
-            }
-            ret_host(total);
+        case 270: // process_vm_readv(pid, lvec, liovcnt, rvec, riovcnt, flags)
+        case 271: { // process_vm_writev, the same the other way round
+            // The pid is ignored: there is one guest process, and a forked child has the same memory map until exec.
+            const bool read = num == 270;
+            const int64_t copied = read ? copy_vectors(mem_, a1, a2, a3, a4) : copy_vectors(mem_, a3, a4, a1, a2);
+            ret_host(static_cast<uint64_t>(copied));
             return 0;
         }
         // kcmp (272) is handled in Compatibility.cpp with a richer

@@ -898,6 +898,23 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
     }
     return 0;
 }
+// A signal that is ignored from now on is no longer pending in any thread (Linux do_sigaction).
+void Emulator::discard_pending_signal(int signo) {
+    const uint64_t bit = sig_bit(signo);
+    while (take_shared_signal(signo)) {}
+    {
+        std::lock_guard<std::mutex> g(threads_mu_);
+        const auto discard = [&](CPU& cpu) {
+            CPU::PendingSig dropped;
+            while (cpu.pop_pending(dropped, bit, true)) {}
+            cpu.sigpending.fetch_and(~bit);
+        };
+        discard(main_cpu_);
+        for (const auto& thread : threads_)
+            if (thread) discard(thread->cpu);
+    }
+    refresh_signalfds();
+}
 bool Emulator::take_shared_signal(int signo, CPU::PendingSig* info) {
     const uint64_t bit = sig_bit(signo);
     if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) return false;
@@ -1096,6 +1113,14 @@ static void guard_fault_handler(int signo, siginfo_t* info, void* ctx) {
     ::signal(signo, SIG_DFL);
     ::raise(signo);
 }
+// Without the JIT: a page past the end of a mapped file, read or written by Memory itself (Memory::check_file_pages).
+static void file_page_fault_handler(int signo, siginfo_t* info, void* context) {
+    auto& rip = static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP];
+    const uintptr_t resume = info->si_code == BUS_ADRERR ? Memory::host_access_recovery(static_cast<uintptr_t>(rip)) : 0;
+    if (resume) { rip = static_cast<greg_t>(resume); return; }
+    ::signal(signo, SIG_DFL);
+    ::raise(signo);
+}
 void Emulator::install_host_signal_handlers() {
     g_active_emu_ = this;
     init_signal_trace_flag();
@@ -1192,6 +1217,14 @@ void Emulator::install_host_signal_handlers() {
         sigemptyset(&ga.sa_mask);
         ::sigaction(SIGSEGV, &ga, nullptr);
         ::sigaction(SIGBUS, &ga, nullptr);
+    } else if (struct sigaction now; ::sigaction(SIGBUS, nullptr, &now) == 0 && now.sa_handler == SIG_DFL) {
+        // No FrostJIT handler: Memory's checks of file pages still need somebody to recover them.
+        struct sigaction fa;
+        memset(&fa, 0, sizeof(fa));
+        fa.sa_sigaction = &file_page_fault_handler;
+        fa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&fa.sa_mask);
+        ::sigaction(SIGBUS, &fa, nullptr);
     }
     // Pre-map the sigreturn trampoline so the first signal delivery
     // doesn't pay a map_range cost on the hot path. Idempotent.

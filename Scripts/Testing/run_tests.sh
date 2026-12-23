@@ -330,6 +330,8 @@ UNIT_TESTS=(
     "exec_jit|Scripts/Testing/test_exec_jit.sh||60|PASS the pipeline still computes the right answer|HOST_JIT"
     "fallback_profile|Scripts/Testing/test_fallback_profile.sh||60|fallback_profile: ALL PASS|HOST_JIT"
     "guest_cwd|Scripts/Testing/test_guest_cwd.sh||60|PASS an absolute cd back out works|HOST_JIT"
+    # Random system call sequences read the same as on the host kernel, in the JIT, the interpreter and a BIFROST_ROOT.
+    "syscall_sequences|Scripts/Testing/test_syscall_sequences.sh||120|syscall_sequences: ALL PASS|HOST_JIT"
     "stdio_offsets|Scripts/Testing/test_stdio_offsets.sh||60|stdio_offsets: ALL PASS|HOST_JIT"
     "jit_profiler|Scripts/Testing/test_jit_profiler.sh||60|jit_profiler: ALL PASS|HOST_JIT"
     # BIFROST_PROF's per-thread waiting report charges sleeping, futex, poll, io and computing threads to the right column.
@@ -520,7 +522,10 @@ UNIT_TESTS=(
     # Rewind static and lazy synthetic files, including after EOF.
     "test_proc_rewind|Tests/Unit/test_proc_rewind.elf||10|ALL PASS"
     "test_proc_memory_usage|Tests/Unit/test_proc_memory_usage.elf||10|ALL PASS"
+    # Calls games make every frame cost the same in a process of a game's size as in a small one.
+    "test_call_cost|Tests/Unit/test_call_cost.elf||60|test_call_cost: ALL PASS"
     "test_fd_translation|Tests/Unit/test_fd_translation.elf||10|ALL PASS"
+    "test_receive_bounds|Tests/Unit/test_receive_bounds.elf||20|ALL PASS"
     "test_close_range|Tests/Unit/test_close_range.elf||10|ALL PASS"
     "test_shared_anonymous|Tests/Unit/test_shared_anonymous.elf||20|ALL PASS"
     "test_process_groups|Tests/Unit/test_process_groups.elf||20|ALL PASS"

@@ -72,6 +72,8 @@ int main(void) {
         CHECK((code & ((1ull << 55) - 1)) == 0 && (data & ((1ull << 55) - 1)) == 0, "the page frame number is hidden");
         munmap(anon, 4096);
         CHECK(pagemap_entry(fd, anon) == 0, "an unmapped page has an empty entry");
+        uint64_t entry;
+        CHECK(pread(fd, &entry, 4, 0) == -1 && errno == EINVAL && pread(fd, &entry, 8, 4) == -1 && errno == EINVAL, "only whole entries are read");
         // One read over several pages (a hole in the middle) equals the entries read one by one, and an
         // empty read returns nothing.
         char *run = mmap(NULL, 4 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

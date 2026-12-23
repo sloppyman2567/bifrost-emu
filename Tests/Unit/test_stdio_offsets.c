@@ -23,6 +23,7 @@ static int regular_files(void) {
     int proc = open("/proc/self/cmdline", O_RDONLY);
     CHECK(proc >= 0 && lseek(proc, 1, SEEK_SET) == 1);
     CHECK(pread(proc, &byte, 0, 4) == 0 && lseek(proc, 0, SEEK_CUR) == 1);
+    CHECK(pread(proc, &byte, 1, 2) == 1 && lseek(proc, 0, SEEK_CUR) == 1);
     CHECK(close(proc) == 0);
     CHECK(lseek(0, 1, SEEK_SET) == 1);
     CHECK(pread(0, &byte, 1, 2) == 1 && byte == 'c');
