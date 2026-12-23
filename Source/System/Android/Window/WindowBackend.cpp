@@ -7,6 +7,7 @@
 #include "System/Android/Window/RememberedSize.hpp"
 #include "System/Android/Window/WaylandEgl.hpp"
 #include "System/Android/Window/WheelGestures.hpp"
+#include "System/Android/Window/X11Layers.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <atomic>
 #include <cerrno>
@@ -37,8 +38,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -630,91 +629,35 @@ private:
   wl_surface *surface_ = nullptr;
   int32_t w_ = 0, h_ = 0;
 };
-// An unselected child window: its input events propagate to the SDL parent.
-// A 32-bit ARGB visual differs from the parent's, so the Composite extension
-// implicitly redirects the child and blends its premultiplied alpha. Without
-// one, the parent's visual is used and translucent pixels blend on black.
+// A layer X11Layers draws from pixels.
 class X11Pixels final : public PixelLayer {
 public:
-  X11Pixels(Display *display, Window parent, bool surface = false) : display_(display), parent_(parent) {
-    XWindowAttributes attrs{};
-    if (!XGetWindowAttributes(display_, parent_, &attrs) || !attrs.visual) return;
-    XVisualInfo argb{};
-    if (!surface && XMatchVisualInfo(display_, XScreenNumberOfScreen(attrs.screen), 32, TrueColor, &argb) &&
-        rgb_masks(argb.visual)) {
-      visual_ = argb.visual; depth_ = 32; alpha_ = true;
-      colormap_ = owned_colormap_ = XCreateColormap(display_, parent_, visual_, AllocNone);
-    } else if (rgb_masks(attrs.visual) && attrs.depth >= 24) {
-      visual_ = attrs.visual; depth_ = attrs.depth; colormap_ = attrs.colormap;
-    }
-  }
-  ~X11Pixels() override {
-    if (gc_) XFreeGC(display_, gc_);
-    if (window_) XDestroyWindow(display_, window_);
-    if (owned_colormap_) XFreeColormap(display_, owned_colormap_);
-    XFlush(display_);
-  }
-  bool ready() const { return visual_ != nullptr; }
-  Window window() const { return window_; }
-  uintptr_t native_layer() const override { return window_; }
-  void below(uintptr_t sibling) {
-    if (sibling && window_) {
-      XWindowChanges changes{}; changes.sibling = sibling; changes.stack_mode = Below;
-      XConfigureWindow(display_, window_, CWSibling | CWStackMode, &changes); XFlush(display_);
-    }
-  }
-  void visible(bool shown) {
-    if (!window_) return;
-    if (shown) XMapWindow(display_, window_); else XUnmapWindow(display_, window_);
-    XFlush(display_);
-  }
-  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *,
+  explicit X11Pixels(std::shared_ptr<X11Layers> layers) : layers_(std::move(layers)), layer_(layers_->add()) {}
+  ~X11Pixels() override { layers_->remove(layer_); }
+  bool ready() const { return layer_ != 0; }
+  uintptr_t native_layer() const override { return layer_; }
+  int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
            int32_t rgba_stride = 0) override {
-    if (!window_) {
-      XSetWindowAttributes settings{};
-      settings.colormap = colormap_;
-      settings.background_pixel = 0;
-      settings.border_pixel = 0;  // required when the depth differs from the parent's
-      window_ = XCreateWindow(display_, parent_, x, y, unsigned(w), unsigned(h), 0, depth_,
-                              InputOutput, visual_, CWColormap | CWBackPixel | CWBorderPixel,
-                              &settings);
-      if (!window_) return -ENODEV;
-      gc_ = XCreateGC(display_, window_, 0, nullptr);
-      XMapRaised(display_, window_);
-    } else if (x != x_ || y != y_ || w != w_ || h != h_) {
-      XMoveResizeWindow(display_, window_, x, y, unsigned(w), unsigned(h));
-    }
-    x_ = x; y_ = y; w_ = w; h_ = h;
-    if (!argb) { XFlush(display_); return 0; }
-    pixels_.resize(size_t(w) * h);
-    const uint32_t keep = alpha_ ? 0xffffffffu : 0xffffffu;
-    for (int row = 0; row < h; ++row)
-      copy_row(pixels_.data() + size_t(row) * w, argb + size_t(row) * (rgba_stride ? rgba_stride : w),
-               w, rgba_stride != 0);
-    if (!alpha_) for (auto &pixel : pixels_) pixel &= keep;
-    XImage *image = XCreateImage(display_, visual_, unsigned(depth_), ZPixmap, 0,
-                                 reinterpret_cast<char *>(pixels_.data()), unsigned(w), unsigned(h), 32, w * 4);
-    if (!image) return -ENOMEM;
-    XPutImage(display_, window_, gc_, image, 0, 0, 0, 0, unsigned(w), unsigned(h));
-    image->data = nullptr;  // owned by pixels_
-    XDestroyImage(image);
-    XFlush(display_);
-    return 0;
+    if (w <= 0 || h <= 0) return -EINVAL;
+    const bool whole = !changed || w != w_ || h != h_;
+    const PixelBox box = whole ? PixelBox::of(0, 0, w, h) : changed->clipped(w, h);
+    layers_->place(layer_, x, y, w, h, w, h);
+    w_ = w; h_ = h;
+    return put_rows(*layers_, layer_, box, w, argb, rgba_stride, pixels_);
+  }
+  // The box of a frame `w` pixels wide, converted into `scratch` for the layer.
+  static int put_rows(X11Layers &layers, X11Layers::Id layer, const PixelBox &box, int32_t w, const uint32_t *argb,
+                      int32_t rgba_stride, std::vector<uint32_t> &scratch) {
+    const size_t width = size_t(box.width()), stride = size_t(rgba_stride ? rgba_stride : w);
+    scratch.resize(width * size_t(box.height()));
+    for (int32_t row = 0; row < box.height(); ++row)
+      copy_row(scratch.data() + size_t(row) * width, argb + size_t(box.y0 + row) * stride + box.x0, width, rgba_stride != 0);
+    return layers.put(layer, box, scratch.data());
   }
 private:
-  static bool rgb_masks(const Visual *visual) {
-    return visual && visual->red_mask == 0xff0000 && visual->green_mask == 0xff00 &&
-           visual->blue_mask == 0xff;
-  }
-  Display *display_;
-  Window parent_;
-  Visual *visual_ = nullptr;
-  int depth_ = 0;
-  bool alpha_ = false;
-  Colormap colormap_ = 0, owned_colormap_ = 0;
-  Window window_ = 0;
-  GC gc_ = nullptr;
-  int32_t x_ = 0, y_ = 0, w_ = 0, h_ = 0;
+  std::shared_ptr<X11Layers> layers_;
+  X11Layers::Id layer_;
+  int32_t w_ = 0, h_ = 0;
   std::vector<uint32_t> pixels_;
 };
 class WaylandSurfaceBackend final : public AndroidWindowBackend {
@@ -773,39 +716,51 @@ private:
 };
 class X11SurfaceBackend final : public AndroidWindowBackend {
 public:
-  X11SurfaceBackend(Display* display, Window parent, int32_t width, int32_t height, uintptr_t below = 0)
-      : display_(display), pixels_(std::make_unique<X11Pixels>(display, parent, true)) {
-    if (pixels_->ready()) pixels_->show(0, 0, width, height, nullptr, nullptr);
-    pixels_->below(below);
+  X11SurfaceBackend(std::shared_ptr<X11Layers> layers, int32_t width, int32_t height, void *display, uintptr_t below)
+      : layers_(std::move(layers)), layer_(layers_->add()), display_(display) {
+    layers_->place(layer_, 0, 0, width, height, width, height);
+    if (below) layers_->below(layer_, below);
   }
   ~X11SurfaceBackend() override { close(); }
   const char* name() const noexcept override { return "x11-surface"; }
-  uintptr_t layer() const override { return pixels_ ? pixels_->native_layer() : 0; }
+  uintptr_t layer() const override { return layer_; }
   int place_below(uintptr_t sibling) override {
-    if (!pixels_ || !sibling) return -EINVAL;
-    pixels_->below(sibling);
+    if (!layer_ || !sibling) return -EINVAL;
+    layers_->below(layer_, sibling);
     return 0;
   }
-  int open(const char*, int32_t, int32_t) override { return pixels_ && pixels_->window() ? 0 : -ENODEV; }
-  void close() noexcept override { pixels_.reset(); }
+  int open(const char*, int32_t, int32_t) override { return layer_ ? 0 : -ENODEV; }
+  void close() noexcept override {
+    if (layer_) layers_->remove(layer_);
+    layer_ = 0;
+  }
   int resize(int32_t width, int32_t height, bool) override {
-    if (!pixels_ || width <= 0 || height <= 0) return -EINVAL;
-    return pixels_->show(0, 0, width, height, nullptr, nullptr);
+    if (!layer_ || width <= 0 || height <= 0) return -EINVAL;
+    layers_->place(layer_, 0, 0, width, height, width, height);
+    return 0;
   }
-  AndroidWindowBinding binding() override { return {pixels_ ? pixels_->window() : 0, display_}; }
+  void set_opaque(bool opaque) override { opaque_ = opaque; }
+  AndroidWindowBinding binding() override { return {layer_ ? layers_->window(layer_, opaque_) : 0, display_}; }
   int poll(AndroidWindowEvent& event) override { event = {}; return 0; }
-  void set_visible(bool shown) override { if (pixels_) pixels_->visible(shown); }
+  void set_visible(bool shown) override { if (layer_) layers_->visible(layer_, shown); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
-    return pixels_ ? pixels_->show(x, y, w, h, pixels, nullptr) : -ENODEV;
+    if (!layer_) return -ENODEV;
+    if (w <= 0 || h <= 0) return -EINVAL;
+    layers_->place(layer_, x, y, w, h, w, h);
+    return X11Pixels::put_rows(*layers_, layer_, PixelBox::of(0, 0, w, h), w, pixels, 0, pixels_);
   }
-  // A child X window cannot scale or turn its contents: the EGL buffer is the window, so a fixed buffer size shows
-  // unscaled at the frame's corner, whole rather than drawn into a corner of a frame-sized buffer, and unturned.
+  // A buffer's transform (layer.transform) is not applied here: such a buffer shows unturned.
   int surface_geometry(const AndroidLayerGeometry &layer) override {
-    return pixels_ ? pixels_->show(layer.x, layer.y, layer.buffer_w, layer.buffer_h, nullptr, nullptr) : -ENODEV;
+    if (!layer_) return -ENODEV;
+    layers_->place(layer_, layer.x, layer.y, layer.w, layer.h, layer.buffer_w, layer.buffer_h);
+    return 0;
   }
 private:
-  Display* display_;
-  std::unique_ptr<X11Pixels> pixels_;
+  std::shared_ptr<X11Layers> layers_;
+  X11Layers::Id layer_;
+  void *display_;
+  bool opaque_ = false;
+  std::vector<uint32_t> pixels_;
 };
 #endif
 #if defined(BIFROST_USE_SDL3)
@@ -1159,6 +1114,8 @@ public:
     popups_.clear();
     backdrop_.reset();
     clear_binding();
+    if (x11_) x11_->close();
+    x11_.reset();
     mouse_fingers_ = 0;
     visible_ = true;
     dark_ = false;
@@ -1206,6 +1163,7 @@ public:
         return fail("window resize");
     }
     if (wl_window_) wl_fns_->resize(wl_window_, width, height, 0, 0);
+    if (x11_content_) x11_->place(x11_content_, 0, 0, width, height, width, height);
     width_ = width; height_ = height;
     if (window_ && backdrop_.active()) refresh_backdrop();
 #else
@@ -1224,16 +1182,27 @@ public:
       wl_fns_ = std::make_unique<WlEglFns>();
       if (wl_fns_->create) wl_window_ = wl_fns_->create(surface, width_, height_);
       if (wl_window_) binding_ = {reinterpret_cast<uint64_t>(wl_window_), display};
-    } else {
-      display = sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
-      auto window = sdl_.GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-      if (display && window) binding_ = {static_cast<uint64_t>(window), display};
+    } else if (x11_layers()) {
+      // The bottom layer, not the window itself: what draws into that would overwrite the layers above it.
+      x11_content_ = x11_->add_bottom();
+      x11_->place(x11_content_, 0, 0, width_, height_, width_, height_);
+      if (auto window = x11_->window(x11_content_, true)) binding_ = {window, this->display()};
     }
     if (!binding_.window) clear_binding(); // Later calls may recover.
     return binding_;
 #else
     return {};
 #endif
+  }
+  // Without making the main window's own content, which an app that shows only surfaces never has.
+  void *display() override {
+#if defined(BIFROST_USE_SDL3)
+    if (window_) {
+      const auto props = sdl_.GetWindowProperties(window_);
+      if (void *x11 = sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) return x11;
+    }
+#endif
+    return binding().display;
   }
   std::unique_ptr<AndroidWindowBackend> create_surface(int32_t width, int32_t height) override {
 #if defined(BIFROST_USE_SDL3)
@@ -1247,13 +1216,9 @@ public:
     if (display && parent) {
       auto layer = std::make_unique<WaylandSurfaceBackend>(display, parent, width, height, ratio_, below);
       if (layer->binding().window) { refresh_backdrop(); return layer; }
-    } else {
-      auto xdisplay = static_cast<Display*>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
-      auto parent_window = sdl_.GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-      if (xdisplay && parent_window) {
-        auto layer = std::make_unique<X11SurfaceBackend>(xdisplay, parent_window, width, height, below);
-        if (layer->binding().window) return layer;
-      }
+    } else if (x11_layers()) {
+      auto layer = std::make_unique<X11SurfaceBackend>(x11_, width, height, this->display(), below);
+      if (layer->layer()) return layer;
     }
 #endif
     return {};
@@ -1294,14 +1259,9 @@ public:
       if (display && parent) {
         auto popup = std::make_unique<WaylandPixels>(display, parent, ratio_);
         if (popup->ready()) layer = std::move(popup);
-      } else {
-        auto xdisplay = static_cast<Display *>(
-            sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
-        auto xparent = sdl_.GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-        if (xdisplay && xparent) {
-          auto popup = std::make_unique<X11Pixels>(xdisplay, Window(xparent));
-          if (popup->ready()) layer = std::move(popup);
-        }
+      } else if (x11_layers()) {
+        auto popup = std::make_unique<X11Pixels>(x11_);
+        if (popup->ready()) layer = std::move(popup);
       }
       if (!layer) { popups_.erase(id); return -ENOTSUP; }
     }
@@ -2041,13 +2001,30 @@ private:
       g_fit.y.store(y);
     }
     if (refit) for (WaylandPixels *layer : g_layers) layer->refit_locked(ratio_);
+    if (x11_) x11_->fit(g_fit.scale.load(), g_fit.x.load(), g_fit.y.load());
     return true;
   }
   void clear_binding() noexcept {
     if (wl_window_) wl_fns_->destroy(wl_window_);
     wl_window_ = nullptr;
     wl_fns_.reset();
+    if (x11_content_) x11_->remove(x11_content_);
+    x11_content_ = 0;
     binding_ = {};
+  }
+  // The layers of a window on X11, made with the first one; false on Wayland and where X lacks what they need.
+  bool x11_layers() {
+    if (x11_) return true;
+    const auto props = sdl_.GetWindowProperties(window_);
+    auto display = static_cast<_XDisplay *>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
+    const auto window = sdl_.GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+    if (!display || !window) return false;
+    auto layers = X11Layers::create(display, static_cast<unsigned long>(window));
+    if (!layers) return false;
+    layers->fit(g_fit.scale.load(), g_fit.x.load(), g_fit.y.load());
+    std::lock_guard lock(g_layer_geometry_mu);  // update_ratio reads it
+    x11_ = std::move(layers);
+    return true;
   }
   // The window's bounds are its own surface: declare them (xdg_surface.set_window_geometry). SDL does not on a compositor
   // with wp_viewporter, and undeclared they are that surface plus every subsurface (xdg-shell), so a video or popup layer
@@ -2247,6 +2224,8 @@ private:
   AndroidWindowBinding binding_;
   std::map<uint32_t, std::unique_ptr<PixelLayer>> popups_;
   WaylandBackdrop backdrop_;
+  std::shared_ptr<X11Layers> x11_;    // x11_layers()
+  X11Layers::Id x11_content_ = 0;     // the main window's own content, once binding() asked for it
   PixelRatio ratio_ = std::make_shared<std::atomic<double>>(1.0);
   int32_t fixed_w_ = 0, fixed_h_ = 0;  // set_fixed_size
   int32_t resolution_ = 0;  // BIFROST_ANDROID_RESOLUTION: the fixed panel's short side in pixels, 0 follows the window

@@ -377,6 +377,7 @@ int AndroidSurfaceManager::set_surface_opaque(uint64_t handle, bool opaque) {
         for (const auto& [egl, window] : egl_surfaces_)
             if (window == handle) return -EBUSY;
     it->second.opaque = opaque;
+    if (it->second.backend) it->second.backend->set_opaque(opaque);
     return 0;
 }
 
@@ -525,7 +526,7 @@ uint64_t AndroidSurfaceManager::host_native_window(uint64_t handle) {
 }
 void* AndroidSurfaceManager::native_display() const {
     if (!window_open_) return android_runtime_ ? offscreen_display().handle : nullptr;
-    return window_backend_->binding().display;
+    return window_backend_->display();
 }
 uint64_t AndroidSurfaceManager::create_offscreen_surface(int32_t width, int32_t height) {
     if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return 0;

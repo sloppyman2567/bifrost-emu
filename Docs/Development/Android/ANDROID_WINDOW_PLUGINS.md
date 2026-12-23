@@ -121,8 +121,8 @@ surface in creation order, valid only during the call. Popups never take
 input; the guest routes events from the primary window. Without the
 callbacks, framework dialogs still function but are not displayed. The SDL3
 backend implements them as a Wayland subsurface with `wl_shm` buffers and an
-empty input region, or an X11 child window (a 32-bit ARGB visual when the
-server has one, otherwise opaque on black).
+empty input region, or on X11 as a 32-bit pixmap that `X11Layers` blends into
+the window.
 
 The loader validates the descriptor before instance creation. Plugins must
 preserve geometry on failed resize, leave a failed open closed, avoid reentry
@@ -293,7 +293,7 @@ These commands open windows; run them only when desktop testing is wanted:
 ```bash
 make -j6
 make test-android-window-backend test-android-wheel-gestures test-android-window-plugin-cli
-make test-android-sdl-backend
+make test-android-sdl-backend test-android-x11-layers
 make cross SRC=Tests/Apps/test_android_surface.c OUT=Tests/Apps/test_android_surface.elf
 SDL_VIDEO_DRIVER=wayland ./bifrost-emu Tests/Apps/test_android_surface.elf
 SDL_VIDEO_DRIVER=wayland ./bifrost-emu --android-window-plugin \

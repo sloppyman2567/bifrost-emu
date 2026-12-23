@@ -33,6 +33,8 @@ public:
   virtual void close() noexcept = 0;
   virtual int resize(int32_t width, int32_t height, bool resize_host) = 0;
   virtual AndroidWindowBinding binding() = 0;
+  // The native display alone, for EGL's, without a window to render into.
+  virtual void *display() { return binding().display; }
   virtual int poll(AndroidWindowEvent &event) = 0;
   // Additional independently backed layers on the same native display.
   // Unsupported backends fail closed rather than aliasing the primary window.
@@ -45,6 +47,8 @@ public:
   // This surface's frame and buffer: EGL renders buffer_w x buffer_h, turned by the transform and shown scaled to the
   // frame, as SurfaceFlinger shows a SurfaceView's buffer.
   virtual int surface_geometry(const AndroidLayerGeometry &) { return -ENOTSUP; }
+  // Whether the host ignores this surface's alpha (SurfaceControl.OPAQUE). Set before its first binding().
+  virtual void set_opaque(bool) {}
   // Restack this surface directly below another surface of the same window
   // (its native layer handle). Layers otherwise stack in creation order.
   virtual uintptr_t layer() const { return 0; }

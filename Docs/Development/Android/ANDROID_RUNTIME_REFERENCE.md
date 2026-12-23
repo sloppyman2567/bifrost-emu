@@ -159,7 +159,7 @@ The window's renderer determines how the view tree reaches the host.
   tries the last visible pixel first. If the window was blank, only the damaged
   area needs scanning. A blank window has no popup layer.
 - Each Wayland buffer receives its outstanding changes plus the new damage.
-  X11 copies the whole image. Plugins still receive packed straight ARGB.
+  X11 receives the new damage. Plugins still receive packed straight ARGB.
   A busy host leaves the image pending for retry. A newer draw can replace it
   and carries forward its damage. Hiding or removing a window releases its
   queue once drawing finishes. Resizing creates a new queue.
@@ -174,7 +174,7 @@ The window's renderer determines how the view tree reaches the host.
   hardware draw — when the tree is dirty. ViewRootImpl's own Surface stays
   invalid, so its traversal never initializes or destroys the renderer, and
   `destroySurface` only clears the renderer's SurfaceControl. Host layers
-  restack (op 19, Wayland `place_below`/X11 `Below`) so each window's
+  restack (op 19, Wayland `place_below`/`X11Layers::below`) so each window's
   SurfaceViews sit directly below it, windows in stacking order.
 - Both draw paths set `AttachInfo.mDrawingTime` (uptime milliseconds) before
   drawing, as `ViewRootImpl.draw` does. Legacy view animations read it through
@@ -1247,8 +1247,8 @@ emulated CPU instead of the host: video stays available, and is slower.
   backdrop at its pixel size (`WaylandBackdrop`, refreshed on resize).
   Verified with `WAYLAND_DEBUG=client`: the toplevel received the backdrop
   buffer and `wl_surface.enter`; Unity's frames reached its subsurface; the
-  window was visible on KDE Plasma. X11 needs no backdrop because it maps
-  child windows without content.
+  window was visible on KDE Plasma. X11 needs no backdrop: `X11Layers` paints
+  the window black wherever no layer shows ([X11 layers](#x11-layers)).
 
 Verified (temporary realm probes, not regression gates):
 - Java MediaCodec under UIDs 10000/10001 sharing one realm: AVC, HEVC, VP8
@@ -2678,10 +2678,27 @@ launcher now calls the hidden `ViewConfiguration.resetCacheForTesting()`
 after `updateResourcesForActivity` on each resize, so the next lookup uses
 the new bounds.
 
-Window animations are not played. On
-X11 without a 32-bit ARGB visual, translucent edges blend on black; a parent
-that never redraws (no rendering SurfaceView) can keep stale dialog pixels
-after removal.
+Window animations are not played.
+
+### X11 layers
+
+X can neither scale what a window holds nor blend one window over its siblings: the Composite extension's automatic update
+copies a 32-bit child over what is below it (`compWindowUpdateAutomatic` in the X server uses `PictOpSrc`), so a half-black dim
+hid the game. `Window/X11Layers` therefore keeps every layer off screen and draws them into the SDL window itself, on its own
+connection and thread:
+
+- A surface EGL renders into is a child window redirected by hand (`CompositeRedirectManual`). XDamage reports its new frames.
+  An opaque surface gets the window's 24-bit visual, a translucent one a 32-bit one. Software popups are 32-bit pixmaps.
+- Each change is drawn into a back pixmap, bottom to top, scaled and centred by the window's fit (`g_fit`), then copied to the
+  window in one request, so the desktop never sees half a frame.
+- The main window's own content (`binding()`) is the bottom layer, made only when something asks for it. `display()` answers
+  EGL's display without it.
+- libXrender, libXcomposite and libXdamage are opened at run time. Without them, or on a server without the extensions, no layer
+  can be made and a line on stderr says so.
+- A buffer's transform is not applied: a pre-rotated buffer shows unturned.
+
+`make test-android-x11-layers` checks it on a real X server. Subway Surfers ran on it under Xwayland (AMD, Mesa); NVIDIA, a plain
+Xorg session and Steam's Game Mode have not been tried.
 
 ### SurfaceView layers are clipped to what shows (2026-10-28)
 

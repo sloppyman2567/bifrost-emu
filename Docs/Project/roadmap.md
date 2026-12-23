@@ -72,9 +72,9 @@ Existing named rootfs profiles and Android are unchanged.
 - The source installer warns when a reused build is stale or when the terminal would run a different copy.
 - Still open: try the whole setup on a fresh machine, including Debian 13. Verify that a headless test build
   can't replace the emulator Asgard launches.
-- Try a game in Steam Deck [Game Mode](../Players/SUPPORT.md). The only report is a black screen on November 8, with no log, and a lot
-  has changed since. If it still happens, save the log and fix it. Check that games launched from Steam can still access the
-  Android library.
+- Try 2.2.2 in Steam Deck [Game Mode](../Players/SUPPORT.md). Games stayed black there after their opening screen. We fixed that
+  on a desktop PC using X11, but haven't tried it on a Deck yet. If it still happens, save the log. Check that games launched
+  from Steam can still access the Android library.
 - Test install, play, settings, stop and start again, with longer sessions and several apps at once.
 
 ### 5. Web pages and windows

@@ -575,8 +575,9 @@ text of Google account commands is left out. Once the file passes 512 KiB the ne
 On SteamOS, add the launcher as a non-Steam game and give it a **gamepad** controller layout: Steam's default for such
 shortcuts is keyboard and mouse, and the library then sees no pad at all. That is not enough by itself: on a Steam Deck
 (2026-11-08) the launcher could not reach the Android library from a plain shortcut, because Steam's environment variables have
-to be unset first (the maintainer's report: `LD_PRELOAD` and related variables; the exact set was not recorded), and Game Mode showed a black screen that has not
-been investigated. Desktop mode on the Deck did run Subway Surfers. The gamepad layout was built and tested with a fake pad on
+to be unset first (the maintainer's report: `LD_PRELOAD` and related variables; the exact set was not recorded), and Game Mode showed a black screen. On
+2026-12-22 a game started there, with sound, and stayed black after its opening screen. The cause found on a desktop's Xwayland, an
+EGL attribute Mesa refuses on X11, is fixed in 2.2.2; the Deck itself has not been tried since. Desktop mode on the Deck did run Subway Surfers. The gamepad layout was built and tested with a fake pad on
 Qt's offscreen platform; it has not been tried with a real pad in Game Mode or in a gamescope session.
 
 Times on the cards follow the user's clock: GNOME, Unity, Budgie and Cinnamon keep a setting of their own (`gsettings`), and

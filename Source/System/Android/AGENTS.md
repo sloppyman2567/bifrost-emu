@@ -300,6 +300,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   The one exception to never replacing it: an RGBA frame at the size of a queue the view has outgrown (`queueSized`)
   destroys and recreates the surface, with the holder's callbacks. A frame answered with `-EAGAIN` is held and retried, never
   dropped: a producer that draws only on changes sends no other.
+- On X11 every layer is drawn by `Window/X11Layers` (Composite, Damage and Render), never by mapping a child window over the game: X
+  neither scales nor blends one. Give a new kind of layer an `X11Layers::add()` and `place()` in app pixels, so it follows the fit as
+  input does. Its lock comes after `g_layer_geometry_mu`; close it before SDL destroys the window. An EGL attribute a display does
+  not advertise is left out, not passed on (`EGL_EXT_present_opaque` on X11 kept Unity games black). `test-android-x11-layers`
+  covers it; run an app with `SDL_VIDEO_DRIVER=x11` to use it on a Wayland desktop.
 - An `ANativeWindow` without a host surface (another process's Surface, an ImageReader's) never reaches host EGL: the
   adapter's `egl_queue.c` renders into a hidden window (`Window/OffscreenWindow.cpp`, op 35) and each swap copies the frame
   into a queue buffer (op 36). Never swap the hidden window, never put it in `native_windows_` (the app's window queries must

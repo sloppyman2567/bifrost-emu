@@ -1627,6 +1627,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // compositor otherwise exposes the desktop when Unity clears alpha to 0.
     // Copy the guest list without mutating it, preserving colorspace and other
     // attributes. This is presentation policy, not a change to GL pixels.
+    // Only a display that has the extension is asked: any other refuses the
+    // whole surface for it (EGL_BAD_ATTRIBUTE), and the game stays black. Mesa
+    // does not have it on X11, where X11Layers gives an opaque surface a window
+    // without alpha instead.
     std::vector<int32_t> android_window_attribs;
 #if defined(BIFROST_THUNK_HAVE_EGL)
     if (android_surface_handle &&
@@ -1642,15 +1646,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 if ((at == extensions || at[-1] == ' ') &&
                     (at[length] == ' ' || at[length] == '\0')) { supported = true; break; }
         }
-        EGLint alpha_bits = 0;
-        const bool no_alpha = eglGetConfigAttrib(display, reinterpret_cast<EGLConfig>(args[1]),
-                                                 EGL_ALPHA_SIZE, &alpha_bits) && alpha_bits == 0;
-        if (supported || !no_alpha) {
-            if (!supported)
-                fprintf(stderr, "[android] opaque RGBA presentation requires EGL_EXT_present_opaque\n");
-            // On an unsupported host, EGL rejects the attribute with
-            // EGL_BAD_ATTRIBUTE instead of silently creating a transparent
-            // surface. Alpha-free configs need no extension.
+        if (supported) {
             const uint64_t guest_list = cpu.regs[3];
             bool terminated = !guest_list;
             for (size_t i = 0; guest_list && i < 256; ++i) {

@@ -1033,7 +1033,8 @@ EGLConfig. The host EGL bridge carries this policy through
 without changing framebuffer alpha or other creation attributes. Translucent
 surfaces retain per-pixel alpha. Hosts without the extension can use alpha-free
 configs; an opaque surface with alpha bits fails creation rather than exposing
-the desktop. Changing opacity on a live EGL surface requires recreation and is
+the desktop (until 2.2.2: Mesa lacks the extension on X11, so Unity games stayed
+black there; the attribute is now left out where it is missing). Changing opacity on a live EGL surface requires recreation and is
 rejected with EBUSY.
 
 The Java `Surface` is an identity key for the host window, not a real libgui
