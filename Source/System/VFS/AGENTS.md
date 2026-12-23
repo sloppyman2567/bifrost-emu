@@ -75,7 +75,8 @@
   new `/proc/self` name for that before letting it fall through to the host. `test_proc_memory_usage` covers it.
 - A task's `/proc/<pid>/status` is the complete status text with the debugger's name, state, ids, tracer and credentials filled
   in; `/proc/self/stat` takes state, times, nice, threads, start time and RSS from the host process and `vsize` from the
-  guest mappings. An orphan (its starting parent died) sees parent 1.
+  guest mappings. An orphan (its starting parent died) sees parent 1. `Groups:` follows `Gid:` and keeps the kernel's trailing
+  space: Crashpad, the crash reporter in Android's WebView, refuses the file otherwise. `test_proc_pid_status` covers it.
 - The maps provider returns a shared immutable list (`Yggdrasil::MapList`) that stays the same object until the guest's
   mappings, `brk` or the stack/vdso ranges change, and `/proc/self/maps` keeps the text built from the last list. Both
   caches are guarded by locks that `Emulator::fork_guest` does not hold, so they are only try-locked: a failed try means

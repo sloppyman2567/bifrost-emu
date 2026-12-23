@@ -33,6 +33,19 @@ static long field(const char *text, const char *key) {
     return at ? strtol(at + strlen(needle), NULL, 10) : -1;
 }
 
+// The Groups line as fs/proc/array.c writes it: the supplementary groups between single spaces, then one more space.
+// Crashpad (the crash reporter in Android's WebView) refuses a status file without it, or with another format.
+static void check_groups(const char *path, const char *text) {
+    gid_t groups[1024];
+    char wanted[16384];
+    int count = getgroups(1024, groups);
+    CHECK(count >= 0, "getgroups");
+    size_t at = (size_t)snprintf(wanted, sizeof wanted, "\nGroups:\t");
+    for (int i = 0; i < count; i++) at += (size_t)snprintf(wanted + at, sizeof wanted - at, "%s%u", i ? " " : "", groups[i]);
+    snprintf(wanted + at, sizeof wanted - at, " \n");
+    if (!strstr(text, wanted)) { printf("FAIL %s: the Groups line is not getgroups' answer\n", path); failures++; }
+}
+
 static void check_status(const char *path, pid_t pid) {
     char text[8192];
     int n = read_file(path, text, sizeof text);
@@ -50,6 +63,7 @@ static void check_status(const char *path, pid_t pid) {
     CHECK(field(text, "NSpid") == pid, "NSpid follows Pid");
     CHECK(field(text, "TracerPid") == 0, "TracerPid is 0");
     CHECK(field(text, "Threads") >= 1, "Threads is at least 1");
+    check_groups(path, text);
 }
 
 // /proc/self/stat: the resource fields are a process's own, not zeros.
@@ -83,9 +97,11 @@ int main(void) {
     snprintf(path, sizeof path, "/proc/%d/status", getpid());
     check_status("/proc/self/status", getpid());
     check_status(path, getpid());
-    // After a fork both parent and child are tasks of the guest family.
+    // After a fork both parent and child are tasks of the guest family. The child reads its parent's file too, as a
+    // crash reporter started by the process that crashed does.
     pid_t child = fork();
     if (child == 0) {
+        check_status(path, getppid());
         snprintf(path, sizeof path, "/proc/%d/status", getpid());
         check_status(path, getpid());
         check_status("/proc/self/status", getpid());

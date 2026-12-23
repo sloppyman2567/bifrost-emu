@@ -212,6 +212,8 @@ std::string Yggdrasil::proc_status_text(const std::string& task_fields) const {
         for (int i = 0; i < 4; ++i) s += '\t' + std::to_string(identity.second);
         s += '\n';
     }
+    // The one group getgroups reports, in the kernel's format: a space also follows the last group.
+    s += "Groups:\t" + std::to_string(process_gid_) + " \n";
     s += "NStgid:\t" + std::to_string(ids.pid) + "\n";
     s += "NSpid:\t" + std::to_string(ids.pid) + "\n";
     s += "NSpgid:\t" + std::to_string(ids.pgid) + "\n";
@@ -254,7 +256,7 @@ std::string Yggdrasil::proc_status_text(const std::string& task_fields) const {
     s += "Mems_allowed:\t1\n";
     s += "voluntary_ctxt_switches:\t0\n";
     s += "nonvoluntary_ctxt_switches:\t0\n";
-    // Replace each field the task text carries; the namespace ids follow Tgid and Pid.
+    // Replace each field the task text carries; the namespace ids follow Tgid and Pid, the groups follow Gid.
     auto replace_field = [&s](const std::string& key, const std::string& value) {
         const size_t at = s.find(key + ":\t");
         if (at == std::string::npos) return;
@@ -269,6 +271,7 @@ std::string Yggdrasil::proc_status_text(const std::string& task_fields) const {
             replace_field(key, value);
             if (key == "Tgid") replace_field("NStgid", value);
             if (key == "Pid") replace_field("NSpid", value);
+            if (key == "Gid") replace_field("Groups", value.substr(0, value.find('\t')) + " ");
         }
         if (end == std::string::npos) break;
         line = end + 1;

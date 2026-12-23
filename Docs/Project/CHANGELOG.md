@@ -36,6 +36,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Fixes
 
+- When an Android app crashes, the crash reporter in Android's WebView can now read the app's process information. It used
+  to give up without a report, because Bifrost left the list of groups out.
 - A program or game that has finished no longer stays open because one of its threads is stuck. It closes after a second.
 - A timer or another signal can no longer make a file write fail, which could lose data. Interrupted reads, writes and waits now
   go on by themselves as on Linux.
