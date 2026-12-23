@@ -57,9 +57,9 @@ State shared between them goes in `MemoryInternal.hpp`.
   `map_file`); a new place that changes them must too, or maps goes stale (`test_proc_maps_live`). Not every exclusive
   `mu_` section does: `compare_exchange` and `read_access` take it on hot paths. Backings of one device and inode share
   one identity within a build, so the path is read once.
-- `mapping_totals` adds up sizes from `vmas_` and `shared_views_` for a host that only needs sums (Bifrost's statm, stat and status).
-  Never build a snapshot for that: it walks every page of every file mapping, about 3 ms in a game, after each change. Keep its
-  answers equal to the snapshot's.
+- `mapping_totals` answers a host that only needs sums (Bifrost's statm, stat and status) from `vma_totals_`, less the writable part of
+  `shared_views_`. Whatever adds, removes or reprotects an entry of `vmas_` calls `count_vma_locked` (splitting and merging change no sum).
+  Games ask many times a second: a snapshot took about 3 ms and a walk over `vmas_` 0.26 ms. Keep its answers equal to the snapshot's.
 - `page_kinds` classifies a run of pages (unmapped, anonymous, file-backed or loader-named) under one lock for
   `/proc/self/pagemap`; keep it in step with what `mappings_snapshot` calls file-backed, and never build a snapshot per entry.
 - `executable_aliases` follows shared views by device, inode and file offset. `shared_views_` borrows each

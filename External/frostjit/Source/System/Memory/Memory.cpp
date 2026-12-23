@@ -275,13 +275,22 @@ void Memory::split_vma_locked(uint64_t at) {
     it->second.end = at;
     vmas_.emplace(at, right);
 }
+void Memory::count_vma_locked(uint64_t lo, uint64_t hi, uint8_t prot, bool added) {
+    const uint64_t pages = added ? (hi - lo) / PAGE_SIZE : 0 - (hi - lo) / PAGE_SIZE;
+    vma_totals_.pages += pages;
+    if (prot & GUEST_PROT_EXEC) vma_totals_.text += pages;
+    else if (counts_as_data(prot)) vma_totals_.data += pages;
+}
 void Memory::erase_vma_locked(uint64_t lo, uint64_t hi) {
     if (lo >= hi) return;
     mappings_changed_locked();
     split_vma_locked(lo);
     split_vma_locked(hi);
     auto it = vmas_.lower_bound(lo);
-    while (it != vmas_.end() && it->first < hi) it = vmas_.erase(it);
+    while (it != vmas_.end() && it->first < hi) {
+        count_vma_locked(it->first, it->second.end, it->second.prot, false);
+        it = vmas_.erase(it);
+    }
 }
 uint64_t Memory::find_gap_locked(uint64_t from, uint64_t limit, uint64_t size) const {
     uint64_t cur = from;
@@ -389,6 +398,7 @@ void Memory::set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
         }
         erase_vma_locked(lo, hi);
         vmas_[lo] = Vma{hi, prot};
+        count_vma_locked(lo, hi, prot, true);
     } else {
         // map_range: loader images and runtime regions. Overlapping ELF
         // segment pages receive the union of their permissions.
@@ -419,10 +429,13 @@ void Memory::set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
                 const uint64_t gap_end = (it == vmas_.end())
                     ? hi : std::min<uint64_t>(hi, it->first);
                 it = vmas_.emplace_hint(it, cur, Vma{gap_end, prot});
+                count_vma_locked(cur, gap_end, prot, true);
                 cur = gap_end;
                 ++it;
             } else {
+                count_vma_locked(it->first, it->second.end, it->second.prot, false);
                 it->second.prot |= prot;
+                count_vma_locked(it->first, it->second.end, it->second.prot, true);
                 cur = std::min<uint64_t>(hi, it->second.end);
                 ++it;
             }
@@ -891,15 +904,8 @@ Memory::MappingsSnapshot Memory::mappings_snapshot() const {
     return built;
 }
 Memory::MappingTotals Memory::mapping_totals() const {
-    const auto writable_only = [](uint8_t prot) { return (prot & (GUEST_PROT_WRITE | GUEST_PROT_EXEC)) == GUEST_PROT_WRITE; };
     std::shared_lock<std::shared_mutex> lock(mu_);
-    MappingTotals totals;
-    for (const auto& [start, vma] : vmas_) {
-        const uint64_t pages = (vma.end - start) / PAGE_SIZE;
-        totals.pages += pages;
-        if (vma.prot & GUEST_PROT_EXEC) totals.text += pages;
-        else if (writable_only(vma.prot)) totals.data += pages;
-    }
+    MappingTotals totals = vma_totals_;
     // `vmas_` does not know what is shared: take the writable pages of each shared mapping out again.
     for (const auto& [key, backing] : shared_views_) {
         const uint64_t lo = backing->base, hi = lo + backing->length;
@@ -907,7 +913,7 @@ Memory::MappingTotals Memory::mapping_totals() const {
         auto vma = vmas_.upper_bound(lo);
         if (vma != vmas_.begin() && std::prev(vma)->second.end > lo) --vma;
         for (; vma != vmas_.end() && vma->first < hi; ++vma) {
-            if (!writable_only(vma->second.prot)) continue;
+            if (!counts_as_data(vma->second.prot)) continue;
             const uint64_t first = std::max(lo, vma->first) / PAGE_SIZE, last = std::min(hi, vma->second.end) / PAGE_SIZE;
             if (whole) { totals.data -= last - first; continue; }
             // Part of it was unmapped or replaced since.

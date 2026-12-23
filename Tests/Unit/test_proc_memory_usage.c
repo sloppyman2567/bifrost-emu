@@ -89,6 +89,37 @@ static void check_file_totals(void) {
     close(fd);
     check_totals("all of it gone");
 }
+// Many changes in random order inside one range, checked against the whole list as they go.
+static void check_changes(void) {
+    enum { PAGES = 256 };
+    const long page = sysconf(_SC_PAGESIZE);
+    int fd = memfd_create("changes", 0);
+    CHECK(fd >= 0 && ftruncate(fd, PAGES * page) == 0, "a file");
+    char *area = mmap(0, PAGES * page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned seed = 12345;
+    for (int i = 0; i < 600; i++) {
+        unsigned r[5];
+        for (int k = 0; k < 5; k++) r[k] = (seed = seed * 1103515245u + 12345u) >> 16;
+        const long first = r[0] % PAGES, count = 1 + r[1] % (PAGES - first < 40 ? PAGES - first : 40);
+        const int prot = (int[]){PROT_NONE, PROT_READ, PROT_READ | PROT_WRITE, PROT_READ | PROT_EXEC}[r[2] % 4];
+        char *at = area + first * page;
+        switch (r[3] % 5) {
+            case 0: munmap(at, count * page); break;
+            case 1: mprotect(at, count * page, prot); break;  // fails half-way where there is a hole, as on Linux
+            case 2: mmap(at, count * page, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0); break;
+            case 3: mmap(at, count * page, prot, (r[4] & 1 ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED, fd, first * page); break;
+            default: {  // away and back
+                char *moved = mremap(at, page, 2 * page, MREMAP_MAYMOVE);
+                if (moved != MAP_FAILED) munmap(moved, 2 * page);
+            }
+        }
+        if (i % 20 == 19) check_totals("random changes");
+        if (failures) return;
+    }
+    munmap(area, PAGES * page);
+    close(fd);
+    check_totals("after random changes");
+}
 int main(void) {
     const long page = sysconf(_SC_PAGESIZE);
     // Its own mapping: different protections on both sides.
@@ -113,6 +144,7 @@ int main(void) {
     CHECK(slurp("/proc/self/statm", text, sizeof text) && sscanf(text, "%ld %ld", &size, &resident) == 2, "statm");
     CHECK(resident > 0 && resident <= size && size < (4L << 30) / page, "a believable size");
     check_file_totals();
+    check_changes();
     struct rlimit limit;
     getrlimit(RLIMIT_NOFILE, &limit);
     limit.rlim_cur = 77;

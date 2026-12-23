@@ -468,8 +468,8 @@ public:
     // (`mappings_generation_`) and shared by every caller until the next one: a guest that reads /proc/self/maps in a
     // loop must not pay the per-page walk and a stat of every file backing on each read.
     MappingsSnapshot mappings_snapshot() const;
-    // The snapshot's sizes in pages: all of it, the executable part, and the private writable rest. Read from the mapping
-    // index without a snapshot: Unity reads statm many times a second while its mappings change.
+    // The snapshot's sizes in pages: all of it, the executable part, and the private writable rest. Kept up to date with the
+    // mapping index: Unity reads statm about 100 times a second while its mappings change, and has thousands of them.
     struct MappingTotals { uint64_t pages = 0, text = 0, data = 0; };
     MappingTotals mapping_totals() const;
     // What `count` pages from page number `first_page` are, for /proc/self/pagemap: one byte each,
@@ -628,6 +628,10 @@ private:
     std::map<uint64_t, ImageRun> image_runs_;
     void forget_images_locked(uint64_t lo, uint64_t hi);
     std::map<uint64_t, Vma> vmas_;
+    // `vmas_` added up, by every function that adds, removes or reprotects one. `data` still includes shared mappings.
+    MappingTotals vma_totals_;
+    static bool counts_as_data(uint8_t prot) { return (prot & (GUEST_PROT_WRITE | GUEST_PROT_EXEC)) == GUEST_PROT_WRITE; }
+    void count_vma_locked(uint64_t lo, uint64_t hi, uint8_t prot, bool added);
     // Tracked allocations (start → page-aligned size), ordered so munmap and
     // MAP_FIXED find their overlaps without scanning every allocation. The
     // ranges are disjoint: fixed maps evict overlaps, no-replace maps refuse
