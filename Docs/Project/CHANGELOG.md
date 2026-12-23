@@ -19,7 +19,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does,
   please report it.
 - Android games that load many textures at once, such as Zenless Zone Zero, have them converted on the graphics card again. Big
-  loads were left to the processor, and in one session that took a third of its work. We haven't measured the gain yet.
+  loads were left to the processor, and in one session that took a third of its work.
 - Fixed a crash when a game used texture memory while Bifrost was still reading it. It could also overwrite the game's own
   data.
 - On X11, the picture keeps up with the window when you drag its edge. We checked this with KDE's window manager only.
@@ -28,6 +28,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - Umamusume freezes for less time while it starts. Bifrost has a fast way of converting times, and a mistake had
   switched it off in all apps that use it. One freeze went from about 1.05 to 0.75 seconds.
+- Zenless Zone Zero is now listed as playable. The city runs at about 30 to 60 FPS, and moving to another part of it takes
+  about 4 seconds instead of 8 or 9. We haven't tried battles yet.
 - Games unpack their compressed files about twice as fast.
 - Some CPU instructions that Umamusume's lobby uses a lot, and that Bifrost handled slowly, are now translated.
 

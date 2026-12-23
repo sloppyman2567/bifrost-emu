@@ -94,7 +94,7 @@ found that the ad SDK holds on to web views it no longer shows.
 
 ### 6. More games
 
-- Zenless Zone Zero's models are very low resolution.
+- Try battles and longer sessions in Zenless Zone Zero, and check whether its models are still very low resolution.
 - Firefox opens web pages, but it has only been tried in short sessions. One restored tab stayed black once, and we don't know
   why yet. Try videos, signing in and longer sessions.
 - Try more engines, with sound, saves, resizing and pausing.

@@ -10,7 +10,7 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
 [![Source version: 2.3.0](https://img.shields.io/badge/version-2.3.0-green.svg)](Docs/Project/CHANGELOG.md)
-[![Android games: 17 of 21 playable](https://img.shields.io/badge/Android%20games-17%20of%2021%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
+[![Android games: 18 of 21 playable](https://img.shields.io/badge/Android%20games-18%20of%2021%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
 <img src="Docs/Images/SubwaySurfers-2026-12-22/gameplay-tv.webp" alt="Subway Surfers at over 160 FPS on a desktop PC (Android)" width="800">
@@ -57,9 +57,9 @@ For Linux programs, say yes when it offers the Linux rootfs (about 4 MB), then r
 
 ## Does my game run?
 
-**17 of 21 Android games** and **4 of 5 Linux games** are playable, as tested by the maintainer.
+**18 of 21 Android games** and **4 of 5 Linux games** are playable, as tested by the maintainer.
 Solar Smash can still freeze if you maximize the window while pressing Play.
-Zenless Zone Zero can crash at login. Roblox and TrickCal are blocked.
+Battles in Zenless Zone Zero are untested. Roblox and TrickCal are blocked.
 [Check the tested versions and known issues](Docs/Players/COMPATIBILITY.md) before downloading a game.
 
 ## Good to know
