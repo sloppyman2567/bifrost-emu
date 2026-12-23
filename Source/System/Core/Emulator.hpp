@@ -411,11 +411,9 @@ public:
     bool            renew_jit(FrostJIT* full, const char* reason = "code cache full") override;
     // The host cannot fault on missing userfaultfd pages: replace a JIT that compiled unguarded accesses (FrostJIT::access_unguarded).
     void            require_jit_guards();
-    // After execve: give the new image a fresh JIT. A fork child inherits the parent's FrostJIT
-    // copy-on-write with the JIT switched off (its code buffer and locks belong to threads that
-    // do not exist here), and an exec in the same process leaves the old one stopped; either way
-    // the new program would run in the interpreter, about 70 times slower. A no-op when the JIT
-    // was never enabled (--no-jit).
+    // After execve: give the new image a fresh JIT. The exec has stopped the old one (frost_stop_translating),
+    // and a fork child that had to drop its parent's JIT has none; either way the new program would run in
+    // the interpreter, about 70 times slower. A no-op when the JIT was never enabled (--no-jit).
     void            restart_jit_for_exec();
     // SMC / mapping invalidation (see FrostJIT::invalidate_range/all):
     // drops JIT translations overlapping [addr, addr+size) (or everything)
@@ -530,14 +528,13 @@ public:
     // Guest masks must not block the emulator's private host wakeup.
     static void unblock_host_wakeup(sigset_t& mask);
     // ── Fork support (clone without CLONE_VM) ────────────────────────
-    // Fork the guest: snapshot the current memory + CPU state and
-    // create a child "process" that runs in a host thread with its own
-    // Memory. The child gets a new TID (PID). The parent returns the
-    // child's PID; the child returns 0.
+    // fork_guest forks the host process, so the child is a real process
+    // with its own copy of the guest, and the parent's wait4() reaps it
+    // through the host's. The parent returns the child's PID; the child
+    // returns 0.
     //
-    // The child runs independently until it calls exit/exit_group, at
-    // which point its exit code is stored in the fork_children_ table
-    // for the parent's wait4() to retrieve.
+    // ForkChild, find_fork_child and reap_fork_child are left from a fork
+    // that ran the child on a host thread. Nothing uses them.
     struct ForkChild {
         std::unique_ptr<Memory> mem;
         CPU cpu;
@@ -564,13 +561,8 @@ public:
                    uint64_t ptid_ptr, uint64_t ctid_ptr, uint64_t tls);
     bool host_fork_child() const { return host_fork_child_; }
     bool is_linux_guest_child(pid_t pid);  // forked by this process
-    // Look up a forked child by PID. Returns nullptr if not found.
-    // The caller should hold fork_children_mu_ while accessing the
-    // returned pointer.
-    ForkChild* find_fork_child(int pid);
-    // Reap a forked child (called by wait4). Returns the exit code,
-    // or -ECHILD if the PID doesn't exist.
-    int reap_fork_child(int pid, int options, bool& found);
+    ForkChild* find_fork_child(int pid);  // unused: always nullptr
+    int reap_fork_child(int pid, int options, bool& found);  // unused: never finds one
 private:
     friend class GuestDebugger;
     // A wake-only request can return null, meaning nobody could be woken.
@@ -934,7 +926,7 @@ private:
     void configure_jit(FrostJIT& jit);
     bool jit_shared_mode_ = false;  // enable_jit(): threads share one instance, which alone is renewable
     bool jit_enabled_ = false;
-    bool jit_wanted_ = false;  // enable_jit() ran: a fork child drops the inherited JIT, its exec'd image gets a new one
+    bool jit_wanted_ = false;  // enable_jit() ran: a fork child can drop the inherited JIT, and its exec'd image still gets a new one
     uint64_t jit_threshold_ = 0;  // 0 = use JIT from start; N = interp for N instructions
     uint64_t interp_count_  = 0;  // instructions run under interpreter (for threshold)
     // ── Dynamic linker (for dynamically-linked binaries) ────────────

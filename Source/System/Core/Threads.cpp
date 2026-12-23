@@ -5,11 +5,11 @@
 // OS thread until the guest calls exit/exit_group.
 //
 // Also implements fork_guest() via host fork(): CoW duplicate of the
-// emulator; the child disables the JIT, fixes g_active_emu_, and
+// emulator; the child normally keeps the JIT, fixes g_active_emu_, and
 // returns 0 into the syscall handler (parent wait4s via host wait4).
 // find_fork_child/reap_fork_child are stubs.
 //
-// This file is a friend of Emulator (see core/emulator.h) so it can
+// This file is a friend of Emulator (System/Core/Emulator.hpp) so it can
 // access private state: threads_, threads_mu_, next_tid_, alive_threads_.
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
@@ -905,10 +905,10 @@ void Emulator::watch_fork_child(CPU& cpu) {
 // independently with its own address space, and the parent's wait4()
 // forwards to host wait4().
 //
-// Key fix from previous attempt: the child must NOT continue running
-// the JIT (the JIT cache state may be inconsistent after fork). We
-// force the child to use the interpreter by setting jit_enabled_ = false.
-// We also flush stdio buffers before forking to prevent duplicate output.
+// The child keeps the JIT and its translations when the fork held every
+// JIT lock, so that their tables are consistent. If those locks could not
+// be taken in time, or threads have JITs of their own, the child drops the
+// JIT and runs interpreted until it calls execve.
 //
 // The child returns 0 from fork_guest into the syscall handler and
 // continues in the normal run loop; no _exit() here.
