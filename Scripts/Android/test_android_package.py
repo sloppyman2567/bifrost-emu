@@ -4249,7 +4249,6 @@ class SettingsIdentityTests(unittest.TestCase):
             stack.enter_context(patch.object(managed, "ROOT", work))
             stack.enter_context(patch.object(kit, "FILES", pins))
             stack.enter_context(patch.object(kit, "LIBC_SHA256", pins["libc.so"][1]))
-            stack.enter_context(patch.object(kit, "FRAMEWORK_SHA256", managed.file_hash(framework / "bifrost-framework.json")))
             stack.enter_context(patch.object(kit, "BASE", {kit.LIBC: managed.file_hash(stock)}))
             selection = {}
             def prepare(target):
@@ -4282,10 +4281,15 @@ class SettingsIdentityTests(unittest.TestCase):
                 self.assertTrue(prepare(app).samefile(shared))
             self.assertIn("NOTICE", selection["bionic_time_fallback"])
             kit.publish(work / kit.COMPONENT, supplied)
-            with patch.object(kit, "FRAMEWORK_SHA256", "old-image"), contextlib.redirect_stderr(io.StringIO()):
+            with patch.object(kit, "BASE", {kit.LIBC: "another libc"}), contextlib.redirect_stderr(io.StringIO()):
                 self.assertTrue(prepare(app).samefile(shared))
             self.assertIn("unsupported Android image", selection["bionic_time_fallback"])
             self.assertEqual(prepare(app).read_bytes(), b"fast")
+            # A framework update that leaves the files of BASE alone keeps the profile.
+            (framework / "bifrost-framework.json").write_text('{"files": {"system/etc/new.xml": {}}}')
+            shared = prepare(other)
+            self.assertEqual(prepare(app).read_bytes(), b"fast")
+            self.assertEqual(selection, {"bionic_time": "inverse-v1", "bionic_time_fallback": None})
             android_settings.save(app, {"bionic_time": "stock"})
             with patch.object(kit, "read_component", side_effect=AssertionError("stock must not probe")):
                 self.assertTrue(prepare(app).samefile(shared))

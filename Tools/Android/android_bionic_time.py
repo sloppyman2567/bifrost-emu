@@ -17,8 +17,8 @@ PATCH_SHA256 = "4a33697b78bc2395d8a84c25965ee5b58d8be12f42e6f4527d0edfdaaab49e91
 CONTROL_SHA256 = "23332258b1a5277dc08b37bf4ce1d7c52e88bc3df577e8e1412e6729c7a9f3c9"
 LIBC_SHA256 = "2777451f041e5bbf2342e126e029d0573a7f984c7d3f8abfd225773f24542a30"
 FILES = {"NOTICE": (337994, "9406e307fdc6147fd151690bb54c4866bbc1b7efde11a9fa18f64535ff6a0809"), "libc.so": (1109728, LIBC_SHA256)}
-FRAMEWORK_SHA256 = "80dfff63c4b6078246dc9e66cf5419fd4c2e6b9eb0508e99b674e5796873fe4a"
 LIBC = "apex/com.android.runtime/lib64/bionic/libc.so"
+# The image files the patched libc was built against and works with.
 BASE = {
     LIBC: "960588ef4eea2e0961d7acc12381460cb7df4ff20262410cec396728b1d82c62",
     "apex/com.android.runtime/bin/linker64": "a231f8602ea928a75cc29b799d97cb0f39c4b7165abd705e998936f27fed3853",

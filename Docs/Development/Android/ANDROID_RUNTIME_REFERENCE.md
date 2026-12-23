@@ -959,7 +959,8 @@ Fast changes Android Bionic's `mktime` search, not the host clock, time zone, or
 a verified prefix of earlier search decisions and can solve the rest directly inside a constant-offset
 interval. This targets repeated conversions; it does not guarantee faster startup or more frames.
 
-A missing or damaged component or a different supported framework falls back to Stock.
+A missing or damaged component falls back to Stock. So does an Android image whose `libc.so`, `linker64` or time zone
+data differ from the ones the component was built against; changes to the rest of the framework don't matter.
 The session log and `status` show the selection and any fallback; `status PACKAGE --json` exposes
 `bionic_time` and `bionic_time_fallback`. The normal integrity checks still reject a damaged framework
 or private runtime. The component's hash enters only the app's runtime identity. Staging replaces

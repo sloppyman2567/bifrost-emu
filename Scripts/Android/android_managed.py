@@ -1315,13 +1315,26 @@ def link_or_copy(source, target, *, follow_symlinks=True):
     return target
 
 
-def bionic_profile(settings, identity):
+def unsupported_bionic_base(root):
+    """The first file inverse-v1 depends on that `root` lacks or has in another version, or None. Nothing else in the
+    image matters: an update of the rest must not turn the profile off."""
+    for relative, expected in android_bionic_time.BASE.items():
+        path = root / relative
+        if (path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve())
+                or file_hash(path) != expected):
+            return relative
+    return None
+
+
+def bionic_profile(settings, identity, framework):
     """Resolve the request before checking for a warm root. A missing kit rolls back just this app."""
     requested = settings.get("bionic_time", "stock")
     if requested == "stock":
         return None, None
-    if requested != "inverse-v1" or identity["framework"] != android_bionic_time.FRAMEWORK_SHA256:
-        return None, "unsupported Android image or profile"
+    if requested != "inverse-v1":
+        return None, "unknown profile"
+    if (unsupported := unsupported_bionic_base(framework)) is not None:
+        return None, "unsupported Android image: " + unsupported
     try:
         payload = android_bionic_time.read_component(ROOT / android_bionic_time.COMPONENT)["libc.so"]
     except (OSError, ValueError) as error:
@@ -1332,11 +1345,8 @@ def bionic_profile(settings, identity):
 
 def stage_bionic_profile(root, payload):
     """Only replace the private staged name: the linked inode is shared by other apps."""
-    for relative, expected in android_bionic_time.BASE.items():
-        path = root / relative
-        if (path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve())
-                or file_hash(path) != expected):
-            raise ValueError("Unsupported base runtime for inverse-v1: " + relative)
+    if (unsupported := unsupported_bionic_base(root)) is not None:
+        raise ValueError("Unsupported base runtime for inverse-v1: " + unsupported)
     dest = root / android_bionic_time.LIBC
     with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
         temp.write(payload)
@@ -1381,7 +1391,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
                 "adapters": {n: adapter_manifest["files"][n] for n in adapter_names},
                 "launcher": file_hash(dex), "settings_key": hashlib.sha256(settings_key).hexdigest(),
                 "properties": property_overrides}
-    bionic, fallback = bionic_profile(settings, identity)
+    bionic, fallback = bionic_profile(settings, identity, framework)
     if report is not None:
         report.update(bionic_time="inverse-v1" if bionic is not None else "stock", bionic_time_fallback=fallback)
     if fallback:
