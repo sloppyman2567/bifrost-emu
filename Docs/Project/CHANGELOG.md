@@ -8,12 +8,13 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.2.3] — quick reservations of huge memory ranges (2026-12-22)
+## [2.2.3] — Subway Surfers runs smoothly again (2026-12-22)
 
+- Fixed a slowdown that came with 2.2.0. Subway Surfers checks how much memory it uses about 60 times a second, and each check
+  held it up for about 3 ms. It's smooth again on a 165 Hz PC. On a Steam Deck it had dropped to 30 to 40 FPS, and we haven't
+  tried the fix there yet. Other games that do the same check were slowed down too.
 - Some programs set aside a huge range of memory before they use any of it. That's now instant. Setting aside 1 TiB used to
   take about a second and 256 MB of real memory.
-- Fixed a slowdown from 2.2.0 in games that keep checking how much memory they use. Subway Surfers did that about 60 times a
-  second, and each check held it up for about 3 ms.
 
 ## [2.2.2] — OpenGL ES 1 games, and a picture on X11 (2026-12-22)
 

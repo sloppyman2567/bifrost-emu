@@ -265,7 +265,8 @@ namespace arm64emu {
 //   a disk cache that records in the background and less overhead in hot Unity code; see CHANGELOG.md.
 // 2.2.1 (2026-12-22): the Asgard library and its app settings fit small screens such as the Steam Deck's.
 // 2.2.2 (2026-12-22): OpenGL ES 1 apps draw, and games show their picture on X11.
-// 2.2.3 (2026-12-22): reserving a huge range of memory no longer visits each of its pages.
+// 2.2.3 (2026-12-22): a game that checks its memory use, such as Subway Surfers, is no longer held up by it, and reserving a
+//   huge range of memory is instant.
 constexpr const char* VERSION  = "2.2.3";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu
