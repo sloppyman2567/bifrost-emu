@@ -4,26 +4,33 @@
 // kept off screen and drawn into the host window here: scaled and centred by the window's fit, in stacking order, with
 // alpha. That is what a Wayland compositor does with subsurfaces and viewports.
 #include "System/Android/Window/PixelBox.hpp"
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
 struct _XDisplay;
+union _XEvent;
 
 namespace frost {
 class X11Layers {
 public:
   using Id = uintptr_t;  // never 0
   // `host` is a window of the server `display` is connected to; the layers use a connection of their own. Null, with a
-  // line on stderr, when the server or its client libraries lack Render, Composite or Damage.
-  static std::shared_ptr<X11Layers> create(_XDisplay *display, unsigned long host);
+  // line on stderr, when the server or its client libraries lack Render, Composite or Damage. The window manager is asked
+  // to hold each new window size back until the app has drawn it, for `patience` at most.
+  static std::shared_ptr<X11Layers> create(_XDisplay *display, unsigned long host,
+                                           std::chrono::milliseconds patience = std::chrono::milliseconds(100));
   ~X11Layers();
   X11Layers(const X11Layers &) = delete;
   X11Layers &operator=(const X11Layers &) = delete;
 
   // Before the host window is destroyed. Every later call does nothing.
   void close();
-  // App pixels are scaled by `scale` and moved by (x, y) host window pixels.
-  void fit(double scale, double x, double y);
+  // For a host window of w x h: app pixels are scaled by `scale` and moved by (x, y) host window pixels, which centres them.
+  void fit(double scale, double x, double y, int32_t w, int32_t h);
+  // Every event the maker of the host window reads from its own connection: X sends the window manager's resize requests
+  // to no other client.
+  void host_event(const _XEvent &event);
 
   Id add();         // a layer on top of the others, empty until it gets a window or pixels
   Id add_bottom();  // the host window's own content: below the others and never fitted

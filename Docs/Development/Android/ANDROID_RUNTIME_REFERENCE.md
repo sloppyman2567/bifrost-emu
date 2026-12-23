@@ -2709,9 +2709,21 @@ connection and thread:
 - libXrender, libXcomposite and libXdamage are opened at run time. Without them, or on a server without the extensions, no layer
   can be made and a line on stderr says so.
 - A buffer's transform is not applied: a pre-rotated buffer shows unturned.
+- A resize waits for the app's picture (`_NET_WM_SYNC_REQUEST` in the EWMH). The window offers a Sync counter. Before each new size
+  the window manager sends a number, and it shows that size, and sends the next, once the counter has the number. X delivers the
+  request only to the client that made the window, so SDL's event hook (`SDL_SetX11EventHook`) hands it to `X11Layers::host_event`.
+  The counter is set in the same batch as the first picture in which a layer fills the app's part of the window and every layer in
+  use has been drawn whole since its buffer changed size (XDamage's bounding boxes; a frame of a smaller old size does not count).
+  A fixed panel only needs its new fit.
+- An app that draws nothing in time is waited for once, for 100 ms. Its next sizes are answered as they arrive, until it has caught
+  up. Unanswered, KWin holds the window's picture for 10 seconds and Mutter for 1, so an app whose main thread is stuck, and reads no
+  events, keeps its old picture that long during a drag.
+- SDL's own support (`SDL_HINT_VIDEO_X11_ENABLE_XSYNC_EXT`) answers in SDL's swap functions, which these windows never call. Without
+  libXext or the Sync extension nothing is offered, and the picture follows the window's edge late.
 
-`make test-android-x11-layers` checks it on a real X server. Subway Surfers ran on it under Xwayland (AMD, Mesa) and in Game Mode
-on a Steam Deck (the maintainer, 2026-12-23); NVIDIA and a plain Xorg session have not been tried.
+`make test-android-x11-layers` checks it on a real X server, playing the window manager for the resize requests. KWin 6.8 reads the
+counter; a drag by hand, and other window managers, have not been tried. Subway Surfers ran on X11 under Xwayland (AMD, Mesa) and in
+Game Mode on a Steam Deck (the maintainer, 2026-12-23), before resizes waited; NVIDIA and a plain Xorg session have not been tried.
 
 ### SurfaceView layers are clipped to what shows (2026-10-28)
 

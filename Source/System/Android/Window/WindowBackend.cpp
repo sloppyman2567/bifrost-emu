@@ -75,7 +75,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(GetDisplayForWindow) X(GetDisplayBounds) X(GetCurrentDisplayMode) X(GetTicksNS) X(GetSystemTheme) \
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
   X(PushEvent) X(GetScancodeFromName) X(GetKeyFromScancode) X(SetWindowAspectRatio) X(GetModState) X(SetWindowFullscreen) \
-  X(AddEventWatch) X(RemoveEventWatch) \
+  X(AddEventWatch) X(RemoveEventWatch) X(SetX11EventHook) \
   X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
   X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
   X(GetClipboardText) X(SetClipboardText) X(HasClipboardData) X(GetClipboardData) X(SetClipboardData) X(free)
@@ -1085,6 +1085,7 @@ public:
     sdl_.DestroyProperties(props);
     if (!window_) { sdl_.QuitSubSystem(SDL_INIT_VIDEO); return fail("window creation"); }
     sdl_.AddEventWatch(watch_window, this);
+    sdl_.SetX11EventHook(watch_x11, this);  // never called on Wayland
     declare_window_geometry();
     if (!update_ratio(width_, height_)) { close(); return fail("window size query"); }
     panel_long_ = std::max(width, height); panel_short_ = std::min(width, height);
@@ -1138,6 +1139,7 @@ public:
         shape = nullptr;
       }
       sdl_.RemoveEventWatch(watch_window, this);
+      sdl_.SetX11EventHook(nullptr, nullptr);
       sdl_.DestroyWindow(window_);
       window_ = nullptr;
       sdl_.QuitSubSystem(SDL_INIT_VIDEO);
@@ -2001,7 +2003,7 @@ private:
       g_fit.y.store(y);
     }
     if (refit) for (WaylandPixels *layer : g_layers) layer->refit_locked(ratio_);
-    if (x11_) x11_->fit(g_fit.scale.load(), g_fit.x.load(), g_fit.y.load());
+    if (x11_) x11_->fit(g_fit.scale.load(), g_fit.x.load(), g_fit.y.load(), pixel_w, pixel_h);
     return true;
   }
   void clear_binding() noexcept {
@@ -2018,12 +2020,24 @@ private:
     const auto props = sdl_.GetWindowProperties(window_);
     auto display = static_cast<_XDisplay *>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
     const auto window = sdl_.GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-    if (!display || !window) return false;
+    int pixel_w = 0, pixel_h = 0;
+    if (!display || !window || !sdl_.GetWindowSizeInPixels(window_, &pixel_w, &pixel_h)) return false;
     auto layers = X11Layers::create(display, static_cast<unsigned long>(window));
     if (!layers) return false;
-    layers->fit(g_fit.scale.load(), g_fit.x.load(), g_fit.y.load());
-    std::lock_guard lock(g_layer_geometry_mu);  // update_ratio reads it
+    layers->fit(g_fit.scale.load(), g_fit.x.load(), g_fit.y.load(), pixel_w, pixel_h);
+    std::lock_guard lock(g_layer_geometry_mu);  // update_ratio and watch_x11 read it
     x11_ = std::move(layers);
+    return true;
+  }
+  // SDL calls it for each X event it reads, before it handles the event.
+  static bool SDLCALL watch_x11(void *data, XEvent *event) {
+    auto &self = *static_cast<SdlAndroidWindowBackend *>(data);
+    std::shared_ptr<X11Layers> layers;
+    {
+      std::lock_guard lock(g_layer_geometry_mu);
+      layers = self.x11_;
+    }
+    if (layers) layers->host_event(*event);
     return true;
   }
   // The window's bounds are its own surface: declare them (xdg_surface.set_window_geometry). SDL does not on a compositor

@@ -303,7 +303,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - On X11 every layer is drawn by `Window/X11Layers` (Composite, Damage and Render), never by mapping a child window over the game: X
   neither scales nor blends one. Give a new kind of layer an `X11Layers::add()` and `place()` in app pixels, so it follows the fit as
   input does. Its lock comes after `g_layer_geometry_mu`; close it before SDL destroys the window. An EGL attribute a display does
-  not advertise is left out, not passed on (`EGL_EXT_present_opaque` on X11 kept Unity games black). `test-android-x11-layers`
+  not advertise is left out, not passed on (`EGL_EXT_present_opaque` on X11 kept Unity games black). The window manager holds each
+  new size back until `X11Layers::answer` sets the sync counter: every request must be answered, by the app's first whole picture at
+  that size or by the deadline, or the window freezes for seconds. Pass `fit()` the window size it is for. `test-android-x11-layers`
   covers it; run an app with `SDL_VIDEO_DRIVER=x11` to use it on a Wayland desktop.
 - An `ANativeWindow` without a host surface (another process's Surface, an ImageReader's) never reaches host EGL: the
   adapter's `egl_queue.c` renders into a hidden window (`Window/OffscreenWindow.cpp`, op 35) and each swap copies the frame

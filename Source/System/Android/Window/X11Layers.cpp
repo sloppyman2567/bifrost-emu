@@ -1,15 +1,18 @@
 #if defined(BIFROST_USE_SDL3)
 #include "System/Android/Window/X11Layers.hpp"
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/composite.h>
 #include <X11/extensions/damagewire.h>
 #include <X11/extensions/render.h>
+#include <X11/extensions/syncconst.h>
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <exception>
@@ -17,14 +20,15 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
+#include <sys/timerfd.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
 
 namespace frost {
 namespace {
-// libXrender, libXcomposite and libXdamage are opened at run time: a Wayland desktop may not have them, and declaring the
-// few calls used here keeps their development packages out of the build. The layouts are those libraries' public ABI.
+// libXrender, libXcomposite, libXdamage and libXext are opened at run time: a Wayland desktop may not have them, and declaring
+// the few calls used here keeps their development packages out of the build. The layouts are those libraries' public ABI.
 struct RenderAttributes {  // XRenderPictureAttributes
   int repeat;
   Picture alpha_map;
@@ -66,7 +70,12 @@ struct Extensions {
   XID (*DamageCreate)(Display *, Drawable, int) = nullptr;
   void (*DamageDestroy)(Display *, XID) = nullptr;
   void (*DamageSubtract)(Display *, XID, XID, XID) = nullptr;
+  Status (*SyncQuery)(Display *, int *, int *) = nullptr;
+  Status (*SyncInitialize)(Display *, int *, int *) = nullptr;
+  XSyncCounter (*SyncCreateCounter)(Display *, XSyncValue) = nullptr;
+  Status (*SyncSetCounter)(Display *, XSyncCounter, XSyncValue) = nullptr;
   bool ready = false;
+  bool sync = false;  // optional: without it a resize is not waited for
 
   Extensions() {
     // Never closed: Xlib keeps the extensions' hooks for as long as a connection that used them.
@@ -90,6 +99,9 @@ struct Extensions {
             resolve(damage, "XDamageCreate", DamageCreate) &&
             resolve(damage, "XDamageDestroy", DamageDestroy) &&
             resolve(damage, "XDamageSubtract", DamageSubtract);
+    void *ext = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
+    sync = ext && resolve(ext, "XSyncQueryExtension", SyncQuery) && resolve(ext, "XSyncInitialize", SyncInitialize) &&
+           resolve(ext, "XSyncCreateCounter", SyncCreateCounter) && resolve(ext, "XSyncSetCounter", SyncSetCounter);
   }
   template <typename Fn> static bool resolve(void *library, const char *name, Fn &fn) {
     fn = reinterpret_cast<Fn>(dlsym(library, name));
@@ -112,6 +124,8 @@ struct Layer {
   // What it shows: a window something else renders into, or a pixmap put() fills. Neither while it is empty. A pixmap
   // of another size than the buffer is shown stretched until the next put() replaces it.
   int32_t content_w = 0, content_h = 0;
+  bool used = false;  // something has drawn into it
+  PixelBox drawn;     // the part of the buffer drawn since it last changed size
   Window window = 0;
   Pixmap pixmap = 0;
   Picture picture = 0;
@@ -136,11 +150,24 @@ struct X11Layers::State {
   Picture back_picture = 0;
   int32_t host_w = 0, host_h = 0;
   double scale = 1.0, offset_x = 0.0, offset_y = 0.0;
+  int32_t fit_w = 0, fit_h = 0;  // the host window size the fit is for
   std::vector<Layer> layers;  // bottom to top
   Id next_id = 0;
   PixelBox dirty;             // host window pixels to draw again
   int wake = -1;
   std::thread thread;
+  // The window manager's resize handshake, _NET_WM_SYNC_REQUEST in the EWMH: before each new size it sends a number, and
+  // it shows that size, and goes on to the next, once the counter has the number.
+  XSyncCounter counter = 0;  // 0: not offered
+  Atom wm_protocols = 0, sync_request = 0;
+  std::chrono::milliseconds patience{0};
+  int timer = -1;            // runs out when a request has waited for `patience`
+  struct Request {
+    bool open = false, sized = false;  // sized: the new size has followed the number
+    XSyncValue number{};
+    int32_t w = 0, h = 0;
+  } request;
+  bool late = false;         // the app missed a request and has not caught up: do not wait for it
 
   Layer *find(Id id) {
     for (Layer &layer : layers) if (layer.id == id) return &layer;
@@ -181,6 +208,7 @@ struct X11Layers::State {
     if (layer.pixmap) XFreePixmap(display, layer.pixmap);
     if (layer.window) XDestroyWindow(display, layer.window);
     layer.damage = 0; layer.picture = 0; layer.gc = nullptr; layer.pixmap = 0; layer.window = 0;
+    layer.used = false; layer.drawn = {};
   }
   bool make_window(Layer &layer, bool opaque) {
     const bool alpha = !opaque && argb_visual;
@@ -198,7 +226,7 @@ struct X11Layers::State {
     x.Redirect(display, layer.window, CompositeRedirectManual);
     XMapWindow(display, layer.window);
     attach_picture(layer, layer.window, alpha ? argb_format : format);
-    layer.damage = x.DamageCreate(display, layer.window, XDamageReportNonEmpty);
+    layer.damage = x.DamageCreate(display, layer.window, XDamageReportBoundingBox);
     XSync(display, False);  // the server has the window before EGL, on another connection, asks for it
     return true;
   }
@@ -250,8 +278,62 @@ struct X11Layers::State {
     }
     XCopyArea(display, back, host, copy_gc, box.x0, box.y0, unsigned(box.width()), unsigned(box.height()), box.x0, box.y0);
   }
-  // Handle the events that have arrived, then draw. The caller holds mu.
-  void update() {
+  void offer_resize_sync() {
+    int event = 0, error = 0, major = SYNC_MAJOR_VERSION, minor = SYNC_MINOR_VERSION;
+    if (!x.sync || !x.SyncQuery(display, &event, &error) || !x.SyncInitialize(display, &major, &minor)) return;
+    timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (timer < 0) return;
+    wm_protocols = XInternAtom(display, "WM_PROTOCOLS", False);
+    sync_request = XInternAtom(display, "_NET_WM_SYNC_REQUEST", False);
+    counter = x.SyncCreateCounter(display, XSyncValue{});
+    const unsigned long id = counter;  // format 32 is passed as longs
+    XChangeProperty(display, host, XInternAtom(display, "_NET_WM_SYNC_REQUEST_COUNTER", False), XA_CARDINAL, 32,
+                    PropModeReplace, reinterpret_cast<const unsigned char *>(&id), 1);
+    Atom *listed = nullptr;
+    int count = 0;
+    std::vector<Atom> protocols;
+    if (XGetWMProtocols(display, host, &listed, &count)) protocols.assign(listed, listed + count);
+    if (listed) XFree(listed);
+    protocols.push_back(sync_request);
+    XSetWMProtocols(display, host, protocols.data(), int(protocols.size()));
+    XFlush(display);  // nothing else is sent until a layer is drawn
+  }
+  void set_timer(std::chrono::milliseconds wait) {  // zero stops it
+    itimerspec spec{};
+    spec.it_value.tv_sec = wait.count() / 1000;
+    spec.it_value.tv_nsec = wait.count() % 1000 * 1000000;
+    timerfd_settime(timer, 0, &spec, nullptr);
+  }
+  // Whether the app shows at the host window's present size: a layer fills the app's part of the window, and every layer in
+  // use has been drawn whole since its buffer changed size.
+  bool app_shows() const {
+    if (fit_w != host_w || fit_h != host_h) return false;
+    const PixelBox area = PixelBox::of(std::lround(offset_x), std::lround(offset_y), std::lround(host_w - 2 * offset_x),
+                                       std::lround(host_h - 2 * offset_y));
+    auto same = [](int32_t a, int32_t b) { return std::abs(a - b) <= 1; };  // each side is rounded by itself
+    bool filled = false;
+    for (const Layer &layer : layers) {
+      if (!layer.shown || !layer.picture || !layer.used) continue;
+      const PixelBox &drawn = layer.drawn;
+      if (drawn.x0 > 0 || drawn.y0 > 0 || drawn.x1 < layer.buffer_w || drawn.y1 < layer.buffer_h) return false;
+      const PixelBox at = shown_box(layer);
+      if (same(at.x0, area.x0) && same(at.y0, area.y0) && same(at.x1, area.x1) && same(at.y1, area.y1)) filled = true;
+    }
+    return filled;
+  }
+  // After draw(): tell the window manager when the size it asked for is in the window.
+  void answer(bool expired) {
+    const bool shows = app_shows();
+    if (shows) late = false;
+    if (!request.open) return;
+    const bool sized = request.sized && request.w == host_w && request.h == host_h;
+    if (!expired && !(sized && (shows || late))) return;
+    if (!shows) late = true;
+    x.SyncSetCounter(display, counter, request.number);
+    request = {};
+    set_timer(std::chrono::milliseconds(0));
+  }
+  void read_events() {
     while (XPending(display)) {
       XEvent event;
       XNextEvent(display, &event);
@@ -261,6 +343,8 @@ struct X11Layers::State {
         for (Layer &layer : layers) {
           if (layer.damage != change.damage) continue;
           x.DamageSubtract(display, change.damage, 0, 0);  // the next change reports again
+          layer.used = true;
+          layer.drawn.unite(PixelBox::of(change.area.x, change.area.y, change.area.width, change.area.height));
           touch(layer);
         }
       } else if (event.type == ConfigureNotify && event.xconfigure.window == host) {
@@ -269,19 +353,26 @@ struct X11Layers::State {
         dirty.unite(PixelBox::of(event.xexpose.x, event.xexpose.y, event.xexpose.width, event.xexpose.height));
       }
     }
+  }
+  // Handle the events that have arrived, then draw. The caller holds mu.
+  void update(bool expired = false) {
+    read_events();
     draw();
+    answer(expired);
     XFlush(display);
   }
   void run() {
-    pollfd ready[2] = {{ConnectionNumber(display), POLLIN, 0}, {wake, POLLIN, 0}};
+    // poll() skips a timer that was not made (-1).
+    pollfd ready[3] = {{ConnectionNumber(display), POLLIN, 0}, {wake, POLLIN, 0}, {timer, POLLIN, 0}};
     for (;;) {
-      if (poll(ready, 2, -1) < 0) {
+      if (poll(ready, 3, -1) < 0) {
         if (errno == EINTR) continue;
         return;
       }
       if (ready[1].revents) return;
       std::lock_guard lock(mu);
-      update();
+      uint64_t times = 0;  // nothing to read when another request has set the timer again
+      update(ready[2].revents && read(timer, &times, sizeof times) == sizeof times);
     }
   }
   bool open(Display *shared, Window window) {
@@ -320,6 +411,7 @@ struct X11Layers::State {
     copy_gc = XCreateGC(display, host, GCSubwindowMode | GCGraphicsExposures, &values);
     XSelectInput(display, host, StructureNotifyMask | ExposureMask);
     set_host_size(attributes.width, attributes.height);
+    offer_resize_sync();
     wake = eventfd(0, EFD_CLOEXEC);
     if (wake < 0) return false;
     // Guest signals are for guest threads: this one takes none.
@@ -338,7 +430,8 @@ struct X11Layers::State {
     }
     std::lock_guard lock(mu);
     if (wake >= 0) ::close(wake);
-    wake = -1;
+    if (timer >= 0) ::close(timer);
+    wake = timer = -1;
     if (!display) return;
     for (Layer &layer : layers) drop_content(layer);
     layers.clear();
@@ -347,8 +440,9 @@ struct X11Layers::State {
   }
 };
 
-std::shared_ptr<X11Layers> X11Layers::create(Display *display, Window host) {
+std::shared_ptr<X11Layers> X11Layers::create(Display *display, Window host, std::chrono::milliseconds patience) {
   auto state = std::make_unique<State>();
+  state->patience = patience;
   const bool open = state->open(display, host);
   std::shared_ptr<X11Layers> layers(new X11Layers(std::move(state)));
   return open ? layers : nullptr;
@@ -357,14 +451,41 @@ X11Layers::X11Layers(std::unique_ptr<State> state) : state_(std::move(state)) {}
 X11Layers::~X11Layers() { close(); }
 void X11Layers::close() { state_->close(); }
 
-void X11Layers::fit(double scale, double x, double y) {
+void X11Layers::fit(double scale, double x, double y, int32_t w, int32_t h) {
   State &s = *state_;
   std::lock_guard lock(s.mu);
-  if (!s.display || scale <= 0 || (s.scale == scale && s.offset_x == x && s.offset_y == y)) return;
-  s.scale = scale; s.offset_x = x; s.offset_y = y;
-  for (Layer &layer : s.layers) s.apply_scale(layer);
-  s.touch_all();
+  if (!s.display || scale <= 0) return;
+  const bool moved = s.scale != scale || s.offset_x != x || s.offset_y != y;
+  if (!moved && s.fit_w == w && s.fit_h == h) return;
+  s.fit_w = w; s.fit_h = h;
+  if (moved) {
+    s.scale = scale; s.offset_x = x; s.offset_y = y;
+    for (Layer &layer : s.layers) s.apply_scale(layer);
+    s.touch_all();
+  }
   s.update();
+}
+void X11Layers::host_event(const XEvent &event) {
+  State &s = *state_;
+  const bool message = event.type == ClientMessage;
+  if (!message && event.type != ConfigureNotify) return;  // most events, without the lock
+  std::lock_guard lock(s.mu);
+  if (!s.display || !s.counter) return;
+  if (message) {
+    const XClientMessageEvent &sent = event.xclient;
+    if (sent.window != s.host || sent.message_type != s.wm_protocols || sent.format != 32 ||
+        Atom(sent.data.l[0]) != s.sync_request) return;
+    // A later number answers for the ones before it.
+    s.request = {};
+    s.request.open = true;
+    s.request.number.lo = static_cast<unsigned>(sent.data.l[2]);
+    s.request.number.hi = static_cast<int>(sent.data.l[3]);
+    s.set_timer(s.patience);
+  } else if (event.xconfigure.window == s.host && s.request.open) {
+    s.request.sized = true;
+    s.request.w = event.xconfigure.width; s.request.h = event.xconfigure.height;
+    s.update();
+  }
 }
 X11Layers::Id X11Layers::add() {
   State &s = *state_;
@@ -429,7 +550,11 @@ void X11Layers::place(Id id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t
     XResizeWindow(s.display, layer->window, unsigned(buffer_w), unsigned(buffer_h));
     XSync(s.display, False);  // the server has the new size before EGL asks for it
     layer->content_w = buffer_w; layer->content_h = buffer_h;
+    const bool used = layer->used;
+    s.read_events();  // the damage of the resize itself is no frame
+    layer->used = used;
   }
+  if (resized) layer->drawn = {};
   s.apply_scale(*layer);
   s.touch(*layer);
   s.update();
@@ -464,7 +589,11 @@ int X11Layers::put(Id id, const PixelBox &box, const uint32_t *pixels) {
             unsigned(box.width()), unsigned(box.height()));
   image->data = nullptr;  // the caller's
   XDestroyImage(image);
-  if (layer->pixmap) s.touch(*layer);  // a window reports its own damage
+  if (layer->pixmap) {  // a window reports its own damage
+    layer->used = true;
+    layer->drawn.unite(box);
+    s.touch(*layer);
+  }
   s.update();
   return 0;
 }

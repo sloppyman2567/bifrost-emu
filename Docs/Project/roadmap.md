@@ -85,8 +85,8 @@ found that the ad SDK holds on to web views it no longer shows.
 - Check scrolling and text input in web pages inside apps.
 - On a live KDE Wayland desktop, change the display scale and check that game layers still line up.
   Check that games pause when minimised, rotate correctly and open maximised without shifting.
-- Make windows resize smoothly on X11, as they do on Wayland. When you drag an edge now, the picture follows late, because the desktop
-  doesn't wait for Bifrost to draw the new size. X11 has a way to ask it to wait (`_NET_WM_SYNC_REQUEST`), which Bifrost doesn't use yet.
+- On X11 the desktop now waits for the app's picture when you drag a window's edge. Try it on GNOME and Xfce; so far only KDE has been
+  checked.
 - Check software Canvas redraws after a resize separately from GPU-rendered games.
 - Retest narrow YouTube windows and paused videos scrolled partly or fully out of view.
 - Check video layers above the 4096-pixel limit on a 5K display. Bifrost currently skips those layers.

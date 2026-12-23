@@ -113,6 +113,7 @@ SDL_Keymod SDL_GetModState(void) { return getenv("BIFROST_TEST_SDL_SHIFT") ? SDL
 bool SDL_PushEvent(SDL_Event *event) { return event != NULL; }
 bool SDL_AddEventWatch(SDL_EventFilter filter, void *userdata) { (void)filter; (void)userdata; return true; }
 void SDL_RemoveEventWatch(SDL_EventFilter filter, void *userdata) { (void)filter; (void)userdata; }
+void SDL_SetX11EventHook(SDL_X11EventHook callback, void *userdata) { (void)callback; (void)userdata; }
 SDL_Scancode SDL_GetScancodeFromName(const char *name) { (void)name; return SDL_SCANCODE_UNKNOWN; }
 SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode code, SDL_Keymod mods, bool event) {
     (void)code; (void)mods; (void)event; return SDLK_UNKNOWN;

@@ -901,7 +901,7 @@ endif
 .PHONY: test-android-x11-layers
 test-android-x11-layers:
 	@mkdir -p $(OBJDIR)
-	$(CXX) $(CXXFLAGS) Tests/Host/android_x11_layers.cpp Source/System/Android/Window/X11Layers.cpp -o $(OBJDIR)/android_x11_layers -pthread -ldl $(shell $(PKGCONFIG) --libs x11)
+	$(CXX) $(CXXFLAGS) Tests/Host/android_x11_layers.cpp Source/System/Android/Window/X11Layers.cpp -o $(OBJDIR)/android_x11_layers -pthread -ldl $(shell $(PKGCONFIG) --libs x11 xext)
 	./$(OBJDIR)/android_x11_layers
 
 ANDROID_WINDOW_PLUGIN := $(OBJDIR)/plugins/android-window-sdl.so
