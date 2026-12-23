@@ -47,6 +47,11 @@ State shared between them goes in `MemoryInternal.hpp`.
   queue of waiting writers, which the child cannot serve.
 - File-backed `mremap_grow` walks the file and VMA indexes in order, checks each page's identity and offset, and
   restores adjacent pages of equal permissions together. Do not extend private copying past the file's last page.
+- `mremap_grow` takes a whole allocation or a part of one or several (`is_whole`, `is_tracked`). Shrinking a part only needs its
+  first page mapped; an anonymous range with file pages in it is refused. A moved private file mapping is a copy, so later
+  changes to the file don't show in it, unlike on Linux.
+- `mprotect_guest` changes what is mapped before a hole and then fails with ENOMEM; `sync_shared` writes everything back first.
+  Both are Linux's order, so a caller that failed must still invalidate translations.
 - `mappings_snapshot` builds `/proc/self/maps` from `vmas_`, splitting runs at
   protection, file identity and offset discontinuities. Loader-copied ELF
   pages are named with `name_image`; `detach_file_locked` drops those names
@@ -57,9 +62,10 @@ State shared between them goes in `MemoryInternal.hpp`.
   `map_file`); a new place that changes them must too, or maps goes stale (`test_proc_maps_live`). Not every exclusive
   `mu_` section does: `compare_exchange` and `read_access` take it on hot paths. Backings of one device and inode share
   one identity within a build, so the path is read once.
-- `mapping_totals` answers a host that only needs sums (Bifrost's statm, stat and status) from `vma_totals_`, less the writable part of
-  `shared_views_`. Whatever adds, removes or reprotects an entry of `vmas_` calls `count_vma_locked` (splitting and merging change no sum).
-  Games ask many times a second: a snapshot took about 3 ms and a walk over `vmas_` 0.26 ms. Keep its answers equal to the snapshot's.
+- `mapping_totals` answers a host that only needs sums (Bifrost's statm, stat and status) from `vma_totals_`. Whatever adds, removes or
+  reprotects an entry of `vmas_` calls `count_vma_locked` (splitting and merging change no sum), and whatever changes `file_pages_` adds
+  `shared_data_locked` of the range before and takes it off after, since `data` leaves out shared pages. Games ask many times a second: a
+  snapshot took about 3 ms and a walk over `vmas_` 0.26 ms. Keep its answers equal to the snapshot's.
 - `page_kinds` classifies a run of pages (unmapped, anonymous, file-backed or loader-named) under one lock for
   `/proc/self/pagemap`; keep it in step with what `mappings_snapshot` calls file-backed, and never build a snapshot per entry.
 - `executable_aliases` follows shared views by device, inode and file offset. `shared_views_` borrows each
@@ -78,8 +84,8 @@ State shared between them goes in `MemoryInternal.hpp`.
 - A file can get shorter while mapped, and the host then raises SIGBUS for the lost pages. `PAGE_FILE` (0x08) marks every
   page in `file_pages_`: `map_file` sets it, `detach_file_locked` clears it and `set_mapping_locked` keeps it. `check_access`
   returns whether it saw one, and a C++ access to guest memory must then call `check_file_pages` (one instruction, up to 64
-  bytes) or `copy_file_pages` (longer) first. Both recover through `host_access_recovery` in the JIT's SIGBUS handler, so
-  software-guard mode has no protection. Probing every page instead cost the interpreter 45%. A file cut by another
+  bytes) or `copy_file_pages` (longer) first. Both recover through `host_access_recovery`, called by the JIT's SIGBUS handler
+  and, without the JIT, by the host's own (`file_page_fault_handler` in Bifrost; an embedder without one has no protection). Probing every page instead cost the interpreter 45%. A file cut by another
   process between `check_file_pages` and the access still raises SIGBUS; mremap's private copies are not covered either.
 - `data_address` strips a tag only under data TBI (accesses); `untagged_address`
   always does, for the memory-management syscalls (see the syscall guide).

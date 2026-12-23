@@ -628,10 +628,13 @@ private:
     std::map<uint64_t, ImageRun> image_runs_;
     void forget_images_locked(uint64_t lo, uint64_t hi);
     std::map<uint64_t, Vma> vmas_;
-    // `vmas_` added up, by every function that adds, removes or reprotects one. `data` still includes shared mappings.
+    // `vmas_` added up, by every function that adds, removes or reprotects one. `data` leaves out the pages of shared file
+    // mappings, so the functions that change `file_pages_` keep it in step as well.
     MappingTotals vma_totals_;
     static bool counts_as_data(uint8_t prot) { return (prot & (GUEST_PROT_WRITE | GUEST_PROT_EXEC)) == GUEST_PROT_WRITE; }
     void count_vma_locked(uint64_t lo, uint64_t hi, uint8_t prot, bool added);
+    uint64_t shared_pages_locked(uint64_t lo, uint64_t hi) const;  // pages of shared file mappings in [lo, hi)
+    uint64_t shared_data_locked(uint64_t lo, uint64_t hi) const;   // those of them that count_vma_locked calls data
     // Tracked allocations (start → page-aligned size), ordered so munmap and
     // MAP_FIXED find their overlaps without scanning every allocation. The
     // ranges are disjoint: fixed maps evict overlaps, no-replace maps refuse

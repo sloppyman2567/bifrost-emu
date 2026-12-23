@@ -332,10 +332,13 @@ public:
         const size_t t = pending_tail.load(std::memory_order_acquire);
         if (h == t) return false;
         const uint64_t blocked = only_wait_set ? ~wait_set : sigmask.load() & ~wait_set;
-        size_t selected = h;
-        while (selected != t &&
-               (blocked & (1ULL << (pending_queue[selected % PENDING_QUEUE_CAP].signo - 1))))
-            ++selected;
+        // The lowest signal number first, and the oldest of that number (Linux next_signal).
+        size_t selected = t;
+        for (size_t i = h; i != t; ++i) {
+            const int signo = pending_queue[i % PENDING_QUEUE_CAP].signo;
+            if (blocked & (1ULL << (signo - 1))) continue;
+            if (selected == t || signo < pending_queue[selected % PENDING_QUEUE_CAP].signo) selected = i;
+        }
         if (selected == t) return false;
         out = pending_queue[selected % PENDING_QUEUE_CAP];
         // Leave blocked entries pending without hiding later unblocked ones.

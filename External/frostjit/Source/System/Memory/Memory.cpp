@@ -279,7 +279,24 @@ void Memory::count_vma_locked(uint64_t lo, uint64_t hi, uint8_t prot, bool added
     const uint64_t pages = added ? (hi - lo) / PAGE_SIZE : 0 - (hi - lo) / PAGE_SIZE;
     vma_totals_.pages += pages;
     if (prot & GUEST_PROT_EXEC) vma_totals_.text += pages;
-    else if (counts_as_data(prot)) vma_totals_.data += pages;
+    else if (counts_as_data(prot)) vma_totals_.data += pages - (added ? 1 : -1) * shared_pages_locked(lo, hi);
+}
+uint64_t Memory::shared_pages_locked(uint64_t lo, uint64_t hi) const {
+    if (shared_views_.empty()) return 0;
+    uint64_t count = 0;
+    for (auto page = file_pages_.lower_bound(lo / PAGE_SIZE); page != file_pages_.end() && page->first * PAGE_SIZE < hi; ++page)
+        count += page->second.backing->shared;
+    return count;
+}
+uint64_t Memory::shared_data_locked(uint64_t lo, uint64_t hi) const {
+    uint64_t count = 0;
+    auto vma = vmas_.upper_bound(lo);
+    if (vma != vmas_.begin()) --vma;
+    for (; vma != vmas_.end() && vma->first < hi; ++vma) {
+        const uint64_t from = std::max(lo, vma->first), to = std::min(hi, vma->second.end);
+        if (from < to && counts_as_data(vma->second.prot)) count += shared_pages_locked(from, to);
+    }
+    return count;
 }
 void Memory::erase_vma_locked(uint64_t lo, uint64_t hi) {
     if (lo >= hi) return;
@@ -770,6 +787,7 @@ void Memory::detach_file_locked(uint64_t lo, uint64_t hi) {
         void* mapped = ::mmap(direct_window_ + addr, end - addr, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
         if (mapped == MAP_FAILED) throw std::bad_alloc();
+        vma_totals_.data += shared_data_locked(addr, end);  // no longer shared
         for (auto page = it; page != next; ++page) {
             drop_file_page_locked(*page->second.backing);
             direct_page_flags_[page->first].fetch_and(static_cast<uint8_t>(~PAGE_FILE), std::memory_order_release);
@@ -905,23 +923,7 @@ Memory::MappingsSnapshot Memory::mappings_snapshot() const {
 }
 Memory::MappingTotals Memory::mapping_totals() const {
     std::shared_lock<std::shared_mutex> lock(mu_);
-    MappingTotals totals = vma_totals_;
-    // `vmas_` does not know what is shared: take the writable pages of each shared mapping out again.
-    for (const auto& [key, backing] : shared_views_) {
-        const uint64_t lo = backing->base, hi = lo + backing->length;
-        const bool whole = backing->mapped_pages == backing->length / PAGE_SIZE;
-        auto vma = vmas_.upper_bound(lo);
-        if (vma != vmas_.begin() && std::prev(vma)->second.end > lo) --vma;
-        for (; vma != vmas_.end() && vma->first < hi; ++vma) {
-            if (!counts_as_data(vma->second.prot)) continue;
-            const uint64_t first = std::max(lo, vma->first) / PAGE_SIZE, last = std::min(hi, vma->second.end) / PAGE_SIZE;
-            if (whole) { totals.data -= last - first; continue; }
-            // Part of it was unmapped or replaced since.
-            for (auto page = file_pages_.lower_bound(first); page != file_pages_.end() && page->first < last; ++page)
-                if (page->second.backing.get() == backing) --totals.data;
-        }
-    }
-    return totals;
+    return vma_totals_;
 }
 void Memory::page_kinds(uint64_t first_page, size_t count, uint8_t* kinds) const {
     std::shared_lock<std::shared_mutex> lock(mu_);
@@ -1018,6 +1020,7 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
     mappings_changed_locked();
     // Adjacent pages arrive in order. Keep the successor as the hint for
     // both fresh ranges and direct replacements of an existing file alias.
+    vma_totals_.data += shared_data_locked(addr, addr + length);
     auto next = file_pages_.lower_bound(addr / PAGE_SIZE);
     for (uint64_t a = addr; a < addr + length; a += PAGE_SIZE) {
         if (next != file_pages_.end() && next->first == a / PAGE_SIZE)
@@ -1032,6 +1035,7 @@ int Memory::map_file_impl(uint64_t addr, uint64_t size, int fd, uint64_t offset,
             may_have_aliases_.store(true, std::memory_order_release);
         shared_views_.emplace(owner->key, owner.get());
     }
+    vma_totals_.data -= shared_data_locked(addr, addr + length);
     set_mapping_locked(addr, addr + length, prot, false);
     lock.unlock();
     if ((prot & GUEST_PROT_EXEC) && exec_map_hook_) exec_map_hook_(addr, length, fd, offset);
@@ -1042,11 +1046,13 @@ int Memory::sync_shared(uint64_t addr, uint64_t size, int flags) {
         ((flags & MS_ASYNC) && (flags & MS_SYNC))) return EINVAL;
     if (size > UINT64_MAX - addr) return EINVAL;
     std::shared_lock<std::shared_mutex> lock(mu_);
-    if (!range_mapped_locked(addr, addr + size)) return ENOMEM;
     if (size == 0) return 0;
+    if (addr >= window_size_) return ENOMEM;
     // The aliases are host MAP_SHARED mappings at the guest addresses, so
-    // the host msync of the same range writes them back.
-    return ::msync(direct_window_ + addr, size, flags) < 0 ? errno : 0;
+    // the host msync of the same range writes them back. A hole is reported
+    // after what is mapped around it was written, as on Linux.
+    if (::msync(direct_window_ + addr, std::min(size, window_size_ - addr), flags) < 0) return errno;
+    return range_mapped_locked(addr, addr + size) ? 0 : ENOMEM;
 }
 void Memory::restore_anonymous(uint64_t addr, uint64_t size) {
     if (!size || (addr & PAGE_MASK) || addr >= window_size_) return;
@@ -1073,7 +1079,17 @@ bool Memory::mprotect_guest(uint64_t addr, uint64_t size, uint8_t prot, int* err
         __builtin_add_overflow(end, PAGE_MASK, &end)) return false;
     end &= ~PAGE_MASK;
     if (end <= addr || end > window_size_) return false;
-    return protect_range(addr, end, prot, error);
+    uint64_t mapped = addr;  // up to a hole: what is before it changes all the same, as on Linux
+    {
+        std::shared_lock<std::shared_mutex> lock(mu_);
+        auto vma = vmas_.upper_bound(addr);
+        if (vma != vmas_.begin()) --vma;
+        for (; mapped < end && vma != vmas_.end() && vma->first <= mapped && vma->second.end > mapped; ++vma)
+            mapped = std::min(end, vma->second.end);
+    }
+    if (mapped == addr) return false;
+    if (!protect_range(addr, mapped, prot, error)) return false;
+    return mapped == end;
 }
 bool Memory::protect_range(uint64_t addr, uint64_t end, uint8_t prot, int* error) {
     std::unique_lock<std::shared_mutex> g(mu_);

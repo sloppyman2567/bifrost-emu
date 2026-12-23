@@ -301,6 +301,32 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
     if (fixed_addr && ((fixed_addr & PAGE_MASK) ||
         !is_valid_guest_range(fixed_addr, new_aligned) ||
         (old_addr < fixed_addr + new_aligned && fixed_addr < old_end))) return 0;
+    // The range can be a whole allocation or a part of one or several. Under mu_.
+    const auto is_whole = [&] {
+        const auto it = allocations_.find(old_addr);
+        return it != allocations_.end() && it->second == old_aligned;
+    };
+    const auto is_tracked = [&] {
+        uint64_t at = old_addr;
+        auto it = allocations_.upper_bound(at);
+        if (it != allocations_.begin()) --it;
+        for (; at < old_end && it != allocations_.end() && it->first <= at && it->first + it->second > at; ++it)
+            at = it->first + it->second;
+        return at >= old_end;
+    };
+    // Less of a part: only its start has to be mapped. The tail goes first, and the rest may still move.
+    if (new_aligned < old_aligned) {
+        std::unique_lock<std::shared_mutex> lock(mu_);
+        if (!is_whole()) {
+            const uint64_t dropped = old_aligned - new_aligned;
+            old_aligned = new_aligned;
+            old_end = old_addr + old_aligned;
+            if (!range_mapped_locked(old_addr, old_addr + PAGE_SIZE)) return 0;
+            lock.unlock();
+            untrack_allocation(old_end, dropped);
+            if (!fixed_addr) return old_addr;
+        }
+    }
     // File mappings retain their backing when resized or moved. Shared
     // views stay coherent; private views also retain their dirty COW bytes.
     std::shared_ptr<FileBacking> backing;
@@ -314,8 +340,7 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
             file_offset = first->offset;
         }
         if (backing) {
-            auto allocation = allocations_.find(old_addr);
-            if (allocation == allocations_.end() || allocation->second != old_aligned) return 0;
+            if (!is_tracked()) return 0;
             struct stat original;
             if (::fstat(backing->fd, &original) < 0) return 0;
             file_size = static_cast<uint64_t>(original.st_size);
@@ -354,8 +379,10 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
                     backing->fd, offset + old_aligned, file_prots.back(), backing->shared);
                 if (!error) {
                     std::unique_lock<std::shared_mutex> lock(mu_);
-                    allocations_.erase(tail);
-                    allocations_[old_addr] = new_aligned;
+                    if (is_whole()) {
+                        allocations_.erase(tail);
+                        allocations_[old_addr] = new_aligned;
+                    }
                     return old_addr;
                 }
             }
@@ -430,11 +457,10 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
     // Shrink: keep the same address and unmap the tail.
     if (!fixed_addr && new_aligned <= old_aligned) {
         std::unique_lock<std::shared_mutex> g(mu_);
-        auto it = allocations_.find(old_addr);
-        if (it == allocations_.end() || it->second != old_aligned) return 0;
         const uint64_t fstart = old_addr + new_aligned;
         const uint64_t fend = old_end;
-        it->second = new_aligned;
+        if (!is_whole()) return is_tracked() && range_mapped_locked(old_addr, old_addr + PAGE_SIZE) ? old_addr : 0;  // the same size
+        allocations_[old_addr] = new_aligned;
         if (fstart < fend) {
             detach_file_locked(fstart, fend);
             clear_mapping_locked(fstart, fend);
@@ -453,11 +479,11 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
     if (extra_start < stack_top_ && extra_end > stack_top_ - STACK_SIZE)
         can_grow_in_place = false;
     std::unique_lock<std::shared_mutex> g(mu_);
-    auto allocation = allocations_.find(old_addr);
-    // The old range must still be the tracked mapping described by
-    // old_size; its page permissions are preserved by either path.
-    if (allocation == allocations_.end() || allocation->second != old_aligned ||
-        !range_mapped_locked(old_addr, old_end)) return 0;
+    // The old range must still be mapped, and as anonymous memory all through: file pages further in belong to another
+    // mapping, and those past the file's end can't be read. Its page permissions are preserved by either path.
+    const auto file = file_pages_.lower_bound(old_addr / PAGE_SIZE);
+    if (!is_tracked() || !range_mapped_locked(old_addr, old_end) ||
+        (file != file_pages_.end() && file->first < old_end / PAGE_SIZE)) return 0;
     std::vector<uint8_t> old_page_prots;
     old_page_prots.reserve(old_aligned / PAGE_SIZE);
     for (uint64_t s = old_addr; s < old_end; s += PAGE_SIZE) {
@@ -472,7 +498,8 @@ uint64_t Memory::mremap_grow(uint64_t old_addr, uint64_t old_size, uint64_t new_
     if (can_grow_in_place) {
         detach_file_locked(extra_start, extra_end);
         zero_range_locked(extra_start, extra_end, false);
-        allocations_[old_addr] = new_aligned;
+        if (is_whole()) allocations_[old_addr] = new_aligned;
+        else allocations_[extra_start] = extra_end - extra_start;
         set_mapping_locked(extra_start, extra_end, old_page_prots.back(), false);
         // Bump the cursors past the grown region, or a later
         // mmap_alloc(NULL,...) could return an address inside it.
