@@ -113,11 +113,6 @@ found that the ad SDK holds on to web views it no longer shows.
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.
 - Lower memory use.
-- Solar Smash can quit with ART's `Runtime aborting` after the ad's video decoder fails to allocate a buffer (seen
-  once). Its trace names a binder pool thread that read `BR_TRANSACTION_COMPLETE` where its loop does not accept it;
-  our binder driver is the likely source of that stray command, and nothing in the media layer is involved. The
-  emulator writes the host stack of any abort to `/tmp/bifrost-abort-<pid>.log`, which is where to start when one
-  is caught; an empty file means that process never aborted.
 
 ### Input
 

@@ -190,6 +190,14 @@ Wayland session and stopped at the 65-second cap. The test used an isolated
 package copy without saves or accounts. It did not measure online ad callbacks,
 input gaps during gameplay or the benefit to the original session.
 
+### Solar Smash abort after a failed decoder buffer (2026-11-29)
+
+Seen once: the game quit with ART's `Runtime aborting` after the ad's video decoder failed to allocate a buffer. The
+trace named a binder pool thread that read `BR_TRANSACTION_COMPLETE` where its loop does not accept it. Our binder
+driver was the likely source of that stray command, which was never traced. Taken off the roadmap on 2026-12-22, when
+the maintainer reported that the game no longer crashes. If it returns, start from `/tmp/bifrost-abort-<pid>.log`; an
+empty file means that process never aborted.
+
 ### Solar Smash banner memory (2026-12-15)
 
 Solar Smash 2.7.5 ran on Android 15 with WebView 137.0.7151.72. Unity drew the

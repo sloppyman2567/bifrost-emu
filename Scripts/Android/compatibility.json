@@ -219,8 +219,8 @@
       "name": "Solar Smash",
       "tested_version": "2.7.5",
       "status": "playable",
-      "checked": "2026-12-15",
-      "evidence": "Played at about 60 FPS. The maintainer reports fewer early crashes after recent fixes.",
+      "checked": "2026-12-22",
+      "evidence": "Played at about 60 FPS. The maintainer reports that it no longer crashes.",
       "notes": [
         "Maximizing the window while pressing Play can freeze the game.",
         "Memory use can grow as banner ads refresh. Returning to the menu stopped new ad buffers from appearing but left earlier ones in memory."
@@ -237,6 +237,16 @@
       "evidence": "Touch controls worked and the picture filled the game window.",
       "notes": [
         "The game uses a fixed 2.1:1 panel in a wide window. You can’t resize it."
+      ]
+    },
+    "com.vdimensionltd.animalrevoltbattlesimulator": {
+      "name": "Animal Revolt Battle Simulator",
+      "tested_version": "4.1.9",
+      "status": "starts",
+      "checked": "2026-12-22",
+      "evidence": "Starts, but needs an APK from the official store. With any other copy, the publisher’s own check stops the game at a “not an official store package” message.",
+      "notes": [
+        "Bifrost doesn't bypass store checks."
       ]
     }
   }
