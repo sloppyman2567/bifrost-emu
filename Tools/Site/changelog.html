@@ -2,10 +2,43 @@
   <header class="page-head">
     <h1>Changelog</h1>
     <nav class="jump" aria-label="Versions">
-      <a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+      <a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <details class="release" id="v2-2-5" open>
+  <details class="release" id="v2-3-0" open>
+    <summary>
+      <h2 id="version-2-3-0-title">Bifrost 2.3.0</h2>
+      <time datetime="2026-12-23">Dec 23, 2026</time>
+    </summary>
+    <h3>Graphics</h3>
+    <ul>
+      <li>Games and programs that use Vulkan can now use ray tracing if your graphics card has it. We tested it with programs of our own, not with a game yet.</li>
+      <li>Bifrost spends 3 to 7 times less time on each Vulkan command. We haven’t measured yet how much of that a game notices.</li>
+      <li>Fixed several crashes in Vulkan. Long lists, big shaders and big shader caches are no longer cut off or refused.</li>
+      <li>Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does, please report it.</li>
+      <li>On X11, the picture keeps up with the window when you drag its edge. We checked this with KDE’s window manager only.</li>
+    </ul>
+    <h3>Android games</h3>
+    <ul>
+      <li>Umamusume freezes for less time while it starts. Bifrost has a fast way of converting times, and a mistake had switched it off in all apps that use it. One freeze went from about 1.05 to 0.75 seconds.</li>
+      <li>Games unpack their compressed files about twice as fast.</li>
+      <li>Some CPU instructions that Umamusume’s lobby uses a lot, and that Bifrost handled slowly, are now translated.</li>
+    </ul>
+    <h3>App library and installer</h3>
+    <ul>
+      <li>You can use the installer with a controller.</li>
+      <li>An update tells you when the Android part hasn’t changed, and skips copying it.</li>
+      <li>The card of a running app counts the seconds you’ve played. App settings start with the ones you’re most likely to need: window, frame rate, resolution, rotation and controller.</li>
+    </ul>
+    <h3>Fixes</h3>
+    <ul>
+      <li>A program or game that has finished no longer stays open because one of its threads is stuck. It closes after a second.</li>
+      <li>A timer or another signal can no longer make a file write fail, which could lose data. Interrupted reads, writes and waits now go on by themselves as on Linux.</li>
+      <li>Programs that add up long lists of numbers run faster. The neural network test in CoreMark-Pro takes 12% less time.</li>
+    </ul>
+    <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.</p>
+  </details>
+  <details class="release" id="v2-2-5">
     <summary>
       <h2 id="version-2-2-5-title">Bifrost 2.2.5</h2>
       <time datetime="2026-12-23">Dec 23, 2026</time>

@@ -1,3 +1,15 @@
+bifrost-emu (2.3.0) UNRELEASED; urgency=medium
+
+  * Derive all Vulkan commands from the registry: ray tracing, no limits on
+    list lengths, and much less time per call.
+  * Unpack zlib data of Android apps on the host.
+  * Use the fast time conversion in Android apps again.
+  * End a program whose threads are stuck in a host library.
+  * Complete or restart system calls that a signal interrupts, as Linux does.
+  * Let the installer be used with a controller.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Wed, 23 Dec 2026 15:30:00 -0500
+
 bifrost-emu (2.2.5) UNRELEASED; urgency=medium
 
   * Fix Add to Steam in the app library on SteamOS.

@@ -1,6 +1,6 @@
 # Roadmap
 
-Source version: **2.2.5**.
+Source version: **2.3.0**.
 
 This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
@@ -51,7 +51,8 @@ Use these measurements to decide which changes are worth making.
   and after warmup before deciding whether to enable it by default.
 - **Ads and shaders.** Measure a gameplay session before, during and after an ad. Track shader work separately from guest CPU stalls.
 - **Textures and Vulkan.** Measure ASTC-to-BC7 conversion time and how often the same textures need converting after a restart.
-  Where Vulkan presentation goes through a CPU copy, measure what the copy costs.
+  Where Vulkan presentation goes through a CPU copy, measure what the copy costs. Vulkan calls got much cheaper in 2.3.0; measure
+  what that gives a game, and try ray tracing in a real one. NVIDIA and Intel cards still need testing.
 - **Fast monitors.** Without a matching display rate, 30 or 60 FPS can alternate between different numbers of refreshes at 165 Hz.
   Check the game's supported rates and test at both 60 Hz and the monitor's faster rate.
 

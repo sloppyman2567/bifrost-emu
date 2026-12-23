@@ -8,6 +8,39 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.3.0] — ray tracing, faster Vulkan and shorter freezes (2026-12-23)
+
+### Graphics
+
+- Games and programs that use Vulkan can now use ray tracing if your graphics card has it. We tested it with programs of our
+  own, not with a game yet.
+- Bifrost spends 3 to 7 times less time on each Vulkan command. We haven't measured yet how much of that a game notices.
+- Fixed several crashes in Vulkan. Long lists, big shaders and big shader caches are no longer cut off or refused.
+- Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does,
+  please report it.
+- On X11, the picture keeps up with the window when you drag its edge. We checked this with KDE's window manager only.
+
+### Android games
+
+- Umamusume freezes for less time while it starts. Bifrost has a fast way of converting times, and a mistake had
+  switched it off in all apps that use it. One freeze went from about 1.05 to 0.75 seconds.
+- Games unpack their compressed files about twice as fast.
+- Some CPU instructions that Umamusume's lobby uses a lot, and that Bifrost handled slowly, are now translated.
+
+### App library and installer
+
+- You can use the installer with a controller.
+- An update tells you when the Android part hasn't changed, and skips copying it.
+- The card of a running app counts the seconds you've played. App settings start with the ones you're most likely to need:
+  window, frame rate, resolution, rotation and controller.
+
+### Fixes
+
+- A program or game that has finished no longer stays open because one of its threads is stuck. It closes after a second.
+- A timer or another signal can no longer make a file write fail, which could lose data. Interrupted reads, writes and waits now
+  go on by themselves as on Linux.
+- Programs that add up long lists of numbers run faster. The neural network test in CoreMark-Pro takes 12% less time.
+
 ## [2.2.5] — Add to Steam works on SteamOS (2026-12-23)
 
 - **Add to Steam** in the app library no longer says that the file isn't supported. It used SteamOS's own command, which

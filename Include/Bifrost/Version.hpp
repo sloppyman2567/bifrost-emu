@@ -270,6 +270,8 @@ namespace arm64emu {
 // 2.2.4 (2026-12-23): Asgard adds itself and games to Steam, the disk cache cleans up after itself, and system calls that
 //   differed from Linux are fixed.
 // 2.2.5 (2026-12-23): Add to Steam works on a Steam Deck.
-constexpr const char* VERSION  = "2.2.5";
+// 2.3.0 (2026-12-23): Vulkan commands from the registry, with ray tracing and much less time per call, zlib unpacking on the host,
+//   and fixes for interrupted system calls and programs that would not exit; see CHANGELOG.md.
+constexpr const char* VERSION  = "2.3.0";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu
