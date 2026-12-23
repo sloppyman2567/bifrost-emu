@@ -3,9 +3,20 @@
 // A host signal is queued by its handler and delivered to the guest at the next check of the queue. One handled after a
 // guest system call has checked, but before the kernel starts to wait, would only be noticed when the wait ends: a
 // program in pause() slept through its SIGTERM. blocking_syscall() closes that gap the way musl's __syscall_cp and
-// QEMU's safe_syscall do: such a signal makes the call fail with EINTR, as if it had arrived during the wait.
+// QEMU's safe_syscall do, by noticing such a signal at the syscall instruction. It then does what Linux does with a signal
+// that is pending when a call starts: the call runs, and fails with EINTR only if it has to wait. A write to a file, or a
+// read with data at hand, succeeds.
 #pragma once
+#include <csignal>
 namespace arm64emu {
+// Internal host signal that only interrupts a host call a guest thread waits in: at shutdown, for a guest signal another
+// thread queued, and for the calls below. It is never forwarded to the guest (QEMU's per-vCPU "kick" is the same thing).
+// SIGPWR is chosen because it is not in the forwarded set; fall back to the raw number if the header lacks it.
+#ifdef SIGPWR
+inline constexpr int HOST_KICK_SIGNAL = SIGPWR;
+#else
+inline constexpr int HOST_KICK_SIGNAL = 30;
+#endif
 // Returns -1 with errno set on failure, like the libc functions.
 long blocking_syscall_raw(long number, long a, long b, long c, long d, long e, long f);
 template <typename T> long syscall_argument(T value) { return (long)value; }  // pointers and integers alike

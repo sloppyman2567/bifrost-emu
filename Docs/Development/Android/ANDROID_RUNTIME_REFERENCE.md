@@ -586,8 +586,8 @@ Linux handlers. The Android-only branches for signals, guest child reaping, `SA_
 `getresuid`/`getresgid` and the `execve` checks are gone. Android now follows the Linux behavior: standard signals
 coalesce and realtime signals queue separately; `tkill`, `tgkill` and `rt_sigqueueinfo` keep the sender's pid and
 uid; `rt_sigpending` includes queued signals; POSIX timer signals keep their timer id, value and overrun in the
-process-wide pending set; host-forwarded signals keep sender details; `SA_RESTART` resumes interrupted child
-waits, pipe reads and signalfd reads; `signalfd4` uses the guest signal queues, so `poll`, `select` and `epoll` see
+process-wide pending set; host-forwarded signals keep sender details; `SA_RESTART` resumes the interrupted
+calls that Linux resumes (child waits, reads, writes, socket calls, locks and futex waits without a timeout); `signalfd4` uses the guest signal queues, so `poll`, `select` and `epoll` see
 pending guest signals; a NULL result pointer to `getresuid` or `getresgid` returns `EFAULT`; and `execve` fails
 with `EACCES` for a file without execute permission and closes `FD_CLOEXEC` descriptors at the point of no return,
 then loads Bionic's confined `linker64`. Before that teardown, Android `execve` also validates the main ELF and its

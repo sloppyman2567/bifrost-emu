@@ -468,7 +468,7 @@ UNIT_TESTS=(
     # delivery through the per-CPU pending queue + per-CPU signal frames.
     "test_signal_semantics|Tests/Unit/test_signal_semantics.elf||20|ALL PASS"
     "test_signalfd|Tests/Unit/test_signalfd.elf||20|signalfd: ALL PASS"
-    "test_sig_restart|Tests/Unit/test_sig_restart.elf||20|ALL PASS"
+    "test_sig_restart|Tests/Unit/test_sig_restart.elf||40|ALL PASS"
     "test_sigreturn_context|Tests/Unit/test_sigreturn_context.elf||20|ALL PASS"
     "test_thread_fault_signal|Tests/Unit/test_thread_fault_signal.elf||20|ALL PASS"
     # rt_sigqueueinfo/rt_tgsigqueueinfo keep the caller's siginfo; a crash handler's re-raise to its own

@@ -393,7 +393,7 @@ void Emulator::syscall(CPU& cpu) try {
     const uint64_t original_arg0 = cpu.regs[0];
     const auto finish_interrupted = [&] {
         if (cpu.regs[0] == static_cast<uint64_t>(static_cast<int64_t>(-EINTR)) && cpu.pc == return_pc && cpu.running)
-            restart_unless_signalled(cpu, original_arg0);
+            restart_unless_signalled(cpu, num, original_arg0);
     };
     if (syscall_fs(*this, cpu, num)               != SYSCALL_NOT_HANDLED) { finish_interrupted(); return; }
     if (syscall_mem(*this, cpu, num)              != SYSCALL_NOT_HANDLED) return;

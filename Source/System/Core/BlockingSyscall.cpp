@@ -2,7 +2,10 @@
 #include "System/Core/BlockingSyscall.hpp"
 #include <cerrno>
 #include <csignal>
+#include <ctime>
+#include <sys/syscall.h>
 #include <ucontext.h>
+#include <unistd.h>
 extern "C" {
 __attribute__((visibility("hidden"))) long bifrost_blocking_syscall(volatile sig_atomic_t* interrupted, long number, const long* args);
 __attribute__((visibility("hidden"))) extern const char bifrost_blocking_syscall_check[];
@@ -10,7 +13,8 @@ __attribute__((visibility("hidden"))) extern const char bifrost_blocking_syscall
 __attribute__((visibility("hidden"))) extern const char bifrost_blocking_syscall_cancel[];
 }
 // From the check up to and including the syscall instruction, a signal handler moves the program counter to _cancel. Once
-// the instruction has completed (or was interrupted by the kernel itself) it is at _end and the result stands.
+// the instruction has completed (or was interrupted by the kernel itself) it is at _end and the result stands. The result of
+// _cancel, kNotCalled, is ERESTARTSYS, which the kernel keeps to itself.
 __asm__(R"(
     .pushsection .text
     .p2align 4
@@ -41,7 +45,7 @@ bifrost_blocking_syscall_end:
     .globl bifrost_blocking_syscall_cancel
     .hidden bifrost_blocking_syscall_cancel
 bifrost_blocking_syscall_cancel:
-    mov $-4, %rax
+    mov $-512, %rax
     ret
     .cfi_endproc
     .size bifrost_blocking_syscall, .-bifrost_blocking_syscall
@@ -51,10 +55,28 @@ namespace arm64emu {
 // Written by handlers on this thread, so it must not need an allocation there.
 static thread_local volatile sig_atomic_t signal_seen __attribute__((tls_model("initial-exec"))) = 0;
 static thread_local volatile sig_atomic_t checks_signals __attribute__((tls_model("initial-exec"))) = 0;
+static constexpr long kNotCalled = -512;
+// The signal came first, and the kernel no longer knows of it. A timer that kicks this thread until the call returns stands
+// in for it: a call that need not wait is long done by the first kick, and one that waits ends with EINTR.
+static long call_with_signal_pending(long number, const long* args) {
+    constexpr timespec kKick{0, 100'000};
+    sigevent event{};
+    event.sigev_notify = SIGEV_THREAD_ID;
+    event.sigev_signo = HOST_KICK_SIGNAL;
+    event._sigev_un._tid = static_cast<pid_t>(::syscall(SYS_gettid));
+    timer_t timer;
+    if (::timer_create(CLOCK_MONOTONIC, &event, &timer) != 0) return -EINTR;
+    const itimerspec kicks{kKick, kKick};
+    ::timer_settime(timer, 0, &kicks, nullptr);
+    long result = ::syscall(number, args[0], args[1], args[2], args[3], args[4], args[5]);
+    if (result < 0) result = -errno;
+    ::timer_delete(timer);
+    return result;
+}
 long blocking_syscall_raw(long number, long a, long b, long c, long d, long e, long f) {
-    static_assert(EINTR == 4);
     const long args[6] = {a, b, c, d, e, f};
-    const long result = bifrost_blocking_syscall(&signal_seen, number, args);
+    long result = bifrost_blocking_syscall(&signal_seen, number, args);
+    if (result == kNotCalled) result = call_with_signal_pending(number, args);
     if (result < 0 && result > -4096) {
         errno = static_cast<int>(-result);
         return -1;

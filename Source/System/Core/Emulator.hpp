@@ -14,6 +14,7 @@
 #include "Bifrost/Types.hpp"
 #include "Bifrost/Version.hpp"
 #include "FrostJIT/FrostCPU.hpp"
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/GuestDebugger.hpp"
 #include "System/Core/Inflate/NativeInflate.hpp"
@@ -279,12 +280,15 @@ public:
     // to stop, and the caller must then return at once (Signals.cpp has
     // the contract).
     bool handle_eintr(CPU& cpu);
-    // For wait, interrupted pipe reads and signalfd reads: a caught SA_RESTART handler
+    // The same for a call that Linux restarts: a caught SA_RESTART handler
     // saves the original syscall in its guest signal frame, not a hidden retry.
     bool handle_restartable_eintr(CPU& cpu, uint64_t original_arg0);
-    // After a call that ended with -EINTR in x0 for a signal the guest never saw (an ignored one, a kick): make the guest
-    // issue it again, as Linux does. Not for calls with a timeout, which must only wait for the rest of it.
-    void restart_unless_signalled(CPU& cpu, uint64_t original_arg0);
+    // One of the two, by what Linux does with call `num`.
+    bool handle_interrupted_call(CPU& cpu, uint64_t num, uint64_t original_arg0);
+    // After a call that ended with -EINTR in x0: run the guest's handler, or for a signal the guest never saw (an ignored
+    // one, a kick) make the guest issue the call again, as Linux does. Not for calls with a timeout, which must only wait
+    // for the rest of it.
+    void restart_unless_signalled(CPU& cpu, uint64_t num, uint64_t original_arg0);
     // ── Configuration (public) ────────────────────────────────────────
     void set_verbose(bool v);
     void set_trace(bool v)   { trace_  = v; }
@@ -885,17 +889,7 @@ private:
     bool linux_autoreaps_children() const;
     void retire_linux_child_locked(pid_t pid, bool discarded);
     bool linux_child_discarded_locked(pid_t pid) const;
-    // Internal host signal used ONLY to interrupt a vCPU blocked in a host
-    // syscall (read/nanosleep/poll/wait/…) so it can observe
-    // cpu.running==false and exit at shutdown. It is never forwarded to the
-    // guest (QEMU solves the same problem with its per-vCPU "kick").
-    // SIGPWR is chosen because it is not in the forwarded set; fall back to
-    // the raw number if the header lacks it.
-#ifdef SIGPWR
-    static constexpr int KICK_SIGNAL = SIGPWR;
-#else
-    static constexpr int KICK_SIGNAL = 30;
-#endif
+    static constexpr int KICK_SIGNAL = HOST_KICK_SIGNAL;  // BlockingSyscall.hpp
     static void kick_signal_handler(int signo, siginfo_t* info, void* context);
     // ── frostJIT ──────────────────────────────────────────────────────
     JitSet jit_;

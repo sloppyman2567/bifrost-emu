@@ -97,6 +97,7 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 memset(&guestmask, 0, sizeof(guestmask));
                 try {
                     mem_.read(a4, &guestmask, sizeof(uint64_t) * 2);
+                    Emulator::unblock_host_wakeup(guestmask);
                     have_mask = true;
                 } catch (...) { /* ignore — proceed without mask */ }
             }

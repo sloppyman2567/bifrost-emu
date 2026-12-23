@@ -27,7 +27,10 @@
   address whose old code is still translated; a file mapping runs without cache maintenance. Non-fixed and
   `MAP_FIXED_NOREPLACE` `mmap` therefore invalidate their range before returning. `jit_unmap_reuse_race` covers it.
 - Make every host call that can wait through `blocking_syscall` (`Core/BlockingSyscall.hpp`), never through libc: a signal that
-  arrives between the guest's last check and the kernel's wait then ends the call with EINTR instead of being slept through.
+  arrives between the guest's last check and the kernel's wait is then not slept through. Linux starts a call with a signal
+  pending and ends it only where it would wait, so the call is made all the same, with a timer that kicks the thread until it
+  returns: a file write or a read with data at hand never sees EINTR. A mask handed to such a call must leave the kick
+  unblocked (`Emulator::unblock_host_wakeup`).
   `drain_host_signals` opens the window (`begin_signal_check`); the forwarding and kick handlers close it. A signal the kernel
   gives to a helper thread (the debugger's, a driver's) is passed on by kicking the main guest thread. A private futex wait is a
   condition variable, which no signal wakes: the process's first thread looks for one every 100 ms (`signal_since_check`). FIFO `open`, Binder and
@@ -44,11 +47,13 @@
   `pselect6`, `epoll_pwait`, the sleeps). Such a loop must leave when `Emulator::handle_eintr` returns true, which it also
   does for a CPU told to stop, before the call or by a default-fatal signal it just drained: otherwise the thread swallows
   group_exit's kick, or sleeps on after its SIGTERM. `test_exit_waits` (and its `worker` form) covers the first.
-- An interrupted child wait, pipe read or signalfd read may use `handle_restartable_eintr`. Only a caught
-  `SA_RESTART` handler saves the SVC address and its original X0 in the guest context. The handler can edit
-  it or leave with `siglongjmp`; do not keep a restart flag across guest
-  execution. Leave non-restartable interfaces and partial I/O alone; socket calls return EINTR to a `SA_RESTART` handler,
-  where Linux restarts them. `test_sig_restart` and `test_signalfd` cover
+- `restarts_after_handler` (`Core/Signals.cpp`) is the one list of calls that the dispatcher restarts after a handler with
+  `SA_RESTART`, by signal(7): reads, writes, socket calls without a timeout, `flock`, `splice` and its kin, and a FIFO `openat`. A new
+  call that ends with ERESTARTSYS in the kernel goes there. Child waits, `fcntl` locks, signalfd reads and futex waits
+  without a timeout call `handle_restartable_eintr` where they wait. `poll`, `select`, `epoll_pwait`, the sleeps and anything
+  with a timeout return EINTR whatever the flag. Only a caught `SA_RESTART` handler saves the SVC address and its original X0
+  in the guest context. The handler can edit it or leave with `siglongjmp`; do not keep a restart flag across guest
+  execution, and leave partial I/O alone. `test_sig_restart` (it runs on a Linux host too) and `test_signalfd` cover
   these boundaries.
 - `exit_group` uses Emulator::group_exit, waking blocked CPUs and preserving
   the successful exit code through native JIT callers. kill/tkill/tgkill

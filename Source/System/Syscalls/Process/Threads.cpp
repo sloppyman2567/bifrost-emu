@@ -395,6 +395,10 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // keys by guest address and could not. KICK_SIGNAL (no
                     // SA_RESTART) interrupts the wait like any host syscall.
                     volatile uint32_t* host_word = shared_futex_word(uaddr);
+                    // Linux restarts a wait without a timeout after a handler with SA_RESTART. One with a timeout returns EINTR.
+                    const auto interrupted_wait = [&] {
+                        return timeout_ptr ? emu.handle_eintr(cpu) : emu.handle_restartable_eintr(cpu, a0);
+                    };
                     int private_flag = 0;
                     // With no other guest thread alive, a timed wait on a private word is the host kernel's too:
                     // its clocks, its ETIMEDOUT, and EINTR for a forwarded host signal, which the in-process
@@ -421,7 +425,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         for (;;) {
                             if (cpu.has_unblocked_pending_signals()) {
                                 ret_err(EINTR);
-                                if (emu.handle_eintr(cpu)) return 0;
+                                if (interrupted_wait()) return 0;
                             }
                             if (private_flag) emu.private_host_waiters_.fetch_add(1);
                             const long r = blocking_syscall(SYS_futex, host_word, host_op, val, timeout_host,
@@ -431,7 +435,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             if (error != EINTR) break;
                             // A forwarded host signal is still in the host queue, a kicked one on this CPU.
                             ret_err(EINTR);
-                            if (emu.handle_eintr(cpu)) return 0;
+                            if (interrupted_wait()) return 0;
                             // Nothing for the guest: wait for the rest of the time. A 0 would tell it that it was woken.
                             if (timeout_host && !absolute) {
                                 const auto left = std::chrono::seconds(whole.tv_sec) + std::chrono::nanoseconds(whole.tv_nsec) -
@@ -479,7 +483,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                         if (pending) {
                             cpu.futex_wait_address.store(UINT64_MAX);
                             lk.unlock();
-                            emu.handle_eintr(cpu);
+                            interrupted_wait();
                         }
                     };
                     if (interrupted()) { ret_wait(EINTR); return 0; }
@@ -495,7 +499,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             if (first_thread && signal_since_check()) {
                                 lk.unlock();
                                 ret_err(EINTR);
-                                const bool delivered = emu.handle_eintr(cpu);
+                                const bool delivered = interrupted_wait();
                                 lk.lock();
                                 if (delivered) return -1;
                                 if (slot->wakes != wakes) return 0;

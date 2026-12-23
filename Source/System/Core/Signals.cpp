@@ -39,6 +39,8 @@
 #include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/syscall.h>
 #include <algorithm>
 #include <atomic>
@@ -1381,9 +1383,10 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
 //
 // Returns false if no signal was delivered (queue was empty, or all
 // pending signals were SIG_IGN). cpu.regs[0] is still -EINTR (as pre-set
-// by the caller). Most callers then return -EINTR, which shells rely on
-// from read()/nanosleep(); ppoll and pselect6 wait again, as Linux does
-// when the interrupting signal was a host-only one (group_exit's kick).
+// by the caller). The guest must not see it: the call is made again
+// (restart_unless_signalled), or waits for the rest of its timeout, as
+// Linux does when the interrupting signal was a host-only one
+// (group_exit's kick).
 //
 // Also returns true, without delivering anything, when the CPU has been
 // told to stop (exit_group, a fatal signal, exec): a caller that waited
@@ -1408,8 +1411,38 @@ bool Emulator::handle_restartable_eintr(CPU& cpu, uint64_t original_arg0) {
     interrupted_syscall = &interrupted;
     return handle_eintr(cpu);
 }
-void Emulator::restart_unless_signalled(CPU& cpu, uint64_t original_arg0) {
-    if (handle_eintr(cpu)) return;
+// Whether the host socket behind a guest descriptor has a timeout for this direction. Other descriptors have none.
+static bool has_socket_timeout(Emulator& emu, uint64_t fd, int option) {
+    const auto node = emu.fds().get(static_cast<int>(fd));
+    timeval timeout{};
+    socklen_t size = sizeof(timeout);
+    return node && node->host_fd() >= 0 && ::getsockopt(node->host_fd(), SOL_SOCKET, option, &timeout, &size) == 0 &&
+           (timeout.tv_sec || timeout.tv_usec);
+}
+// Whether Linux issues the call again after a handler with SA_RESTART: signal(7), "Interruption of system calls and library
+// functions by signal handlers". The others return EINTR whatever the flag says, and so do sockets with a timeout. Waits for a
+// child, futexes, fcntl and signalfd decide where they wait.
+static bool restarts_after_handler(Emulator& emu, uint64_t num, uint64_t arg0) {
+    switch (num) {
+        case 63: case 65:                          // read, readv
+        case 202: case 242:                        // accept, accept4
+        case 207: case 212: case 243:              // recvfrom, recvmsg, recvmmsg
+            return !has_socket_timeout(emu, arg0, SO_RCVTIMEO);
+        case 64: case 66:                          // write, writev
+        case 203: case 206: case 211: case 269:    // connect, sendto, sendmsg, sendmmsg
+            return !has_socket_timeout(emu, arg0, SO_SNDTIMEO);
+        case 32: case 56:                          // flock, openat (a FIFO)
+        case 71: case 75: case 76: case 77:        // sendfile, vmsplice, splice, tee
+            return true;
+        default:
+            return false;
+    }
+}
+bool Emulator::handle_interrupted_call(CPU& cpu, uint64_t num, uint64_t original_arg0) {
+    return restarts_after_handler(*this, num, original_arg0) ? handle_restartable_eintr(cpu, original_arg0) : handle_eintr(cpu);
+}
+void Emulator::restart_unless_signalled(CPU& cpu, uint64_t num, uint64_t original_arg0) {
+    if (handle_interrupted_call(cpu, num, original_arg0)) return;
     cpu.regs[0] = original_arg0;
     cpu.pc -= 4;
 }

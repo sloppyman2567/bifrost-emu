@@ -117,10 +117,11 @@ handshake, so it gives the same result on one core as on sixteen. It does not co
 
 ### Restarting interrupted Linux calls
 
-`test_sig_restart` checks that a caught `SA_RESTART` signal resumes `waitpid`, `waitid` and a blocked pipe read.
+`test_sig_restart` checks that a caught `SA_RESTART` signal resumes `waitpid`, `waitid` and a blocked pipe read. It does the same for 14
+other calls that wait (writes, sockets, `flock`, `sem_wait` and more), with and without the flag, and checks that calls with
+nothing to wait for succeed while a timer sends signals all the time. It takes about 9 seconds.
 It also checks ordinary `EINTR`, a non-restarted `poll`, a short read, a handler that changes the fd in its saved context,
-and a handler that leaves with `siglongjmp`. The same fixture runs natively and through QEMU.
-Bifrost leaves Android signal restart behavior unchanged.
+and a handler that leaves with `siglongjmp`. The same fixture runs natively and through QEMU. Android guests take the same path.
 
 ### Signals and `stop()` during a JIT loop (2026-12-18)
 
