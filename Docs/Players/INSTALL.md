@@ -52,8 +52,8 @@ and it carries on. At the end it prints the commands to start Bifrost and Asgard
 
 **Drop your game into the library**, select it and choose **Play**. Or run
 `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
-See [APK files, updates and settings](ANDROID_APK.md). On SteamOS, Asgard can prepare a file you can
-[add to Steam yourself](ANDROID_APK.md#steam-shortcuts).
+See [APK files, updates and settings](ANDROID_APK.md). On SteamOS, Asgard can
+[add itself or a game to Steam](ANDROID_APK.md#steam-shortcuts).
 
 To run `bifrost-emu` and `asgard` by name, put `~/.local/bin` on your PATH. This works in the current terminal; add it to
 your shell's startup file to keep it:

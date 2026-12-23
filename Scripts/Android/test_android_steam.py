@@ -12,9 +12,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import android_paths
+from android_processes import drop_foreign_preloads
 import android_steam
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -130,6 +131,36 @@ class SteamTargetTests(unittest.TestCase):
         self.assertIn("the account you want", text)
         self.assertNotIn("Switch to Desktop", android_steam.instructions(self.target(), steamos=False, has_steam=True))
         self.assertEqual({p: p.read_bytes() for p in profiles.rglob("shortcuts.vdf")}, snapshots)
+
+    def test_steamos_adds_the_file_itself_where_its_command_exists(self):
+        tools = self.home / "tools"
+        tools.mkdir()
+        command = tools / "steamos-add-to-steam"
+        path = self.target()
+        with patch.dict(os.environ, PATH=str(tools)):
+            self.assertIsNone(android_steam.add_command(path))
+            with self.assertRaises(ValueError):
+                android_steam.add_to_steam(path)
+            command.write_text("#!/bin/sh\n")
+            command.chmod(0o700)
+            start = Mock()
+            android_steam.add_to_steam(path, popen=start)
+            self.assertEqual(start.call_args.args[0], [str(command), "-ui", str(path)])
+            self.assertTrue(start.call_args.kwargs["start_new_session"])  # Steam outlives the library
+            self.assertIsNone(android_steam.add_command(Path('/a"b/Asgard Library.sh')))  # would end the script's string
+
+    def test_only_a_preload_of_another_word_size_is_dropped(self):
+        wide, narrow = self.home / "overlay64.so", self.home / "overlay32.so"
+        wide.write_bytes(b"\x7fELF\x02rest")
+        narrow.write_bytes(b"\x7fELF\x01rest")
+        for given, left in ((f"{narrow}:{wide}", str(wide)), (f"{wide} {narrow}", str(wide)), (str(narrow), None),
+                            (f"libplain.so:{narrow}:/missing.so", "libplain.so:/missing.so"), (f"{wide} libplain.so", f"{wide} libplain.so")):
+            environment = {"LD_PRELOAD": given}
+            drop_foreign_preloads(environment)
+            self.assertEqual(environment.get("LD_PRELOAD"), left)
+        environment = {}
+        drop_foreign_preloads(environment)
+        self.assertEqual(environment, {})
 
     def test_existing_foreign_file_and_symlink_are_not_replaced(self):
         target = self.target()
@@ -314,9 +345,12 @@ class SteamMenuTests(unittest.TestCase):
                 try:
                     self.assertEqual(window.steam_button is not None, steamos)
                     if steamos:
+                        window.showNormal()
+                        window.resize(2400, 900)  # room for every button; a narrow window leaves this one to the Library menu
                         window.set_big(True)
                         self.assertTrue(window.steam_button.isHidden())
                         window.set_big(False)
+                        gui.processEvents()
                         self.assertFalse(window.steam_button.isHidden())
                     game = {"package": "org.example.game", "label": "Example Game", "launcher": "managed_activity",
                             "session": {"state": "not_running"}}
@@ -332,6 +366,12 @@ class SteamMenuTests(unittest.TestCase):
                             next(row[1] for row in rows if row[0] == "Steam shortcut…")()
                             prepare.assert_called_once_with(root, emu, None)
                             self.assertEqual(sheet.call_args.args[0], "Add to the Steam library")
+                            with patch.object(android_steam, "add_command", return_value=["add"]), \
+                                 patch.object(android_steam, "add_to_steam") as add:
+                                window.prepare_steam()
+                                add.assert_not_called()  # opening the sheet adds nothing
+                                next(row[1] for row in sheet.call_args.args[1] if row[0] == "Add to Steam")()
+                                add.assert_called_once_with(root / "target")
                             with patch.object(android_steam, "instructions", side_effect=PermissionError("unreadable")):
                                 window.prepare_steam()
                             self.assertEqual(sheet.call_args.args[0], "Couldn't prepare the Steam shortcut")

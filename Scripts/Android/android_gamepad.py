@@ -70,6 +70,7 @@ class PadReader:
         pads = self.backend.read()
         self.labels, self.connected = (pads[0]["labels"] if pads else {}), bool(pads)
         self.name = pads[0]["name"] if pads else ""
+        if self.name.startswith("#"): self.name = "Controller"  # Steam's name for a text of its own, as "#SettingsController_SteamController"
         now, down = self.clock(), self.down(pads)
         if self.baseline:
             self.baseline, self.seen = False, down

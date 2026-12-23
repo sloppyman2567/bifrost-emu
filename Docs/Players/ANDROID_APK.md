@@ -67,20 +67,20 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
 
 ## Steam shortcuts
 
-On SteamOS, select **Steam shortcut…** in the library toolbar (or open the
-**Library** menu with Start in the gamepad layout) to prepare a shortcut for
-Asgard itself, or in a game's menu to prepare one for that game. In a terminal on
-Linux you can also run `asgard steam-target` or `asgard steam-target "Game name"`.
-This creates an Asgard launch file. It doesn't change a Steam account or start Steam.
+On SteamOS, open the **Library menu** and choose **Steam shortcut…** to add Asgard itself to Steam. To add one game,
+choose it in that game's menu. Then press **Add to Steam**. Steam adds it to the account that is signed in, and you'll find it in
+your Steam library and in Game Mode.
 
-1. On SteamOS, choose **Steam → Power → Switch to Desktop** if you're in Game Mode.
-2. Open Steam in the account you want. Choose **Games → Add a Non-Steam Game to My Library**.
-3. Browse to the launch file Asgard shows, then choose **Add Selected Programs**.
-   If you've already added that file, keep using the existing shortcut.
+If there's no **Add to Steam** button, or nothing shows up in Steam, add the file yourself in Desktop mode:
 
+1. Choose **Show the launch file**.
+2. Right-click the file and choose **Add to Steam**. You can also choose **Games → Add a Non-Steam Game to My Library** in Steam
+   and browse to the file.
+
+On other Linux systems, `asgard steam-target` or `asgard steam-target "Game name"` in a terminal makes the file and shows where it is.
 See [Valve's instructions for adding a shortcut](https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC).
-This doesn't install the APK through Steam, and [Game Mode still needs testing](SUPPORT.md#current-support-matrix).
-Try Asgard directly in Desktop mode if a game doesn't draw when launched through Steam.
+
+This doesn't install the APK through Steam. If you've already added a shortcut, keep using it.
 Asgard only prepares targets in data directories without symlinks or shared writable parents.
 Remove old shortcuts in Steam. If you move Asgard, prepare a new shortcut.
 If you choose a different Bifrost executable, close any open Asgard library window before opening the shortcut.

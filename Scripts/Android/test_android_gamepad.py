@@ -103,6 +103,9 @@ class PadReaderTests(unittest.TestCase):
         self.assertEqual(self.reader.label(pads.WEST, "X"), "X")              # unreported: the default
         self.assertTrue(self.reader.connected)
         self.assertEqual(self.reader.name, "one")
+        self.backend.pads[0]["name"] = "#SettingsController_SteamController"  # as Steam names a Deck's controls
+        self.reader.poll()
+        self.assertEqual(self.reader.name, "Controller")
         self.backend.pads = []
         self.reader.poll()
         self.assertFalse(self.reader.connected)

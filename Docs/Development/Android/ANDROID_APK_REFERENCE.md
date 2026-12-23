@@ -573,12 +573,12 @@ The library keeps a log in `<state>/.asgard/launcher.log`, beside `broker.log`: 
 showed, and how it ended; a crash also writes the Python traceback there. Refreshes are logged only when they fail, and the error
 text of Google account commands is left out. Once the file passes 512 KiB the next start keeps it as `launcher.log.1`. Attach it to a bug report.
 On SteamOS, add the launcher as a non-Steam game and give it a **gamepad** controller layout: Steam's default for such
-shortcuts is keyboard and mouse, and the library then sees no pad at all. That is not enough by itself: on a Steam Deck
-(2026-11-08) the launcher could not reach the Android library from a plain shortcut, because Steam's environment variables have
-to be unset first (the maintainer's report: `LD_PRELOAD` and related variables; the exact set was not recorded), and Game Mode showed a black screen. On
-2026-12-22 a game started there, with sound, and stayed black after its opening screen. The cause found on a desktop's Xwayland, an
-EGL attribute Mesa refuses on X11, is fixed in 2.2.2; the Deck itself has not been tried since. Desktop mode on the Deck did run Subway Surfers. The gamepad layout was built and tested with a fake pad on
-Qt's offscreen platform; it has not been tried with a real pad in Game Mode or in a gamescope session.
+shortcuts is keyboard and mouse, and the library then sees no pad at all. Steam sets `LD_PRELOAD` to its overlay for 32-bit and
+64-bit programs; `asgard` takes the 32-bit one out (`drop_foreign_preloads`), or every program it starts says on stderr that it was
+ignored. The 64-bit one stays. On 2026-11-08 a plain shortcut on a Deck could not reach the Android library until such variables were
+unset (which ones was not recorded); Game Mode has started games since 2026-12-22. Subway Surfers works there (the maintainer,
+2026-12-23); until 2.2.2 it stayed black after its opening screen, from an EGL attribute Mesa refuses on X11. The gamepad layout was
+built and tested with a fake pad on Qt's offscreen platform; in Game Mode the library lists the Deck's own controls as connected.
 
 Times on the cards follow the user's clock: GNOME, Unity, Budgie and Cinnamon keep a setting of their own (`gsettings`), and
 otherwise the time locale decides, through Qt's locale data, since `nl_langinfo` needs a generated locale on glibc and always
@@ -1003,9 +1003,13 @@ after rebuilding, both cases passed in each mode. Aggregate coverage then was
 `asgard steam-target [PACKAGE]` prepares an executable under Asgard's XDG data directory. The launcher offers
 the action when the host distribution has `ID=steamos`. The terminal command is also available on other Linux
 hosts. The file keeps the selected library, this Asgard installation and its configured emulator; a game uses
-`asgard run` in the foreground. Repeating the command reuses its exact file. Asgard does not read or edit Steam
-profiles, and does not start Steam. Asgard refuses symlinked or shared writable paths for launch targets.
-See [adding the shortcut in Steam Desktop](../../Players/ANDROID_APK.md#steam-shortcuts).
+`asgard run` in the foreground. Repeating the command reuses its exact file. Asgard refuses symlinked or shared writable paths
+for launch targets.
+
+**Add to Steam** in the launcher runs `steamos-add-to-steam -ui FILE`, the command behind the same entry in SteamOS's file manager
+(`android_steam.add_to_steam`). It opens `steam://addnonsteamgame/`, which starts Steam if it isn't running, and shows its own errors;
+it doesn't report whether Steam took the file. Asgard itself never reads or edits Steam profiles. Without that command the launcher
+shows the steps to [add the file by hand](../../Players/ANDROID_APK.md#steam-shortcuts). Tested with a stand-in for the command, not on a Deck.
 
 
 ### HOME and returning to a running app

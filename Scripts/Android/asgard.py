@@ -19,7 +19,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from android_preflight import EXIT_UNSUPPORTED_ABI
-from android_processes import exit_description, log_tail
+from android_processes import drop_foreign_preloads, exit_description, log_tail
 import android_pairing
 import android_paths
 import android_settings
@@ -541,6 +541,7 @@ def help_text(parser):
 
 
 def main():
+    drop_foreign_preloads(os.environ)
     # -h belongs to the command when one is given: `asgard run -h` lists the options of `run`.
     parser = argparse.ArgumentParser(prog="asgard", description=__doc__, add_help=False, usage="asgard [options] COMMAND [...]")
     parser.add_argument("--state-root", type=Path, default=android_paths.state_root())

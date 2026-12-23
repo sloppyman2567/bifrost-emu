@@ -1,4 +1,4 @@
-"""Prepare a native Linux launch target; Steam's own UI adds it to the chosen account."""
+"""Prepare a native Linux launch target, which SteamOS's own command or Steam's UI adds to the chosen account."""
 
 import hashlib
 import os
@@ -7,6 +7,7 @@ import platform
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 
 import android_desktop
@@ -123,6 +124,24 @@ def prepare_target(state, emu, app=None):
     return path
 
 
+def add_command(path):
+    """SteamOS's own "Add to Steam" of its file manager for this file, or None. Other gaming distributions ship it as well."""
+    program = shutil.which("steamos-add-to-steam")
+    # The script puts the path between double quotes in a line of Python.
+    if program is None or any(c in str(path) for c in '"\\'):
+        return None
+    return [program, "-ui", str(path)]
+
+
+def add_to_steam(path, popen=subprocess.Popen):
+    """Hand the file to Steam, which adds it to the account that is signed in. The command shows its own errors, and doesn't
+    say whether Steam took the file; it stays open for as long as a Steam client it had to start."""
+    command = add_command(path)
+    if command is None:
+        raise ValueError("This system has no command that adds a file to Steam.")
+    popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def instructions(path, *, steamos=None, has_steam=None):
     if steamos is None:
         steamos = is_steamos()
@@ -132,9 +151,10 @@ def instructions(path, *, steamos=None, has_steam=None):
     if not has_steam:
         lines.append("Steam wasn't found. Use these steps once you have the Steam client.")
     if steamos:
-        lines.append("On SteamOS, open Steam → Power → Switch to Desktop first.")
+        lines += ["On SteamOS, open Steam → Power → Switch to Desktop first.",
+                  "The quickest way: right-click the file in the file manager and choose Add to Steam.", "Or by hand:"]
     lines += ["In Steam Desktop, sign in to the account you want to use.",
               "Choose Games → Add a Non-Steam Game to My Library, browse to this file and add it.",
               "If the shortcut is already in this library, keep using it instead of adding another.",
-              "Asgard did not change your Steam library. Game Mode graphics compatibility is unchanged."]
+              "Asgard did not change your Steam library."]
     return "\n".join(lines)

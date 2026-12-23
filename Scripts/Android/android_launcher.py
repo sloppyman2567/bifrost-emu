@@ -2320,18 +2320,35 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def prepare_steam(self, app=None):
             import html
-            from android_steam import instructions, prepare_target
+            from android_steam import add_command, instructions, prepare_target
             try:
                 target = prepare_target(self.state, self.emu, app)
-                details = instructions(target, steamos=self.steamos)
+                direct = add_command(target) is not None
+                details = ("Steam adds " + (app["label"] if app else "the Asgard library") + " to the account that is signed in. "
+                           "If it's already in your Steam library, keep using that one.") if direct else \
+                    instructions(target, steamos=self.steamos)
             except (OSError, ValueError) as error:
                 self.show_sheet("Couldn't prepare the Steam shortcut", [("Close", None, True, "")],
                                 "<qt>" + html.escape(str(error)) + "</qt>")
                 return
             self.show_sheet("Add to the Steam library", [
-                ("Copy launch target path", lambda: application.clipboard().setText(str(target)), True, ""),
+                *([("Add to Steam", lambda: self.add_to_steam(target), True, "")] if direct else []),
+                *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
+                  [("Show the launch file", lambda: self.open_path(target.parent), True, "")]),
+                ("Copy its path", lambda: application.clipboard().setText(str(target)), True, ""),
                 ("Close", None, True, "")],
                 "<qt>" + html.escape(details).replace("\n", "<br>") + "</qt>")
+
+        def add_to_steam(self, target):
+            import html
+            from android_steam import add_to_steam, instructions
+            try:
+                add_to_steam(target)
+            except (OSError, ValueError) as error:
+                self.show_sheet("Couldn't reach Steam", [("Close", None, True, "")],
+                                "<qt>" + html.escape(f"{error}\n{instructions(target, steamos=self.steamos)}").replace("\n", "<br>") + "</qt>")
+                return
+            self.show_notice(f"Sent to Steam. Look for {target.stem} in your Steam library.")
 
         def set_fullscreen(self, on):
             self.fullscreen_wanted = on

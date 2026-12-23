@@ -2710,8 +2710,8 @@ connection and thread:
   can be made and a line on stderr says so.
 - A buffer's transform is not applied: a pre-rotated buffer shows unturned.
 
-`make test-android-x11-layers` checks it on a real X server. Subway Surfers ran on it under Xwayland (AMD, Mesa); NVIDIA, a plain
-Xorg session and Steam's Game Mode have not been tried.
+`make test-android-x11-layers` checks it on a real X server. Subway Surfers ran on it under Xwayland (AMD, Mesa) and in Game Mode
+on a Steam Deck (the maintainer, 2026-12-23); NVIDIA and a plain Xorg session have not been tried.
 
 ### SurfaceView layers are clipped to what shows (2026-10-28)
 

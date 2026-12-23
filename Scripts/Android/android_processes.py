@@ -15,6 +15,7 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -87,6 +88,27 @@ def home_command(arguments):
             or categories - {'android.intent.category.HOME', 'android.intent.category.DEFAULT'}:
         raise ValueError('Activity intent is not resolved')
     return True
+
+
+def drop_foreign_preloads(environment):
+    """Take libraries of another word size out of LD_PRELOAD. Steam names its overlay twice, for 32-bit and for 64-bit programs,
+    and every program Asgard starts would say on stderr that it can't load the 32-bit one. Anything else stays."""
+    def foreign(name):
+        try:
+            with open(name, 'rb') as library:
+                magic = library.read(5)
+        except (OSError, ValueError):
+            return False  # a plain name, $LIB or a missing file is the loader's to judge
+        return magic[:4] == b'\x7fELF' and magic[4:] != (b'\x02' if sys.maxsize > 2**32 else b'\x01')
+
+    names = [name for name in re.split('[ :]+', environment.get('LD_PRELOAD', '')) if name]
+    kept = [name for name in names if not foreign(name)]
+    if len(kept) == len(names):
+        return
+    if kept:
+        environment['LD_PRELOAD'] = ':'.join(kept)
+    else:
+        del environment['LD_PRELOAD']
 
 
 def open_url(url, last, opener=None, popen=subprocess.Popen, clock=time.monotonic, which=shutil.which):
