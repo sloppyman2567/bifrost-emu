@@ -10,7 +10,7 @@
 // while they run. Once the segments are large enough, the next process to
 // start merges them in the background, keeping the most recently used
 // records within the application's budget (BIFROST_JIT_DISK_CACHE_MB,
-// default 1024).
+// default 1024). All applications together stay within 4 GiB.
 #pragma once
 #include <atomic>
 #include <condition_variable>
@@ -45,8 +45,9 @@ public:
     static Mode configured_mode();  // BIFROST_JIT_DISK_CACHE
     // The process's cache for a codegen fingerprint, opened on first use;
     // nullptr when the cache is off or its directory cannot be used.
+    // `build` is the same for every fingerprint of one build, and not 0.
     // `program` names the cache directory unless BIFROST_JIT_CACHE_APP does.
-    static PersistentCache* open(uint64_t fingerprint_hi, uint64_t fingerprint_lo, const std::string& program);
+    static PersistentCache* open(uint64_t fingerprint_hi, uint64_t fingerprint_lo, uint32_t build, const std::string& program);
     Mode mode() const { return mode_; }
     // The newest stored record for this code, or nullptr. Its checksum is
     // checked by valid(), only for records that are actually used. The record
@@ -74,6 +75,7 @@ private:
     PersistentCache() = default;
     struct IndexEntry { uint64_t key, offset; uint32_t size, reserved; };  // in main.bin's table and in index records
     bool init(uint64_t fingerprint_hi, uint64_t fingerprint_lo, const std::string& program);
+    void clean_up(const std::string& base);
     void load_index();
     void compact();
     void writer_loop();
@@ -87,7 +89,9 @@ private:
     struct SegmentEntry { uint64_t key; uint32_t file, size; uint64_t offset; };  // file: an index into segment_fds_
     Mode mode_ = Mode::Off;
     uint64_t fp_hi_ = 0, fp_lo_ = 0;
+    uint32_t build_ = 0;
     std::string app_dir_, dir_;
+    int dir_fd_ = -1;  // dir_ under a shared flock while the process lives, fork children included: it is in use
     uint64_t budget_ = 1024ull << 20;
     // The application's bytes on disk besides this process's segment (mu_):
     // measured at open and again after each merge this process runs.

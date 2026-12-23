@@ -314,7 +314,8 @@ switch (separate fingerprint), `External/frostjit/Tests/Unit/jit_disk_cache_relo
 0x10000000 and then 0x7000000000 (verify finds the record equal to a fresh compile, the high mapping reuses it;
 the previous distance-based immediate rule failed this). It also runs that fixture with a parked thread:
 the code around its loop must pass verification and replay at the second address (loops themselves are not recorded). The script checks a fourth build whose budget holds about two of the three existing directories
-(older ones pruned, nothing it records dropped) and a group-writable cache directory (cache off, program
+(older ones pruned, nothing it records dropped), the cleanup for all applications (another build's code goes after a week, the
+longest unused go at the total limit, a running program's cache and directories with unknown files stay) and a group-writable cache directory (cache off, program
 unaffected). It sets `BIFROST_JIT_DISK_CACHE_DRAIN=1`, so every run records all it queued. It does not cover Android apps, code-cache renewals in a game or
 network filesystems; [JIT.md](../../External/frostjit/Docs/JIT.md#persistent-translation-cache)
 records the manual checks.

@@ -756,6 +756,11 @@ A new history section can make an older "not measured" or "next section" line wr
   Compare the entire candidate with an independent shifted compile in verify mode;
   rerun `jit_disk_cache` at both guest placements and check `typed_mismatches=0`.
   A new per-block side table needs the install path to fill it too (`install_cached`).
+- The persistent cache's cleanup (`PersistentCache::clean_up`, at every open) deletes other applications' directories, so it is strict:
+  only `<app>/<32 hex digits>` directories whose every file is in `is_cache_file`, and only with the directory and its files locked
+  exclusively. A process holds its directory shared (`dir_fd_`) for life. A new kind of cache file must be added to `is_cache_file`, or
+  directories with one are never cleaned up or counted. Opening sets the directory's time, which is its last use. The file header names
+  the build, since one build has several fingerprints.
 - Only the recorder thread (`Runtime/CacheRecorder.cpp`) compiles with `recording_`, with its own FrostJIT and beside running guest
   threads. While it does it must take no Memory lock (a forking thread may hold it and waits for the recorder) and must read guest code
   through `fetch_code`/`read_code`, never in place: another thread may unmap it. It asks the `ExecutionContext` questions, so

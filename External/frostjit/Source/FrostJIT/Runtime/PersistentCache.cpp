@@ -14,7 +14,9 @@
 // Merging keeps the newest record per code location and evicts by
 // generation (the last compaction that saw a record used) to stay within the
 // application's budget; directories of other fingerprints (older builds) are
-// removed first, when a process opens the cache and after a merge. Record
+// removed first, when a process opens the cache and after a merge. Opening
+// also cleans up after every other application (clean_up). A process holds a
+// shared flock on its directory, which keeps both away from it. Record
 // checksums are checked when a record is used (valid) and when it is merged.
 // The cache stays off unless its directories belong to the user, are
 // writable by nobody else and support flock.
@@ -29,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -45,7 +48,7 @@ struct CacheFileHeader {
     static constexpr uint32_t kVersion = 7;  // packed records, no self-loops
     uint32_t magic, version;
     uint64_t fingerprint_hi, fingerprint_lo;
-    uint32_t generation, reserved;
+    uint32_t generation, build;  // build: PersistentCache::build_, 0 from Bifrost 2.2.3 and older
     uint64_t index_offset, index_count;  // main.bin only
 };
 static_assert(sizeof(CacheFileHeader) == 48);
@@ -104,19 +107,6 @@ uint64_t tree_bytes(const std::string& path) {
     closedir(dir);
     return total;
 }
-void remove_tree(const std::string& path) {
-    if (DIR* dir = opendir(path.c_str())) {
-        while (dirent* e = readdir(dir)) {
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-            const std::string child = path + "/" + e->d_name;
-            struct stat st{};
-            if (lstat(child.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) remove_tree(child);
-            else unlink(child.c_str());
-        }
-        closedir(dir);
-    }
-    rmdir(path.c_str());
-}
 // The cache holds code this process executes, so every directory on the way
 // to it must be the user's own and writable by nobody else. A symlinked base
 // (a cache on another disk) is judged by the directory it names.
@@ -165,25 +155,111 @@ Mapped map_readonly(const std::string& path, int lock_mode) {
     m.fd = fd;
     return m;
 }
-// Removes the directories of other codegen fingerprints (older builds),
-// oldest first, until the application uses at most `limit` bytes.
-void prune_other_fingerprints(const std::string& app_dir, const std::string& own_dir, uint64_t limit) {
-    if (tree_bytes(app_dir) <= limit) return;
-    std::vector<std::pair<int64_t, std::string>> others;
-    if (DIR* dir = opendir(app_dir.c_str())) {
-        while (dirent* e = readdir(dir)) {
-            const std::string path = app_dir + "/" + e->d_name;
-            if (e->d_name[0] == '.' || path == own_dir) continue;
-            struct stat st{};
-            if (lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
-                others.emplace_back(static_cast<int64_t>(st.st_mtim.tv_sec), path);
-        }
+// ── Cleanup ───────────────────────────────────────────────────────────
+// What all applications may use together, and how long the code of another build is kept after its last use.
+constexpr uint64_t kTotalBytes = 4ull << 30;
+constexpr int64_t kOtherBuildSeconds = 7 * 24 * 3600;
+
+bool is_segment(const std::string& name) {
+    return name.size() >= 9 && name.compare(0, 4, "seg-") == 0 && name.compare(name.size() - 4, 4, ".bin") == 0;
+}
+bool is_cache_file(const std::string& name) {
+    return name == "main.bin" || name == "main.bin.tmp" || name == "lock" || is_segment(name);
+}
+bool is_fingerprint(const std::string& name) {
+    return name.size() == 32 && name.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+std::vector<std::string> list_dir(const std::string& path) {
+    std::vector<std::string> names;
+    if (DIR* dir = opendir(path.c_str())) {
+        while (dirent* e = readdir(dir))
+            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.emplace_back(e->d_name);
         closedir(dir);
     }
-    std::sort(others.begin(), others.end());
-    for (const auto& o : others) {
-        if (tree_bytes(app_dir) <= limit) break;
-        remove_tree(o.second);
+    return names;
+}
+// One <app>/<fingerprint> directory. Every process that opens it sets its time (init). The cache can be placed in any
+// directory, so one with a file the cache does not write is somebody else's: neither counted nor deleted.
+struct Stored {
+    std::string dir;
+    int64_t used = 0;
+    uint64_t bytes = 0;
+};
+void add_stored(const std::string& app_dir, std::vector<Stored>& out) {
+    for (const std::string& name : list_dir(app_dir)) {
+        struct stat st{};
+        const std::string dir = app_dir + "/" + name;
+        if (!is_fingerprint(name) || lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        const std::vector<std::string> files = list_dir(dir);
+        if (!std::all_of(files.begin(), files.end(), is_cache_file)) continue;
+        out.push_back({dir, static_cast<int64_t>(st.st_mtim.tv_sec), tree_bytes(dir)});
+    }
+}
+void oldest_first(std::vector<Stored>& stored) {
+    std::sort(stored.begin(), stored.end(), [](const Stored& a, const Stored& b) { return a.used < b.used; });
+}
+// The build that wrote a directory's files; 0 when none says (Bifrost 2.2.3 and older, or nothing recorded yet).
+uint32_t build_of(const std::string& dir) {
+    for (const std::string& name : list_dir(dir)) {
+        if (name != "main.bin" && !is_segment(name)) continue;
+        const int fd = ::open((dir + "/" + name).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) continue;
+        CacheFileHeader h{};
+        const bool whole = pread(fd, &h, sizeof h, 0) == static_cast<ssize_t>(sizeof h);
+        ::close(fd);
+        if (whole && h.magic == CacheFileHeader::kMagic && h.build) return h.build;
+    }
+    return 0;
+}
+// Deletes a stored directory unless a process uses it: one that has it open holds a shared flock on it (hold_dir), and
+// one of Bifrost 2.2.3 or older on the segment it writes.
+bool remove_unused(const std::string& path) {
+    const int dir = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0) return false;
+    bool unused = flock(dir, LOCK_EX | LOCK_NB) == 0;
+    const std::vector<std::string> names = list_dir(path);
+    std::vector<int> held{dir};
+    for (size_t i = 0; unused && i < names.size(); ++i) {
+        const int fd = is_cache_file(names[i])
+            ? openat(dir, names[i].c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1;
+        if (fd >= 0) held.push_back(fd);
+        unused = fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+    }
+    if (unused) {
+        for (const std::string& name : names) unlinkat(dir, name.c_str(), 0);
+        unused = rmdir(path.c_str()) == 0;
+        rmdir(path.substr(0, path.find_last_of('/')).c_str());  // the application's, when this was its last
+    }
+    for (int fd : held) ::close(fd);
+    return unused;
+}
+// Opens a directory, made if it is missing, with a shared flock that keeps remove_unused away. -1: no locking there.
+int hold_dir(const std::string& path) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        // Another process may be removing it: wait for that, then make it again.
+        const int fd = make_dirs(path) ? ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+        if (fd < 0) continue;
+        int locked;
+        do locked = flock(fd, LOCK_SH); while (locked != 0 && errno == EINTR);
+        struct stat held{}, named{};
+        if (locked == 0 && fstat(fd, &held) == 0 && stat(path.c_str(), &named) == 0 && held.st_ino == named.st_ino &&
+            held.st_dev == named.st_dev) return fd;
+        ::close(fd);
+        if (locked != 0) return -1;
+    }
+    return -1;
+}
+// Removes the directories of other codegen fingerprints (older builds, other switches),
+// oldest first, until the application uses at most `limit` bytes.
+void prune_other_fingerprints(const std::string& app_dir, const std::string& own_dir, uint64_t limit) {
+    uint64_t total = tree_bytes(app_dir);
+    if (total <= limit) return;
+    std::vector<Stored> stored;
+    add_stored(app_dir, stored);
+    oldest_first(stored);
+    for (const Stored& s : stored) {
+        if (total <= limit) break;
+        if (s.dir != own_dir && remove_unused(s.dir)) total -= s.bytes;
     }
 }
 std::vector<std::pair<int64_t, std::string>> segments_by_age(const std::string& dir_path) {
@@ -191,7 +267,7 @@ std::vector<std::pair<int64_t, std::string>> segments_by_age(const std::string& 
     if (DIR* dir = opendir(dir_path.c_str())) {
         while (dirent* e = readdir(dir)) {
             const std::string name = e->d_name;
-            if (name.rfind("seg-", 0) != 0 || name.size() < 9 || name.compare(name.size() - 4, 4, ".bin")) continue;
+            if (!is_segment(name)) continue;
             struct stat st{};
             if (stat((dir_path + "/" + name).c_str(), &st) == 0)
                 out.emplace_back(static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec, name);
@@ -264,12 +340,13 @@ uint64_t PersistentCache::index_key(uint64_t file_key, uint64_t file_offset, boo
     return k;
 }
 
-PersistentCache* PersistentCache::open(uint64_t fp_hi, uint64_t fp_lo, const std::string& program) {
+PersistentCache* PersistentCache::open(uint64_t fp_hi, uint64_t fp_lo, uint32_t build, const std::string& program) {
     if (configured_mode() == Mode::Off) return nullptr;
     std::lock_guard<std::mutex> lock(g_open_mu);
     if (g_cache) return g_fp_hi == fp_hi && g_fp_lo == fp_lo ? g_cache : nullptr;
     if (g_open_failed) return nullptr;
     auto* cache = new PersistentCache();  // lives with the process (exit flush, forks)
+    cache->build_ = build;
     if (!cache->init(fp_hi, fp_lo, program)) {
         delete cache;
         g_open_failed = true;
@@ -326,21 +403,19 @@ bool PersistentCache::init(uint64_t fp_hi, uint64_t fp_lo, const std::string& pr
                 path->c_str());
         return false;
     }
-    // Segments and merging rely on flock; some network filesystems lack it.
-    {
-        const int fd = ::open(dir_.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        const bool locks = fd >= 0 && (flock(fd, LOCK_SH | LOCK_NB) == 0 || errno == EWOULDBLOCK);
-        if (fd >= 0) ::close(fd);
-        if (!locks) {
-            fprintf(stderr, "[JIT] disk cache: off (no file locking in %s)\n", dir_.c_str());
-            return false;
-        }
+    // Segments, merging and the cleanup rely on flock; some network filesystems lack it.
+    dir_fd_ = hold_dir(dir_);
+    if (dir_fd_ < 0) {
+        fprintf(stderr, "[JIT] disk cache: off (no file locking in %s)\n", dir_.c_str());
+        return false;
     }
+    futimens(dir_fd_, nullptr);  // last used now: reading records changes nothing in the directory
     pid_ = getpid();
     // Other builds' directories go before this process records anything:
     // left until the background merge, they would count against the budget
     // and drop what this run records. Leave a quarter free for a new build.
     prune_other_fingerprints(app_dir_, dir_, budget_ - budget_ / 4);
+    clean_up(base);
     usage_base_ = tree_bytes(app_dir_);
     load_index();
     // A process that exits mid-merge wastes it, so only processes that run a
@@ -352,6 +427,50 @@ bool PersistentCache::init(uint64_t fp_hi, uint64_t fp_lo, const std::string& pr
         std::thread([this, seconds] { if (seconds) sleep(seconds); compact(); }).detach();
     }
     return true;
+}
+
+// Every application's stored code: what other builds left behind goes a week after its last use, and all of it together
+// stays within kTotalBytes, the longest unused first. Budgets alone don't bound it: an application's own cleanup runs only
+// when it starts, and some never start again.
+void PersistentCache::clean_up(const std::string& base) {
+    uint64_t limit = kTotalBytes;
+    if (const char* kb = getenv("BIFROST_JIT_DISK_CACHE_TOTAL_KB")) {  // tests
+        const unsigned long long v = strtoull(kb, nullptr, 10);
+        if (v >= 1 && v <= 1u << 30) limit = v << 10;
+    }
+    limit = std::max(limit, budget_);
+    // One process at a time: a second one would count what the first is deleting and delete more to make up for it.
+    const int lock_fd = ::open((base + "/.cleanup").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (lock_fd < 0) return;
+    if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) { ::close(lock_fd); return; }
+    std::vector<Stored> stored;
+    for (const std::string& app : list_dir(base)) {
+        struct stat st{};
+        const std::string path = base + "/" + app;
+        if (lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) add_stored(path, stored);
+    }
+    oldest_first(stored);
+    uint64_t total = 0, own = 0;
+    for (const Stored& s : stored) {
+        total += s.bytes;
+        if (s.dir.compare(0, app_dir_.size() + 1, app_dir_ + "/") == 0) own += s.bytes;
+    }
+    // Leave this application room to grow to its budget, or a quarter of the limit.
+    const uint64_t goal = limit - std::min(limit / 4, budget_ - std::min(budget_, own));
+    const int64_t week_ago = static_cast<int64_t>(time(nullptr)) - kOtherBuildSeconds;
+    for (const Stored& s : stored) {
+        if (s.dir == dir_) continue;
+        const bool left_behind = s.used < week_ago && build_of(s.dir) != build_;
+        if ((left_behind || total > goal) && remove_unused(s.dir)) {
+            total -= s.bytes;
+            if (s.dir.compare(0, app_dir_.size() + 1, app_dir_ + "/") == 0) own -= s.bytes;
+        }
+    }
+    // What is in use stays, so there can be less room than the budget. Code already stored is not dropped for that.
+    const uint64_t others = total - own;
+    budget_ = std::min(budget_, std::max(own, limit > others ? limit - others : 0));
+    flock(lock_fd, LOCK_UN);
+    ::close(lock_fd);
 }
 
 void PersistentCache::load_index() {
@@ -582,7 +701,7 @@ bool PersistentCache::open_segment_locked() {
         // A live segment: compaction leaves it alone. Locked before its
         // header is written, so a segment with a header is never unlocked.
         if (flock(fd, LOCK_SH) != 0) { ::close(fd); unlink(path.c_str()); return false; }
-        CacheFileHeader h{CacheFileHeader::kMagic, CacheFileHeader::kVersion, fp_hi_, fp_lo_, 0, 0, 0, 0};
+        CacheFileHeader h{CacheFileHeader::kMagic, CacheFileHeader::kVersion, fp_hi_, fp_lo_, 0, build_, 0, 0};
         if (!write_all(fd, &h, sizeof h)) { ::close(fd); unlink(path.c_str()); return false; }
         segment_fd_ = fd;
         segment_size_ = sizeof h;
@@ -727,7 +846,7 @@ void PersistentCache::compact() {
         bool ok = out >= 0;
         std::vector<IndexEntry> index;
         if (ok) {
-            CacheFileHeader h{CacheFileHeader::kMagic, CacheFileHeader::kVersion, fp_hi_, fp_lo_, next, 0, 0, 0};
+            CacheFileHeader h{CacheFileHeader::kMagic, CacheFileHeader::kVersion, fp_hi_, fp_lo_, next, build_, 0, 0};
             ok = write_all(out, &h, sizeof h);
             uint64_t at = sizeof h;
             // Merge writes go through a bounded batch, just like the segment writer.

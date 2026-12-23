@@ -127,6 +127,52 @@ prune_kb=$(( old_bytes * 11 / 10 / 1024 ))
 run pruned BIFROST_NO_SELFLOOP=1 BIFROST_JIT_DISK_CACHE_KB=$prune_kb
 fingerprints_after_prune=$(ls -d "$work"/cache/*/* | wc -l)
 pruned_bytes=$(file_bytes "$work/cache")
+# Every start cleans up after all applications. Copies of one recording stand for other applications; "other" ones carry
+# another build in their file header.
+rm -rf "$work/cache"
+run stock
+stock=$(dirname "$(ls "$work"/cache/*/*/seg-*.bin | head -n 1)")
+store() {  # store DIR APP AGE_IN_DAYS [other]
+    local to="$1/$2/$(printf '%s' "$2" | md5sum | cut -c1-32)"
+    mkdir -p -m 0700 "$to"
+    cp "$stock"/seg-*.bin "$to/"
+    if [[ ${4:-} == other ]]; then
+        for f in "$to"/seg-*.bin; do printf '\1\2\3\4' | dd of="$f" bs=1 seek=28 conv=notrunc status=none; done
+    fi
+    touch -d "$3 days ago" "$to"
+}
+left() { (cd "$1" && ls -d -- */ | tr -d '/' | grep -v '^jit_dispatch' | sort | tr '\n' ' '); }
+aged="$work/aged"
+store "$aged" other-old 8 other
+store "$aged" other-new 6 other
+store "$aged" same-old 30
+store "$aged" foreign 30 other
+touch "$(ls -d "$aged"/foreign/*)/photo.jpg"
+touch -d '30 days ago' "$aged"/foreign/*
+mkdir "$aged/not-a-cache"; echo keep > "$aged/not-a-cache/file"
+run aged BIFROST_JIT_DISK_CACHE_DIR="$aged"
+aged_left=$(left "$aged")
+# The limit: the longest unused go first, but not one that a process has open, here the oldest of all.
+full="$work/full"
+mkdir -m 0700 "$full"
+env -u BIFROST_ROOT BIFROST_JIT_CACHE_APP=playing BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$full" \
+    timeout -s KILL 60 "$emu" "$repo/Tests/Apps/toybox" sleep 50 > "$work/playing.log" 2>&1 &
+playing=$!
+for _ in $(seq 400); do if ls "$full"/playing/*/seg-*.bin >/dev/null 2>&1; then break; fi; sleep 0.05; done
+touch -d '9 days ago' "$full"/playing/*
+store "$full" app-a 3
+store "$full" app-b 2
+store "$full" app-c 1
+one_kb=$(( $(file_bytes "$full/app-a") / 1024 + 1 ))
+full_kb=$(( one_kb * 4 ))
+run full BIFROST_JIT_DISK_CACHE_DIR="$full" BIFROST_JIT_DISK_CACHE_TOTAL_KB=$full_kb BIFROST_JIT_DISK_CACHE_KB=$(( one_kb * 2 ))
+full_left=$(left "$full")
+full_bytes=$(file_bytes "$full")
+kill "$(pgrep -P "$playing" | head -n 1)" 2>/dev/null || true
+wait "$playing" 2>/dev/null || true
+# Its cache is free now. Only opening one counts as use, not what was recorded when.
+run unused BIFROST_JIT_DISK_CACHE_DIR="$full" BIFROST_JIT_DISK_CACHE_TOTAL_KB=$(( one_kb * 2 )) BIFROST_JIT_DISK_CACHE_KB=$one_kb
+unused_left=$(left "$full")
 relocated_run() {  # relocated_run LOG ADDRESS [ENV...]: the code page mapped at ADDRESS
     local log=$1 address=$2; shift 2
     env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE_DIR="$work/relocated-cache" \
@@ -158,7 +204,8 @@ done
 mkdir -m 0775 "$work/shared"
 env -u BIFROST_ROOT BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$work/shared" \
     timeout -s KILL 60 "$emu" --verbose "$fixture" > "$work/shared.log" 2>&1
-python3 - "$work" "$budget_bytes" "$fingerprints_after_prune" "$pruned_bytes" "$prune_kb" <<'PY'
+python3 - "$work" "$budget_bytes" "$fingerprints_after_prune" "$pruned_bytes" "$prune_kb" \
+    "$aged_left" "$full_left" "$full_bytes" "$full_kb" "$unused_left" <<'PY'
 import pathlib,re,struct,sys
 work=pathlib.Path(sys.argv[1])
 def stats(name,passed='jit_dispatch_cache_growth: ALL PASS'):
@@ -215,6 +262,12 @@ pruned=stats('pruned')
 assert pruned['over_budget']==0 and pruned['recorded']>1000,pruned
 assert int(sys.argv[3])<4 and int(sys.argv[4])<=int(sys.argv[5])<<10,sys.argv[3:]
 print(f"new build: older fingerprints pruned to {sys.argv[3]} directories, {pruned['recorded']} recorded, none dropped")
+aged_left,full_left,unused_left=(sys.argv[i].split() for i in (6,7,10))
+assert aged_left==['foreign','not-a-cache','other-new','same-old'],aged_left
+assert 'playing' in full_left and 'app-a' not in full_left and 'app-c' in full_left,full_left
+assert stats('full')['recorded']>1000 and int(sys.argv[8])<=int(sys.argv[9])<<10,sys.argv[8:10]
+assert 'playing' not in unused_left,unused_left
+print(f"cleanup: other builds go after a week, {int(sys.argv[8])>>10} of {sys.argv[9]} KiB used by all, one in use and strangers' files kept")
 moved=lambda name: stats(name,'jit_disk_cache_relocated: ALL PASS')
 low,high,again=moved('relocated_low'),moved('relocated_high'),moved('relocated_reuse')
 assert low['typed']>0 and high['typed']>0 and low['typed_mismatches']==high['typed_mismatches']==0,(low,high)

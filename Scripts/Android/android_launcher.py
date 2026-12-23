@@ -659,7 +659,8 @@ def settings_dialog(window, app, settings):
             for name, text in JIT_DISK_CACHE_SIZES: self.disk_cache_mb.addItem(text, name)
             self.disk_cache_mb.setCurrentIndex(max(0, self.disk_cache_mb.findData(settings.get("jit_disk_cache_mb", "default"))))
             self.disk_cache_mb.setToolTip("Most disk space this app's cache may use. "
-                                          "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB")
+                                          "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB. "
+                                          "All apps together stay under 4 GB: the ones unused for longest go first.")
             form.addRow("JIT disk cache size", self.disk_cache_mb)
             self.carry = Choice()
             for name, text in JIT_CARRIES: self.carry.addItem(text, name)

@@ -296,6 +296,7 @@ bool FrostJIT::disk_cache_ready(ExecutionContext& emu) {
         h.u64(image.hi - image.lo);
         h.bytes(reinterpret_cast<const void*>(image.lo), std::min<uintptr_t>(image.hi - image.lo, 64u << 20));
     }
+    const uint32_t build = static_cast<uint32_t>(h.a ^ h.a >> 32) | 1;  // before the settings, which one build has several of
     h.bytes(&cpu_features_, sizeof cpu_features_);
     h.u64(guest_memory_->window_size());
     h.u64((chain_skip_enabled() ? 1 : 0) | (direct_call_enabled() ? 2 : 0) | (wex_enabled_ ? 4 : 0) |
@@ -305,7 +306,7 @@ bool FrostJIT::disk_cache_ready(ExecutionContext& emu) {
         const char* v = getenv(name);
         h.str(name); h.str(v ? std::string("=") + v : std::string());
     }
-    disk_cache_ = PersistentCache::open(h.a, h.b, emu.elf_path());
+    disk_cache_ = PersistentCache::open(h.a, h.b, build, emu.elf_path());
     return disk_cache_ != nullptr;
 }
 
