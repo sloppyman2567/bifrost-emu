@@ -2690,7 +2690,8 @@ in its configs and refuses every ES 1 context with `EGL_BAD_ALLOC`; World of Tan
 
 Not provided: matrix palettes, `GL_OES_point_size_array`, `GL_OES_texture_cube_map`'s texture generation and `GL_OES_query_matrix`,
 none of which are listed. An ES 1 context cannot share objects with an ES 2 one. A config must allow desktop OpenGL as well, as Mesa's do.
-Checked on AMD with Mesa by `test_managed_window_geometry`, which reads back pixels; other drivers have not been tried.
+Checked on AMD with Mesa: `test_managed_window_geometry` reads back pixels, and World of Tanks Blitz played an online battle
+(2026-12-22). Other drivers have not been tried.
 
 ### X11 layers
 

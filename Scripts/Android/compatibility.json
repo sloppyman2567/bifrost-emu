@@ -134,6 +134,13 @@
         "bionic_time": "inverse-v1"
       }
     },
+    "app.wotblitz.com": {
+      "name": "World of Tanks Blitz",
+      "tested_version": "11.22.0.925",
+      "status": "playable",
+      "checked": "2026-12-22",
+      "evidence": "Connected to a server and won a battle, with no graphical errors."
+    },
     "com.robtopx.geometryjumplite": {
       "name": "Geometry Dash Lite",
       "tested_version": "2.2.148",

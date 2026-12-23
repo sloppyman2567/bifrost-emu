@@ -1,6 +1,6 @@
 # What has been run
 
-**19 Android games recorded (2026-12-15): 16 playable** on bifrost-emu. Zenless Zone Zero is **flaky**
+**20 Android games recorded (2026-12-22): 17 playable** on bifrost-emu. Zenless Zone Zero is **flaky**
 (it has been played, but a session can crash) and **2 are blocked** (Roblox, TrickCal). Of the Linux games, **4 of 5 are playable**;
 Teeworlds only reaches its menu. Umamusume counts once, through its Global client; its JP client is blocked. Apps such
 as YouTube and Firefox are not counted.
@@ -18,6 +18,7 @@ The app library and `asgard compat` read the Android statuses from
 | The Battle Cats 15.7.0 | Android | Maintainer-reported playable and stable at 30 FPS, the game's own limit. |
 | [Umamusume: Pretty Derby](../Apps/umamusume.md) | Android, Unity | Global 1.35.5: maintainer-reported playable at 30 FPS, the game's own limit, with Android emulator flag set to Off (with it on, the game closes at start). JP 2.32.0: blocked by the game's device integrity check. |
 | Subway Surfers 3.72.10 | Android, Unity/IL2CPP | Maintainer-reported playable and stable, at over 160 FPS on a 165 Hz monitor; ads work. On a Steam Deck in Desktop mode gameplay runs at 50 to 60 FPS, usually nearer 60, in landscape across the 16:10 screen with no black bars, a little stretched at that shape. |
+| World of Tanks Blitz 11.22.0.925 | Android, OpenGL ES | Maintainer-confirmed gameplay: connected to a server and won a battle, with no graphical errors. It needs a build newer than 2.2.1, which closed at the opening screen. |
 | Geometry Dash Lite 2.2.148 | Android, Cocos2d-x | Maintainer-reported playable and stable; levels run at 165 FPS. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |
 | Melon Sandbox 38.666.2 | Android, Unity/IL2CPP | Maintainer-reported playable and stable at about 60 FPS. Startup can be slow. In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one. |
 | Zenless Zone Zero 3.3.0 | Android, Unity/IL2CPP, Vulkan | Flaky: played into the city with Google sign-in, but slowly (about 4 to 30 FPS) and with very low-resolution textures; some sessions crash at login. |
