@@ -1,4 +1,4 @@
-"""Prepare a native Linux launch target, which SteamOS's own command or Steam's UI adds to the chosen account."""
+"""Prepare a native Linux launch target and hand it to Steam, which adds it to the chosen account."""
 
 import hashlib
 import os
@@ -9,9 +9,12 @@ import shutil
 import stat
 import subprocess
 import sys
+import urllib.parse
 
 import android_desktop
 import android_paths
+
+ADD_REQUEST = "/tmp/addnonsteamgamefile"  # the name Steam looks for
 
 
 def is_steamos():
@@ -125,20 +128,21 @@ def prepare_target(state, emu, app=None):
 
 
 def add_command(path):
-    """SteamOS's own "Add to Steam" of its file manager for this file, or None. Other gaming distributions ship it as well."""
-    program = shutil.which("steamos-add-to-steam")
-    # The script puts the path between double quotes in a line of Python.
-    if program is None or any(c in str(path) for c in '"\\'):
-        return None
-    return [program, "-ui", str(path)]
+    """The link that makes the Steam client add this file, or None without one. SteamOS's own steamos-add-to-steam opens the same
+    link, but refuses scripts since shared-mime-info calls them text/x-shellscript."""
+    program = shutil.which("steam")
+    return None if program is None else [program, "steam://addnonsteamgame/" + urllib.parse.quote(str(path), safe="")]
 
 
-def add_to_steam(path, popen=subprocess.Popen):
-    """Hand the file to Steam, which adds it to the account that is signed in. The command shows its own errors, and doesn't
-    say whether Steam took the file; it stays open for as long as a Steam client it had to start."""
+def add_to_steam(path, popen=subprocess.Popen, request=ADD_REQUEST):
+    """Hand the file to Steam, which adds it to the account that is signed in. Steam doesn't say whether it took the file, and the
+    command stays open for as long as a client it had to start."""
     command = add_command(path)
     if command is None:
-        raise ValueError("This system has no command that adds a file to Steam.")
+        raise ValueError("Steam wasn't found.")
+    # Goes with the link, as in SteamOS's command; it must be there first.
+    os.close(os.open(request, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+    os.utime(request, follow_symlinks=False)
     popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
@@ -151,8 +155,7 @@ def instructions(path, *, steamos=None, has_steam=None):
     if not has_steam:
         lines.append("Steam wasn't found. Use these steps once you have the Steam client.")
     if steamos:
-        lines += ["On SteamOS, open Steam → Power → Switch to Desktop first.",
-                  "The quickest way: right-click the file in the file manager and choose Add to Steam.", "Or by hand:"]
+        lines.append("On SteamOS, open Steam → Power → Switch to Desktop first.")
     lines += ["In Steam Desktop, sign in to the account you want to use.",
               "Choose Games → Add a Non-Steam Game to My Library, browse to this file and add it.",
               "If the shortcut is already in this library, keep using it instead of adding another.",

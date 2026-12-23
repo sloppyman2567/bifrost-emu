@@ -73,9 +73,10 @@ your Steam library and in Game Mode.
 
 If there's no **Add to Steam** button, or nothing shows up in Steam, add the file yourself in Desktop mode:
 
-1. Choose **Show the launch file**.
-2. Right-click the file and choose **Add to Steam**. You can also choose **Games → Add a Non-Steam Game to My Library** in Steam
-   and browse to the file.
+1. Choose **Show the launch file** to see where it is.
+2. In Steam, choose **Games → Add a Non-Steam Game to My Library** and browse to the file.
+
+Don't use **Add to Steam** in the right-click menu of the file manager. On current SteamOS it says it doesn't support the file.
 
 On other Linux systems, `asgard steam-target` or `asgard steam-target "Game name"` in a terminal makes the file and shows where it is.
 See [Valve's instructions for adding a shortcut](https://help.steampowered.com/en/faqs/view/4B8B-9697-2338-40EC).

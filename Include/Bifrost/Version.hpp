@@ -269,6 +269,7 @@ namespace arm64emu {
 //   huge range of memory is instant.
 // 2.2.4 (2026-12-23): Asgard adds itself and games to Steam, the disk cache cleans up after itself, and system calls that
 //   differed from Linux are fixed.
-constexpr const char* VERSION  = "2.2.4";
+// 2.2.5 (2026-12-23): Add to Steam works on a Steam Deck.
+constexpr const char* VERSION  = "2.2.5";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

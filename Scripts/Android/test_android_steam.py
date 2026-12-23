@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import unquote
 
 import android_paths
 from android_processes import drop_foreign_preloads
@@ -132,22 +133,30 @@ class SteamTargetTests(unittest.TestCase):
         self.assertNotIn("Switch to Desktop", android_steam.instructions(self.target(), steamos=False, has_steam=True))
         self.assertEqual({p: p.read_bytes() for p in profiles.rglob("shortcuts.vdf")}, snapshots)
 
-    def test_steamos_adds_the_file_itself_where_its_command_exists(self):
-        tools = self.home / "tools"
+    def test_steam_gets_the_file_by_its_own_link(self):
+        tools, request = self.home / "tools", self.home / "request"
         tools.mkdir()
-        command = tools / "steamos-add-to-steam"
+        command = tools / "steam"
         path = self.target()
         with patch.dict(os.environ, PATH=str(tools)):
             self.assertIsNone(android_steam.add_command(path))
             with self.assertRaises(ValueError):
-                android_steam.add_to_steam(path)
+                android_steam.add_to_steam(path, request=request)
+            self.assertFalse(request.exists())
             command.write_text("#!/bin/sh\n")
             command.chmod(0o700)
-            start = Mock()
-            android_steam.add_to_steam(path, popen=start)
-            self.assertEqual(start.call_args.args[0], [str(command), "-ui", str(path)])
+            start = Mock(side_effect=lambda *args, **options: self.assertTrue(request.exists()))  # before Steam looks for it
+            for _ in range(2):  # Steam may leave the request behind
+                android_steam.add_to_steam(path, popen=start, request=request)
+            program, link = start.call_args.args[0]
+            self.assertEqual(program, str(command))
+            self.assertRegex(link, r"^steam://addnonsteamgame/%2F[A-Za-z0-9%._~-]+$")
+            self.assertEqual(unquote(link.removeprefix("steam://addnonsteamgame/")), str(path))
             self.assertTrue(start.call_args.kwargs["start_new_session"])  # Steam outlives the library
-            self.assertIsNone(android_steam.add_command(Path('/a"b/Asgard Library.sh')))  # would end the script's string
+            request.unlink()
+            request.symlink_to(self.emu)
+            with self.assertRaises(OSError):
+                android_steam.add_to_steam(path, popen=start, request=request)
 
     def test_only_a_preload_of_another_word_size_is_dropped(self):
         wide, narrow = self.home / "overlay64.so", self.home / "overlay32.so"
@@ -372,7 +381,8 @@ class SteamMenuTests(unittest.TestCase):
                                 add.assert_not_called()  # opening the sheet adds nothing
                                 next(row[1] for row in sheet.call_args.args[1] if row[0] == "Add to Steam")()
                                 add.assert_called_once_with(root / "target")
-                            with patch.object(android_steam, "instructions", side_effect=PermissionError("unreadable")):
+                            with patch.object(android_steam, "add_command", return_value=None), \
+                                 patch.object(android_steam, "instructions", side_effect=PermissionError("unreadable")):
                                 window.prepare_steam()
                             self.assertEqual(sheet.call_args.args[0], "Couldn't prepare the Steam shortcut")
                 finally:

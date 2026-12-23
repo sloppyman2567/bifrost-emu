@@ -8,6 +8,11 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.2.5] — Add to Steam works on SteamOS (2026-12-23)
+
+- **Add to Steam** in the app library no longer says that the file isn't supported. It used SteamOS's own command, which
+  turns away launch files like ours on current versions. Asgard now hands the file to Steam directly.
+
 ## [2.2.4] — Add to Steam, a smaller cache and safer system calls (2026-12-23)
 
 ### Steam Deck

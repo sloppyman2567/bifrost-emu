@@ -1006,10 +1006,14 @@ hosts. The file keeps the selected library, this Asgard installation and its con
 `asgard run` in the foreground. Repeating the command reuses its exact file. Asgard refuses symlinked or shared writable paths
 for launch targets.
 
-**Add to Steam** in the launcher runs `steamos-add-to-steam -ui FILE`, the command behind the same entry in SteamOS's file manager
-(`android_steam.add_to_steam`). It opens `steam://addnonsteamgame/`, which starts Steam if it isn't running, and shows its own errors;
-it doesn't report whether Steam took the file. Asgard itself never reads or edits Steam profiles. Without that command the launcher
-shows the steps to [add the file by hand](../../Players/ANDROID_APK.md#steam-shortcuts). Tested with a stand-in for the command, not on a Deck.
+**Add to Steam** in the launcher (`android_steam.add_to_steam`) makes `/tmp/addnonsteamgamefile` and runs `steam` with a
+`steam://addnonsteamgame/` link, which starts Steam if it isn't running. Steam doesn't report whether it took the file. Asgard never
+reads or edits Steam profiles. Without a `steam` command the launcher shows the steps to
+[add the file by hand](../../Players/ANDROID_APK.md#steam-shortcuts).
+
+It is what SteamOS's `steamos-add-to-steam` does, the command behind **Add to Steam** in its file manager. 2.2.4 ran that command, which failed on
+a Deck (the maintainer, 2026-12-23): it only takes scripts of type `application/x-shellscript`, and shared-mime-info 2.5.1 calls them
+`text/x-shellscript`. Checked against that script: the link is the same.
 
 
 ### HOME and returning to a running app
