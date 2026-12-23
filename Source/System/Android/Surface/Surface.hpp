@@ -240,6 +240,7 @@ public:
     // set_buffers_geometry resizes it.
     uint64_t create_offscreen_surface(int32_t width, int32_t height);
     void set_android_runtime(bool android) { android_runtime_ = android; }
+    bool android_runtime() const { return android_runtime_; }
     // Install at startup, before a host window or guest surface exists.
     bool install_window_backend(std::unique_ptr<AndroidWindowBackend> backend);
     const char* window_backend_name() const { return window_backend_->name(); }

@@ -9,10 +9,7 @@
 // these extensions were compared with the core ones in the vendored Khronos registry, ThirdParty/GLRegistry/gl.xml;
 // GL_FRAMEBUFFER_INCOMPLETE_FORMATS_OES has no core name and is only ever returned). Each wrapper forwards unchanged.
 //
-// GL_OES_draw_texture and the fixed-function commands of ES 1.x itself (glColor4f, glMatrixMode, glVertexPointer, ...;
-// tools/Android/build-android-adapters.py generates their stubs from the registry) have no ES 2 equivalent: only an ES 1
-// context can use them, and Bifrost does not provide one. They are exported so the library loads, and the first call
-// says so on stderr (once per process, barring a race) instead of drawing nothing in silence.
+// GL_OES_draw_texture and the fixed-function commands of ES 1.x are in gles1_fixed_function.c.
 #include "bionic.h"
 
 typedef unsigned int GLenum;
@@ -20,9 +17,6 @@ typedef unsigned int GLuint;
 typedef unsigned char GLboolean;
 typedef int GLint;
 typedef int GLsizei;
-typedef short GLshort;
-typedef int GLfixed;
-typedef float GLfloat;
 
 extern GLboolean glIsRenderbuffer(GLuint);
 extern void glBindRenderbuffer(GLenum, GLuint);
@@ -78,32 +72,3 @@ EXPORT void glBlendEquationSeparateOES(GLenum modeRGB, GLenum modeAlpha) { glBle
 EXPORT void glBlendFuncSeparateOES(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha) {
     glBlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha);
 }
-
-// ── Not available to an ES 2 context ──────────────────────────────────
-// Also called by the generated stubs of the fixed-function commands.
-__attribute__((visibility("hidden"))) void bifrost_gles1_unsupported(const char *name) {
-    static volatile int reported;  // not atomic (no libgcc here): two racing threads may both say it
-    if (reported) return;
-    reported = 1;
-    static const char suffix[] = " is OpenGL ES 1.x fixed-function API, which is not supported: Bifrost draws with "
-                                 "OpenGL ES 2 and later. Nothing is drawn.\n";
-    (void)!write(2, name, strlen(name));
-    (void)!write(2, suffix, sizeof(suffix) - 1);
-}
-
-EXPORT void glDrawTexsOES(GLshort x, GLshort y, GLshort z, GLshort width, GLshort height) {
-    (void)x; (void)y; (void)z; (void)width; (void)height; bifrost_gles1_unsupported("glDrawTexsOES");
-}
-EXPORT void glDrawTexiOES(GLint x, GLint y, GLint z, GLint width, GLint height) {
-    (void)x; (void)y; (void)z; (void)width; (void)height; bifrost_gles1_unsupported("glDrawTexiOES");
-}
-EXPORT void glDrawTexxOES(GLfixed x, GLfixed y, GLfixed z, GLfixed width, GLfixed height) {
-    (void)x; (void)y; (void)z; (void)width; (void)height; bifrost_gles1_unsupported("glDrawTexxOES");
-}
-EXPORT void glDrawTexfOES(GLfloat x, GLfloat y, GLfloat z, GLfloat width, GLfloat height) {
-    (void)x; (void)y; (void)z; (void)width; (void)height; bifrost_gles1_unsupported("glDrawTexfOES");
-}
-EXPORT void glDrawTexsvOES(const GLshort *coords) { (void)coords; bifrost_gles1_unsupported("glDrawTexsvOES"); }
-EXPORT void glDrawTexivOES(const GLint *coords) { (void)coords; bifrost_gles1_unsupported("glDrawTexivOES"); }
-EXPORT void glDrawTexxvOES(const GLfixed *coords) { (void)coords; bifrost_gles1_unsupported("glDrawTexxvOES"); }
-EXPORT void glDrawTexfvOES(const GLfloat *coords) { (void)coords; bifrost_gles1_unsupported("glDrawTexfvOES"); }

@@ -193,16 +193,10 @@ Android binds all of an app's imports when its library loads (DevilutionX needed
 extensions (`GL_OES_framebuffer_object`, `GL_OES_blend_subtract`,
 `GL_OES_blend_equation_separate`, `GL_OES_blend_func_separate`) forward to the ES 2
 core functions, whose arguments and token values are identical (42 enums compared
-in `gl.xml`). `GL_OES_draw_texture` and the 85 fixed-function commands of ES 1.x
-(`glColor4f`, `glMatrixMode`, `glVertexPointer`, ...; stubs generated from the
-registry at build time) have no ES 2 equivalent: they are exported so the library
-loads, and the first call says so on stderr. Bifrost provides no ES 1 context, so an
-app that draws through them gets nothing. With the adapter DevilutionX loads and
-reaches its data-file prompt; its native game was not started (it needs the
-original `DIABDAT.MPQ`), so no game has run these calls. `ManagedGeometry` does, through
-`GLES11Ext` and `GLES10` against its ES 3 context: a framebuffer built and drawn into
-through the OES names, a renderbuffer's size, the blend state they set, and
-`glDrawTexfOES`/`glColor4f` returning with the message. A NativeActivity (non-managed) app
+in `gl.xml`). ES 1's own commands draw through a desktop context
+([OpenGL ES 1](#opengl-es-1)); `ManagedGeometry` calls the OES names against its ES 3 context
+(a framebuffer built and drawn into, a renderbuffer's size, the blend state they set) and draws
+with the rest in an ES 1 context of its own. A NativeActivity (non-managed) app
 gets no `libGLESv1_CM.so` at all. HWUI's `DeviceInfo` aborts without
 `ISurfaceComposer.getPhysicalDisplayIds`, `getStaticDisplayInfo`,
 `getDynamicDisplayInfoFromId` and `getCompositionPreference`, now answered
@@ -2679,6 +2673,24 @@ after `updateResourcesForActivity` on each resize, so the next lookup uses
 the new bounds.
 
 Window animations are not played.
+
+### OpenGL ES 1
+
+An app that asks for client version 1, or for none (a `GLSurfaceView` that never calls `setEGLContextClientVersion`), gets a
+desktop OpenGL compatibility context on the same config (`GraphicThunk/Gles1Contexts`), on every host. Mesa 26.2 on Arch lists ES 1
+in its configs and refuses every ES 1 context with `EGL_BAD_ALLOC`; World of Tanks Blitz's splash screen crashed there.
+
+- `glGetString` answers `OpenGL ES-CM 1.1` and a list of ES 1 extensions, and `eglQueryContext` client version 1.
+- 35 commands are the desktop ones, name and arguments. `Guest/Android/Adapters/gles1_fixed_function.c` has the rest: `f` and `x` forms
+  over desktop doubles and floats, `GL_FIXED` arrays and `GL_BYTE` positions and texture coordinates converted to float for the vertices
+  a draw uses (read back when they are in a buffer object), and `GL_OES_draw_texture` as a quad.
+- ETC1 textures are decoded on the CPU (`EtcTextures`): desktop GL has no ETC1.
+- Outside such a context the host drops these commands and says so once on stderr.
+- `eglGetProcAddress` finds the names only `libGLESv1_CM` has.
+
+Not provided: matrix palettes, `GL_OES_point_size_array`, `GL_OES_texture_cube_map`'s texture generation and `GL_OES_query_matrix`,
+none of which are listed. An ES 1 context cannot share objects with an ES 2 one. A config must allow desktop OpenGL as well, as Mesa's do.
+Checked on AMD with Mesa by `test_managed_window_geometry`, which reads back pixels; other drivers have not been tried.
 
 ### X11 layers
 

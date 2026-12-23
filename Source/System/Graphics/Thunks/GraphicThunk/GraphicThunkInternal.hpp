@@ -153,7 +153,10 @@ struct GraphicThunkImpl {
     struct BufferGroup;
     std::unordered_map<uint64_t, std::shared_ptr<Context>> context_trackers_;
     BufferGroup& buffers();
-    void create_context(uint64_t context, uint64_t share);
+    void create_context(uint64_t context, uint64_t share, bool gles1);
+    // Whether this thread's current context, or `context`, is a desktop one an app got for ES 1 (Gles1Contexts.hpp).
+    bool gles1_current() const;
+    bool is_gles1(uint64_t context);
     GLStateTracker* tracker() const;
     void make_current(uint64_t context);
     void destroy_context(uint64_t context);
@@ -339,6 +342,7 @@ struct GraphicThunkImpl {
     struct Context {
         GLStateTracker tracker;
         std::shared_ptr<BufferGroup> buffers;
+        bool gles1 = false;
     };
     BufferGroup default_buffers_;
     std::shared_ptr<Memory*> buffer_memory_;

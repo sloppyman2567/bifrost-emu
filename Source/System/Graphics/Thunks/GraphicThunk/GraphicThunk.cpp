@@ -53,10 +53,21 @@ GraphicThunkImpl::BufferGroup& GraphicThunkImpl::buffers() {
     const auto& current = current_context_tracker;
     return current.owner == this && current.context ? *current.context->buffers : default_buffers_;
 }
-void GraphicThunkImpl::create_context(uint64_t context, uint64_t share) {
+bool GraphicThunkImpl::gles1_current() const {
+    const auto& current = current_context_tracker;
+    return current.owner == this && current.context && current.context->gles1;
+}
+bool GraphicThunkImpl::is_gles1(uint64_t context) {
+    std::lock_guard<std::mutex> g(context_trackers_mu_);
+    const auto found = context_trackers_.find(context);
+    return found != context_trackers_.end() && found->second && found->second->gles1;
+}
+void GraphicThunkImpl::create_context(uint64_t context, uint64_t share, bool gles1) {
     std::lock_guard<std::mutex> g(context_trackers_mu_);
     auto& state = context_trackers_[context];
     state = std::make_shared<Context>();
+    state->gles1 = gles1;
+    if (gles1) etc_textures.decode_on_cpu(context);
     auto parent = context_trackers_.find(share);
     if (share && parent != context_trackers_.end()) {
         state->buffers = parent->second->buffers;

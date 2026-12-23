@@ -309,6 +309,15 @@ unsigned eglLockSurfaceKHR(Display d, Surface s, const int *a) {
 }
 unsigned eglUnlockSurfaceKHR(Display d, Surface s) { (void)d; (void)s; fail(BAD_MATCH); return 0; }
 
+// A command only libGLESv1_CM has. The host would answer with the desktop command of that name, or with none.
+static Proc gles1_command(const char *name) {
+    static void *es1, *es2;  // both stay loaded: the framework links them
+    if (name[0] != 'g' || name[1] != 'l') return NULL;
+    if (!es1) es1 = dlopen("libGLESv1_CM.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!es2) es2 = dlopen("libGLESv2.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!es1 || !es2 || dlsym(es2, name)) return NULL;
+    return (Proc)dlsym(es1, name);
+}
 Proc eglGetProcAddress(const char *name) {
     if (!name) return NULL;
     // Keep direct linkage and dynamic lookup on the same guest wrappers.
@@ -355,5 +364,6 @@ Proc eglGetProcAddress(const char *name) {
     EGL_WRAPPER(eglLockSurfaceKHR)
     EGL_WRAPPER(eglUnlockSurfaceKHR)
 #undef EGL_WRAPPER
-    return thunk_eglGetProcAddress(name);
+    Proc es1 = gles1_command(name);
+    return es1 ? es1 : thunk_eglGetProcAddress(name);
 }

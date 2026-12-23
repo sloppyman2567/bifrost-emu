@@ -1,6 +1,7 @@
 // GraphicThunk::dispatch — SVC entry: runs the policy stages, then the generic
 // integer/pointer path (bounces, state tracking, writeback, presentation).
 #include <algorithm>
+#include "System/Graphics/Thunks/GraphicThunk/Gles1Contexts.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
 #include "FrostJIT/Runtime/HostCallRecord.hpp"
 #include "System/Graphics/Display/LinuxDesktopEvent.hpp"
@@ -190,6 +191,14 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     host_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
     BIFROST_ZONE_DYNAMIC(entry.spec ? entry.spec->name : entry.name.c_str());  // BIFROST_PROF=tracy: one zone per call, by symbol
     if (dbgf.frame_trace) ++frame_calls()[entry.name];
+    // libGLESv1_CM's commands work in an ES 1 app's context only. Another may have no entry point for them.
+    if (entry.spec && entry.spec->lib == thunk::LibFamily::GL &&
+        frost::AndroidSurfaceManager::instance().android_runtime() && !impl_->gles1_current() &&
+        gles1::fixed_function(entry.name)) {
+        gles1::report_no_context(entry.name.c_str());
+        cpu.regs[0] = 0;
+        return 0;
+    }
 
     // Core binding calls have only one or two unsigned arguments, no
     // pointers, callbacks or return value. Leave aliases and diagnostic
@@ -1740,10 +1749,15 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // below, and an untyped variadic-shaped call is especially fragile on
     // hosts where glGetString is dispatched through a GL ABI wrapper.
     // Calling it with its exact prototype also keeps the pname intact.
+    const uint64_t gles1_context =
+        entry.sym == Sym::eglCreateContext && frost::AndroidSurfaceManager::instance().android_runtime()
+            ? gles1::create_context(args[0], args[1], args[2], reinterpret_cast<const int32_t*>(args[3])) : 0;
     bool is_get_string = entry.spec &&
                          entry.spec->policy == thunk::Policy::GET_STRING;
-    if (is_get_string && entry.spec->args &&
-        entry.spec->args[1] == '\0') {  // "i" — glGetString
+    if (gles1_context) {
+        ret = gles1_context;
+    } else if (is_get_string && entry.spec->args &&
+               entry.spec->args[1] == '\0') {  // "i" — glGetString
         using GetStringFn = const unsigned char* (*)(unsigned int);
         const unsigned char* s = entry.host_fn
             ? reinterpret_cast<GetStringFn>(entry.host_fn)(
@@ -1757,6 +1771,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         if (s && args[0] == GL::EXTENSIONS) {
             if (const char* guest_list = gl_extensions::filtered_string())
                 ret = reinterpret_cast<uint64_t>(guest_list);
+        }
+        if (s && impl_->gles1_current() && (args[0] == GL::VERSION || args[0] == GL::EXTENSIONS)) {
+            const char* host = reinterpret_cast<const char*>(s);
+            ret = reinterpret_cast<uint64_t>(args[0] == GL::VERSION ? gles1::version(host) : gles1::extensions(host));
         }
         if (dbgf.thunk_trace) {
             fprintf(stderr, "[thunk] %s pname=0x%x host='%.*s'\n",
@@ -1839,7 +1857,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
 
     // Select the thread's per-context GL state (see GraphicThunkImpl::tracker).
-    if (ret && entry.sym == Sym::eglCreateContext) impl_->create_context(ret, args[2]);
+    if (ret && entry.sym == Sym::eglCreateContext) impl_->create_context(ret, args[2], gles1_context != 0);
     else if (static_cast<uint32_t>(ret) && entry.sym == Sym::eglReleaseThread) impl_->make_current(0);
     else if (static_cast<uint32_t>(ret) && entry.sym == Sym::eglMakeCurrent) impl_->make_current(args[3]);
     else if (static_cast<uint32_t>(ret) && entry.sym == Sym::eglDestroyContext) {
@@ -1848,6 +1866,9 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         impl_->etc_textures.forget_context(args[1]);
     }
     else if (static_cast<uint32_t>(ret) && entry.sym == Sym::eglTerminate) impl_->etc_textures.forget_all_contexts();
+    else if (static_cast<uint32_t>(ret) && entry.name == "eglQueryContext" && args[2] == gles1::kClientVersion && args[3] &&
+             impl_->is_gles1(args[1]))
+        *reinterpret_cast<int32_t*>(args[3]) = 1;
 
     // The extension count must match the filtered glGetStringi list. args[1]
     // is the host-side result buffer; the writeback below copies it out.

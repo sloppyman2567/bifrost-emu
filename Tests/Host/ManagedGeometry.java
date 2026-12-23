@@ -48,7 +48,7 @@ public final class ManagedGeometry extends Activity {
     }
 
     // The OES names of OpenGL ES 1.x apps, called as an app does (GLES11Ext, GLES10) against this context: they must change
-    // real GL state and not just exist. glDrawTexfOES and glColor4f have no ES 2 equivalent: they return, and say so on stderr.
+    // real GL state and not just exist. glDrawTexfOES and glColor4f need an ES 1 context: here they return, and say so on stderr.
     private static void gles1Oes(int width, int height) {
         int[] id = new int[1];
         // A framebuffer made, completed and drawn into through the OES names.
@@ -113,6 +113,125 @@ public final class ManagedGeometry extends Activity {
         android.opengl.GLES10.glColor4f(1f, 1f, 1f, 1f);
     }
 
+    private static java.nio.ByteBuffer direct(int bytes) {
+        return java.nio.ByteBuffer.allocateDirect(bytes).order(java.nio.ByteOrder.nativeOrder());
+    }
+    private static java.nio.IntBuffer fixed(float... values) {
+        java.nio.IntBuffer buffer = direct(values.length * 4).asIntBuffer();
+        for (float value : values) buffer.put((int) (value * 65536));
+        buffer.position(0);
+        return buffer;
+    }
+    private static void pixel(int x, int y, int red, int green, int blue, String what) {
+        java.nio.ByteBuffer p = direct(4);
+        android.opengl.GLES10.glReadPixels(x, y, 1, 1, android.opengl.GLES10.GL_RGBA, android.opengl.GLES10.GL_UNSIGNED_BYTE, p);
+        int r = p.get(0) & 255, g = p.get(1) & 255, b = p.get(2) & 255;
+        expect(Math.abs(r - red) < 10 && Math.abs(g - green) < 10 && Math.abs(b - blue) < 10,
+                what + ": pixel " + x + "," + y + " is " + r + "," + g + "," + b + ", not " + red + "," + green + "," + blue);
+    }
+
+    // What an OpenGL ES 1 app draws, in a context of its own: each part checked by the pixels it leaves in a 16x16 surface.
+    private static void gles1Draws() {
+        android.opengl.EGLDisplay display = android.opengl.EGL14.eglGetCurrentDisplay();
+        android.opengl.EGLContext before = android.opengl.EGL14.eglGetCurrentContext();
+        android.opengl.EGLSurface draw = android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW);
+        android.opengl.EGLSurface read = android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_READ);
+        android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
+        int[] value = new int[1];
+        android.opengl.EGL14.eglChooseConfig(display, new int[] {android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES_BIT,
+                android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_RED_SIZE, 8,
+                android.opengl.EGL14.EGL_GREEN_SIZE, 8, android.opengl.EGL14.EGL_BLUE_SIZE, 8, android.opengl.EGL14.EGL_NONE}, 0, configs, 0, 1, value, 0);
+        expect(value[0] == 1, "an ES 1 config");
+        // No version, as GLSurfaceView asks when the app sets none.
+        android.opengl.EGLContext context = android.opengl.EGL14.eglCreateContext(display, configs[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                new int[] {android.opengl.EGL14.EGL_NONE}, 0);
+        expect(context != android.opengl.EGL14.EGL_NO_CONTEXT, "an ES 1 context, error " + android.opengl.EGL14.eglGetError());
+        android.opengl.EGL14.eglQueryContext(display, context, android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, value, 0);
+        expect(value[0] == 1, "client version " + value[0]);
+        android.opengl.EGLSurface surface = android.opengl.EGL14.eglCreatePbufferSurface(display, configs[0],
+                new int[] {android.opengl.EGL14.EGL_WIDTH, 16, android.opengl.EGL14.EGL_HEIGHT, 16, android.opengl.EGL14.EGL_NONE}, 0);
+        expect(android.opengl.EGL14.eglMakeCurrent(display, surface, surface, context), "make current");
+        try {
+            String version = android.opengl.GLES10.glGetString(android.opengl.GLES10.GL_VERSION);
+            expect(version.startsWith("OpenGL ES-CM 1.1"), "version " + version);
+            expect((" " + android.opengl.GLES10.glGetString(android.opengl.GLES10.GL_EXTENSIONS) + " ").contains(" GL_OES_draw_texture "), "extensions");
+            android.opengl.GLES10.glViewport(0, 0, 16, 16);
+            android.opengl.GLES10.glClearColorx(0, 0, 0x8000, 0x10000);
+            android.opengl.GLES10.glClear(android.opengl.GLES10.GL_COLOR_BUFFER_BIT);
+            pixel(8, 8, 0, 0, 128, "fixed-point clear colour");
+            android.opengl.GLES10.glMatrixMode(android.opengl.GLES10.GL_PROJECTION);
+            android.opengl.GLES10.glOrthof(0f, 16f, 0f, 16f, -1f, 1f);
+            android.opengl.GLES10.glMatrixMode(android.opengl.GLES10.GL_MODELVIEW);
+            // Fixed-point positions, a matrix of its own, and a colour; then the matrix from before.
+            android.opengl.GLES10.glEnableClientState(android.opengl.GLES10.GL_VERTEX_ARRAY);
+            android.opengl.GLES10.glVertexPointer(2, android.opengl.GLES10.GL_FIXED, 0, fixed(0, 0, 4, 0, 0, 4, 4, 4));
+            android.opengl.GLES10.glPushMatrix();
+            android.opengl.GLES10.glTranslatex(8 << 16, 0, 0);
+            android.opengl.GLES10.glColor4f(1f, 0f, 0f, 1f);
+            android.opengl.GLES10.glDrawArrays(android.opengl.GLES10.GL_TRIANGLE_STRIP, 0, 4);
+            android.opengl.GLES10.glPopMatrix();
+            android.opengl.GLES10.glColor4x(0, 0x10000, 0, 0x10000);
+            java.nio.ShortBuffer indices = direct(8).asShortBuffer();
+            indices.put(new short[] {0, 1, 2, 3}).position(0);
+            android.opengl.GLES10.glDrawElements(android.opengl.GLES10.GL_TRIANGLE_STRIP, 4, android.opengl.GLES10.GL_UNSIGNED_SHORT, indices);
+            pixel(10, 2, 255, 0, 0, "fixed-point array, moved");
+            pixel(2, 2, 0, 255, 0, "indexed, with the earlier matrix");
+            pixel(6, 2, 0, 0, 128, "between them");
+            // The same positions from a buffer object, clipped to their left half.
+            int[] id = new int[1];
+            android.opengl.GLES11.glGenBuffers(1, id, 0);
+            android.opengl.GLES11.glBindBuffer(android.opengl.GLES11.GL_ARRAY_BUFFER, id[0]);
+            android.opengl.GLES11.glBufferData(android.opengl.GLES11.GL_ARRAY_BUFFER, 32, fixed(0, 8, 4, 8, 0, 12, 4, 12), android.opengl.GLES11.GL_STATIC_DRAW);
+            android.opengl.GLES11.glVertexPointer(2, android.opengl.GLES10.GL_FIXED, 0, 0);
+            android.opengl.GLES11.glClipPlanef(android.opengl.GLES11.GL_CLIP_PLANE0, new float[] {-1f, 0f, 0f, 2f}, 0);
+            android.opengl.GLES10.glEnable(android.opengl.GLES11.GL_CLIP_PLANE0);
+            android.opengl.GLES10.glDrawArrays(android.opengl.GLES10.GL_TRIANGLE_STRIP, 0, 4);
+            android.opengl.GLES10.glDisable(android.opengl.GLES11.GL_CLIP_PLANE0);
+            android.opengl.GLES11.glBindBuffer(android.opengl.GLES11.GL_ARRAY_BUFFER, 0);
+            pixel(1, 10, 0, 255, 0, "fixed-point buffer object");
+            pixel(3, 10, 0, 0, 128, "its clipped half");
+            // A 2x2 texture, red and green over blue and white, with byte coordinates: its first row is the bottom.
+            android.opengl.GLES10.glGenTextures(1, id, 0);
+            android.opengl.GLES10.glBindTexture(android.opengl.GLES10.GL_TEXTURE_2D, id[0]);
+            android.opengl.GLES10.glTexParameterx(android.opengl.GLES10.GL_TEXTURE_2D, android.opengl.GLES10.GL_TEXTURE_MIN_FILTER, android.opengl.GLES10.GL_NEAREST);
+            android.opengl.GLES10.glTexParameterx(android.opengl.GLES10.GL_TEXTURE_2D, android.opengl.GLES10.GL_TEXTURE_MAG_FILTER, android.opengl.GLES10.GL_NEAREST);
+            java.nio.IntBuffer texels = direct(16).asIntBuffer();
+            texels.put(new int[] {0xffff0000, 0xffffffff, 0xff0000ff, 0xff00ff00}).position(0);
+            android.opengl.GLES10.glTexImage2D(android.opengl.GLES10.GL_TEXTURE_2D, 0, android.opengl.GLES10.GL_RGBA, 2, 2, 0,
+                    android.opengl.GLES10.GL_RGBA, android.opengl.GLES10.GL_UNSIGNED_BYTE, texels);
+            android.opengl.GLES10.glTexEnvx(android.opengl.GLES10.GL_TEXTURE_ENV, android.opengl.GLES10.GL_TEXTURE_ENV_MODE, android.opengl.GLES10.GL_REPLACE);
+            android.opengl.GLES10.glEnable(android.opengl.GLES10.GL_TEXTURE_2D);
+            android.opengl.GLES10.glEnableClientState(android.opengl.GLES10.GL_TEXTURE_COORD_ARRAY);
+            java.nio.ByteBuffer coordinates = direct(8);
+            coordinates.put(new byte[] {0, 0, 1, 0, 0, 1, 1, 1}).position(0);
+            android.opengl.GLES10.glTexCoordPointer(2, android.opengl.GLES10.GL_BYTE, 0, coordinates);
+            android.opengl.GLES10.glVertexPointer(2, android.opengl.GLES10.GL_FIXED, 0, fixed(8, 8, 16, 8, 8, 16, 16, 16));
+            android.opengl.GLES10.glDrawArrays(android.opengl.GLES10.GL_TRIANGLE_STRIP, 0, 4);
+            pixel(9, 9, 0, 0, 255, "texture's first texel");
+            pixel(14, 9, 255, 255, 255, "texture's second");
+            pixel(9, 14, 255, 0, 0, "texture's second row");
+            // GL_OES_draw_texture: the green texel alone over 4x4 window pixels, and the state from before afterwards.
+            android.opengl.GLES11.glTexParameteriv(android.opengl.GLES10.GL_TEXTURE_2D, android.opengl.GLES11Ext.GL_TEXTURE_CROP_RECT_OES, new int[] {1, 1, 1, 1}, 0);
+            android.opengl.GLES11Ext.glDrawTexiOES(4, 4, 0, 4, 4);
+            pixel(5, 5, 0, 255, 0, "cropped texture");
+            pixel(3, 5, 0, 0, 128, "left of it");
+            android.opengl.GLES10.glDrawArrays(android.opengl.GLES10.GL_TRIANGLE_STRIP, 0, 4);
+            pixel(9, 9, 0, 0, 255, "arrays after it");
+            // An ETC1 block of one colour: base 0x88 red, both halves, no modifier worth more than 8.
+            java.nio.ByteBuffer block = direct(8);
+            block.put(new byte[] {(byte) 0x88, 0, 0, 0, 0, 0, 0, 0}).position(0);
+            android.opengl.GLES10.glCompressedTexImage2D(android.opengl.GLES10.GL_TEXTURE_2D, 0, android.opengl.ETC1.ETC1_RGB8_OES, 4, 4, 0, 8, block);
+            android.opengl.GLES10.glDrawArrays(android.opengl.GLES10.GL_TRIANGLE_STRIP, 0, 4);
+            pixel(12, 12, 0x8a, 2, 2, "ETC1 texture");
+            int error = android.opengl.GLES10.glGetError();
+            expect(error == 0, "GL error 0x" + Integer.toHexString(error));
+        } finally {
+            android.opengl.EGL14.eglMakeCurrent(display, draw, read, before);
+            android.opengl.EGL14.eglDestroySurface(display, surface);
+            android.opengl.EGL14.eglDestroyContext(display, context);
+        }
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         root = new FrameLayout(this) {
@@ -142,6 +261,8 @@ public final class ManagedGeometry extends Activity {
                     gles1Checked = true;
                     gles1Oes(w, h);
                     System.out.println("GEOMETRY gles1-oes ok");
+                    gles1Draws();
+                    System.out.println("GEOMETRY gles1-draws ok");
                 }
             }
             public void onDrawFrame(javax.microedition.khronos.opengles.GL10 g) { }

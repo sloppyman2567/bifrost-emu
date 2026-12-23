@@ -227,6 +227,11 @@ EtcTextures::Context EtcTextures::context() {
     return c;
 }
 
+void EtcTextures::decode_on_cpu(uint64_t context) {
+    std::lock_guard<std::mutex> lock(mu_);
+    contexts_[context] = {.replaces = true, .program = 0};
+}
+
 void EtcTextures::forget_context(uint64_t context) {
     std::lock_guard<std::mutex> lock(mu_);
     contexts_.erase(context);

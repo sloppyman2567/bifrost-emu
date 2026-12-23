@@ -278,3 +278,7 @@
 ## Child DOX Index
 
 - [TextureCodec](TextureCodec/AGENTS.md): ASTC LDR decoder, BC7 encoder, the ASTC-to-BC7 strip transcoder and the ETC1/ETC2 decoder.
+- Android's OpenGL ES 1 is a desktop compatibility context (`GraphicThunk/Gles1Contexts`) under the guest's own `libGLESv1_CM`
+  (`Guest/Android/Adapters/gles1_fixed_function.c`). A desktop command that library starts to use goes into `kShared` or `kWrapped`: the
+  adapter builder reads both lists, and `dispatch` keeps their commands out of every other context. The state tracker answers
+  `glIsEnabled` itself, so never restore an enable with `glPopAttrib`. `test_managed_window_geometry` covers it with pixels.

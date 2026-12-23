@@ -6821,7 +6821,9 @@ class PackageTests(unittest.TestCase):
         self.assertIn("APP_DESTROYED", text)
         # The OpenGL ES 1.x OES names an ES 1 app imports run against this view's context (ManagedGeometry.gles1Oes).
         self.assertIn("GEOMETRY gles1-oes ok", text)
-        self.assertIn("glDrawTexfOES is OpenGL ES 1.x fixed-function API, which is not supported", text)
+        self.assertRegex(text, r"\[gles1\] gl\w+ needs an OpenGL ES 1 context")
+        # An ES 1 context of its own draws what each kind of command should (ManagedGeometry.gles1Draws).
+        self.assertIn("GEOMETRY gles1-draws ok", text)
         width, height, density = map(int, re.search(r"APP_WINDOW_OPEN (\d+)x(\d+) density=(\d+)", text).groups())
         report = re.search(r"GEOMETRY periodic activity=(\d+)x(\d+) density=([\d.]+) .*? application=(\d+)x(\d+) .*? real=\d+x\d+ "
                            r"displayMetrics=(\d+)x(\d+) window=Rect\(0, 0 - (\d+), (\d+)\).*? decor=(\d+)x(\d+) root=(\d+)x(\d+) web=(\d+)x(\d+)@0,0", text)

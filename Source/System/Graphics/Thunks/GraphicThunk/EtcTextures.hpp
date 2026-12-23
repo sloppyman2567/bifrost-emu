@@ -27,6 +27,8 @@ public:
     // GL_RENDERER for the guest. Unity's OpenGL ES player refuses ETC2 when the name contains AMD or ATI and decodes it
     // on the (emulated) CPU, so the vendor prefix is left out. The model stays.
     const char* renderer(const char* name, const char* version) const;
+    // A desktop context for an ES 1 app: no desktop driver takes ETC1, whatever the GPU.
+    void decode_on_cpu(uint64_t context);
     void forget_context(uint64_t context);
     // eglTerminate destroys contexts without naming them, and a later one can get the same handle.
     void forget_all_contexts();

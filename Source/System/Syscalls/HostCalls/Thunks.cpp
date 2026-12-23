@@ -88,7 +88,7 @@ int64_t syscall_host_thunks(Emulator& emu, CPU& cpu, uint64_t num) {
                 auto library = string_arg(cpu.regs[0]);
                 auto symbol = string_arg(cpu.regs[1]);
                 uint64_t address = 0;
-                if (library == "libEGL.so" || library == "libGLESv2.so") {
+                if (library == "libEGL.so" || library == "libGLESv2.so" || library == "libGL.so") {  // libGL: the ES 1 adapter
                     if (auto* thunk = emu.graphics().thunk(); thunk && thunk->enabled()) {
                         address = thunk->resolve(library, symbol);
                         if (!address && library == "libGLESv2.so" && symbol == "glReadPixels")
