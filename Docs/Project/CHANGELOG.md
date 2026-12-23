@@ -8,6 +8,11 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.2.3] — quick reservations of huge memory ranges (2026-12-22)
+
+- Some programs set aside a huge range of memory before they use any of it. That's now instant. Setting aside 1 TiB used to
+  take about a second and 256 MB of real memory.
+
 ## [2.2.2] — OpenGL ES 1 games, and a picture on X11 (2026-12-22)
 
 - Games that use OpenGL ES 1, the oldest kind of Android graphics, now draw. They used to close with `EGL_BAD_ALLOC` or

@@ -1,3 +1,9 @@
+bifrost-emu (2.2.3) UNRELEASED; urgency=medium
+
+  * Reserve huge ranges of memory without visiting each page.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Tue, 22 Dec 2026 21:45:00 -0500
+
 bifrost-emu (2.2.2) UNRELEASED; urgency=medium
 
   * Draw OpenGL ES 1 apps, show Android games on X11 at the right place and
