@@ -7,7 +7,6 @@
 // Also implements fork_guest() via host fork(): CoW duplicate of the
 // emulator; the child normally keeps the JIT, fixes g_active_emu_, and
 // returns 0 into the syscall handler (parent wait4s via host wait4).
-// find_fork_child/reap_fork_child are stubs.
 //
 // This file is a friend of Emulator (System/Core/Emulator.hpp) so it can
 // access private state: threads_, threads_mu_, next_tid_, alive_threads_.
@@ -1170,18 +1169,6 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         mem_.store<uint32_t>(ptid_ptr, static_cast<uint32_t>(child_pid));
     }
     return child_pid;
-}
-Emulator::ForkChild* Emulator::find_fork_child(int pid) {
-    (void)pid;
-    return nullptr;  // host fork() children are tracked by the kernel
-}
-int Emulator::reap_fork_child(int pid, int options, bool& found) {
-    // This is only called if the host wait4() path in Process/Wait.cpp doesn't
-    // handle it. In practice, host fork() children are reaped via the
-    // kernel's wait4(), so this should never be called.
-    (void)pid; (void)options;
-    found = false;
-    return 0;
 }
 // ── SDL thunk threads (SDL_CreateThread / SDL_WaitThread) ─────────────
 // The game spawns worker threads (timer, music, event) via

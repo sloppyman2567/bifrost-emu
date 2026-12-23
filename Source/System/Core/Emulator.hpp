@@ -532,37 +532,10 @@ public:
     // with its own copy of the guest, and the parent's wait4() reaps it
     // through the host's. The parent returns the child's PID; the child
     // returns 0.
-    //
-    // ForkChild, find_fork_child and reap_fork_child are left from a fork
-    // that ran the child on a host thread. Nothing uses them.
-    struct ForkChild {
-        std::unique_ptr<Memory> mem;
-        CPU cpu;
-        int pid = 0;
-        int exit_code = 0;
-        bool exited = false;
-        bool waited = false;
-        std::thread host_thread;
-        std::mutex mu;
-        std::condition_variable cv;
-        // wait4's rusage can report accurate per-guest user/sys time
-        // instead of the host emulator process's CPU time (which includes
-        // JIT compilation, memory management, etc. — useless to the guest).
-        // Measured in guest instructions executed. Converted to seconds
-        // via the guest MIPS estimate at wait4 time.
-        uint64_t guest_instructions = 0;
-        // Wall-clock time the child spent running (for "real" time in
-        // `toybox time`). Recorded as a steady_clock time_point pair.
-        std::chrono::steady_clock::time_point start_time;
-        std::chrono::steady_clock::time_point end_time;
-        bool timed = false;
-    };
     int fork_guest(CPU& parent_cpu, uint64_t child_stack, uint64_t flags,
                    uint64_t ptid_ptr, uint64_t ctid_ptr, uint64_t tls);
     bool host_fork_child() const { return host_fork_child_; }
     bool is_linux_guest_child(pid_t pid);  // forked by this process
-    ForkChild* find_fork_child(int pid);  // unused: always nullptr
-    int reap_fork_child(int pid, int options, bool& found);  // unused: never finds one
 private:
     friend class GuestDebugger;
     // A wake-only request can return null, meaning nobody could be woken.
@@ -749,14 +722,12 @@ private:
     // A process-wide version table (System/Core/ExclusiveMonitor.hpp), shared
     // by the interpreter, the JIT's C++ helpers and native JIT sequences.
     // ── Fork children (clone without CLONE_VM) ───────────────────────
-    std::mutex fork_children_mu_;
     // Runtime ownership, distinct from CPU::is_fork_process (also used
     // for host PID identity by a freshly started Binder-realm app).
     bool host_fork_child_ = false;
     std::atomic<bool> fork_child_exec_done_{false};  // a fork child finished an execve (BIFROST_FORK_STUCK_SECONDS)
     void watch_fork_child(CPU& cpu);
     int fork_parent_pid_ = 0;  // host pid of the process that forked this one (set in the child)
-    std::vector<std::unique_ptr<ForkChild>> fork_children_;
     // ── Guest CPU time tracking ──────────────────────────────
     // We track guest instructions executed to provide accurate rusage/
     // times values. The host's getrusage/wait4/times return the emulator
@@ -765,8 +736,8 @@ private:
     // instructions and convert to seconds using the measured MIPS rate.
     //
     // guest_instructions_total_: atomic, incremented by every CPU's run
-    //   loop (main + spawned threads + fork children). Represents the
-    //   total guest CPU work done.
+    //   loop (main + spawned threads). Represents the total guest CPU
+    //   work done.
     // run_start_time_: when Emulator::run() was called. Used for the
     //   wall-clock "real" time in `toybox time`.
     // mips_estimate_: guest MIPS, updated periodically from the run loop.
@@ -787,8 +758,7 @@ private:
         return 0.0;
     }
     // Get the total guest instructions executed by this process (main +
-    // spawned threads, NOT fork children — those are tracked separately
-    // in ForkChild::guest_instructions).
+    // spawned threads, not fork children: those are processes of their own).
     uint64_t get_guest_instructions() const {
         return guest_instructions_total_.load(std::memory_order_relaxed);
     }
