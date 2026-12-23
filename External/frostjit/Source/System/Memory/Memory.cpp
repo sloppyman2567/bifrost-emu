@@ -890,6 +890,33 @@ Memory::MappingsSnapshot Memory::mappings_snapshot() const {
     snapshot_generation_ = mappings_generation_;
     return built;
 }
+Memory::MappingTotals Memory::mapping_totals() const {
+    const auto writable_only = [](uint8_t prot) { return (prot & (GUEST_PROT_WRITE | GUEST_PROT_EXEC)) == GUEST_PROT_WRITE; };
+    std::shared_lock<std::shared_mutex> lock(mu_);
+    MappingTotals totals;
+    for (const auto& [start, vma] : vmas_) {
+        const uint64_t pages = (vma.end - start) / PAGE_SIZE;
+        totals.pages += pages;
+        if (vma.prot & GUEST_PROT_EXEC) totals.text += pages;
+        else if (writable_only(vma.prot)) totals.data += pages;
+    }
+    // `vmas_` does not know what is shared: take the writable pages of each shared mapping out again.
+    for (const auto& [key, backing] : shared_views_) {
+        const uint64_t lo = backing->base, hi = lo + backing->length;
+        const bool whole = backing->mapped_pages == backing->length / PAGE_SIZE;
+        auto vma = vmas_.upper_bound(lo);
+        if (vma != vmas_.begin() && std::prev(vma)->second.end > lo) --vma;
+        for (; vma != vmas_.end() && vma->first < hi; ++vma) {
+            if (!writable_only(vma->second.prot)) continue;
+            const uint64_t first = std::max(lo, vma->first) / PAGE_SIZE, last = std::min(hi, vma->second.end) / PAGE_SIZE;
+            if (whole) { totals.data -= last - first; continue; }
+            // Part of it was unmapped or replaced since.
+            for (auto page = file_pages_.lower_bound(first); page != file_pages_.end() && page->first < last; ++page)
+                if (page->second.backing.get() == backing) --totals.data;
+        }
+    }
+    return totals;
+}
 void Memory::page_kinds(uint64_t first_page, size_t count, uint8_t* kinds) const {
     std::shared_lock<std::shared_mutex> lock(mu_);
     uint64_t addr = first_page * PAGE_SIZE;

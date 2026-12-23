@@ -117,15 +117,9 @@ std::string Yggdrasil::proc_smaps_text(bool rollup) const {
 
 std::string Yggdrasil::proc_statm_text() const {
     // size, resident, shared, text, lib (always 0), data, dirty (always 0), in pages. What is resident is the whole process's.
-    unsigned long long size = 0, text = 0, data = 0, host_size = 0, resident = 0, shared = 0;
-    if (maps_provider_) {
-        for (const auto& e : maps_provider_()) {
-            const unsigned long long pages = (e.end - e.start) / 4096;
-            size += pages;
-            if (e.perms[2] == 'x') text += pages;
-            else if (e.perms[1] == 'w' && e.perms[3] == 'p') data += pages;
-        }
-    }
+    const MapTotals totals = map_totals_provider_ ? map_totals_provider_() : MapTotals{};
+    const unsigned long long size = totals.pages, text = totals.text, data = totals.data;
+    unsigned long long host_size = 0, resident = 0, shared = 0;
     if (FILE* host = fopen("/proc/self/statm", "re")) {
         if (fscanf(host, "%llu %llu %llu", &host_size, &resident, &shared) != 3) resident = shared = 0;
         fclose(host);

@@ -303,6 +303,12 @@ public:
     void set_maps_provider(std::function<MapList()> cb) {
         maps_provider_ = std::move(cb);
     }
+    // The sizes of all mappings in pages, for statm, stat and status: programs read those every frame, and building the
+    // list above only to add it up can cost more than a frame.
+    struct MapTotals { uint64_t pages = 0, text = 0, data = 0; };  // text is executable, data private and writable
+    void set_map_totals_provider(std::function<MapTotals()> cb) {
+        map_totals_provider_ = std::move(cb);
+    }
     // Guest memory access for /proc/self/mem: false where the range is not accessible.
     void set_memory_access(std::function<bool(uint64_t, void*, size_t)> read,
                            std::function<bool(uint64_t, const void*, size_t)> write) {
@@ -377,6 +383,7 @@ private:
     ::arm64emu::FrostGraphics* gfx_ = nullptr;
     ::arm64emu::Audio* audio_ = nullptr;
     std::function<MapList()> maps_provider_;
+    std::function<MapTotals()> map_totals_provider_;
     // The /proc/self/maps text of the list it was built from (`maps_text_`), so a repeated read of an unchanged
     // layout copies a string instead of formatting every line.
     std::mutex maps_text_mu_;  // try-locked only: `Emulator::fork_guest` does not hold it

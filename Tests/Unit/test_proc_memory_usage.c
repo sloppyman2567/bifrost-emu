@@ -31,6 +31,64 @@ static long field(const void *at, const char *name) {
     const char *value = entry ? strstr(entry + 1, key) : 0;
     return value ? atol(value + strlen(key)) : -1;
 }
+// The sizes in statm, status and stat against the sum of /proc/self/maps. Read into static buffers, so nothing is mapped in
+// between. Emulated only: the kernel's text and data are the program's segments, without the stack.
+static void check_totals(const char *when) {
+    const long page = sysconf(_SC_PAGESIZE);
+    long size = 0, resident, shared, exec = 0, data = 0, want = 0, want_exec = 0, want_data = 0;
+    slurp("/proc/self/statm", text, sizeof text);
+    CHECK(sscanf(text, "%ld %ld %ld %ld 0 %ld", &size, &resident, &shared, &exec, &data) == 5, when);
+    slurp("/proc/self/status", text, sizeof text);
+    const char *at = strstr(text, "VmSize:");
+    const long status_size = at ? atol(at + 7) * 1024 / page : -1;
+    slurp("/proc/self/stat", text, sizeof text);
+    at = strrchr(text, ')');
+    for (int field = 2; at && field < 23; field++) at = strchr(at + 1, ' ');  // vsize is field 23
+    const long stat_size = at ? atol(at + 1) / page : -1;
+    slurp("/proc/self/maps", maps, sizeof maps);
+    for (char *line = strtok(maps, "\n"); line; line = strtok(0, "\n")) {
+        unsigned long start, end;
+        char perms[5];
+        if (sscanf(line, "%lx-%lx %4s", &start, &end, perms) != 3 || strstr(line, "[vsyscall]")) continue;
+        const long pages = (end - start) / page;
+        want += pages;
+        if (perms[2] == 'x') want_exec += pages;
+        else if (perms[1] == 'w' && perms[3] == 'p') want_data += pages;
+    }
+#ifdef __aarch64__
+    if (exec != want_exec || data != want_data) {
+        printf("FAIL %s: text %ld of %ld, data %ld of %ld\n", when, exec, want_exec, data, want_data);
+        failures++;
+    }
+    if (size != want || status_size != want || stat_size != want) {
+        printf("FAIL %s: statm %ld, status %ld, stat %ld of %ld\n", when, size, status_size, stat_size, want);
+        failures++;
+    }
+#else
+    (void)want_exec; (void)want_data; (void)want; (void)status_size; (void)stat_size;
+#endif
+}
+// Shared and private file mappings, whole and with parts replaced, unmapped and reprotected.
+static void check_file_totals(void) {
+    const long page = sysconf(_SC_PAGESIZE);
+    int fd = memfd_create("totals", 0);
+    CHECK(fd >= 0 && ftruncate(fd, 32 * page) == 0, "a file");
+    char *shared = mmap(0, 32 * page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    char *private = mmap(0, 32 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    CHECK(shared != MAP_FAILED && private != MAP_FAILED, "mapping it twice");
+    check_totals("whole file mappings");
+    mprotect(shared + 2 * page, 3 * page, PROT_READ);
+    check_totals("part of a shared mapping read-only");
+    munmap(shared + 8 * page, 4 * page);
+    check_totals("a hole in a shared mapping");
+    CHECK(mmap(shared + 16 * page, 4 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED, "replace");
+    CHECK(mmap(shared + 24 * page, 2 * page, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) != MAP_FAILED, "a second view inside");
+    check_totals("private and shared pages inside a shared mapping");
+    munmap(shared, 32 * page);
+    munmap(private, 32 * page);
+    close(fd);
+    check_totals("all of it gone");
+}
 int main(void) {
     const long page = sysconf(_SC_PAGESIZE);
     // Its own mapping: different protections on both sides.
@@ -54,6 +112,7 @@ int main(void) {
     long size = 0, resident = 0;
     CHECK(slurp("/proc/self/statm", text, sizeof text) && sscanf(text, "%ld %ld", &size, &resident) == 2, "statm");
     CHECK(resident > 0 && resident <= size && size < (4L << 30) / page, "a believable size");
+    check_file_totals();
     struct rlimit limit;
     getrlimit(RLIMIT_NOFILE, &limit);
     limit.rlim_cur = 77;

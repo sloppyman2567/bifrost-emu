@@ -1,6 +1,7 @@
 bifrost-emu (2.2.3) UNRELEASED; urgency=medium
 
   * Reserve huge ranges of memory without visiting each page.
+  * Report a program's memory use without listing every page it has mapped.
 
  -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Tue, 22 Dec 2026 21:45:00 -0500
 

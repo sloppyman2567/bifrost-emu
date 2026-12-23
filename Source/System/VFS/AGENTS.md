@@ -69,7 +69,8 @@
   owner, `MemfdNode::fstat` one link, size 0 and no blocks, and statfs/fstatfs the procfs magic. `test_proc_rewind` covers it.
 - `/proc/self/{maps,smaps,smaps_rollup,statm}` come from the guest's mappings (`Pseudo/ProcMemoryUsage.cpp`), with the use of each
   taken from the host's smaps of the guest window; a host mapping that spans several guest ones is shared out by size. `limits` is the
-  guest's own table. `numa_maps`, `map_files`, `syscall`, `stack` and `sched` are ENOENT: the host's show the emulator. Check a
+  guest's own table. The sums in `statm`, `stat` and `status` come from `set_map_totals_provider`, not from the list: Unity reads `statm` about
+  60 times a second. `numa_maps`, `map_files`, `syscall`, `stack` and `sched` are ENOENT: the host's show the emulator. Check a
   new `/proc/self` name for that before letting it fall through to the host. `test_proc_memory_usage` covers it.
 - A task's `/proc/<pid>/status` is the complete status text with the debugger's name, state, ids, tracer and credentials filled
   in; `/proc/self/stat` takes state, times, nice, threads, start time and RSS from the host process and `vsize` from the

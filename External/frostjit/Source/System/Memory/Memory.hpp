@@ -468,6 +468,10 @@ public:
     // (`mappings_generation_`) and shared by every caller until the next one: a guest that reads /proc/self/maps in a
     // loop must not pay the per-page walk and a stat of every file backing on each read.
     MappingsSnapshot mappings_snapshot() const;
+    // The snapshot's sizes in pages: all of it, the executable part, and the private writable rest. Read from the mapping
+    // index without a snapshot: Unity reads statm many times a second while its mappings change.
+    struct MappingTotals { uint64_t pages = 0, text = 0, data = 0; };
+    MappingTotals mapping_totals() const;
     // What `count` pages from page number `first_page` are, for /proc/self/pagemap: one byte each,
     // 0 unmapped, 1 anonymous, 2 file-backed (mapped or loader-named). One lock, no allocation:
     // a snapshot of every mapping per entry made a pagemap scan cost seconds of CPU.

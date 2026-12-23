@@ -12,6 +12,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - Some programs set aside a huge range of memory before they use any of it. That's now instant. Setting aside 1 TiB used to
   take about a second and 256 MB of real memory.
+- Fixed a slowdown from 2.2.0 in games that keep checking how much memory they use. Subway Surfers did that about 60 times a
+  second, and each check held it up for about 3 ms.
 
 ## [2.2.2] — OpenGL ES 1 games, and a picture on X11 (2026-12-22)
 

@@ -185,12 +185,7 @@ bool Yggdrasil::procfs_stat(const std::string& requested, int flags,
 std::string Yggdrasil::proc_status_text(const std::string& task_fields) const {
     // Linux reports the task comm (prctl PR_SET_NAME) here.
     std::string name = comm_provider_ ? comm_provider_() : "bifrost-emu";
-    uint64_t vm_total = 0;
-    if (maps_provider_) {
-        for (const auto& e : maps_provider_()) {
-            vm_total += (e.end - e.start);
-        }
-    }
+    uint64_t vm_total = map_totals_provider_ ? map_totals_provider_().pages * 4096 : 0;
     if (vm_total == 0) vm_total = 8 * 1024 * 1024;
     char vm_sz[64], vm_rss[64];
     snprintf(vm_sz,  sizeof(vm_sz),  "%8llu kB",
@@ -317,9 +312,7 @@ std::string Yggdrasil::proc_stat_text(int tid) const {
         stat += ' ';
         switch (field) {
             case 23: {  // vsize: what the guest has mapped, not the host's window reservation
-                uint64_t mapped = 0;
-                if (maps_provider_)
-                    for (const auto& e : maps_provider_()) mapped += e.end - e.start;
+                const uint64_t mapped = map_totals_provider_ ? map_totals_provider_().pages * 4096 : 0;
                 stat += std::to_string(mapped ? mapped : 8ull * 1024 * 1024);
                 break;
             }

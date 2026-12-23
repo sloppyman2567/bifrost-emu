@@ -386,6 +386,10 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
         }
         return list;
     });
+    vfs_.set_map_totals_provider([this] {
+        const Memory::MappingTotals totals = mem_.mapping_totals();
+        return yggdrasil::Yggdrasil::MapTotals{totals.pages, totals.text, totals.data};
+    });
     vfs_.set_pagemap_provider([this](uint64_t first_page, size_t count, uint8_t* kinds) {
         mem_.page_kinds(first_page, count, kinds);
     });
