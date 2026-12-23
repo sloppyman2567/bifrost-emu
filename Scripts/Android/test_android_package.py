@@ -1368,6 +1368,32 @@ class LauncherLibraryTests(unittest.TestCase):
         with patch.object(QDialog, "exec", opened): window.configure(self.app(0))
         self.assertTrue(shown)
 
+    def test_the_library_menu_keeps_its_text_in_a_short_window(self):
+        """Its rows shared whatever height there was: on a Steam Deck at 150% their text was 2 pixels tall."""
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        with patch("android_steam.is_steamos", return_value=True): window = self.open_window(size=(853, 533))
+        self.fill(3, window)
+        for big in (False, True):
+            window.set_big(big); self.settle()
+            window.resize(1280, 900); self.settle(); window.launcher_menu(); self.settle()
+            tall = window.sheet.rows[0].height(); self.assertEqual(window.sheet.page.verticalScrollBar().maximum(), 0)
+            window.sheet.close_sheet(); self.settle()
+            window.resize(853, 533); self.settle(); window.launcher_menu(); self.settle()
+            sheet, view = window.sheet, window.sheet.page.viewport()
+            self.assertLess(sheet.panel.geometry().bottom(), sheet.height())
+            for row in sheet.rows:                                 # down with the arrow key, as the pad walks it
+                self.assertTrue(row.hasFocus() or not row.isEnabled(), row.accessibleName())
+                if not row.isEnabled(): continue
+                self.assertGreaterEqual(row.name.height(), row.name.minimumSizeHint().height(), row.accessibleName())
+                top = row.mapTo(view, row.rect().topLeft()).y()
+                self.assertTrue(top >= 0 and top + row.height() <= view.height(), row.accessibleName() + " is out of view")
+                QTest.keyClick(row, Qt.Key.Key_Down); self.settle()
+            sheet.close_sheet(); self.settle()
+            window.show_sheet("Short", [("One", None, True, ""), ("Two", None, True, "")]); self.settle()
+            self.assertAlmostEqual(window.sheet.rows[0].height(), tall, delta=8)       # not stretched over the window
+            window.sheet.close_sheet(); self.settle()
+
     def wheel(self, widget):
         """One notch down over the middle of `widget`."""
         from qt_binding.QtCore import QPoint, QPointF, Qt

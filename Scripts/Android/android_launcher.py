@@ -574,6 +574,27 @@ def pad_row_class():
     return PadRow
 
 
+def page_class():
+    """The scrolling page of the app settings' tabs and of the library's menus. A function, as Qt is only imported when a window opens."""
+    from qt_binding.QtCore import QSize, Qt
+    from qt_binding.QtWidgets import QFrame, QScrollArea
+
+    class Page(QScrollArea):
+        """Content that scrolls when the screen is too short for it, and asks for its whole height when it isn't."""
+        def __init__(self, content):
+            super().__init__(); self.setWidgetResizable(True); self.setFrameShape(QFrame.Shape.NoFrame)
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus); self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.setWidget(content); content.setAutoFillBackground(False); self.viewport().setAutoFillBackground(False)
+
+        def sizeHint(self): return self.widget().sizeHint() + QSize(self.verticalScrollBar().sizeHint().width(), 0)
+
+        def minimumSizeHint(self):
+            return QSize(self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width(),
+                         min(120, self.widget().sizeHint().height()))
+
+    return Page
+
+
 def settings_dialog(window, app, settings):
     """Edit one persistent app profile; changes are staged until Save."""
     from qt_binding.QtCore import QSize, Qt, QTimer, QUrl
@@ -589,23 +610,11 @@ def settings_dialog(window, app, settings):
     saved = settings
     defaults = android_settings.app_defaults(app["package"])
     settings = {**defaults, **saved}
-    PadRow = pad_row_class()
+    PadRow, Page = pad_row_class(), page_class()
 
     class Choice(QComboBox):
         """The wheel scrolls the page, and never changes a setting that passes under the pointer."""
         def wheelEvent(self, event): event.ignore()
-
-    class Page(QScrollArea):
-        """A tab that scrolls when the screen is too short for it, and asks for its whole height when it isn't."""
-        def __init__(self, content):
-            super().__init__(); self.setWidgetResizable(True); self.setFrameShape(QFrame.Shape.NoFrame)
-            self.setFocusPolicy(Qt.FocusPolicy.NoFocus); self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self.setWidget(content); content.setAutoFillBackground(False); self.viewport().setAutoFillBackground(False)
-
-        def sizeHint(self): return self.widget().sizeHint() + QSize(self.verticalScrollBar().sizeHint().width(), 0)
-
-        def minimumSizeHint(self):
-            return QSize(self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width(), 120)
 
     class Settings(QDialog):
         def __init__(self):
@@ -1325,7 +1334,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         painter.end()
         return pixmap
 
-    PadRow = pad_row_class()
+    PadRow, Page = pad_row_class(), page_class()
 
     class SheetRow(PadRow):
         """Menu actions accept mouse clicks as well as the existing keyboard/pad input."""
@@ -1343,6 +1352,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             else:
                 super().mouseReleaseEvent(event)
 
+        def focusInEvent(self, event):
+            super().focusInEvent(event)
+            self.page.ensureWidgetVisible(self, 0, 12)      # the pad and the arrow keys walk past the edge of a short window
+
     class Sheet(QFrame):
         """A menu or a question drawn inside the library window: a dimmed backdrop over it and a panel of rows. The gamepad
         layout uses these in place of popup menus and message boxes, which are windows of their own and take keys and focus
@@ -1357,18 +1370,21 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.panel.setFixedWidth(min(round(560 * window.type_growth), max(320, body.width() - 80)))
             column = QVBoxLayout(self.panel); column.setContentsMargins(22, 20, 22, 20); column.setSpacing(8)
             column.addWidget(scaled(QLabel(title), 1.3, True))
+            # Everything under the title scrolls in a window too short for it: squeezed, the rows lost their text.
+            content = QWidget(); inner = QVBoxLayout(content); inner.setContentsMargins(0, 0, 0, 0); inner.setSpacing(8)
             self.note = muted(QLabel(message)) if message else None
-            if self.note: self.note.setWordWrap(True); column.addWidget(self.note); column.addSpacing(4)
-            self.rows = []
+            if self.note: self.note.setWordWrap(True); inner.addWidget(self.note); inner.addSpacing(4)
+            self.page, self.rows = Page(content), []
+            self.page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)     # a short menu stays short
             for text, run, enabled, tone in entries:
                 row = SheetRow(text, None, (lambda d, run=run: self.choose(run) if d > 0 else None), (lambda enabled=enabled: enabled), tone)
-                row.setAccessibleName(text)
-                column.addWidget(row); self.rows.append(row)
-            outer.addWidget(self.panel)
+                row.setAccessibleName(text); row.page = self.page
+                inner.addWidget(row); self.rows.append(row)
+            column.addWidget(self.page); outer.addWidget(self.panel)
             self.setGeometry(body.rect()); self.show(); self.raise_()
             # A centred panel is laid out by its size hint, which guesses a wrapped text's height: give it the real one, in the
             # font the layout's style sets.
-            if self.note: self.note.setMinimumHeight(self.note.heightForWidth(self.panel.contentsRect().width() - 44))
+            if self.note: self.note.setMinimumHeight(self.note.heightForWidth(self.page.viewport().width()))
             window.pages.setEnabled(False)       # the cards underneath cannot take the focus or a click
             first = next((row for row in self.rows if row.isEnabled()), None)
             if first: first.setFocus()
