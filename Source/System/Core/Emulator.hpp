@@ -335,7 +335,10 @@ public:
     // guest thread ends the whole process with `code` (first request
     // wins). Stops the caller, the main CPU and every guest thread, wakes
     // futex sleepers and kicks blocked host threads. run() then joins
-    // everything and returns the code. Callable from any guest thread.
+    // everything and returns the code. Linux waits for no thread, so one
+    // that does not stop within EXIT_GRACE (Threads.cpp) is left behind and
+    // the process ends without it. Callable from any guest thread; a worker
+    // returns once main has left its loop, and ends the process if it doesn't.
     void group_exit(CPU& caller, int code) { group_exit(caller, code, 0); }
     // A fatal default signal ends the process. SIGKILL is not cooperative
     // in Linux: no guest or host thread gets to run again, so it flushes
@@ -617,6 +620,7 @@ private:
     // group_exit. Unset in a fork child created from a worker thread.
     pthread_t main_host_thread_{};
     std::atomic<bool> main_host_thread_set_{false};
+    std::atomic<bool> main_left_loop_{false};  // the main thread is stopping and joining the others
     // Decode cache type alias (constants + CacheEntry type live on CPU).
     using CacheEntry = CPU::CacheEntry;
     // ── Thread management (for clone()) ───────────────────────────────
@@ -956,13 +960,14 @@ private:
     // paths). Safe now that guest threads are shared_ptr-owned: any
     // in-flight find_cpu_by_tid/invalidate holder pins the object.
     void reap_finished_threads();
-    // execve: stop + join every guest thread except the caller, mirroring
-    // Linux (other threads die, caller survives as the new main). Each
-    // victim runs the normal thread exit path (robust cleanup, alive
-    // decrement), so no count fixups here. Futex sleepers are woken so
-    // join can't hang on them; threads stuck in uninterruptible host
-    // calls are a best-effort limitation (same as join_threads).
-    void kill_other_threads(CPU& caller);
+    // Stop + join every guest thread except the caller, mirroring Linux
+    // (other threads die). Each victim runs the normal thread exit path
+    // (robust cleanup, alive decrement), so no count fixups here. Futex
+    // sleepers are woken so join can't hang on them. When the process ends,
+    // a thread stuck in a host call is abandoned after EXIT_GRACE; execve,
+    // whose caller survives as the new main, has to wait for it.
+    void kill_other_threads(CPU& caller, bool process_ends);
+    void abandon_thread(std::shared_ptr<GuestThread> gt);
     // Wake every futex waiter in every shard (execve kill assist).
     void wake_all_futexes();
     // stop + join every SDL worker thread. Real Linux
@@ -977,9 +982,10 @@ private:
     // exception"). Called at the end of run() and again defensively in
     // ~Emulator (idempotent).
     void stop_sdl_threads();
-    // Set when stop_sdl_threads() had to detach a thread stuck in a host call;
-    // run() then leaves via _exit instead of tearing the emulator down.
-    std::atomic<bool> sdl_threads_abandoned_{false};
+    // Threads detached at the end of the process because a host call never
+    // returned: run() then leaves via quick_exit instead of tearing down the
+    // emulator, which they may still use.
+    std::atomic<size_t> abandoned_threads_{0};
     // wire the GraphicThunk's GLFW-callback runner to a
     // borrow-CPU guest invocation (save/restore CPU, set x0..=iargs,
     // d0..=fargs, pc = callback, run step() to the sentinel LR).

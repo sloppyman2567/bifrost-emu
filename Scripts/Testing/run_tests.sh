@@ -1046,11 +1046,14 @@ DYNAMIC_TESTS=(
     # thunk symbols, --guest-ld serves an in-memory stub to the guest ld.so.
     # Needs the GL thunk build (SDL2/GL host libraries); exit 77 = skip.
     "test_dyn_thunk_stub|Tests/Apps/test_dyn_thunk_stub.elf||15|test_dyn_thunk_stub: ALL PASS"
-    # Exit while an SDL guest thread is blocked in a host SDL wait: it must not
-    # hang the emulator (cond: woken; mutex: abandoned after 3 s). Needs the
-    # SDL thunk build; exit 77 = skip.
+    # Exit while a guest thread is blocked in a host SDL wait: it must not hang
+    # the emulator (cond: woken; mutex: abandoned after 3 s; pthread and main,
+    # where the main thread is the blocked one: after 1 s). Needs the SDL thunk
+    # build; exit 77 = skip.
     "test_dyn_sdl_exit_cond|Tests/Apps/test_dyn_sdl_exit.elf cond||20|cond ALL PASS"
     "test_dyn_sdl_exit_mutex|Tests/Apps/test_dyn_sdl_exit.elf mutex||20|mutex ALL PASS"
+    "test_dyn_sdl_exit_pthread|Tests/Apps/test_dyn_sdl_exit.elf pthread||20|pthread ALL PASS"
+    "test_dyn_sdl_exit_main|Tests/Apps/test_dyn_sdl_exit.elf main||20|main ALL PASS"
     # Main and SDL threads malloc at once: the emulator must clear __libc_single_threaded for threads it
     # creates, in the guest ld.so's libc too (--guest-ld). Needs the SDL thunk build; exit 77 = skip.
     "test_dyn_sdl_thread_malloc|Tests/Apps/test_dyn_sdl_thread_malloc.elf||60|test_dyn_sdl_thread_malloc: ALL PASS"

@@ -81,7 +81,12 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
 - [VFS](VFS/AGENTS.md): host confinement and synthetic device/proc/sys views.
 
 `Emulator::group_exit` stops every guest CPU, wakes blocking operations and
-preserves the requested exit status. Fatal signals go through
+preserves the requested exit status. The end of a process waits for no thread
+longer than `EXIT_GRACE` (1 s, `Threads.cpp`; SDL threads 3 s): one inside a host library's own
+wait ignores the kick, and joining it without a limit left a quit app's window open for good. A
+stuck thread is abandoned and `run()` leaves through `quick_exit`; when main is the stuck one, the worker that ends the
+process does. Only `execve` waits without a limit. A new join on this path needs the same limit
+(`test_dyn_sdl_exit` `pthread` and `main`). Fatal signals go through
 `Emulator::signal_exit`. SIGKILL is not cooperative: it flushes stdio and
 quick-exits (terminal restore via `at_quick_exit`). After every exit handler,
 `Emulator::exit_by_guest_signal` (registered first in `main`) makes the host

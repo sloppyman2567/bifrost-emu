@@ -53,7 +53,7 @@ int64_t syscall_exit(Emulator& emu, CPU& cpu, uint64_t num) {
             // just the caller — including the main thread when a worker
             // calls it. From main, stop + reap the siblings here; from a
             // worker, group_exit stops main and run() reaps the rest.
-            if (&cpu == &emu.main_cpu()) emu.kill_other_threads(cpu);
+            if (&cpu == &emu.main_cpu()) emu.kill_other_threads(cpu, true);
             emu.group_exit(cpu, static_cast<int>(a0));
             return 0;
         }

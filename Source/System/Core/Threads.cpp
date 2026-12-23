@@ -481,6 +481,14 @@ int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
     }
     return child_tid;
 }
+// exit_group ends a Linux process whatever its threads are doing. Here each one has to notice, and one inside a host
+// library's own wait (an SDL mutex, a driver) may never do so. Past this time the process ends without it.
+static constexpr auto EXIT_GRACE = std::chrono::seconds(1);
+void Emulator::abandon_thread(std::shared_ptr<GuestThread> gt) {
+    gt->host_thread.detach();
+    new std::shared_ptr<GuestThread>(std::move(gt));  // never freed: the thread may still use it
+    abandoned_threads_.fetch_add(1, std::memory_order_acq_rel);
+}
 void Emulator::join_threads() {
     // Snapshot under the lock, then join OUTSIDE it. A finishing worker
     // can take threads_mu_ on some exit paths (find_cpu_by_tid,
@@ -504,18 +512,24 @@ void Emulator::join_threads() {
                 ::pthread_kill(gt->host_thread.native_handle(), KICK_SIGNAL);
         }
         bool stopped = false;
+        std::chrono::steady_clock::time_point deadline;
         for (auto& gt : victims) {
             if (!gt->host_thread.joinable()) continue;
             while (!gt->finished.load(std::memory_order_acquire)) {
                 if (!stopped && group_exit_requested()) {
                     stopped = true;
+                    deadline = std::chrono::steady_clock::now() + EXIT_GRACE;
                     for (auto& v : victims) v->cpu.running = false;
                     wake_all_futexes();
                 }
-                if (stopped) ::pthread_kill(gt->host_thread.native_handle(), KICK_SIGNAL);
+                if (stopped) {
+                    if (std::chrono::steady_clock::now() >= deadline) break;
+                    ::pthread_kill(gt->host_thread.native_handle(), KICK_SIGNAL);
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
             }
-            gt->host_thread.join();
+            if (gt->finished.load(std::memory_order_acquire)) gt->host_thread.join();
+            else abandon_thread(gt);
         }
     }
 }
@@ -549,19 +563,28 @@ void Emulator::group_exit(CPU& caller, int code, int signo) {
         }
     }
     wake_all_futexes();
-    // Interrupt the main loop's host syscall (sleep, read, ...).
-    if (&caller != &main_cpu_ && main_host_thread_set_.load(std::memory_order_acquire) &&
-        !::pthread_equal(main_host_thread_, ::pthread_self()))
+    // Interrupt the main loop's host syscall (sleep, read, ...). run() ends the process from there, so a main thread that
+    // never leaves its host call would keep it alive: this thread then ends it.
+    if (&caller == &main_cpu_ || !main_host_thread_set_.load(std::memory_order_acquire) ||
+        ::pthread_equal(main_host_thread_, ::pthread_self())) return;
+    const auto deadline = std::chrono::steady_clock::now() + EXIT_GRACE;
+    while (!main_left_loop_.load(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            fprintf(stderr, "[%s] the main thread is still blocked in a host call; exiting without it\n", CODENAME);
+            PersistentCache::flush_all();  // quick_exit skips the atexit flush
+            std::quick_exit(code);
+        }
         ::pthread_kill(main_host_thread_, KICK_SIGNAL);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
 }
 void Emulator::signal_exit(CPU& caller, int signo) {
     if (signo != BIFROST_SIGKILL) {
         group_exit(caller, 128 + signo, signo);
         return;
     }
-    // A cooperative group exit waits for every thread to notice; one that
-    // never does (a host library wait, a busy JIT loop) kept SIGKILLed apps
-    // alive. Keep the exit status of the cooperative path.
+    // A cooperative group exit gives every thread EXIT_GRACE to notice, and
+    // SIGKILL gives none. Keep the exit status of the cooperative path.
     if (sys_dbg().process_trace || dbg().fault_trace)
         fprintf(stderr, "[guest-exit] tid=%d SIGKILL\n", caller.tid);
     g_guest_exit_signal.store(BIFROST_SIGKILL, std::memory_order_release);
@@ -633,7 +656,9 @@ void Emulator::wake_all_futexes() {
         }
     }
 }
-void Emulator::kill_other_threads(CPU& caller) {
+void Emulator::kill_other_threads(CPU& caller, bool process_ends) {
+    // Before the joins: a worker that calls exit_group at the same time waits for this (group_exit).
+    if (process_ends) main_left_loop_.store(true, std::memory_order_release);
     vfs_.stop_binder();
     // Snapshot victims under the lock; stop + join outside it (a victim
     // in thread exit takes futex shard locks; joining under threads_mu_
@@ -659,10 +684,19 @@ void Emulator::kill_other_threads(CPU& caller) {
         if (gt->host_thread.joinable())
             ::pthread_kill(gt->host_thread.native_handle(), KICK_SIGNAL);
     }
+    const auto deadline = std::chrono::steady_clock::now() + EXIT_GRACE;
     for (auto& gt : victims) {
-        if (gt->host_thread.joinable()) gt->host_thread.join();
+        if (!gt->host_thread.joinable()) continue;
+        while (!gt->finished.load(std::memory_order_acquire)) {
+            if (process_ends && std::chrono::steady_clock::now() >= deadline) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            // Again: a kick that lands before the thread starts to wait is lost.
+            ::pthread_kill(gt->host_thread.native_handle(), KICK_SIGNAL);
+        }
         // No alive_threads_ fixup: each victim runs the normal thread
         // exit path (robust cleanup + decrement) on its way out.
+        if (gt->finished.load(std::memory_order_acquire)) gt->host_thread.join();
+        else abandon_thread(gt);
     }
 }
 void Emulator::stop_sdl_threads() {
@@ -694,7 +728,7 @@ void Emulator::stop_sdl_threads() {
     }
     // A thread can still be stuck in a host call nothing will end now (a
     // mutex held by a dead guest thread, ...). Give them a bounded time, then
-    // detach: run() leaves through _exit, which ends them with the process.
+    // detach: run() leaves through quick_exit, which ends them with the process.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     size_t stuck = 0;
     for (auto& st : pts) {
@@ -715,11 +749,7 @@ void Emulator::stop_sdl_threads() {
             mem_.untrack_allocation(st->stack_top - st->stack_size, st->stack_size);
         if (st->handle_addr) mem_.untrack_allocation(st->handle_addr, 32);
     }
-    if (stuck) {
-        sdl_threads_abandoned_.store(true, std::memory_order_release);
-        fprintf(stderr, "[%s] %zu SDL thread(s) still blocked in a host call; "
-                "exiting without joining them\n", CODENAME, stuck);
-    }
+    abandoned_threads_.fetch_add(stuck, std::memory_order_acq_rel);
     {
         std::lock_guard<std::mutex> g(sdl_threads_mu_);
         sdl_threads_.clear();

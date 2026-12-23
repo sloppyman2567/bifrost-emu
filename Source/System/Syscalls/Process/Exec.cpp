@@ -325,7 +325,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     // their exit paths (robust list, clear_child_tid) still read
     // valid guest state. Fresh cursors: the old heap is gone, so
     // new mmaps start from a fresh-process layout.
-    emu.kill_other_threads(cpu);
+    emu.kill_other_threads(cpu, false);
     if (emu.dyn_linker_) emu.graphics_.thunk()->clear_sdl_iconv();
     // Device guards describe the old address space. Broker Binder
     // nodes reject RPC from a fork child (owner PID), so clearing its

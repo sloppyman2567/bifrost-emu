@@ -102,9 +102,6 @@ found that the ad SDK holds on to web views it no longer shows.
 
 ### Android
 
-- An Android app can hang while it quits: after `System.exit`, its process and window stay until it is killed. The app's own exit
-  code is what waits (an Android app's `exit_group` ends the process at once), and what it waits for isn't known yet.
-
 - Settings screens and network discovery.
 - Clicking a notification on the desktop, its buttons, and dismissing it there don't reach the app yet, a notification's own icon isn't shown,
   and a notification posted by a service in another process isn't shown at all.

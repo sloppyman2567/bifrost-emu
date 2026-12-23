@@ -166,6 +166,7 @@ int Emulator::run() {
         });
     }
     main_host_thread_ = ::pthread_self();
+    main_left_loop_.store(false, std::memory_order_release);
     main_host_thread_set_.store(true, std::memory_order_release);
     while (main_cpu_.running) {
         try {
@@ -413,7 +414,8 @@ int Emulator::run() {
     // Group exit (exit_group / fatal signal on any thread): stop the rest
     // now. Otherwise main merely exited and the process lives until the
     // last thread does (join_threads also honors a later group exit).
-    if (group_exit_requested()) kill_other_threads(main_cpu_);
+    main_left_loop_.store(true, std::memory_order_release);
+    if (group_exit_requested()) kill_other_threads(main_cpu_, true);
     join_threads();
     main_host_thread_set_.store(false, std::memory_order_release);
     // Also stop + join SDL worker threads: exit_group only clears the
@@ -468,10 +470,11 @@ int Emulator::run() {
     }
     const int exit_status = group_exit_requested()
         ? group_exit_code_.load(std::memory_order_acquire) : main_cpu_.exit_code;
-    if (sdl_threads_abandoned_.load(std::memory_order_acquire)) {
+    if (const size_t stuck = abandoned_threads_.load(std::memory_order_acquire)) {
+        fprintf(stderr, "[%s] %zu thread(s) still blocked in a host call; exiting without joining them\n", CODENAME, stuck);
         fflush(nullptr);
-        PersistentCache::flush_all();  // _exit skips the atexit flush
-        _exit(exit_status);
+        PersistentCache::flush_all();  // quick_exit skips the atexit flush
+        std::quick_exit(exit_status);
     }
     return exit_status;
 }
