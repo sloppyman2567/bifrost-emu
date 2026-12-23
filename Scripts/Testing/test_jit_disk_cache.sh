@@ -9,7 +9,7 @@
 # codegen switch selects another fingerprint, a new build prunes older ones
 # without dropping what it records, and a cache directory that others can
 # write to keeps the cache off.
-set -euo pipefail
+set -Eeuo pipefail  # E: the ERR trap below holds in functions too
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
 fixture="$repo/External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf"
@@ -24,6 +24,7 @@ done
 export BIFROST_JIT_DISK_CACHE_DRAIN=1
 work=$(mktemp -d /tmp/bifrost-disk-cache-test.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
+trap 'echo "stopped at line $LINENO: $BASH_COMMAND" >&2' ERR  # most output goes to logs that are deleted
 
 # What the budget limits: file bytes (du would add filesystem-specific directory sizes).
 file_bytes() { find "$1" -type f -printf '%s\n' | awk '{s += $1} END {print s + 0}'; }
@@ -141,7 +142,7 @@ store() {  # store DIR APP AGE_IN_DAYS [other]
     fi
     touch -d "$3 days ago" "$to"
 }
-left() { (cd "$1" && ls -d -- */ | tr -d '/' | grep -v '^jit_dispatch' | sort | tr '\n' ' '); }
+left() { (cd "$1" && ls -d -- */ | tr -d '/' | sed '/^jit_dispatch/d' | sort | tr '\n' ' '); }
 aged="$work/aged"
 store "$aged" other-old 8 other
 store "$aged" other-new 6 other
@@ -170,8 +171,9 @@ full_left=$(left "$full")
 full_bytes=$(file_bytes "$full")
 kill "$(pgrep -P "$playing" | head -n 1)" 2>/dev/null || true
 wait "$playing" 2>/dev/null || true
-# Its cache is free now. Only opening one counts as use, not what was recorded when.
-run unused BIFROST_JIT_DISK_CACHE_DIR="$full" BIFROST_JIT_DISK_CACHE_TOTAL_KB=$(( one_kb * 2 )) BIFROST_JIT_DISK_CACHE_KB=$one_kb
+# Its cache is free now. Only opening one counts as use, not what was recorded when. Two recordings of one program differ by
+# about 1%, so whether app-b fits as well is chance; app-c always does.
+run unused BIFROST_JIT_DISK_CACHE_DIR="$full" BIFROST_JIT_DISK_CACHE_TOTAL_KB=$(( one_kb * 3 )) BIFROST_JIT_DISK_CACHE_KB=$one_kb
 unused_left=$(left "$full")
 relocated_run() {  # relocated_run LOG ADDRESS [ENV...]: the code page mapped at ADDRESS
     local log=$1 address=$2; shift 2
@@ -266,7 +268,7 @@ aged_left,full_left,unused_left=(sys.argv[i].split() for i in (6,7,10))
 assert aged_left==['foreign','not-a-cache','other-new','same-old'],aged_left
 assert 'playing' in full_left and 'app-a' not in full_left and 'app-c' in full_left,full_left
 assert stats('full')['recorded']>1000 and int(sys.argv[8])<=int(sys.argv[9])<<10,sys.argv[8:10]
-assert 'playing' not in unused_left,unused_left
+assert 'playing' not in unused_left and 'app-c' in unused_left,unused_left
 print(f"cleanup: other builds go after a week, {int(sys.argv[8])>>10} of {sys.argv[9]} KiB used by all, one in use and strangers' files kept")
 moved=lambda name: stats(name,'jit_disk_cache_relocated: ALL PASS')
 low,high,again=moved('relocated_low'),moved('relocated_high'),moved('relocated_reuse')
