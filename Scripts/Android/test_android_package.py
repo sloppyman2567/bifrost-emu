@@ -1482,7 +1482,7 @@ class LauncherLibraryTests(unittest.TestCase):
         now = 1792800000
         self.assertEqual(activity_line(self.app(1), now), ("Not played yet", ""))
         self.assertEqual(activity_line(self.app(1, state="failed", started_at=now - 60), now), ("Last run failed", "problem"))
-        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Running for 25 min", ""))
+        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Playing for 25:00", ""))
         self.assertEqual(activity_line(self.app(1, state="preparing"), now), ("Starting", ""))
         self.assertTrue(activity_line(self.app(1, state="exited", started_at=now - 90000), now)[0].startswith("Played "))
         self.fill(2)
@@ -1813,6 +1813,22 @@ class LauncherLibraryTests(unittest.TestCase):
         app["session"].update({"state": "stopped", "started_at": time.time() - 3600})
         window.tick_hero()
         self.assertEqual(window.hero_line.text(), "Playing for 1:16")      # nothing to count while it is not running
+
+    def test_a_cards_playing_time_counts_in_seconds_only_while_an_app_runs(self):
+        self.settle(lambda: not self.window.refreshing)
+        self.window.refresh = lambda: None                                 # a listing of the empty library would take the cards away
+        self.fill(2)
+        self.assertFalse(self.window.play_timer.isActive())
+        app = self.window.apps[0]; card = self.window.cards[app["package"]]
+        app["session"].update({"state": "running", "started_at": time.time() - 75})
+        self.window.render(); self.settle()
+        self.assertIn(card.line.text(), ("Playing for 1:15", "Playing for 1:16"))
+        self.assertTrue(self.window.play_timer.isActive())
+        shown = card.line.text()
+        self.settle(lambda: card.line.text() != shown, timeout=3)          # counts by itself, without a poll
+        app["session"]["state"] = "stopped"
+        self.window.render(); self.settle()
+        self.assertFalse(self.window.play_timer.isActive())
 
     def test_the_hero_buttons_draw_a_ring_when_the_pad_is_on_them(self):
         """A styled QPushButton draws no focus of its own: without a :focus border the pad sat on Play or Settings invisibly."""
@@ -2240,6 +2256,10 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.RIGHT_SHOULDER); self.assertEqual(tabs.currentIndex(), 1)
         self.press(window, pads.LEFT_SHOULDER); self.assertEqual(tabs.currentIndex(), 0)
         self.press(window, pads.DPAD_DOWN)
+        self.assertIs(self.qt.focusWidget(), dialog.window_mode)    # the everyday settings come first
+        for _ in range(8):
+            if self.qt.focusWidget() is dialog.stats: break
+            self.press(window, pads.DPAD_DOWN)
         self.assertIs(self.qt.focusWidget(), dialog.stats)
         self.assertFalse(dialog.stats.isChecked())
         self.press(window, pads.SOUTH)
@@ -2304,9 +2324,10 @@ class LauncherLibraryTests(unittest.TestCase):
         dialog = self.settings_dialog(window)
         self.assertFalse(dialog.windowState() & Qt.WindowState.WindowFullScreen)        # a panel: the library stays in view
         self.assertTrue(dialog.width() < window.width() and dialog.height() < window.height())
-        self.assertEqual(self.row(), "Show FPS, load and temperatures")                 # the first row has the focus
-        self.press(window, pads.DPAD_DOWN)
-        self.assertEqual(self.row(), "Back key")                                         # the dimmed "Stats layout" is skipped
+        rows = {row.name.text(): row for row in dialog.pad_rows}
+        self.assertEqual(self.row(), "Window")                                           # the first row has the focus
+        for _ in range(5): self.press(window, pads.DPAD_DOWN)
+        self.assertEqual(self.row(), "Back key")
         before = dialog.back.currentIndex()
         self.press(window, pads.DPAD_RIGHT)
         self.assertEqual(dialog.back.currentIndex(), before + 1)
@@ -2314,19 +2335,21 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(dialog.back.currentIndex(), before + 2)
         self.press(window, pads.DPAD_LEFT); self.press(window, pads.DPAD_LEFT); self.press(window, pads.DPAD_LEFT)
         self.assertEqual(dialog.back.currentIndex(), dialog.back.count() - 1)           # Left wraps round
-        self.assertIn("‹", dialog.pad_rows[2].shown.text())
+        self.assertIn("‹", rows["Back key"].shown.text())
+        self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN)
+        self.assertEqual(self.row(), "Network")                                          # the dimmed "Stats layout" is skipped
         self.press(window, pads.DPAD_UP)
         self.assertEqual(self.row(), "Show FPS, load and temperatures")
         self.press(window, pads.SOUTH)
         self.assertTrue(dialog.stats.isChecked())
-        self.assertEqual(dialog.pad_rows[0].shown.text(), "On")
-        self.assertTrue(dialog.pad_rows[1].isEnabled())                                  # "Stats layout" follows the switch
+        self.assertEqual(rows["Show FPS, load and temperatures"].shown.text(), "On")
+        self.assertTrue(rows["Stats layout"].isEnabled())                                # it follows the switch
         self.press(window, pads.DPAD_DOWN)
         self.assertEqual(self.row(), "Stats layout")
         self.press(window, pads.NORTH)                                                   # Y: restore the defaults
         self.assertFalse(dialog.stats.isChecked())
         self.assertEqual(dialog.back.currentIndex(), 0)
-        self.assertFalse(dialog.pad_rows[1].isEnabled())
+        self.assertFalse(rows["Stats layout"].isEnabled())
         self.press(window, pads.DPAD_RIGHT)
         self.press(window, pads.START)                                                   # Start saves
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)

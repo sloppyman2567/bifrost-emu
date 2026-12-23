@@ -351,12 +351,12 @@ python3 Scripts/Android/asgard.py config org.example.package clipboard off
 
 The launcher and the CLI edit the same per-app settings. In the desktop launcher:
 
-- **General** has window and input controls, JIT disk cache and Carry, network, clipboard,
+- **General** has window and input controls, window stats, network, clipboard,
   notifications, Google account access and the application menu shortcut. It also shows
   the bundled Android API and lets you open the app folder, clear data or uninstall.
   Window stats and remembered size apply to the main app, not helper windows such as microG.
-- **Compatibility** has Time conversion, the Android emulator flag (Runtime default / Off / On)
-  and an editable property list.
+- **Compatibility** has ETC2 decoding for AMD cards, JIT disk cache and Carry, Time conversion, the Android
+  emulator flag (Runtime default / Off / On) and an editable property list.
 
 For the emulator flag, **Off** stores `property.ro.kernel.qemu=0`; arbitrary saved values
 are preserved as a Custom choice. Native-only apps show the device controls
@@ -470,7 +470,7 @@ grid of cards described here; in Steam's Game Mode it opens full screen in the g
 menu switches between the two and remembers the choice.
 
 In the desktop layout each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
-the latest session ("Played Today 1:08 PM", "Running for 25 min", or in red what went wrong, such as "Crashed in native
+the latest session ("Played Today 1:08 PM", "Playing for 25:07", which counts while the app runs, or in red what went wrong, such as "Crashed in native
 code"), with Play/Stop, per-app settings and last-session buttons. Colors come from the desktop
 palette and the icons are drawn by the launcher, so the look does not depend on an icon
 theme. A padded launcher bitmap is cropped to its visible pixels so every tile fills; an app

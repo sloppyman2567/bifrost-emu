@@ -159,13 +159,13 @@ def poll_wait(minimized, active, busy):
     return 1.5 if active or busy else 10.0
 
 
-def activity_line(app, now=None, live=False):
+def activity_line(app, now=None):
     """Second line of a card, and of the console's hero: the latest session in a few words, and whether it needs attention.
-    `live` counts a running session in seconds, for the hero, where it ticks."""
+    A running session's time is in seconds, which the library counts (tick_playing)."""
     now = time.time() if now is None else now
     session = app["session"]; state = session.get("state", "stopped"); started = session.get("started_at")
     if state == "running" and started and not session.get("stop_requested"):
-        return ("Playing for " + playing_span(now - started) if live else "Running for " + span(now - started)), ""
+        return "Playing for " + playing_span(now - started), ""
     if state in ACTIVE: return STATES["stopping" if session.get("stop_requested") else state], ""
     if state in FAILED + ("exited",) and (ending := session_ending(session)): return ending[0], "problem"
     if started: return "Played " + clock(started, now), ""
@@ -600,7 +600,7 @@ def settings_dialog(window, app, settings):
     from qt_binding.QtCore import QSize, Qt, QTimer, QUrl
     from qt_binding.QtGui import QDesktopServices, QIcon, QPalette
     from qt_binding.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
-                                 QFormLayout, QHeaderView, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+                                 QFormLayout, QHeaderView, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                  QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
     import android_settings
     from android_package import API
@@ -634,56 +634,6 @@ def settings_dialog(window, app, settings):
             form = QFormLayout(); page.addLayout(form); form.setVerticalSpacing(10); form.setHorizontalSpacing(14)
             form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
-            self.stats = QCheckBox("Show FPS, load and temperatures while the app runs")
-            self.stats.setChecked(settings.get("window_stats", False)); form.addRow("Window stats", self.stats)
-            self.stats_mode = Choice()
-            for name, text in STATS_MODES: self.stats_mode.addItem(text, name)
-            self.stats_mode.setCurrentIndex(max(0, self.stats_mode.findData(settings.get("window_stats_mode", "normal"))))
-            self.stats_mode.setEnabled(self.stats.isChecked()); self.stats.toggled.connect(self.stats_mode.setEnabled)
-            form.addRow("Stats layout", self.stats_mode)
-            self.back = Choice()
-            for name, text in BACK_KEYS: self.back.addItem(text, name)
-            self.back.setCurrentIndex(max(0, self.back.findData(settings.get("back_key", "escape"))))
-            form.addRow("Back key", self.back)
-            self.enter = Choice()
-            for name, text in ENTER_KEYS: self.enter.addItem(text, name)
-            self.enter.setCurrentIndex(max(0, self.enter.findData(settings.get("enter_key", "enter"))))
-            form.addRow("Enter key", self.enter)
-            self.disk_cache = Choice()
-            for name, text in JIT_DISK_CACHES: self.disk_cache.addItem(text, name)
-            self.disk_cache.setCurrentIndex(max(0, self.disk_cache.findData(settings.get("jit_disk_cache", "default"))))
-            self.disk_cache.setToolTip("Keep translated code between launches so later starts compile less. "
-                                       "Default follows [jit] disk_cache in bifrost.toml, which is off unless you set it")
-            form.addRow("JIT disk cache", self.disk_cache)
-            self.disk_cache_mb = Choice()
-            for name, text in JIT_DISK_CACHE_SIZES: self.disk_cache_mb.addItem(text, name)
-            self.disk_cache_mb.setCurrentIndex(max(0, self.disk_cache_mb.findData(settings.get("jit_disk_cache_mb", "default"))))
-            self.disk_cache_mb.setToolTip("Most disk space this app's cache may use. "
-                                          "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB. "
-                                          "All apps together stay under 4 GB: the ones unused for longest go first.")
-            form.addRow("JIT disk cache size", self.disk_cache_mb)
-            self.carry = Choice()
-            for name, text in JIT_CARRIES: self.carry.addItem(text, name)
-            self.carry.setCurrentIndex(max(0, self.carry.findData(settings.get("jit_carry", "default"))))
-            self.carry.setToolTip("The JIT keeps guest registers in host registers across branches and between blocks. "
-                                  "Faster code, but translating takes longer. Code loaded from the JIT disk cache gets it once it runs often. Default is on")
-            form.addRow("JIT Carry", self.carry)
-            self.network = Choice()
-            for name, text in zip(NETWORKS, ("Follow this computer", "Offline")): self.network.addItem(text, name)
-            self.network.setCurrentIndex(max(0, self.network.findData(settings.get("network", "auto"))))
-            self.clipboard = QCheckBox("Share the clipboard with the desktop")
-            self.clipboard.setChecked(settings.get("clipboard", True))
-            self.clipboard.setToolTip("Copy text or a picture on the desktop and paste it in the app, or the other way round, while the app's window "
-                                      "has focus. A focused app can read what you last copied, passwords included")
-            network_row = QHBoxLayout(); network_row.setSpacing(8)  # one row, to keep the page short, as below
-            network_row.addWidget(self.network); network_row.addWidget(self.clipboard); network_row.addStretch(1)
-            form.addRow("Network", network_row)
-            self.notifications = Choice()
-            for name, text in NOTIFICATIONS: self.notifications.addItem(text, name)
-            self.notifications.setCurrentIndex(max(0, self.notifications.findData(settings.get("notifications", "ask"))))
-            self.notifications.setToolTip("Whether the app may post notifications. Ask puts Android's own question in the app's "
-                                          "window when the app requests them, and saves your answer here")
-            form.addRow("Notifications", self.notifications)
             self.window_mode = Choice()
             for name, text in WINDOW_MODES: self.window_mode.addItem(text, name)
             self.window_mode.setCurrentIndex(max(0, self.window_mode.findData(settings.get("window_mode", "resizable"))))
@@ -727,10 +677,36 @@ def settings_dialog(window, app, settings):
                                        "finger). Gamepad only: never a cursor, and the game gets Start and Select. Touch cursor "
                                        "always on: the cursor is there from the start")
             form.addRow("Controller", self.controller)
-            import android_desktop
-            self.menu_default = android_desktop.default_on(window.state)
-            self.menu = QCheckBox("Show a launcher for this app in the desktop's application menu")
-            self.menu.setChecked(settings.get("menu_entry", self.menu_default)); form.addRow("Application menu", self.menu)
+            self.back = Choice()
+            for name, text in BACK_KEYS: self.back.addItem(text, name)
+            self.back.setCurrentIndex(max(0, self.back.findData(settings.get("back_key", "escape"))))
+            form.addRow("Back key", self.back)
+            self.enter = Choice()
+            for name, text in ENTER_KEYS: self.enter.addItem(text, name)
+            self.enter.setCurrentIndex(max(0, self.enter.findData(settings.get("enter_key", "enter"))))
+            form.addRow("Enter key", self.enter)
+            self.stats = QCheckBox("Show FPS, load and temperatures while the app runs")
+            self.stats.setChecked(settings.get("window_stats", False)); form.addRow("Window stats", self.stats)
+            self.stats_mode = Choice()
+            for name, text in STATS_MODES: self.stats_mode.addItem(text, name)
+            self.stats_mode.setCurrentIndex(max(0, self.stats_mode.findData(settings.get("window_stats_mode", "normal"))))
+            self.stats_mode.setEnabled(self.stats.isChecked()); self.stats.toggled.connect(self.stats_mode.setEnabled)
+            form.addRow("Stats layout", self.stats_mode)
+            self.network = Choice()
+            for name, text in zip(NETWORKS, ("Follow this computer", "Offline")): self.network.addItem(text, name)
+            self.network.setCurrentIndex(max(0, self.network.findData(settings.get("network", "auto"))))
+            form.addRow("Network", self.network)
+            self.clipboard = QCheckBox("Share the clipboard with the desktop")
+            self.clipboard.setChecked(settings.get("clipboard", True))
+            self.clipboard.setToolTip("Copy text or a picture on the desktop and paste it in the app, or the other way round, while the app's window "
+                                      "has focus. A focused app can read what you last copied, passwords included")
+            form.addRow("Clipboard", self.clipboard)
+            self.notifications = Choice()
+            for name, text in NOTIFICATIONS: self.notifications.addItem(text, name)
+            self.notifications.setCurrentIndex(max(0, self.notifications.findData(settings.get("notifications", "ask"))))
+            self.notifications.setToolTip("Whether the app may post notifications. Ask puts Android's own question in the app's "
+                                          "window when the app requests them, and saves your answer here")
+            form.addRow("Notifications", self.notifications)
             import android_google
             self.google_default = android_google.holds_sign_in(window.state / app["package"] / "managed/rootfs")
             self.google = QCheckBox("Let this app use your Google account")
@@ -740,11 +716,10 @@ def settings_dialog(window, app, settings):
                                    "sign-in, so allow only apps you trust. Turning this off removes the sign-in from the "
                                    "app's folder")
             form.addRow("Google account", self.google)
-            self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
-                            "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "network": self.network,
-                            "window_mode": self.window_mode, "resolution": self.resolution,
-                            "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate,
-                            "notifications": self.notifications}
+            import android_desktop
+            self.menu_default = android_desktop.default_on(window.state)
+            self.menu = QCheckBox("Show a launcher for this app in the desktop's application menu")
+            self.menu.setChecked(settings.get("menu_entry", self.menu_default)); form.addRow("Application menu", self.menu)
             directory = window.state / app["package"]
             folder = QPushButton("Open app folder")
             folder.setToolTip("The app environment: its files, data and logs")
@@ -766,14 +741,32 @@ def settings_dialog(window, app, settings):
             tabs.addTab(Page(general), "General")
 
             compatibility = QWidget(); compat = QVBoxLayout(compatibility); compat.setContentsMargins(14, 14, 14, 14); compat.setSpacing(10)
-            policy = QFormLayout(); self.emulator = Choice()
-            for text, value in (("Runtime default", None), ("Off", "0"), ("On", "1")):
-                self.emulator.addItem(text, value)
-            value = settings.get("property.ro.kernel.qemu")
-            if value is not None and value not in ("0", "1"):
-                self.emulator.addItem("Custom: " + (value or "(empty)"), value)
-            self.emulator.setCurrentIndex(max(0, self.emulator.findData(value)))
-            policy.addRow("Android emulator flag", self.emulator)
+            policy = QFormLayout()
+            self.amd_etc2 = QCheckBox("Decode ETC2 textures on the GPU")
+            self.amd_etc2.setChecked(settings.get("amd_etc2", True))
+            self.amd_etc2.setToolTip("Avoids stutter in OpenGL ES games on AMD graphics cards. It also leaves AMD out of the "
+                                     "graphics card name, because some Unity games avoid ETC2 when they see it. "
+                                     "Turn it off if textures look wrong. Other cards are not affected.")
+            policy.addRow("AMD graphics", self.amd_etc2)
+            self.disk_cache = Choice()
+            for name, text in JIT_DISK_CACHES: self.disk_cache.addItem(text, name)
+            self.disk_cache.setCurrentIndex(max(0, self.disk_cache.findData(settings.get("jit_disk_cache", "default"))))
+            self.disk_cache.setToolTip("Keep translated code between launches so later starts compile less. "
+                                       "Default follows [jit] disk_cache in bifrost.toml, which is off unless you set it")
+            policy.addRow("JIT disk cache", self.disk_cache)
+            self.disk_cache_mb = Choice()
+            for name, text in JIT_DISK_CACHE_SIZES: self.disk_cache_mb.addItem(text, name)
+            self.disk_cache_mb.setCurrentIndex(max(0, self.disk_cache_mb.findData(settings.get("jit_disk_cache_mb", "default"))))
+            self.disk_cache_mb.setToolTip("Most disk space this app's cache may use. "
+                                          "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB. "
+                                          "All apps together stay under 4 GB: the ones unused for longest go first.")
+            policy.addRow("JIT disk cache size", self.disk_cache_mb)
+            self.carry = Choice()
+            for name, text in JIT_CARRIES: self.carry.addItem(text, name)
+            self.carry.setCurrentIndex(max(0, self.carry.findData(settings.get("jit_carry", "default"))))
+            self.carry.setToolTip("The JIT keeps guest registers in host registers across branches and between blocks. "
+                                  "Faster code, but translating takes longer. Code loaded from the JIT disk cache gets it once it runs often. Default is on")
+            policy.addRow("JIT Carry", self.carry)
             self.bionic_time = Choice()
             default = "Fast" if defaults.get("bionic_time") == "inverse-v1" else "Stock"
             self.bionic_time.addItem(f"App default ({default})", None)
@@ -783,12 +776,14 @@ def settings_dialog(window, app, settings):
             self.bionic_time.setToolTip("Fast uses an optional Android library. When unavailable, the app uses Stock. "
                                         "Check the session log for the actual choice.")
             policy.addRow("Time conversion", self.bionic_time)
-            self.amd_etc2 = QCheckBox("Decode ETC2 textures on the GPU")
-            self.amd_etc2.setChecked(settings.get("amd_etc2", True))
-            self.amd_etc2.setToolTip("Avoids stutter in OpenGL ES games on AMD graphics cards. It also leaves AMD out of the "
-                                     "graphics card name, because some Unity games avoid ETC2 when they see it. "
-                                     "Turn it off if textures look wrong. Other cards are not affected.")
-            policy.addRow("AMD graphics", self.amd_etc2)
+            self.emulator = Choice()
+            for text, value in (("Runtime default", None), ("Off", "0"), ("On", "1")):
+                self.emulator.addItem(text, value)
+            value = settings.get("property.ro.kernel.qemu")
+            if value is not None and value not in ("0", "1"):
+                self.emulator.addItem("Custom: " + (value or "(empty)"), value)
+            self.emulator.setCurrentIndex(max(0, self.emulator.findData(value)))
+            policy.addRow("Android emulator flag", self.emulator)
             compat.addLayout(policy)
             self.emulator.setToolTip("Android property: ro.kernel.qemu")
             note = dim(QLabel("Choose whether this app sees Android's emulator flag. Runtime default uses the bundled image's value."))
@@ -800,6 +795,9 @@ def settings_dialog(window, app, settings):
             self.properties.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
             self.properties.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             self.properties.setAccessibleName("Device property overrides")
+            # It takes the room the page has left; its usual height, empty, would make the page scroll.
+            self.properties.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+            self.properties.setMinimumHeight(110)
             for name, value in sorted(android_settings.properties(settings).items()):
                 if name != "ro.kernel.qemu": self.add_property(name, value)
             compat.addWidget(self.properties)
@@ -819,6 +817,11 @@ def settings_dialog(window, app, settings):
             report = QLabel(text); report.setWordWrap(True)
             report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); compat.addWidget(report)
             tabs.addTab(Page(compatibility), "Compatibility")
+            self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
+                            "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "network": self.network,
+                            "window_mode": self.window_mode, "resolution": self.resolution,
+                            "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate,
+                            "notifications": self.notifications}
             managed = app.get("launcher") == "managed_activity"
             if not managed:
                 self.emulator.setEnabled(False); self.properties.setEnabled(False); self.bionic_time.setEnabled(False)
@@ -871,16 +874,19 @@ def settings_dialog(window, app, settings):
             def action(title, run, enabled=None, tone=""):
                 return PadRow(title, None, lambda d: run() if d > 0 else None, enabled, tone, changed)
 
-            rows = [toggle("Show FPS, load and temperatures", self.stats), choice("Stats layout", self.stats_mode),
+            # The desktop page's order: its General tab, then Compatibility.
+            rows = [choice("Window", self.window_mode), choice("Frame rate", self.frame_rate),
+                    choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller),
                     choice("Back key", self.back), choice("Enter key", self.enter),
-                    choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), choice("JIT Carry", self.carry),
-                    choice("Network", self.network), choice("Window", self.window_mode),
-                    choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller), choice("Frame rate", self.frame_rate),
-                    toggle("Decode ETC2 textures on the GPU (AMD)", self.amd_etc2),
-                    toggle("Share the clipboard with the desktop", self.clipboard), choice("Notifications", self.notifications),
-                    toggle("Show in the desktop's application menu", self.menu)]
-            if managed: rows += [toggle("Let this app use your Google account", self.google),
-                                 choice("Android emulator flag", self.emulator), choice("Time conversion", self.bionic_time)]
+                    toggle("Show FPS, load and temperatures", self.stats), choice("Stats layout", self.stats_mode),
+                    choice("Network", self.network), toggle("Share the clipboard with the desktop", self.clipboard),
+                    choice("Notifications", self.notifications)]
+            if managed: rows.append(toggle("Let this app use your Google account", self.google))
+            rows += [toggle("Show in the desktop's application menu", self.menu),
+                     toggle("Decode ETC2 textures on the GPU (AMD)", self.amd_etc2),
+                     choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
+                     choice("JIT Carry", self.carry)]
+            if managed: rows += [choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)]
             clear, uninstall = self.removals
             rows += [action("Clear data…", clear.click, clear.isEnabled),
                      action("Uninstall…", uninstall.click, uninstall.isEnabled, "danger"),
@@ -1942,8 +1948,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 size = QSize(1080, 720); self.resize(size.boundedTo(screen))
                 if size.boundedTo(screen) != size: self.setWindowState(Qt.WindowState.WindowMaximized)
             self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(1500)
-            # The hero's playing time counts in seconds, so the console page gets a tick of its own while an app runs.
-            self.hero_timer = QTimer(self); self.hero_timer.timeout.connect(self.tick_hero); self.hero_timer.start(1000)
+            # Playing times count in seconds, so they get a tick of their own while an app runs (render starts and stops it).
+            # Four a second: at one, a tick that comes late skips a second.
+            self.play_timer = QTimer(self); self.play_timer.setInterval(250); self.play_timer.timeout.connect(self.tick_playing)
             if self.pad_layout == "big": self.set_big(True)
             self.render(True); self.refresh()
 
@@ -2071,7 +2078,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             a line saying the same thing twice."""
             pending = self.pending.get(app["package"])
             if pending: return ("Starting…" if pending == "play" else "Stopping…"), ""
-            return activity_line(app, live=True)
+            return activity_line(app)
+
+        def tick_playing(self):
+            """Keep the playing times counting between polls."""
+            if self.isMinimized() or not self.isVisible(): return
+            if self.big: self.tick_hero(); return
+            for card in self.cards.values():
+                if card.app["session"].get("state") != "running": continue
+                text, _ = activity_line(card.app)
+                if text != card.line.text(): card.line.setText(text)
 
         def tick_hero(self):
             """Keep the hero's playing time counting between polls; nothing else about the app changes every second."""
@@ -2522,6 +2538,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             else: self.show_hero()
             self.update_hints()
             self.update_summary()
+            playing = any(a["session"].get("state") == "running" for a in self.apps)
+            if playing != self.play_timer.isActive(): self.play_timer.start() if playing else self.play_timer.stop()
             if not self.apps:
                 self.empty_title.setText("No apps yet")
                 self.empty_hint.setText("Install an APK, APKM, APKS or XAPK file, or drop one anywhere in this window.")
@@ -2946,8 +2964,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                                      f"line{'s' * (item['count'] != 1)}<br><small>{html.escape(item['example'])}</small></li>")
                     parts.append("</ul>")
                     if all(item["title"] in ("Ad SDK errors", "Google Play services unavailable") for item in findings):
-                        parts.append("<p><small>Ad and Play services errors are expected here: Google Play "
-                                     "services are not available, and apps usually keep running.</small></p>")
+                        parts.append("<p><small>These errors are common and apps usually keep running. Asgard uses microG "
+                                     "in place of Google Play services, and it doesn't have every feature.</small></p>")
                 else:
                     parts.append("<p>No known problem signatures in the log.</p>")
             elif session.get("session_id"):
