@@ -449,6 +449,7 @@ int Emulator::run() {
                     100.0 * hits / total);
         }
         if (jit_ && jit_enabled_) {
+            CacheRecorder::detach(*this);  // or the disk cache's counters miss what its thread has yet to record
             print_jit_stats();
         } else {
             dump_wait_profile();  // the interpreter has no sampler, but its threads wait too
