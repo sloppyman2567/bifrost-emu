@@ -232,7 +232,8 @@ hot loop before it opens the first userfaultfd, so that loop's unchecked code mu
 `Tests/Unit/test_userfaultfd_threads.c` (`run_tests.sh` entry `userfaultfd_threads`) keeps three threads counting in a range while it is registered,
 moved away and refilled, as ART's moving collector does. A lost write or an old page shows as a wrong count. It passes on the host kernel. An early
 version of the unchecked Android path failed it with 6 to 49 wrong counts in three seconds. It is skipped where the host refuses userfaultfd, as
-Docker does by default. `test_userfaultfd` also checks that pages never touched before registration are missing.
+Docker does by default. `test_userfaultfd` also checks that pages never touched before registration are missing, and
+that a mapping placed over a registered range is not registered.
 
 ### Guard gap below guest memory (2026-11-29)
 

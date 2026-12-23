@@ -101,6 +101,10 @@ State shared between them goes in `MemoryInternal.hpp`.
   PAN (`effective_page_prot`): write or execute implies read. Change host
   protection once per run of equal permissions, not per page; page flags and
   userfaultfd bits stay per page.
+- A `PROT_NONE` mapping writes no page flags, so reserving 1 TiB is as quick as one page: pass the final permissions to
+  `mmap_alloc` and its siblings for anonymous memory, never read/write first. The exception is a new mapping over inaccessible pages
+  while userfaultfd tracking is on: `set_mapping_locked` visits them to drop the old range's MISSING/REGISTERED bits, which a new mapping
+  does not inherit (`test_userfaultfd` compares with the kernel; `test_mem_reservation` times the reservation).
 - Every range the guest registers is also armed on the host (`HostUserfault.cpp`, SIGBUS feature, user mode), whatever it holds.
   Unguarded JIT code (`FrostJIT::access_unguarded`) notices a missing page only through that fault, and checked code needs
   it when a page goes between its check and its access. `uffd_register` arms the range first and reads pagemap after, so

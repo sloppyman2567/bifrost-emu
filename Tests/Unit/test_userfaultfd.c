@@ -532,6 +532,29 @@ int main(void) {
         munmap(heap, PAGES * page);
         heap = saved_heap;
     }
+    // A mapping placed over a registered range is not registered, also when both are inaccessible.
+    {
+        char *saved_heap = heap;
+        heap = mmap(NULL, PAGES * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(heap != MAP_FAILED);
+        reg = (struct uffdio_register){.range = {.start = (uintptr_t)heap, .len = PAGES * page},
+                                       .mode = UFFDIO_REGISTER_MODE_MISSING};
+        CHECK(ioctl(uffd, UFFDIO_REGISTER, &reg) == 0);
+        CHECK(mprotect(heap, PAGES * page, PROT_NONE) == 0);
+        CHECK(mmap(heap, PAGES * page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == heap);
+        CHECK(mprotect(heap, PAGES * page, PROT_READ | PROT_WRITE) == 0);
+        prior_faults = faults;
+        zero_fill = 1;
+        CHECK(((volatile char *)heap)[page] == 0 && faults == prior_faults);
+        int ends[2];
+        CHECK(pipe(ends) == 0);
+        CHECK(write(ends[1], heap + 2 * page, 1) == 1 && faults == prior_faults);
+        close(ends[0]);
+        close(ends[1]);
+        zero_fill = 0;
+        munmap(heap, PAGES * page);
+        heap = saved_heap;
+    }
     CHECK(bad_faults == 0);
     close(uffd);
     check_sparse_move();

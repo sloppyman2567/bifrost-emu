@@ -374,11 +374,13 @@ void Memory::set_mapping_locked(uint64_t lo, uint64_t hi, uint8_t prot,
                     p, flags_for(direct_page_flags_[p].load(std::memory_order_relaxed), prot));
         } else {
             // Only pages that had access carry flags; a PROT_NONE range costs
-            // nothing for the parts that were already inaccessible.
+            // nothing for the parts that were already inaccessible. Those can
+            // hold userfaultfd bits, which a new mapping does not inherit.
+            const bool drop_uffd = !keep_uffd && uffd_tracking_.load(std::memory_order_acquire);
             auto it = vmas_.upper_bound(lo);
             if (it != vmas_.begin()) --it;
             for (; it != vmas_.end() && it->first < hi; ++it) {
-                if (!it->second.prot || it->second.end <= lo) continue;
+                if ((!it->second.prot && !drop_uffd) || it->second.end <= lo) continue;
                 const uint64_t a = std::max(lo, it->first), b = std::min(hi, it->second.end);
                 for (uint64_t p = a / PAGE_SIZE; p < b / PAGE_SIZE; ++p)
                     set_page_flags_locked(

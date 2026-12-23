@@ -98,7 +98,7 @@ int main(void) {
         check(piece[(1 << 20) - 1] == 0x5a, "committed piece is usable");
         check(try_write(piece - page) == SEGV_ACCERR, "reservation outside the piece faults ACCERR");
         check(munmap(r, 1ull << 40) == 0, "unmap the reservation");
-        check(now() - t0 < 2.0, "reserve/commit/unmap of 1 TiB is fast");
+        check(now() - t0 < 0.5, "reserve/commit/unmap of 1 TiB is fast");  // about 1 s when it visited every page
     }
 
     // MAP_SHARED memfd through a high and a low view.

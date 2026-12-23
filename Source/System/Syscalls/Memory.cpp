@@ -141,6 +141,10 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // MAP_NORESERVE and PROT_NONE are virtual reservations. They
             // still have a mapped VMA and permissions are applied below.
             const bool virt_reserve = (flags & 0x4000) || prot == 0;
+            // File contents go in through a writable mapping, and the requested permissions are applied after that. Anonymous
+            // memory has them from the start: a PROT_NONE reservation, which can span TiB, then never visits its pages.
+            const uint8_t initial_prot = file_backed ? Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE
+                                                     : static_cast<uint8_t>(prot);
             // Linux requires a page-aligned addr for MAP_FIXED /
             // MAP_FIXED_NOREPLACE (otherwise -EINVAL). Check here so the
             // allocator never sees an unaligned fixed base.
@@ -166,10 +170,7 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
                 // Check and reserve in one Memory lock. The range metadata
                 // includes ELF PT_LOAD, brk, stack, and PROT_NONE mappings.
-                // Start RW so a file-backed mapping can be populated, then
-                // apply its requested permissions before returning.
-                uint64_t mapped = mem_.mmap_fixed_noreplace(addr, length,
-                    virt_reserve, Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE);
+                uint64_t mapped = mem_.mmap_fixed_noreplace(addr, length, virt_reserve, initial_prot);
                 if (mapped == UINT64_MAX) {
                     ret_host(static_cast<uint64_t>(static_cast<int64_t>(-EEXIST)));
                     return 0;
@@ -256,11 +257,8 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
             // GiB-scale arenas this way.
             uint64_t mapped;
             if (flags & BIFROST_MAP_FIXED) {
-                // Populate writable first; requested permissions are applied
-                // after file-backed contents have been copied.
                 emu.fds().invalidate_device_mappings(addr, length);
-                mapped = mem_.mmap_fixed_replace(addr, length, virt_reserve,
-                    true, Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE);
+                mapped = mem_.mmap_fixed_replace(addr, length, virt_reserve, true, initial_prot);
                 if (mapped != 0) emu.invalidate_jit_range(addr, length, CodeInvalidation::Map);
             } else {
                 // An ordinary hint never replaces live memory. ART probes
@@ -272,12 +270,10 @@ int64_t syscall_mem(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (preferred >= Memory::PAGE_SIZE && preferred <= UINT64_MAX - length) {
                     std::lock_guard<std::mutex> brk_lock(brk_mu_);
                     if (!(preferred < brk_ && brk_start_ < preferred + length)) {
-                        mapped = mem_.mmap_hint(preferred, length, virt_reserve,
-                            Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE);
+                        mapped = mem_.mmap_hint(preferred, length, virt_reserve, initial_prot);
                     }
                 }
-                if (!mapped) mapped = mem_.mmap_alloc(length, 0, virt_reserve,
-                    Memory::GUEST_PROT_READ | Memory::GUEST_PROT_WRITE);
+                if (!mapped) mapped = mem_.mmap_alloc(length, 0, virt_reserve, initial_prot);
             }
             // mmap_alloc returns 0 on failure (size cap, invalid range, or OOM page-limit). That 0 would read as a successful
             // mapping at address 0 (musl treats only -1/MAP_FAILED as failure, so mallocng would build its arena there and free()
