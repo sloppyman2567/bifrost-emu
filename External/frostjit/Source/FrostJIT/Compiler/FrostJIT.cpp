@@ -27,7 +27,8 @@
 //   - X86Emitter.cpp       — x86 instruction emitters
 //   - RegisterAllocator.cpp      — register allocator
 //   - CodeCache.cpp         — block cache
-//   - Profiler.cpp      — lifecycle + stats counters
+//   - CodeBuffer.cpp        — construction, destruction and W^X of the code buffer
+//   - BlockStatistics.cpp   — execution counters and profile ranges
 //   - FrostRuntime.cpp      — host-independent bridge functions (Emulator glue is the host's)
 //   - CpuFeatures.cpp      — host CPU feature detection
 #include "FrostJIT/Runtime/Dispatch/Preemption.hpp"

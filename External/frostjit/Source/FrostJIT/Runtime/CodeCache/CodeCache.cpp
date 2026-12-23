@@ -19,6 +19,7 @@
 //   patch_chain           — patch a block's chain slot to jmp to target_fn
 //   try_chain_block       — try to chain `entry` to its translated target
 //   chain_back_references — patch all blocks whose target is `target_pc`
+//   flush_cache           — forget every translation, keeping its code bytes
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/CodeCache/Generations.hpp"
 #include "FrostJIT/Runtime/CodeCache/SpinWait.hpp"
@@ -1162,6 +1163,24 @@ void FrostJIT::invalidate_all() {
     clear_inline_cache();
     std::atomic_thread_fence(std::memory_order_release);
     make_executable();
+}
+void FrostJIT::flush_cache() {
+    // Clear block metadata. No writable access is needed: blocks_/back_refs_/hot_pc_counts_ are STL containers, not the code
+    // buffer. wex_write_depth_ is left alone here: translate_block calls make_writable() at entry and make_executable() at
+    // exit, keeping the buffer RX whenever JIT code might run (an unbalanced make_writable() here would leave it RW through
+    // the next translation: W^X violated during execution).
+    std::unique_lock<std::shared_mutex> lock(blocks_mutex_);
+    blocks_.clear();
+    reset_edge_targets();
+    reg_pass_.clear();
+    reg_stubs_.clear();
+    side_stubs_.clear();
+    side_exit_table_.clear();
+    code_index_.clear();
+    back_refs_.clear();
+    invalidate_dispatch_cache(3);
+    tls_hot_pc_counts_.clear();  // clear hotness tracker (thread-local)
+    // Retain code bytes; live function pointers must remain valid.
 }
 void FrostJIT::enter_multithreaded() {
     // Sticky: only the FIRST transition into multithreaded execution does

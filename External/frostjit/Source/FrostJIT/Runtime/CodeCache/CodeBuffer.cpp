@@ -1,34 +1,17 @@
-// Profiler.cpp — FrostJIT lifecycle + statistics + watchdog.
+// CodeBuffer.cpp — creating and destroying a FrostJIT with its code buffer, and the buffer's W^X protection.
 //
-// Holds construction/destruction (mmap of the code buffer), cache flush,
-// and the per-instance watchdog state (reset on construction; checked
-// in run_block). Statistics counters (blocks_translated, blocks_executed,
-// cache_hits, cache_misses, interpreter_fallbacks, block_chains_patched)
-// are public fields on FrostJIT; this file owns their initialization.
-//
-// Watchdog:
-//   - Per-instance loop watchdog: if the same PC runs > WATCHDOG_LIMIT
-//     times consecutively, fall back to the interpreter for that block
-//     (and mark it interp_only permanently).
-//   - Global progress watchdog: if total block executions exceed
-//     GLOBAL_BLOCK_LIMIT, the JIT switches to interpreter-only mode
-//     permanently (safety valve for codegen-bug-induced infinite loops).
-//
-// Verify mode (BIFROST_JIT_VERIFY env var) is implemented inline in
-// run_block (FrostJIT.cpp) because it needs tight coupling with the
-// block dispatch path.
-#include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
+// The constructor maps the buffer, reads the switches and CPU features a JIT keeps for its lifetime and attaches fault
+// recovery and the poll page. The two process-wide settings it reads are set here as well.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
-#include "System/Core/CoreDebugFlags.hpp"
+#include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
 #include "FrostJIT/Runtime/Profiling/SampleProfile.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
 #include <sys/mman.h>
-#include <cerrno>
+#include <algorithm>
 #include <atomic>
-#include <cstring>   // memcpy
-#include <cstdlib>   // getenv
-#include <algorithm> // sort
-#include <cstdio>    // fprintf
-#include <map>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <stdexcept>
 namespace arm64emu {
 // Process-wide: set once by enable_jit() in shared-JIT mode, and every JIT built afterwards
@@ -162,95 +145,5 @@ void FrostJIT::make_executable() {
         mprotect(code_buf_, code_buf_limit_, PROT_READ | PROT_EXEC);
         // If mprotect fails, leave the buffer writable (better than crashing).
     }
-}
-// -v / BIFROST_STATS_PERIOD: add one execution of the block to the CPU's counters. RBX is CPU_REG at both
-// call sites and no GPR is needed, so only RFLAGS is clobbered: block entry has not loaded guest flags yet, and a self-loop back edge either carries no flags or has committed them.
-void FrostJIT::emit_guest_stat(uint32_t instructions) {
-    if (!block_stats_ || instructions == 0) return;
-    const size_t slot = (current_start_pc_ >> 2) & (CPU::JIT_STAT_SLOTS - 1);
-    emit_byte(0x48); emit_byte(0x81);  // add qword [rbx+disp], imm32
-    emit_modrm_disp(0, CPU_REG, static_cast<int32_t>(offsetof(CPU, jit_stat_instr) + slot * sizeof(uint64_t)));
-    emit_u32(instructions);
-    emit_byte(0x48); emit_byte(0xFF);  // inc qword [rbx+disp]
-    emit_modrm_disp(0, CPU_REG, static_cast<int32_t>(offsetof(CPU, jit_stat_blocks) + slot * sizeof(uint64_t)));
-}
-
-void FrostJIT::flush_stat_tls(CPU* cpu) {
-    // Only a block prologue's emit_guest_stat() writes the CPU's slot arrays, and only when block_stats_
-    // is on. With it off (the default) they are always zero: skip the 64 loads and the clear, which is
-    // otherwise paid on every slow-path dispatch.
-    if (block_stats_ && cpu) {
-        const uint64_t live_instr = cpu->jit_stat_instr_total();
-        const uint64_t live_blocks = cpu->jit_stat_blocks_total();
-        if (live_instr | live_blocks) {
-            blocks_executed.fetch_add(live_blocks, std::memory_order_relaxed);
-            instructions_executed.fetch_add(live_instr, std::memory_order_relaxed);
-            for (size_t i = 0; i < CPU::JIT_STAT_SLOTS; ++i) cpu->jit_stat_blocks[i] = cpu->jit_stat_instr[i] = 0;
-        }
-    }
-    if (tls_stat_instr_) {
-        instructions_executed.fetch_add(tls_stat_instr_, std::memory_order_relaxed);
-        tls_stat_instr_ = 0;
-    }
-    tls_stat_exec_ = 0;
-    if (dispatch_stats_enabled_ && (tls_dispatch_stats_.last | tls_dispatch_stats_.way0 |
-        tls_dispatch_stats_.way1 | tls_dispatch_stats_.table | tls_dispatch_stats_.evictions |
-        tls_dispatch_stats_.indirect | tls_dispatch_stats_.miss_empty | tls_dispatch_stats_.miss_half |
-        tls_dispatch_stats_.miss_full)) {
-        dispatch_last_hits_.fetch_add(tls_dispatch_stats_.last, std::memory_order_relaxed);
-        dispatch_way0_hits_.fetch_add(tls_dispatch_stats_.way0, std::memory_order_relaxed);
-        dispatch_way1_hits_.fetch_add(tls_dispatch_stats_.way1, std::memory_order_relaxed);
-        dispatch_table_lookups_.fetch_add(tls_dispatch_stats_.table, std::memory_order_relaxed);
-        dispatch_evictions_.fetch_add(tls_dispatch_stats_.evictions, std::memory_order_relaxed);
-        dispatch_indirect_lookups_.fetch_add(tls_dispatch_stats_.indirect, std::memory_order_relaxed);
-        dispatch_miss_empty_.fetch_add(tls_dispatch_stats_.miss_empty, std::memory_order_relaxed);
-        dispatch_miss_half_.fetch_add(tls_dispatch_stats_.miss_half, std::memory_order_relaxed);
-        dispatch_miss_full_.fetch_add(tls_dispatch_stats_.miss_full, std::memory_order_relaxed);
-        tls_dispatch_stats_ = DispatchStats{};
-    }
-}
-
-uint8_t FrostJIT::profile_op_kind(IROp op) {
-    switch (op_info(op).kind) {
-    case OpKind::State:  return PROF_STATE;
-    case OpKind::Memory: return PROF_MEMORY;
-    case OpKind::Alu:    return PROF_ALU;  // integer arithmetic, logic, shifts, moves, constants, conditional selects, division
-    case OpKind::Flags:  return PROF_FLAGS;
-    case OpKind::Branch: return PROF_BRANCH;
-    case OpKind::Call:   return PROF_CALL;
-    case OpKind::Vector: return PROF_FPSIMD;
-    case OpKind::Other:  break;
-    }
-    return PROF_OTHER;
-}
-
-void FrostJIT::note_profile_sections(size_t begin, size_t hot_end, size_t cold_begin) {
-    if (!profile_sections_active_ || code_buf_overflow_) return;
-    const size_t body = std::min(profile_body_begin_ == SIZE_MAX ? hot_end : profile_body_begin_, hot_end);
-    const uint64_t base = reinterpret_cast<uint64_t>(code_buf_);
-    prof_note_block({base + begin, base + body, base + hot_end, base + cold_begin, base + code_buf_used_, current_start_pc_});
-    std::vector<ProfRange> ranges;
-    ranges.reserve(profile_ranges_.size());
-    for (const ProfileRange& r : profile_ranges_) ranges.push_back({base + r.begin, base + r.end, r.op, r.spill});
-    prof_note_ranges(ranges.data(), ranges.size());
-}
-
-void FrostJIT::flush_cache() {
-    // Clear block metadata. No writable access is needed: blocks_/back_refs_/hot_pc_counts_ are STL containers, not the code
-    // buffer. wex_write_depth_ is left alone here: translate_block calls make_writable() at entry and make_executable() at
-    // exit, keeping the buffer RX whenever JIT code might run (an unbalanced make_writable() here would leave it RW through
-    // the next translation: W^X violated during execution).
-    std::unique_lock<std::shared_mutex> lock(blocks_mutex_);
-    blocks_.clear();
-    reset_edge_targets();
-    reg_pass_.clear();
-    reg_stubs_.clear();
-    side_stubs_.clear();
-    side_exit_table_.clear();
-    code_index_.clear();
-    back_refs_.clear();
-    invalidate_dispatch_cache(3);
-    tls_hot_pc_counts_.clear();  // clear hotness tracker (thread-local)
-    // Retain code bytes; live function pointers must remain valid.
 }
 } // namespace arm64emu
