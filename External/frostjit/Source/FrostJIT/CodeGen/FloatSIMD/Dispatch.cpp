@@ -265,19 +265,13 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
             if (fp.lane > 0) fp_load_lane(2, inst.src2, fp.lane, is_double);
             else xs2 = fp_resolve_operand(inst.src2, 2, is_double);
             fp_load_operand(0, fp.acc, is_double);
-            // No conditional skips in the demand allocator. The reaching
-            // scalar write cleared the upper lanes, and 231 leaves them
-            // intact. All sources (including aliases) are read before Vd.
-            const int xd = vec_xmm(inst.dest);
-            if (defer_guards_ && vec_allocator_active_ && xd >= 0 &&
-                effects_by_op_[cur_op_index_].forward_acc) {
+            // No conditional skips in the demand allocator. The write that
+            // reaches here (or the loop's entry check) left the upper lanes
+            // zero, and 231 leaves them intact. All sources (including
+            // aliases) are read before Vd.
+            if (const int xd = accumulator_xmm(inst); xd >= 0) {
                 emit_vex3(2, is_double, xs1, 1, xd, xs2, true, opcode);
-                emit_fp_ucomis(is_double, xd, xd);
-                const size_t special = emit_jcc_rel32_placeholder(0xA);
-                vec_cache_mark_dirty(inst.dest);
-                DeferredFpStep step{inst, special, code_buf_used_, capture_guard_state()};
-                step.restore_acc = xd;
-                deferred_fp_steps_.push_back(std::move(step));
+                finish_accumulator(inst, xd, is_double);
                 return false;
             }
             // VEX.128.66.0F38.W[is_double]: vfm*231ss/sd xmm0, xmmS1, xmmS2

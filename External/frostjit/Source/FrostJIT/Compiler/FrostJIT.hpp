@@ -652,6 +652,9 @@ public:
     // retires it, and the next translation is a Carry one (which may then profile its exits as above).
     // Called from a Lean block's trip stub (jit_carry_promote).
     void carry_promote(int32_t* budget, uint64_t pc);
+    // Called from a loop's stub when a float register it adds up in still holds a vector: retires the block, and the next
+    // translation copies (VectorCache.cpp).
+    void unclean_accumulator(uint64_t pc);
     std::atomic<uint64_t> carry_promotions{0};
 private:
     std::deque<CarryProfile> carry_profiles_;  // addressed by generated code: never freed before the JIT
@@ -1746,6 +1749,18 @@ private:
     bool fp_cache_may_enable(const IRBlock& block);
     void vec_cache_reset();
     void vec_emit_prologue_loads();      // one 16-byte load per pinned register before body start
+    // A loop's float accumulators, updated in place (VectorCache.cpp): the test at the entry, its cold half, which leaves for
+    // unclean_accumulator, and an update. accumulator_xmm: the register `inst` may update in place, or -1.
+    void emit_accumulator_check();
+    void emit_accumulator_stub(uint64_t start_pc);
+    size_t accumulator_jcc_ = SIZE_MAX;
+    int accumulator_xmm(const IRInst& inst) const {
+        return defer_guards_ && vec_allocator_active_ && effects_by_op_[cur_op_index_].forward_acc ? vec_xmm(inst.dest) : -1;
+    }
+    void finish_accumulator(const IRInst& inst, int xmm, bool is_double);
+    PcFilter<14> unclean_accumulators_;            // loops that keep a copy per update, on the core
+    std::atomic<uint64_t> accumulator_loops{0};    // loops compiled with the test (-v), on the core
+    std::atomic<uint64_t> accumulator_retries{0};  // tests that failed (-v), on the core
     void vec_cache_writeback_all(bool clear_flags = true);  // dirty XMM → cpu.v_lo/v_hi (epilogue)
     // Flush every pinned XMM that is written ANYWHERE in the block (not
     // just the statically-dirty-at-call set). The static set is computed at

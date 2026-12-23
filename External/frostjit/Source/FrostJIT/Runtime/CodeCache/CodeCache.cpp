@@ -312,6 +312,9 @@ void FrostJIT::dump_code_cache_stats() {
     fprintf(stderr, "[JIT] side-exit blocks: %llu\n", (unsigned long long)side_exit_blocks.load());
     fprintf(stderr, "[JIT] accesses with a late tag strip: %llu\n", (unsigned long long)lazy_tag_access_count());
     fprintf(stderr, "[JIT] unguarded accesses: %llu\n", (unsigned long long)unguarded_accesses.load(std::memory_order_relaxed));
+    fprintf(stderr, "[JIT] loops that update a float in place: %llu, translated again for an unclean register: %llu\n",
+            (unsigned long long)accumulator_loops.load(std::memory_order_relaxed),
+            (unsigned long long)accumulator_retries.load(std::memory_order_relaxed));
     fprintf(stderr, "[JIT] NZCV recomputed by fault exits: %llu\n", (unsigned long long)nzcv_recompute_exits.load(std::memory_order_relaxed));
     if (dbg().carry && dbg().carry_after)
         fprintf(stderr, "[JIT] carry when hot: Lean blocks counted=%llu, given Carry=%llu\n", (unsigned long long)lean_budgeted.load(std::memory_order_relaxed),

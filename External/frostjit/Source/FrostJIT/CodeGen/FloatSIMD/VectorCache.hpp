@@ -11,7 +11,7 @@ struct InstructionEffects {
     // Old destinations remain observable on a scalar FP cold exit even
     // when the arithmetic itself does not read them.
     uint32_t recovery_reads = 0;
-    bool forward_acc = false; // scalar FMA preserves known-zero upper lanes
+    bool forward_acc = false; // a scalar accumulator whose upper lanes are known to be zero: updated in place
     bool memory_operands = false;
     uint16_t xmm_clobbers = 0;
     // Fixed host scratch belongs to the selected inline body only. A
@@ -42,6 +42,9 @@ struct VectorCacheState {
     bool vec_allocator_active_ = false;
     int vec_fixed_count_ = 0;
     int vec_entry_cache_[32]; // canonical loop-head layout, including demand values
+    // The loop's accumulators that count on the previous pass for their zero upper lanes, by the width of their first update.
+    // The entry checks them for the first pass (emit_accumulator_check).
+    uint32_t loop_acc_s_ = 0, loop_acc_d_ = 0;
     std::vector<uint16_t> vec_uses_[32];
     uint64_t vec_evictions_ = 0;
     uint64_t vec_reloads_ = 0;

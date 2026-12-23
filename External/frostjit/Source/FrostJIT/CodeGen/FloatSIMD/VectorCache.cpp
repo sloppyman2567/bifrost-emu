@@ -44,6 +44,17 @@ static bool is_fused(IROp op) {
     return op == IROp::FMADD || op == IROp::FMSUB || op == IROp::FNMADD || op == IROp::FNMSUB;
 }
 
+// The register a scalar op both updates and writes, or -1. x86 can update it in place: FMA3's 231 form keeps the bits above the
+// result, and VEX FADD, FSUB, FMUL and FDIV take them from their first operand, which an addition or a multiplication can swap.
+static int scalar_accumulator(const IRInst& inst) {
+    if (is_fused(inst.op)) return inst.fp_fused_params().acc == inst.dest ? inst.dest : -1;
+    if (inst.op != IROp::FP_BINOP) return -1;
+    const FpBinopParams p = inst.fp_binop_params();
+    if (p.opcode > 3) return -1;
+    const bool swaps = (p.opcode == 0 || p.opcode == 2) && p.lane <= 0;
+    return inst.src1 == inst.dest || (swaps && inst.src2 == inst.dest) ? inst.dest : -1;
+}
+
 // Vector operands/effects used both by admission and Lean's allocator.
 // Unknown operations are synchronization boundaries; no guessed effects.
 bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& writes) const {
@@ -216,31 +227,39 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     operand_sets.clear();
     effects_by_op.clear();
     bool boundary = false, skip = false;
-    // Scalar FMA3 preserves the destination above its result. Track which
-    // guest values already have zeros there, independent of XMM assignment.
+    // An accumulator is updated in place only while the bits above it are
+    // zero, as the Arm result needs. Track which guest values already have
+    // zeros there, independent of XMM assignment.
     uint32_t zero_above_s = 0, zero_above_d = 0;
+    // What the block knows about a register it has not written yet comes
+    // from its entry. first_update has the op that updates one of those.
+    uint32_t from_entry = UINT32_MAX, entry_acc_s = 0, entry_acc_d = 0;
+    size_t first_update[32];
     for (size_t i = 0; i < block.insts.size(); ++i) {
         const auto& inst = block.insts[i];
         vec_packed_fp_ |= inst.op == IROp::SIMD_FP_ARITH || inst.op == IROp::SIMD_FP_FMA;
         InstructionEffects effects;
         if (!instruction_effects(inst, effects)) {
             boundary = true;
-            zero_above_s = zero_above_d = 0;
+            zero_above_s = zero_above_d = from_entry = 0;
             effects_by_op.push_back({UINT32_MAX, UINT32_MAX, 0, false});
             continue;
         }
         const uint32_t writes = effects.writes;
         if (writes) {
-            const bool fused = is_fused(inst.op);
-            if (fused) {
-                const auto fp = inst.fp_fused_params();
-                effects.forward_acc = fp.acc == inst.dest &&
-                                      ((fp.bits == 64 ? zero_above_d : zero_above_s) & writes);
+            const bool fused = is_fused(inst.op), scalar = fused || inst.op == IROp::FP_BINOP;
+            const bool dbl = scalar && (fused ? inst.fp_fused_params().bits == 64 : inst.fp_binop_params().ftype == 1);
+            if (const int acc = scalar_accumulator(inst); acc >= 0) {
+                effects.forward_acc = (dbl ? zero_above_d : zero_above_s) & writes;
+                if (from_entry & writes) {
+                    (dbl ? entry_acc_d : entry_acc_s) |= writes;
+                    first_update[acc] = i;
+                }
             }
             zero_above_s &= ~writes;
             zero_above_d &= ~writes;
-            if (fused || inst.op == IROp::FP_BINOP) {
-                const bool dbl = fused ? inst.fp_fused_params().bits == 64 : inst.fp_binop_params().ftype == 1;
+            from_entry &= ~writes;
+            if (scalar) {
                 zero_above_d |= writes;
                 if (!dbl) zero_above_s |= writes;
             }
@@ -267,6 +286,21 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
     if (skip && (boundary || count > capacity)) return false;
     vec_allocator_active_ = !skip;
     vec_cache_active_ = true;
+    // On every pass but the first, a loop's own last write has cleared the
+    // bits above its accumulator. The entry checks them for the first pass;
+    // a loop that failed the check keeps its copies.
+    const auto& last = block.insts.back();
+    const bool repeats = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT) &&
+                         last.branch_target() == block.start_pc;
+    entry_acc_s &= zero_above_s;
+    entry_acc_d &= zero_above_d;
+    if ((entry_acc_s | entry_acc_d) && repeats && !skip && !recording_ && !dbg().jit_verify && !dbg().no_selfloop &&
+        !core_->unclean_accumulators_.may_contain(block.start_pc)) {
+        loop_acc_s_ = entry_acc_s;
+        loop_acc_d_ = entry_acc_d;
+        for (int v = 0; v < 32; ++v)
+            if ((entry_acc_s | entry_acc_d) >> v & 1) effects_by_op[first_update[v]].forward_acc = true;
+    }
     // Preserve the complete layout when it fits. Under pressure reserve
     // only the demand slots this block's simultaneous operands require.
     // A common broadcast source can leave twelve loop-carried pins; a
@@ -296,10 +330,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
         // operands and next use. Helpers and loop tails are conservatively
         // charged full publication; entry-layout copies can cost less.
         // This is a bounded static heuristic, not a runtime layout search.
-        const auto& last = block.insts.back();
-        const bool loop = (last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO ||
-                           last.op == IROp::BRCOND_BIT || last.op == IROp::BRCOND_FALLTHRU) &&
-                          last.branch_target() == block.start_pc;
+        const bool loop = repeats || (last.op == IROp::BRCOND_FALLTHRU && last.branch_target() == block.start_pc);
         auto estimate = [&](int fixed_count) {
             bool mapped[32] = {}, valid[32] = {}, dirty[32] = {}, fixed[32] = {};
             unsigned cost = 2 * fixed_count;
@@ -563,6 +594,8 @@ void FrostJIT::vec_cache_reset() {
     vec_packed_fp_ = false;
     vec_allocator_active_ = false;
     vec_fixed_count_ = 0;
+    loop_acc_s_ = loop_acc_d_ = 0;
+    accumulator_jcc_ = SIZE_MAX;
     vec_evictions_ = vec_reloads_ = vec_spills_ = 0;
     for (auto& uses : vec_uses_) uses.clear();
     fp_cache_active_ = false;
@@ -610,6 +643,62 @@ void FrostJIT::vec_emit_prologue_loads() {
                         vec_written_this_block_[v];
         vec_valid_[v] = true;
     }
+}
+
+// ── Loop accumulators ──────────────────────────────────────────────────
+// `s += a[i] * b[i]` updates its register in place, which needs the bits above the value to be zero (vec_cache_may_enable). The loop's own
+// write sees to that from the second pass on. For the first, the entry tests them: bits 127:32 of a single, 127:64 of a double. Nothing
+// is live in XMM0-2 or RFLAGS here. A vector left in the register fails the test. The loop is then translated again with a copy per update.
+void FrostJIT::emit_accumulator_check() {
+    const uint32_t accumulators = loop_acc_s_ | loop_acc_d_;
+    if (!accumulators) return;
+    bool first = true;
+    for (int v = 0; v < 32; ++v) {
+        if (!(accumulators >> v & 1)) continue;
+        int xmm = vec_xmm(v);
+        if (xmm < 0) load_v16(xmm = 1, v);  // the entry layout had no slot left for it
+        const int upper = first ? 0 : 1;
+        emit_vex3(1, false, upper, 1, 3, xmm, true, 0x73);          // vpsrldq upper, xmm, 4 or 8
+        emit_byte(loop_acc_s_ >> v & 1 ? 4 : 8);
+        if (!first) emit_vex3(1, false, 0, 1, 0, 1, true, 0xEB);    // vpor xmm0, xmm0, xmm1
+        first = false;
+    }
+    emit_vex3(2, false, 0, 1, 0, 0, true, 0x17);                    // vptest xmm0, xmm0
+    accumulator_jcc_ = emit_jcc_rel32_placeholder(5);               // jne
+    core_->accumulator_loops.fetch_add(1, std::memory_order_relaxed);
+}
+extern "C" void jit_unclean_accumulator(FrostJIT* jit, uint64_t pc) { jit->unclean_accumulator(pc); }
+// The out-of-line half, like emit_carry_trip_stub: nothing has run, so the block gives up its entry and returns at its own pc.
+void FrostJIT::emit_accumulator_stub(uint64_t start_pc) {
+    if (accumulator_jcc_ == SIZE_MAX) return;
+    patch_jcc_rel32(accumulator_jcc_, static_cast<int32_t>(code_buf_used_ - (accumulator_jcc_ + 6)));
+    const bool calls_out = block_calls_out_;  // the helper reads no cpu.pc
+    emit_mov_imm64(RDI, reinterpret_cast<uint64_t>(core_));
+    emit_mov_imm64(RSI, start_pc);
+    emit_call_aligned(reinterpret_cast<void*>(&jit_unclean_accumulator), 0, false);
+    block_calls_out_ = calls_out;
+    emit_mov_imm_to_rax(start_pc);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    emit_frame_return(false);
+}
+// Threads that failed the check together each retire the block: leaving one in place that fails again would never get past its entry.
+void FrostJIT::unclean_accumulator(uint64_t pc) {
+    lock_table();
+    std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
+    unclean_accumulators_.add(pc);
+    accumulator_retries.fetch_add(1, std::memory_order_relaxed);
+    log_invalidation_for_compiles(pc, pc + 4);
+    retire_for_retranslation_locked(pc);
+}
+// The NaN test and the commit of a result that is already in its register, with the old value in XMM0. The cold step puts that back
+// before it publishes the guest state.
+void FrostJIT::finish_accumulator(const IRInst& inst, int xmm, bool is_double) {
+    emit_fp_ucomis(is_double, xmm, xmm);
+    const size_t special = emit_jcc_rel32_placeholder(0xA);
+    vec_cache_mark_dirty(inst.dest);
+    DeferredFpStep step{inst, special, code_buf_used_, capture_guard_state()};
+    step.restore_acc = xmm;
+    deferred_fp_steps_.push_back(std::move(step));
 }
 
 void FrostJIT::vec_cache_writeback_all(bool clear_flags) {
@@ -763,7 +852,7 @@ int FrostJIT::fp_resolve_operand(int vreg, int scratch, bool is_double) {
 
 // Both operands in scratch XMM0-2 take the SSE form, which needs dest == x, so x is copied first when it isn't. A cached
 // operand (XMM3-15) takes VEX.LIG, which names three registers; a block that caches registers needs FMA3, so AVX is there.
-// The bits above the result then come from x, an input the op waits for anyway, and no consumer reads them.
+// The bits above the result then come from x, an input the op waits for anyway. Only an accumulator updated in place counts on them.
 void FrostJIT::emit_fp_scalar(uint8_t opcode, bool is_double, int dest, int x, int y) {
     if (x < 3 && y < 3) {
         if (dest != x) {

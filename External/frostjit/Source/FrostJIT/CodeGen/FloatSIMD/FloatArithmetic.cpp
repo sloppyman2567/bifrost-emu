@@ -209,7 +209,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             GprScope regs(*this);
             const int bits = opc == 8 || opc == 0xD ? regs.scratch() : -1;
             // A cached operand is read where it is; another is loaded into XMM0 (src1) or XMM1 (src2, or its element
-            // for FMUL/FMULX by element). The result is built in XMM0.
+            // for FMUL/FMULX by element). The result is built in XMM0, but an accumulator's in its own register.
             const int a = fp_resolve_operand(inst.src1, 0, is_double);
             int b = 1;
             if (bp.lane > 0) fp_load_lane(1, inst.src2, bp.lane, is_double);
@@ -232,6 +232,14 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 default:
                     emit_call_interp(inst.arm_pc, false);
                     return true;
+            }
+            // An accumulator is updated where it is, as FMADD's is (Dispatch.cpp): VEX takes the bits above the result
+            // from the first operand, which has zeros there. Only an addition or a multiplication has it second.
+            if (const int xd = accumulator_xmm(inst); xd >= 0) {
+                fp_load_operand(0, inst.dest, is_double);
+                emit_fp_scalar(sse_op, is_double, xd, xd, inst.src1 == inst.dest ? b : a);
+                finish_accumulator(inst, xd, is_double);
+                return true;
             }
             const bool minmax = opc >= 4 && opc <= 7;
             size_t unordered = 0;

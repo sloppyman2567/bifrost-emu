@@ -64,7 +64,7 @@ struct DeferredExits {
         size_t branch, resume;
         GuardState state;
         size_t extra = 0;  // a second branch to the same step (scalar min/max), 0 when unused
-        int restore_acc = -1; // in-place scalar FMA saved the old pin in XMM0
+        int restore_acc = -1; // an accumulator updated in place: its old value is in XMM0 (finish_accumulator)
         unsigned replay_count = 0; // replay the original guarded sequence on an exceptional result
     };
     std::vector<DeferredFpStep> deferred_fp_steps_;

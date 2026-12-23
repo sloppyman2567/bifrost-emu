@@ -2,6 +2,40 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Loops add up in one float register (2026-12-23)
+
+A loop like `s += a[i] * b[i]` computed each sum in XMM0 and moved it back (`xorps; movss`, or `movq` for a double). That move waits for the sum and
+the next pass waits for the move. The in-place FMA of 2026-12-17 needed a write earlier in the same block to know that the bits above the
+accumulator are zero, and a loop with one update per pass has none. `vec_cache_may_enable` now also takes that from the loop's own last write, and
+the entry tests the bits for the first pass (`vpsrldq; vptest; jne`). FADD, FSUB, FMUL and FDIV use the same path. They had no in-place form.
+
+A failed test retires the block, and its next translation copies as before. Running only the first pass the old way was the first idea. It needs either
+a second copy of the body or an interpreted pass at every such entry, and none of the programs below ever failed the test.
+
+One pass of the emitted plain sum, copied into a C program and timed at 16 code placements, Ryzen 7 5800X3D: single 0.918 to 0.690 ns (median), double
+1.351 to 0.687 ns. A few placements stay at 0.90 ns, so one run of one binary can show almost no gain. Loops of one or two passes: no clear change.
+Four passes: FMA 6% faster, a plain sum about 5% slower at the one placement tried.
+
+User time against the build before, alternating pairs, one thread. "Loops" is how many loops were compiled in place; no entry test failed.
+
+| Program | Loops | Change (median) | Range |
+|---|---:|---:|---|
+| CoreMark-Pro `nnet_test`, 6 pairs | 5 | -12.5% | -14.6% to -11.2% |
+| CoreMark-Pro `loops-all-mid-10k-sp`, 6 pairs | 12 | -4.2% | -5.2% to -2.9% |
+| `bench_matrix`, 6 pairs of 0.05 s | 2 | -10.6% | -15.5% to -1.8% |
+| CoreMark-Pro `linear_alg-mid-100x100-sp`, 9 pairs | 2 | +1.0% | -1.6% to +4.8% |
+| CoreMark-Pro `radix2-big-64k`, 6 pairs | 1 | +0.2% | -1.8% to +1.5% |
+
+`jit_fp_accumulator` gives the same results on QEMU, the interpreter and the JIT. Five broken builds each fail it: no entry test, a test that skips bits
+63:32, no restore before the NaN step, a wrong operand for a swapped addition, and a swapped subtraction.
+
+A throwaway fuzzer ran random loops of scalar and vector operations over special values, rounding modes and early exits, and compared all 128 bits
+of eight registers with QEMU: 14 seeds, 98,000 runs, no difference. The build without the restore differed on each of the eight seeds it was given.
+
+CoreMark `-O2` is unchanged (0.0%, 6 pairs, -1.5% to +1.1%). Passed: `verify_jit` (122 differential, 20 threaded), `test-frost-cpu`, `test-frost-run`
+(110 fixtures), the effects and include checks, 135 `jit`, `fma`, `simd`, `fp`, `fcvt`, `neon` and thread entries (`jit_mt_publication` timed out while other
+jobs filled the CPU, and passed twice alone), and `sequence_fuzz.py` with random FPCR. Not run: the full suite, games, Android apps, another CPU.
+
 ## Single-threaded loops read a page that a request locks (2026-12-22)
 
 The epoch poll of 2026-12-18 cost CoreMark about 5% (measured by removing it: -4.9% cycles) and was what 2.1.0 lost against 2.0.1. A backward

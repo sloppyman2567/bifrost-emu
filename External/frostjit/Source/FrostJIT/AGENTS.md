@@ -432,11 +432,18 @@ A new history section can make an older "not measured" or "next section" line wr
 - Standalone indexed packed FMA may broadcast into the tentative result and add the
   old pinned accumulator as a source. The guard still sees the scratch result, and the
   original operands survive a cold replay. `jit_simd_fp_indexed` covers active lowering.
-- Scalar FMA3 can update Va in place only with the demand allocator and a same-block
-  proof that bits above the result are zero. `vec_cache_may_enable` drops that proof
-  on unknown effects and tracks S and D separately. Keep XMM0 intact until the NaN
-  branch. `flush_deferred_fp_steps` restores the saved pin before publishing guest
-  state. `jit_fma` checks aliases, a D-to-S transition and an invalid operation.
+- A scalar accumulator (`scalar_accumulator`: FMADD and its variants, FADD, FSUB, FMUL, FDIV) is updated in place only with
+  the demand allocator and a proof that the bits above the result are zero (`forward_acc`). `vec_cache_may_enable` drops that
+  proof on unknown effects and tracks S and D separately. Its source is an earlier write in the block or, in a self-loop, the
+  loop's own last write: then `emit_accumulator_check` tests the bits at the entry, so every way to the body start that is not
+  the terminal back edge must pass that test. Keep XMM0 intact until the NaN branch; `flush_deferred_fp_steps` restores the
+  saved pin before publishing guest state. A VEX result takes its upper bits from the first source, so only FADD and FMUL may
+  swap their operands to put the accumulator there.
+- A failed entry check retires the block and adds its pc to `unclean_accumulators_`; the loop then copies for good. It must
+  always retire: a block left in place would fail again without running. Differential replay (`BIFROST_JIT_VERIFY`) and
+  recording compiles don't use the loop's proof. `jit_fma` checks aliases, a D-to-S transition and an invalid operation;
+  `jit_fp_accumulator` covers the loops, on threads too. Its default run reaches the in-place form (the NaN restore) and
+  `leftovers` the entry check: a test of one says nothing about the other.
 - Signed GPR-source fixed conversion uses the allocator's register directly. A full vector
   result can use the exact scale as the upper-lane source of VEX scalar multiply: MOVD/MOVQ
   already cleared those bits. Keep the lo-only cache's separate architectural high-half write.

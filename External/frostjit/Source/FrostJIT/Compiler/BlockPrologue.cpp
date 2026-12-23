@@ -178,6 +178,7 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
         }
     }
     vec_emit_prologue_loads();
+    emit_accumulator_check();
     pin_guest_registers(b);
     emit_loop_entry(b);
 }

@@ -20,7 +20,7 @@ needs_bifrost=(
     jit_disk_cache_relocated
 )
 # Arguments that skip the part of a fixture that needs signal delivery.
-declare -A fixture_args=([jit_android_semantics]=no-trap [jit_neon_struct]=no-fault)
+declare -A fixture_args=([jit_android_semantics]=no-trap [jit_neon_struct]=no-fault [jit_fp_accumulator]=no-fault)
 
 logs=$(mktemp -d)
 trap 'rm -rf -- "$logs"' EXIT

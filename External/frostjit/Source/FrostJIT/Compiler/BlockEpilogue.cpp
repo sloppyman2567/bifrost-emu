@@ -161,6 +161,7 @@ void FrostJIT::emit_block_cold_code(BlockBuild& b) {
     flush_deferred_fp_steps();
     flush_deferred_side_exits();
     emit_carry_trip_stub(b.start_pc);
+    emit_accumulator_stub(b.start_pc);
     // The chain entry to publish (see chain_entry_pc_off_). A block that
     // called out without the inline PC store gets it here, ahead of a jump
     // to the plain entry.

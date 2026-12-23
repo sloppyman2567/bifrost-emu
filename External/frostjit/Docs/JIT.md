@@ -223,8 +223,10 @@ The inline LD2–LD4 and ST2–ST4 emitters reserve only the address and
 shuffle-mask registers after the check. A single packed FMA keeps live
 integer registers when saving NZCV, including across a NaN fallback.
 Indexed packed FMA takes the old accumulator directly from its pin.
-Scalar FMA can update its accumulator in place when an earlier scalar operation
-cleared all bits above the result. A NaN exit restores the saved accumulator
+A scalar FMA, FADD, FSUB, FMUL or FDIV that updates one register does it in place when the bits
+above the value are zero. An earlier scalar operation in the block shows that, or in a loop the
+previous pass. For a loop's first pass the entry checks the bits. If a vector is left there, the
+block is translated again and copies the result on every pass. A NaN exit restores the old value
 before the interpreter reads it.
 Signed integer-to-float conversions read a GPR in place. Scalar SIMD
 inputs and unsigned W inputs use an allocated temporary, which can also
