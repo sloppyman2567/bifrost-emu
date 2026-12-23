@@ -6,10 +6,14 @@ The AppImage carries everything it runs: its own Python with PySide6 for this wi
 for apksigner, debugfs and readelf for the image. They go to <prefix>/share/bifrost/runtime, where the `asgard` command
 and Scripts/Android/android_paths.py look for them.
 
-An install this AppImage made is recorded in <prefix>/share/bifrost/appimage-install.json (commit, commit date, runtime
-stamp; BUILD.json in the AppImage holds its own). An update starts the staging tree from the installed Android framework,
-ART and microG, so the image is downloaded again only when the scripts pin another one; the runtime is copied again only
-when its stamp changed.
+An install this AppImage made is recorded in <prefix>/share/bifrost/appimage-install.json (commit, commit date, stamps of
+the runtime and of Asgard; BUILD.json in the AppImage holds its own). An update leaves Asgard alone when its stamp is the
+same. Otherwise it starts the staging tree from the installed Android framework, ART and microG, so the image is downloaded
+again only when the scripts pin another one. The runtime is copied again only when its stamp changed.
+
+The window works with a gamepad, through the app library's own android_gamepad.py, and with the arrow keys, Enter and Esc,
+which is what Steam sends for a Steam Deck's buttons on the desktop. It asks its questions in the same window: Steam's Game
+Mode shows one window at a time.
 
   installer.py               opens the window (the terminal mode without a display)
   installer.py --cli [--yes] [--prefix DIR] [--no-asgard]
@@ -77,6 +81,45 @@ def file_sha256(path):
         return None
 
 
+def write_json(path, value):
+    """Replace `path` whole, so that nobody reads half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".new")
+    temporary.write_text(json.dumps(value) + "\n")
+    os.replace(temporary, path)
+
+
+def asgard_stamp(tree):
+    """A fingerprint of the Asgard files in `tree`; build-appimage.sh puts the payload's in BUILD.json. Two releases with the
+    same one carry the same Asgard. The adapters' manifest also has a digest of what they were built from, which includes
+    Bifrost's version number: that field is left out, or no two releases would ever be the same."""
+    stamp, tree = hashlib.sha256(), Path(tree)
+    for path in sorted(tree.rglob("*")):
+        name = path.relative_to(tree).as_posix()
+        if "__pycache__" in name or (path.is_dir() and not path.is_symlink()):
+            continue
+        if path.is_symlink():
+            content = "-> " + os.readlink(path)
+        elif name == "build/android-adapters/adapters.json":
+            content = json.dumps({**json.loads(path.read_text()), "inputs": None}, sort_keys=True)
+        else:
+            with path.open("rb") as stream:
+                content = hashlib.file_digest(stream, "sha256").hexdigest() + " x" * os.access(path, os.X_OK)
+        stamp.update(f"{name}\0{content}\n".encode())
+    return stamp.hexdigest()[:16]
+
+
+def asgard_unchanged(prefix):
+    """Whether an update can leave the Asgard in `prefix` as it is: this AppImage put it there, whole, and carries the same
+    one. Installing the same build again copies it anyway, which is how to repair it."""
+    record, marker = load_json(prefix / RECORD, {}), load_json(prefix / ASGARD_MARKER, {})
+    pair = (marker.get("emulator") or {}).get("sha256")      # the emulator that Asgard was installed with
+    return bool(BUILD.get("asgard_stamp") and record.get("asgard_stamp") == BUILD["asgard_stamp"]
+                and record.get("revision") != BUILD.get("revision")
+                and marker.get("complete") and not marker.get("source_revision")
+                and pair and pair == record.get("emulator"))
+
+
 def label(version, revision):
     return f"{version} ({revision})" if revision else version
 
@@ -89,10 +132,12 @@ def duration(seconds):
 
 def survey(prefix):
     """What is installed in `prefix` and how this AppImage compares: state is new, current, outdated, newer (the install
-    is newer than this AppImage) or source (made from a checkout or a package; it cannot be dated without git)."""
+    is newer than this AppImage) or source (made from a checkout or a package; it cannot be dated without git).
+    unchanged: the Asgard there is the one this AppImage carries, so an update leaves it alone."""
     prefix = Path(prefix).expanduser()
     record = load_json(prefix / RECORD, None)
     asgard = (prefix / ASGARD_MARKER).is_file()
+    unchanged = asgard_unchanged(prefix)
     mine = label(VERSION, BUILD.get("revision"))
     # Built from source since this installer ran (`make bootstrap`, `make install` or install-asgard.py from a checkout):
     # the emulator is not the one it installed, or the Asgard marker names a checkout's revision (installs from this
@@ -105,18 +150,18 @@ def survey(prefix):
         theirs = label(record.get("version", "?"), record.get("revision"))
         asgard = asgard or bool(record.get("asgard"))
         if record.get("revision") and record.get("revision") == BUILD.get("revision"):
-            return dict(installed=record.get("version", "?"), state="current", asgard=asgard,
+            return dict(installed=record.get("version", "?"), state="current", asgard=asgard, unchanged=unchanged,
                         summary=f"bifrost-emu {theirs} is installed here and up to date.")
         if record.get("committed", 0) > BUILD.get("committed", 0):
-            return dict(installed=record.get("version", "?"), state="newer", asgard=asgard,
+            return dict(installed=record.get("version", "?"), state="newer", asgard=asgard, unchanged=unchanged,
                         summary=f"bifrost-emu {theirs} is installed here, which is newer than this AppImage ({mine}).")
-        return dict(installed=record.get("version", "?"), state="outdated", asgard=asgard,
+        return dict(installed=record.get("version", "?"), state="outdated", asgard=asgard, unchanged=unchanged,
                     summary=f"bifrost-emu {theirs} is installed here and out of date: this AppImage has {mine}.")
     if asgard or (prefix / "bin/bifrost-emu").is_file():
         what = f"made from source ({source_revision})" if source_revision else "made from source or another installer"
-        return dict(state="source", asgard=asgard,
+        return dict(state="source", asgard=asgard, unchanged=unchanged,
                     summary=f"An install {what} is here. Update replaces it with this AppImage's {mine}.")
-    return dict(state="new", asgard=True, summary=f"Nothing is installed here yet. This installs bifrost-emu {mine}.")
+    return dict(state="new", asgard=True, unchanged=False, summary=f"Nothing is installed here yet. This installs bifrost-emu {mine}.")
 
 
 def space_estimate(prefix, asgard):
@@ -220,6 +265,7 @@ class Installer:
         self.log, self.status = log, status or (lambda text: None)
         self.phase = phase or (lambda title: None)
         self.stopping, self.process, self.lock = threading.Event(), None, threading.Lock()
+        self.kept_asgard = self.new_runtime = False      # what install() did, for the closing message
 
     @property
     def runtime(self):
@@ -346,6 +392,7 @@ class Installer:
         if complete and BUILD.get("runtime") and record.get("runtime") == BUILD.get("runtime"):
             self.log("The bundled Python, Java and tools are unchanged")
             return
+        self.new_runtime = True
         self.step("Copying Python, Java and the setup tools")
         self.log(f"Installing them in {self.runtime}")
         for part in ("python", "java", "tools"):
@@ -354,8 +401,11 @@ class Installer:
     def install_asgard(self):
         stage, installed = stage_dir(), self.prefix / "share/bifrost/asgard"
         update = (installed / ".asgard-install").is_file()
+        stamp = BUILD.get("asgard_stamp")
+        same = stamp and load_json(self.prefix / RECORD, {}).get("asgard_stamp") == stamp      # a repair, not an update
         name = "Asgard (Android app library)"
-        self.step(f"Updating {name}" if update else "Copying Asgard's setup files")
+        title = f"{'Reinstalling' if same else 'Updating'} {name}" if update else f"Installing {name}"
+        self.step(title if update else "Copying Asgard's setup files")
         self.log(f"Staging files in {stage}")
         stage.mkdir(parents=True, exist_ok=True)
         # The scripts, tools and prebuilt parts come from this AppImage every time; what the steps below download or
@@ -386,11 +436,19 @@ class Installer:
             self.run(python, "Tools/Android/android_art.py", "--replace-obsolete", cwd=stage)
         self.run(python, "Tools/Android/android_microg.py", cwd=stage)
         self.run(python, "Scripts/Setup/install-asgard.py", "--prefix", self.prefix, "--no-build", cwd=stage,
-                 title=f"Updating {name}" if update else f"Installing {name}")
+                 title=title)
         self.check_stopped()
         self.write_entry()
         self.log(f"Removing the staging copy in {stage}")
         shutil.rmtree(stage, ignore_errors=True)
+
+    def keep_asgard(self):
+        """Leave Asgard's files alone, and note in its marker that it now belongs with the new emulator: `asgard` warns when
+        the two are of different installs (Scripts/Android/android_pairing.py)."""
+        self.log("Asgard hasn't changed in this version, so it stays as it is.")
+        binary, marker = self.prefix / "bin/bifrost-emu", self.prefix / ASGARD_MARKER
+        write_json(marker, {**load_json(marker, {}), "emulator": {"sha256": file_sha256(binary), "path": str(binary)}})
+        self.write_entry()
 
     def write_entry(self):
         icon = self.prefix / "share/icons/hicolor/scalable/apps/bifrost-emu.svg"
@@ -404,22 +462,24 @@ class Installer:
         self.log(f"Added '{entry.stem}' to the application menu")
 
     def write_record(self):
-        record = self.prefix / RECORD
-        record.parent.mkdir(parents=True, exist_ok=True)
-        temporary = record.with_name(record.name + ".new")
-        temporary.write_text(json.dumps({**BUILD, "asgard": self.asgard or (self.prefix / ASGARD_MARKER).is_file(),
-                                         "emulator": file_sha256(self.prefix / "bin/bifrost-emu"),
-                                         "updated_at": int(time.time())}) + "\n")
-        os.replace(temporary, record)
+        # An older Asgard that was left out of this update keeps no stamp: the next update brings it along whole.
+        stamp = BUILD.get("asgard_stamp") if self.asgard or self.kept_asgard else None
+        write_json(self.prefix / RECORD, {**BUILD, "asgard": self.asgard or (self.prefix / ASGARD_MARKER).is_file(),
+                                          "asgard_stamp": stamp,
+                                          "emulator": file_sha256(self.prefix / "bin/bifrost-emu"),
+                                          "updated_at": int(time.time())})
 
     def install(self):
         self.check_stopped()
         self.step("Updating Bifrost" if (self.prefix / "bin/bifrost-emu").is_file() else "Installing Bifrost")
         self.check_prefix()
+        self.kept_asgard = asgard_unchanged(self.prefix)
         self.install_emulator()
         self.check_stopped()
         self.install_runtime()
-        if self.asgard:
+        if self.kept_asgard:
+            self.keep_asgard()
+        elif self.asgard:
             self.install_asgard()
         self.check_stopped()
         self.write_record()
@@ -490,7 +550,9 @@ def terminal(args):
     print(found["summary"])
     for note in other_installs(args.prefix):
         print("Note: " + note)
-    if installer.asgard:
+    if found["unchanged"]:
+        print("Asgard (Android apps) hasn't changed in this version, so it stays as it is.")
+    elif installer.asgard:
         print("Asgard (Android apps) is included" + (": the first install downloads the LineageOS image, about 1.1 GB."
                                                      if found["state"] == "new" else "."))
     question, default = QUESTIONS[found["state"]]
@@ -505,11 +567,22 @@ def terminal(args):
     return stopping(installer.install)
 
 
+def gamepad_module():
+    """The app library's gamepad control, from the Asgard this AppImage carries, or None."""
+    sys.path.insert(0, str(PAYLOAD / "asgard/Scripts/Android"))
+    try:
+        import android_gamepad
+    except ImportError as error:
+        print(f"Gamepad control is off: {error}", file=sys.stderr)
+        return None
+    return android_gamepad
+
+
 def window(args):
-    from PySide6.QtCore import Qt, QThread, QTimer, Signal
+    from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
     from PySide6.QtGui import QFont, QIcon
-    from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                                   QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QVBoxLayout, QWidget)
+    from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+                                   QProgressBar, QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
     class Worker(QThread):
         line, progress, phase = Signal(str), Signal(str), Signal(str)
@@ -535,7 +608,8 @@ def window(args):
     class Window(QWidget):
         worker = None
         prefix = None
-        has_asgard = False
+        has_asgard = keeps_asgard = False
+        pad_reader = None       # android_gamepad.connect sets it
 
         def closeEvent(self, event):
             if self.worker is not None:
@@ -543,8 +617,42 @@ def window(args):
             else:
                 super().closeEvent(event)
 
+        def resizeEvent(self, event):
+            side = max(26, (self.width() - 720) // 2)      # a readable column in a wide window
+            layout.setContentsMargins(side, 24, side, 20)
+            super().resizeEvent(event)
+
+        def pad_action(self, action):
+            return steer(action, "pad")
+
+        def pad_status(self, name):
+            show_hints()
+            if name and self.worker is None and not decline.isVisible():
+                focus_main()
+
+    class Keys(QObject):
+        """The pad's steering for the arrow keys, Enter and Esc."""
+        actions = {Qt.Key.Key_Up: "up", Qt.Key.Key_Down: "down", Qt.Key.Key_Left: "left", Qt.Key.Key_Right: "right",
+                   Qt.Key.Key_Return: "accept", Qt.Key.Key_Enter: "accept", Qt.Key.Key_Escape: "back"}
+
+        def eventFilter(self, watched, event):
+            if event.type() != QEvent.Type.KeyPress:
+                return False
+            action = self.actions.get(Qt.Key(event.key()))
+            if action is None or (watched is folder and action in ("left", "right", "accept")):
+                return False
+            if event.isAutoRepeat() and action in ("accept", "back"):
+                return True
+            return steer(action, "key")
+
     application = QApplication(sys.argv[:1])
     application.setApplicationName("Bifrost installer")
+    pads = gamepad_module()
+    playing = pads is not None and pads.in_game_mode()
+    if playing:         # read from a sofa, or on a small screen
+        font = application.font()
+        font.setPointSizeF(font.pointSizeF() * 1.3)
+        application.setFont(font)
     icon = QIcon(str(APPDIR / "bifrost-emu-icon.svg"))
     application.setWindowIcon(icon)
     root = Window()
@@ -624,6 +732,9 @@ def window(args):
     options.addWidget(space)
     layout.addWidget(setup)
 
+    question = text()
+    question.hide()
+    layout.addWidget(question)
     steps, finished_steps = StepList(), text(secondary=True)
     stage = text(scale=1.12, bold=True)
     bar = QProgressBar()
@@ -650,30 +761,107 @@ def window(args):
     remove = QPushButton("Uninstall…")
     close = QPushButton("Close")
     stop = QPushButton("Stop")
-    stop.hide()
-    install = QPushButton("Install")
-    install.setObjectName("primary")
+    decline = QPushButton("Cancel")
+    agree, install = QPushButton(), QPushButton("Install")
+    for button in (agree, install):
+        button.setObjectName("primary")
+    for button in (stop, decline, agree):
+        button.hide()
     install.setDefault(True)
     buttons.addWidget(details)
     buttons.addStretch()
-    for button in (remove, close, stop, install):
+    bottom = (details, remove, close, stop, decline, agree, install)
+    for button in bottom[1:]:
         buttons.addWidget(button)
     layout.addLayout(buttons)
+    hints = text(secondary=True)
+    hints.setAlignment(Qt.AlignmentFlag.AlignRight)
+    hints.hide()
+    layout.addWidget(hints)
+
+    def fit(least=0):
+        """The height follows what the window shows. Full screen keeps its size."""
+        if not root.isFullScreen():
+            root.resize(root.width(), max(least, root.sizeHint().height()))
+
+    def usable(widget):
+        return widget.isVisible() and widget.isEnabled()
+
+    def focus_main():
+        """Put the focus on the button people want next. While something runs that is not Stop, which a second press of the
+        button that started it would hit."""
+        for button in (decline, install, close, details):
+            if usable(button):
+                button.setFocus(Qt.FocusReason.OtherFocusReason)
+                break
+        show_hints()
+
+    def show_hints():
+        reader = root.pad_reader
+        hints.setVisible(bool(reader and reader.connected))
+        if hints.isVisible():
+            back = "Cancel" if decline.isVisible() else "" if root.worker else "Close"
+            hints.setText(reader.label(pads.SOUTH, "A") + "  Select"
+                          + (f"      {reader.label(pads.EAST, 'B')}  {back}" if back else ""))
+
+    pressed = ("", "", 0.0)
+
+    def steer(action, source):
+        """What a pad action, or the key that stands for it, does here. True when it was for this window: a file dialog in
+        front of it gets the keys itself."""
+        nonlocal pressed
+        if application.activePopupWidget() or application.activeModalWidget():
+            return False
+        # On a Steam Deck's desktop one press can come twice, as Steam's key and from the pad itself.
+        last, pressed = pressed, (action, source, time.monotonic())
+        if last[0] == action and last[1] != source and pressed[2] - last[2] < 0.1:
+            return True
+        rows = [row for row in ([android], [emulator], [browse], [*bottom]) if any(map(usable, row))]
+        focus = application.focusWidget()
+        focus = browse if focus is folder else focus
+        at = next((index for index, row in enumerate(rows) if focus in row and usable(focus)), None)
+        if action == "back":
+            if decline.isVisible():
+                decline.click()
+            elif root.worker is None:
+                root.close()
+        elif action in ("page_up", "page_down"):
+            bar = log.verticalScrollBar()
+            bar.setValue(bar.value() + (1 if action == "page_down" else -1) * bar.pageStep())
+        elif at is None:
+            if action in ("accept", "up", "down", "left", "right"):
+                focus_main()
+        elif action == "accept":
+            focus.click()
+        elif action in ("up", "down"):
+            to = at + (1 if action == "down" else -1)
+            if to == len(rows) - 1 and to != at:
+                focus_main()
+            elif 0 <= to < len(rows):
+                rows[to][0].setFocus(Qt.FocusReason.TabFocusReason)
+        elif action in ("left", "right"):
+            row = [widget for widget in rows[at] if usable(widget)]
+            to = row.index(focus) + (1 if action == "right" else -1)
+            if 0 <= to < len(row):
+                row[to].setFocus(Qt.FocusReason.TabFocusReason)
+        return True
 
     def toggle_details(show):
         details.setText("Hide details" if show else "Show details")
         log.setVisible(show)
-        root.resize(root.width(), root.sizeHint().height())
+        fit()
 
     def check_space():
-        if root.has_asgard:
+        if root.keeps_asgard:
+            description.setText("Asgard hasn’t changed in this version, so only Bifrost is updated.")
+        elif root.has_asgard:
             description.setText("Setup reuses your existing Android files when possible." if android.isChecked() else
                                 "Your existing Asgard installation won’t be updated.")
         else:
             description.setText("Asgard adds a game library. The first setup downloads Android (1.1 GB) and unpacks it."
                                 if android.isChecked() else "Skip the Android download and run ARM64 Linux apps from a terminal.")
         try:
-            summary, low = space_estimate(folder.text(), android.isChecked())
+            summary, low = space_estimate(folder.text(), android.isChecked() and not root.keeps_asgard)
         except (OSError, RuntimeError) as error:
             space.setText(f"Couldn’t check disk space. {error}")
             return True
@@ -706,6 +894,7 @@ def window(args):
         install.setEnabled(True)
         remove.setVisible(kind != "new")
         root.has_asgard = kind != "new" and found["asgard"]
+        root.keeps_asgard = found["unchanged"]
         if root.prefix != prefix:
             root.prefix = prefix
             (android if found["asgard"] and not args.no_asgard else emulator).setChecked(True)
@@ -715,7 +904,10 @@ def window(args):
         return found
 
     def choose():
-        chosen = QFileDialog.getExistingDirectory(root, "Install folder", folder.text())
+        options = QFileDialog.Option.ShowDirsOnly
+        if playing or (root.pad_reader and root.pad_reader.connected):     # a pad cannot reach into the desktop's own dialog
+            options |= QFileDialog.Option.DontUseNativeDialog
+        chosen = QFileDialog.getExistingDirectory(root, "Install folder", folder.text(), options)
         if chosen:
             folder.setText(chosen)
             refresh()
@@ -735,7 +927,7 @@ def window(args):
         finished_steps.setText(steps.text(failed))
         finished_steps.setVisible(bool(finished_steps.text()))
         layout.activate()  # the labels' new heights, before the window follows them
-        root.resize(root.width(), max(root.height(), root.sizeHint().height()))
+        fit(root.height())
 
     def begin_step(title):
         steps.begin(title)
@@ -748,26 +940,54 @@ def window(args):
     def tick():
         elapsed.setText(f"{duration(time.monotonic() - started)} elapsed")
 
+    answer = None
+
+    def ask(words, yes, go):
+        """Ask in this window, not in one of its own (see the top of this file). `go` runs when the answer is yes."""
+        nonlocal answer
+        answer = go
+        question.setText(words)
+        agree.setText(yes)
+        for widget in (setup, finished_steps, stage, status, details, remove, close, install):
+            widget.hide()
+        for widget in (question, decline, agree):
+            widget.show()
+        layout.activate()
+        fit()
+        focus_main()
+
+    def settle(agreed):
+        for widget in (question, decline, agree):
+            widget.hide()
+        for widget in (setup, details, close, install):
+            widget.show()
+        refresh()
+        fit()
+        focus_main()
+        if agreed:
+            answer()
+
     def start(uninstall):
-        nonlocal started
         if root.worker is not None:
             return
         found = refresh()
         if not found:
             return
-        question = ""
+        doubts = []
         if uninstall:
-            question = f"Remove Bifrost from {folder.text()}?\n\nInstalled Android games and saves will stay on this PC."
+            title.setText("Uninstall Bifrost")
+            doubts.append(f"Remove Bifrost from {folder.text()}?\n\nInstalled Android games and saves will stay on this PC.")
         elif found["state"] in ("current", "newer"):
-            question = found["summary"] + "\n\n" + QUESTIONS[found["state"]][0]
-        if question and QMessageBox.question(root, "Uninstall" if uninstall else title.text(), question,
-                                             defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-            return
-        if not uninstall and found["space_warning"] and QMessageBox.warning(
-                root, "Check disk space", space.text() + "\n\nCached files may reduce the space required. Continue?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-            return
+            doubts.append(found["summary"] + "\n\n" + QUESTIONS[found["state"]][0])
+        if not uninstall and found["space_warning"]:
+            doubts.append(space.text() + "\n\nCached files may reduce the space required. Continue?")
+        if doubts:
+            ask("\n\n".join(doubts), "Uninstall" if uninstall else install.text(), lambda: begin(uninstall, found))
+        else:
+            begin(uninstall, found)
+
+    def begin(uninstall, found):
+        nonlocal started
         worker = root.worker = Worker(folder.text(), android.isChecked(), uninstall, root.has_asgard)
         worker.line.connect(log.appendPlainText)
         worker.phase.connect(begin_step)
@@ -787,8 +1007,9 @@ def window(args):
         started = time.monotonic()
         tick()
         clock.start()
-        root.resize(root.width(), max(280, root.sizeHint().height()))
+        fit(280)
         worker.start()
+        focus_main()
 
     def cancel():
         if root.worker is None:
@@ -803,7 +1024,7 @@ def window(args):
             subprocess.Popen([str(root.launcher), "launcher"], env=env, start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as error:
-            QMessageBox.warning(root, "Couldn’t open Asgard", str(error))
+            status.setText(f"Couldn’t open Asgard. {error}")
             return
         root.close()
 
@@ -835,7 +1056,12 @@ def window(args):
         else:
             title.setText("Bifrost is ready")
             finished_steps.hide(); stage.hide()
-            if worker.installer.asgard and worker.updating:
+            if worker.installer.kept_asgard:
+                status.setText("Asgard hasn’t changed in this version. "
+                               + ("If it’s open, close and reopen it once. " if worker.installer.new_runtime else
+                                  "Games you start from now on use the new Bifrost. ")
+                               + "Your games and saves are in place.")
+            elif worker.installer.asgard and worker.updating:
                 status.setText("Your games and saves are in place. Close and reopen Asgard to use this version.")
             elif worker.installer.asgard:
                 status.setText("Open Asgard to add a game or pick up where you left off.")
@@ -847,7 +1073,8 @@ def window(args):
             else:
                 status.setText(f"Run ARM64 Linux apps with {worker.installer.prefix / 'bin/bifrost-emu'}.")
         worker.deleteLater()
-        root.resize(root.width(), root.sizeHint().height())
+        fit()
+        focus_main()
 
     started = 0
     browse.clicked.connect(choose)
@@ -857,11 +1084,21 @@ def window(args):
     install.clicked.connect(lambda: start(False))
     remove.clicked.connect(lambda: start(True))
     stop.clicked.connect(cancel)
+    decline.clicked.connect(lambda: settle(False))
+    agree.clicked.connect(lambda: settle(True))
     close.clicked.connect(root.close)
     clock.timeout.connect(tick)
+    keys = Keys(root)
+    for widget in (android, emulator, folder, browse, *bottom):
+        widget.installEventFilter(keys)
     refresh()
     root.resize(570, root.sizeHint().height())
-    root.show()
+    backend = pads.open_backend(PAYLOAD / "lib/bifrost") if pads else None
+    if backend:
+        pads.connect(root, application, backend)
+    elif pads:
+        print("Gamepad control is off: " + pads.STATUS["reason"], file=sys.stderr)
+    root.showFullScreen() if playing else root.show()
     code = application.exec()
     if root.worker is not None:  # the desktop session can exit without a close event
         root.worker.installer.cancel()

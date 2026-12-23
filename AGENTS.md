@@ -86,7 +86,10 @@ graphics/audio adapters.
   `build-appimage.sh`. The installer copies `licenses/` to `<prefix>/share/bifrost/licenses`.
 - Setup tells people only what it really does. A script names long work with `download_progress.announce` where that work
   starts, in a few plain words; the installer's window and the library's setup show it. An update that keeps its Android
-  files lists no Android step.
+  files lists no Android step, and one whose Asgard is the same (`asgard_stamp` in `BUILD.json` and the install record)
+  leaves Asgard alone and says so. A build product in the payload that changes with every version breaks that stamp.
+- The installer's window must work with a gamepad alone (it uses the payload's `android_gamepad.py`): a new button goes into
+  `steer`'s rows, and a question goes through `ask`, never a window of its own.
 - The Android image is unpacked once per setup, however many parts need it: pass `android_media.SystemImage` along, and
   never call `extract_system` for one part.
 - Asgard's Qt code imports through `Scripts/Android/qt_binding.py` (`from qt_binding.QtCore import ...`), never `PyQt6` or

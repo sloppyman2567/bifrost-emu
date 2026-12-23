@@ -134,11 +134,13 @@ chmod 755 "$app/AppRun"
 cp Assets/Branding/bifrost-emu-icon.svg "$app/"
 ln -sf bifrost-emu-icon.svg "$app/.DirIcon"
 echo "$version" > "$app/VERSION"
-# What the installer compares with an existing install: the commit (and its date, which orders two builds) and a stamp of
-# the bundled runtime, which is copied again only when it changed.
+# What the installer compares with an existing install: the commit (and its date, which orders two builds) and stamps of
+# the bundled runtime and of Asgard, which are copied again only when they changed.
 runtime_stamp=$(cd "$app/runtime" && find . -type f -printf '%P %s\n' | LC_ALL=C sort | sha256sum | cut -c1-16)
-printf '{"version": "%s", "revision": "%s", "committed": %s, "runtime": "%s"}\n' "$version" \
-    "$(git rev-parse --short=8 HEAD)" "$(git log -1 --format=%ct HEAD)" "$runtime_stamp" > "$app/BUILD.json"
+asgard_stamp=$("$python" -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import installer
+print(installer.asgard_stamp(sys.argv[2]))' "$app" "$asgard")
+printf '{"version": "%s", "revision": "%s", "committed": %s, "runtime": "%s", "asgard_stamp": "%s"}\n' "$version" \
+    "$(git rev-parse --short=8 HEAD)" "$(git log -1 --format=%ct HEAD)" "$runtime_stamp" "$asgard_stamp" > "$app/BUILD.json"
 cp -a "$out/licenses/." "$app/licenses/"
 cp LICENSE "$app/licenses/bifrost-emu-Unlicense.txt"
 cp -a LICENSES "$app/licenses/bifrost-emu"

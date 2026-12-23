@@ -23,7 +23,9 @@ The installer checks the install folder and the download cache separately if the
 Updates can reuse files and may need less space.
 
 **Show details** opens the log. **Stop** interrupts setup. Start again to resume downloads.
-After a first install, choose **Launch Asgard** to add a game. After an update, close and reopen Asgard.
+After a first install, choose **Launch Asgard** to add a game. After an update, close and reopen Asgard, unless the
+installer says Asgard hasn't changed.
+A controller works too: the D-pad or left stick moves, A selects and B goes back. So do the arrow keys, Enter and Esc.
 Choose **Uninstall** to remove Bifrost. Your Android apps and saves stay on this PC.
 The terminal options are `--cli` and `--uninstall`. Linux libraries are separate.
 

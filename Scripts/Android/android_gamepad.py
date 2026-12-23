@@ -3,7 +3,8 @@
 Qt 6 has no gamepad module, so the launcher reads pads itself. `PadReader` is pure logic (button edges, the
 left stick as a d-pad, held-direction repeat); `Sdl3Backend` feeds it from libSDL3, the library the emulator's
 Android window already needs. `connect` attaches it to the library window, which sees ordinary key events: the
-pad moves focus, opens, backs out and presses buttons the way a keyboard does, in dialogs and menus too.
+pad moves focus, opens, backs out and presses buttons the way a keyboard does, in dialogs and menus too. The
+installer AppImage (Tools/AppImage/installer.py) steers its window with the same code.
 
 Only the window in front reacts. A game started from the launcher reads the same pad, so a button pressed
 there must not also launch, stop or uninstall something here: while no launcher window is active the reader is
@@ -111,10 +112,10 @@ def keys_for(action, kind, modal):
     return []
 
 
-def find_sdl3():
-    # The copy `make bootstrap` builds where the system has none: <prefix>/lib/bifrost beside an installed tree
-    # (<prefix>/share/bifrost/asgard), else the checkout's Tools/sdl3.
-    built = ROOT.parents[2] / "lib/bifrost" if installed() else ROOT / "Tools/sdl3/lib"
+def find_sdl3(bundled=None):
+    # The copy to use where the system has none: `bundled` (the installer AppImage names its own), <prefix>/lib/bifrost
+    # beside an installed tree (<prefix>/share/bifrost/asgard), else the one `make bootstrap` builds in Tools/sdl3.
+    built = bundled or (ROOT.parents[2] / "lib/bifrost" if installed() else ROOT / "Tools/sdl3/lib")
     for name in ("libSDL3.so.0", str(built / "libSDL3.so.0")):
         try:
             return ctypes.CDLL(name)
@@ -126,8 +127,8 @@ def find_sdl3():
 class Sdl3Backend:
     """Connected pads read from libSDL3 (gamepad subsystem only: no window, no video). Raises OSError without SDL3."""
 
-    def __init__(self):
-        library = find_sdl3()
+    def __init__(self, bundled=None):
+        library = find_sdl3(bundled)
         if library is None:
             raise OSError("libSDL3.so.0 was not found")
         pointer, void, boolean = ctypes.c_void_p, None, ctypes.c_bool
@@ -201,14 +202,14 @@ def trace(*parts):
         print("gamepad:", *parts, file=sys.stderr, flush=True)
 
 
-def open_backend():
+def open_backend(bundled=None):
     """An `Sdl3Backend`, or None when SDL3 is missing or has no gamepad support: the launcher then works as before.
-    STATUS["reason"] says why not."""
+    STATUS["reason"] says why not. `bundled` is a folder with an SDL3 of the caller's own (see find_sdl3)."""
     if os.environ.get("BIFROST_NO_GAMEPAD") == "1":
         STATUS["reason"] = "BIFROST_NO_GAMEPAD=1"
         return None
     try:
-        backend = Sdl3Backend()
+        backend = Sdl3Backend(bundled)
     except (OSError, AttributeError) as error:
         STATUS["reason"] = str(error) or type(error).__name__
         return None
