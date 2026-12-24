@@ -81,6 +81,12 @@ static const char *plain(void) { return names[rnd(9)]; }
 enum { SLOTS = 8 };
 static int slot[SLOTS];
 static int fd(void) { return rnd(24) ? slot[rnd(SLOTS)] : (int)PICK(-1, 999, AT_FDCWD); }
+// A closed or O_PATH descriptor and a position before the file are two mistakes in one call. Which one counts depends on the kernel:
+// Linux 7.4 looks at the descriptor first, older ones at the position.
+static int two_mistakes(int f, long at) {
+    const int flags = fcntl(f, F_GETFL);
+    return at < 0 && (flags < 0 || flags & O_PATH);
+}
 static void put(int f) {
     if (f < 0) return;
     const int i = rnd(SLOTS);
@@ -131,8 +137,9 @@ static void files_step(void) {
             r = say(read(f, in, n), "read %d %ld", f, n);
             if (r > 0) printf("  %08x\n", hash(in, r));
             break;
-        case 12: fill(n); say(pwrite(f, out, n, at), "pwrite %d %ld at %ld", f, n, at); break;
+        case 12: if (two_mistakes(f, at)) break; fill(n); say(pwrite(f, out, n, at), "pwrite %d %ld at %ld", f, n, at); break;
         case 13:
+            if (two_mistakes(f, at)) break;
             r = say(pread(f, in, n, at), "pread %d %ld at %ld", f, n, at);
             if (r > 0) printf("  %08x\n", hash(in, r));
             break;
