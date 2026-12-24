@@ -2340,6 +2340,25 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_UP)
         self.assertNotEqual(self.focused(), "QTableWidget")                              # up from the first row leaves too
 
+    def test_the_focus_ring_follows_a_scrolled_page(self):
+        from qt_binding.QtWidgets import QFrame, QScrollArea, QTabWidget
+        window = self.pad_window(layout="desktop")
+        dialog = self.settings_dialog(window)
+        dialog.resize(dialog.width(), 360); self.settle()
+        page = dialog.findChild(QTabWidget).currentWidget()
+        area = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
+        bar = area.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 60)
+        ring = dialog.findChild(QFrame, "focusring")
+        dialog.window_mode.setFocus(); bar.setValue(0); self.settle()
+        before, whole = ring.geometry(), ring.mask().boundingRect().height()
+        bar.setValue(12)
+        self.assertEqual(ring.geometry().top(), before.top() - 12)
+        bar.setValue(bar.maximum())
+        self.assertTrue(ring.isHidden() or ring.mask().boundingRect().height() < whole)     # cut where the page ends
+        bar.setValue(0)
+        self.assertEqual((ring.isVisible(), ring.geometry()), (True, before))
+
     def test_the_pad_saves_and_cancels_the_desktop_settings_dialog(self):
         import android_gamepad as pads
         from qt_binding.QtWidgets import QDialog

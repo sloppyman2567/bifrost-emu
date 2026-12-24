@@ -342,7 +342,8 @@ def focus_ring(dialog):
     """Draw a ring around the widget that has the focus inside `dialog`. Check boxes and combo boxes show no focus of their
     own under the library's stylesheet, and someone steering with a pad cannot tell where they are."""
     from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
-    from qt_binding.QtWidgets import QApplication, QFrame
+    from qt_binding.QtGui import QRegion
+    from qt_binding.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QScrollBar
 
     application = QApplication.instance()
     ring = QFrame(dialog); ring.setObjectName("focusring")
@@ -360,8 +361,15 @@ def focus_ring(dialog):
             widget = application.focusWidget()
             if widget is None or widget is ring or not dialog.isAncestorOf(widget) or not widget.isVisible():
                 ring.hide(); return
-            corner = widget.mapTo(dialog, QPoint(0, 0))
-            ring.setGeometry(QRect(corner, widget.size()).adjusted(-4, -3, 4, 3)); ring.show(); ring.raise_()
+            around = lambda inner: QRect(inner.mapTo(dialog, QPoint(0, 0)), inner.size()).adjusted(-4, -3, 4, 3)
+            frame = seen = around(widget)
+            parent = widget.parentWidget()
+            while parent is not dialog:     # what a scrolled page hides of the widget, it hides of the ring
+                if isinstance(parent, QAbstractScrollArea): seen = seen.intersected(around(parent.viewport()))
+                parent = parent.parentWidget()
+            if seen.isEmpty():
+                ring.hide(); return
+            ring.setGeometry(frame); ring.setMask(QRegion(seen.translated(-frame.topLeft()))); ring.show(); ring.raise_()
         except RuntimeError:
             release()    # the dialog was deleted without finishing: its slot must not outlive it (PyQt aborts on a slot's exception)
 
@@ -373,6 +381,7 @@ def focus_ring(dialog):
 
     follow = Follow(dialog); dialog.installEventFilter(follow)
     application.focusChanged.connect(place)
+    for bar in dialog.findChildren(QScrollBar): bar.valueChanged.connect(place)
     dialog.finished.connect(release)
     return ring
 
